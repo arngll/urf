@@ -8,14 +8,16 @@
 //! Payload is segmented into near-equal blocks, each RS-encoded and scrambled.
 
 use crate::il2p::{
-    BlockLayout, HEADER_DATA_BYTES, HEADER_NROOTS, HEADER_WIRE_BYTES, MAX_PAYLOAD_BYTES,
-    PAYLOAD_NROOTS, SYNC_WORD, scramble_block,
+    BlockLayout, HEADER_DATA_BYTES, HEADER_NROOTS, MAX_PAYLOAD_BYTES, PAYLOAD_NROOTS, SYNC_WORD,
+    scramble_block,
 };
 use crate::rs::RsCodec;
 
 /// IL2P encoding errors.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Il2pEncodeError {
+    #[error("transparent payload is empty")]
+    EmptyPayload,
     #[error("payload too large: {0} bytes (max {MAX_PAYLOAD_BYTES})")]
     PayloadTooLarge(usize),
 }
@@ -25,6 +27,9 @@ pub enum Il2pEncodeError {
 /// The output includes the 3-byte sync word, scrambled header, and
 /// scrambled payload blocks.  Ready to be converted to bits and modulated.
 pub fn il2p_encode(payload: &[u8]) -> Result<Vec<u8>, Il2pEncodeError> {
+    if payload.is_empty() {
+        return Err(Il2pEncodeError::EmptyPayload);
+    }
     if payload.len() > MAX_PAYLOAD_BYTES {
         return Err(Il2pEncodeError::PayloadTooLarge(payload.len()));
     }
@@ -38,7 +43,6 @@ pub fn il2p_encode(payload: &[u8]) -> Result<Vec<u8>, Il2pEncodeError> {
 
     // Build header (13 data bytes).
     let mut header = [0u8; HEADER_DATA_BYTES];
-    // Type 0 (transparent): bit 6 of byte 1 = 0 (already zero).
     // Payload byte count in bit 7 of bytes 2-11 (MSB first, 10 bits).
     let count = payload.len();
     for i in 0..10 {
@@ -46,21 +50,13 @@ pub fn il2p_encode(payload: &[u8]) -> Result<Vec<u8>, Il2pEncodeError> {
         header[2 + i] |= (bit as u8) << 7;
     }
 
-    // RS encode header (fcr=0, 2 parity bytes).
-    let header_rs = RsCodec::new(HEADER_NROOTS, 0, 1);
-    let header_parity = header_rs.encode(&header);
-
-    // Scramble the entire 15-byte header (data + parity).
-    // The decoder descrambles only the 13 data bytes; the RS code
-    // (which can correct 1 symbol error) handles the scrambled parity.
-    // This matches the convention verified by Direwolf interop testing.
-    let mut header_wire = [0u8; HEADER_WIRE_BYTES];
-    header_wire[..HEADER_DATA_BYTES].copy_from_slice(&header);
-    header_wire[HEADER_DATA_BYTES..].copy_from_slice(&header_parity);
-
-    let mut scrambled_header = [0u8; HEADER_WIRE_BYTES];
-    scramble_block(&header_wire, &mut scrambled_header);
+    let mut scrambled_header = [0u8; HEADER_DATA_BYTES];
+    scramble_block(&header, &mut scrambled_header);
+    let mut rs_input = [0u8; 255 - HEADER_NROOTS];
+    let pad = rs_input.len() - HEADER_DATA_BYTES;
+    rs_input[pad..].copy_from_slice(&scrambled_header);
     output.extend_from_slice(&scrambled_header);
+    output.extend(RsCodec::new(HEADER_NROOTS, 0, 1).encode(&rs_input));
 
     // Encode payload blocks.
     if !payload.is_empty() {
@@ -106,7 +102,7 @@ pub fn il2p_encode(payload: &[u8]) -> Result<Vec<u8>, Il2pEncodeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::il2p::descramble_block;
+    use crate::il2p::{HEADER_WIRE_BYTES, descramble_block};
 
     #[test]
     fn encode_small_payload() {
@@ -127,23 +123,18 @@ mod tests {
         let payload = vec![0xAA; 100];
         let encoded = il2p_encode(&payload).unwrap();
 
-        // Descramble the header to read the byte count.
-        let scrambled_header = &encoded[3..3 + HEADER_WIRE_BYTES];
-        let mut header = [0u8; HEADER_WIRE_BYTES];
-        descramble_block(scrambled_header, &mut header);
-
-        // RS decode header.
         let header_rs = RsCodec::new(HEADER_NROOTS, 0, 1);
         let mut block255 = [0u8; 255];
-        let k = 255 - HEADER_NROOTS;
-        block255[..HEADER_DATA_BYTES].copy_from_slice(&header[..HEADER_DATA_BYTES]);
-        block255[k..k + HEADER_NROOTS].copy_from_slice(&header[HEADER_DATA_BYTES..]);
-        header_rs.decode(&mut block255).unwrap();
+        let pad = 255 - HEADER_WIRE_BYTES;
+        block255[pad..].copy_from_slice(&encoded[3..3 + HEADER_WIRE_BYTES]);
+        assert_eq!(header_rs.decode(&mut block255).unwrap(), 0);
+        let mut header = [0u8; HEADER_DATA_BYTES];
+        descramble_block(&block255[pad..255 - HEADER_NROOTS], &mut header);
 
         // Extract byte count from bit 7 of bytes 2-11.
         let mut count = 0usize;
         for i in 2..12 {
-            count = (count << 1) | ((block255[i] >> 7) as usize & 1);
+            count = (count << 1) | ((header[i] >> 7) as usize & 1);
         }
         assert_eq!(count, 100);
     }
@@ -176,7 +167,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn empty_payload() {
         assert_eq!(format!("{:?}", il2p_encode(&[])), "Err(EmptyPayload)");
     }

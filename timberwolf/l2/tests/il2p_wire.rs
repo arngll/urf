@@ -32,7 +32,6 @@ const I_FRAME: &str =
     "f15e4826136d028cfefbe8aa942d6a3443353c699f0c755a38a17fa5dad8f6ea57373db12ab0de44a820d0";
 
 #[test]
-#[ignore]
 fn published_v06_s_ui_and_i_frames_reconstruct_complete_ax25_packets() {
     for (wire, expected) in [
         (S_FRAME, "968264888aaee4969668908a946f81"),
@@ -51,7 +50,6 @@ fn published_v06_s_ui_and_i_frames_reconstruct_complete_ax25_packets() {
 }
 
 #[test]
-#[ignore]
 fn each_header_symbol_is_corrected_before_descrambling() {
     for index in 3..18 {
         let mut wire = bytes(UI_FRAME);
@@ -68,7 +66,6 @@ fn each_header_symbol_is_corrected_before_descrambling() {
 }
 
 #[test]
-#[ignore]
 fn transparent_transmit_header_matches_independent_polynomial_division() {
     let packet = bytes("86a24040404060969668908a94ff03f0");
     let encoded = il2p_encode(&packet).unwrap();
@@ -84,7 +81,6 @@ fn transparent_transmit_header_matches_independent_polynomial_division() {
 }
 
 #[test]
-#[ignore]
 fn invalid_transparent_headers_reject_and_resume_sync_hunting() {
     for invalid in [
         "f15e480f70b36f439848aebc97381dd3ca89",

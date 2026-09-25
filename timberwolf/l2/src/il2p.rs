@@ -16,7 +16,10 @@
 //! word within 1-bit Hamming distance. The header RS code uses fcr=0,
 //! prim=1, nroots=2; payload blocks use fcr=0, prim=1, nroots=16.
 
+mod header;
+
 use bytes::Bytes;
+use header::HeaderInfo;
 
 use crate::rs::RsCodec;
 
@@ -47,6 +50,8 @@ const MAX_BLOCK_DATA: usize = 239;
 /// Errors from IL2P decoding.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Il2pError {
+    #[error("invalid IL2P header")]
+    InvalidHeader,
     #[error("header RS decode failed")]
     HeaderRsFailed,
     #[error("payload RS decode failed on block {block}")]
@@ -201,41 +206,6 @@ impl BlockLayout {
     }
 }
 
-/// Decoded header information.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct HeaderInfo {
-    /// Payload byte count (0-1023).
-    pub(crate) payload_byte_count: usize,
-}
-
-/// Decode a 13-byte (descrambled) header into structured info.
-///
-/// Extract the payload byte count from an IL2P header.
-///
-/// The 10-bit payload byte count is in bit 7 of bytes 2 through 11,
-/// the same position for both Type 0 (transparent) and Type 1 (translated).
-/// We don't interpret the rest of the header — addressing and control
-/// are the upper layer's concern.
-fn decode_header(header: &[u8; HEADER_DATA_BYTES]) -> Result<HeaderInfo, Il2pError> {
-    // Extract 10-bit payload byte count from bit 7 of bytes 2..11.
-    // Direwolf: get_field(hdr, 7, 11, 10) — bit_num=7, lsb_index=11, width=10.
-    // This reads MSB from byte 2 to LSB at byte 11.
-    // The header type bit (byte 1, bit 6) is ignored — we treat the
-    // payload as opaque regardless of Type 0 or Type 1.
-    let mut count = 0usize;
-    for i in 2..12 {
-        count = (count << 1) | ((header[i] >> 7) as usize & 1);
-    }
-
-    if count > MAX_PAYLOAD_BYTES {
-        return Err(Il2pError::PayloadTooLarge(count));
-    }
-
-    Ok(HeaderInfo {
-        payload_byte_count: count,
-    })
-}
-
 /// IL2P decoder state machine.
 ///
 /// Watches the bit stream for the 24-bit sync word, then collects the
@@ -374,40 +344,29 @@ impl Il2pDecoder {
 
     /// RS-decode the header, extract payload info, and transition state.
     fn process_header(&mut self, wire: &[u8]) -> Result<Option<Il2pFrame>, Il2pError> {
-        // Descramble only the 13 data bytes. The 2 parity bytes are
-        // transmitted unscrambled (RS parity was computed over plaintext
-        // header data, not scrambled data — unlike the payload blocks
-        // where RS is computed over scrambled data).
-        let mut descrambled = [0u8; HEADER_WIRE_BYTES];
-        descramble_block(
-            &wire[..HEADER_DATA_BYTES],
-            &mut descrambled[..HEADER_DATA_BYTES],
-        );
-        descrambled[HEADER_DATA_BYTES..].copy_from_slice(&wire[HEADER_DATA_BYTES..]);
-
-        // RS decode: RS(255,253) shortened to (15,13).
-        // Build 255-byte codeword: [zero_fill (240 bytes)] [data (13)] [parity (2)].
+        self.state = DecoderState::Hunting;
         let rs = RsCodec::new(HEADER_NROOTS, 0, 1);
         let mut codeword = [0u8; 255];
-        let k = 255 - HEADER_NROOTS; // 253
-        let pad = k - HEADER_DATA_BYTES; // 240
-        codeword[pad..k].copy_from_slice(&descrambled[..HEADER_DATA_BYTES]);
-        codeword[k..].copy_from_slice(&descrambled[HEADER_DATA_BYTES..]);
+        let k = 255 - HEADER_NROOTS;
+        let pad = k - HEADER_DATA_BYTES;
+        codeword[pad..].copy_from_slice(wire);
 
         let header_corrections = rs
             .decode(&mut codeword)
             .map_err(|_| Il2pError::HeaderRsFailed)?;
 
         let mut header_data = [0u8; HEADER_DATA_BYTES];
-        header_data.copy_from_slice(&codeword[pad..k]);
-
-        let info = decode_header(&header_data)?;
+        if codeword[..pad].iter().any(|&byte| byte != 0) {
+            return Err(Il2pError::HeaderRsFailed);
+        }
+        descramble_block(&codeword[pad..k], &mut header_data);
+        let info = header::parse(&header_data)?;
 
         if info.payload_byte_count == 0 {
             // Header-only frame (no payload).
             self.state = DecoderState::Hunting;
             return Ok(Some(Il2pFrame {
-                data: Bytes::new(),
+                data: Bytes::from(info.prefix()),
                 rs_corrections: header_corrections,
             }));
         }
@@ -440,7 +399,8 @@ impl Il2pDecoder {
         let rs = RsCodec::new(PAYLOAD_NROOTS, 0, 1);
         let k_full = 255 - PAYLOAD_NROOTS; // 239
 
-        let mut payload = Vec::with_capacity(info.payload_byte_count);
+        let mut payload = info.prefix();
+        payload.reserve(info.payload_byte_count);
         let mut total_corrections: usize = header_rs_corrections;
         let mut offset = 0;
 
@@ -464,6 +424,9 @@ impl Il2pDecoder {
             let block_corrections = rs
                 .decode(&mut codeword)
                 .map_err(|_| Il2pError::PayloadRsFailed { block: block_idx })?;
+            if codeword[..pad].iter().any(|&byte| byte != 0) {
+                return Err(Il2pError::PayloadRsFailed { block: block_idx });
+            }
             total_corrections += block_corrections;
 
             // THEN descramble the corrected data.
