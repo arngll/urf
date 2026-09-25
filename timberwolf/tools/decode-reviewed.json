@@ -1,0 +1,17 @@
+[
+  {
+    "track": "wa8lmf02",
+    "sha256": "7a57698a65c70344b91dc5e510e5c24f9e469e300f07f1963fa892d2dc1c1e61",
+    "hex": "a666aaaab0a860968a6ca4b2b4e0a48a9882b24060ae92888a40406103f0602e5b4a6c21683e2f5d2234507d0d",
+    "reviewed_by": null,
+    "bead": "timberwolf-z1r.1",
+    "header": {
+      "source": "KE6RYZ-0",
+      "destination": "S3UUXT-0",
+      "path": ["RELAY-0", "WIDE-0"],
+      "control": "03",
+      "pid": "f0"
+    },
+    "evidence": "Timberwolf path-5 passes the received HDLC FCS without Chase correction. The retained 45 bytes omit FCS, so this is not an independent check of the received checksum. All shifted AX.25 address characters, padding, extension and reserved bits are well formed. Stock Dire Wolf at 1200 baud decodes the identical frame on track1; the track2 reference contains 35 other unique frames from KE6RYZ-0, including nearly identical information fields. These support plausibility but do not independently establish this exact reception on track2 or exclude a CRC collision. Pending Dan confirmation; baud-sweep results excluded."
+  }
+]

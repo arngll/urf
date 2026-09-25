@@ -104,13 +104,11 @@ fn reviewed_input(reviewer: Value) -> Value {
 }
 
 #[test]
-#[ignore]
 fn reviewed_exact_frame_is_allowed() {
     compare(reviewed_input(json!("test reviewer")), 0, json!([]));
 }
 
 #[test]
-#[ignore]
 fn pending_review_does_not_allow_frame() {
     compare(
         reviewed_input(Value::Null),
@@ -120,7 +118,6 @@ fn pending_review_does_not_allow_frame() {
 }
 
 #[test]
-#[ignore]
 fn reviewed_frame_does_not_allow_another_frame() {
     let mut data = reviewed_input(json!("test reviewer"));
     data["current"]["track"]["frames"]["single"] = json!(["01", "fe"]);
@@ -128,7 +125,6 @@ fn reviewed_frame_does_not_allow_another_frame() {
 }
 
 #[test]
-#[ignore]
 fn review_for_other_audio_does_not_allow_frame() {
     let mut data = reviewed_input(json!("test reviewer"));
     data["reviews"][0]["sha256"] = json!("different audio");
@@ -136,7 +132,6 @@ fn review_for_other_audio_does_not_allow_frame() {
 }
 
 #[test]
-#[ignore]
 fn review_for_other_track_does_not_allow_frame() {
     let mut data = reviewed_input(json!("test reviewer"));
     data["reviews"][0]["track"] = json!("different track");
@@ -144,7 +139,6 @@ fn review_for_other_track_does_not_allow_frame() {
 }
 
 #[test]
-#[ignore]
 fn review_without_evidence_does_not_allow_frame() {
     let mut data = reviewed_input(json!("test reviewer"));
     data["reviews"][0]["evidence"] = json!("");

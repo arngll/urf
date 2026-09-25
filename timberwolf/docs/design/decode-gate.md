@@ -37,3 +37,12 @@ Baseline changes form a separate commit. `--phase-correction FACTOR` overrides
 one decoder parameter for the deliberate-detuning check; normal runs use the
 shipped values. `--compare` reads a baseline/reference/current JSON object
 from stdin to exercise comparison policy independently of the recordings.
+
+A reference miss is an unconfirmed decode, not proof of a false decode.
+Timberwolf may receive frames missed by Dire Wolf. Such frames require
+individual review recorded in the bead and in `tools/decode-reviewed.json`.
+Each entry names exact frame bytes, track, audio hash, reviewer and evidence.
+A null reviewer leaves it pending and blocked. An approved entry permits only
+those bytes on that recording; it does not change the independent reference.
+New unmatched bytes remain blocked. Neither normal checks nor `--rebaseline`
+create or approve review entries.
