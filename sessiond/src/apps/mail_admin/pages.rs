@@ -6,7 +6,7 @@
 //! and returns a `Markup` value rendered by maud's compile-time templates
 //! with automatic escaping.
 
-use crate::types::station;
+use crate::types::{station, wp};
 use std::time::Duration;
 
 use maud::{Markup, html};
@@ -242,10 +242,10 @@ pub(crate) fn page_msg_detail(bbs_id: &station::Id, msg: &message::Header, body:
 
 /// User list entry.
 pub(crate) struct UserListEntry {
-    pub call: String,
+    pub call: station::Callsign,
     pub name: String,
     pub homebbs: Option<message::At>,
-    pub last_connected: String,
+    pub last_connected: Option<jiff::Timestamp>,
 }
 
 /// User list page.
@@ -262,7 +262,7 @@ pub(crate) fn page_user_list(bbs_id: &station::Id, users: &[UserListEntry]) -> M
                         td { a href=(format!("/mail-admin/user/{}", u.call)) { (u.call) } }
                         td { (u.name) }
                         td { (u.homebbs.as_deref().unwrap_or_default()) }
-                        td { (u.last_connected) }
+                        td { (date_or_never(u.last_connected)) }
                     }
                 }
             }
@@ -273,7 +273,7 @@ pub(crate) fn page_user_list(bbs_id: &station::Id, users: &[UserListEntry]) -> M
 
 /// User detail.
 pub(crate) struct UserDetail {
-    pub call: String,
+    pub call: station::Callsign,
     pub name: String,
     pub homebbs: Option<message::At>,
     pub qth: String,
@@ -281,7 +281,7 @@ pub(crate) struct UserDetail {
     pub page_len: u16,
     pub is_sysop: bool,
     pub is_expert: bool,
-    pub last_connected: String,
+    pub last_connected: Option<jiff::Timestamp>,
     pub last_listed: u32,
     pub disabled: bool,
     pub key_only: bool,
@@ -321,7 +321,7 @@ pub(crate) fn page_user_detail(bbs_id: &station::Id, user: &UserDetail) -> Marku
             }
             input type="submit" value="Save User";
         }
-        p { "Last Connected: " (user.last_connected) }
+        p { "Last Connected: " (date_or_never(user.last_connected)) }
         p { a href="/mail-admin/users" { "Back to Users" } }
     };
     mail_page("User Detail", bbs_id, &body)
@@ -329,7 +329,7 @@ pub(crate) fn page_user_detail(bbs_id: &station::Id, user: &UserDetail) -> Marku
 
 /// Forwarding partner list entry.
 pub(crate) struct FwdPartnerEntry {
-    pub id: String,
+    pub id: station::Id,
     pub queue_len: usize,
     pub interval: Option<Duration>,
     pub enabled: bool,
@@ -365,9 +365,14 @@ fn timer(interval: Option<Duration>) -> String {
     }
 }
 
+/// Format a `Timestamp` into a human-readable date string.
+fn date_or_never(at: Option<jiff::Timestamp>) -> String {
+    at.map_or_else(|| "(never)".to_owned(), crate::types::time::shown)
+}
+
 /// Forwarding partner detail.
 pub(crate) struct FwdPartnerDetail {
-    pub id: String,
+    pub id: station::Id,
     pub to_calls: String,
     pub at_calls: String,
     pub ha_patterns: String,
@@ -410,8 +415,8 @@ pub(crate) fn page_fwd_detail(bbs_id: &station::Id, p: &FwdPartnerDetail) -> Mar
 
 /// White Pages list entry.
 pub(crate) struct WpListEntry {
-    pub call: String,
-    pub wp_type: String,
+    pub call: station::Callsign,
+    pub wp_type: wp::Type,
     pub homebbs: Option<message::At>,
     pub name: String,
     pub qth: String,
@@ -430,7 +435,7 @@ pub(crate) fn page_wp_list(bbs_id: &station::Id, records: &[WpListEntry]) -> Mar
                 @for r in records {
                     tr {
                         td { a href=(format!("/mail-admin/wp/{}", r.call)) { (r.call) } }
-                        td { (r.wp_type) }
+                        td { (<&str>::from(r.wp_type)) }
                         td { (r.homebbs.as_deref().unwrap_or_default()) }
                         td { (r.name) }
                         td { (r.qth) }
@@ -445,8 +450,8 @@ pub(crate) fn page_wp_list(bbs_id: &station::Id, records: &[WpListEntry]) -> Mar
 
 /// WP detail.
 pub(crate) struct WpDetail {
-    pub call: String,
-    pub wp_type: String,
+    pub call: station::Callsign,
+    pub wp_type: wp::Type,
     pub first_homebbs: Option<message::At>,
     pub second_homebbs: Option<message::At>,
     pub name: String,
@@ -455,8 +460,8 @@ pub(crate) struct WpDetail {
     pub first_zip: String,
     pub second_zip: String,
     pub seen_count: u16,
-    pub last_modified: String,
-    pub last_seen: String,
+    pub last_modified: Option<jiff::Timestamp>,
+    pub last_seen: Option<jiff::Timestamp>,
 }
 
 /// WP detail page.
@@ -465,7 +470,7 @@ pub(crate) fn page_wp_detail(bbs_id: &station::Id, wp: &WpDetail) -> Markup {
         h2 { "WP: " (wp.call) }
         table {
             tr { td { "Callsign" } td { (wp.call) } }
-            tr { td { "Type" } td { (wp.wp_type) } }
+            tr { td { "Type" } td { (<&str>::from(wp.wp_type)) } }
             tr { td { "Name" } td { (wp.name) } }
             tr { td { "Primary HomeBBS" } td { (wp.first_homebbs.as_deref().unwrap_or_default()) } }
             tr { td { "Secondary HomeBBS" } td { (wp.second_homebbs.as_deref().unwrap_or_default()) } }
@@ -474,8 +479,8 @@ pub(crate) fn page_wp_detail(bbs_id: &station::Id, wp: &WpDetail) -> Markup {
             tr { td { "Primary ZIP" } td { (wp.first_zip) } }
             tr { td { "Secondary ZIP" } td { (wp.second_zip) } }
             tr { td { "Seen Count" } td { (wp.seen_count) } }
-            tr { td { "Last Modified" } td { (wp.last_modified) } }
-            tr { td { "Last Seen" } td { (wp.last_seen) } }
+            tr { td { "Last Modified" } td { (date_or_never(wp.last_modified)) } }
+            tr { td { "Last Seen" } td { (date_or_never(wp.last_seen)) } }
         }
         p { a href="/mail-admin/wp" { "Back to White Pages" } }
     };
@@ -612,16 +617,16 @@ mod tests {
     #[test]
     fn user_list_page() {
         let users = vec![UserListEntry {
-            call: "W1AW".into(),
+            call: crate::test_util::who("W1AW"),
             name: "ARRL HQ".into(),
             homebbs: message::At::new("W1AW.CT.USA.NOAM"),
-            last_connected: "2024-01-01".into(),
+            last_connected: Some(jiff::Timestamp::constant(1_704_067_200, 0)),
         }];
         let html = page_user_list(&test_call(), &users).into_string();
         assert!(
             html.contains(
                 "<tr><td><a href=\"/mail-admin/user/W1AW\">W1AW</a></td><td>ARRL HQ</td>\
-                 <td>W1AW.CT.USA.NOAM</td><td>2024-01-01</td></tr>"
+                 <td>W1AW.CT.USA.NOAM</td><td>2024-01-01 00:00</td></tr>"
             ),
             "{html}"
         );
@@ -630,7 +635,7 @@ mod tests {
     #[test]
     fn user_detail_page_ticks_the_settings_that_are_set() {
         let user = UserDetail {
-            call: "N7LEM".into(),
+            call: crate::test_util::who("N7LEM"),
             name: "John".into(),
             homebbs: message::At::new("N7LEM.OR.USA.NOAM"),
             qth: "Portland".into(),
@@ -638,7 +643,7 @@ mod tests {
             page_len: 20,
             is_sysop: true,
             is_expert: false,
-            last_connected: "2024-01-15".into(),
+            last_connected: None,
             last_listed: 100,
             disabled: false,
             key_only: true,
@@ -659,7 +664,7 @@ mod tests {
     #[test]
     fn fwd_list_page() {
         let partners = vec![FwdPartnerEntry {
-            id: "W1AW".into(),
+            id: station::Id::parse("W1AW").unwrap(),
             queue_len: 5,
             interval: Some(Duration::from_secs(3600)),
             enabled: true,
@@ -727,8 +732,8 @@ mod tests {
     #[test]
     fn wp_list_page() {
         let records = vec![WpListEntry {
-            call: "VK2DOT".into(),
-            wp_type: "User".into(),
+            call: crate::test_util::who("VK2DOT"),
+            wp_type: wp::Type::User,
             homebbs: message::At::new("VK2RZA.NSW.AUS.OC"),
             name: "Dave".into(),
             qth: "Sydney".into(),
@@ -787,6 +792,18 @@ mod tests {
             html,
             "<p><a href=\"/mail-admin/msgs?page=1&amp;filter=a%26page%3D9\">Prev</a> Page 2 of 3 \
              <a href=\"/mail-admin/msgs?page=3&amp;filter=a%26page%3D9\">Next</a></p>"
+        );
+    }
+    #[test]
+    fn a_moment_is_a_date_or_never() {
+        assert_eq!(date_or_never(None), "(never)");
+        assert_eq!(
+            date_or_never(Some(jiff::Timestamp::from_second(86400).unwrap())),
+            "1970-01-02 00:00"
+        );
+        assert_eq!(
+            date_or_never(Some(jiff::Timestamp::from_second(1_705_318_200).unwrap())),
+            "2024-01-15 11:30"
         );
     }
 }

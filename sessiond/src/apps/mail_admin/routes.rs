@@ -264,10 +264,10 @@ async fn handle_user_list(_auth: SysopAuth, State(state): State<HttpState>) -> P
     let mut users: Vec<pages::UserListEntry> = profiles
         .into_iter()
         .map(|p| pages::UserListEntry {
-            call: p.call.to_string(),
+            call: p.call,
             name: p.name,
             homebbs: p.homebbs,
-            last_connected: date_or_never(p.last_connected),
+            last_connected: p.last_connected,
         })
         .collect();
     users.sort_by(|a, b| a.call.cmp(&b.call));
@@ -287,7 +287,7 @@ async fn handle_user_detail(
         .get(&operator)?
         .ok_or_else(|| Error::not_found(format!("User {operator}"), "/mail-admin/users"))?;
     let user = pages::UserDetail {
-        call: p.call.to_string(),
+        call: p.call,
         name: p.name,
         homebbs: p.homebbs,
         qth: p.qth,
@@ -295,7 +295,7 @@ async fn handle_user_detail(
         page_len: p.page_len,
         is_sysop: sysop,
         is_expert: p.expert,
-        last_connected: date_or_never(p.last_connected),
+        last_connected: p.last_connected,
         last_listed: p.last_listed.0,
         disabled: flags.contains(identity::Flags::DISABLED),
         key_only: flags.contains(identity::Flags::KEY_ONLY),
@@ -366,7 +366,7 @@ async fn handle_fwd_list(_auth: SysopAuth, State(state): State<HttpState>) -> Pa
         .await?
         .into_iter()
         .map(|(id, partner)| pages::FwdPartnerEntry {
-            id: id.to_string(),
+            id,
             queue_len: partner.queued,
             interval: partner.config.fwd_interval,
             enabled: partner.config.enabled,
@@ -388,7 +388,7 @@ async fn handle_fwd_detail(
         return Err(Error::not_found(format!("Forward remote {remote}"), "/mail-admin/fwd"));
     };
     let detail = pages::FwdPartnerDetail {
-        id: remote.to_string(),
+        id: remote,
         to_calls: cfg.to_calls.iter().map(ToString::to_string).collect::<Vec<_>>().join(","),
         at_calls: cfg.at_calls.iter().map(ToString::to_string).collect::<Vec<_>>().join(","),
         ha_patterns: cfg.ha_patterns.join(","),
@@ -408,8 +408,8 @@ async fn handle_wp_list(_auth: SysopAuth, State(state): State<HttpState>) -> Pag
     let mut records: Vec<pages::WpListEntry> = all_records
         .into_iter()
         .map(|r| pages::WpListEntry {
-            call: r.callsign.into(),
-            wp_type: <&str>::from(r.wp_type).to_owned(),
+            call: r.callsign,
+            wp_type: r.wp_type,
             homebbs: r.first_homebbs,
             name: r.name,
             qth: r.first_qth,
@@ -430,8 +430,8 @@ async fn handle_wp_detail(
         .flatten()
         .ok_or_else(|| Error::not_found(format!("WP record {call}"), "/mail-admin/wp"))?;
     let wp = pages::WpDetail {
-        call: r.callsign.into(),
-        wp_type: <&str>::from(r.wp_type).to_owned(),
+        call: r.callsign,
+        wp_type: r.wp_type,
         first_homebbs: r.first_homebbs,
         second_homebbs: r.second_homebbs,
         name: r.name,
@@ -440,8 +440,8 @@ async fn handle_wp_detail(
         first_zip: r.first_zip,
         second_zip: r.second_zip,
         seen_count: r.seen_count,
-        last_modified: date_or_never(r.last_modified),
-        last_seen: date_or_never(r.last_seen),
+        last_modified: r.last_modified,
+        last_seen: r.last_seen,
     };
     Ok(pages::page_wp_detail(state.station.bbs_id(), &wp))
 }
@@ -513,27 +513,9 @@ async fn handle_next_save(
     }
 }
 
-/// Format a `Timestamp` into a human-readable date string.
-fn date_or_never(at: Option<jiff::Timestamp>) -> String {
-    at.map_or_else(|| "(never)".to_owned(), crate::types::time::shown)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_moment_is_a_date_or_never() {
-        assert_eq!(date_or_never(None), "(never)");
-        assert_eq!(
-            date_or_never(Some(jiff::Timestamp::from_second(86400).unwrap())),
-            "1970-01-02 00:00"
-        );
-        assert_eq!(
-            date_or_never(Some(jiff::Timestamp::from_second(1_705_318_200).unwrap())),
-            "2024-01-15 11:30"
-        );
-    }
 
     #[tokio::test]
     async fn what_is_not_found_is_a_404_page_with_a_way_back() {
