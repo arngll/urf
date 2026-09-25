@@ -1607,11 +1607,16 @@ the session has not yet taken).  `request` places a call;
 `room` says RNR or RR for the session; `on_packet` is the SDL; the
 state's one timer (T1, T2, T3 or the 5 s acknowledgment hold-back)
 and the optional idle timer are `timer_expired` and
-`idle_expired`.  No resequencing: a frame out of turn is not taken
-(the far end sends it again on the hold-back's RR); an N(R) that
+`idle_expired`.  No resequencing: a frame out of turn is not taken,
+and nothing sends it again, since an RR only acknowledges and PLP
+does not retransmit (`rose_in.c`, state 3): the call stalls there
+until the idle timer clears it or a reset.  An N(R) that
 acknowledges nothing we sent resets the call, and a reset either
 way zeroes the numbers and sends what was unacknowledged again.
-REJ, which Linux does not send, is taken as RR plus a resend.  T1
+REJ, which Linux does not send, is taken as RR plus a resend, and a
+far end that rejects as many times in a row as the modulus has
+numbers with nothing acknowledged since is not following the
+sequence at all: the call is reset (ukza-1nl.27).  T1
 and T2 running out clear the call; T3 running out ends it as
 `Closed::Timeout`; the far end's CLEAR REQUEST is confirmed and
 ends it as `Refused` (in state 1) or `Peer`, and its confirmation
