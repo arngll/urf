@@ -997,11 +997,81 @@ fn request_from_far_end() -> (TransportHeader, ConnectRequestInfo) {
     request(4)
 }
 
+/// A disconnect acknowledgment nobody asked for, or a refusing connect
+/// acknowledgment, ends a circuit that is up, as Linux and LinBPQ have
+/// it; while our disconnect request is out, the refusal is its answer.
+#[test]
+fn a_disconnect_ack_or_a_refusal_while_connected_ends_the_circuit() {
+    let closed = |why| Effects {
+        transmit: vec![],
+        timers: Timers {
+            t1: Some(TimerChange::Stop),
+            t2: None,
+        },
+        indications: vec![Indication::Closed(why)],
+    };
+    let refused = hdr(LOCAL, 0, 0, Opcode::ConnectAck).with_flags(false, false, true);
+    let ack = hdr(LOCAL, 0, 0, Opcode::DisconnectAck);
+    for frame in [&ack, &refused] {
+        let mut c = connected(params());
+        let _ = c.send(t0(), Bytes::from_static(b"a"));
+        assert_eq!(
+            c.on_frame(t0(), frame, Bytes::new()),
+            closed(Closed::Peer),
+            "{frame:?}"
+        );
+        assert!(c.is_closed());
+    }
+    let mut c = connected(params());
+    let _ = c.disconnect();
+    assert_eq!(
+        c.on_frame(t0(), &refused, Bytes::new()),
+        closed(Closed::Local)
+    );
+    assert!(c.is_closed());
+}
+
+/// A reset while our connect request is out names the pair the request
+/// named, ours, in either place; it ends the circuit.
+#[test]
+fn a_reset_while_connecting_ends_the_circuit() {
+    for header in [
+        reset(LOCAL),
+        TransportHeader::new(0, 0, LOCAL.index, LOCAL.id, Opcode::Reset),
+    ] {
+        let mut circuits = Circuits::default();
+        let (ours, _) = circuits.connect(id("N7LEM"), id("NJ7P-5"), id("NJ7P"), params());
+        assert_eq!(ours, LOCAL);
+        assert_eq!(
+            circuits.on_frame(t0(), id("W1AW"), &header, Bytes::new(), &params()),
+            Demuxed::Unknown {
+                named: CircuitId::new(header.circuit_index(), header.circuit_id()),
+                reset: None
+            },
+            "from another node: {header:?}"
+        );
+        assert_eq!(
+            circuits.on_frame(t0(), id("N7LEM"), &header, Bytes::new(), &params()),
+            Demuxed::On(
+                ours,
+                Effects {
+                    transmit: vec![],
+                    timers: Timers {
+                        t1: Some(TimerChange::Stop),
+                        t2: None,
+                    },
+                    indications: vec![Indication::Closed(Closed::Peer)],
+                }
+            ),
+            "{header:?}"
+        );
+        assert!(circuits.is_empty());
+    }
+}
+
 #[test]
 fn frames_that_do_not_belong_to_the_state_are_ignored() {
     let mut c = connected(params());
-    let ack = hdr(LOCAL, 0, 0, Opcode::DisconnectAck);
-    assert_eq!(c.on_frame(t0(), &ack, Bytes::new()), Effects::default());
     let cack = hdr(LOCAL, 5, 5, Opcode::ConnectAck);
     assert_eq!(c.on_frame(t0(), &cack, Bytes::new()), Effects::default());
     let (mut c, _) = connecting(params());

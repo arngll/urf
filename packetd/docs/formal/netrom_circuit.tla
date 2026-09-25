@@ -310,9 +310,7 @@ Disconnect ==
                    vr, last_acked, reseq, peer_vs, misdelivered>>
 
 \* on_frame DisconnectRequest: acknowledged and closed, wherever the
-\* circuit was but Closed and AwaitingAck.  A reset, the far end
-\* having no such circuit, closes it in the same states and is not
-\* answered, which the model does not tell apart.
+\* circuit was but Closed and AwaitingAck.
 PeerDisconnectRequest ==
     /\ state \in {"Connected", "AwaitingAccept", "AwaitingDisconnectAck"}
     /\ Tick
@@ -320,9 +318,19 @@ PeerDisconnectRequest ==
     /\ UNCHANGED <<vs, va, peer_choked, choked, retries, naks,
                    vr, last_acked, peer_vs, misdelivered>>
 
-\* on_frame DisconnectAck in AwaitingDisconnectAck.
+\* A reset, the far end having no such circuit: closed wherever the
+\* circuit was but Closed, and not answered.
+PeerReset ==
+    /\ state \in {"AwaitingAck", "Connected", "AwaitingAccept", "AwaitingDisconnectAck"}
+    /\ Tick
+    /\ Close
+    /\ UNCHANGED <<vs, va, peer_choked, choked, retries, naks,
+                   vr, last_acked, peer_vs, misdelivered>>
+
+\* on_frame DisconnectAck, or ConnectAck with choke, once the circuit
+\* is made: closed, whether or not we asked.
 PeerDisconnectAck ==
-    /\ state = "AwaitingDisconnectAck"
+    /\ state \in {"Connected", "AwaitingDisconnectAck"}
     /\ Tick
     /\ Close
     /\ UNCHANGED <<vs, va, peer_choked, choked, retries, naks,
@@ -356,6 +364,7 @@ Next ==
     \/ Room
     \/ Disconnect
     \/ PeerDisconnectRequest
+    \/ PeerReset
     \/ PeerDisconnectAck
     \/ T1Request
 

@@ -1467,7 +1467,12 @@ indications), and the router owns the timers.  Model:
   reset naming its pair in the index and id bytes and, as LinBPQ has
   it, the sequence bytes; a reset from a circuit's far node naming
   its far pair either way closes it, `Local` if ours was asking to
-  disconnect and `Peer` otherwise (ukza-831.55).
+  disconnect and `Peer` otherwise (ukza-831.55).  While our connect
+  request is out the far end has named no pair, so a reset naming
+  ours, which the request named, closes it, as Linux finds a reset by
+  its own pair.  A disconnect acknowledgment, or a connect
+  acknowledgment with choke, on a circuit already made ends it the
+  same way, as Linux and LinBPQ have it (ukza-831.96.58).
 - **Window.**  V(S), V(A), V(R) mod 256 under a `Window` of 1 to 127,
   the smaller of what was proposed and ours.  `send` splits at
   paclen with more-follows on every piece but the last, sends what

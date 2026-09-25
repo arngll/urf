@@ -404,6 +404,16 @@ impl Circuit {
         }
     }
 
+    /// Whether a reset naming `pair` is for this circuit: the far end's
+    /// name for it once it has said, and until then ours, which our
+    /// connect request named, as Linux finds a reset by its own name.
+    fn named_by_reset(&self, pair: CircuitId) -> bool {
+        match self.state {
+            State::AwaitingAck { .. } => self.local == pair,
+            _ => self.remote() == Some(pair),
+        }
+    }
+
     /// The node at the far end.
     pub fn remote_node(&self) -> station::Id {
         self.remote_node
@@ -514,17 +524,23 @@ impl Circuit {
         effects
     }
 
-    /// The far end has no such circuit: it is over.  Asked to end it,
-    /// the end is ours; otherwise it is the far end's.
+    /// The far end has ended the circuit: it has no such circuit, or it
+    /// refused or acknowledged a disconnect it was not asked for.  Asked
+    /// to end it, the end is ours; otherwise it is the far end's.
+    fn end(&mut self, effects: &mut Effects) {
+        match self.state {
+            State::AwaitingDisconnectAck { .. } => self.close(effects, Closed::Local),
+            State::Connected { .. } | State::AwaitingAccept { .. } | State::AwaitingAck { .. } => {
+                self.close(effects, Closed::Peer);
+            }
+            State::Closed => {}
+        }
+    }
+
+    /// A reset: see [`Circuit::end`].
     fn on_reset(&mut self) -> Effects {
         let mut effects = Effects::default();
-        match self.state {
-            State::AwaitingDisconnectAck { .. } => self.close(&mut effects, Closed::Local),
-            State::Connected { .. } | State::AwaitingAccept { .. } => {
-                self.close(&mut effects, Closed::Peer);
-            }
-            State::AwaitingAck { .. } | State::Closed => {}
-        }
+        self.end(&mut effects);
         effects
     }
 
@@ -550,24 +566,11 @@ impl Circuit {
     pub fn on_frame(&mut self, now: Instant, header: &TransportHeader, info: Bytes) -> Effects {
         let mut effects = Effects::default();
         match (self.state, header.opcode()) {
+            (_, Opcode::ConnectAck) if header.is_connection_refused() => {
+                self.refused(&mut effects);
+            }
             (State::AwaitingAck { .. }, Opcode::ConnectAck) => {
-                self.stop_t1(&mut effects);
-                if header.is_connection_refused() {
-                    self.close(&mut effects, Closed::Refused);
-                    return effects;
-                }
-                self.retries = 0;
-                let window = ConnectAckInfo::parse(&info)
-                    .ok()
-                    .and_then(|ack| Window::new(ack.window))
-                    .map_or(self.params.window, |w| w.min(self.params.window));
-                self.window = window;
-                self.unacked = sending(window);
-                self.reseq = receiving(window);
-                let remote = CircuitId::new(header.tx_seq(), header.rx_seq());
-                self.state = State::Connected { remote };
-                effects.tell(Indication::Connected { window });
-                self.pump(now, &mut effects, remote);
+                self.on_connect_ack(now, &mut effects, header, &info);
             }
             (State::Connected { remote, .. }, Opcode::ConnectRequest) => {
                 // Our acknowledgment was lost: the same answer again.
@@ -603,22 +606,55 @@ impl Circuit {
                 );
             }
             (
-                State::Connected { remote, .. } | State::AwaitingAccept { remote, .. },
+                State::Connected { remote, .. }
+                | State::AwaitingAccept { remote, .. }
+                | State::AwaitingDisconnectAck { remote },
                 Opcode::DisconnectRequest,
             ) => {
                 Self::send_disconnect_ack(&mut effects, remote);
-                self.close(&mut effects, Closed::Peer);
+                self.end(&mut effects);
             }
-            (State::AwaitingDisconnectAck { remote }, Opcode::DisconnectRequest) => {
-                Self::send_disconnect_ack(&mut effects, remote);
-                self.close(&mut effects, Closed::Local);
-            }
-            (State::AwaitingDisconnectAck { .. }, Opcode::DisconnectAck) => {
-                self.close(&mut effects, Closed::Local);
-            }
+            (
+                State::Connected { .. } | State::AwaitingDisconnectAck { .. },
+                Opcode::DisconnectAck,
+            ) => self.end(&mut effects),
             _ => {}
         }
         effects
+    }
+
+    /// Our connect request taken: connected at the smaller of the
+    /// windows, and what the session wrote meanwhile sent.
+    fn on_connect_ack(
+        &mut self,
+        now: Instant,
+        effects: &mut Effects,
+        header: &TransportHeader,
+        info: &Bytes,
+    ) {
+        self.stop_t1(effects);
+        self.retries = 0;
+        let window = ConnectAckInfo::parse(info)
+            .ok()
+            .and_then(|ack| Window::new(ack.window))
+            .map_or(self.params.window, |w| w.min(self.params.window));
+        self.window = window;
+        self.unacked = sending(window);
+        self.reseq = receiving(window);
+        let remote = CircuitId::new(header.tx_seq(), header.rx_seq());
+        self.state = State::Connected { remote };
+        effects.tell(Indication::Connected { window });
+        self.pump(now, effects, remote);
+    }
+
+    /// A connect acknowledgment with choke: our request refused, or,
+    /// once the circuit is made, the circuit ended.
+    fn refused(&mut self, effects: &mut Effects) {
+        if let State::AwaitingAck { .. } = self.state {
+            self.close(effects, Closed::Refused);
+        } else {
+            self.end(effects);
+        }
     }
 
     /// T1 ran out: send again with more patience, or give up.
@@ -1065,7 +1101,8 @@ impl Circuits {
     /// A reset from `origin`: it has no circuit by the pair the reset
     /// names, so ours to it by that pair is over.  LinBPQ puts the pair
     /// in the sequence bytes, TX the index and RX the id, and leaves it
-    /// in the index and id bytes too; either finds the circuit.
+    /// in the index and id bytes too; either finds the circuit.  See
+    /// [`Circuit::named_by_reset`] for the pair a reset names.
     fn on_reset(
         &mut self,
         origin: station::Id,
@@ -1077,9 +1114,7 @@ impl Circuits {
             .circuits
             .values()
             .find(|c| {
-                c.remote_node == origin
-                    && (c.remote() == Some(named) || c.remote() == Some(pair))
-                    && !c.is_closed()
+                c.remote_node == origin && (c.named_by_reset(named) || c.named_by_reset(pair))
             })
             .map(Circuit::local);
         match local.and_then(|local| Some((local, self.drive(local, Circuit::on_reset)?))) {
