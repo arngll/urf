@@ -748,8 +748,10 @@ mod tests {
         let caller = tokio::spawn(async move {
             let stream = TcpStream::connect(local_addr).await.unwrap();
             let mut framed = Framed::new(stream, LinesCodec::new());
-            let sid = read_line(&mut framed).await.unwrap();
-            assert!(sid.starts_with("[noded-"), "{sid}");
+            assert_eq!(
+                read_line(&mut framed).await.unwrap(),
+                format!("[noded-{}-FHB$]", env!("CARGO_PKG_VERSION"))
+            );
             assert_eq!(read_line(&mut framed).await.unwrap(), ">");
             send_line(&mut framed, "[FBB-7.00-FHB$]").await.unwrap();
             send_line(&mut framed, "FF").await.unwrap();
