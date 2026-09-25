@@ -2591,41 +2591,59 @@ fn only_a_link_that_is_up_has_a_connected_state() {
     assert_eq!(vs(&link), Some(Seq::new(1, Modulus::Mod8).unwrap()));
 }
 
-/// A link that T1 put in recovery before a DAMA master first spoke
-/// stays in recovery under it (ukza-831.68); this test reaches the
-/// recovering link's give-up that way, as the link stands.
 #[test]
-fn a_recovering_link_that_gives_up_under_a_master_hands_out_what_it_was_sent() {
+fn a_link_recovering_when_a_master_first_speaks_leaves_recovery() {
     let mut ctx = test_ctx().with_dama_slave();
     let (link, _) =
         Link::Disconnected(Disconnected).handle(&mut ctx, Event::FrameReceived(sabm_command()));
     let (link, effects) = link.handle(&mut ctx, data(b"one"));
     assert_eq!(effects.transmit.len(), 1, "sent at once, no master yet");
-    let (mut link, _) = link.handle(&mut ctx, Event::T1Expired);
+    let (link, _) = link.handle(&mut ctx, Event::T1Expired);
     assert!(matches!(link, Link::TimerRecovery(_)), "{link}");
-    for _ in 1..ctx.params.max_retries {
-        link = link.handle(&mut ctx, Event::FrameReceived(poll(0))).0;
-        assert!(matches!(link, Link::TimerRecovery(_)), "{link}");
-    }
-    let last = as_master(Frame::command_i(
-        local_id(),
-        remote_id(),
-        Seq::zero(Modulus::Mod8),
-        Seq::zero(Modulus::Mod8),
-        Poll::Poll,
-        super::super::Pid::NoLayer3,
-        Bytes::from_static(b"last word"),
-    ));
-    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(last));
-    assert!(matches!(link, Link::Disconnected(_)), "{link}");
+
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(poll(0)));
+    assert!(matches!(link, Link::Connected(_)), "{link}");
     assert_eq!(
-        effects.indications,
+        said(&effects.transmit),
         vec![
-            Indication::Data {
-                pid: super::super::Pid::NoLayer3,
-                data: Bytes::from_static(b"last word"),
-            },
-            Indication::Error { code: ErrorCode::T },
-        ]
+            (
+                ControlField::S {
+                    kind: SupervisoryKind::Rr,
+                    nr: Seq::new(0, Modulus::Mod8).unwrap(),
+                    poll_final: PollFinal::Final(Final::Final),
+                },
+                vec![]
+            ),
+            (
+                ControlField::I {
+                    ns: Seq::new(0, Modulus::Mod8).unwrap(),
+                    nr: Seq::new(0, Modulus::Mod8).unwrap(),
+                    poll: Poll::NoPoll,
+                },
+                b"one".to_vec()
+            ),
+        ],
+        "the poll is answered, and what the master has not acknowledged goes again"
     );
+    assert_eq!(ctx.dama(), Dama::UnderMaster { unanswered: 1 });
+
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(poll(1)));
+    assert!(matches!(link, Link::Connected(_)), "{link}");
+    assert_eq!(
+        said(&effects.transmit),
+        vec![(
+            ControlField::S {
+                kind: SupervisoryKind::Rr,
+                nr: Seq::new(0, Modulus::Mod8).unwrap(),
+                poll_final: PollFinal::Final(Final::Final),
+            },
+            vec![]
+        )]
+    );
+    assert_eq!(ctx.dama(), Dama::UnderMaster { unanswered: 0 });
+
+    let (link, effects) = link.handle(&mut ctx, data(b"two"));
+    assert_eq!(effects.indications, vec![], "taken, not handed back");
+    assert_eq!(effects.transmit, vec![]);
+    assert!(link.holding());
 }

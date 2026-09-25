@@ -658,7 +658,9 @@ busy, as a response with F set at V(R); that is any acknowledgment
 T2 owed, so none stays owed.  Timer recovery answers the peer's
 polls the same way and takes only a *response* with F set as its
 own recovery.  Without this two nodes that lose a frame at the same
-time stay in timer recovery for good, each polling the other.  The
+time stay in timer recovery for good, each polling the other.  On a
+DAMA slave port a master's first frame on the link ends recovery
+too (see DAMA slave, below).  The
 response that ends recovery with frames still unacknowledged sends
 them again from V(A), the SDL's "invoke retransmission", with T1
 running on them (`TimerRecovery::on_final_response`); without that
@@ -2819,6 +2821,26 @@ a master, the poll being what sends again; T2 still builds the
 acknowledgment it owes, which waits for a turn; and T3 expiring means
 the master stopped polling, so the link ends, as it does after N2 turns
 in which the master acknowledged nothing.
+
+A link that T1 or T3 put in timer recovery before the master's first
+frame leaves it for Connected when that frame arrives
+(`Link::mastered`, ukza-831.68), before the frame is handled.  Under a
+master there is no timer recovery: T1 and T3 cannot start it, and the
+poll does its work, sending again from V(A) what the master has not
+acknowledged.  Left in recovery, the link refused all data and took
+the master's polls, which are commands, as no end to it, until N2
+polls gave up on the link.  Linux's DAMA slave has the same shape:
+`ax25_ds_frame_in` and `ax25_ds_t1_timeout` know states 1 to 3 and
+no state 4, and `ax25_ds_enquiry_response` requeues what is
+unacknowledged on each poll.  Its switch from the standard machine
+does not handle a link already in state 4, whose frames then match
+no state and are dropped.  The master starts with its full N2 polls,
+the count of unanswered polls starting at zero.  The retry count,
+the round trip being timed and the T1 left running from recovery
+stay as they were: under a master nothing reads them, T1 expiring
+being ignored and nothing being timed.  Neither AX.25 2.2, which
+leaves the reserved address bits to agreement, nor LinBPQ, which
+has no DAMA slave, says anything about this case.
 
 The link state machine holds all of this behind `LinkContext::dama`,
 and `Link::handle` is the one gate.  The switch tells a port's other

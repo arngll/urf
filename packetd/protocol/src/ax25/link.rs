@@ -151,6 +151,27 @@ impl Link {
         }
     }
 
+    /// The link after the master's first frame on it, which puts the
+    /// link under the master (ukza-831.68).
+    ///
+    /// A link in timer recovery leaves it for Connected: under a
+    /// master the poll is what sends again what the master has not
+    /// acknowledged, and T1 says nothing.  The master starts with its
+    /// full N2 polls.  Any other event, or a port already under a
+    /// master, leaves the link as it is.
+    fn mastered(self, ctx: &mut LinkContext, event: &Event) -> Link {
+        let first = matches!(event, Event::FrameReceived(frame) if frame.from_dama_master())
+            && ctx.dama == Dama::Slave;
+        if !first {
+            return self;
+        }
+        ctx.dama = Dama::UnderMaster { unanswered: 0 };
+        match self {
+            Link::TimerRecovery(tr) => Link::Connected(tr.inner),
+            link => link,
+        }
+    }
+
     /// Dispatch on a port that is a DAMA slave: the master says when
     /// the link may transmit (ukza-aqi.23).
     ///
@@ -158,19 +179,17 @@ impl Link {
     /// this link or another of the port's; the turn takes the answer
     /// first, then the data, then what the master has not
     /// acknowledged.  Its own T1 and T2 say nothing while a master
-    /// polls, and T3 expiring means the master is gone.
+    /// polls, and T3 expiring means the master is gone.  A link in
+    /// timer recovery when the master first speaks leaves it
+    /// ([`mastered`](Self::mastered)).
     fn under_dama(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
-        if matches!(&event, Event::FrameReceived(frame) if frame.from_dama_master())
-            && ctx.dama == Dama::Slave
-        {
-            ctx.dama = Dama::UnderMaster { unanswered: 0 };
-        }
+        let link = self.mastered(ctx, &event);
         let Dama::UnderMaster { unanswered } = ctx.dama else {
             // No master has spoken on this link: standard AX.25, and a
             // poll heard elsewhere is not this link's business.
             return match event {
-                Event::Polled => (self, Effects::EMPTY),
-                event => self.dispatched(ctx, event),
+                Event::Polled => (link, Effects::EMPTY),
+                event => link.dispatched(ctx, event),
             };
         };
         let polled = match &event {
@@ -182,33 +201,33 @@ impl Link {
             // The master's poll is what sends again what it has not
             // acknowledged, so T1 says nothing.  T2 still builds the
             // acknowledgment it owes; the turn is what sends it.
-            Event::T1Expired => return (self, Effects::EMPTY),
+            Event::T1Expired => return (link, Effects::EMPTY),
             // No master has polled for as long as a link may be idle:
             // it is gone, and the link with it.
             Event::T3Expired => return gone(),
             _ => {}
         }
-        let (link, mut effects) = match event {
+        let (mut link, mut effects) = match event {
             // A master polled another link of the port: this one sends
             // what it holds, and its idle timer starts over, a master
             // having spoken.
             Event::Polled => (
-                self,
+                link,
                 Effects {
                     timers: Timers::start(TimerId::T3, ctx.params.idle_timeout),
                     ..Effects::EMPTY
                 },
             ),
-            event => self.dispatch(ctx, event),
+            event => link.dispatch(ctx, event),
         };
         // T1 says nothing under a master, so nothing is timed for it.
         effects.round_trip = RoundTrip::None;
-        let mut link = link;
-        let Some(w) = link.windows_mut() else {
+        let Some(up) = link.connected_mut() else {
             // Not up: nothing is held, and what was composed in hand
             // goes as it is.
             return (link, effects);
         };
+        let w = &mut up.windows;
         // A frame composed in hand goes in the window with the rest:
         // under a master nothing leaves until the turn comes.
         for frame in std::mem::take(&mut effects.transmit) {
@@ -233,7 +252,7 @@ impl Link {
                 // turn's frames go with it, but what the master sent
                 // that the session has not taken is handed out rather
                 // than dropped with the state (ukza-6tc.6).
-                let undelivered = link.undelivered();
+                let undelivered = up.undelivered();
                 let (next, mut end) = gone();
                 end.indications.splice(..0, undelivered);
                 return (next, end);
@@ -296,16 +315,6 @@ impl Link {
     /// are told apart here rather than in the effects (ukza-6tc.3).
     pub fn holding(&self) -> bool {
         self.windows().is_some_and(|w| w.tx.holding())
-    }
-
-    /// What the session has not taken, as the indications a teardown
-    /// hands out.  Empty on a link that is not up.
-    fn undelivered(&mut self) -> Vec<Indication> {
-        match self {
-            Self::Connected(s) => s.undelivered(),
-            Self::TimerRecovery(s) => s.inner.undelivered(),
-            _ => Vec::new(),
-        }
     }
 
     /// Dispatch an event to the current state, returning the new state
