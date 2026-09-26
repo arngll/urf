@@ -1707,6 +1707,53 @@ fn recv_window_out_of_order_buffered_rej() {
 }
 
 #[test]
+fn the_frame_a_rej_asked_for_clears_the_exception_so_the_next_loss_is_rejected_too() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let rej = |nr| {
+        Frame::response_s(
+            ctx.remote_id,
+            ctx.local_id,
+            SupervisoryKind::Rej,
+            Seq::new(nr, Modulus::Mod8).unwrap(),
+            Final::NotFinal,
+        )
+    };
+
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
+    assert_eq!(conn.take_frames(), vec![rej(0)]);
+
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+    assert!(!conn.conditions.reject_exception);
+    assert_eq!(conn.take_frames(), vec![]);
+
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"d"));
+    assert_eq!(conn.take_frames(), vec![rej(2)]);
+    assert!(conn.conditions.reject_exception);
+}
+
+#[test]
+fn the_peers_rej_leaves_our_reject_exception_standing() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
+    let _ = conn.take_frames();
+
+    let peers_rej = Frame::response_s(
+        ctx.local_id,
+        ctx.remote_id,
+        SupervisoryKind::Rej,
+        Seq::zero(Modulus::Mod8),
+        Final::NotFinal,
+    );
+    let _ = conn.on_s_frame(&ctx, &peers_rej);
+    assert!(conn.conditions.reject_exception);
+
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
+    assert_eq!(conn.take_frames(), vec![]);
+}
+
+#[test]
 fn recv_window_below_low_sends_rr() {
     // N(S) below low (already consumed) → RR(low).
     let ctx = test_ctx();

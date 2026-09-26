@@ -2815,6 +2815,10 @@ After processing N(R) to acknowledge outgoing frames:
    N(R).  At k ≤ M/2 the band is empty and nothing changes; at k = 7
    and mod 8 the link is go-back-N, as AX.25 2.0 is.
 3. **Within window** — capture old `high`, call `insert(ns, data)`:
+   - **N(S) = V(R):** the frame a REJ asked for, if one stands, so
+     `reject_exception` clears (4.3.2.3, SDL C4.4c) and the next
+     loss is rejected in its turn.  Nothing else clears it; the
+     peer's REJ is about our frames, not this one.
    - **REJ mode:** if `ReceiveWindow::has_gap()` (any `None` slot
      in `[low, high)`) and `!reject_exception`, send REJ(`low`),
      set `reject_exception`.

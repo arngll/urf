@@ -1288,7 +1288,6 @@ impl Connected {
             SupervisoryKind::Rnr => self.peer_busy(ctx),
             SupervisoryKind::Rej => {
                 self.exit_tx_busy();
-                self.conditions.reject_exception = false;
                 // A REJ has the rest sent again at once, which is its
                 // point: recovery from one frame lost or out of order
                 // without waiting for T1.  A peer that answers every
@@ -1438,7 +1437,14 @@ impl Connected {
             };
         }
 
-        // Insert into the window.
+        self.file(ctx, frame, ns)
+    }
+
+    /// File an I-frame whose N(S) is within the receive window, and
+    /// send what it calls for: REJ or SREJ for a gap, RNR where it
+    /// fills the window.
+    fn file(&mut self, ctx: &LinkContext, frame: &Frame, ns: Seq) -> WindowEffects {
+        let in_sequence = ns == self.windows.rx.vr();
         let old_high = self.windows.rx.high();
         // I-frames always have a PID; default to NoLayer3 defensively.
         let pid = frame.pid.unwrap_or(super::Pid::NoLayer3);
@@ -1453,6 +1459,12 @@ impl Connected {
         // read would look, to the peer, exactly like the frame having
         // been lost.
         self.conditions.ack_pending = true;
+
+        // The frame V(R) waited for ends the reject exception, so the
+        // next loss is rejected in its turn (4.3.2.3, SDL C4.4c).
+        if in_sequence {
+            self.conditions.reject_exception = false;
+        }
 
         // Check for gaps requiring reject.
         self.reject_response(ctx, ns, old_high);
