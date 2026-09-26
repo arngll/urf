@@ -42711,7 +42711,7 @@
       "code_lines": 13,
       "cognitive_complexity": 1,
       "containing_type": "",
-      "cyclomatic_complexity": 6,
+      "cyclomatic_complexity": 7,
       "file": "src/main.rs",
       "name": "main",
       "root": "ttylinkd"
