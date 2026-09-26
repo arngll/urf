@@ -124,7 +124,7 @@ impl Disposition {
 /// Errors that can occur while parsing a proposal line.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum ProposalError {
-    /// The format prefix is not `FA` or `FB`.
+    /// The format prefix is not `FA`, `FB` or `FC`.
     #[error("invalid proposal format: {0}")]
     InvalidFormat(String),
     /// A required field is missing or cannot be parsed.
@@ -193,7 +193,6 @@ pub(crate) fn parse_proposal_line(line: &str) -> Result<Proposal, ProposalError>
         .parse_next(&mut input)
         .unwrap_or_default();
     match prefix {
-        "" => Err(ProposalError::MissingField("empty line".into())),
         "FA" => message_proposal(Kind::Ascii, &mut input),
         "FB" => message_proposal(Kind::Binary, &mut input),
         "FC" => encapsulated_proposal(&mut input),

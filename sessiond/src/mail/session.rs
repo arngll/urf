@@ -571,14 +571,20 @@ impl ReceivingProposals {
         }
 
         // Try to parse as a proposal.
-        let mut actions = Vec::new();
-        if let Ok(prop) = proposal::parse_proposal_line(line) {
-            self.checksum.add_line(line);
-            self.rx_proposals.push(prop);
-            actions = self.confirmed();
+        match proposal::parse_proposal_line(line) {
+            Ok(prop) => {
+                self.checksum.add_line(line);
+                self.rx_proposals.push(prop);
+                (self.confirmed(), self.into())
+            }
+            Err(proposal::ProposalError::InvalidFormat(_)) => (Vec::new(), self.into()),
+            Err(e) => {
+                let mut actions = self.confirmed();
+                actions.push(FwdAction::Send(b"*** the proposal is malformed\r".to_vec()));
+                actions.push(FwdAction::Error(Error::Proposal(e)));
+                (actions, Transition::Done(End::Disconnect))
+            }
         }
-
-        (actions, Transition::Line(LinePhase::ReceivingProposals(self)))
     }
 
     fn confirmed(&mut self) -> Vec<FwdAction> {

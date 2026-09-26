@@ -700,7 +700,6 @@ fn a_wrong_proposal_checksum_ends_the_session() {
 }
 
 #[test]
-#[ignore = "usrv-6so.189.38"]
 fn a_proposal_short_of_its_bid_ends_the_session() {
     let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello world");
     let (_, next) = after_fs(vec![entry], "FS +");

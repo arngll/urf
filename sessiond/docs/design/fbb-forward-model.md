@@ -125,19 +125,21 @@ missing (`FBBRoutines.c` 584-597) and checks every BID with
 Neither derives a key from the other fields, and none would do: the
 sender, recipient, address and size of two different messages can
 agree.  `proposal::Message` and `Proposal::Encapsulated` hold a `Bid`,
-not an `Option`, and usrv's parser refuses a proposal line short of its
-BID field.  A message usrv proposes that was stored without a BID is
-given `<number>_<BBS call>`, the BID LinBPQ gives its own messages
-(`Housekeeping.c` 998).
+not an `Option`; usrv's parser refuses a proposal line short of its BID
+field, and the session ends on it.  A message usrv proposes that was
+stored without a BID is given `<number>_<BBS call>`, the BID LinBPQ
+gives its own messages (`Housekeeping.c` 998).
 
 ## Out of scope
 
 Restart offsets (`!offset`, `A`), which usrv answers but never asks
-for; the body codecs; the `F>` checksum, whose failure ends a session
-as a lost link does; DIDADIT (usrv-6so.189.33) and MBL
-(usrv-6so.189.34); more than two BBSes, simultaneous sessions, call
-collisions and LinBPQ's TempBID `=`; routing; connect scripts, forward
-times, reverse calls, idle timers and ABTP.
+for; the body codecs; the `F>` checksum and a proposal line that does
+not parse (usrv-6so.189.38), either of which ends the session as a lost
+link does once the partner's turn has served as the receipt; DIDADIT
+(usrv-6so.189.33) and MBL (usrv-6so.189.34); more than two BBSes,
+simultaneous sessions, call collisions and LinBPQ's TempBID `=`;
+routing; connect scripts, forward times, reverse calls, idle timers and
+ABTP.
 
 ## The code
 
