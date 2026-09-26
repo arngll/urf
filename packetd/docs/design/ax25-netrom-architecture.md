@@ -28,7 +28,7 @@ protocols over ARNGLL are deferred.
 | Protocols | AX.25 (v2.0/v2.2) + ARNGLL | Multi-protocol from day one keeps abstractions honest |
 | Port topology | Multi-port, static config, protocol-agnostic | Ports are the operator's: numbered and named in config, each on one channel of one modem in the `modem` table |
 | Config format | KDL | Consistent with timberwolf |
-| AX.25 version | v2.2 with automatic v2.0 fallback | Full spec compliance; Linux interop via fallback |
+| AX.25 version | v2.2, negotiated by XID before connecting; v2.0 where the peer refuses or ignores the XID | 6.3.2 of the 2017 revision; Linux answers XID with DM and gets modulo 8, or modulo 128 under `v20+` |
 | Workspace | Two crates: `protocol` (lib) + `ukza` (bin) | Functional core / imperative shell |
 | Concurrency | OS threads for ports and links; one tokio runtime, owned by `main`, for the modem client and the session server | Simple, debuggable; tonic requires tokio anyway |
 | Digipeat/relay | Pure functions in protocol crate | Stateless frame transformation, per-protocol |
@@ -565,9 +565,10 @@ type says which of the two is out.
 
 1. Send the XID command with what this station can do
    (`XidParams::capabilities`), enter `XidSent`, start T1.  Nothing is
-   committed to: no SABM(E) is out, so there is no request a stale
-   answer could complete and no second modulus for one to choose
-   between.
+   committed to: no SABM(E) of this call is out, and the call asks for
+   one modulus.  A frame from an earlier call can still be in flight,
+   and nothing in a U frame tells it from this call's; see "Both ends
+   calling at once" below.
 2. XID response received → both stations are v2.2, and
    `XidParams::negotiate` says what they agree to: modulus, window
    size, I-field length, ack timer, retries, HDLC optional functions.
@@ -726,14 +727,20 @@ Both ends calling at once: the peer's SABM(E) while ours is out is
 answered with UA at the modulus we asked for, and that request is
 the link.  Ours is abandoned rather than retransmitted
 (`Asking::on_peer_same`, reached from `SabmeSent` by the peer's SABME
-and from `SabmSent` by its SABM), and a
-v2.2 link negotiates from there exactly as it would have on the
-peer's UA, XID and all.  At another modulus the two asked each other
-for different things, and 6.3.6.2 leaves no choice: both ends enter
-the disconnected state and send DM, so ours goes with it
-(`Asking::on_peer_other`, reached from `SabmeSent` by the peer's SABM
-and from `SabmSent` by its SABME, whose next state is
+and from `SabmSent` by its SABM), and the link is up at that modulus
+exactly as it would have been on the peer's UA.  At another modulus
+the two asked each other for different things, and 6.3.6.2's text
+has both ends enter the disconnected state and send DM, so ours goes
+with it (`Asking::on_peer_other`, reached from `SabmeSent` by the
+peer's SABM and from `SabmSent` by its SABME, whose next state is
 `Disconnected`).  The session hears the disconnect and may call again.
+
+The SDL does not agree with that text.  C4.2 has state 1, SABM sent,
+answer a SABME with DM and go to state 5, and C4.6b has state 5, SABME
+sent, answer a SABM with UA, set version 2.0 and go to state 1.  Linux
+(`ax25_std_state1_machine`) answers either request with UA, takes the
+peer's modulus and keeps its own request out.  The code follows the
+text.
 
 Which request is out is the state's type rather than a field in it.
 `SabmSent` and `SabmeSent` are `Asking<Sabm>` and `Asking<Sabme>`,
@@ -745,40 +752,38 @@ transition someone has to write on purpose -- `Asking::on_dm` and
 `Asking::on_t1_expired` are the only two places it could happen, and
 neither does.  Before this the two were one struct with a mutable
 `modulus` field, and rewriting that field in place is what put two
-candidate moduli in one session.
+candidate moduli in one session.  What the type cannot do is tell a UA
+to this request from a UA to an earlier one: a UA carries no modulus,
+and `Asking::on_ua` takes any.
 
-Taking the peer's request departs from the SDL's state 2, which
-keeps our own request outstanding, so the three candidate
-behaviors were compared in
+Taking the peer's request departs from both the text and the SDL,
+whose states 1 and 5 (C4.2, C4.6b) answer the same request with UA
+and keep our own outstanding, as LinBPQ does while its SABM is out
+(L2STATE 2).  So the three candidate behaviors were compared in
 [ax25_collision.tla](/docs/formal/ax25_collision.tla) before the
-code changed: keep ours out and let T1 send it again, take the
-request we answered, or take it at T1 instead.  Only taking it
-brings the pair up after a lost SABM(E) with no T1 expiry, and none of the three invents a reset: in every trace a
-reset follows a loss or a T1.  Two ukza whose first SABME is lost
-took a full T1 to come up, one's link waiting on the other's retry,
-and come up at once now
+code changed: keep ours out and let T1 send it again (`Sdl`), take the
+request we answered (`Adopt`), or take it at T1 instead (`AdoptOnT1`).
+Only taking it brings the pair up after a lost SABM(E) with no T1
+expiry (`ax25_collision_adopt_recovers.cfg` finds it;
+`ax25_collision_sdl.cfg` and `ax25_collision_adopt_on_t1.cfg` hold
+`NoQuietRecovery`), and none of the three invents a reset:
+`NoResetWithoutLossOrT1` holds under all three.  Two ukza whose first
+SABME is lost took a full T1 to come up, one's link waiting on the
+other's retry, and come up at once now
 (`two_inp3_neighbors_come_up_when_the_first_sabme_is_lost`, six
 seconds to a fifth of one).
 
-Disconnecting on the mismatched collision has a price the model can
-state.  Bounding the channel to two T1 expiries used to buy agreement
-on the modulus outright, our own request staying out; it buys nothing
-now, because a station in the disconnected state may call again at 128
-while the UA to the SABME it abandoned is still in the channel, take
-that UA for the answer to the new request, and come up at 128 against a
-far end the fallback's SABM reset to 8.  So agreement is not an
-invariant at any delay (the `timely` configuration is now a
-counterexample rather than a proof), and what closes the harm is the
-same thing that closed it before: the modulus is not trusted until a
-sequenced frame reads at it, and nothing outside the window is
-tolerated once it is (the `strict` configuration, ukza-gbq).
+Disconnecting on the different-request collision follows the text
+over the SDL and over Linux, and has a price the model states: both
+ends are in the disconnected state with each other's requests and
+answers still in the channel, which is where ukza-831.96.71 begins.
 
 Agreement on the modulus is mutual and positive, and the specification
 never mixes them: 4.3.3.2 has the UA to a SABME be acceptance of
 modulo 128, a station that cannot take one answering DM, or FRMR if it
-is older than 2.2.  What mixes them here is ours: opening with SABME
-and falling back to SABM puts two candidate moduli in one session, and
-a stale answer can complete the wrong one.
+is older than 2.2.  What mixed them here was ours: opening with SABME
+and falling back to SABM put two candidate moduli in one session, and
+a stale answer could complete the wrong one.
 
 When to negotiate was read the other way here until 2026-09-09.  The
 1998 text has parameter negotiation occur "at any time"; the 2017
@@ -804,29 +809,27 @@ what takes JNOS2 into the firestorm its own `lapb.c` describes.  This
 was silently discarded until the collision model was read against the
 specification and turned out to be the one that had it right.
 
-The modulus a link runs at needs no confirming, because the type of the
-state it came up from is what says it.  `Connected` is reached from
-`SabmSent`, from `SabmeSent`, or by answering a peer's SABM or SABME,
-and each of those four settles one modulus and one only; the windows
-are built at it and every sequence number is read at it.  There is no
-second candidate to be wrong about.
+The modulus a link runs at is the one its state type says.
+`Connected` is reached from `SabmSent`, from `SabmeSent`, or by
+answering a peer's SABM or SABME, and each of those four settles one
+modulus; the windows are built at it and every sequence number is read
+at it.  Within one call there is one candidate.  Across calls there is
+not: a request or an answer from an earlier call that outlives it is
+taken by the next, since AX.25 gives a U frame no identifier and a
+connection no incarnation number, and the ends can come up at different
+moduli (ukza-831.96.71, below).
 
-It was not always so.  While a station opened with SABME and fell back
-to SABM, a request or an answer that outlived what asked for it could
-bring one end up alone at a modulus the other was not at -- AX.25 gives
-a U frame no identifier and a connection no incarnation number -- so a
-link came up unconfirmed and would not tolerate an N(R) outside the
-window until a sequenced frame had read at its modulus.  Negotiating
-first removed the second candidate, and the model measured what that
-was worth: with `Fallback` FALSE,
-`NoFrameIsReadAtTheWrongWidth` holds with `Confirm` FALSE, the stale
-guard off and every N(R) let by (`ax25_collision_negotiated.cfg`).  So
-the flag did nothing and came out; `Confirm` stays in the model
-as the record of what was tried.  No other implementation confirms
-either: Direwolf's caller applies whatever its XID answer says and its
-own comment reads "Disaster if aren't agreeing on this", Linux's
-`net/ax25` has no XID at all and takes the modulus from the SABM(E), and
-LinBPQ never runs mod 128 to begin with.
+While a station opened with SABME and fell back to SABM, the same thing
+happened within one call, so a link came up unconfirmed and would not
+tolerate an N(R) outside the window until a sequenced frame had read at
+its modulus.  Negotiating first removed the second candidate within a
+call, and the confirmation came out.  The strict N(R) check is not a
+substitute: a frame of one width read at the other can carry an N(R)
+inside the window.  No other implementation confirms either: Direwolf's
+caller applies whatever its XID answer says and its own comment reads
+"Disaster if aren't agreeing on this", Linux's `net/ax25` has no XID at
+all and takes the modulus from the SABM(E), and LinBPQ never runs mod
+128 to begin with.
 
 An N(R) a link cannot account for is error J, as the specification
 says.  Letting it by, as Direwolf and ubpq do for buggy TNCs, was the
@@ -851,23 +854,28 @@ window be empty and read from zero too, which is what
 a link in timer recovery answer one as the code does (ukza-831.96.25).
 
 The model is where the fallback was measured and where it was decided
-against.  It says the pair cannot have agreement on the modulus over a
-channel that holds a frame past two T1 expiries *while a station
+against.  It said the pair could not have agreement on the modulus over
+a channel that holds a frame past two T1 expiries *while a station
 abandons one request for another*: the abandoned SABME stays on the air,
 a station with no link takes it, as every connection begins, and comes
-up at 128 while the sender runs at 8.  The answers go stale the same
-way, a UA left over from an attempt that gave up completing a later
-request.  AX.25 gives a U frame no identifier and a connection no
-incarnation number, so neither end can tell a request or an answer its
-sender has given up on from the one it waits for.  Two things were put
-to the model and neither worked: the guard that refuses an answer to an
-abandoned request changed nothing (`StaleGuard`), and bounding how long
-the channel holds a frame bought agreement at two T1 expiries and
-nothing at three (the `timely` and `stale` configurations).  What did
-work was not asking twice.  With `Fallback` FALSE the invariants hold
-with every other knob at its least helpful setting
-(`ax25_collision_negotiated.cfg`), and the eight configurations that set
-it TRUE are kept as the evidence for why the code no longer does.
+up at 128 while the sender runs at 8.  Two things were put to the model
+and neither worked: a guard that refuses an answer to an abandoned
+request, and bounding how long the channel holds a frame.  What did work
+was not asking twice.  The configurations that measured it modeled code
+that no longer exists, and are kept in the history rather than the
+tree: `docs/formal/ax25_collision*.cfg` at commit 59c7fbac, with their
+knobs `Fallback`, `StaleGuard`, `Confirm` and `Tolerant`.
+
+Not asking twice within a call is not the whole of it.  The model as it
+stands, the code's XID first, any UA taken for the request out and the
+other states as they are, finds the same disagreement across calls once
+a frame can outlive one T1 expiry (`ax25_collision_stale.cfg` and
+`ax25_collision_misread.cfg`, ukza-831.96.71): two stations collide
+with different requests and both disconnect, the DM that refused one
+turns the next XID into a SABM, and the UA answering an abandoned SABME
+completes that SABM, one end up at 128 and the other at 8.  Over a
+channel that holds nothing across a T1 expiry the invariants hold
+(`ax25_collision_adopt.cfg`).
 
 A peer that will not take a SABME says so with DM, and older
 implementations say it with FRMR reporting the control field they
@@ -2706,8 +2714,11 @@ SABM(E) of the link's own kind before the peer's first I frame is the
 peer asking again because the UA was lost, as LinBPQ takes it
 (L2Code.c, a SABM on an existing session, case 4): it is answered
 again and nothing is reset, the peer having acknowledged and sent
-nothing (ukza-831.57).  What a later reset does to copies from before
-it is not covered: the counts start again with the windows.
+nothing (ukza-831.57); `ax25_collision.tla` checks the rule as
+`NoStaleReset`, which fails without it
+(`ax25_collision_copies_reset.cfg`).  What a later reset does to
+copies from before it is not covered: the counts start again with the
+windows.
 
 #### Session consumption
 
