@@ -24,6 +24,20 @@
 \* acknowledgment is forgotten no sooner than a lifetime after it was
 \* taken.  That is what the implementation does.
 \*
+\* The guard is the sender's, and it protects two things: the receiver
+\* at the other end, which then never keeps a number that has a copy of
+\* an earlier use in flight, and its own sender, which then never takes
+\* a stale N(R) inside its window.  Nothing at a receiver can do it:
+\* the only filter the code's receiver has is the ambiguous band
+\* [M - k, k) (state.rs, on_i_ns), empty for k <= M/2, and a frame in
+\* the window is kept whoever sent it.  So a link whose ends both guard
+\* is protected both ways, and a link to a peer that does not -- LinBPQ
+\* and Linux keep no frame lifetime -- is protected in what we send and
+\* not in what we receive: a stale copy of the peer's I frame can still
+\* be kept and handed up in a later frame's place.  Both ends must
+\* guard.  The unguarded configuration is such a peer's sender, and
+\* the receiver here is ours.
+\*
 \* The channel is a bag of copies: the same frame at the same age is
 \* one entry with a count.  A copy nobody takes ages out, which is how
 \* the channel loses one.

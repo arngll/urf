@@ -2707,7 +2707,23 @@ should be the medium's and no longer, and modulo 128 is the better
 answer where both ends have it.  A port that declares none runs as before.
 `docs/formal/ax25_frame_lifetime.tla` models the channel: without the
 guard TLC finds the loss, and it showed the bound must be strictly
-less than the modulus.  A copy of the SABM(E) that
+less than the modulus.
+
+The guard is the sender's, and it protects two things: the receiver
+at the other end, which then never holds a number with a copy of an
+earlier use of it in flight, and its own sender, which then never
+takes a stale N(R) inside its window.  Nothing at a receiver can do
+it.  The only filter our receiver has is the ambiguous band
+[M - k, k) (`Connected::on_i_ns`), which is empty for k <= M/2, and
+a frame inside the window is kept whoever sent it.  So a link whose
+ends both guard is protected both ways, and a link to a peer that
+does not -- LinBPQ and Linux keep no frame lifetime -- is protected in
+what we send and not in what we receive: a stale copy of the peer's
+I frame can still be kept and handed up in a later frame's place.
+Both ends must guard.  `ax25_frame_lifetime_unguarded.cfg` is that
+peer's sender, and TLC finds the loss there.
+
+A copy of the SABM(E) that
 brought a link up is answered again and does not start it over, for
 two turns of the lifetime timer (ukza-831.49).  Whatever the port, a
 SABM(E) of the link's own kind before the peer's first I frame is the
