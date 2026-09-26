@@ -1006,7 +1006,7 @@
   "src/main.rs::::rose_of": [2,0,14],
   "src/main.rs::::router_of": [2,1,18],
   "src/main.rs::::spawn_ports": [3,3,24],
-  "src/main.rs::::switch_over": [1,6,22],
+  "src/main.rs::::switch_over": [1,7,22],
   "src/main.rs::::watch_modems": [6,17,39],
   "src/main.rs::::wind_down": [6,5,28],
   "src/metrics.rs::::count": [1,0,3],
