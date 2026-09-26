@@ -1,1 +1,17 @@
-{}
+{
+  "channel_access.cfg": {"spec":"channel_access","expect":"holds"},
+  "channel_access_collides.cfg": {"spec":"channel_access","expect":"violates","invariant":"CollisionFree"},
+  "channel_access_direwolf.cfg": {"spec":"channel_access","expect":"holds"},
+  "channel_access_edge_triggered.cfg": {"spec":"channel_access","expect":"violates","invariant":"EveryQueuedFrameIsSent"},
+  "channel_access_foreign.cfg": {"spec":"channel_access","expect":"holds"},
+  "channel_access_full_duplex.cfg": {"spec":"channel_access","expect":"holds"},
+  "channel_access_hidden.cfg": {"spec":"channel_access","expect":"violates","invariant":"CollisionsStartTogether"},
+  "channel_access_ignores_dcd.cfg": {"spec":"channel_access","expect":"violates","invariant":"KeysOnlyOnAClearChannel"},
+  "channel_access_no_key_limit.cfg": {"spec":"channel_access","expect":"violates","invariant":"KeyTimeIsBounded"},
+  "channel_access_no_tx_delay.cfg": {"spec":"channel_access","expect":"violates","invariant":"FramesWaitForTxDelay"},
+  "channel_access_one_frame_per_key.cfg": {"spec":"channel_access","expect":"violates","invariant":"KeyedUntilDrained"},
+  "channel_access_sent.cfg": {"spec":"channel_access","expect":"holds"},
+  "channel_access_skips_tail.cfg": {"spec":"channel_access","expect":"violates","invariant":"UnkeysOnlyAfterTheTail"},
+  "channel_access_takes_any_frame.cfg": {"spec":"channel_access","expect":"violates","invariant":"SentInQueueOrder"},
+  "channel_access_unkeys_on_handoff.cfg": {"spec":"channel_access","expect":"violates","invariant":"NothingPlaysUnkeyed"}
+}
