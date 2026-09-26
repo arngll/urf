@@ -27346,9 +27346,9 @@
     },
     {
       "code_lines": 50,
-      "cognitive_complexity": 9,
+      "cognitive_complexity": 12,
       "containing_type": "",
-      "cyclomatic_complexity": 8,
+      "cyclomatic_complexity": 9,
       "file": "core/services/convers.rs",
       "name": "run",
       "root": "src"
