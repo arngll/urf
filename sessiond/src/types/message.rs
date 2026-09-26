@@ -649,6 +649,30 @@ pub(crate) enum Selection {
     Listed(Vec<Header>),
 }
 
+impl Selection {
+    pub(crate) fn killed(&self) -> bool {
+        match self {
+            Self::Status(Status::Killed) => true,
+            Self::And(a, b) | Self::Or(a, b) => a.killed() || b.killed(),
+            Self::Last(_, of) | Self::Reversed(of) => of.killed(),
+            Self::Listed(headers) => headers.iter().any(|h| h.killed),
+            Self::All
+            | Self::New
+            | Self::Mine
+            | Self::Ids(_)
+            | Self::From(_)
+            | Self::To(_)
+            | Self::At(_)
+            | Self::Kind(_)
+            | Self::Status(_)
+            | Self::Bulletins(_)
+            | Self::OlderThan(_)
+            | Self::Since(_)
+            | Self::Not(_) => false,
+        }
+    }
+}
+
 /// Why a message list literal is not one.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0} is not a message list")]

@@ -183,8 +183,8 @@ impl Bbs {
     /// List all message headers (non-killed), optionally limited.
     ///
     /// Updates `last_listed` to the highest ID returned.
-    fn shown(&self, header: &message::Header) -> bool {
-        !header.killed && header.readable_by(&self.operator, self.is_sysop)
+    fn shown(&self, header: &message::Header, killed: bool) -> bool {
+        header.killed == killed && header.readable_by(&self.operator, self.is_sysop)
     }
 
     /// The messages `which` selects, of those the user may see, in
@@ -194,8 +194,12 @@ impl Bbs {
         &self,
         which: &message::Selection,
     ) -> Result<Vec<message::Header>, StoreError> {
-        let all: Vec<message::Header> =
-            self.messages.all_headers()?.into_iter().filter(|h| self.shown(h)).collect();
+        let all: Vec<message::Header> = self
+            .messages
+            .all_headers()?
+            .into_iter()
+            .filter(|h| self.shown(h, which.killed()))
+            .collect();
         Ok(self.pick(which, &all))
     }
 

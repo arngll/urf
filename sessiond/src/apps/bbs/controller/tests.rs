@@ -298,7 +298,6 @@ async fn another_operators_message_is_the_sysops_to_kill_and_not_ours() {
 }
 
 #[tokio::test]
-#[ignore]
 async fn a_killed_message_is_listed_by_status_k_and_by_nothing_else() {
     let (mut sysop, store) = test_bbs_as("N7LEM", true);
     let kept = seed_message(&store, message::Type::Personal, "VK2DOT", "W1AW", "", "Kept", "body");
