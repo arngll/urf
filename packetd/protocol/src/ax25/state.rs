@@ -2665,6 +2665,16 @@ impl AwaitingRelease {
         self.release_confirmed()
     }
 
+    /// DISC received — the peer hung up as we did, and our DISCs
+    /// crossed.  Answer it UA and go on waiting for the answer to ours.
+    pub(crate) fn on_disc(self, ctx: &LinkContext, frame: &Frame) -> (Self, Effects) {
+        let effects = Effects {
+            transmit: vec![response_u_echoing(ctx, UnnumberedKind::Ua, frame)],
+            ..Effects::EMPTY
+        };
+        (self, effects)
+    }
+
     fn release_confirmed(self) -> (Disconnected, Effects) {
         let effects = Effects {
             timers: Timers::stop(TimerId::T1),

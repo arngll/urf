@@ -664,6 +664,13 @@ impl AwaitingRelease {
                     let (next, out) = s.on_dm(ctx, &frame);
                     (Link::Disconnected(next), out)
                 }
+                ControlField::U {
+                    kind: UnnumberedKind::Disc,
+                    ..
+                } => {
+                    let (next, out) = s.on_disc(ctx, &frame);
+                    (Link::AwaitingRelease(next), out)
+                }
                 _ => (Link::AwaitingRelease(s), Effects::EMPTY),
             },
             Event::T1Expired => retried(s.on_t1_expired(ctx), Link::AwaitingRelease),

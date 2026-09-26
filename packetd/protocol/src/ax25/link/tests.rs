@@ -1538,7 +1538,6 @@ fn awaiting_release_dm_received_disconnects() {
 /// answer to ours (AX.25 2.2 C4.3; JNOS2 does it, ukza-831.97), so the
 /// peer is not left to retry its DISC into silence.
 #[test]
-#[ignore = "specifies the answer to a crossing DISC"]
 fn awaiting_release_answers_a_crossing_disc_with_ua_and_keeps_waiting() {
     let mut ctx = test_ctx();
     let link = awaiting_release_link(&mut ctx);
