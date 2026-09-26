@@ -25,14 +25,16 @@ The link task runs a loop:
 
 ```
 loop {
-    connect (via CircuitMuxHandle / NetromHandle)
+    dial (via the Connector), or take a circuit answered for this link
     on success:
-        notify engine (LinkConnected)
+        notify engine (LinkTaskUp, or LinkAnswered)
         drain outbox → send non-expired messages
-        bridge loop: forward data bidirectionally
+        bridge loop: forward data bidirectionally, until the circuit
+            ends, the engine sends Close, or a newer answered circuit
+            replaces it
     on disconnect / failure:
         notify engine (LinkDisconnected / LinkConnectFailed)
-        sleep(backoff_delay)
+        sleep(backoff_delay), or wake for an answered circuit
         increment retry count
 }
 ```
@@ -50,18 +52,29 @@ The task owns:
   as `min(5s * 2^(n-1), 300s)`.  Reset to 0 on successful
   connection.
 
-- **Inbound channel** (`mpsc::Receiver<LinkMessage>`): receives
+- **Inbound channel** (`mpsc::Receiver<Outbound>`): receives
   outbound messages from the engine via the chat task.  The engine
   calls `send_to_link` which sends on the corresponding
-  `mpsc::Sender`.
+  `mpsc::Sender`.  `Outbound::Close` asks the task to end the
+  circuit once what is queued ahead of it is sent; one that arrives
+  while the link is down is dropped, so a replayed outbox cannot
+  close the next circuit.
+
+- **Answered channel** (`mpsc::Receiver<Circuit>`): a circuit from
+  this link's node, answered by the chat service.  The router asks
+  `Handle::answer`, which knows each configured link's node; a
+  caller that is not one is handed back and becomes a chat user.
+  As in LinBPQ's `rtloginl`, a newer circuit replaces the one the
+  task has: the engine's `link_answered` drops the old link's users
+  and nodes before it waits for the caller's `*RTL`.
 
 ### Chat task simplification
 
 The chat task:
 
 1. Spawns one link task per configured link at startup.
-2. Holds `mpsc::Sender<LinkMessage>` per link for outbound data.
-3. Receives `LinkConnected` / `LinkDisconnected` /
+2. Holds `mpsc::Sender<Outbound>` per link for outbound data.
+3. Receives `LinkTaskUp` / `LinkAnswered` / `LinkDisconnected` /
    `LinkConnectFailed` as commands from link tasks.
 4. Forwards those to the engine for state bookkeeping.
 5. No longer manages bridge tasks, retry scheduling, or the

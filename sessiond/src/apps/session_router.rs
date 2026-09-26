@@ -43,6 +43,18 @@ impl ServiceRouter {
         Self { destinations, machinery, auth, messages, mheard, chat }
     }
 
+    async fn answer_chat_link(
+        &self,
+        service: &Service,
+        caller: &station::Id,
+        circuit: Circuit,
+    ) -> Option<Circuit> {
+        match (service, &self.chat) {
+            (Service::Chat, Some(chat)) => chat.answer(caller, circuit).await.err(),
+            _ => Some(circuit),
+        }
+    }
+
     fn may_transmit_unproved(&self, info: &Info) -> bool {
         let Address::Socket(listener) = &info.local else { return true };
         self.machinery
@@ -122,12 +134,11 @@ impl Router for ServiceRouter {
             return Answered::Transfer;
         }
 
-        let initial = mode_for(
-            self.destinations.service_for(&info.local, info.service.as_ref()),
-            &user,
-            info.protocol,
-            self.machinery.maker.station(),
-        );
+        let service = self.destinations.service_for(&info.local, info.service.as_ref());
+        let Some(circuit) = self.answer_chat_link(&service, &user, circuit).await else {
+            return Answered::Transfer;
+        };
+        let initial = mode_for(service, &user, info.protocol, self.machinery.maker.station());
 
         let record = SessionRecord {
             remote: Some(info.remote.clone()),
@@ -488,7 +499,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_chat_link_s_node_calling_the_chat_service_is_answered_as_a_link() {
         let (ts, cancel) = crate::apps::test_helpers::spawn_station_with_config(chat_at_n7lem_4());
         let chat = chat_linked_to_vk2dot(cancel.clone());
@@ -506,7 +516,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_caller_at_the_chat_service_that_is_no_chat_link_is_a_chat_user() {
         let (ts, cancel) = crate::apps::test_helpers::spawn_station_with_config(chat_at_n7lem_4());
         let chat = chat_linked_to_vk2dot(cancel.clone());

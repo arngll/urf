@@ -638,10 +638,11 @@ impl Engine {
     /// The bridge task handles `\r`-delimited reassembly and parsing;
     /// the engine receives pre-parsed [`LinkMessage`] values.
     pub(crate) fn link_message_received(&mut self, link_id: LinkId, msg: LinkMessage) {
+        if self.find_link(link_id).is_some_and(|link| link.life.is_answering()) {
+            self.answering(link_id, &msg);
+            return;
+        }
         match msg {
-            LinkMessage::Handshake(ref text) if text == "*RTL" => {
-                self.handle_rtl(link_id);
-            }
             LinkMessage::Handshake(ref text) if text == "OK" => {
                 self.handle_ok(link_id);
             }
@@ -651,6 +652,14 @@ impl Engine {
             LinkMessage::Frame(frame) => {
                 self.process_control_frame(link_id, &frame);
             }
+        }
+    }
+
+    fn answering(&mut self, link_id: LinkId, msg: &LinkMessage) {
+        match msg {
+            LinkMessage::Handshake(text) if text == "*RTL" => self.handle_rtl(link_id),
+            LinkMessage::Handshake(text) if text.starts_with('[') && text.ends_with(']') => {}
+            _ => self.close_link(link_id, "Unexpected line on a chat link; disconnecting."),
         }
     }
 
@@ -666,7 +675,13 @@ impl Engine {
     }
 
     pub(crate) fn link_answered(&mut self, link_id: LinkId) {
-        todo!("{link_id:?}")
+        if self.find_link(link_id).is_some_and(|link| !link.life.is_idle()) {
+            self.link_disconnected(link_id);
+        }
+        if let Some(link) = self.find_link_mut(link_id) {
+            link.life = link.life.answering();
+            link.last_heard = Instant::now();
+        }
     }
 
     /// Link's L4 session disconnected. Clean up remote users/nodes from this link.
@@ -713,12 +728,26 @@ impl Engine {
 
     /// Process incoming *RTL handshake from a link.
     fn handle_rtl(&mut self, link_id: LinkId) {
-        self.send_to_link(link_id, "OK");
-        let greeted = self.find_link(link_id).is_some_and(|link| link.life.has_greeted());
-        if !greeted {
-            self.send_to_link(link_id, "*RTL");
+        let Some(link) = self.find_link(link_id) else { return };
+        let neighbor = self.config.links[link.config_index].id.clone();
+        if self.nodes.contains_key(&neighbor) {
+            let refusal =
+                format!("Link refused: {neighbor} is already known to {}.", self.config.node_id);
+            self.close_link(link_id, &refusal);
+            return;
         }
+        self.send_to_link(link_id, "OK");
         self.linked(link_id);
+        let keepalive = protocol::frame_keepalive(&self.config.node_id, &neighbor, VERSION);
+        self.send_to_link(link_id, &keepalive);
+    }
+
+    fn close_link(&mut self, link_id: LinkId, why: &str) {
+        self.send_to_link(link_id, why);
+        self.command_link(link_id, Outbound::Close);
+        if let Some(link) = self.find_link_mut(link_id) {
+            link.life = link.life.lost();
+        }
     }
 
     /// Process OK response to our *RTL. Transition to Linked.
@@ -1095,8 +1124,12 @@ impl Engine {
 
     /// Send a `LinkMessage` to a specific link.
     fn send_to_link(&self, link_id: LinkId, msg: impl Into<LinkMessage>) {
+        self.command_link(link_id, Outbound::Message(msg.into()));
+    }
+
+    fn command_link(&self, link_id: LinkId, command: Outbound) {
         if let Some(tx) = self.link_txs.get(&link_id)
-            && tx.try_send(Outbound::Message(msg.into())).is_err()
+            && tx.try_send(command).is_err()
         {
             log::warn!("Chat link {link_id:?}: send buffer full or closed");
         }
@@ -1698,7 +1731,6 @@ mod tests {
 
         engine.link_connected(LinkId(0));
         assert_eq!(engine.links[0].life.name(), "Greeting");
-        assert!(engine.links[0].life.has_greeted());
 
         // Should have sent *RTL
         let msg = rx.try_recv().expect("expected RTL message");
@@ -1869,7 +1901,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn an_answered_link_that_sends_rtl_is_linked_and_told_the_state() {
         let mut engine = Engine::new(test_config_with_link());
         let (tx, mut rx) = mpsc::channel(16);
@@ -1894,7 +1925,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn an_answered_link_from_a_node_already_known_is_refused() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
         engine.link_disconnected(LinkId(0));
@@ -1914,7 +1944,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn an_answered_link_that_says_anything_but_rtl_is_closed() {
         let mut engine = Engine::new(test_config_with_link());
         let (tx, mut rx) = mpsc::channel(16);
@@ -1934,7 +1963,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn rtl_on_a_link_usrv_dialed_is_not_answered() {
         let mut engine = Engine::new(test_config_with_link());
         let (tx, mut rx) = mpsc::channel(16);
@@ -1949,7 +1977,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn an_answered_circuit_replaces_the_link_it_had() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
 

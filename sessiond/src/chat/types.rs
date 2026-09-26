@@ -117,9 +117,16 @@ pub(crate) struct Greeting;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Linked;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Answering;
+
 impl Idle {
     pub(crate) fn connect(self) -> Connecting {
         Connecting
+    }
+
+    pub(crate) fn answer(self) -> Answering {
+        Answering
     }
 }
 
@@ -147,6 +154,16 @@ impl Greeting {
     }
 }
 
+impl Answering {
+    pub(crate) fn answered(self) -> Linked {
+        Linked
+    }
+
+    pub(crate) fn lost(self) -> Idle {
+        Idle
+    }
+}
+
 impl Linked {
     pub(crate) fn lost(self) -> Idle {
         Idle
@@ -159,6 +176,7 @@ pub(crate) enum Life {
     Connecting(Connecting),
     Greeting(Greeting),
     Linked(Linked),
+    Answering(Answering),
 }
 
 impl Life {
@@ -174,8 +192,15 @@ impl Life {
         matches!(self, Self::Idle(_))
     }
 
-    pub(crate) fn has_greeted(self) -> bool {
-        matches!(self, Self::Greeting(_) | Self::Linked(_))
+    pub(crate) fn is_answering(self) -> bool {
+        matches!(self, Self::Answering(_))
+    }
+
+    pub(crate) fn answering(self) -> Self {
+        match self {
+            Self::Idle(idle) => Self::Answering(idle.answer()),
+            other => other,
+        }
     }
 
     pub(crate) fn connecting(self) -> Self {
@@ -194,6 +219,7 @@ impl Life {
             Self::Idle(idle) => Self::Greeting(idle.connect().session_up()),
             Self::Greeting(greeting) => Self::Greeting(greeting),
             Self::Linked(linked) => Self::Greeting(linked.lost().connect().session_up()),
+            Self::Answering(answering) => Self::Greeting(answering.lost().connect().session_up()),
         }
     }
 
@@ -201,6 +227,7 @@ impl Life {
         match self {
             Self::Connecting(connecting) => Self::Linked(connecting.answered()),
             Self::Greeting(greeting) => Self::Linked(greeting.answered()),
+            Self::Answering(answering) => Self::Linked(answering.answered()),
             other => other,
         }
     }
@@ -210,6 +237,7 @@ impl Life {
             Self::Connecting(connecting) => Self::Idle(connecting.failed()),
             Self::Greeting(greeting) => Self::Idle(greeting.lost()),
             Self::Linked(linked) => Self::Idle(linked.lost()),
+            Self::Answering(answering) => Self::Idle(answering.lost()),
             Self::Idle(idle) => Self::Idle(idle),
         }
     }
@@ -220,6 +248,7 @@ impl Life {
             Self::Connecting(_) => "Connecting",
             Self::Greeting(_) => "Greeting",
             Self::Linked(_) => "Linked",
+            Self::Answering(_) => "Answering",
         }
     }
 }
