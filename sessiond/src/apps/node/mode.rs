@@ -245,6 +245,30 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore]
+    async fn a_session_that_proved_its_sysop_at_login_has_the_sysop_commands() {
+        let (ts, _cancel) = spawn_station();
+        let services = ServiceHandles::default();
+        let make = factory(
+            &ts.station_view(),
+            &ts.engine_handles(),
+            &ts.store_handles(),
+            &services,
+            &ts.auth,
+        );
+        let id = station::Id::parse("N7LEM").unwrap();
+        let mut state = State::new(id.clone(), Proven::Sysop, id);
+        let mut mode = make(&state).await.expect("node factory always succeeds");
+        let mut io = MockIo::with_input(vec!["maint", "b"]);
+
+        assert_eq!(mode.run(io.tty(), &mut state).await, None);
+        assert_eq!(
+            io.take_output().await,
+            ["N7LEM > ", "Housekeeping error: Mail disabled\n", "N7LEM > ", "73 de noded\n"]
+        );
+    }
+
+    #[tokio::test]
     async fn entering_the_node_greets_with_the_connect_text_and_returning_prompts() {
         let mut config = crate::test_util::test_config();
         config.station.ctext = Some("Welcome to N7LEM\n".into());
