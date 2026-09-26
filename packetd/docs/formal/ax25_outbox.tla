@@ -66,11 +66,12 @@ VARIABLES
     window_size,            \* Negotiated window
     outbox,                 \* Sequence of [type, nr] records
     transmitted,            \* Count of frames drained to wire
+    peer_busy,              \* The peer said RNR and has not withdrawn it
     turn,                   \* What the step just taken sent as a DAMA turn
     total_events
 
 vars == <<vs, va, vr, pending_count, window_size,
-          outbox, transmitted, turn, total_events>>
+          outbox, transmitted, turn, peer_busy, total_events>>
 
 \* ================================================================
 \* Outbox helpers
@@ -149,6 +150,7 @@ Init ==
     /\ outbox = <<>>
     /\ transmitted = 0
     /\ turn = <<>>
+    /\ peer_busy = FALSE
     /\ total_events = 0
 
 \* ================================================================
@@ -159,16 +161,18 @@ Init ==
 \* taken sent as one, so that no state remembers an earlier turn.
 NoTurn == turn' = <<>>
 
-\* Send data: produce an I-frame with piggybacked N(R) = V(R).
+\* Send data: produce an I-frame with piggybacked N(R) = V(R).  None
+\* goes to a busy peer (on_data_request, state.rs).
 SendData ==
     /\ total_events < MaxFrames
     /\ Len(outbox) < MaxOutbox
+    /\ ~peer_busy
     /\ ModSub(vs, va) < window_size
     /\ pending_count' = pending_count + 1
     /\ vs' = ModNext(vs)
     /\ outbox' = PushI(outbox, vs, vr)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<va, vr, window_size, transmitted>>
+    /\ UNCHANGED <<va, vr, window_size, transmitted, peer_busy>>
     /\ NoTurn
 
 \* Receive I-frame from peer: advance V(R), queue an RR ack.
@@ -180,7 +184,7 @@ PeerSendsFrame ==
     \* Ack the received frame with RR.
     /\ outbox' = PushRR(outbox, ModNext(vr))
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, pending_count, window_size, transmitted>>
+    /\ UNCHANGED <<vs, va, pending_count, window_size, transmitted, peer_busy>>
     /\ NoTurn
 
 \* Peer acks our frames: advance V(A).
@@ -197,7 +201,16 @@ PeerAcks ==
            /\ pending_count' = pending_count - drain
            /\ va' = nr
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, vr, window_size, outbox, transmitted>>
+    /\ UNCHANGED <<vs, vr, window_size, outbox, transmitted, peer_busy>>
+    /\ NoTurn
+
+\* The peer says its receiver is busy (RNR), or that it is not (RR or
+\* REJ).
+PeerFlow ==
+    /\ total_events < MaxFrames
+    /\ peer_busy' = ~peer_busy
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, outbox, transmitted>>
     /\ NoTurn
 
 \* Out-of-order frame: produce REJ instead of RR.
@@ -206,16 +219,16 @@ ProduceREJ ==
     /\ Len(outbox) < MaxOutbox
     /\ outbox' = PushREJ(outbox, vr)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, transmitted>>
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, transmitted, peer_busy>>
     /\ NoTurn
 
-\* Peer busy: produce RNR.
+\* Our receiver is busy: produce RNR.
 ProduceRNR ==
     /\ total_events < MaxFrames
     /\ Len(outbox) < MaxOutbox
     /\ outbox' = PushRNR(outbox, vr)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, transmitted>>
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, transmitted, peer_busy>>
     /\ NoTurn
 
 \* Produce a standalone RR (e.g., T2 expiry, ack_pending).
@@ -224,7 +237,7 @@ ProduceRR ==
     /\ Len(outbox) < MaxOutbox
     /\ outbox' = PushRR(outbox, vr)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, transmitted>>
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, transmitted, peer_busy>>
     /\ NoTurn
 
 \* A DAMA master polls: the answer is an RR with F set.
@@ -233,7 +246,7 @@ AnswerPoll ==
     /\ Len(outbox) < MaxOutbox
     /\ outbox' = PushFinalRR(outbox, vr)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, transmitted>>
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, transmitted, peer_busy>>
     /\ NoTurn
 
 \* The unacknowledged frames from V(A), the first k of n, pushed in
@@ -247,18 +260,22 @@ PushPieces(ob, k, n) ==
 \* A DAMA master's poll, on this link or on another of the port's,
 \* is the turn (turn, tx_window.rs): the answer to a poll on this
 \* link, then every unacknowledged frame from V(A) in N(S) order in
-\* place of any copy already queued, all transmitted together.
+\* place of any copy already queued, all transmitted together.  To a
+\* busy peer the answers go alone (answers, tx_window.rs), as Linux's
+\* ax25_ds_enquiry_response requeues nothing while it is busy
+\* (ukza-831.96.46).
 Turn ==
     /\ total_events < MaxFrames
     /\ \E own \in BOOLEAN :
         LET polled == IF own THEN PushFinalRR(outbox, vr) ELSE outbox
             answers == SelectSeq(polled, LAMBDA e : e.type # "I")
-            sent == PushPieces(answers, 0, pending_count)
+            sent == IF peer_busy THEN answers
+                    ELSE PushPieces(answers, 0, pending_count)
         IN /\ turn' = sent
            /\ transmitted' = transmitted + Len(sent)
     /\ outbox' = <<>>
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, vr, pending_count, window_size>>
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, peer_busy>>
 
 \* Link thread drains the outbox: all queued frames transmitted.
 DrainOutbox ==
@@ -266,7 +283,7 @@ DrainOutbox ==
     /\ transmitted' = transmitted + Len(outbox)
     /\ outbox' = <<>>
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, vr, pending_count, window_size>>
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, peer_busy>>
     /\ NoTurn
 
 \* ================================================================
@@ -277,6 +294,7 @@ Next ==
     \/ SendData
     \/ PeerSendsFrame
     \/ PeerAcks
+    \/ PeerFlow
     \/ ProduceREJ
     \/ ProduceRNR
     \/ ProduceRR
@@ -294,6 +312,7 @@ TypeOK ==
     /\ vr \in 0..(Modulus - 1)
     /\ pending_count \in 0..MaxWindowSize
     /\ window_size \in 1..MaxWindowSize
+    /\ peer_busy \in BOOLEAN
     /\ Len(outbox) <= MaxOutbox
     /\ \A i \in 1..Len(outbox) :
         /\ outbox[i].type \in FrameTypes
@@ -347,6 +366,11 @@ TurnInOrder ==
     LET is == SelectSeq(turn, LAMBDA e : e.type = "I")
     IN  \A k \in 1..Len(is) : is[k].ns = ModAdd(va, k - 1)
 
+\* A turn sends no I-frame to a busy peer (ukza-831.96.46).  A turn
+\* leaves the flow state as it was.
+NothingToBusyPeer ==
+    peer_busy => \A i \in 1..Len(turn) : turn[i].type # "I"
+
 \* RNR is never removed by suppression.
 \* (Structural: PushI/PushRR/PushREJ only filter IsRR entries.)
 \* Checked as: count of RNR in outbox only grows or stays same
@@ -363,6 +387,7 @@ SafetyInvariant ==
     /\ NoStaleRR
     /\ TurnAnswersFirst
     /\ TurnInOrder
+    /\ NothingToBusyPeer
 
 \* ================================================================
 \* Spec

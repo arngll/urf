@@ -2877,11 +2877,16 @@ a poll, a command frame with P set, comes from the master on this link
 or on another of the port's; the turn sends the answer first, then what
 the master has not acknowledged, from V(A) in N(S) order, then the new
 data, as Linux's `ax25_ds_enquiry_response` requeues the unacknowledged
-frames ahead of what is still to go (ukza-831.96.45).  T1 says nothing
-under a master, the poll being what sends again; T2 still builds the
-acknowledgment it owes, which waits for a turn; and T3 expiring means
-the master stopped polling, so the link ends, as it does after N2 turns
-in which the master acknowledged nothing.
+frames ahead of what is still to go (ukza-831.96.45).  To a peer that
+said RNR a turn sends the answer alone, as Linux requeues nothing while
+`AX25_COND_PEER_RX_BUSY` is set, but a turn that finds frames sent and
+unacknowledged still counts as unanswered, as Linux's
+`ax25_ds_t1_timeout` counts it; after N2 of them the link ends as an
+extended peer busy (error U), as AX.25 2.2 ends one (ukza-831.96.46).
+T1 says nothing under a master, the poll being what sends again; T2
+still builds the acknowledgment it owes, which waits for a turn; and T3
+expiring means the master stopped polling, so the link ends, as it does
+after N2 turns in which the master acknowledged nothing.
 
 A link that T1 or T3 put in timer recovery before the master's first
 frame leaves it for Connected when that frame arrives

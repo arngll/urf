@@ -295,21 +295,14 @@ impl TransmitWindow {
     /// A DAMA master's turn (ukza-aqi.23): what answers its poll, then
     /// every piece from V(A) in N(S) order, as Linux's
     /// `ax25_ds_enquiry_response` requeues them ahead of what is still
-    /// to go; and how many of those pieces go again, having no copy
-    /// already waiting to go.
+    /// to go; and how many of those pieces have gone before.
     pub(crate) fn turn(
         &mut self,
         local: station::Id,
         remote: station::Id,
         vr: Seq,
     ) -> (Vec<Frame>, usize) {
-        let queued: Vec<Seq> = self.outbox.iter().filter_map(iframe_ns).collect();
-        self.outbox.retain(|f| iframe_ns(f).is_none());
-        let again = self
-            .unacked
-            .held()
-            .filter(|(ns, _)| !queued.contains(ns))
-            .count();
+        let again = self.withdraw_pieces();
         let pieces: Vec<Frame> = self
             .unacked
             .held()
@@ -319,6 +312,27 @@ impl TransmitWindow {
             self.push_iframe(iframe);
         }
         (self.take_frames(), again)
+    }
+
+    /// A DAMA master's turn while the peer is busy: what answers its
+    /// poll and no piece, as Linux's `ax25_ds_enquiry_response`
+    /// requeues nothing while the peer's receiver is busy; and how
+    /// many pieces have gone before, which stay held for a later turn.
+    pub(crate) fn answers(&mut self) -> (Vec<Frame>, usize) {
+        let unacknowledged = self.withdraw_pieces();
+        (self.take_frames(), unacknowledged)
+    }
+
+    /// Take the I-frames out of the outbox, leaving what answers, and
+    /// count the pieces that have gone before: those with no copy
+    /// waiting to go.  The pieces stay held from V(A).
+    fn withdraw_pieces(&mut self) -> usize {
+        let queued: Vec<Seq> = self.outbox.iter().filter_map(iframe_ns).collect();
+        self.outbox.retain(|f| iframe_ns(f).is_none());
+        self.unacked
+            .held()
+            .filter(|(ns, _)| !queued.contains(ns))
+            .count()
     }
 
     /// Drain the output queue — returns all frames for transmission.

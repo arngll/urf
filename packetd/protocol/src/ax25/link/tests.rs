@@ -1960,6 +1960,62 @@ fn a_turn_sends_what_the_master_has_not_acknowledged_before_new_data() {
     );
 }
 
+/// The master's RNR, polling: its receiver is busy.
+fn busy_poll() -> Frame {
+    as_master(Frame::command_s(
+        local_id(),
+        remote_id(),
+        SupervisoryKind::Rnr,
+        Seq::zero(Modulus::Mod8),
+        Poll::Poll,
+    ))
+}
+
+#[test]
+fn a_busy_master_gets_no_i_frames_and_n2_such_turns_end_the_link() {
+    let (link, mut ctx) = under_master();
+    let (link, _) = link.handle(&mut ctx, data(b"one"));
+    let (mut link, _) = link.handle(&mut ctx, Event::FrameReceived(poll(0)));
+    for unanswered in 1..ctx.params.max_retries {
+        let (next, effects) = link.handle(&mut ctx, Event::FrameReceived(busy_poll()));
+        assert!(matches!(next, Link::Connected(_)), "{next}");
+        assert_eq!(
+            said(&effects.transmit),
+            vec![poll_answered(0)],
+            "the answer alone, as Linux requeues nothing while the peer is busy"
+        );
+        assert_eq!(ctx.dama(), Dama::UnderMaster { unanswered });
+        link = next;
+    }
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(busy_poll()));
+    assert!(matches!(link, Link::Disconnected(_)), "{link}");
+    assert_eq!(
+        effects,
+        Effects {
+            indications: vec![Indication::Error {
+                code: super::super::state::ErrorCode::U
+            }],
+            ..Effects::EMPTY
+        },
+        "N2 turns with the frame unacknowledged: an extended peer busy"
+    );
+}
+
+#[test]
+fn a_master_that_is_no_longer_busy_gets_the_frame_again() {
+    let (link, mut ctx) = under_master();
+    let (link, _) = link.handle(&mut ctx, data(b"one"));
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(poll(0)));
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(busy_poll()));
+    let (_link, effects) = link.handle(&mut ctx, Event::FrameReceived(poll(0)));
+    assert_eq!(
+        said(&effects.transmit),
+        vec![poll_answered(0), our_text(0, b"one")],
+        "an RR clears the busy condition, and the frame goes again"
+    );
+    assert_eq!(ctx.dama(), Dama::UnderMaster { unanswered: 2 });
+}
+
 /// The master's I frame `ns`, unpolled, acknowledging nothing of ours.
 fn masters_text(ns: u8, text: &'static [u8]) -> Frame {
     as_master(Frame::command_i(

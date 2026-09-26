@@ -7,18 +7,19 @@
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
 use super::state::{
-    AwaitingRelease, ConnectRequestResult, Connected, Dama, Disconnected, Effects, ErrorCode,
+    AwaitingRelease, Busy, ConnectRequestResult, Connected, Dama, Disconnected, Effects, ErrorCode,
     Indication, LinkContext, Retry, RoundTrip, SabmSent, SabmeSent, TimerId, TimerRecovery, Timers,
     Windows, XidSent, XidSentT1Result,
 };
 use super::{CommandResponse, ControlField, Frame, SupervisoryKind, UnnumberedKind};
 use bytes::Bytes;
 
-/// The link a DAMA master stopped polling: it is gone, as one whose
-/// peer fell silent through N2 tries is.
-fn gone() -> (Link, Effects) {
+/// The link a DAMA master stopped polling or answering: it is gone,
+/// as one whose peer fell silent or stayed busy through N2 tries is,
+/// and `code` says which.
+fn gone(code: ErrorCode) -> (Link, Effects) {
     let effects = Effects {
-        indications: vec![Indication::Error { code: ErrorCode::T }],
+        indications: vec![Indication::Error { code }],
         ..Effects::EMPTY
     };
     (Link::Disconnected(Disconnected), effects)
@@ -227,7 +228,7 @@ impl Link {
             Event::T1Expired => return (link, Effects::EMPTY),
             // No master has polled for as long as a link may be idle:
             // it is gone, and the link with it.
-            Event::T3Expired => return gone(),
+            Event::T3Expired => return gone(ErrorCode::T),
             _ => {}
         }
         let (mut link, mut effects) = match event {
@@ -263,17 +264,18 @@ impl Link {
             return (link, effects);
         }
         let acknowledged = w.tx.va() == w.tx.vs();
-        let (turn, again) = w.tx.turn(ctx.local_id, ctx.remote_id, w.rx.vr());
+        let (turn, again) = up.dama_turn(ctx);
         if again > 0 {
             let unanswered = unanswered.saturating_add(1);
             ctx.dama = Dama::UnderMaster { unanswered };
             if unanswered >= ctx.params.max_retries {
-                // The master is not hearing us and the link goes.  The
-                // turn's frames go with it, but what the master sent
-                // that the session has not taken is handed out rather
-                // than dropped with the state (ukza-6tc.6).
+                // The master is not hearing us, or stays busy, and the
+                // link goes.  The turn's frames go with it, but what
+                // the master sent that the session has not taken is
+                // handed out rather than dropped with the state
+                // (ukza-6tc.6).
                 let undelivered = up.undelivered();
-                let (next, mut end) = gone();
+                let (next, mut end) = gone(up.gone_for());
                 end.indications.splice(..0, undelivered);
                 return (next, end);
             }
@@ -597,6 +599,29 @@ impl AwaitingRelease {
 }
 
 impl Connected {
+    /// The turn a DAMA master's poll grants: the answers, then every
+    /// piece from V(A), and how many of those have gone before.  To a
+    /// busy peer only the answers go, though what it has not
+    /// acknowledged still counts (ukza-831.96.46).
+    fn dama_turn(&mut self, ctx: &LinkContext) -> (Vec<Frame>, usize) {
+        let w = &mut self.windows;
+        if self.flow.contains(Busy::TX) {
+            return w.tx.answers();
+        }
+        w.tx.turn(ctx.local_id, ctx.remote_id, w.rx.vr())
+    }
+
+    /// Why a link whose peer left N2 tries unanswered goes: an extended
+    /// peer busy (U) while the peer says RNR, as AX.25 2.2 has it, and
+    /// no response (T) otherwise.
+    fn gone_for(&self) -> ErrorCode {
+        if self.flow.contains(Busy::TX) {
+            ErrorCode::U
+        } else {
+            ErrorCode::T
+        }
+    }
+
     fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
         let mut s = self;
         match event {
