@@ -25,7 +25,7 @@ use lru::LruCache;
 use crate::apps::command::definitions::{Definitions, Diagnostic, Invocation, ValueType};
 use crate::apps::command::eval::{Bound, Reads, Signature};
 use crate::chat::message::{Message, MessageBody, Topic};
-use crate::chat::protocol::{self, Frame, FrameType, LinkMessage};
+use crate::chat::protocol::{self, Frame, FrameType, LinkMessage, Outbound};
 use crate::chat::types::*;
 use crate::types::{netrom, station};
 
@@ -213,7 +213,7 @@ pub(crate) struct Engine {
     history: VecDeque<HistoryRecord>,
 
     /// Per-link data TX channels for structured IO.
-    link_txs: HashMap<LinkId, mpsc::Sender<LinkMessage>>,
+    link_txs: HashMap<LinkId, mpsc::Sender<Outbound>>,
 }
 
 impl Engine {
@@ -256,7 +256,7 @@ impl Engine {
     }
 
     /// Register a link data TX channel for structured IO.
-    pub(crate) fn set_link_tx(&mut self, link_id: LinkId, tx: mpsc::Sender<LinkMessage>) {
+    pub(crate) fn set_link_tx(&mut self, link_id: LinkId, tx: mpsc::Sender<Outbound>) {
         self.link_txs.insert(link_id, tx);
     }
 
@@ -1092,7 +1092,7 @@ impl Engine {
     /// Send a `LinkMessage` to a specific link.
     fn send_to_link(&self, link_id: LinkId, msg: impl Into<LinkMessage>) {
         if let Some(tx) = self.link_txs.get(&link_id)
-            && tx.try_send(msg.into()).is_err()
+            && tx.try_send(Outbound::Message(msg.into())).is_err()
         {
             log::warn!("Chat link {link_id:?}: send buffer full or closed");
         }
@@ -1255,9 +1255,17 @@ mod tests {
 
     struct Linked2 {
         engine: Engine,
-        links: [mpsc::Receiver<LinkMessage>; 2],
+        links: [mpsc::Receiver<Outbound>; 2],
         local: mpsc::Receiver<String>,
         user: UserId,
+    }
+
+    fn framed(frame: Frame) -> Outbound {
+        Outbound::Message(LinkMessage::Frame(frame))
+    }
+
+    fn line(text: &str) -> Outbound {
+        Outbound::Message(LinkMessage::Handshake(text.to_string()))
     }
 
     fn drain<T>(rx: &mut mpsc::Receiver<T>) -> Vec<T> {
@@ -1299,7 +1307,7 @@ mod tests {
 
         assert_eq!(drain(&mut local), vec!["W1AW: Hello\n".to_string()]);
         assert_eq!(drain(&mut rx0), vec![]);
-        assert_eq!(drain(&mut rx1), vec![LinkMessage::Frame(said)]);
+        assert_eq!(drain(&mut rx1), vec![framed(said)]);
     }
 
     #[test]
@@ -1358,7 +1366,7 @@ mod tests {
 
         assert_eq!(drain(&mut local), vec!["*** W1AW changed topic to DX\n".to_string()]);
         assert_eq!(drain(&mut rx0), vec![]);
-        assert_eq!(drain(&mut rx1), vec![LinkMessage::Frame(moved)]);
+        assert_eq!(drain(&mut rx1), vec![framed(moved)]);
     }
 
     #[test]
@@ -1370,7 +1378,7 @@ mod tests {
         heard(&mut engine, 0, heard_of.clone());
 
         assert_eq!(drain(&mut rx0), vec![]);
-        assert_eq!(drain(&mut rx1), vec![LinkMessage::Frame(heard_of)]);
+        assert_eq!(drain(&mut rx1), vec![framed(heard_of)]);
     }
 
     #[test]
@@ -1397,7 +1405,7 @@ mod tests {
         let gone = protocol::frame_node_unlink(&id("VK2DOT"), &id("KB1XYZ"));
         heard(&mut engine, 0, gone.clone());
         assert_eq!(drain(&mut rx0), vec![]);
-        assert_eq!(drain(&mut rx1), vec![LinkMessage::Frame(gone)]);
+        assert_eq!(drain(&mut rx1), vec![framed(gone)]);
         assert!(!engine.nodes.contains_key(&id("KB1XYZ")));
     }
 
@@ -1413,7 +1421,7 @@ mod tests {
 
         assert_eq!(
             drain(&mut rx0),
-            vec![LinkMessage::Frame(protocol::frame_data(&id("N7LEM"), &id("K1LOC"), "hi"))]
+            vec![framed(protocol::frame_data(&id("N7LEM"), &id("K1LOC"), "hi"))]
         );
         assert_eq!(drain(&mut rx1), vec![]);
     }
@@ -1431,15 +1439,10 @@ mod tests {
         assert_eq!(
             drain(&mut rx1),
             vec![
-                LinkMessage::Frame(protocol::frame_leave(&id("KB1XYZ"), &id("K1ABC"), "Al", "IL")),
-                LinkMessage::Frame(protocol::frame_leave(
-                    &id("VK2DOT"),
-                    &id("W1AW"),
-                    "Hiram",
-                    "CT"
-                )),
-                LinkMessage::Frame(protocol::frame_node_unlink(&id("N7LEM"), &id("KB1XYZ"))),
-                LinkMessage::Frame(protocol::frame_node_unlink(&id("N7LEM"), &id("VK2DOT"))),
+                framed(protocol::frame_leave(&id("KB1XYZ"), &id("K1ABC"), "Al", "IL")),
+                framed(protocol::frame_leave(&id("VK2DOT"), &id("W1AW"), "Hiram", "CT")),
+                framed(protocol::frame_node_unlink(&id("N7LEM"), &id("KB1XYZ"))),
+                framed(protocol::frame_node_unlink(&id("N7LEM"), &id("VK2DOT"))),
             ]
         );
         assert_eq!(
@@ -1695,7 +1698,7 @@ mod tests {
 
         // Should have sent *RTL
         let msg = rx.try_recv().expect("expected RTL message");
-        assert_eq!(msg, LinkMessage::Handshake("*RTL".to_string()));
+        assert_eq!(msg, line("*RTL"));
     }
 
     #[test]
@@ -1711,22 +1714,12 @@ mod tests {
         engine.user_input(user, "/name Hiram Percy");
         assert_eq!(
             link_rx.try_recv().unwrap(),
-            LinkMessage::Frame(protocol::frame_user_info(
-                &id("N7LEM"),
-                &id("W1AW"),
-                "Hiram Percy",
-                ""
-            ))
+            framed(protocol::frame_user_info(&id("N7LEM"), &id("W1AW"), "Hiram Percy", ""))
         );
         engine.user_input(user, "/qth Hartford");
         assert_eq!(
             link_rx.try_recv().unwrap(),
-            LinkMessage::Frame(protocol::frame_user_info(
-                &id("N7LEM"),
-                &id("W1AW"),
-                "Hiram Percy",
-                "Hartford"
-            ))
+            framed(protocol::frame_user_info(&id("N7LEM"), &id("W1AW"), "Hiram Percy", "Hartford"))
         );
     }
 
@@ -1790,7 +1783,7 @@ mod tests {
 
         assert_eq!(
             link_rx.try_recv(),
-            Ok(LinkMessage::Frame(protocol::frame_join(&id("N7LEM"), &id("W1AW"), "Hiram", "")))
+            Ok(framed(protocol::frame_join(&id("N7LEM"), &id("W1AW"), "Hiram", "")))
         );
         assert_eq!(link_rx.try_recv(), Err(mpsc::error::TryRecvError::Empty));
     }
@@ -1840,14 +1833,14 @@ mod tests {
         engine.link_connected(LinkId(0));
         engine.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
         assert_eq!(engine.links[0].life, Life::Linked(Linked));
-        assert_eq!(drain(&mut rx), vec![LinkMessage::Handshake("*RTL".to_string())]);
+        assert_eq!(drain(&mut rx), vec![line("*RTL")]);
 
         engine.link_disconnected(LinkId(0));
         assert_eq!(engine.links[0].life, Life::Idle(Idle));
 
         engine.link_connected(LinkId(0));
         assert_eq!(engine.links[0].life, Life::Greeting(Greeting), "greeting again");
-        assert_eq!(drain(&mut rx), vec![LinkMessage::Handshake("*RTL".to_string())]);
+        assert_eq!(drain(&mut rx), vec![line("*RTL")]);
         engine.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
         assert_eq!(engine.links[0].life, Life::Linked(Linked));
     }
@@ -1868,7 +1861,7 @@ mod tests {
 
         engine.link_connected(LinkId(0));
 
-        assert_eq!(drain(&mut rx), vec![LinkMessage::Handshake("*RTL".to_string())]);
+        assert_eq!(drain(&mut rx), vec![line("*RTL")]);
     }
 
     #[test]

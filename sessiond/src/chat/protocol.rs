@@ -125,6 +125,11 @@ impl From<&str> for LinkMessage {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Outbound {
+    Message(LinkMessage),
+}
+
 impl LinkMessage {
     /// Encode this message to wire format (with trailing `\r`).
     pub(crate) fn encode(&self) -> Vec<u8> {

@@ -12,5 +12,5 @@ pub(crate) mod types;
 
 pub use engine::Config;
 pub(crate) use engine::Engine;
-pub(crate) use protocol::LinkMessage;
+pub(crate) use protocol::{LinkMessage, Outbound};
 pub(crate) use types::{HistoryRecord, Life, LinkId, User, UserId};

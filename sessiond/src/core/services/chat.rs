@@ -37,7 +37,9 @@ use bytes::Bytes;
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::chat::message::Topic;
-use crate::chat::{Config, Engine, HistoryRecord, Life, LinkId, LinkMessage, User, UserId};
+use crate::chat::{
+    Config, Engine, HistoryRecord, Life, LinkId, LinkMessage, Outbound, User, UserId,
+};
 use crate::core::backoff::Backoff;
 use crate::types::station;
 
@@ -241,7 +243,7 @@ async fn run_chat_task(
     let links: Vec<(LinkId, station::Id)> =
         engine.links().map(|(id, dst)| (id, dst.clone())).collect();
     for (link_id, dst) in links {
-        let (msg_tx, msg_rx) = mpsc::channel::<LinkMessage>(LINK_MSG_CHANNEL_CAPACITY);
+        let (msg_tx, msg_rx) = mpsc::channel::<Outbound>(LINK_MSG_CHANNEL_CAPACITY);
         engine.set_link_tx(link_id, msg_tx);
 
         let force = Arc::new(Notify::new());
@@ -299,7 +301,7 @@ async fn run_link_task(
     dst: station::Id,
     local: station::Id,
     ctx: LinkTaskCtx,
-    mut msg_rx: mpsc::Receiver<LinkMessage>,
+    mut msg_rx: mpsc::Receiver<Outbound>,
     force_reconnect: Arc<Notify>,
 ) {
     let mut backoff = Backoff::new(RETRY_BASE, RETRY_CAP);
@@ -389,7 +391,7 @@ async fn connect_link(
 async fn bridge_loop(
     link_id: LinkId,
     circuit: &mut Circuit,
-    msg_rx: &mut mpsc::Receiver<LinkMessage>,
+    msg_rx: &mut mpsc::Receiver<Outbound>,
     cmd_tx: &mpsc::Sender<Command>,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> bool {
@@ -403,7 +405,7 @@ async fn bridge_loop(
 
             outgoing = msg_rx.recv() => {
                 match outgoing {
-                    Some(msg) => {
+                    Some(Outbound::Message(msg)) => {
                         let encoded = Bytes::from(msg.encode());
                         if circuit.send(encoded).await.is_err() {
                             return true; // wire closed
@@ -439,7 +441,7 @@ async fn bridge_loop(
 /// or the task is canceled.
 async fn backoff_sleep(
     backoff: &mut Backoff,
-    msg_rx: &mut mpsc::Receiver<LinkMessage>,
+    msg_rx: &mut mpsc::Receiver<Outbound>,
     outbox: &mut VecDeque<(Instant, LinkMessage)>,
     cancel: &tokio_util::sync::CancellationToken,
     force_reconnect: &Notify,
@@ -459,7 +461,7 @@ async fn backoff_sleep(
 
             msg = msg_rx.recv() => {
                 match msg {
-                    Some(m) => {
+                    Some(Outbound::Message(m)) => {
                         if outbox.len() >= LINK_OUTBOX_CAPACITY {
                             outbox.pop_front();
                         }
@@ -833,9 +835,8 @@ mod tests {
     // Per-link task tests (z07.5.1.2)
     // ================================================================
 
-    use crate::chat::LinkMessage;
+    use crate::chat::{LinkMessage, Outbound};
 
-    /// Helper: create a test LinkMessage.
     fn third_try() -> Backoff {
         let mut backoff = Backoff::new(RETRY_BASE, RETRY_CAP);
         backoff.next();
@@ -843,14 +844,19 @@ mod tests {
         backoff
     }
 
-    fn test_link_msg(text: &str) -> LinkMessage {
+    /// Helper: create a test LinkMessage.
+    fn test_frame(text: &str) -> LinkMessage {
         let id = |text: &str| station::Id::parse(text).unwrap();
         LinkMessage::Frame(crate::chat::protocol::frame_data(&id("W1AW"), &id("VK2DOT"), text))
     }
 
+    fn test_link_msg(text: &str) -> Outbound {
+        Outbound::Message(test_frame(text))
+    }
+
     #[tokio::test(start_paused = true)]
     async fn backoff_buffers_messages() {
-        let (msg_tx, mut msg_rx) = mpsc::channel::<LinkMessage>(16);
+        let (msg_tx, mut msg_rx) = mpsc::channel::<Outbound>(16);
         let mut outbox = std::collections::VecDeque::new();
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
@@ -891,7 +897,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn backoff_force_reconnect_wakes_sleep() {
-        let (_msg_tx, mut msg_rx) = mpsc::channel::<LinkMessage>(16);
+        let (_msg_tx, mut msg_rx) = mpsc::channel::<Outbound>(16);
         let mut outbox = std::collections::VecDeque::new();
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
@@ -921,7 +927,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn backoff_evicts_oldest_at_capacity() {
-        let (msg_tx, mut msg_rx) = mpsc::channel::<LinkMessage>(128);
+        let (msg_tx, mut msg_rx) = mpsc::channel::<Outbound>(128);
         let mut outbox = std::collections::VecDeque::new();
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
@@ -961,7 +967,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn bridge_forwards_outgoing() {
-        let (msg_tx, mut msg_rx) = mpsc::channel::<LinkMessage>(16);
+        let (msg_tx, mut msg_rx) = mpsc::channel::<Outbound>(16);
         let (mut near, mut far) = crate::protocol::transport::pair(16);
         let (cmd_tx, _cmd_rx) = mpsc::channel::<Command>(16);
         let cancel = tokio_util::sync::CancellationToken::new();
@@ -992,7 +998,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn bridge_forwards_incoming() {
-        let (_msg_tx, mut msg_rx) = mpsc::channel::<LinkMessage>(16);
+        let (_msg_tx, mut msg_rx) = mpsc::channel::<Outbound>(16);
         let (mut near, far) = crate::protocol::transport::pair(16);
         let (cmd_tx, mut cmd_rx) = mpsc::channel::<Command>(16);
         let cancel = tokio_util::sync::CancellationToken::new();
@@ -1004,7 +1010,7 @@ mod tests {
         });
 
         // Send a \r-delimited frame from wire → bridge → cmd_tx.
-        let frame = test_link_msg("incoming data");
+        let frame = test_frame("incoming data");
         let mut encoded = frame.encode();
         encoded.push(b'\r');
         far.send(Bytes::from(encoded)).await.unwrap();
@@ -1023,7 +1029,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn bridge_detects_wire_close() {
-        let (_msg_tx, mut msg_rx) = mpsc::channel::<LinkMessage>(16);
+        let (_msg_tx, mut msg_rx) = mpsc::channel::<Outbound>(16);
         let (mut near, far) = crate::protocol::transport::pair(16);
         let (cmd_tx, _cmd_rx) = mpsc::channel::<Command>(16);
         let cancel = tokio_util::sync::CancellationToken::new();
@@ -1047,7 +1053,7 @@ mod tests {
     async fn link_task_connect_fail_retries() {
         let (attempt_tx, mut attempt_rx) = mpsc::channel(16);
         let connector: Arc<dyn Connector> = Arc::new(RefusingConnector { attempt_tx });
-        let (_msg_tx, msg_rx) = mpsc::channel::<LinkMessage>(16);
+        let (_msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
         let (cmd_tx, mut cmd_rx) = mpsc::channel::<Command>(64);
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
