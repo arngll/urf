@@ -306,6 +306,7 @@ fn here(at: &message::At, node_id: &station::Id) -> bool {
 // --- Server wiring ---
 
 use std::borrow::Cow;
+use std::ops::ControlFlow;
 
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
@@ -369,7 +370,9 @@ where
     while let Some(result) = conn.lines.next().await {
         let line = result?;
         let actions = conn.session.process_line(&line);
-        conn.execute(&actions).await?;
+        if conn.execute(&actions).await?.is_break() {
+            break;
+        }
     }
 
     Ok(())
@@ -402,7 +405,7 @@ struct Connection<'a, S> {
 impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     /// Execute SMTP response actions, handling side-effects for VerifyAuth and
     /// StoreMessage in addition to sending Reply text.
-    async fn execute(&mut self, actions: &[Response]) -> Result<(), Error> {
+    async fn execute(&mut self, actions: &[Response]) -> Result<ControlFlow<()>, Error> {
         for action in actions {
             match action {
                 Response::Reply(text) => self.lines.line(text).await?,
@@ -468,11 +471,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                     }
                 }
                 Response::Close => {
-                    return Ok(());
+                    return Ok(ControlFlow::Break(()));
                 }
             }
         }
-        Ok(())
+        Ok(ControlFlow::Continue(()))
     }
 }
 
@@ -487,7 +490,6 @@ mod tests {
     use base64::Engine;
 
     #[tokio::test]
-    #[ignore = "usrv-6so.194"]
     async fn quit_is_answered_and_the_connection_closed() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
@@ -527,15 +529,17 @@ mod tests {
                 500_000_000,
             )),
         };
-        conn.execute(&[Response::StoreMessage {
-            from: crate::test_util::who("W1AW"),
-            to: vec![crate::test_util::station("N7LEM", "")],
-            subject: "Clock".into(),
-            body: "A message".into(),
-            attachments: Vec::new(),
-        }])
-        .await
-        .unwrap();
+        let flow = conn
+            .execute(&[Response::StoreMessage {
+                from: crate::test_util::who("W1AW"),
+                to: vec![crate::test_util::station("N7LEM", "")],
+                subject: "Clock".into(),
+                body: "A message".into(),
+                attachments: Vec::new(),
+            }])
+            .await
+            .unwrap();
+        assert_eq!(flow, ControlFlow::Continue(()));
         let headers = ts.messages.all_headers().unwrap();
         assert_eq!(headers.len(), 1);
         assert_eq!(headers[0].bid.as_ref().unwrap().as_str(), "N7LEM_SMTP_1700000000500_0");
