@@ -405,6 +405,7 @@ async fn bridge_loop(
 
             outgoing = msg_rx.recv() => {
                 match outgoing {
+                    Some(Outbound::Close) => todo!(),
                     Some(Outbound::Message(msg)) => {
                         let encoded = Bytes::from(msg.encode());
                         if circuit.send(encoded).await.is_err() {
@@ -461,6 +462,7 @@ async fn backoff_sleep(
 
             msg = msg_rx.recv() => {
                 match msg {
+                    Some(Outbound::Close) => todo!(),
                     Some(Outbound::Message(m)) => {
                         if outbox.len() >= LINK_OUTBOX_CAPACITY {
                             outbox.pop_front();
@@ -852,6 +854,76 @@ mod tests {
 
     fn test_link_msg(text: &str) -> Outbound {
         Outbound::Message(test_frame(text))
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[ignore]
+    async fn a_close_ends_the_circuit_after_what_is_queued_ahead_of_it() {
+        let (connector, mut accept_rx) = test_connector();
+        let (msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
+        let (cmd_tx, _cmd_rx) = mpsc::channel::<Command>(64);
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let ctx = LinkTaskCtx { connector, cmd_tx, cancel: cancel.clone() };
+        tokio::spawn(run_link_task(
+            LinkId(0),
+            station::Id::parse("VK2DOT").unwrap(),
+            station::Id::parse("W1AW").unwrap(),
+            ctx,
+            msg_rx,
+            Arc::new(Notify::new()),
+        ));
+        let (_, mut far) = accept_rx.recv().await.unwrap();
+
+        let refused = "Link refused: VK2DOT is already known to W1AW.";
+        msg_tx.send(Outbound::Message(LinkMessage::from(refused))).await.unwrap();
+        msg_tx.send(Outbound::Close).await.unwrap();
+        msg_tx.send(test_link_msg("after")).await.unwrap();
+
+        assert_eq!(
+            far.recv().await,
+            Ok(Received::Data(Bytes::from_static(
+                b"Link refused: VK2DOT is already known to W1AW.\r"
+            )))
+        );
+        assert_eq!(
+            far.recv().await,
+            Ok(Received::Closed(crate::protocol::transport::Close::normal()))
+        );
+        tokio::time::advance(std::time::Duration::from_secs(6)).await;
+        let (redialed, _) = accept_rx.recv().await.unwrap();
+        assert_eq!(redialed, station::Id::parse("VK2DOT").unwrap());
+        cancel.cancel();
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[ignore]
+    async fn a_close_while_the_link_is_down_is_dropped() {
+        let (msg_tx, mut msg_rx) = mpsc::channel::<Outbound>(16);
+        let mut outbox = std::collections::VecDeque::new();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let force = Arc::new(Notify::new());
+        msg_tx.send(test_link_msg("hello")).await.unwrap();
+        msg_tx.send(Outbound::Close).await.unwrap();
+        msg_tx.send(test_link_msg("world")).await.unwrap();
+
+        let backoff = tokio::spawn(async move {
+            super::backoff_sleep(
+                &mut Backoff::new(RETRY_BASE, RETRY_CAP),
+                &mut msg_rx,
+                &mut outbox,
+                &cancel,
+                &force,
+            )
+            .await;
+            outbox
+        });
+        tokio::time::advance(std::time::Duration::from_secs(6)).await;
+
+        let outbox = backoff.await.unwrap();
+        assert_eq!(
+            outbox.into_iter().map(|(_, msg)| msg).collect::<Vec<_>>(),
+            vec![test_frame("hello"), test_frame("world")]
+        );
     }
 
     #[tokio::test(start_paused = true)]

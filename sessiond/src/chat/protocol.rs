@@ -128,6 +128,7 @@ impl From<&str> for LinkMessage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Outbound {
     Message(LinkMessage),
+    Close,
 }
 
 impl LinkMessage {
