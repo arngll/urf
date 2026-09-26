@@ -774,7 +774,16 @@ mod tests {
         fn listen(&self, _router: Arc<dyn crate::core::session::Router>) {}
     }
 
-    struct Peer(std::sync::Mutex<Option<Handle>>);
+    struct Peer {
+        peer: std::sync::Mutex<Option<Handle>>,
+        together: Option<Arc<tokio::sync::Barrier>>,
+    }
+
+    impl Peer {
+        fn new(together: Option<&Arc<tokio::sync::Barrier>>) -> Arc<Self> {
+            Arc::new(Self { peer: std::sync::Mutex::new(None), together: together.cloned() })
+        }
+    }
 
     #[async_trait::async_trait]
     impl Connector for Peer {
@@ -785,11 +794,21 @@ mod tests {
             let crate::core::transport::Endpoint::Netrom { dst, user } = endpoint else {
                 panic!("chat dials NET/ROM circuits, got {endpoint}");
             };
-            let peer = self.0.lock().unwrap().clone().expect("the peer is running");
+            let peer = self.peer.lock().unwrap().clone().expect("the peer is running");
             let (near, far) = crate::protocol::transport::pair(64);
-            peer.answer(&user, far)
-                .await
-                .map_err(|_| EngineError::Failed(format!("{dst} took {user} for a person")))?;
+            match &self.together {
+                None => peer
+                    .answer(&user, far)
+                    .await
+                    .map_err(|_| EngineError::Failed(format!("{dst} took {user} for a person")))?,
+                Some(together) => {
+                    let together = Arc::clone(together);
+                    tokio::spawn(async move {
+                        together.wait().await;
+                        assert!(peer.answer(&user, far).await.is_ok());
+                    });
+                }
+            }
             Ok(crate::core::transport::Established {
                 id: crate::core::transport::CircuitId(1),
                 protocol: crate::core::transport::Protocol::Netrom,
@@ -872,9 +891,19 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn two_chat_nodes_that_link_to_each_other_carry_what_their_users_say() {
+        crosses(None).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[ignore]
+    async fn two_chat_nodes_that_call_each_other_at_once_still_link() {
+        crosses(Some(&Arc::new(tokio::sync::Barrier::new(2)))).await;
+    }
+
+    async fn crosses(together: Option<&Arc<tokio::sync::Barrier>>) {
         let cancel = tokio_util::sync::CancellationToken::new();
-        let to_b = Arc::new(Peer(std::sync::Mutex::new(None)));
-        let to_a = Arc::new(Peer(std::sync::Mutex::new(None)));
+        let to_b = Peer::new(together);
+        let to_a = Peer::new(together);
         let a = spawn_chat_task(
             chat_station("AB8PA", "AB8PA-2", "PGACHT", "AB8PB-2"),
             to_b.clone(),
@@ -885,8 +914,8 @@ mod tests {
             to_a.clone(),
             cancel.clone(),
         );
-        *to_b.0.lock().unwrap() = Some(b.clone());
-        *to_a.0.lock().unwrap() = Some(a.clone());
+        *to_b.peer.lock().unwrap() = Some(b.clone());
+        *to_a.peer.lock().unwrap() = Some(a.clone());
         let id = |text: &str| station::Id::parse(text).unwrap();
         let (a_tx, mut a_rx) = mpsc::channel(64);
         let (a_user, _) = a.user_login(id("KD8AAA"), "Al".to_string(), a_tx).await.unwrap();
