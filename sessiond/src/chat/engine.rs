@@ -1988,6 +1988,32 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn a_private_message_goes_only_to_the_link_its_target_was_learned_on() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], user, .. } = linked_to_two();
+
+        assert_eq!(engine.user_input(user, "/S G4ABC hi"), Some("Private to G4ABC: hi\n".into()));
+
+        assert_eq!(drain(&mut rx0), vec![]);
+        assert_eq!(
+            drain(&mut rx1),
+            vec![framed(protocol::frame_send(&id("N7LEM"), &id("K1LOC"), &id("G4ABC"), "hi"))]
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn a_private_message_from_or_to_a_user_not_known_is_not_relayed() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
+
+        heard(&mut engine, 0, protocol::frame_send(&id("VK2DOT"), &id("K1XX"), &id("G4ABC"), "a"));
+        heard(&mut engine, 0, protocol::frame_send(&id("VK2DOT"), &id("W1AW"), &id("K9ZZZ"), "b"));
+
+        assert_eq!(drain(&mut rx0), vec![]);
+        assert_eq!(drain(&mut rx1), vec![]);
+    }
+
+    #[test]
     fn a_link_whose_node_is_known_is_not_dialed() {
         let Linked2 { mut engine, links: [mut rx0, _], .. } = linked_to_two();
         engine.link_disconnected(LinkId(0));
