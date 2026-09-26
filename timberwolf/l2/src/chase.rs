@@ -13,6 +13,17 @@ use crate::fcs::check_hdlc_fcs;
 /// Maximum number of bit positions to try flipping.
 const MAX_CHASE_BITS: usize = 3;
 
+/// How far a bit's soft magnitude says it can be trusted.  A magnitude
+/// that is not finite came from a sample that was not audio, so it is
+/// trusted least of all.
+fn reliability(magnitude: f32) -> f32 {
+    if magnitude.is_finite() {
+        magnitude
+    } else {
+        0.0
+    }
+}
+
 /// Attempt to correct a frame that failed FCS validation.
 ///
 /// `frame_with_fcs` is the assembled bytes (after HDLC destuffing and
@@ -38,9 +49,9 @@ pub fn chase_correct(frame_with_fcs: &mut [u8], soft_magnitudes: &[f32]) -> Opti
     let mut indexed: Vec<(usize, f32)> = soft_magnitudes[..total_bits]
         .iter()
         .enumerate()
-        .map(|(i, &c)| (i, c))
+        .map(|(i, &c)| (i, reliability(c)))
         .collect();
-    indexed.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+    indexed.sort_by(|a, b| a.1.total_cmp(&b.1));
 
     let k = MAX_CHASE_BITS.min(indexed.len());
     let weak_positions: Vec<usize> = indexed[..k].iter().map(|&(i, _)| i).collect();
@@ -138,6 +149,22 @@ mod tests {
         let result = chase_correct(&mut frame, &soft);
         assert!(result.is_some(), "Should correct two-bit error");
         assert_eq!(result.unwrap().as_ref(), &original[..]);
+    }
+
+    #[test]
+    fn a_wrong_bit_with_a_nan_magnitude_is_the_first_flipped() {
+        let original = vec![0xAA; 20];
+        let mut frame = make_frame_with_fcs(&original);
+        let total_bits = frame.len() * 8;
+
+        let flip_pos = 42;
+        frame[flip_pos / 8] ^= 1 << (7 - flip_pos % 8);
+
+        let mut soft = vec![1.0f32; total_bits];
+        soft[flip_pos] = f32::NAN;
+
+        let result = chase_correct(&mut frame, &soft);
+        assert_eq!(result.as_deref(), Some(&original[..]));
     }
 
     #[test]
