@@ -1214,6 +1214,67 @@ mod tests {
         }
     }
 
+    struct Linked2 {
+        engine: Engine,
+        links: [mpsc::Receiver<LinkMessage>; 2],
+        local: mpsc::Receiver<String>,
+    }
+
+    fn drain<T>(rx: &mut mpsc::Receiver<T>) -> Vec<T> {
+        std::iter::from_fn(|| rx.try_recv().ok()).collect()
+    }
+
+    fn heard(engine: &mut Engine, link: u32, frame: Frame) {
+        engine.link_message_received(LinkId(link), LinkMessage::Frame(frame));
+    }
+
+    fn linked_to_two() -> Linked2 {
+        let mut config = test_config_with_link();
+        config.links.push(LinkCfg { id: id("VK2RZA"), alias: None });
+        let mut engine = Engine::new(config);
+        let (tx0, mut rx0) = mpsc::channel(64);
+        let (tx1, mut rx1) = mpsc::channel(64);
+        engine.set_link_tx(LinkId(0), tx0);
+        engine.set_link_tx(LinkId(1), tx1);
+        for link in [LinkId(0), LinkId(1)] {
+            engine.link_connected(link);
+            engine.link_message_received(link, LinkMessage::Handshake("OK".to_string()));
+        }
+        heard(&mut engine, 0, protocol::frame_join(&id("VK2DOT"), &id("W1AW"), "Hiram", "CT"));
+        heard(&mut engine, 1, protocol::frame_join(&id("VK2RZA"), &id("G4ABC"), "Bob", "UK"));
+        let (tx, local) = mpsc::channel(64);
+        let _ = engine.user_login(&id("K1LOC"), "Loc", tx);
+        drain(&mut rx0);
+        drain(&mut rx1);
+        Linked2 { engine, links: [rx0, rx1], local }
+    }
+
+    #[test]
+    #[ignore]
+    fn a_message_heard_on_two_links_is_shown_and_relayed_once() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local } = linked_to_two();
+        let said = protocol::frame_data(&id("VK2DOT"), &id("W1AW"), "Hello");
+
+        heard(&mut engine, 0, said.clone());
+        heard(&mut engine, 1, said.clone());
+
+        assert_eq!(drain(&mut local), vec!["W1AW: Hello\n".to_string()]);
+        assert_eq!(drain(&mut rx0), vec![]);
+        assert_eq!(drain(&mut rx1), vec![LinkMessage::Frame(said)]);
+    }
+
+    #[test]
+    #[ignore]
+    fn a_message_from_a_user_not_known_is_neither_shown_nor_relayed() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local } = linked_to_two();
+
+        heard(&mut engine, 0, protocol::frame_data(&id("VK2DOT"), &id("K1XX"), "Hi"));
+
+        assert_eq!(drain(&mut local), Vec::<String>::new());
+        assert_eq!(drain(&mut rx0), vec![]);
+        assert_eq!(drain(&mut rx1), vec![]);
+    }
+
     #[test]
     fn user_login_success() {
         let mut engine = Engine::new(test_config());
