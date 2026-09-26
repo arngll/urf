@@ -9,9 +9,9 @@ use crate::types::station;
 use jiff::SignedDuration;
 
 use crate::apps::command::{
-    DumpData, DumpSessionEntry, FwdStatData, InfoData, LinkedEntry, LinksData, MheardEntry,
-    NeighborEntry, NodeCtext, NodeName, NodeRoutes, NodesData, RoutesData, StatsData, SystemStats,
-    WpRecord, WpResult,
+    DumpData, DumpSessionEntry, EngineState, FwdStatData, InfoData, LinkedEntry, LinksData,
+    MheardEntry, NeighborEntry, NodeCtext, NodeName, NodeRoutes, NodesData, RoutesData, StatsData,
+    SystemStats, WpRecord, WpResult,
 };
 use crate::core::sessions::{Origin, Placed, SessionRecord, SessionsView};
 use crate::core::transport::Address;
@@ -124,8 +124,12 @@ pub(crate) fn cmd_wp(wp: &crate::store::wp::Handle, call: Option<&station::Calls
     })
 }
 
-pub(crate) fn cmd_stats(uptime: SignedDuration, sessions: &SessionsView) -> StatsData {
-    StatsData { system: SystemStats { uptime, sessions: sessions.len() } }
+pub(crate) fn cmd_stats(
+    uptime: SignedDuration,
+    sessions: &SessionsView,
+    engine: EngineState,
+) -> StatsData {
+    StatsData { system: SystemStats { uptime, sessions: sessions.len() }, engine }
 }
 
 /// Query active user session data.
@@ -140,6 +144,7 @@ pub(crate) fn cmd_dump(
     monitor_log: &crate::core::monitor::MonitorLog,
     sessions: &SessionsView,
     mheard: &mheard_store::Handle,
+    engine: EngineState,
 ) -> DumpData {
     let snap = sessions.snapshot();
     let session_entries = snap
@@ -157,6 +162,7 @@ pub(crate) fn cmd_dump(
         monitor_log: monitor_log.len(),
         mheard_count: mheard.count().unwrap_or(0),
         sessions: session_entries,
+        engine,
     }
 }
 

@@ -43,15 +43,7 @@ pub(crate) fn page_index(
 }
 
 fn engine_summary(engine: Result<&Status, &EngineError>) -> String {
-    match engine {
-        Ok(status) => format!(
-            "attached: {} listener(s), {} circuit(s)",
-            status.listeners.len(),
-            status.circuits.len()
-        ),
-        Err(EngineError::NoBackend) => "not attached".to_owned(),
-        Err(EngineError::Failed(reason)) => format!("out of reach: {reason}"),
-    }
+    crate::apps::command::EngineState::from(engine).to_string()
 }
 
 pub(crate) fn page_users(call: &station::Id, sessions: &[SessionDisplayEntry]) -> Markup {

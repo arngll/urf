@@ -13,6 +13,7 @@ use std::num::NonZeroU16;
 use std::sync::LazyLock;
 
 use super::connect::Target;
+use crate::apps::command::EngineState;
 use crate::apps::command::definitions::{Diagnostic, Invocation, Value, ValueType};
 use crate::apps::command::eval::{Bound, Commands, Control, Evaluated, Reads, Signature};
 use crate::apps::commands;
@@ -176,7 +177,11 @@ fn u16_of(bound: &Invocation<'_>, name: &str) -> Result<Option<u16>, Diagnostic>
 }
 
 impl NodeCommands {
-    fn perform(self, handles: &NodeHandles, state: &mut State) -> Result<Evaluated, Diagnostic> {
+    async fn perform(
+        self,
+        handles: &NodeHandles,
+        state: &mut State,
+    ) -> Result<Evaluated, Diagnostic> {
         match self {
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
             Self::Listen { ports: None } => Ok(Evaluated::text(state.listen_status())),
@@ -251,7 +256,12 @@ impl NodeCommands {
             )),
             Self::Stats => {
                 let up = handles.clock.now().duration_since(handles.started_at);
-                shown(&commands::cmd_stats(up.max(jiff::SignedDuration::ZERO), &handles.sessions))
+                let engine = EngineState::from(handles.connector.status().await.as_ref());
+                shown(&commands::cmd_stats(
+                    up.max(jiff::SignedDuration::ZERO),
+                    &handles.sessions,
+                    engine,
+                ))
             }
             Self::Dump => shown(&commands::cmd_dump(
                 &handles.my_id,
@@ -259,6 +269,7 @@ impl NodeCommands {
                 &handles.monitor_log,
                 &handles.sessions,
                 &handles.mheard,
+                EngineState::from(handles.connector.status().await.as_ref()),
             )),
             Self::Linked => shown(&commands::cmd_linked(&handles.sessions)),
         }
@@ -307,7 +318,7 @@ impl Commands for NodeCommands {
         context: &mut Self::Context,
         state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
-        self.perform(context, state)
+        self.perform(context, state).await
     }
 }
 
@@ -461,7 +472,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn stats_and_dump_say_what_the_protocol_engine_is_serving() {
         use crate::core::transport::{ListenerStatus, Protocol, Status};
         let listening = ListenerStatus {

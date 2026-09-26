@@ -152,6 +152,7 @@ pub(crate) struct AprsStation {
 pub(crate) struct StatsData {
     /// System-level statistics.
     pub system: SystemStats,
+    pub engine: EngineState,
 }
 
 /// System-wide statistics.
@@ -161,6 +162,43 @@ pub(crate) struct SystemStats {
     pub uptime: jiff::SignedDuration,
     /// Number of active sessions.
     pub sessions: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum EngineState {
+    Attached { listeners: usize, circuits: usize },
+    NotAttached,
+    OutOfReach(String),
+}
+
+impl From<Result<&crate::core::transport::Status, &crate::core::transport::EngineError>>
+    for EngineState
+{
+    fn from(
+        status: Result<&crate::core::transport::Status, &crate::core::transport::EngineError>,
+    ) -> Self {
+        use crate::core::transport::EngineError;
+        match status {
+            Ok(status) => Self::Attached {
+                listeners: status.listeners.len(),
+                circuits: status.circuits.len(),
+            },
+            Err(EngineError::NoBackend) => Self::NotAttached,
+            Err(EngineError::Failed(reason)) => Self::OutOfReach(reason.clone()),
+        }
+    }
+}
+
+impl std::fmt::Display for EngineState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Attached { listeners, circuits } => {
+                write!(f, "attached: {listeners} listener(s), {circuits} circuit(s)")
+            }
+            Self::NotAttached => f.write_str("not attached"),
+            Self::OutOfReach(reason) => write!(f, "out of reach: {reason}"),
+        }
+    }
 }
 
 /// Node state diagnostic dump (for the `DUMP` command).
@@ -178,6 +216,7 @@ pub(crate) struct DumpData {
     pub mheard_count: usize,
     /// Active session summaries.
     pub sessions: Vec<DumpSessionEntry>,
+    pub engine: EngineState,
 }
 
 /// A session summary in a diagnostic dump.
