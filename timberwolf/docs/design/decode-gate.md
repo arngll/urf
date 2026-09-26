@@ -73,3 +73,25 @@ and QPSK per the IL2P v0.6 symbol maps, with the IL2P trailing CRC.
 timberwolf has neither demodulator, so those tracks have no baseline:
 timberwolf-z1r.38.1 (BPSK 1200) and timberwolf-z1r.38.2 (QPSK 3600) add
 them to the gate with the modems.
+
+The baseline, unique listed frames of 100 per track:
+
+| SNR (dB) | multi | path-0 | path-1 | path-2 | path-3 | path-4 | path-5 |
+|----------|-------|--------|--------|--------|--------|--------|--------|
+| 00 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 01 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 02 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 03 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 04 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 05 | 11 | 1 | 0 | 9 | 3 | 0 | 0 |
+| 06 | 48 | 6 | 6 | 29 | 24 | 0 | 1 |
+| 07 | 96 | 35 | 33 | 71 | 74 | 2 | 5 |
+| 08 | 100 | 73 | 71 | 92 | 94 | 21 | 36 |
+| 09 | 100 | 92 | 86 | 99 | 97 | 50 | 60 |
+| 10 | 100 | 98 | 97 | 99 | 100 | 89 | 86 |
+| 11 | 100 | 97 | 97 | 100 | 99 | 99 | 98 |
+| 12 | 100 | 98 | 98 | 100 | 100 | 98 | 99 |
+| 13 | 100 | 100 | 100 | 99 | 98 | 100 | 99 |
+| 14 | 100 | 100 | 100 | 100 | 100 | 100 | 100 |
+| 15 | 100 | 100 | 100 | 99 | 98 | 99 | 100 |
+| noiseless | 100 | 100 | 100 | 100 | 100 | 100 | 100 |
