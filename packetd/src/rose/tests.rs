@@ -30,6 +30,7 @@ fn setup_at(
         routes: protocol::rose::route::Routes::default(),
         params: protocol::rose::state::Params::default(),
         max_calls: protocol::rose::neighbor::MaxCalls::LINUX,
+        random: || 0xA5,
         tap,
     };
     (setup, switch, tap_tx)
@@ -594,6 +595,31 @@ fn place_call(rose: &mut super::Rose) -> (crate::session::Reader, crate::session
         attachment,
     );
     session.split()
+}
+
+/// Every call this node places names itself with a call id, the
+/// calls placed so far over a random byte, which a switch the call
+/// loops back through tells apart from another call between the same
+/// two stations (W2VY, "The ROSE X.25 Packet Switch", 1989, Routing).
+#[test]
+fn each_call_placed_has_its_own_call_id() {
+    let (mut rose, _l, r) = switching();
+    let _first = place_call(&mut rose);
+    let _second = place_call(&mut rose);
+    let ids: Vec<Option<u16>> = r
+        .heard()
+        .iter()
+        .map(|packet| {
+            let PacketBody::CallRequest { facilities, .. } = &packet.body else {
+                panic!("a CALL REQUEST, not {packet:?}");
+            };
+            Facilities::parse(facilities)
+                .expect("our own facilities")
+                .0
+                .rand
+        })
+        .collect();
+    assert_eq!(ids, vec![Some(0x00A5), Some(0x01A5)]);
 }
 
 /// What the session has been told since last asked.

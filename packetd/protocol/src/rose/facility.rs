@@ -57,7 +57,8 @@ pub struct Facilities {
     /// Who calls: the SRC NSAP, and the digipeaters on its side, which
     /// the DIGIS list marks with the H bit.
     pub calling: Party,
-    /// The random number Linux sends with a call that has digipeaters.
+    /// The call's id, the national random number, by which a switch
+    /// knows a call looping back to it.
     pub rand: Option<u16>,
     /// Where a call failed, as a node clearing it says.
     pub failed: Option<Failed>,

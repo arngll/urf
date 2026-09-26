@@ -119,8 +119,19 @@ pub(crate) struct Setup {
     pub(crate) params: state::Params,
     /// How many calls a neighbor link holds at once.
     pub(crate) max_calls: MaxCalls,
+    /// A random byte, the low half of each call id this node gives
+    /// a call it places.
+    pub(crate) random: fn() -> u8,
     /// Where links send ROSE.
     pub(crate) tap: crossbeam_channel::Receiver<Tapped>,
+}
+
+/// A byte from the operating system's generator, which failing is
+/// not a state this node can go on from.
+pub(crate) fn random_byte() -> u8 {
+    let mut byte = [0u8; 1];
+    getrandom::fill(&mut byte).expect("the operating system provides random bytes");
+    byte[0]
 }
 
 /// Start the ROSE thread.
@@ -236,6 +247,10 @@ struct Rose {
     /// Linux holds the half route: the confirmation would end a call
     /// placed on the channel since.
     held: BTreeSet<CallKey>,
+    /// How many calls this node has placed, modulo 256: the high half
+    /// of the next call id.
+    placed: u8,
+    random: fn() -> u8,
     timers: Timers<Timer>,
 }
 
@@ -254,6 +269,8 @@ impl Rose {
             calls: BTreeMap::new(),
             transits: BTreeMap::new(),
             held: BTreeSet::new(),
+            placed: 0,
+            random: setup.random,
             timers: Timers::default(),
         }
     }
@@ -754,7 +771,7 @@ impl Rose {
                 call: user,
                 digis: vec![],
             },
-            rand: None,
+            rand: Some(self.next_call_id()),
             failed: None,
         };
         info!(%dst, %called, %user, neighbor = %via.id, %lci, "ROSE: placing a call");
@@ -768,6 +785,15 @@ impl Rose {
             },
         );
         self.apply(key, effects);
+    }
+
+    /// The id of a call this node places, which a switch it loops back
+    /// through knows it by: the calls placed so far over a random
+    /// byte, as W2VY's ROSE switch numbers them.
+    fn next_call_id(&mut self) -> u16 {
+        let id = u16::from_be_bytes([self.placed, (self.random)()]);
+        self.placed = self.placed.wrapping_add(1);
+        id
     }
 
     // --- calls ---

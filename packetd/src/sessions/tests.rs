@@ -245,6 +245,7 @@ async fn rose_engine(call: &str, address: &str, routes: Vec<(&str, &str)>) -> En
         routes: table,
         params: protocol::rose::state::Params::default(),
         max_calls: protocol::rose::neighbor::MaxCalls::default(),
+        random: || 0,
         tap: tap_rx,
     })
     .unwrap();

@@ -1564,7 +1564,10 @@ indications), and the router owns the timers.  Model:
 
 ROSE implements ITU-T X.25 Packet Layer Protocol adapted for amateur
 radio.  Uses PID 0x01 (`X25Plp`) on AX.25 I-frames and UI frames.
-Reference: Linux kernel `net/rose/`, ITU-T X.25 spec.
+Reference: Linux kernel `net/rose/`, ITU-T X.25 spec, and ROSE's
+informal specification, T. Moulton W2VY, "The ROSE X.25 Packet
+Switch", ARRL/CRRL Computer Networking Conference 1989
+(`docs/specs/rose-cnc1989-w2vy.pdf`).
 
 ##### `rose::address`
 
@@ -1619,7 +1622,8 @@ The facilities block of a CALL REQUEST, as Linux writes and reads it
 parties and what else was said: `called` (the CCITT DEST NSAP,
 0xC9) and `calling` (SRC NSAP, 0xCB), each a `Party` of X.121
 address, AX.25 callsign in ASCII, and the digipeaters on its side;
-`rand`, the national random number; and `failed`, where a node says
+`rand`, the national random number, which is the call's id; and
+`failed`, where a node says
 a call failed (FAIL_CALL and FAIL_ADD).  Digipeaters go in the
 national family's DIGIS list, the calling side's marked with the H
 bit, and again in the older one-per-side items (SRC_DIGI 0xEB for
@@ -1716,12 +1720,16 @@ A call for another node is switched, as `rose_route.c` switches it
 (`rose_route_frame`).  The ROSE thread keeps a transit table beside
 its calls: a CALL REQUEST whose called address is not ours is checked
 against the table for a call looping back (the same calling address,
-callsigns and random number, cleared not obtainable), given a fresh
-channel on the first neighbor the routes name for the address other
-than the one it came from (none: not obtainable; a link that cannot
+callsigns and call id, the keys W2VY's ROSE switch checks, cleared
+not obtainable), given a fresh channel on the first neighbor the
+routes name for the address other than the one it came from (none: not obtainable; a link that cannot
 be placed: out of order; no free channel: network congestion),
 sent on with that channel, and the two (neighbor, channel) keys are
-paired both ways.  A packet on a paired key is not a call of ours:
+paired both ways.  A call this node places has a call id, the calls
+placed so far (modulo 256) over a random byte, as W2VY's switch
+numbers them (`docs/specs/rose-cnc1989-w2vy.pdf`), so that two calls
+between the same two stations are not taken for one looping back.
+A packet on a paired key is not a call of ours:
 it is re-encoded with the other side's channel and handed to that
 neighbor's restart machine, so it waits as any packet does until the
 link is restarted.  A CLEAR CONFIRMATION crossing ends the pairing;
