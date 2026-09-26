@@ -13,7 +13,7 @@
 //! loops (ukza-ctw.4.4).
 
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use protocol::timers::TimerChange;
 
@@ -66,12 +66,6 @@ impl<T: Copy + Ord> Timers<T> {
     /// The earliest deadline, while any timer runs.
     pub(crate) fn next(&self) -> Option<Instant> {
         self.by_deadline.keys().next().map(|(at, _)| *at)
-    }
-
-    /// How long from `now` until the earliest deadline, while any
-    /// timer runs; nothing at all once it has passed.
-    pub(crate) fn until_next(&self, now: Instant) -> Option<Duration> {
-        self.next().map(|at| at.saturating_duration_since(now))
     }
 
     /// The timers due by `now`, earliest first and no longer running.

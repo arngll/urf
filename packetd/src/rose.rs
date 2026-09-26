@@ -73,7 +73,7 @@ pub(crate) struct Handle {
     commands: crossbeam_channel::Sender<Command>,
 }
 
-enum Command {
+pub(crate) enum Command {
     Connect {
         dst: RoseAddress,
         user: station::Id,
@@ -144,11 +144,18 @@ pub(crate) fn random_byte() -> u8 {
 
 /// Start the ROSE thread.
 pub(crate) fn start(setup: Setup) -> std::io::Result<(Handle, std::thread::JoinHandle<()>)> {
-    let (commands, commands_rx) = crossbeam_channel::unbounded();
+    let (handle, rose) = build(setup, Instant::now());
     let thread = std::thread::Builder::new()
         .name("rose".into())
-        .spawn(move || Rose::new(setup, commands_rx).run())?;
-    Ok((Handle { commands }, thread))
+        .spawn(move || rose.run())?;
+    Ok((handle, thread))
+}
+
+/// The ROSE thread's state, built at `now` and not started, and the
+/// way to it.
+pub(crate) fn build(setup: Setup, now: Instant) -> (Handle, Rose) {
+    let (commands, commands_rx) = crossbeam_channel::unbounded();
+    (Handle { commands }, Rose::new(setup, commands_rx, now))
 }
 
 // ---------------------------------------------------------------------------
@@ -165,7 +172,7 @@ struct Served {
     alternatives: VecDeque<Via<port::Id>>,
 }
 
-type CallKey = (Via<port::Id>, Lci);
+pub(crate) type CallKey = (Via<port::Id>, Lci);
 
 /// A call switched through this node: the other side of the pairing,
 /// and what the CALL REQUEST said, which a call looping back would
@@ -252,7 +259,7 @@ impl Serving<CallKey> for Rose {
     }
 }
 
-struct Rose {
+pub(crate) struct Rose {
     switch: switch::Handle,
     address: RoseAddress,
     node: station::Id,
@@ -281,10 +288,13 @@ struct Rose {
     placed: u8,
     random: fn() -> u8,
     timers: Timers<Timer>,
+    /// The time of the step in progress, which every deadline is
+    /// reckoned from.
+    now: Instant,
 }
 
 impl Rose {
-    fn new(setup: Setup, commands: crossbeam_channel::Receiver<Command>) -> Self {
+    fn new(setup: Setup, commands: crossbeam_channel::Receiver<Command>, now: Instant) -> Self {
         Self {
             switch: setup.switch,
             address: setup.address,
@@ -303,53 +313,87 @@ impl Rose {
             placed: 0,
             random: setup.random,
             timers: Timers::default(),
+            now,
         }
     }
 
     fn run(mut self) {
         info!(address = %self.address, "rose started");
+        self.tend();
         loop {
-            self.poll_links();
-            self.flush_all();
-            self.deliver_pending();
-            let requests = self.requests(|key| {
-                self.calls
-                    .get(&key)
-                    .is_some_and(|s| s.call.queued() < CALL_QUEUE)
-                    && !self.pressed(key.0)
-            });
-            let now = Instant::now();
-            let timeout = self.timers.until_next(now).unwrap_or(POLL).min(POLL);
-            match served::pick(&self.tap, &self.commands, &requests, timeout) {
-                Picked::Tap(tapped) => self.on_tapped(tapped),
-                Picked::TapGone => {
-                    info!("the switch is gone; rose stopping");
-                    break;
-                }
-                Picked::Command(Command::Shutdown) | Picked::CommandsGone => {
-                    self.shutdown();
-                    break;
-                }
-                Picked::Command(Command::Connect {
-                    dst,
-                    user,
-                    called,
-                    session,
-                }) => {
-                    self.connect(dst, user, called, session);
-                }
-                Picked::Session(key, Ok(Request::Data { data, .. })) => {
-                    self.drive(key, |c| c.send(data, false));
-                }
-                Picked::Session(key, Ok(Request::Disconnect)) => {
-                    self.drive(key, Call::goodbye);
-                }
-                Picked::Session(key, Err(session::Gone)) => self.session_gone(key),
-                Picked::Nothing => {}
+            let timeout = self
+                .deadline()
+                .map_or(POLL, |at| at.saturating_duration_since(Instant::now()))
+                .min(POLL);
+            let picked = self.pick(timeout);
+            if !self.step(picked, Instant::now()) {
+                break;
             }
-            self.fire_timers();
         }
         info!("rose stopped");
+    }
+
+    /// What the thread polls rather than waits on: the links' readers
+    /// and what waits to go down them, then what is held for the
+    /// sessions.
+    fn tend(&mut self) {
+        self.poll_links();
+        self.flush_all();
+        self.deliver_pending();
+    }
+
+    /// What is waited on: the tap, the commands, and every served
+    /// call's requests while its queue has room and its link is not
+    /// pressed.
+    fn pick(&self, timeout: Duration) -> Picked<Tapped, Command, CallKey> {
+        let requests = self.requests(|key| {
+            self.calls
+                .get(&key)
+                .is_some_and(|s| s.call.queued() < CALL_QUEUE)
+                && !self.pressed(key.0)
+        });
+        served::pick(&self.tap, &self.commands, &requests, timeout)
+    }
+
+    /// The next time the thread has something to do unwoken: a timer.
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        self.timers.next()
+    }
+
+    /// What one wake does at `now`: what woke the thread, the timers
+    /// due, and what it polls.  False once the thread has stopped.
+    pub(crate) fn step(&mut self, picked: Picked<Tapped, Command, CallKey>, now: Instant) -> bool {
+        self.now = now;
+        match picked {
+            Picked::Tap(tapped) => self.on_tapped(tapped),
+            Picked::TapGone => {
+                info!("the switch is gone; rose stopping");
+                return false;
+            }
+            Picked::Command(Command::Shutdown) | Picked::CommandsGone => {
+                self.shutdown();
+                return false;
+            }
+            Picked::Command(Command::Connect {
+                dst,
+                user,
+                called,
+                session,
+            }) => {
+                self.connect(dst, user, called, session);
+            }
+            Picked::Session(key, Ok(Request::Data { data, .. })) => {
+                self.drive(key, |c| c.send(data, false));
+            }
+            Picked::Session(key, Ok(Request::Disconnect)) => {
+                self.drive(key, Call::goodbye);
+            }
+            Picked::Session(key, Err(session::Gone)) => self.session_gone(key),
+            Picked::Nothing => {}
+        }
+        self.fire_timers();
+        self.tend();
+        true
     }
 
     // --- inputs ---
@@ -889,14 +933,14 @@ impl Rose {
         info!(neighbor = %via.id, port = %via.port, period = ?self.out_of_order_for,
             "ROSE: neighbor out of order");
         self.out_of_order
-            .insert(via, Instant::now() + self.out_of_order_for);
+            .insert(via, self.now + self.out_of_order_for);
     }
 
     /// Whether `via` is marked out of order still.
     fn is_out_of_order(&self, via: Via<port::Id>) -> bool {
         self.out_of_order
             .get(&via)
-            .is_some_and(|until| *until > Instant::now())
+            .is_some_and(|until| *until > self.now)
     }
 
     /// A free channel on the link to `via` for a new call: not one of
@@ -1038,14 +1082,13 @@ impl Rose {
     /// word to its session.
     fn apply(&mut self, key: CallKey, effects: state::Effects) {
         let (via, lci) = key;
-        let now = Instant::now();
         for packet in effects.transmit {
             self.send_on(via, packet);
         }
         self.timers
-            .change(Timer::Call(key), effects.timers.timer, now);
+            .change(Timer::Call(key), effects.timers.timer, self.now);
         self.timers
-            .change(Timer::Idle(key), effects.timers.idle, now);
+            .change(Timer::Idle(key), effects.timers.idle, self.now);
         for indication in effects.indications {
             match indication {
                 Indication::Connected => {
@@ -1103,8 +1146,7 @@ impl Rose {
 
     /// What a neighbor's restart machine produced.
     fn apply_link(&mut self, via: Via<port::Id>, effects: protocol::rose::neighbor::Effects) {
-        let now = Instant::now();
-        self.timers.change(Timer::T0(via), effects.t0, now);
+        self.timers.change(Timer::T0(via), effects.t0, self.now);
         for packet in effects.transmit {
             self.links.queue(via, Bytes::from(packet.encode()));
         }
@@ -1211,8 +1253,7 @@ impl Rose {
     // --- timers ---
 
     fn fire_timers(&mut self) {
-        let now = Instant::now();
-        for timer in self.timers.expired(now) {
+        for timer in self.timers.expired(self.now) {
             debug!(?timer, "ROSE: timer fired");
             match timer {
                 Timer::Call(key) => self.drive(key, Call::timer_expired),

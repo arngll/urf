@@ -40,8 +40,8 @@ fn setup_at(
 /// A ROSE thread for this node at `address`, with no neighbors.
 fn rose_at(address: &str) -> (super::Rose, crate::switch::Handle) {
     let (setup, switch, _tap_tx) = setup_at(address);
-    let (_commands_tx, commands) = crossbeam_channel::unbounded();
-    (super::Rose::new(setup, commands), switch)
+    let (_handle, rose) = super::build(setup, std::time::Instant::now());
+    (rose, switch)
 }
 
 /// A call to this node's own address is served here.
@@ -1055,4 +1055,34 @@ fn a_neighbor_whose_link_cannot_be_placed_is_marked_out_of_order() {
         rose.out_of_order.keys().copied().collect::<Vec<_>>(),
         vec![unlinked]
     );
+}
+
+/// The thread reckons time from the step it is given, not the clock: a
+/// neighbor marked out of order is passed over at every step before
+/// the period has passed from the step that marked it, and taken again
+/// at the step when it has.
+#[test]
+fn an_out_of_order_mark_is_reckoned_from_the_step_time() {
+    let (mut rose, l, r, m) = switching_three();
+    let marked = rose.now;
+    let first = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &first);
+    let _ = r.heard();
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::OutOfOrder)));
+    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
+    assert_eq!(m.heard(), vec![switched(&first, lci(1))]);
+
+    assert!(rose.step(
+        crate::served::Picked::Nothing,
+        marked + super::OUT_OF_ORDER - Duration::from_millis(1)
+    ));
+    let second = call_request(lci(6), "2080123456", "KE7XO");
+    l.sends(&mut rose, &second);
+    assert_eq!(r.heard(), vec![]);
+    assert_eq!(m.heard(), vec![switched(&second, lci(2))]);
+
+    assert!(rose.step(crate::served::Picked::Nothing, marked + super::OUT_OF_ORDER));
+    let third = call_request(lci(5), "2080123456", "W1AW");
+    l.sends(&mut rose, &third);
+    assert_eq!(r.heard(), vec![switched(&third, lci(1))]);
 }

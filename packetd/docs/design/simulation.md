@@ -73,8 +73,10 @@ drawn through the same injection the simulation seeds.
   it unstarted, `begin` places its configured INP3 links,
   `Router::step(picked, now)` is what one wake does, `poll` the
   non-blocking wait and `deadline` its next timer or probe; `run` is
-  `begin`, then the wait, `Instant::now()` and `step`.  ROSE gets the
-  same shape.
+  `begin`, then the wait, `Instant::now()` and `step`.  ROSE has the
+  same shape: `rose::build(setup, now)`, `Rose::step(picked, now)`,
+  `poll` and `deadline`, its next timer; every out-of-order mark and
+  timer is reckoned from the step's time.
 - `src/sim_tests.rs` (test only): a station is a switch, its ports as
   channels, and the components the switch started; the channel between
   two stations' ports takes a seed and draws each frame's fate from it

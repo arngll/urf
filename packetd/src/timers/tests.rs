@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
+use std::time::Duration;
 
 impl<T: Copy + Ord> Timers<T> {
     fn len(&self) -> usize {
@@ -21,14 +22,13 @@ fn secs(n: u64) -> Duration {
 }
 
 #[test]
-fn the_time_until_the_earliest_timer_is_measured_from_now_and_never_negative() {
+fn the_earliest_deadline_is_the_first_timer_due() {
     let now = Instant::now();
     let mut timers = Timers::default();
-    assert_eq!(timers.until_next(now), None);
-    timers.set(Timer::T1(1), now + secs(5));
+    assert_eq!(timers.next(), None);
     timers.set(Timer::Broadcast, now + secs(9));
-    assert_eq!(timers.until_next(now + secs(2)), Some(secs(3)));
-    assert_eq!(timers.until_next(now + secs(7)), Some(Duration::ZERO));
+    timers.set(Timer::T1(1), now + secs(5));
+    assert_eq!(timers.next(), Some(now + secs(5)));
 }
 
 #[test]
