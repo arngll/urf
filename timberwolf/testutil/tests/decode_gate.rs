@@ -60,6 +60,39 @@ fn malformed_frame_blocks_even_when_count_is_unchanged() {
 }
 
 #[test]
+fn an_allowed_frame_passes_on_its_track() {
+    let mut data = input();
+    data["current"]["track"]["frames"]["single"] = frames(&["01", "02", "ff"]);
+    data["allowed"] = json!([{"track": "track", "hex": "ff", "reason": "noise"}]);
+    compare(data, 0, json!([]));
+}
+
+#[test]
+fn an_allowed_track_with_a_different_frame_blocks() {
+    let mut data = input();
+    data["current"]["track"]["frames"]["single"] = frames(&["01", "02", "ff"]);
+    data["reference"]["track"]["exact"] = json!(true);
+    data["current"]["track"]["frames"]["multi"] = frames(&["01", "02", "fe"]);
+    data["allowed"] = json!([{"track": "track", "hex": "ff", "reason": "noise"}]);
+    compare(
+        data,
+        2,
+        json!(["track/multi: frame absent from the reference fe"]),
+    );
+}
+
+#[test]
+fn an_allowed_frame_no_longer_decoded_blocks() {
+    let mut data = input();
+    data["allowed"] = json!([{"track": "track", "hex": "ff", "reason": "noise"}]);
+    compare(
+        data,
+        2,
+        json!(["track: allowed frame ff no longer decoded"]),
+    );
+}
+
+#[test]
 fn additional_reference_frame_is_allowed() {
     let mut data = input();
     data["current"]["track"]["frames"]["single"] = frames(&["01", "02", "03"]);

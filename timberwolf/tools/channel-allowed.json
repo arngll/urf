@@ -1,0 +1,4 @@
+[
+  {"case": "afsk1200/none/il2p/frequency/-6", "hex": "4250405c548afc445c8084484e791a10",
+   "reason": "An IL2P header-only frame at -6 dB with no trailing CRC, which only the header's two-root RS code checks: 16 bytes, an AX.25 header with no information field, and ukza's AX.25 parser refuses it (InvalidChar at byte 0, 0x42)."}
+]

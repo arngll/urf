@@ -78,6 +78,7 @@ mkdir -p "$fixture/snr/afsk-1200-ax25"
 printf -- '-- 2026-04-30 06:55:33.518 crc: 0x0 number: 1 byte count:  1\r\n................ | 01 \r\n' \
   | iconv -f UTF-8 -t UTF-16 >"$fixture/snr/decode.txt"
 jq -s 'add' "$fixture/reference.jsonl" >"$fixture/tools/decode-reference.json"
+printf '[]\n' >"$fixture/tools/decode-allowed.json"
 jq --arg sha256 "$empty" 'map_values({sha256, counts: {single: 1}})
   + {afsk_1200_ax25_00dB: {sha256: $sha256, counts: {single: 1}}}' "$fixture/tools/decode-reference.json" \
   >"$fixture/tools/decode-baseline.json"

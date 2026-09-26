@@ -151,6 +151,40 @@ fn wrong_decoded_bytes_block_even_when_count_increases() {
 }
 
 #[test]
+fn an_allowed_frame_passes_in_its_case() {
+    let mut data = input();
+    data["current"]["cases"][CASE]["decoded"] = json!([["01", "02", "ff"], ["02"]]);
+    data["allowed"] = json!([{"case": CASE, "hex": "ff", "reason": "noise"}]);
+    compare(data, 0, json!([]));
+}
+
+#[test]
+fn an_allowed_case_with_a_different_frame_blocks() {
+    let mut data = input();
+    data["current"]["cases"][CASE]["decoded"] = json!([["01", "02", "fe"], ["02"]]);
+    data["allowed"] = json!([{"case": CASE, "hex": "ff", "reason": "noise"}]);
+    compare(
+        data,
+        2,
+        json!([
+            "qpsk/hdlc/12: unexpected frame fe",
+            "qpsk/hdlc/12: allowed frame ff no longer decoded"
+        ]),
+    );
+}
+
+#[test]
+fn an_allowed_frame_no_longer_decoded_blocks() {
+    let mut data = input();
+    data["allowed"] = json!([{"case": CASE, "hex": "ff", "reason": "noise"}]);
+    compare(
+        data,
+        2,
+        json!(["qpsk/hdlc/12: allowed frame ff no longer decoded"]),
+    );
+}
+
+#[test]
 fn changed_seeds_block() {
     let mut data = input();
     data["current"]["seeds"] = json!([1, 3]);

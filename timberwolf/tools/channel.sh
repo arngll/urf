@@ -59,8 +59,10 @@ elif [ "$mode" = --rebaseline ]; then
 else
     blocked 'missing tools/channel-baseline.json; initialize explicitly with --rebaseline'
 fi
+[ -f tools/channel-allowed.json ] || blocked 'missing tools/channel-allowed.json'
 jq -n --slurpfile baseline "$channel_tmp/baseline.json" --slurpfile current "$channel_tmp/current.json" \
-    '{baseline:$baseline[0],current:$current[0]}' > "$channel_tmp/input.json"
+    --slurpfile allowed tools/channel-allowed.json \
+    '{baseline:$baseline[0],current:$current[0],allowed:$allowed[0]}' > "$channel_tmp/input.json"
 compare < "$channel_tmp/input.json"
 if [ "$mode" = --rebaseline ]; then
     jq --slurpfile report "$channel_tmp/report.json" '{seeds,cases:(.cases | with_entries(.key as $case |

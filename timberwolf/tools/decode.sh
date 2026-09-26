@@ -42,6 +42,7 @@ case "$mode" in
     *) blocked 'usage: decode.sh [--rebaseline | --phase-correction FACTOR]' ;;
 esac
 [ -f tools/decode-reference.json ] || blocked 'missing tools/decode-reference.json'
+[ -f tools/decode-allowed.json ] || blocked 'missing tools/decode-allowed.json'
 snr=${MODEM_TEST_SNR:-/home/cross/reference/ninocarrillo/modem-test-snr}
 [ -f "$snr/decode.txt" ] || blocked "missing $snr/decode.txt"
 if ! cargo build --release -q -p testutil --bin decode --message-format=json-render-diagnostics \
@@ -92,8 +93,8 @@ if [ "$mode" = --rebaseline ]; then
 fi
 jq -s 'add' tools/decode-reference.json "$decode_tmp/snr-reference.jsonl" > "$decode_tmp/reference.json"
 jq -n --slurpfile baseline "$decode_tmp/baseline.json" --slurpfile current "$decode_tmp/current.json" \
-    --slurpfile reference "$decode_tmp/reference.json" \
-    '{baseline:$baseline[0],current:$current[0],reference:$reference[0]}' > "$decode_tmp/input.json"
+    --slurpfile reference "$decode_tmp/reference.json" --slurpfile allowed tools/decode-allowed.json \
+    '{baseline:$baseline[0],current:$current[0],reference:$reference[0],allowed:$allowed[0]}' > "$decode_tmp/input.json"
 compare < "$decode_tmp/input.json"
 if [ "$mode" = --rebaseline ]; then
     jq --slurpfile report "$decode_tmp/report.json" \

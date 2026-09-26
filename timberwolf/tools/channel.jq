@@ -19,6 +19,9 @@ def current:
   type == "object" and (.seeds | seeds) and ((.seeds | length) as $seeds |
    (.cases | type == "object" and all(.[]; common and
     (.decoded | type == "array" and length == $seeds and all(.[]; frames)))));
+def allowed_valid:
+  type == "array" and all(.[]; type == "object"
+    and (.case | type == "string") and ([.hex] | frames) and (.reason | type == "string"));
 def counts: .decoded | map(unique | length);
 def total: counts | add;
 def sigma: counts | (add / length) as $mean |
@@ -37,7 +40,9 @@ def noisy($seeds):
   end;
 def violations:
   . as $data |
-  if ((.baseline | baseline) and (.current | current)) | not then ["invalid channel report"]
+  (.allowed // []) as $allowed |
+  if ((.baseline | baseline) and (.current | current) and ($allowed | allowed_valid)) | not
+  then ["invalid channel report"]
   elif .baseline.seeds != .current.seeds then ["seeds changed"]
   elif (.baseline.cases | keys) != (.current.cases | keys) then ["case set changed"]
   else (.baseline.seeds | length) as $seeds |
@@ -49,12 +54,15 @@ def violations:
       ($base.minimum - ($base.sigma * $base.sigma | spread($seeds))) as $bound |
       (($actual.sent | length) * $seeds) as $every |
       (if $total < $bound then "\($case): count \($total) below \($bound)" else empty end),
-      ($actual.decoded | add | unique[] | select(. as $frame | ($actual.sent | index($frame)) == null) |
+      ($actual.decoded | add | unique[] | select(. as $frame | ($actual.sent | index($frame)) == null)
+        | select(. as $frame | any($allowed[]; .case == $case and .hex == $frame) | not) |
         "\($case): unexpected frame \(.)"),
       (if ($actual.parameters | clean) and $total != $every
         then "\($case): clean control recovered \($total) of \($every)"
         else empty end)
-    end] + [noisy($seeds)]
+    end] + [noisy($seeds)] + [$allowed[] | .case as $case | .hex as $hex
+      | select([$data.current.cases[$case].decoded[]?[] | select(. == $hex)] | length == 0)
+      | "\($case): allowed frame \($hex) no longer decoded"]
   end;
 if length == 1 then .[0] else {} end |
 (try violations catch ["invalid channel report"]) as $violations |
