@@ -47,6 +47,10 @@ fn delivery(
     }
 }
 
+fn r_lined(body: &str) -> String {
+    format!("R:700101/0000Z 1@KZ2X noded{}\r\n\r\n{body}", env!("CARGO_PKG_VERSION"))
+}
+
 fn ts(secs: i64) -> Timestamp {
     Timestamp::from_second(secs).unwrap()
 }
@@ -182,7 +186,7 @@ fn a_message_with_no_home_bbs_is_proposed_at_the_partner() {
         crate::mail::fbb::proposal::encode_proposal_line(&Proposal::Message(
             queue[0].proposal.clone()
         )),
-        "FB P N7LEM W1AW VK2DOT 1_KZ2X 4",
+        format!("FB P N7LEM W1AW VK2DOT 1_KZ2X {}", r_lined("body").len()),
         "an empty field would collapse the line"
     );
 }
@@ -207,11 +211,10 @@ fn build_tx_queue_reads_bodies() {
     let queue = engine.build_tx_queue(&w1aw, &store).unwrap();
     assert_eq!(queue.len(), 1);
     assert_eq!(queue[0].msg_id, msg_id);
-    assert_eq!(queue[0].body, b"wx data");
+    assert_eq!(String::from_utf8(queue[0].body.clone()).unwrap(), r_lined("wx data"));
     assert_eq!(queue[0].proposal.to, "WX");
 }
 
-#[ignore = "usrv-6so.199"]
 #[test]
 fn a_forwarded_body_starts_with_this_bbss_r_line_and_its_size_counts_it() {
     let dir = TempDir::new().unwrap();
@@ -777,7 +780,7 @@ fn auto_generate_bid() {
     assert_eq!(queue.len(), 1);
     assert_eq!(
         proposal::encode_proposal_line(&Proposal::Message(queue[0].proposal.clone())),
-        "FB P N7LEM W1AW VK2DOT 1_KZ2X 5"
+        format!("FB P N7LEM W1AW VK2DOT 1_KZ2X {}", r_lined("hello").len())
     );
 }
 

@@ -3,16 +3,30 @@
 //! Design: [r-lines](/docs/design/r-lines.md)
 
 use jiff::Timestamp;
+use winnow::ascii::digit1;
+use winnow::combinator::{alt, eof, opt, preceded, repeat, terminated};
+use winnow::error::ContextError;
+use winnow::prelude::*;
+use winnow::token::{one_of, take_till, take_while};
 
 use crate::mail::ha::Address;
 use crate::types::{message, station};
+
+const SOFTWARE: &str = concat!("noded", env!("CARGO_PKG_VERSION"));
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Bbs(String);
 
 impl Bbs {
-    pub(crate) fn of(call: &station::Callsign, _address: Option<&Address>) -> Self {
-        Self(call.to_string())
+    pub(crate) fn of(call: &station::Callsign, address: Option<&Address>) -> Self {
+        let written = address.map(Address::to_string).unwrap_or_default();
+        Self(if written.is_empty() {
+            call.to_string()
+        } else if written.split('.').next() == Some(call.as_str()) {
+            written
+        } else {
+            format!("{call}.{written}")
+        })
     }
 }
 
@@ -24,16 +38,65 @@ pub(crate) struct Hop {
 
 impl Hop {
     pub(crate) fn callsign(&self) -> &str {
-        self.bbs.as_str()
+        let bbs = self.bbs.as_str();
+        bbs.split_once('.').map_or(bbs, |(call, _)| call)
     }
 }
 
-pub(crate) fn stamp(body: &[u8], _at: Timestamp, _number: message::Id, _bbs: &Bbs) -> Vec<u8> {
-    body.to_vec()
+pub(crate) fn stamp(body: &[u8], at: Timestamp, number: message::Id, bbs: &Bbs) -> Vec<u8> {
+    let when = crate::types::time::utc(at, "%y%m%d/%H%MZ");
+    let mut stamped = format!("R:{when} {number}@{} {SOFTWARE}\r\n", bbs.0).into_bytes();
+    if !body.starts_with(b"R:") {
+        stamped.extend_from_slice(b"\r\n");
+    }
+    stamped.extend_from_slice(body);
+    stamped
 }
 
-pub(crate) fn read(_body: &[u8]) -> Vec<Hop> {
-    Vec::new()
+pub(crate) fn read(body: &[u8]) -> Vec<Hop> {
+    let line =
+        terminated(preceded("R:", take_till(0.., (b'\r', b'\n'))), alt(("\r\n", "\r", "\n", eof)));
+    let lines: Vec<&[u8]> =
+        repeat(0.., line).parse_next(&mut &body[..]).unwrap_or_else(|_: ContextError| Vec::new());
+    lines.into_iter().filter_map(hop).collect()
+}
+
+fn hop(mut line: &[u8]) -> Option<Hop> {
+    let (date, hhmm) = (
+        terminated(digit1::<_, ContextError>, b'/'),
+        terminated(take_while(4, |b: u8| b.is_ascii_digit()), opt(one_of(*b"Zz"))),
+    )
+        .parse_next(&mut line)
+        .ok()?;
+    let at = when(date, hhmm)?;
+    let word =
+        std::str::from_utf8(line).ok()?.split_ascii_whitespace().find(|w| w.contains('@'))?;
+    let (_, address) = word.split_once('@')?;
+    let bbs = message::At::new(address.strip_prefix(':').unwrap_or(address))?;
+    Some(Hop { at, bbs })
+}
+
+fn when(date: &[u8], hhmm: &[u8]) -> Option<Timestamp> {
+    let (year, month_day) = year(date)?;
+    let (month, day) = (number(&month_day[..2])?, number(&month_day[2..])?);
+    let (hour, minute) = (number(&hhmm[..2])?, number(&hhmm[2..])?);
+    let civil = jiff::civil::DateTime::new(year, month, day, hour, minute, 0, 0).ok()?;
+    civil.to_zoned(jiff::tz::TimeZone::UTC).ok().map(|zoned| zoned.timestamp())
+}
+
+fn year(date: &[u8]) -> Option<(i16, &[u8])> {
+    match date.len() {
+        6 => {
+            let yy: i16 = number(&date[..2])?;
+            Some((if yy < 90 { 2000 + yy } else { 1900 + yy }, &date[2..]))
+        }
+        8 => Some((number(&date[..4])?, &date[4..])),
+        _ => None,
+    }
+}
+
+fn number<T: std::str::FromStr>(digits: &[u8]) -> Option<T> {
+    std::str::from_utf8(digits).ok()?.parse().ok()
 }
 
 #[cfg(test)]
@@ -59,7 +122,6 @@ mod tests {
 
     const V: &str = env!("CARGO_PKG_VERSION");
 
-    #[ignore = "usrv-6so.199"]
     #[test]
     fn a_message_that_began_here_gets_its_line_and_a_blank_line() {
         assert_eq!(
@@ -73,7 +135,6 @@ mod tests {
         );
     }
 
-    #[ignore = "usrv-6so.199"]
     #[test]
     fn a_forwarded_message_gets_its_line_above_the_ones_it_came_with() {
         let received = format!("R:260925/0900Z 3@AB8PC.OH.USA.NA noded{V}\r\n\r\nHello\n");
@@ -91,7 +152,6 @@ mod tests {
         );
     }
 
-    #[ignore = "usrv-6so.199"]
     #[test]
     fn the_lines_at_the_top_say_where_the_message_has_been() {
         let body = b"R:260925/0900Z 3@AB8PC.OH.USA.NA LinBPQ6.0.24\r\n\
@@ -114,7 +174,6 @@ mod tests {
         );
     }
 
-    #[ignore = "usrv-6so.199"]
     #[test]
     fn a_line_that_says_nothing_readable_gives_nothing() {
         assert_eq!(
@@ -125,14 +184,12 @@ mod tests {
         assert_eq!(read(b""), []);
     }
 
-    #[ignore = "usrv-6so.199"]
     #[test]
     fn a_hop_is_named_by_the_callsign_its_address_starts_with() {
         assert_eq!(hop("2026-09-25T09:00:00Z", "KA6FUB.#NOCAL.CA.USA.NA").callsign(), "KA6FUB");
         assert_eq!(hop("2026-09-25T09:00:00Z", "AB8PA").callsign(), "AB8PA");
     }
 
-    #[ignore = "usrv-6so.199"]
     #[test]
     fn this_bbs_is_its_callsign_and_its_address() {
         let call = |text: &str| station::Callsign::new(text).unwrap();
@@ -144,7 +201,6 @@ mod tests {
     }
 
     proptest! {
-        #[ignore = "usrv-6so.199"]
         #[test]
         fn a_stamped_body_reads_back_its_line_first_and_keeps_what_it_had(
             body in proptest::collection::vec(any::<u8>(), 0..200),

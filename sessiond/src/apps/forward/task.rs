@@ -889,72 +889,16 @@ mod tests {
         cancel.cancel();
     }
 
-    #[tokio::test]
-    async fn a_home_bbs_the_white_pages_know_routes_while_they_are_not_broadcast() {
+    fn forwarding_to_ab8pa() -> (ForwardHandle, message_store::Handle, wp::Handle, CancellationToken)
+    {
         use crate::types::config::{AtCall, ForwardRemoteConfig};
 
         let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
-        let partner = station::Id::parse("AB8PA-1").unwrap();
         let engine = crate::mail::ForwardEngine::new(
             vec![ForwardRemoteConfig {
                 at_calls: vec![AtCall::Named(message::At::new("AB8PA").unwrap())],
-                ..ForwardRemoteConfig::new(partner.clone())
-            }],
-            station::Id::parse("AB8PB").unwrap(),
-        );
-        wp.update(
-            &station::Callsign::new("KD8XYZ").unwrap(),
-            crate::types::wp::Type::Guessed,
-            &crate::types::wp::UpdateInfo {
-                homebbs: message::At::new("AB8PA"),
-                ..Default::default()
-            },
-            Timestamp::constant(1_699_000_000, 0),
-        )
-        .unwrap();
-        let reply = messages
-            .create_message(
-                crate::test_util::header(
-                    0,
-                    message::Type::Personal,
-                    "KD8QQQ",
-                    "KD8XYZ",
-                    "Re: Playground test two",
-                    Timestamp::constant(1_700_000_000, 0),
-                ),
-                "Thanks, got it.",
-            )
-            .unwrap();
-        let cancel = CancellationToken::new();
-        let forward = spawn_test_fwd(
-            engine,
-            HousekeepingConfig::default(),
-            messages.clone(),
-            profiles,
-            wp,
-            hadr,
-            cancel.clone(),
-        );
-
-        forward.route_pending().await.unwrap();
-        assert_eq!(messages.pending_for_remote(&partner).unwrap(), vec![reply]);
-
-        cancel.cancel();
-    }
-
-    #[ignore = "usrv-6so.199"]
-    #[tokio::test]
-    async fn a_reply_goes_to_the_bbs_the_r_lines_say_the_sender_is_at() {
-        use crate::types::config::{AtCall, ForwardRemoteConfig};
-
-        let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
-            crate::store::open_stores(&test_config()).expect("open test stores");
-        let partner = station::Id::parse("AB8PA-1").unwrap();
-        let engine = crate::mail::ForwardEngine::new(
-            vec![ForwardRemoteConfig {
-                at_calls: vec![AtCall::Named(message::At::new("AB8PA").unwrap())],
-                ..ForwardRemoteConfig::new(partner.clone())
+                ..ForwardRemoteConfig::new(station::Id::parse("AB8PA-1").unwrap())
             }],
             station::Id::parse("AB8PB").unwrap(),
         );
@@ -968,6 +912,54 @@ mod tests {
             hadr,
             cancel.clone(),
         );
+        (forward, messages, wp, cancel)
+    }
+
+    async fn a_reply_is_queued_for_ab8pa(
+        forward: &ForwardHandle,
+        messages: &message_store::Handle,
+        to: &str,
+    ) {
+        let reply = messages
+            .create_message(
+                crate::test_util::header(
+                    0,
+                    message::Type::Personal,
+                    "KD8QQQ",
+                    to,
+                    "Re: Playground test two",
+                    Timestamp::constant(1_700_000_000, 0),
+                ),
+                "Thanks, got it.",
+            )
+            .unwrap();
+        forward.route_pending().await.unwrap();
+        let partner = station::Id::parse("AB8PA-1").unwrap();
+        assert_eq!(messages.pending_for_remote(&partner).unwrap(), vec![reply]);
+    }
+
+    #[tokio::test]
+    async fn a_home_bbs_the_white_pages_know_routes_while_they_are_not_broadcast() {
+        let (forward, messages, wp, cancel) = forwarding_to_ab8pa();
+        wp.update(
+            &station::Callsign::new("KD8XYZ").unwrap(),
+            crate::types::wp::Type::Guessed,
+            &crate::types::wp::UpdateInfo {
+                homebbs: message::At::new("AB8PA"),
+                ..Default::default()
+            },
+            Timestamp::constant(1_699_000_000, 0),
+        )
+        .unwrap();
+
+        a_reply_is_queued_for_ab8pa(&forward, &messages, "KD8XYZ").await;
+
+        cancel.cancel();
+    }
+
+    #[tokio::test]
+    async fn a_reply_goes_to_the_bbs_the_r_lines_say_the_sender_is_at() {
+        let (forward, messages, wp, cancel) = forwarding_to_ab8pa();
         let body = format!(
             "R:231114/2200Z 1@AB8PA.MI.USA.NA noded{}\r\n\r\nHello\n",
             env!("CARGO_PKG_VERSION")
@@ -999,22 +991,7 @@ mod tests {
             record("AB8PA"),
             Some((crate::types::wp::Type::Inferred, at.clone(), at, heard))
         );
-
-        let reply = messages
-            .create_message(
-                crate::test_util::header(
-                    0,
-                    message::Type::Personal,
-                    "KD8QQQ",
-                    "VK2DOT",
-                    "Re: Playground test two",
-                    Timestamp::constant(1_700_000_000, 0),
-                ),
-                "Thanks, got it.",
-            )
-            .unwrap();
-        forward.route_pending().await.unwrap();
-        assert_eq!(messages.pending_for_remote(&partner).unwrap(), vec![reply]);
+        a_reply_is_queued_for_ab8pa(&forward, &messages, "VK2DOT").await;
 
         cancel.cancel();
     }
