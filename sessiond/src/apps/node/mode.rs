@@ -61,7 +61,7 @@ pub(crate) fn factory(
     };
     Box::new(move |_state| -> AppModeFuture {
         let ui = wired.ui();
-        Box::pin(async move { Some(Box::new(LineMode::new(ui)) as Box<dyn Mode>) })
+        Box::pin(async move { Ok(Box::new(LineMode::new(ui)) as Box<dyn Mode>) })
     })
 }
 

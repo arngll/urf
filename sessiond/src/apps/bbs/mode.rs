@@ -14,7 +14,7 @@
 
 use crate::apps::StoreHandles;
 use crate::apps::session::mode::line::LineMode;
-use crate::apps::session::mode::{AppModeFactory, AppModeFuture, Mode};
+use crate::apps::session::mode::{AppModeFactory, AppModeFuture, Kind, Mode};
 use crate::core::services::forward::ForwardHandle;
 use crate::mail::BbsConfig;
 
@@ -63,11 +63,11 @@ pub(crate) fn factory(
                 Ok(bbs) => bbs,
                 Err(e) => {
                     log::warn!("BBS {id}: reading the caller's profile: {e}");
-                    return None;
+                    return Err(format!("{} is not available.\n", Kind::Bbs));
                 }
             };
             let identity = auth.identity().clone();
-            Some(Box::new(LineMode::new(TextUi::new(bbs, identity, caller))) as Box<dyn Mode>)
+            Ok(Box::new(LineMode::new(TextUi::new(bbs, identity, caller))) as Box<dyn Mode>)
         })
     })
 }
@@ -120,7 +120,7 @@ mod tests {
         let mut state = test_state();
 
         let mode = make(&state).await;
-        assert!(mode.is_some(), "expected BBS mode from configured factory");
+        assert!(mode.is_ok(), "expected BBS mode from configured factory");
 
         // The constructed mode runs: /B returns to node.
         let mut mode = mode.unwrap();

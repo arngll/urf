@@ -241,12 +241,12 @@ impl Mode for ErrorStub {
 // ── Application mode registry ────────────────────────────────────
 
 /// The boxed future returned by an [`AppModeFactory`].
-pub(crate) type AppModeFuture = Pin<Box<dyn Future<Output = Option<Box<dyn Mode>>> + Send>>;
+pub(crate) type AppModeFuture = Pin<Box<dyn Future<Output = Result<Box<dyn Mode>, String>> + Send>>;
 
 /// A factory for an application-owned resumable mode.
 ///
 /// Receives the per-connection [`State`] and returns the constructed
-/// mode, or `None` when the application declines (e.g. a chat login
+/// mode, or `Err` when the application declines (e.g. a chat login
 /// rejected by the engine).  Construction may be async (channel
 /// setup, engine login).
 pub(crate) type AppModeFactory = Box<dyn Fn(&State) -> AppModeFuture + Send + Sync>;
@@ -260,7 +260,7 @@ pub(crate) type AppModeFactory = Box<dyn Fn(&State) -> AppModeFuture + Send + Sy
 /// resumable modes without knowing which applications exist.
 /// Registration is the proof of availability: a kind with no factory
 /// yields an [`ErrorStub`] at transition time, exactly like a factory
-/// that returns `None`.
+/// that returns `Err`.
 #[derive(Default)]
 pub struct AppModes {
     factories: HashMap<Kind, AppModeFactory>,
@@ -279,10 +279,13 @@ impl AppModes {
 
     /// Construct the mode for `kind`.
     ///
-    /// Returns `None` when no factory is registered or the factory
+    /// Returns `Err` when no factory is registered or the factory
     /// declines; both surface as an [`ErrorStub`] in the session.
-    pub(crate) async fn create(&self, kind: Kind, state: &State) -> Option<Box<dyn Mode>> {
-        self.factories.get(&kind)?(state).await
+    pub(crate) async fn create(&self, kind: Kind, state: &State) -> Result<Box<dyn Mode>, String> {
+        let Some(factory) = self.factories.get(&kind) else {
+            return Err(format!("{kind} is not available.\n"));
+        };
+        factory(state).await
     }
 }
 
@@ -568,10 +571,9 @@ impl Cache {
     /// the [`Maker`].
     ///
     /// Mode transitions are **infallible**: if no factory is
-    /// registered or the factory returns `None`, returns an
+    /// registered or the factory returns `Err`, returns an
     /// [`ErrorStub`] that emits an error message and transitions to
-    /// `fallback`.  A stub created for a resumable kind is cached
-    /// like any resumable mode, so the factory is not retried.
+    /// `fallback`.
     ///
     /// Async because some factories (chat, gateway) perform async
     /// setup (channel creation, L4 connect).
@@ -606,10 +608,14 @@ impl Cache {
         // Resumable mode: check cache, create on miss.
         // Can't use or_insert_with because the factory is async.
         if let std::collections::hash_map::Entry::Vacant(e) = self.cached.entry(kind) {
-            let mode = app_modes.create(kind, state).await.unwrap_or_else(|| {
-                Box::new(ErrorStub::new(format!("{kind} is not available.\n"), fallback))
-            });
-            e.insert(mode);
+            match app_modes.create(kind, state).await {
+                Ok(mode) => {
+                    e.insert(mode);
+                }
+                Err(told) => {
+                    return &mut **self.ephemeral.insert(Box::new(ErrorStub::new(told, fallback)));
+                }
+            }
         }
         &mut **self.cached.get_mut(&kind).expect("just inserted or present")
     }
@@ -811,7 +817,7 @@ mod tests {
     async fn app_modes_unregistered_kind_returns_none() {
         let modes = AppModes::new();
         let state = test_state();
-        assert!(modes.create(Kind::Bbs, &state).await.is_none());
+        assert!(modes.create(Kind::Bbs, &state).await.is_err());
     }
 
     #[tokio::test]
@@ -821,22 +827,25 @@ mod tests {
             Kind::Node,
             Box::new(|_state| {
                 Box::pin(async {
-                    Some(Box::new(ErrorStub::new("stub\n".into(), None)) as Box<dyn Mode>)
+                    Ok(Box::new(ErrorStub::new("stub\n".into(), None)) as Box<dyn Mode>)
                 })
             }),
         );
         let state = test_state();
-        assert!(modes.create(Kind::Node, &state).await.is_some());
+        assert!(modes.create(Kind::Node, &state).await.is_ok());
         // Other kinds remain unregistered.
-        assert!(modes.create(Kind::Chat, &state).await.is_none());
+        assert!(modes.create(Kind::Chat, &state).await.is_err());
     }
 
     #[tokio::test]
     async fn app_modes_declining_factory_returns_none() {
         let mut modes = AppModes::new();
-        modes.register(Kind::Chat, Box::new(|_state| Box::pin(async { None })));
+        modes.register(
+            Kind::Chat,
+            Box::new(|_state| Box::pin(async { Err("declined\n".to_string()) })),
+        );
         let state = test_state();
-        assert!(modes.create(Kind::Chat, &state).await.is_none());
+        assert!(modes.create(Kind::Chat, &state).await.is_err());
     }
 
     // ── Maker tests ─────────────────────────────────────────
@@ -1004,12 +1013,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn error_stub_cached_on_subsequent_access() {
+    async fn an_error_stub_is_not_cached() {
         let mut cache = Cache::new();
         let (maker, modes) = make_station();
         let state = test_state();
 
-        // First access: BBS unconfigured → error stub cached.
         let _mode = cache
             .get_or_create(
                 &Next::Bbs,
@@ -1020,9 +1028,8 @@ mod tests {
                 MockIo::new().tty(),
             )
             .await;
-        assert_eq!(cache.cached.len(), 1);
+        assert_eq!(cache.cached.len(), 0);
 
-        // Re-entry returns the same cached stub.
         let _mode = cache
             .get_or_create(
                 &Next::Bbs,
@@ -1033,7 +1040,7 @@ mod tests {
                 MockIo::new().tty(),
             )
             .await;
-        assert_eq!(cache.cached.len(), 1);
+        assert_eq!(cache.cached.len(), 0);
     }
 
     // ── ABTP tests ──────────────────────────────────────────────

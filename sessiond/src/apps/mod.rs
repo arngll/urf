@@ -154,7 +154,10 @@ fn convers_mode_factory(convers: convers_service::Handle) -> AppModeFactory {
         let convers = convers.clone();
         Box::pin(async move {
             let (said_tx, said_rx) = mpsc::channel(CONVERS_SAID_CHANNEL_CAPACITY);
-            let id = convers.arrived(said_tx).await?;
+            let id = convers
+                .arrived(said_tx)
+                .await
+                .ok_or_else(|| format!("{} is not available.\n", Kind::Convers))?;
 
             let (typed_tx, mut typed_rx) = mpsc::channel::<Vec<u8>>(CONVERS_TYPED_CHANNEL_CAPACITY);
             tokio::spawn(async move {
@@ -164,7 +167,7 @@ fn convers_mode_factory(convers: convers_service::Handle) -> AppModeFactory {
                 convers.left(id).await;
             });
 
-            Some(Box::new(ConversMode::new(said_rx, typed_tx)) as Box<dyn session::mode::Mode>)
+            Ok(Box::new(ConversMode::new(said_rx, typed_tx)) as Box<dyn session::mode::Mode>)
         })
     })
 }
@@ -175,7 +178,7 @@ fn convers_mode_factory(convers: convers_service::Handle) -> AppModeFactory {
 /// callsign and spawns a bridge task that forwards user input via
 /// [`chat_service::Handle::user_input`] and performs
 /// [`user_logout`](chat_service::Handle::user_logout) when the input
-/// channel closes (the `ChatMode` was dropped).  Returns `None` when
+/// channel closes (the `ChatMode` was dropped).  Returns `Err` when
 /// the chat task is gone.
 fn chat_mode_factory(chat: chat_service::Handle) -> AppModeFactory {
     use session::mode::chat::ChatMode;
@@ -189,13 +192,10 @@ fn chat_mode_factory(chat: chat_service::Handle) -> AppModeFactory {
             let (user_id, welcome) =
                 match chat.user_login(id.clone(), id.to_string(), chat_tx).await {
                     Ok(joined) => joined,
-                    Err(chat_service::ChatError::Refused(why)) => {
-                        return Some(Box::new(session::mode::ErrorStub::new(
-                            why,
-                            Some(session::mode::Next::Node),
-                        )) as Box<dyn session::mode::Mode>);
+                    Err(chat_service::ChatError::Refused(why)) => return Err(why),
+                    Err(chat_service::ChatError::Gone) => {
+                        return Err(format!("{} is not available.\n", Kind::Chat));
                     }
-                    Err(chat_service::ChatError::Gone) => return None,
                 };
 
             let (input_tx, mut input_rx) = mpsc::channel::<String>(CHAT_INPUT_CHANNEL_CAPACITY);
@@ -207,8 +207,7 @@ fn chat_mode_factory(chat: chat_service::Handle) -> AppModeFactory {
             });
 
             let greeting = (!welcome.is_empty()).then_some(welcome);
-            Some(Box::new(ChatMode::new(chat_rx, input_tx, greeting))
-                as Box<dyn session::mode::Mode>)
+            Ok(Box::new(ChatMode::new(chat_rx, input_tx, greeting)) as Box<dyn session::mode::Mode>)
         })
     })
 }
@@ -232,7 +231,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn chat_refused_while_the_callsign_is_elsewhere_is_admitted_once_it_leaves() {
         let (ts, cancel) = spawn_station();
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
