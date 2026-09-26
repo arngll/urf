@@ -135,7 +135,7 @@ fn read_and_forwarded_both_tracked() {
     store.confirm_sent(id, &r, at(2000)).unwrap();
     let h = store.get_header(id).unwrap().unwrap();
     assert!(h.read());
-    assert!(h.forwarded_at.is_some());
+    assert_eq!(h.forwarded_at, Some(at(2000)));
     // Forwarded has higher priority than Read.
     assert_eq!(h.status(), message::Status::Forwarded);
 }
@@ -207,7 +207,10 @@ fn corrupt_msg_type_returns_error() {
     .unwrap();
 
     // get_header should return an error for corrupt data.
-    assert!(store.get_header(id).is_err());
+    assert_eq!(
+        store.get_header(id).unwrap_err().to_string(),
+        "database: Conversion error from type Text at index: 1, invalid message type: \"Z\""
+    );
 }
 
 #[test]
@@ -215,8 +218,7 @@ fn purge_killed_removes_messages() {
     let store = test_store();
     let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
     store.kill_message(id).unwrap();
-    let (purged, _) =
-        store.run_housekeeping(SignedDuration::from_hours(24), Timestamp::now()).unwrap();
+    let (purged, _) = store.run_housekeeping(SignedDuration::from_hours(24), at(3000)).unwrap();
     assert_eq!(purged, vec![id]);
     // Message is gone entirely.
     assert!(store.get_header(id).unwrap().is_none());
@@ -302,7 +304,7 @@ fn pending_excludes_killed() {
     let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
     store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
-    assert_eq!(store.pending_for_remote(&r1).unwrap().len(), 1);
+    assert_eq!(store.pending_for_remote(&r1).unwrap(), vec![id]);
 
     store.kill_message(id).unwrap();
     assert!(store.pending_for_remote(&r1).unwrap().is_empty());
@@ -314,7 +316,7 @@ fn pending_excludes_held() {
     let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
     store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
-    assert_eq!(store.pending_for_remote(&r1).unwrap().len(), 1);
+    assert_eq!(store.pending_for_remote(&r1).unwrap(), vec![id]);
 
     store.hold_message(id).unwrap();
     assert!(store.pending_for_remote(&r1).unwrap().is_empty());
@@ -326,7 +328,7 @@ fn pending_excludes_delivered() {
     let id = store.create_message(make_header("VK2DOT", message::Type::Traffic), "nts").unwrap();
     let r1 = remote("W1AW");
     store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
-    assert_eq!(store.pending_for_remote(&r1).unwrap().len(), 1);
+    assert_eq!(store.pending_for_remote(&r1).unwrap(), vec![id]);
 
     store.mark_delivered(id).unwrap();
     assert!(store.pending_for_remote(&r1).unwrap().is_empty());
@@ -371,7 +373,7 @@ fn confirm_sent_idempotent() {
     // Second confirm should not panic or error.
     store.confirm_sent(id, &r1, at(2000)).unwrap();
     let h = store.get_header(id).unwrap().unwrap();
-    assert!(h.forwarded_at.is_some());
+    assert_eq!(h.forwarded_at, Some(at(2000)));
 }
 
 #[test]
@@ -396,8 +398,7 @@ fn purge_deletes_queue_entries() {
     store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
 
     store.kill_message(id).unwrap();
-    let (purged, _) =
-        store.run_housekeeping(SignedDuration::from_hours(24), Timestamp::now()).unwrap();
+    let (purged, _) = store.run_housekeeping(SignedDuration::from_hours(24), at(3000)).unwrap();
     assert_eq!(purged, vec![id]);
 
     // Message is gone entirely — no pending entries either.
@@ -452,7 +453,7 @@ fn full_lifecycle() {
     // Confirm second remote — forwarded_at now set.
     store.confirm_sent(id, &r2, at(2000)).unwrap();
     let h = store.get_header(id).unwrap().unwrap();
-    assert!(h.forwarded_at.is_some());
+    assert_eq!(h.forwarded_at, Some(at(2000)));
     assert!(h.read(), "read should still be true");
     assert!(!h.killed);
     assert!(!h.held);
