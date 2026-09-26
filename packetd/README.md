@@ -8,9 +8,9 @@ of its own: each port is a channel of a modem it reaches over gRPC,
 such as [timberwolf](../timberwolf) or the two modem-shaped
 transports in this repository.
 
-The live tests stand a LinBPQ up and talk to it; `docs/interop-gaps.md`
-compares the implementation with JNOS, the Linux kernel AX.25 stack,
-Direwolf and others, and records what remains.
+The live tests stand LinBPQ and JNOS2 up and talk to them;
+`docs/interop-gaps.md` compares the implementation with JNOS, the Linux
+kernel AX.25 stack, Direwolf and others, and records what remains.
 
 ## Layout
 
@@ -38,7 +38,7 @@ The tools emit JSON and exit 0 when clean, 2 when blocked.
 tools/check.sh          # compile
 tools/test.sh           # build and test the workspace
 tools/verify-build.sh   # format, clippy, doc, test: run before every commit
-tools/interop.sh        # build LinBPQ and run the live tests against it
+tools/interop.sh        # build LinBPQ and JNOS2, run the live tests
 ```
 
 `tools/verify-build.sh` names the test binaries it did not run; those

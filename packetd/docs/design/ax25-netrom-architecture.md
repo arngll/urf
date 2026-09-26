@@ -2600,6 +2600,54 @@ LinBPQ resolves each destination callsign to its own AXIP peer and
 so reaches both stations from one port, while ukza has a port per
 neighbor and each repeats to the other.
 
+`tests/jnos2.rs` puts ukza against JNOS2 2.0q with VE4KLM's AX.25 2.2
+work of 2026, gated on `JNOS2_BIN` as LinBPQ's tests are on
+`LINBPQ_BIN`, and `tools/interop.sh` builds it when that is unset.
+The source is `/home/cross/reference/jnos2` (`jnos2-dev` holds only a
+subset of the same files, the XID code identical): copy its `2.0q`
+tree, unpack `jnos_ax25_v2.2_patch.3.tar` over it, make the files
+writable, copy the loose `lapb.c` (XID, 5 August 2026), `ax25dump.c`
+and `trace.c` over those, append `-DAX25_V22_Sep2017
+-Wno-error=implicit-function-declaration -DLOCKDIR=\"/tmp\"` to the
+makefile's `PATCHES`, run `./configure`, change `#undef HEADLESS` to
+`#define HEADLESS` in the `config.h` it writes, and `make`.  It needs
+gcc, make and the ncurses and OpenSSL headers, all installed here.
+Each change has a reason: gcc 14 and later refuse the implicit
+declaration of `sendxid`; a serial port's UUCP lock goes in
+`/var/lock`, which only root may write; and a headless JNOS2 needs
+no terminal, where the default wants one for curses.
+
+JNOS2's network interfaces, `winrpr`'s KISS over TCP among them,
+reach only its own TCP/IP stack, which needs a tun device to reach
+the host's.  So it attaches a pseudo-terminal as a KISS TNC, and
+testkit's `SerialLine` joins the master to `axudp`'s `--kiss-listen`
+channel, a KISS TNC's TCP port.  It is driven through its mailbox, as
+from the air: a call to it, and its `C` command, which places a call
+from its gateway.  Two more traps: it overruns a 128-octet buffer
+building its log's path from a root longer than about a hundred
+octets (`main.c`, `nos_logfile`), so it runs from a short link in
+`/tmp`; and it reads an AX.25 caller's rights from `ftpusers`'
+`varaperm` rather than `ax25perm`, since its mailbox falls from the
+AX.25 case into the VARA one.
+
+What the tests found.  JNOS2 answers XID only on a link it already
+has, and places its own calls with SABM and no XID; to an XID from a
+station it has no link with it answers DM.  So ukza's call goes XID,
+DM, SABM, UA and runs at v2.0, and so does JNOS2's call to ukza, which
+sends no XID when called; v2.2 is never negotiated between them,
+though JNOS2 takes SABME.  Its PI 6 is `ax25 window`, 2048 octets of
+receive buffer, sent only in answer to an XID on a connected link, so
+ukza never hears it; `xid/tests.rs` holds that ukza would keep its
+own N1, the smaller, and on the air our I fields to JNOS2 are 256.
+Data crosses both ways in full I fields.  A NET/ROM circuit to
+JNOS2's node reaches its mailbox, which over NET/ROM greets at once
+where over AX.25 it waits to be spoken to, and one between two ukza,
+each on a serial port of JNOS2's, crosses its node, which learns
+both from their NODES and says each to the other.  When both ends
+hung up at once, ukza dropped JNOS2's DISC in awaiting release; it
+now answers it UA, as AX.25 2.2 has it (ukza-831.97, and
+ukza-831.104 for the model).
+
 ### Out of Scope
 
 - User-facing application layer (BBS gateway, node shell, program spawning)

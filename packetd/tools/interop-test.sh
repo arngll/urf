@@ -1,10 +1,11 @@
 #!/bin/sh
 # interop-test.sh — specification for tools/interop.sh: a nextest that
 # exits nonzero blocks, and its status is recorded under `nextest`.
-# It runs this repo's interop.sh, with LINBPQ_BIN naming a stub, on a
-# fixture crate whose ignored tests are one that passes and one that
-# kills nextest after it; then with a nextest config nextest rejects.
-# No LinBPQ or ukza is started.
+# It runs this repo's interop.sh, with LINBPQ_BIN and JNOS2_BIN naming
+# stubs, on a fixture crate whose ignored tests are one that passes and
+# one that kills nextest after it; then with a nextest config nextest
+# rejects.
+# No LinBPQ, JNOS2 or ukza is started.
 # Emits JSON; exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 
@@ -16,6 +17,8 @@ mkdir -p "$fixture/src" "$fixture/tools" "$fixture/linbpq"
 cp tools/interop.sh tools/test-report.jq "$fixture/tools/"
 printf '#!/bin/sh\nexit 1\n' >"$fixture/linbpq/linbpq"
 chmod +x "$fixture/linbpq/linbpq"
+printf '#!/bin/sh\nexit 1\n' >"$fixture/jnos"
+chmod +x "$fixture/jnos"
 cat >"$fixture/Cargo.toml" <<'EOF'
 [package]
 name = "fixture"
@@ -39,7 +42,7 @@ EOF
 git -C "$fixture" init -q
 
 run() {
-  got=$(cd "$fixture" && LINBPQ_BIN="$fixture/linbpq" \
+  got=$(cd "$fixture" && LINBPQ_BIN="$fixture/linbpq" JNOS2_BIN="$fixture/jnos" \
     CARGO_TARGET_DIR="$fixture/target" tools/interop.sh 2>/dev/null)
   jq -nc --argjson status "$?" --arg got "$got" \
     '{status: $status, report: ($got | fromjson? // {error: $got})}'
