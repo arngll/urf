@@ -131,7 +131,10 @@ impl Session {
                     Response::Reply("250 OK".into()),
                 ]
             }
-            Request::Auth { mechanism: _, initial_response: _ } => {
+            Request::Auth { mechanism: _, initial_response } if !initial_response.is_empty() => {
+                self.handle_auth_user(&initial_response)
+            }
+            Request::Auth { .. } => {
                 self.state = State::AuthUser;
                 // 334 VXNlcm5hbWU6 = base64("Username:")
                 vec![Response::Reply("334 VXNlcm5hbWU6".into())]
@@ -624,7 +627,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.226"]
     fn a_name_sent_with_auth_login_is_taken_and_the_password_asked_for() {
         let mut session = connected();
         assert_eq!(
