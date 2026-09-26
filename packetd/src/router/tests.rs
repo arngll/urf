@@ -378,3 +378,77 @@ fn what_a_link_did_not_take_goes_down_it_on_a_later_turn() {
     assert!(router.step(Picked::Nothing, now));
     assert_eq!(taken(&attachment), vec![8, 9]);
 }
+
+/// What a neighbor's link has not taken waits for it up to
+/// `LINK_QUEUE` frames; one more is dropped, and the rest go down the
+/// link as it takes them.
+#[test]
+fn a_neighbor_is_held_what_its_link_has_no_room_for_up_to_the_queue() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via {
+        id: station::Id::try_from("VK2AAA").expect("a station"),
+        port: small,
+    };
+    let (attachment, session) = session::attach();
+    router.links.adopt(via, session, || None);
+    for n in 0..73u8 {
+        router.send_via(via, Bytes::from(vec![n]));
+    }
+    let mut taken = Vec::new();
+    loop {
+        let before = taken.len();
+        taken.extend(
+            attachment
+                .requests()
+                .try_iter()
+                .map(|request| match request {
+                    Request::Data { data, .. } => data[0],
+                    Request::Disconnect => panic!("the router hung up on its neighbor"),
+                }),
+        );
+        if taken.len() == before {
+            break;
+        }
+        let now = router.now;
+        assert!(router.step(Picked::Nothing, now));
+    }
+    assert_eq!(taken, (0..72).collect::<Vec<u8>>());
+}
+
+/// A frame for a circuit this node does not have is answered with a
+/// reset naming the pair it named, from the callsign it dialled.
+#[test]
+fn a_frame_for_no_circuit_is_answered_with_a_reset() {
+    let (mut router, small, _large, _frames) = test_router();
+    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let via = Via {
+        id: call("VK2AAA"),
+        port: small,
+    };
+    let (attachment, session) = session::attach();
+    router.links.adopt(via, session, || None);
+    router.on_local(
+        small,
+        Frame {
+            network: NetworkHeader::new(call("VK2AAA").into(), call("NJ7P-1").into(), 7),
+            transport: TransportHeader::new(5, 9, 0, 0, Opcode::Information),
+            info: Bytes::from_static(b"hello"),
+        },
+    );
+    let sent: Vec<Frame> = attachment
+        .requests()
+        .try_iter()
+        .map(|request| match request {
+            Request::Data { data, .. } => Frame::parse(&data).expect("a NET/ROM frame"),
+            Request::Disconnect => panic!("the router hung up on its neighbor"),
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        vec![Frame {
+            network: NetworkHeader::new(call("NJ7P-1").into(), call("VK2AAA").into(), 7),
+            transport: TransportHeader::new(5, 9, 5, 9, Opcode::Reset),
+            info: Bytes::new(),
+        }]
+    );
+}
