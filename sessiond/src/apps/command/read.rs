@@ -690,6 +690,43 @@ abbrev "SS" "SK"
         assert_eq!(rd("sk", &t).unwrap_err().to_string(), "*** Usage: S[END] to subject");
     }
 
+    #[ignore = "usrv-6so.218.1"]
+    #[test]
+    fn a_spcval_word_stands_for_its_text_in_its_place_and_nowhere_else() {
+        let t = Definitions::parse(
+            r#"
+command "k*ill" help="Kill" { args { param "which" type="msglist" } }
+command "uh" help="Unhold" { args { param "which" type="msglist" max=16 { spcval "all" "[status H]" } } }
+command "status" help="By status" returns="msglist" { args { param "s" type="word" } }
+"#,
+        )
+        .unwrap();
+        let all = rd("UH ALL", &t).unwrap();
+        assert_eq!(all.params.len(), 1);
+        let held = bound(&all.params[0]);
+        assert_eq!(held.verb.name, "STATUS");
+        assert_eq!(held.params, vec![Arg::Value(Value::Word("H".into()))]);
+        assert_eq!(bound(&rd("uh all", &t).unwrap().params[0]).verb.name, "STATUS");
+        let mixed = rd("UH 3 ALL", &t).unwrap();
+        assert_eq!(
+            mixed.params[0],
+            Arg::Value(Value::MsgList(crate::types::message::Selection::Ids(vec![
+                crate::types::message::Id(3)
+            ])))
+        );
+        assert_eq!(bound(&mixed.params[1]).verb.name, "STATUS");
+        assert_eq!(
+            rd("UH ALLX", &t).unwrap_err().to_string(),
+            "*** UH: which takes a message list, not \"ALLX\"",
+            "only the whole word"
+        );
+        assert_eq!(
+            rd("K ALL", &t).unwrap_err().to_string(),
+            "*** KILL: which takes a message list, not \"ALL\"",
+            "a word stands for something only where its parameter says so"
+        );
+    }
+
     #[test]
     fn an_optional_text_parameter_may_be_absent() {
         let t = Definitions::parse(
