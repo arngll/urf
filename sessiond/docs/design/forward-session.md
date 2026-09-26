@@ -394,6 +394,11 @@ a back-reference beyond the declared size. The wrapper rejects either result:
 short output is truncated; excess output is a size mismatch. The declared size
 must also fit the caller's limit before decompression starts.
 
+The B2 container's `To:` names the recipient and the BBS it is
+addressed to as `CALL@BBS`, as LinBPQ writes it, and is read back the
+same way, so a message forwarded over B2 keeps its `@BBS`
+(usrv-6so.210).
+
 The B2 container parses header lines as UTF-8 and treats the body and file
 attachments as bytes. Each payload consumes up to its declared number of bytes
 from the remaining container. A short body or attachment retains what arrived;

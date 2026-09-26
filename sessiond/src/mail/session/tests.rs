@@ -518,7 +518,6 @@ fn b2_receive_decompress_and_extract() {
     assert!(matches!(outcome, Transition::Line(LinePhase::ReceivingProposals(_))));
 }
 
-#[ignore = "usrv-6so.210"]
 #[test]
 fn a_b2_message_keeps_the_bbs_it_is_addressed_to() {
     use crate::mail::fbb::bodies::Bodies;

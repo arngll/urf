@@ -72,7 +72,6 @@ fn winlink_body_count_can_exceed_received_data_by_two() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
-    #[ignore = "usrv-6so.210"]
     #[test]
     fn container_round_trip(value in message()) {
         prop_assert_eq!(Em::parse(&value.encode()), Ok(value));

@@ -78,8 +78,18 @@ pub(crate) enum Error {
     UnknownType(String),
     #[error("bad Body header {0:?}")]
     BadBody(String),
+    #[error("bad To header {0:?}")]
+    BadTo(String),
     #[error("bad File header {0:?}")]
     BadFile(String),
+}
+
+fn written(dst: &message::Destination) -> String {
+    match dst {
+        message::Destination::Station { to, at: Some(at) } => format!("{to}@{at}"),
+        message::Destination::Station { to, at: None } => to.to_string(),
+        message::Destination::Email(address) => format!("SMTP:{address}"),
+    }
 }
 
 const DATE_LAYOUT: &str = "%Y/%m/%d %H:%M";
@@ -147,7 +157,10 @@ impl Em {
                         Some(value.parse().map_err(|_| Error::UnknownType(value.to_owned()))?);
                 }
                 "From" => em.from = value.into(),
-                "To" => em.to = message::Destination::Station { to: value.into(), at: None },
+                "To" => {
+                    em.to = message::Destination::parse(value)
+                        .map_err(|_| Error::BadTo(value.to_owned()))?;
+                }
                 "Subject" => em.subject = value.to_owned(),
                 "Mbo" => em.mbo = value.to_owned(),
                 "Body" => {
@@ -189,7 +202,7 @@ impl Em {
         let _ = write!(out, "Date: {}\r\n", crate::types::time::utc(self.date, DATE_LAYOUT));
         let _ = write!(out, "Type: {}\r\n", <&str>::from(self.msg_type));
         let _ = write!(out, "From: {}\r\n", self.from);
-        let _ = write!(out, "To: {}\r\n", self.to);
+        let _ = write!(out, "To: {}\r\n", written(&self.to));
         let _ = write!(out, "Subject: {}\r\n", self.subject);
         let _ = write!(out, "Mbo: {}\r\n", self.mbo);
         out.push_str("Content-Type: text/plain\r\n");
@@ -249,7 +262,6 @@ mod tests {
         File { name: name.into(), data: data.to_vec() }
     }
 
-    #[ignore = "usrv-6so.210"]
     #[test]
     fn a_to_with_a_bbs_is_written_and_read_as_call_at_bbs() {
         let mut em = em("CT", message::Type::Personal, b"body");

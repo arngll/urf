@@ -45,13 +45,14 @@ impl Bodies {
                 (Proposal::Message(proposal), lzhuf::compress(body, self.framing())?)
             }
             Self::B2 => {
-                let proposal::Message { msg_type, from, to, bid, .. } = proposal;
+                let to = proposal.dst();
+                let proposal::Message { msg_type, from, bid, .. } = proposal;
                 let em = b2::Em {
                     mid: Some(bid.clone()),
                     date: created,
                     msg_type,
                     from,
-                    to: crate::types::message::Destination::Station { to, at: None },
+                    to,
                     subject: title.to_owned(),
                     mbo: String::new(),
                     body: body.to_vec(),

@@ -25,13 +25,13 @@ pub(crate) fn format_message(read: &Read) -> String {
 
     let columns = header.dst.columns();
     let mut out = format!(
-        "Message #{} {} {}\nFrom: {}\nTo: {} {}\nSubject: {}\n\n{}\n",
+        "Message #{} {} {}\nFrom: {}\nTo: {}{}\nSubject: {}\n\n{}\n",
         header.id,
         header.msg_type,
         header.status(),
         header.from,
         columns.to,
-        if columns.at.is_empty() { String::new() } else { format!("@ {}", columns.at) },
+        if columns.at.is_empty() { String::new() } else { format!(" @ {}", columns.at) },
         header.subject,
         content.body,
     );
@@ -120,7 +120,6 @@ mod tests {
         assert_eq!(format_message(&content), "Message not found.\n");
     }
 
-    #[ignore = "usrv-6so.210"]
     #[test]
     fn a_message_says_whom_it_is_to_and_at_which_bbs_with_nothing_after() {
         let read = |at: &str| {
