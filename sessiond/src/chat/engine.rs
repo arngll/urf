@@ -2001,6 +2001,19 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn a_keepalive_records_the_version_against_the_node_that_sent_it() {
+        let Linked2 { mut engine, user, .. } = linked_to_two();
+
+        heard(&mut engine, 0, protocol::frame_keepalive(&id("VK2DOT"), &id("N7LEM"), "6.0.25.1"));
+
+        assert_eq!(
+            engine.user_input(user, "/K").unwrap(),
+            "Known nodes:\n  N7LEM (TEST) *local*\n  VK2DOT (RAZOR) v6.0.25.1\n  VK2RZA () v?\n"
+        );
+    }
+
+    #[test]
     fn a_link_whose_node_is_known_is_not_dialed() {
         let Linked2 { mut engine, links: [mut rx0, _], .. } = linked_to_two();
         engine.link_disconnected(LinkId(0));
