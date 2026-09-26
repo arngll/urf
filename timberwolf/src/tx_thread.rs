@@ -304,6 +304,7 @@ pub fn run_tx(
 
 #[cfg(test)]
 mod tests {
+    mod burst;
     mod drain;
     mod dsss;
     mod keying;

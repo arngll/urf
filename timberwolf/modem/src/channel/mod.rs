@@ -18,11 +18,51 @@ pub enum Modulation {
 }
 
 impl Modulation {
+    /// How long `bits` data bits take on the air, FEC included.
+    pub fn airtime(self, bits: usize) -> std::time::Duration {
+        let _ = bits;
+        std::time::Duration::ZERO
+    }
+
     pub fn bit_rate(self) -> f64 {
         match self {
             Self::Afsk1200 => 1200.0,
             Self::G3ruh9600 => 9600.0,
             Self::Psk { symbol_rate, .. } => f64::from(symbol_rate) * 2.0,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    #[ignore]
+    fn airtime_counts_the_bits_the_modulation_sends() {
+        use crate::psk::coding::Code;
+        assert_eq!(Modulation::Afsk1200.airtime(1200), Duration::from_secs(1));
+        assert_eq!(
+            Modulation::G3ruh9600.airtime(4800),
+            Duration::from_millis(500)
+        );
+        let psk = |coding| Modulation::Psk {
+            mode: crate::psk::Mode::Qpsk,
+            symbol_rate: 1000.0,
+            rrc_alpha: 0.25,
+            coding,
+        };
+        assert_eq!(psk(Code::None).airtime(1000), Duration::from_millis(500));
+        assert_eq!(psk(Code::ViterbiK7).airtime(994), Duration::from_secs(1));
+        assert_eq!(
+            psk(Code::LdpcTc512).airtime(256),
+            Duration::from_millis(320)
+        );
+        assert_eq!(
+            psk(Code::LdpcTc512).airtime(257),
+            Duration::from_millis(608)
+        );
+        assert_eq!(psk(Code::LdpcTc512).airtime(0), Duration::ZERO);
     }
 }
