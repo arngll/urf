@@ -391,6 +391,29 @@ fn a_known_bid_is_declined_and_the_rest_accepted() {
     assert_eq!(decided, vec![Disposition::Reject, Disposition::Accept, Disposition::Accept]);
 }
 
+#[ignore = "usrv-6so.189.35"]
+#[test]
+fn a_proposal_with_no_bid_is_refused() {
+    let dir = TempDir::new().unwrap();
+    let engine = ForwardEngine::new(vec![], id("TEST"));
+    let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
+    let unnamed = Proposal::Message(proposal::Message {
+        format: Kind::Binary,
+        msg_type: message::Type::Personal,
+        from: "VK2DOT".into(),
+        to: "N7LEM".into(),
+        at_bbs: crate::types::message::At::new("NOAM"),
+        bid: None,
+        size: 4,
+    });
+    let encapsulated = Proposal::Encapsulated { bid: None, size: 4, compressed_size: 4 };
+
+    assert_eq!(
+        engine.dispositions(&[unnamed, encapsulated], &store),
+        vec![Disposition::Reject, Disposition::Reject]
+    );
+}
+
 #[test]
 fn a_bid_the_store_cannot_check_is_deferred_not_taken() {
     let dir = TempDir::new().unwrap();
