@@ -5,7 +5,7 @@
 //! Coordinates with the message store (passed by reference, not owned) to
 //! build transmit queues and process received messages. The send queue
 //! (which messages need to go to which remotes) is stored in the SQLite
-//! message database via `message::Handle::enqueue_for_remotes` and related
+//! message database via `message::Handle::enqueue_and_mark_routed` and related
 //! methods.
 
 use std::sync::Arc;
@@ -267,7 +267,7 @@ impl ForwardEngine {
     }
 
     /// Receive a message from a forward partner. Creates it in the store.
-    /// Returns the new message ID, or an error string (e.g., BID duplicate, rejected by filter).
+    /// Returns the new message ID, or a [`Rejection`] (e.g., BID duplicate, rejected by filter).
     pub(crate) fn receive_message(
         &self,
         delivery: Delivery,
