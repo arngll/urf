@@ -2237,6 +2237,68 @@ fn a_dama_port_answers_a_station_it_has_no_link_to() {
 }
 
 #[test]
+fn a_disc_whose_ua_is_lost_is_sent_again_in_the_masters_turn() {
+    let (link, mut ctx) = under_master();
+    let (link, _) = link.handle(&mut ctx, Event::DisconnectRequest);
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(poll(0)));
+    assert!(matches!(link, Link::AwaitingRelease(_)), "{link}");
+    assert_eq!(
+        effects.transmit,
+        vec![Frame::command_u(
+            remote_id(),
+            local_id(),
+            UnnumberedKind::Disc,
+            Poll::Poll
+        )],
+        "T1 says nothing under a master, so the turn asks again"
+    );
+}
+
+#[test]
+fn a_link_released_under_a_master_sends_its_disc_in_each_turn_until_n2() {
+    let (link, mut ctx) = under_master();
+    ctx.params.idle_timeout = OWN_T3;
+    let disc = Frame::command_u(remote_id(), local_id(), UnnumberedKind::Disc, Poll::Poll);
+    let (link, effects) = link.handle(&mut ctx, Event::DisconnectRequest);
+    assert!(matches!(link, Link::AwaitingRelease(_)), "{link}");
+    assert_eq!(
+        effects,
+        Effects::EMPTY,
+        "the DISC waits for a turn, and T3 still watches the master"
+    );
+
+    let (mut link, effects) = link.handle(&mut ctx, Event::FrameReceived(poll(0)));
+    assert_eq!(
+        effects,
+        Effects {
+            transmit: vec![disc.clone()],
+            timers: Timers::start(TimerId::T3, OWN_T3),
+            ..Effects::EMPTY
+        },
+        "the master's poll is the turn, which sends the DISC as T1 would"
+    );
+    for _ in 1..ctx.params.max_retries {
+        let (next, effects) = link.handle(&mut ctx, Event::Polled);
+        assert!(matches!(next, Link::AwaitingRelease(_)), "{next}");
+        assert_eq!(effects.transmit, vec![disc.clone()]);
+        link = next;
+    }
+
+    let (link, effects) = link.handle(&mut ctx, Event::Polled);
+    assert!(matches!(link, Link::Disconnected(_)), "{link}");
+    assert_eq!(
+        effects,
+        Effects {
+            indications: vec![Indication::Error {
+                code: super::super::state::ErrorCode::H
+            }],
+            ..Effects::EMPTY
+        },
+        "N2 DISCs unanswered, as Linux's ax25_ds_t1_timeout counts them in state 2"
+    );
+}
+
+#[test]
 fn a_peers_disc_does_not_drop_what_it_sent_first() {
     // The receive window goes with the state the teardown
     // consumes, so a peer that sends and then hangs up before the

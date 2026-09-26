@@ -2908,6 +2908,19 @@ being ignored and nothing being timed.  Neither AX.25 2.2, which
 leaves the reserved address bits to agreement, nor LinBPQ, which
 has no DAMA slave, says anything about this case.
 
+A link released under a master (AwaitingRelease, Linux's state 2)
+has no window, but it holds its DISC all the same: the disconnect
+request sends nothing and leaves T3 watching the master, and each
+turn, the master's poll on this link or on another of the port's,
+does what T1 would, sending the DISC and counting toward N2,
+after which the link gives up with error H
+(`Link::unwindowed`, ukza-831.96.48).  Linux's release sends no
+DISC under a master either, its `ax25_ds_enquiry_response` calls
+`ax25_ds_t1_timeout` for a link in state 2 on every poll, and its
+state 2 answers the master's poll on the link with DISC.  Before
+this, T1 saying nothing left a link whose UA was lost awaiting
+release forever.
+
 The link state machine holds all of this behind `LinkContext::dama`,
 and `Link::handle` is the one gate.  The switch tells a port's other
 links when a master polls one of them (`Handle::polled`,

@@ -247,9 +247,7 @@ impl Link {
         // T1 says nothing under a master, so nothing is timed for it.
         effects.round_trip = RoundTrip::None;
         let Some(up) = link.connected_mut() else {
-            // Not up: nothing is held, and what was composed in hand
-            // goes as it is.
-            return (link, effects);
+            return link.unwindowed(ctx, polled, effects);
         };
         let w = &mut up.windows;
         // A frame composed in hand goes in the window with the rest:
@@ -284,6 +282,37 @@ impl Link {
         }
         effects.transmit = turn;
         (link, effects)
+    }
+
+    /// Under a master, a link with no window.  One awaiting release
+    /// sends its DISC only in a turn, where the poll does what T1
+    /// would: the DISC goes again, and after N2 of them the link gives
+    /// up, as Linux's `ax25_ds_enquiry_response` has
+    /// `ax25_ds_t1_timeout` do for a link in state 2 (ukza-831.96.48).
+    /// T3 keeps watching the master throughout.  Any other state holds
+    /// nothing, and what was composed in hand goes as it is.
+    fn unwindowed(self, ctx: &LinkContext, polled: bool, effects: Effects) -> (Link, Effects) {
+        let Link::AwaitingRelease(s) = self else {
+            return (self, effects);
+        };
+        if !polled {
+            let held = Effects {
+                transmit: Vec::new(),
+                timers: Timers::NONE,
+                ..effects
+            };
+            return (Link::AwaitingRelease(s), held);
+        }
+        match s.on_t1_expired(ctx) {
+            Retry::Again(next, out) => {
+                let turn = Effects {
+                    timers: Timers::start(TimerId::T3, ctx.params.idle_timeout),
+                    ..out
+                };
+                (Link::AwaitingRelease(next), turn)
+            }
+            Retry::GiveUp(next, out) => (Link::Disconnected(next), out),
+        }
     }
 
     /// What a station with no link to the sender answers `frame` with.
