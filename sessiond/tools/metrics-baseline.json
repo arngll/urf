@@ -20362,9 +20362,9 @@
     },
     {
       "code_lines": 15,
-      "cognitive_complexity": 4,
+      "cognitive_complexity": 13,
       "containing_type": "impl Config",
-      "cyclomatic_complexity": 1,
+      "cyclomatic_complexity": 3,
       "file": "chat/engine.rs",
       "name": "from_station_config",
       "root": "src"
@@ -26907,7 +26907,7 @@
       "code_lines": 76,
       "cognitive_complexity": 12,
       "containing_type": "",
-      "cyclomatic_complexity": 22,
+      "cyclomatic_complexity": 23,
       "file": "core/services/chat.rs",
       "name": "handle_command",
       "root": "src"
