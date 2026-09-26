@@ -778,6 +778,7 @@ impl Engine {
             protocol::frame_node_link(&self.config.node_id, &cfg_id, cfg_alias.as_ref(), VERSION);
         self.send_to_links_where(&frame, |link| link != link_id && !self.known_on(&cfg_id, link));
 
+        self.command_link(link_id, Outbound::Linked);
         log::info!("Chat: linked to {cfg_id}");
     }
 
@@ -1860,7 +1861,6 @@ mod tests {
     // ====================================================================
 
     #[test]
-    #[ignore]
     fn a_link_that_drops_and_comes_back_is_linked_again() {
         // link_connected on an Idle link stayed Idle, so a link that
         // had ever dropped relayed nothing outbound after reconnecting.
@@ -1902,7 +1902,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn an_answered_link_that_sends_rtl_is_linked_and_told_the_state() {
         let mut engine = Engine::new(test_config_with_link());
         let (tx, mut rx) = mpsc::channel(16);

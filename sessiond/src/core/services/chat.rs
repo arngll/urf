@@ -417,11 +417,7 @@ impl LinkTask {
         let _ = self.cmd_tx.send(up).await;
 
         // -- Bridge loop --
-        let ended = if self.drain_outbox(&circuit).await {
-            self.bridge(&mut circuit).await
-        } else {
-            Ended::Dropped
-        };
+        let ended = self.bridge(&mut circuit).await;
         circuit.disconnect();
         if !matches!(ended, Ended::Replaced(_)) {
             let _ = self.cmd_tx.send(Command::LinkDisconnected { link_id: self.link_id }).await;
@@ -458,7 +454,11 @@ impl LinkTask {
                 outgoing = self.msg_rx.recv() => {
                     match outgoing {
                         Some(Outbound::Close) => return Ended::Dropped,
-                        Some(Outbound::Linked) => todo!(),
+                        Some(Outbound::Linked) => {
+                            if !self.drain_outbox(circuit).await {
+                                return Ended::Dropped;
+                            }
+                        }
                         Some(Outbound::Message(msg)) => {
                             let encoded = Bytes::from(msg.encode());
                             if circuit.send(encoded).await.is_err() {
@@ -508,8 +508,7 @@ impl LinkTask {
 
                 msg = self.msg_rx.recv() => {
                     match msg {
-                        Some(Outbound::Close) => {}
-                        Some(Outbound::Linked) => todo!(),
+                        Some(Outbound::Close | Outbound::Linked) => {}
                         Some(Outbound::Message(m)) => {
                             if self.outbox.len() >= LINK_OUTBOX_CAPACITY {
                                 self.outbox.pop_front();
@@ -1000,7 +999,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[ignore]
     async fn the_outbox_waits_until_the_link_is_linked() {
         let (connector, mut accept_rx) = test_connector();
         let (msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);

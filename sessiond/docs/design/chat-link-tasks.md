@@ -28,10 +28,10 @@ loop {
     dial (via the Connector), or take a circuit answered for this link
     on success:
         notify engine (LinkTaskUp, or LinkAnswered)
-        drain outbox → send non-expired messages
         bridge loop: forward data bidirectionally, until the circuit
             ends, the engine sends Close, or a newer answered circuit
-            replaces it
+            replaces it; when the engine sends Linked, drain outbox →
+            send non-expired messages
     on disconnect / failure:
         notify engine (LinkDisconnected / LinkConnectFailed)
         sleep(backoff_delay), or wake for an answered circuit
@@ -44,8 +44,11 @@ The task owns:
 - **Outbox** (`VecDeque<(Instant, LinkMessage)>`): bounded queue of
   outbound messages from the engine.  When a message arrives on the
   inbound channel and the queue is at capacity, the oldest entry is
-  evicted.  On reconnection, messages older than the TTL are
-  discarded during drain.  This is task-local state — no shared
+  evicted.  The outbox is replayed on a new circuit only once the
+  engine sends `Outbound::Linked`: a LinBPQ callee drops a link whose
+  first line is not `*RTL`, and a LinBPQ caller drops one whose reply
+  to `*RTL` is not `OK`.  Messages older than the TTL are discarded
+  during that drain.  This is task-local state — no shared
   data structures, no coordination.
 
 - **Backoff state** (`retry_count: u8`): exponential backoff computed
