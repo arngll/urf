@@ -413,6 +413,12 @@ impl ForwardEngine {
         Ok(Some(Partner { config: partner.config.clone(), queued }))
     }
 
+    pub(crate) fn partner_id(&self, caller: &station::Id) -> Option<&station::Id> {
+        self.find(caller)
+            .or_else(|| self.partners.iter().find(|p| p.config.id.operator() == caller.operator()))
+            .map(|partner| &partner.config.id)
+    }
+
     fn find(&self, id: &station::Id) -> Option<&Scheduled> {
         self.partners.iter().find(|p| p.config.id == *id)
     }

@@ -203,6 +203,10 @@ impl ForwardTask {
         }
     }
 
+    fn partner(&self, remote: station::Id) -> station::Id {
+        self.engine.partner_id(&remote).cloned().unwrap_or(remote)
+    }
+
     /// Process a single forward command.
     fn process(&mut self, cmd: ForwardCommand) {
         match cmd {
@@ -216,6 +220,7 @@ impl ForwardTask {
                 let _ = reply.send(self.route_pending());
             }
             ForwardCommand::ConfirmSent { msg_id, remote } => {
+                let remote = self.partner(remote);
                 if let Err(e) = self.messages.confirm_sent(msg_id, &remote, self.clock.now()) {
                     log::error!("confirm_sent({msg_id}, {remote}): {e}");
                 }
@@ -227,9 +232,11 @@ impl ForwardTask {
                 let _ = reply.send(self.engine.partners(&self.messages));
             }
             ForwardCommand::Partner { remote, reply } => {
+                let remote = self.partner(remote);
                 let _ = reply.send(self.engine.partner(&self.messages, &remote));
             }
             ForwardCommand::TxQueue { remote, reply } => {
+                let remote = self.partner(remote);
                 let queue = crate::mail::ForwardEngine::build_tx_queue(
                     &self.my_id,
                     &remote,
@@ -238,16 +245,20 @@ impl ForwardTask {
                 let _ = reply.send(queue);
             }
             ForwardCommand::Reached { remote } => {
+                let remote = self.partner(remote);
                 self.engine.reached(&remote, self.clock.now());
             }
             ForwardCommand::SessionEnded { remote, destinations, outcome, reply } => {
+                let remote = self.partner(remote);
                 self.session_ended(remote, destinations, outcome, reply);
             }
             ForwardCommand::Offer { remote, reply } => {
+                let remote = self.partner(remote);
                 let _ = reply
                     .send(self.engine.remote_config(&remote).map(|c| Offer::to(Some(c.as_ref()))));
             }
             ForwardCommand::IsPartner { remote, reply } => {
+                let remote = self.partner(remote);
                 let _ = reply.send(self.engine.remote_config(&remote).is_some());
             }
         }
@@ -650,7 +661,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-6so.192"]
     async fn a_partner_calling_from_its_base_callsign_is_known_as_its_block() {
         use crate::types::config::ForwardRemoteConfig;
         use crate::types::station;
@@ -667,7 +677,9 @@ mod tests {
             Timestamp::UNIX_EPOCH,
         );
         let queued = messages.create_message(header, "body").unwrap();
-        messages.enqueue_for_remotes(queued, vec![w1aw_bbs.clone()], Timestamp::UNIX_EPOCH).unwrap();
+        messages
+            .enqueue_for_remotes(queued, vec![w1aw_bbs.clone()], Timestamp::UNIX_EPOCH)
+            .unwrap();
         let engine = crate::mail::ForwardEngine::new(
             vec![ForwardRemoteConfig::new(w1aw_bbs)],
             station::Id::parse("N7LEM").unwrap(),
