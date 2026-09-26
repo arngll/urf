@@ -32,8 +32,9 @@ fn faulty(pieces: u32) -> Plan {
 /// What must hold of any run.  Each end heard, in order and once, what
 /// the other wrote: a run of it from the first piece, unless its link
 /// started over under it, and all of it when nothing cut the call
-/// short.  Once the call is over, each end has been told so, and
-/// nothing is left running.
+/// short.  Once the call is over, each end has been told so, no
+/// station has the call switched through it or a channel held for its
+/// clear, and nothing is left running.
 fn check(seed: u64, outcome: &Outcome) -> Result<(), String> {
     let restarted = outcome.reset.iter().any(|reset| *reset);
     let cut_short = restarted
@@ -76,10 +77,16 @@ fn check(seed: u64, outcome: &Outcome) -> Result<(), String> {
             "seed {seed}: the called end was never told the call ended"
         ));
     }
-    if outcome.left != [(0, 0), (0, 0)] {
+    if outcome.left.iter().any(|left| *left != (0, 0)) {
         return Err(format!(
             "seed {seed}: links left running: {:?}",
             outcome.left
+        ));
+    }
+    if outcome.pairings != 0 {
+        return Err(format!(
+            "seed {seed}: {} switched calls or held channels left once the call was over",
+            outcome.pairings
         ));
     }
     Ok(())
@@ -97,7 +104,7 @@ fn a_clean_channel_carries_everything_both_ways_and_leaves_nothing_behind() {
         outcome.closed,
         [Some(session::Closed::Normal), Some(session::Closed::Normal)]
     );
-    assert_eq!(outcome.left, [(0, 0), (0, 0)]);
+    assert_eq!(outcome.left, vec![(0, 0), (0, 0)]);
     assert_eq!(check(7, &outcome), Ok(()));
 }
 
@@ -125,8 +132,8 @@ fn the_first_seeds_hold() {
 
 /// The seeds tools/sim.sh asks for: SIM_FIRST (default 0) and the
 /// SIM_SEEDS after it (default 500), each run as an AX.25 link, as a
-/// NET/ROM circuit and as a ROSE call.  A failure names its seed and
-/// the protocol.
+/// NET/ROM circuit, as a ROSE call and as a ROSE call switched through
+/// a third station.  A failure names its seed and the protocol.
 #[test]
 #[ignore = "tools/sim.sh runs the seeds"]
 fn seeds() {
@@ -146,6 +153,9 @@ fn seeds() {
         }
         if let Err(failure) = check(seed, &run(seed, faulty_rose(40))) {
             panic!("{failure} (ROSE)");
+        }
+        if let Err(failure) = check(seed, &run(seed, faulty_rose_transit(40))) {
+            panic!("{failure} (ROSE transit)");
         }
     }
 }
@@ -178,7 +188,7 @@ fn a_clean_channel_carries_a_circuit_everything_both_ways_and_leaves_nothing_beh
         outcome.closed,
         [Some(session::Closed::Normal), Some(session::Closed::Normal)]
     );
-    assert_eq!(outcome.left, [(0, 0), (0, 0)]);
+    assert_eq!(outcome.left, vec![(0, 0), (0, 0)]);
     assert_eq!(check(7, &outcome), Ok(()));
 }
 
@@ -198,7 +208,12 @@ fn the_first_circuit_seeds_hold() {
 #[test]
 fn without_a_modem_reset_every_call_ends_as_its_caller_ends_it() {
     for seed in 0..16 {
-        for plan in [faulty(40), faulty_netrom(40), faulty_rose(40)] {
+        for plan in [
+            faulty(40),
+            faulty_netrom(40),
+            faulty_rose(40),
+            faulty_rose_transit(40),
+        ] {
             let outcome = run(
                 seed,
                 Plan {
@@ -252,7 +267,7 @@ fn a_clean_channel_carries_a_rose_call_everything_both_ways_and_leaves_nothing_b
         outcome.closed,
         [Some(session::Closed::Normal), Some(session::Closed::Normal)]
     );
-    assert_eq!(outcome.left, [(0, 0), (0, 0)]);
+    assert_eq!(outcome.left, vec![(0, 0), (0, 0)]);
     assert_eq!(check(7, &outcome), Ok(()));
 }
 
@@ -317,4 +332,51 @@ fn showing_the_frames_leaves_the_trace_alone() {
         Run::new(3, faulty(40), true).play().trace,
         Run::new(3, faulty(40), false).play().trace
     );
+}
+
+/// [`clean`], the call a ROSE call switched through VK3XX, which
+/// tries a neighbor that is not there first.
+fn clean_rose_transit(pieces: u32) -> Plan {
+    Plan {
+        protocol: Protocol::RoseTransit,
+        ..clean(pieces)
+    }
+}
+
+/// [`faulty`], the call a ROSE call switched through VK3XX.
+fn faulty_rose_transit(pieces: u32) -> Plan {
+    Plan {
+        protocol: Protocol::RoseTransit,
+        ..faulty(pieces)
+    }
+}
+
+/// A call switched through a third station, after its first choice of
+/// neighbor never answered, carries everything both ways and leaves
+/// nothing switched or running.
+#[test]
+fn a_clean_channel_carries_a_switched_rose_call_and_leaves_nothing_behind() {
+    let outcome = run(7, clean_rose_transit(50));
+    assert_eq!(outcome.heard[1], (0..50).collect::<Vec<u32>>());
+    assert_eq!(
+        outcome.heard[0],
+        (1_000_000..1_000_050).collect::<Vec<u32>>()
+    );
+    assert_eq!(
+        outcome.closed,
+        [Some(session::Closed::Normal), Some(session::Closed::Normal)]
+    );
+    assert_eq!(outcome.left, vec![(0, 0), (0, 0), (0, 0)]);
+    assert_eq!(outcome.pairings, 0);
+    assert_eq!(check(7, &outcome), Ok(()));
+}
+
+/// A few seeds of a switched ROSE call on every build; tools/sim.sh
+/// runs hundreds.
+#[test]
+fn the_first_switched_rose_seeds_hold() {
+    for seed in 0..16 {
+        let outcome = run(seed, faulty_rose_transit(40));
+        assert_eq!(check(seed, &outcome), Ok(()));
+    }
 }

@@ -1490,3 +1490,11 @@ fn with_no_user_port_a_call_no_listener_takes_is_refused() {
     );
     assert!(mgmt_rx.try_recv().is_err(), "no link placed");
 }
+
+impl super::Rose {
+    /// Calls switched through this node, and channels held for a
+    /// clear's confirmation.
+    pub(crate) fn pairings(&self) -> usize {
+        self.transits.len() + self.held.len()
+    }
+}

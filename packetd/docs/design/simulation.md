@@ -107,20 +107,25 @@ modem would have dropped would test a fault the station cannot have.
 Each station's port has the longest a copy is held (delay and jitter)
 as its frame lifetime, as an operator sets one on a medium that holds
 copies.  A station's modem goes away and comes back at a seeded time
-in some runs.
+in some runs.  Every station hears every frame another sends, each
+copy arriving at them all at once, as on one channel.
 
 ## Running it
 
 `tools/sim.sh` runs 500 seeds from `SIM_FIRST`.  Each seed runs
-three times: N7LEM calling NJ7P as a station, over an AX.25 link;
+four times: N7LEM calling NJ7P as a station, over an AX.25 link;
 N7LEM's node calling NJ7P's over a NET/ROM circuit, each node's one
-neighbor locked in its table; and N7LEM's ROSE switch calling NJ7P's
+neighbor locked in its table; N7LEM's ROSE switch calling NJ7P's
 X.121 address over a ROSE call, each switch's one route the other's
-address through the other.  A NET/ROM or ROSE run ends by waiting for
-the call to be over, stopping both routers or both ROSE threads,
-which lets their links go, and waiting for quiet.  A call switched
-through a third station is a later phase (ukza-831.11.5).  A failure
-names its seed and the protocol,
+address through the other; and the same call switched through a third
+switch, VK3XX, N7LEM's only route to NJ7P, whose own route to NJ7P
+names first N0GON, a station that is not there, so its link never
+comes up and the call goes to NJ7P as its next alternative.  A
+NET/ROM or ROSE run ends by waiting for the call to be over, each end
+told and nothing left switched through a station or held for a
+clear's confirmation, stopping the routers or the ROSE threads, which
+lets their links go, and waiting for quiet.  A failure names its seed
+and the protocol,
 `SIM_FIRST=<seed> SIM_SEEDS=1` runs that seed alone, and
 `SIM_TRACE=1` shows every frame each station sends and hears, with
 the time.  Each frame is read at the modulus of its link, found by
@@ -134,7 +139,7 @@ build.
 1. AX.25: link threads and the switch, sessions on both ends.
 2. NET/ROM: the router's circuits over those links.
 3. ROSE: calls over those links.
-4. ROSE transit: a call switched through a third station
-   (ukza-831.11.5).
+4. ROSE transit: a call switched through a third station, its first
+   route to the called station a neighbor that never answers.
 
 Each phase lands with its seeds in `tools/sim.sh`.

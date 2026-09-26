@@ -1,7 +1,7 @@
 #!/bin/sh
 # sim.sh — the simulation gate: SIM_SEEDS seeds (default 500), from
 # SIM_FIRST (default 0), of the deterministic simulation in src/sim_tests.rs,
-# each a run of two stations over a faulty channel, checked for its
+# each a run of two or three stations over a faulty channel, checked for its
 # properties.  A seed runs the same way every time, so a failure names
 # its seed, and SIM_FIRST=<seed> SIM_SEEDS=1 runs it alone; SIM_TRACE=1
 # shows each frame as it is sent and heard (with tools/test.sh, whose

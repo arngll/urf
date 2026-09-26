@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: MIT
 
-//! Two stations, N7LEM and NJ7P, each a switch with one port, their
-//! ports joined by air that loses, delays and repeats frames, and so
-//! reorders them, and that now and then takes a station's modem away
-//! and gives it back: every choice drawn from a seed.  The links the
-//! switches start, and the nodes' routers and ROSE, are stepped here, on
-//! one thread, at the times the simulation chooses, so a seed runs the
-//! same way every time.
+//! Two stations, N7LEM and NJ7P, or three with VK3XX between them,
+//! each a switch with one port, their ports joined by air that loses,
+//! delays and repeats frames, and so reorders them, and that now and
+//! then takes a station's modem away and gives it back: every choice
+//! drawn from a seed.  The links the switches start, and the nodes'
+//! routers and ROSE, are stepped here, on one thread, at the times the
+//! simulation chooses, so a seed runs the same way every time.
 //!
 //! N7LEM calls NJ7P, as a station over an AX.25 link, as a node over a
 //! NET/ROM circuit, or as a ROSE switch over a ROSE call to NJ7P's
-//! address, and both write numbered pieces; what each hears
-//! is checked against what the other wrote.  Then N7LEM hangs up, and
-//! both stations are left to run until nothing is left to do.
+//! address, directly or switched through VK3XX, and both write
+//! numbered pieces; what each hears is checked against what the other
+//! wrote.  Then N7LEM hangs up, and the stations are left to run until
+//! nothing is left to do.
 //!
 //! Design: [simulation](/docs/design/simulation.md)
 
@@ -149,7 +150,7 @@ struct Station {
 }
 
 impl Station {
-    fn new(call: &str, neighbor: &str, now: Instant, plan: &Plan) -> Self {
+    fn new(call: &str, now: Instant, plan: &Plan) -> Self {
         let air = &plan.air;
         let id = station::Id::try_from(call).expect("a callsign");
         let (wire_tx, wire) = crossbeam_channel::unbounded();
@@ -161,10 +162,7 @@ impl Station {
         }
         let (mgmt_tx, commands) = crossbeam_channel::unbounded();
         let (tap_tx, tap) = crossbeam_channel::unbounded();
-        let rose_neighbor = Via {
-            id: station::Id::try_from(neighbor).expect("a callsign"),
-            port: PORT,
-        };
+        let rose = plan.protocol.is_rose();
         let switch = switch::Handle::new(
             Arc::new(BTreeMap::from([(PORT, Arc::new(mac))])),
             id,
@@ -172,10 +170,10 @@ impl Station {
         )
         .with_taps(Taps {
             netrom: (plan.protocol == Protocol::Netrom).then_some(tap_tx.clone()),
-            rose: (plan.protocol == Protocol::Rose).then_some(tap_tx),
+            rose: rose.then_some(tap_tx),
         })
-        .with_rose_neighbors((plan.protocol == Protocol::Rose).then_some(rose_neighbor));
-        let layer = Layer::new(plan.protocol, &switch, call, neighbor, tap, now);
+        .with_rose_neighbors(rose_neighbors(plan.protocol, call));
+        let layer = Layer::new(plan.protocol, &switch, call, tap, now);
         let (kind, at) = plan.protocol.listener(call);
         let (_listener, calls) = switch.listeners().register(
             kind,
@@ -226,13 +224,12 @@ enum Layer {
 }
 
 impl Layer {
-    /// What `call`, whose one neighbor is `neighbor`, runs for
-    /// `protocol`, built at `now`, its links sending it what they tap.
+    /// What `call` runs for `protocol`, built at `now`, its links
+    /// sending it what they tap.
     fn new(
         protocol: Protocol,
         switch: &switch::Handle,
         call: &str,
-        neighbor: &str,
         tap: crossbeam_channel::Receiver<switch::Tapped>,
         now: Instant,
     ) -> Self {
@@ -240,11 +237,13 @@ impl Layer {
         match protocol {
             Protocol::Ax25 => Self::Links,
             Protocol::Netrom => {
-                let (handle, router) = router::build(netrom_setup(switch, id, neighbor, tap), now);
+                let setup = netrom_setup(switch, id, other(call), tap);
+                let (handle, router) = router::build(setup, now);
                 Self::Netrom(handle, Some(Box::new(router)))
             }
-            Protocol::Rose => {
-                let (handle, rose) = rose::build(rose_setup(switch, call, neighbor, tap), now);
+            Protocol::Rose | Protocol::RoseTransit => {
+                let setup = rose_setup(switch, call, rose_routes(protocol, call), tap);
+                let (handle, rose) = rose::build(setup, now);
                 Self::Rose(handle, Some(Box::new(rose)))
             }
         }
@@ -353,14 +352,16 @@ fn step_until_idle<S: Stepping>(running: &mut Option<Box<S>>, now: Instant) -> b
     stepped
 }
 
-/// What the call is: an AX.25 link between the stations, a NET/ROM
-/// circuit between their nodes over one, or a ROSE call between their
-/// switches over one.
+/// What the call is: an AX.25 link between two stations, a NET/ROM
+/// circuit between their nodes over one, a ROSE call between their
+/// switches over one, or a ROSE call switched through a third station
+/// between them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Protocol {
     Ax25,
     Netrom,
     Rose,
+    RoseTransit,
 }
 
 impl Protocol {
@@ -371,15 +372,37 @@ impl Protocol {
         match self {
             Self::Ax25 => (Kind::Ax25, Address::Station(id)),
             Self::Netrom => (Kind::Netrom, Address::Station(id)),
-            Self::Rose => (Kind::Rose, Address::X121(x121(call))),
+            Self::Rose | Self::RoseTransit => (Kind::Rose, Address::X121(x121(call))),
+        }
+    }
+
+    /// Whether the stations are ROSE switches.
+    fn is_rose(self) -> bool {
+        matches!(self, Self::Rose | Self::RoseTransit)
+    }
+
+    /// The stations of the run, the caller first and the called last.
+    fn stations(self) -> &'static [&'static str] {
+        match self {
+            Self::Ax25 | Self::Netrom | Self::Rose => &["N7LEM", "NJ7P"],
+            Self::RoseTransit => &["N7LEM", "VK3XX", "NJ7P"],
         }
     }
 }
 
-/// Each station's ROSE address.
-const X121: [(&str, &str); 2] = [("N7LEM", "3100555001"), ("NJ7P", "3100555002")];
+/// The other of a run's two stations.
+fn other(call: &str) -> &'static str {
+    if call == "N7LEM" { "NJ7P" } else { "N7LEM" }
+}
 
-/// The ROSE address of `call`, one of the run's two stations.
+/// Each station's ROSE address.
+const X121: [(&str, &str); 3] = [
+    ("N7LEM", "3100555001"),
+    ("NJ7P", "3100555002"),
+    ("VK3XX", "3100555003"),
+];
+
+/// The ROSE address of `call`, one of the run's stations.
 fn x121(call: &str) -> RoseAddress {
     let (_, digits) = X121
         .iter()
@@ -388,29 +411,65 @@ fn x121(call: &str) -> RoseAddress {
     RoseAddress::parse_str(digits).expect("an address")
 }
 
-/// A ROSE switch at `call`'s address whose one route is `neighbor`'s
-/// address, through `neighbor` on the one port.  Its call ids are
-/// fixed, so a seed runs the same way every time.
+/// A ROSE station's routes: the station whose address each is for,
+/// and the neighbors it is reached through, best first.  Through a
+/// third station, the caller reaches the called only through it, and
+/// it tries N0GON first, a station that is not there: its link never
+/// comes up, and the call goes on to the next.
+fn rose_routes(
+    protocol: Protocol,
+    call: &str,
+) -> &'static [(&'static str, &'static [&'static str])] {
+    match (protocol, call) {
+        (Protocol::RoseTransit, "N7LEM") => &[("NJ7P", &["VK3XX"])],
+        (Protocol::RoseTransit, "VK3XX") => &[("NJ7P", &["N0GON", "NJ7P"]), ("N7LEM", &["N7LEM"])],
+        (Protocol::RoseTransit, _) => &[("N7LEM", &["VK3XX"])],
+        (Protocol::Rose, "N7LEM") => &[("NJ7P", &["NJ7P"])],
+        (Protocol::Rose, _) => &[("N7LEM", &["N7LEM"])],
+        (Protocol::Ax25 | Protocol::Netrom, _) => &[],
+    }
+}
+
+/// `call` as a neighbor, on the one port.
+fn via(call: &str) -> Via<port::Id> {
+    Via {
+        id: station::Id::try_from(call).expect("a callsign"),
+        port: PORT,
+    }
+}
+
+/// The ROSE neighbors `call`'s routes name.
+fn rose_neighbors(protocol: Protocol, call: &str) -> Vec<Via<port::Id>> {
+    rose_routes(protocol, call)
+        .iter()
+        .flat_map(|(_, through)| through.iter().map(|neighbor| via(neighbor)))
+        .collect()
+}
+
+/// A ROSE switch at `call`'s address with these `routes`, each an
+/// address in full through the neighbors named, on the one port.  Its
+/// call ids are fixed, so a seed runs the same way every time.
 fn rose_setup(
     switch: &switch::Handle,
     call: &str,
-    neighbor: &str,
+    routes: &[(&str, &[&str])],
     tap: crossbeam_channel::Receiver<switch::Tapped>,
 ) -> rose::Setup {
-    let mut routes = protocol::rose::route::Routes::default();
-    routes.add(
-        x121(neighbor),
-        protocol::rose::route::Mask::new(10).expect("a mask"),
-        Via {
-            id: station::Id::try_from(neighbor).expect("a callsign"),
-            port: PORT,
-        },
-    );
+    let mut table = protocol::rose::route::Routes::default();
+    for (to, through) in routes {
+        for neighbor in *through {
+            table.add(
+                x121(to),
+                protocol::rose::route::Mask::new(10).expect("a mask"),
+                via(neighbor),
+            );
+        }
+    }
     rose::Setup {
         switch: switch.clone(),
         address: x121(call),
         node: station::Id::try_from(call).expect("a callsign"),
-        routes,
+        routes: table,
         params: protocol::rose::state::Params::default(),
         max_calls: protocol::rose::neighbor::MaxCalls::LINUX,
         out_of_order: rose::OUT_OF_ORDER,
@@ -583,12 +642,13 @@ impl End {
 }
 
 /// The air between the stations: frames on their way, by when they
-/// arrive, and how many each station has sent, for the draws.
+/// arrive and at which station, and how many each station has sent,
+/// for the draws.  Every station hears what every other sends.
 struct Air {
     seed: u64,
     impairments: Impairments,
     arriving: BTreeMap<(Instant, u64), (usize, Bytes)>,
-    sent: [u64; 2],
+    sent: Vec<u64>,
     order: u64,
 }
 
@@ -603,9 +663,10 @@ impl Air {
         }
         for copy in 0..self.impairments.copies(self.seed, channel, nth) {
             let at = now + self.impairments.wait(self.seed, channel, nth, copy);
-            self.order += 1;
-            self.arriving
-                .insert((at, self.order), (1 - from, frame.clone()));
+            for to in (0..self.sent.len()).filter(|to| *to != from) {
+                self.order += 1;
+                self.arriving.insert((at, self.order), (to, frame.clone()));
+            }
         }
     }
 
@@ -634,7 +695,10 @@ pub(crate) struct Outcome {
     /// How many times a station's modem went away and came back.
     pub(crate) modem_resets: usize,
     /// Links each station still has, stepped and in its table.
-    pub(crate) left: [(usize, usize); 2],
+    pub(crate) left: Vec<(usize, usize)>,
+    /// Calls the stations still had switched through them, or channels
+    /// held for a clear's confirmation, once the call was over.
+    pub(crate) pairings: usize,
     /// Everything that happened, and when, hashed.
     pub(crate) trace: u64,
 }
@@ -644,12 +708,16 @@ struct Run {
     seed: u64,
     start: Instant,
     now: Instant,
-    stations: [Station; 2],
+    /// The stations' callsigns, the caller first and the called last.
+    names: &'static [&'static str],
+    stations: Vec<Station>,
     ends: [End; 2],
     air: Air,
     /// When each station's modem goes away and comes back, if it does.
-    resets: [Option<Instant>; 2],
+    resets: Vec<Option<Instant>>,
     modem_resets: usize,
+    /// What `pairings` says in the outcome.
+    pairings: usize,
     trace: DefaultHasher,
     /// Whether each frame is shown as it goes: SIM_TRACE set.
     shown: bool,
@@ -668,6 +736,7 @@ pub(crate) fn run(seed: u64, plan: Plan) -> Outcome {
 impl Run {
     fn new(seed: u64, plan: Plan, shown: bool) -> Self {
         let start = Instant::now();
+        let names = plan.protocol.stations();
         let reset_at = |station: u64| {
             let chance = draw(seed, RESETS + station, 0, 0);
             (plan.resets && chance < 0.3).then(|| start + TALK.mul_f64(chance / 0.3))
@@ -676,20 +745,22 @@ impl Run {
             seed,
             start,
             now: start,
-            stations: [
-                Station::new("N7LEM", "NJ7P", start, &plan),
-                Station::new("NJ7P", "N7LEM", start, &plan),
-            ],
+            names,
+            stations: names
+                .iter()
+                .map(|call| Station::new(call, start, &plan))
+                .collect(),
             ends: [End::new(0, plan.pieces), End::new(1_000_000, plan.pieces)],
             air: Air {
                 seed,
                 impairments: plan.air,
                 arriving: BTreeMap::new(),
-                sent: [0, 0],
+                sent: vec![0; names.len()],
                 order: 0,
             },
-            resets: [reset_at(0), reset_at(1)],
+            resets: (0..names.len() as u64).map(reset_at).collect(),
             modem_resets: 0,
+            pairings: 0,
             trace: DefaultHasher::new(),
             shown,
         };
@@ -706,6 +777,7 @@ impl Run {
         self.until(talk, Self::talked);
         self.hang_up();
         self.until(talk + CLEAR, Self::over);
+        self.pairings = self.pairings();
         self.shut_down();
         self.until(talk + CLEAR + CLEAR, Self::quiet);
         self.outcome()
@@ -767,10 +839,23 @@ impl Run {
     }
 
     /// The call is over: the caller has been told so, and the called
-    /// end too, if it ever answered.
+    /// end too, if it ever answered, and no station has the call
+    /// switched through it still, or a channel held for its clear.
     fn over(&self) -> bool {
         let [a, b] = &self.ends;
-        a.closed.is_some() && (b.closed.is_some() || b.reader.is_none())
+        a.closed.is_some() && (b.closed.is_some() || b.reader.is_none()) && self.pairings() == 0
+    }
+
+    /// Calls switched through the stations, and channels held for a
+    /// clear's confirmation.
+    fn pairings(&self) -> usize {
+        self.stations
+            .iter()
+            .map(|station| match &station.layer {
+                Layer::Rose(_, Some(rose)) => rose.pairings(),
+                _ => 0,
+            })
+            .sum()
     }
 
     /// The nodes stop: their routers and ROSE let their links go.
@@ -825,7 +910,7 @@ impl Run {
 
     fn transmit(&mut self) -> bool {
         let mut sent = false;
-        for from in 0..2 {
+        for from in 0..self.stations.len() {
             let frames: Vec<Bytes> = self.stations[from].wire.try_iter().collect();
             for frame in frames {
                 self.note(Passage::Sent, from, &frame);
@@ -846,7 +931,7 @@ impl Run {
             Incoming::Link { session, .. }
             | Incoming::Circuit { session, .. }
             | Incoming::Rose { session, .. },
-        ) = self.stations[1].calls.try_take()
+        ) = self.stations[self.stations.len() - 1].calls.try_take()
         else {
             return false;
         };
@@ -902,7 +987,11 @@ impl Run {
         self.stations[station]
             .links
             .modulus(&key)
-            .or_else(|| self.stations[1 - station].links.modulus(&(key.1, key.0)))
+            .or_else(|| {
+                (0..self.stations.len())
+                    .filter(|other| *other != station)
+                    .find_map(|other| self.stations[other].links.modulus(&(key.1, key.0)))
+            })
             .unwrap_or(Modulus::Mod8)
     }
 
@@ -911,7 +1000,7 @@ impl Run {
     fn note(&mut self, passage: Passage, station: usize, frame: &Bytes) {
         let at = self.now - self.start;
         if self.shown {
-            let name = ["N7LEM", "NJ7P"][station];
+            let name = self.names[station];
             let modulus = Addressed::parse(frame).map_or(Modulus::Mod8, |addressed| {
                 self.modulus(station, passage, &addressed)
             });
@@ -931,7 +1020,8 @@ impl Run {
             reset: [a.reset, b.reset],
             closed: [a.closed, b.closed],
             modem_resets: self.modem_resets,
-            left: [left(&self.stations[0]), left(&self.stations[1])],
+            left: self.stations.iter().map(left).collect(),
+            pairings: self.pairings,
             trace: self.trace.finish(),
         }
     }
