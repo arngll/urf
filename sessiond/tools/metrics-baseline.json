@@ -4524,7 +4524,7 @@
       "code_lines": 28,
       "cognitive_complexity": 6,
       "containing_type": "",
-      "cyclomatic_complexity": 7,
+      "cyclomatic_complexity": 8,
       "file": "apps/forward/session.rs",
       "name": "dispatch_fwd_actions",
       "root": "src"
