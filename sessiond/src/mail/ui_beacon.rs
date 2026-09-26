@@ -249,7 +249,24 @@ mod tests {
             "5      K    100 B             A      040324 Subject\r5      !!\r"
         );
     }
-    struct Recording(tokio::sync::mpsc::UnboundedSender<(port::Name, station::Id, Vec<u8>)>);
+    struct Recording(
+        tokio::sync::mpsc::UnboundedSender<(port::Name, station::Id, Vec<u8>)>,
+        BTreeMap<port::Num, Port>,
+    );
+
+    fn two_meters() -> BTreeMap<port::Num, Port> {
+        let num = port::Num::new(1).unwrap();
+        BTreeMap::from([(
+            num,
+            Port {
+                num,
+                name: "2m".into(),
+                station: None,
+                modem: "tw".to_owned(),
+                channel: "2m".to_owned(),
+            },
+        )])
+    }
 
     #[async_trait::async_trait]
     impl Connector for Recording {
@@ -274,7 +291,7 @@ mod tests {
         }
 
         fn ports(&self) -> BTreeMap<port::Num, Port> {
-            BTreeMap::new()
+            self.1.clone()
         }
 
         async fn routes(
@@ -327,7 +344,7 @@ mod tests {
         let cancel = CancellationToken::new();
         assert!(spawn(
             &config,
-            Arc::new(Recording(sent)),
+            Arc::new(Recording(sent, BTreeMap::new())),
             station::Id::parse("N7LEM").unwrap(),
             &offered,
             store,
@@ -347,6 +364,39 @@ mod tests {
             ("2m".into(), mail, b"Mail for: K1ABC\r".to_vec()),
             "the next beacon repeats who has mail and says nothing of the bulletin already announced"
         );
+        cancel.cancel();
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[ignore]
+    async fn a_beacon_goes_out_on_a_port_the_engine_names_after_it_starts() {
+        let store = message_store::Handle::open(
+            std::path::Path::new(":memory:"),
+            &crate::test_util::test_call(),
+        )
+        .unwrap();
+        store
+            .create_message(make_header(0, Type::Personal, "N7LEM", "K1ABC", "Hi"), "hello")
+            .unwrap();
+        let (sent, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        let config = MailBeaconConfig {
+            every: std::time::Duration::from_secs(600),
+            ports: Vec::new(),
+            headers: false,
+            mail_for: true,
+        };
+        let cancel = CancellationToken::new();
+        spawn(
+            &config,
+            Arc::new(Recording(sent, two_meters())),
+            station::Id::parse("N7LEM").unwrap(),
+            &BTreeMap::new(),
+            store,
+            cancel.clone(),
+        );
+
+        let mail = station::Id::parse("MAIL").unwrap();
+        assert_eq!(heard.recv().await.unwrap(), ("2m".into(), mail, b"Mail for: K1ABC\r".to_vec()));
         cancel.cancel();
     }
 }
