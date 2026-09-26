@@ -1,0 +1,107 @@
+warning: unnecessary braces around block return value
+ --> fuzz_targets/crash.rs:2:43
+  |
+2 | libfuzzer_sys::fuzz_target!(|data: &[u8]| { if data.first() == Some(&7) { panic!("seven"); } });
+  |                                           ^^                                                ^^
+  |
+  = note: `#[warn(unused_braces)]` (part of `#[warn(unused)]`) on by default
+help: remove these braces
+  |
+2 - libfuzzer_sys::fuzz_target!(|data: &[u8]| { if data.first() == Some(&7) { panic!("seven"); } });
+2 + libfuzzer_sys::fuzz_target!(|data: &[u8]| if data.first() == Some(&7) { panic!("seven"); });
+  |
+
+warning: `fixture-fuzz` (bin "crash") generated 1 warning (run `cargo fix --bin "crash" -p fixture-fuzz` to apply 1 suggestion)
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.07s
+warning: unnecessary braces around block return value
+ --> fuzz_targets/crash.rs:2:43
+  |
+2 | libfuzzer_sys::fuzz_target!(|data: &[u8]| { if data.first() == Some(&7) { panic!("seven"); } });
+  |                                           ^^                                                ^^
+  |
+  = note: `#[warn(unused_braces)]` (part of `#[warn(unused)]`) on by default
+help: remove these braces
+  |
+2 - libfuzzer_sys::fuzz_target!(|data: &[u8]| { if data.first() == Some(&7) { panic!("seven"); } });
+2 + libfuzzer_sys::fuzz_target!(|data: &[u8]| if data.first() == Some(&7) { panic!("seven"); });
+  |
+
+warning: `fixture-fuzz` (bin "crash") generated 1 warning (run `cargo fix --bin "crash" -p fixture-fuzz` to apply 1 suggestion)
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.09s
+     Running `fuzz/target/x86_64-unknown-linux-gnu/release/crash -artifact_prefix=/home/cross/tmp/claude-139393/props-fuzz-fixture/fuzz/artifacts/crash/ -runs=1000 -seed=1 -max_len=64 -max_total_time=60 -timeout=10 -rss_limit_mb=2048 -malloc_limit_mb=512 c`
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 1
+INFO: Loaded 1 modules   (343 inline 8-bit counters): 343 [0x564d5a0b2a30, 0x564d5a0b2b87), 
+INFO: Loaded 1 PC tables (343 PCs): 343 [0x564d5a0b2b88,0x564d5a0b40f8), 
+INFO:        1 files found in c
+INFO: seed corpus: files: 1 min: 1b max: 1b total: 1b rss: 41Mb
+
+thread '<unnamed>' (2416913) panicked at fuzz_targets/crash.rs:2:75:
+seven
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+==2416913== ERROR: libFuzzer: deadly signal
+    #0 0x564d59fe9c71 in __sanitizer_print_stack_trace (/home/cross/tmp/claude-139393/props-fuzz-fixture/fuzz/target/x86_64-unknown-linux-gnu/release/crash+0xf9c71) (BuildId: cd4849d366e211d6d09e2dcfb90fbc28adc0ed3f)
+    #1 0x564d5a067436 in fuzzer::PrintStackTrace() /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/libfuzzer/FuzzerUtil.cpp:210:38
+    #2 0x564d5a01a135 in fuzzer::Fuzzer::CrashCallback() /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/libfuzzer/FuzzerLoop.cpp:231:18
+    #3 0x564d5a01a135 in fuzzer::Fuzzer::CrashCallback() /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/libfuzzer/FuzzerLoop.cpp:226:6
+    #4 0x7fe29983e6ef  (/usr/lib/libc.so.6+0x3e6ef) (BuildId: 503200d7fda94a5dc6058d7e0694e5d1dcb2e372)
+    #5 0x7fe29989a17b in __pthread_kill_implementation /usr/src/debug/glibc/glibc/nptl/pthread_kill.c:43:17
+    #6 0x7fe29983e5cf in raise /usr/src/debug/glibc/glibc/signal/../sysdeps/posix/raise.c:26:13
+    #7 0x7fe299825684 in abort /usr/src/debug/glibc/glibc/stdlib/abort.c:77:3
+    #8 0x564d5a093359 in std::sys::pal::unix::abort_internal /rustc/f7575a9da8e4a4fca3b5668d5a2ea7476db44b3f/library/std/src/sys/pal/unix/mod.rs:300:14
+    #9 0x564d5a091fe8 in std::process::abort /rustc/f7575a9da8e4a4fca3b5668d5a2ea7476db44b3f/library/std/src/process.rs:2639:5
+    #10 0x564d5a013da4 in libfuzzer_sys::initialize::{closure#0} /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/src/lib.rs:94:9
+    #11 0x564d5a092271 in <alloc::boxed::Box<dyn for<'a, 'b> core::ops::function::Fn<(&'a std::panic::PanicHookInfo<'b>,), Output = ()> + core::marker::Send + core::marker::Sync> as core::ops::function::Fn<(&std::panic::PanicHookInfo,)>>::call /rustc/f7575a9da8e4a4fca3b5668d5a2ea7476db44b3f/library/alloc/src/boxed.rs:2328:9
+    #12 0x564d5a092271 in std::panicking::panic_with_hook /rustc/f7575a9da8e4a4fca3b5668d5a2ea7476db44b3f/library/std/src/panicking.rs:819:13
+    #13 0x564d5a080193 in std::panicking::panic_handler::{closure#0} /rustc/f7575a9da8e4a4fca3b5668d5a2ea7476db44b3f/library/std/src/panicking.rs:678:13
+    #14 0x564d5a079158 in std::sys::backtrace::__rust_end_short_backtrace::<std::panicking::panic_handler::{closure#0}, !> /rustc/f7575a9da8e4a4fca3b5668d5a2ea7476db44b3f/library/std/src/sys/backtrace.rs:182:18
+    #15 0x564d5a08084c in __rustc::rust_begin_unwind /rustc/f7575a9da8e4a4fca3b5668d5a2ea7476db44b3f/library/std/src/panicking.rs:676:5
+    #16 0x564d5a0a4b7b in core::panicking::panic_fmt /rustc/f7575a9da8e4a4fca3b5668d5a2ea7476db44b3f/library/core/src/panicking.rs:80:14
+    #17 0x564d5a010f7a in crash::_::__libfuzzer_sys_run /home/cross/tmp/claude-139393/props-fuzz-fixture/fuzz/fuzz_targets/crash.rs:2:75
+    #18 0x564d5a012a05 in rust_fuzzer_test_input /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/src/lib.rs:276:60
+    #19 0x564d5a013934 in {closure#0} /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/src/lib.rs:62:9
+    #20 0x564d5a013934 in std::panicking::catch_unwind::do_call::<libfuzzer_sys::test_input_wrap::{closure#0}, i32> /home/cross/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/std/src/panicking.rs:573:43
+    #21 0x564d5a014578 in __rust_try libfuzzer_sys.495eb65265c5f58e-cgu.0
+    #22 0x564d5a01302d in catch_unwind<i32, libfuzzer_sys::test_input_wrap::{closure_env#0}> /home/cross/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/std/src/panicking.rs:541:19
+    #23 0x564d5a01302d in catch_unwind<libfuzzer_sys::test_input_wrap::{closure_env#0}, i32> /home/cross/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/std/src/panic.rs:359:14
+    #24 0x564d5a01302d in LLVMFuzzerTestOneInput /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/src/lib.rs:60:22
+    #25 0x564d5a01a6db in fuzzer::Fuzzer::ExecuteCallback(unsigned char const*, unsigned long) /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/libfuzzer/FuzzerLoop.cpp:619:15
+    #26 0x564d5a01ed68 in fuzzer::Fuzzer::RunOne(unsigned char const*, unsigned long, bool, fuzzer::InputInfo*, bool, bool*) /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/libfuzzer/FuzzerLoop.cpp:516:22
+    #27 0x564d5a0236e7 in fuzzer::Fuzzer::ReadAndExecuteSeedCorpora(std::vector<fuzzer::SizedFile, std::allocator<fuzzer::SizedFile>>&) /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/libfuzzer/FuzzerLoop.cpp:834:13
+    #28 0x564d5a0243a6 in fuzzer::Fuzzer::Loop(std::vector<fuzzer::SizedFile, std::allocator<fuzzer::SizedFile>>&) /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/libfuzzer/FuzzerLoop.cpp:872:28
+    #29 0x564d5a037b4f in fuzzer::FuzzerDriver(int*, char***, int (*)(unsigned char const*, unsigned long)) /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/libfuzzer/FuzzerDriver.cpp:923:10
+    #30 0x564d5a03af12 in main /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/libfuzzer/FuzzerMain.cpp:20:30
+    #31 0x7fe299827780 in __libc_start_call_main /usr/src/debug/glibc/glibc/csu/../sysdeps/nptl/libc_start_call_main.h:59:16
+    #32 0x7fe2998278b8 in __libc_start_main /usr/src/debug/glibc/glibc/csu/../csu/libc-start.c:372:3
+    #33 0x564d59f4c624 in _start (/home/cross/tmp/claude-139393/props-fuzz-fixture/fuzz/target/x86_64-unknown-linux-gnu/release/crash+0x5c624) (BuildId: cd4849d366e211d6d09e2dcfb90fbc28adc0ed3f)
+
+NOTE: libFuzzer has rudimentary signal handlers.
+      Combine libFuzzer with AddressSanitizer or similar for better crash reports.
+SUMMARY: libFuzzer: deadly signal
+MS: 0 ; base unit: 0000000000000000000000000000000000000000
+0x7,
+\007
+artifact_prefix='/home/cross/tmp/claude-139393/props-fuzz-fixture/fuzz/artifacts/crash/'; Test unit written to /home/cross/tmp/claude-139393/props-fuzz-fixture/fuzz/artifacts/crash/crash-5d1be7e9dda1ee8896be5b7e34a85ee16452a7b4
+Base64: Bw==
+
+────────────────────────────────────────────────────────────────────────────────
+
+Failing input:
+
+	fuzz/artifacts/crash/crash-5d1be7e9dda1ee8896be5b7e34a85ee16452a7b4
+
+Output of `std::fmt::Debug`:
+
+	[7]
+
+Reproduce with:
+
+	cargo fuzz run crash fuzz/artifacts/crash/crash-5d1be7e9dda1ee8896be5b7e34a85ee16452a7b4
+
+Minimize test case with:
+
+	cargo fuzz tmin crash fuzz/artifacts/crash/crash-5d1be7e9dda1ee8896be5b7e34a85ee16452a7b4
+
+────────────────────────────────────────────────────────────────────────────────
+
+Error: Fuzz target exited with exit status: 77

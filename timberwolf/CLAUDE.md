@@ -219,7 +219,7 @@ yet written are tracked under timberwolf-z1r.
 | GPU | wgpu | `gpu.sh` | Every shader agrees with its CPU implementation; no adapter reports skipped, not passed. |
 | Concurrency | loom | `loom.sh` | Every lock, atomic and shared channel between the audio, DSP and TX threads has an exhaustive interleaving test. |
 | Proofs | Kani | `kani.sh` | Every proof harness verifies. |
-| Fuzzing | cargo-fuzz | `fuzz.sh` | Every decoder runs 1e6 seeded executions without a crash, hang or OOM. |
+| Fuzzing | cargo-fuzz | `fuzz.sh` | Every decoder target runs the seeded executions `tools/fuzz.json` gives it (1e6; fewer for the targets too slow to reach it in an hour) within its time budget, without a crash, hang or OOM. |
 | Specifications | TLA+ (`tlc`) | `tla.sh` | TLC runs asynchronously (`tla.sh --run`) and records each result with the hashes of the spec and config it checked.  The gate reads the record: every spec has a current result with its expected outcome. |
 | Mutation | cargo-mutants | `mutants.sh` | The caught ratio never drops; a missed mutant is a bead or an allow-file entry with a reason. |
 | Real time | criterion | `bench.sh` | No demodulator's real-time margin regresses more than 10% on the reference machine. |
@@ -259,6 +259,7 @@ decision, rationale, target architecture, examples.
 | Full validation | `tools/verify-build.sh` |
 | Test coverage | `tools/coverage.sh [-p crate]` |
 | TLA+ specifications | `tools/tla.sh [--run [config.cfg ...]]` |
+| Fuzzing | `tools/fuzz.sh` (nightly, hours; `FUZZ_RUNS=N` for a short run) |
 
 `coverage.sh` runs the tests under `cargo llvm-cov` and reports totals
 and per-file line, function and region coverage, least covered first;

@@ -1,8 +1,11 @@
-{ clippy: ([.[] | select(.reason == "compiler-message") | .message
+{ clippy: ([.[] | select(.reason == "compiler-message")
+        | (if (.manifest_path // "") | endswith("/fuzz/Cargo.toml") then "fuzz/" else "" end)
+          as $root
+        | .message
         | select(.level == "warning" or .level == "error")
         | (.spans[] | select(.is_primary)) as $primary
         | {level, code: .code.code, message: .message,
-           file: $primary.file_name, line: $primary.line_start,
+           file: ($root + $primary.file_name), line: $primary.line_start,
            col: $primary.column_start,
            src: ($primary.text[0].text // null),
            fix: ([.children[] | (.spans // [])[]
@@ -13,6 +16,7 @@
     metrics: ([.[] | select(.reason == "metrics")] | first | del(.reason)),
     tla_tests: ([.[] | select(.reason == "tla_tests")] | first | del(.reason)),
     tla: ([.[] | select(.reason == "tla")] | first | del(.reason)),
+    fuzz_tests: ([.[] | select(.reason == "fuzz_tests")] | first | del(.reason)),
     test_tests: ([.[] | select(.reason == "test_tests")] | first | del(.reason)),
     lint_tests: ([.[] | select(.reason == "lint_tests")] | first | del(.reason)),
     coverage_tests: ([.[] | select(.reason == "coverage_tests")] | first | del(.reason)),
@@ -30,6 +34,7 @@
       or .metrics.status != 0 or .metrics.report.blocked != false
       or .tla_tests.status != 0 or .tla_tests.report.blocked != false
       or .tla.status != 0 or .tla.report.blocked != false
+      or .fuzz_tests.status != 0 or .fuzz_tests.report.blocked != false
       or .test_tests.status != 0 or .test_tests.report.blocked != false
       or .lint_tests.status != 0 or .lint_tests.report.blocked != false
       or .coverage_tests.status != 0 or .coverage_tests.report.blocked != false

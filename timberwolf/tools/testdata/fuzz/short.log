@@ -1,0 +1,13 @@
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.06s
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.06s
+     Running `fuzz/target/x86_64-unknown-linux-gnu/release/clean -artifact_prefix=/home/cross/tmp/claude-139393/props-fuzz-fixture/fuzz/artifacts/clean/ -runs=1000000000 -seed=1 -max_len=64 -max_total_time=2 -timeout=10 -rss_limit_mb=2048 -malloc_limit_mb=512 c`
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 1
+INFO: Loaded 1 modules   (335 inline 8-bit counters): 335 [0x555984fcf630, 0x555984fcf77f), 
+INFO: Loaded 1 PC tables (335 PCs): 335 [0x555984fcf780,0x555984fd0c70), 
+INFO:        0 files found in c
+INFO: A corpus is not provided, starting from an empty corpus
+#2	INITED cov: 14 ft: 15 corp: 1/1b exec/s: 0 rss: 41Mb
+#262144	pulse  cov: 14 ft: 15 corp: 1/1b lim: 64 exec/s: 131072 rss: 58Mb
+#502502	DONE   cov: 14 ft: 15 corp: 1/1b lim: 64 exec/s: 167500 rss: 71Mb
+Done 502502 runs in 3 second(s)

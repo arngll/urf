@@ -1,0 +1,105 @@
+warning: unnecessary braces around block return value
+ --> fuzz_targets/oom.rs:2:43
+  |
+2 | libfuzzer_sys::fuzz_target!(|data: &[u8]| { if data.first() == Some(&7) { let v = vec![1u8; 600 << 20]; std::hint::black_box(&v); } });
+  |                                           ^^                                                                                       ^^
+  |
+  = note: `#[warn(unused_braces)]` (part of `#[warn(unused)]`) on by default
+help: remove these braces
+  |
+2 - libfuzzer_sys::fuzz_target!(|data: &[u8]| { if data.first() == Some(&7) { let v = vec![1u8; 600 << 20]; std::hint::black_box(&v); } });
+2 + libfuzzer_sys::fuzz_target!(|data: &[u8]| if data.first() == Some(&7) { let v = vec![1u8; 600 << 20]; std::hint::black_box(&v); });
+  |
+
+warning: `fixture-fuzz` (bin "oom") generated 1 warning (run `cargo fix --bin "oom" -p fixture-fuzz` to apply 1 suggestion)
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.10s
+warning: unnecessary braces around block return value
+ --> fuzz_targets/oom.rs:2:43
+  |
+2 | libfuzzer_sys::fuzz_target!(|data: &[u8]| { if data.first() == Some(&7) { let v = vec![1u8; 600 << 20]; std::hint::black_box(&v); } });
+  |                                           ^^                                                                                       ^^
+  |
+  = note: `#[warn(unused_braces)]` (part of `#[warn(unused)]`) on by default
+help: remove these braces
+  |
+2 - libfuzzer_sys::fuzz_target!(|data: &[u8]| { if data.first() == Some(&7) { let v = vec![1u8; 600 << 20]; std::hint::black_box(&v); } });
+2 + libfuzzer_sys::fuzz_target!(|data: &[u8]| if data.first() == Some(&7) { let v = vec![1u8; 600 << 20]; std::hint::black_box(&v); });
+  |
+
+warning: `fixture-fuzz` (bin "oom") generated 1 warning (run `cargo fix --bin "oom" -p fixture-fuzz` to apply 1 suggestion)
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.07s
+     Running `fuzz/target/x86_64-unknown-linux-gnu/release/oom -artifact_prefix=/home/cross/tmp/claude-139393/props-fuzz-fixture/fuzz/artifacts/oom/ -runs=1000 -seed=1 -max_len=64 -max_total_time=60 -timeout=10 -rss_limit_mb=2048 -malloc_limit_mb=512 c`
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 1
+INFO: Loaded 1 modules   (346 inline 8-bit counters): 346 [0x55f72a741cb0, 0x55f72a741e0a), 
+INFO: Loaded 1 PC tables (346 PCs): 346 [0x55f72a741e10,0x55f72a7433b0), 
+INFO:        1 files found in c
+INFO: seed corpus: files: 1 min: 1b max: 1b total: 1b rss: 42Mb
+==2418162== ERROR: libFuzzer: out-of-memory (malloc(629145600))
+   To change the out-of-memory limit use -rss_limit_mb=<N>
+
+    #0 0x55f72a678e21 in __sanitizer_print_stack_trace (/home/cross/tmp/claude-139393/props-fuzz-fixture/fuzz/target/x86_64-unknown-linux-gnu/release/oom+0xf9e21) (BuildId: 2a2b274757c98b6b050118d67e211a8731c9a5c8)
+    #1 0x55f72a6f6776 in fuzzer::PrintStackTrace() /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/libfuzzer/FuzzerUtil.cpp:210:38
+    #2 0x55f72a6a9283 in fuzzer::Fuzzer::HandleMalloc(unsigned long) /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/libfuzzer/FuzzerLoop.cpp:131:18
+    #3 0x55f72a6a9283 in fuzzer::Fuzzer::HandleMalloc(unsigned long) /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/libfuzzer/FuzzerLoop.cpp:125:6
+    #4 0x55f72a6a930f in fuzzer::MallocHook(void const volatile*, unsigned long) /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/libfuzzer/FuzzerLoop.cpp:100:18
+    #5 0x55f72a67f1a2 in __sanitizer::RunMallocHooks(void*, unsigned long) sanitizer_common.cpp
+    #6 0x55f72a5e25ab in __asan::Allocator::AllocateImpl(unsigned long, unsigned long, __sanitizer::BufferedStackTrace*, __asan::AllocType, bool, bool) asan_allocator.cpp
+    #7 0x55f72a5dcd77 in __asan::asan_malloc(unsigned long, __sanitizer::BufferedStackTrace*) asan_allocator.cpp
+    #8 0x55f72a6711b4 in malloc (/home/cross/tmp/claude-139393/props-fuzz-fixture/fuzz/target/x86_64-unknown-linux-gnu/release/oom+0xf21b4) (BuildId: 2a2b274757c98b6b050118d67e211a8731c9a5c8)
+    #9 0x55f72a6a017a in alloc /home/cross/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/alloc/src/alloc.rs:131:9
+    #10 0x55f72a6a017a in alloc_impl_runtime /home/cross/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/alloc/src/alloc.rs:308:73
+    #11 0x55f72a6a017a in alloc_impl /home/cross/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/alloc/src/alloc.rs:430:9
+    #12 0x55f72a6a017a in allocate /home/cross/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/alloc/src/alloc.rs:548:14
+    #13 0x55f72a6a017a in try_allocate_in<alloc::alloc::Global> /home/cross/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/alloc/src/raw_vec/mod.rs:485:47
+    #14 0x55f72a6a017a in with_capacity_in<alloc::alloc::Global> /home/cross/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/alloc/src/raw_vec/mod.rs:453:15
+    #15 0x55f72a6a017a in with_capacity_in<u8, alloc::alloc::Global> /home/cross/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/alloc/src/raw_vec/mod.rs:187:20
+    #16 0x55f72a6a017a in with_capacity_in<u8, alloc::alloc::Global> /home/cross/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/alloc/src/vec/mod.rs:974:20
+    #17 0x55f72a6a017a in from_elem<alloc::alloc::Global> /home/cross/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/alloc/src/vec/spec_from_elem.rs:54:21
+    #18 0x55f72a6a017a in from_elem<u8> /home/cross/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/alloc/src/vec/mod.rs:3808:5
+    #19 0x55f72a6a017a in oom::_::__libfuzzer_sys_run /home/cross/tmp/claude-139393/props-fuzz-fixture/fuzz/fuzz_targets/oom.rs:2:83
+    #20 0x55f72a6a1d25 in rust_fuzzer_test_input /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/src/lib.rs:276:60
+    #21 0x55f72a6a2c54 in {closure#0} /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/src/lib.rs:62:9
+    #22 0x55f72a6a2c54 in std::panicking::catch_unwind::do_call::<libfuzzer_sys::test_input_wrap::{closure#0}, i32> /home/cross/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/std/src/panicking.rs:573:43
+    #23 0x55f72a6a3898 in __rust_try libfuzzer_sys.495eb65265c5f58e-cgu.0
+    #24 0x55f72a6a234d in catch_unwind<i32, libfuzzer_sys::test_input_wrap::{closure_env#0}> /home/cross/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/std/src/panicking.rs:541:19
+    #25 0x55f72a6a234d in catch_unwind<libfuzzer_sys::test_input_wrap::{closure_env#0}, i32> /home/cross/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/std/src/panic.rs:359:14
+    #26 0x55f72a6a234d in LLVMFuzzerTestOneInput /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/src/lib.rs:60:22
+    #27 0x55f72a6a9a1b in fuzzer::Fuzzer::ExecuteCallback(unsigned char const*, unsigned long) /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/libfuzzer/FuzzerLoop.cpp:619:15
+    #28 0x55f72a6ae0a8 in fuzzer::Fuzzer::RunOne(unsigned char const*, unsigned long, bool, fuzzer::InputInfo*, bool, bool*) /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/libfuzzer/FuzzerLoop.cpp:516:22
+    #29 0x55f72a6b2a27 in fuzzer::Fuzzer::ReadAndExecuteSeedCorpora(std::vector<fuzzer::SizedFile, std::allocator<fuzzer::SizedFile>>&) /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/libfuzzer/FuzzerLoop.cpp:834:13
+    #30 0x55f72a6b36e6 in fuzzer::Fuzzer::Loop(std::vector<fuzzer::SizedFile, std::allocator<fuzzer::SizedFile>>&) /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/libfuzzer/FuzzerLoop.cpp:872:28
+    #31 0x55f72a6c6e8f in fuzzer::FuzzerDriver(int*, char***, int (*)(unsigned char const*, unsigned long)) /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/libfuzzer/FuzzerDriver.cpp:923:10
+    #32 0x55f72a6ca252 in main /home/cross/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libfuzzer-sys-0.4.13/libfuzzer/FuzzerMain.cpp:20:30
+    #33 0x7f54d6e27780 in __libc_start_call_main /usr/src/debug/glibc/glibc/csu/../sysdeps/nptl/libc_start_call_main.h:59:16
+    #34 0x7f54d6e278b8 in __libc_start_main /usr/src/debug/glibc/glibc/csu/../csu/libc-start.c:372:3
+    #35 0x55f72a5db5a4 in _start (/home/cross/tmp/claude-139393/props-fuzz-fixture/fuzz/target/x86_64-unknown-linux-gnu/release/oom+0x5c5a4) (BuildId: 2a2b274757c98b6b050118d67e211a8731c9a5c8)
+
+MS: 0 ; base unit: 0000000000000000000000000000000000000000
+0x7,
+\007
+artifact_prefix='/home/cross/tmp/claude-139393/props-fuzz-fixture/fuzz/artifacts/oom/'; Test unit written to /home/cross/tmp/claude-139393/props-fuzz-fixture/fuzz/artifacts/oom/oom-5d1be7e9dda1ee8896be5b7e34a85ee16452a7b4
+Base64: Bw==
+SUMMARY: libFuzzer: out-of-memory
+
+────────────────────────────────────────────────────────────────────────────────
+
+Failing input:
+
+	fuzz/artifacts/oom/oom-5d1be7e9dda1ee8896be5b7e34a85ee16452a7b4
+
+Output of `std::fmt::Debug`:
+
+	[7]
+
+Reproduce with:
+
+	cargo fuzz run oom fuzz/artifacts/oom/oom-5d1be7e9dda1ee8896be5b7e34a85ee16452a7b4
+
+Minimize test case with:
+
+	cargo fuzz tmin oom fuzz/artifacts/oom/oom-5d1be7e9dda1ee8896be5b7e34a85ee16452a7b4
+
+────────────────────────────────────────────────────────────────────────────────
+
+Error: Fuzz target exited with exit status: 71

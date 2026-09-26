@@ -27,6 +27,9 @@ trap 'rm -f "$build_log"' EXIT HUP INT TERM
   tools/tla-test.sh >"$build_log" 2>&1
   jq -n --argjson status "$?" --rawfile output "$build_log" \
     '{reason:"tla_tests",status:$status,report:($output | fromjson? // {error:$output})}'
+  tools/fuzz-test.sh >"$build_log" 2>&1
+  jq -n --argjson status "$?" --rawfile output "$build_log" \
+    '{reason:"fuzz_tests",status:$status,report:($output | fromjson? // {error:$output})}'
   tools/tla.sh >"$build_log" 2>&1
   jq -n --argjson status "$?" --rawfile output "$build_log" \
     '{reason:"tla",status:$status,report:($output | fromjson? // {error:$output})}'
@@ -37,7 +40,10 @@ trap 'rm -f "$build_log"' EXIT HUP INT TERM
   jq -n --argjson status "$?" --rawfile output "$build_log" \
     '{reason:"metrics",status:$status,report:($output | fromjson? // {error:$output})}'
   cargo clippy -q --workspace --all-targets --message-format=json 2>"$build_log"
-  jq -n --argjson status "$?" --rawfile error "$build_log" \
+  workspace=$?
+  cargo clippy -q --manifest-path fuzz/Cargo.toml --all-targets --message-format=json 2>>"$build_log"
+  fuzz=$?
+  jq -n --argjson status "$((workspace | fuzz))" --rawfile error "$build_log" \
     '{reason:"clippy_status",status:$status} + (if $status == 0 then {} else {error:$error} end)'
   cargo nextest run --workspace --message-format libtest-json-plus 2>"$build_log"
   jq -n --argjson status "$?" --rawfile error "$build_log" \

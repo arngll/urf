@@ -1,7 +1,9 @@
 # Fuzz gate
 
-Every decoder that takes input from outside the process has a libFuzzer
-target that feeds it arbitrary input.
+Every decoder that takes input from outside the process runs under
+libFuzzer, and `tools/fuzz.sh` holds each one to a fixed number of
+seeded executions without a crash, hang or out-of-memory, inside a
+time budget of its own.
 
 ## Targets
 
@@ -53,3 +55,42 @@ testutil binary `fuzz-corpus` writes it, and testutil's `fuzz_corpus`
 test holds the corpus checked in to what it writes:
 
     cargo run -p testutil --bin fuzz-corpus -- fuzz/corpus
+
+The gate runs from a scratch copy, so a run never changes the corpus
+checked in.
+
+## The gate
+
+`tools/fuzz.json` gives each target its executions, its time budget in
+seconds and its longest input. `tools/fuzz.sh` runs each target once:
+
+    cargo +nightly fuzz run T <scratch corpus> -- -runs=R -seed=1
+      -max_len=L -max_total_time=S -timeout=10 -rss_limit_mb=2048
+      -malloc_limit_mb=512
+
+The executions are 1e6 for every target fast enough to reach them in
+under an hour. Under the sanitizer the demodulators, the slower FEC
+decoders, the transmit path and the configuration parser run 20 to
+330 inputs a second, so each gets about twenty minutes of runs, 25,000
+to 300,000, and a budget near twice what that took when measured. The
+whole gate takes about four hours.
+
+A target is clean when libFuzzer exits 0 having done its R runs. The
+gate blocks on a crash (a panic is one), a hang (one input over ten
+seconds), memory over 2048 MB, one allocation over 512 MB, a run that
+ends at its time budget short of R, a target `fuzz/` has that
+`tools/fuzz.json` does not name, or a name with no target.
+`FUZZ_RUNS` replaces every target's R for a short run, as the
+aggregate gate does. It emits JSON; exit 0 is clean, exit 2 blocked.
+
+The report reduction is `tools/fuzz.jq`. `tools/fuzz.sh --compare`
+reads the budgets, the targets listed and each run's status and log as
+one JSON object on standard input and reports on them without building
+or running anything. `tools/fuzz-test.sh` specifies the report that way
+over recorded libFuzzer logs, and `tools/verify-build.sh` runs it; the
+gate itself runs on its own, as `tools/channel.sh` does, because it
+needs nightly and takes hours.
+
+A crash leaves its input in `fuzz/artifacts/<target>/`. It becomes a
+regression test in the crate that owns the decoder, failing before the
+fix, with a bead.

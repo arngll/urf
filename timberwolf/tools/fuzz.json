@@ -1,0 +1,17 @@
+{
+  "afsk": {"runs": 25000, "seconds": 1800, "max_len": 16384},
+  "chase": {"runs": 1000000, "seconds": 900, "max_len": 1024},
+  "config": {"runs": 25000, "seconds": 1800, "max_len": 4096},
+  "dsss": {"runs": 100000, "seconds": 1800, "max_len": 8192},
+  "fx25": {"runs": 1000000, "seconds": 1800, "max_len": 1024},
+  "g3ruh": {"runs": 150000, "seconds": 1800, "max_len": 16384},
+  "hdlc": {"runs": 1000000, "seconds": 900, "max_len": 512},
+  "ieee802154": {"runs": 1000000, "seconds": 900, "max_len": 512},
+  "il2p": {"runs": 1000000, "seconds": 1800, "max_len": 1024},
+  "ldpc": {"runs": 300000, "seconds": 1800, "max_len": 2100},
+  "psk": {"runs": 50000, "seconds": 1800, "max_len": 16384},
+  "rs": {"runs": 1000000, "seconds": 2400, "max_len": 300},
+  "transmit": {"runs": 30000, "seconds": 1800, "max_len": 512},
+  "turbo": {"runs": 200000, "seconds": 1800, "max_len": 4096},
+  "viterbi": {"runs": 1000000, "seconds": 3600, "max_len": 4096}
+}
