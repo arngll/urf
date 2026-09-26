@@ -351,9 +351,9 @@ impl Connector for Unattached {
 ///
 /// Emits `Connected` once, then `Data` per chunk and `Reset` when the
 /// link beneath starts over, then `Disconnected` when the
-/// conversation ends.  A transitional shim for the two consumers
-/// still structured around event polling, RHP (usrv-6so.28) and
-/// the TNC emulator (usrv-6so.4); it goes with them.
+/// conversation ends.  A transitional shim for the consumer still
+/// structured around event polling, RHP (usrv-6so.28); it goes with
+/// it.
 pub(crate) fn spawn_event_shim(
     mut reader: Box<dyn Reader>,
 ) -> tokio::sync::mpsc::Receiver<crate::core::sessions::SessionEvent> {

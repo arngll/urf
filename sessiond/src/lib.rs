@@ -4,7 +4,7 @@
 //!
 //! Split per `docs/design/session-daemon.md`.  This library backs two
 //! binaries: `usrv`, the session daemon (the protocol-engine
-//! interface in [`core::transport`], the TNC emulators, and — from
+//! interface in [`core::transport`] and — from
 //! phase 4 — the listeners and per-service attachment), and `noded`,
 //! the node/BBS/mail application (the TTY model, session modes, node
 //! commands, BBS, mail, chat, web, and every server front end).
