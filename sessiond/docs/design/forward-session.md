@@ -281,6 +281,10 @@ Actions are dispatched via handles:
 4. ForwardTask receives `ForwardCommand::ConfirmSent`
 5. Task calls `messages.confirm_sent(msg_id, &remote)` to update store
 
+In MBL text mode the partner's next prompt after a message is its
+receipt, and the message is marked forwarded then, not when it is
+sent (usrv-6so.189.34).
+
 ## Connect Script Support
 
 Optional BBS-command connect script runs before the FBB session:

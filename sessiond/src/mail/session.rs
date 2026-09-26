@@ -304,6 +304,7 @@ pub(crate) enum LinePhase {
 pub(crate) struct SendingMbl {
     ctrl_z: bool,
     tx_queue: VecDeque<TxEntry>,
+    sent: Option<message::Id>,
 }
 
 impl SendingMbl {
@@ -311,9 +312,22 @@ impl SendingMbl {
         if !line.trim_end().ends_with('>') {
             return (Vec::new(), Transition::Line(LinePhase::SendingMbl(self)));
         }
+        let mut actions: Vec<FwdAction> = self
+            .sent
+            .take()
+            .map(|msg_id| FwdAction::MarkForwarded { msg_id })
+            .into_iter()
+            .collect();
         let Some(entry) = self.tx_queue.pop_front() else {
-            return (vec![FwdAction::Send(b"B\r".to_vec())], Transition::Done(End::Disconnect));
+            actions.push(FwdAction::Send(b"B\r".to_vec()));
+            return (actions, Transition::Done(End::Disconnect));
         };
+        actions.push(FwdAction::Send(self.text(&entry)));
+        self.sent = Some(entry.msg_id);
+        (actions, Transition::Line(LinePhase::SendingMbl(self)))
+    }
+
+    fn text(&self, entry: &TxEntry) -> Vec<u8> {
         let mut said = format!("S{}", entry.proposal.msg_type);
         said.push(' ');
         said.push_str(&entry.proposal.to);
@@ -333,10 +347,7 @@ impl SendingMbl {
         } else {
             bytes.extend_from_slice(b"/EX\r");
         }
-        (
-            vec![FwdAction::Send(bytes), FwdAction::MarkForwarded { msg_id: entry.msg_id }],
-            Transition::Line(LinePhase::SendingMbl(self)),
-        )
+        bytes
     }
 }
 
@@ -407,6 +418,7 @@ impl AwaitingSid {
                     Transition::Line(LinePhase::SendingMbl(SendingMbl {
                         ctrl_z,
                         tx_queue: self.tx_queue.entries.into(),
+                        sent: None,
                     })),
                 );
             } else {

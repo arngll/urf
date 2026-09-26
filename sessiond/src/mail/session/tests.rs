@@ -1621,7 +1621,6 @@ fn a_partner_that_asks_for_it_ends_a_body_with_ctrl_z() {
     assert_eq!(said(&actions), "SP K1ABC @ NOAM\ronly\r\u{1a}");
 }
 
-#[ignore = "usrv-6so.189.34"]
 #[test]
 fn an_mbl_message_is_marked_forwarded_on_the_prompt_after_it() {
     let queue = vec![
