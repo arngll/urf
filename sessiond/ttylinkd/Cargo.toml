@@ -15,5 +15,6 @@ tokio = { workspace = true }
 
 [dev-dependencies]
 rand = { workspace = true }
+rustix = { version = "1", features = ["fs"] }
 tempfile = { workspace = true }
 testkit = { workspace = true }
