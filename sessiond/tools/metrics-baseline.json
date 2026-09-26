@@ -4389,7 +4389,7 @@
       "code_lines": 16,
       "cognitive_complexity": 11,
       "containing_type": "impl Frames",
-      "cyclomatic_complexity": 8,
+      "cyclomatic_complexity": 9,
       "file": "apps/forward/abtp.rs",
       "name": "next",
       "root": "src"
@@ -4560,7 +4560,7 @@
       "code_lines": 58,
       "cognitive_complexity": 30,
       "containing_type": "",
-      "cyclomatic_complexity": 18,
+      "cyclomatic_complexity": 19,
       "file": "apps/forward/session.rs",
       "name": "run_phases",
       "root": "src"
@@ -4569,7 +4569,7 @@
       "code_lines": 58,
       "cognitive_complexity": 14,
       "containing_type": "",
-      "cyclomatic_complexity": 18,
+      "cyclomatic_complexity": 19,
       "file": "apps/forward/session.rs",
       "name": "run_script_phase",
       "root": "src"
@@ -12937,9 +12937,9 @@
     },
     {
       "code_lines": 16,
-      "cognitive_complexity": 6,
+      "cognitive_complexity": 9,
       "containing_type": "",
-      "cyclomatic_complexity": 5,
+      "cyclomatic_complexity": 7,
       "file": "apps/radio/io.rs",
       "name": "radio_bridge",
       "root": "src"
@@ -13380,7 +13380,7 @@
       "code_lines": 31,
       "cognitive_complexity": 1,
       "containing_type": "impl RhpConnection",
-      "cyclomatic_complexity": 4,
+      "cyclomatic_complexity": 5,
       "file": "apps/rhp/session.rs",
       "name": "event",
       "root": "src"
@@ -25528,9 +25528,9 @@
     },
     {
       "code_lines": 27,
-      "cognitive_complexity": 3,
+      "cognitive_complexity": 5,
       "containing_type": "impl Reader for Stream",
-      "cyclomatic_complexity": 7,
+      "cyclomatic_complexity": 9,
       "file": "core/engine/circuit.rs",
       "name": "recv",
       "root": "src"
@@ -26286,7 +26286,7 @@
       "code_lines": 67,
       "cognitive_complexity": 5,
       "containing_type": "impl Sessions for Double",
-      "cyclomatic_complexity": 9,
+      "cyclomatic_complexity": 10,
       "file": "core/engine/tests.rs",
       "name": "connect",
       "root": "src"
