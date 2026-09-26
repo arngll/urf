@@ -8,6 +8,7 @@ fn records() -> Value {
     json!([
         {"reason":"metrics","status":0,"report":{"blocked":false}},
         {"reason":"test_tests","status":0,"report":{"blocked":false}},
+        {"reason":"lint_tests","status":0,"report":{"blocked":false}},
         {"reason":"coverage_tests","status":0,"report":{"blocked":false}},
         {"reason":"il2p","status":0,"report":{"blocked":false}},
         {"reason":"tla_tests","status":0,"report":{"blocked":false}},
@@ -51,7 +52,7 @@ fn check(input: Value, blocked: bool) {
 #[test]
 fn verification_requires_successful_gates_and_build_processes() {
     check(records(), false);
-    for index in 0..7 {
+    for index in 0..8 {
         for (status, report) in [
             (2, json!({"blocked":true})),
             (2, json!({"blocked":false})),
@@ -64,12 +65,12 @@ fn verification_requires_successful_gates_and_build_processes() {
             check(input, true);
         }
     }
-    for index in 0..9 {
+    for index in 0..10 {
         let mut input = records();
         input.as_array_mut().unwrap().remove(index);
         check(input, true);
     }
-    for index in 7..9 {
+    for index in 8..10 {
         let mut input = records();
         input[index]["status"] = json!(2);
         check(input, true);
