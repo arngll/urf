@@ -468,26 +468,20 @@ impl Engine {
         let Some(from_id) = self.find_local_user(user_id).map(|u| u.id.clone()) else {
             return "Not connected to chat\n".to_string();
         };
-        let Some((target_node, target_local)) =
-            self.users.values().find(|u| u.id == *to).map(|u| (u.node.clone(), u.local()))
-        else {
+        let Some(via) = self.users.values().find(|u| u.id == *to).map(|u| u.via) else {
             return format!("User {to} not found\n");
         };
-        let node_id = self.config.node_id.clone();
         let msg = Message {
             origin: from_id,
-            node: node_id.clone(),
+            node: self.config.node_id.clone(),
             topic: Topic::default(),
             body: MessageBody::Private { dst: to.clone(), text: text.to_string() },
         };
-        if target_node == node_id {
-            // Local user — deliver directly
-            if let Some(local) = target_local {
+        match via {
+            Via::Local(local) => {
                 let _ = self.send_to_local_user(local, &msg.format_display());
             }
-        } else {
-            // Remote user — send via link
-            self.send_to_all_links(&Frame::from(&msg));
+            Via::Link(link) => self.send_to_link(link, &Frame::from(&msg)),
         }
         format!("Private to {to}: {text}\n")
     }
@@ -903,26 +897,20 @@ impl Engine {
     }
 
     fn handle_send_frame(&mut self, origin_link: LinkId, frame: &Frame) {
-        let [from, to, rest @ ..] = frame.fields.as_slice() else {
-            return;
-        };
-        if rest.is_empty() {
+        let Some(msg) = Message::parse(frame) else { return };
+        let MessageBody::Private { ref dst, ref text } = msg.body else { return };
+        if !self.users.contains_key(&(msg.origin.clone(), msg.node.clone())) {
             return;
         }
-        let text = rest.join(" ");
-
-        // Check if target is a local user
-        let local_target = station::Id::parse(to)
-            .ok()
-            .and_then(|tid| self.users.get(&(tid, self.config.node_id.clone())))
-            .and_then(|u| u.local());
-
-        if let Some(local) = local_target {
-            let msg = format!("*** Private from {from}: {text}\n");
-            let _ = self.send_to_local_user(local, &msg);
-        } else {
-            // Relay to other links
-            self.relay(origin_link, frame);
+        let Some(target) = self.users.values().find(|u| u.id == *dst) else { return };
+        match target.via {
+            Via::Local(local) => {
+                let _ = self.send_to_local_user(
+                    local,
+                    &format!("*** Private from {}: {text}\n", msg.origin),
+                );
+            }
+            Via::Link(_) => self.relay(origin_link, frame),
         }
     }
 
@@ -1988,7 +1976,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_private_message_goes_only_to_the_link_its_target_was_learned_on() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], user, .. } = linked_to_two();
 
@@ -2002,7 +1989,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_private_message_from_or_to_a_user_not_known_is_not_relayed() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
 
