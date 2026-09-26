@@ -675,7 +675,18 @@ impl Engine {
     }
 
     pub(crate) fn may_dial(&mut self, link_id: LinkId) -> bool {
-        todo!("{link_id:?}")
+        if !self.neighbor_known(link_id) {
+            return true;
+        }
+        if let Some(link) = self.find_link_mut(link_id) {
+            link.life = link.life.lost();
+        }
+        false
+    }
+
+    fn neighbor_known(&self, link_id: LinkId) -> bool {
+        self.find_link(link_id)
+            .is_some_and(|link| self.nodes.contains_key(&self.config.links[link.config_index].id))
     }
 
     pub(crate) fn link_answered(&mut self, link_id: LinkId) {
@@ -748,6 +759,10 @@ impl Engine {
 
     fn close_link(&mut self, link_id: LinkId, why: &str) {
         self.send_to_link(link_id, why);
+        self.hang_up(link_id);
+    }
+
+    fn hang_up(&mut self, link_id: LinkId) {
         self.command_link(link_id, Outbound::Close);
         if let Some(link) = self.find_link_mut(link_id) {
             link.life = link.life.lost();
@@ -756,6 +771,10 @@ impl Engine {
 
     /// Process OK response to our *RTL. Transition to Linked.
     fn handle_ok(&mut self, link_id: LinkId) {
+        if self.neighbor_known(link_id) {
+            self.hang_up(link_id);
+            return;
+        }
         self.linked(link_id);
     }
 
@@ -1969,7 +1988,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_link_whose_node_is_known_is_not_dialed() {
         let Linked2 { mut engine, links: [mut rx0, _], .. } = linked_to_two();
         engine.link_disconnected(LinkId(0));
@@ -1983,7 +2001,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn ok_from_a_node_that_became_known_meanwhile_drops_the_link() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
         engine.link_disconnected(LinkId(0));

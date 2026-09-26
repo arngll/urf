@@ -354,6 +354,14 @@ struct LinkTask {
     outbox: VecDeque<(Instant, LinkMessage)>,
 }
 
+enum Dialed {
+    Up(Circuit),
+    Answered(Circuit),
+    Failed,
+    Refrained,
+    Stopped,
+}
+
 enum Ended {
     Dropped,
     Stopped,
@@ -370,28 +378,26 @@ impl LinkTask {
         let mut called: Option<Circuit> = None;
 
         loop {
-            let session = match called.take() {
-                Some(circuit) => Some((circuit, Command::LinkAnswered { link_id: self.link_id })),
+            let ended = match called.take() {
+                Some(circuit) => {
+                    self.session(circuit, Command::LinkAnswered { link_id: self.link_id }).await
+                }
                 // -- Connect phase --
                 None => match self.dial().await {
-                    Ok(dialed) => dialed
-                        .map(|circuit| (circuit, Command::LinkTaskUp { link_id: self.link_id })),
-                    Err(answered) => {
-                        called = Some(answered);
-                        continue;
+                    Dialed::Up(circuit) => {
+                        self.session(circuit, Command::LinkTaskUp { link_id: self.link_id }).await
                     }
+                    Dialed::Answered(circuit) => Ended::Replaced(circuit),
+                    Dialed::Failed => {
+                        let _ = self
+                            .cmd_tx
+                            .send(Command::LinkConnectFailed { link_id: self.link_id })
+                            .await;
+                        Ended::Dropped
+                    }
+                    Dialed::Refrained => Ended::Dropped,
+                    Dialed::Stopped => Ended::Stopped,
                 },
-            };
-
-            let ended = match session {
-                Some((circuit, up)) => self.session(circuit, up).await,
-                None => {
-                    let _ = self
-                        .cmd_tx
-                        .send(Command::LinkConnectFailed { link_id: self.link_id })
-                        .await;
-                    Ended::Dropped
-                }
             };
             match ended {
                 Ended::Replaced(newer) => called = Some(newer),
@@ -406,12 +412,24 @@ impl LinkTask {
         }
     }
 
-    async fn dial(&mut self) -> Result<Option<Circuit>, Circuit> {
+    async fn dial(&mut self) -> Dialed {
+        let (reply, allowed) = oneshot::channel();
+        if self.cmd_tx.send(Command::MayDial { link_id: self.link_id, reply }).await.is_err() {
+            return Dialed::Stopped;
+        }
+        tokio::select! {
+            allowed = allowed => {
+                if allowed != Ok(true) {
+                    return Dialed::Refrained;
+                }
+            }
+            Some(circuit) = self.answered.recv() => return Dialed::Answered(circuit),
+        }
         tokio::select! {
             dialed = connect_link(self.connector.as_ref(), self.link_id, &self.dst, &self.local) => {
-                Ok(dialed)
+                dialed.map_or(Dialed::Failed, Dialed::Up)
             }
-            Some(circuit) = self.answered.recv() => Err(circuit),
+            Some(circuit) = self.answered.recv() => Dialed::Answered(circuit),
         }
     }
 
@@ -1006,11 +1024,29 @@ mod tests {
         link_task(test_connector().0, mpsc::channel(1).0, cancel, msg_rx, force)
     }
 
+    fn dials_allowed() -> (mpsc::Sender<Command>, mpsc::Receiver<Command>) {
+        let (cmd_tx, mut asked) = mpsc::channel::<Command>(64);
+        let (told_tx, told) = mpsc::channel::<Command>(64);
+        tokio::spawn(async move {
+            while let Some(cmd) = asked.recv().await {
+                match cmd {
+                    Command::MayDial { reply, .. } => {
+                        let _ = reply.send(true);
+                    }
+                    other => {
+                        let _ = told_tx.send(other).await;
+                    }
+                }
+            }
+        });
+        (cmd_tx, told)
+    }
+
     #[tokio::test(start_paused = true)]
     async fn the_outbox_waits_until_the_link_is_linked() {
         let (connector, mut accept_rx) = test_connector();
         let (msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
-        let (cmd_tx, _cmd_rx) = mpsc::channel::<Command>(64);
+        let (cmd_tx, _cmd_rx) = dials_allowed();
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
         let mut task = link_task(connector, cmd_tx, &cancel, msg_rx, &force);
@@ -1033,7 +1069,7 @@ mod tests {
     async fn a_close_ends_the_circuit_after_what_is_queued_ahead_of_it() {
         let (connector, mut accept_rx) = test_connector();
         let (msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
-        let (cmd_tx, _cmd_rx) = mpsc::channel::<Command>(64);
+        let (cmd_tx, _cmd_rx) = dials_allowed();
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
         tokio::spawn(link_task(connector, cmd_tx, &cancel, msg_rx, &force).run());
@@ -1061,7 +1097,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[ignore]
     async fn a_link_task_dials_only_when_the_engine_says_it_may() {
         let (connector, mut accept_rx) = test_connector();
         let (_msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
@@ -1278,7 +1313,7 @@ mod tests {
         let (attempt_tx, mut attempt_rx) = mpsc::channel(16);
         let connector: Arc<dyn Connector> = Arc::new(RefusingConnector { attempt_tx });
         let (_msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
-        let (cmd_tx, mut cmd_rx) = mpsc::channel::<Command>(64);
+        let (cmd_tx, mut cmd_rx) = dials_allowed();
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
 

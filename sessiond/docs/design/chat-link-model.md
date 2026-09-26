@@ -243,9 +243,9 @@ corrupt-frame check; CONVERS.
 
 | Model | usrv |
 |---|---|
-| `Dial` | `LinkTask::dial` and `connect_link`, then `Engine::link_connected` sends `*RTL`; no check for a known node (usrv-6so.189.44) |
+| `Dial` | `LinkTask::dial` asks `Engine::may_dial` (`Command::MayDial`), which refuses while the link's node is known, then `connect_link`, and `Engine::link_connected` sends `*RTL` |
 | `Answer`, `Replace` | `ServiceRouter::answer_chat_link` and `Handle::answer` hand a circuit from a configured link's node to its link task, which replaces any circuit it had; `Engine::link_answered` runs `link_disconnected` (`link_drop`) on a link that was not idle, then `handle_rtl` refuses a known node (`close_link`) or answers `OK`, `linked` and a keepalive |
-| `ReadOk` | `handle_ok`, `linked`, `state_tell`; no check for a known node |
+| `ReadOk` | `handle_ok`: `hang_up` if the node became known, else `linked` and `state_tell` |
 | `ReadFrame` | `process_control_frame` (the drop of a frame from our own node or one not known), `handle_data_frame`, `handle_join_frame`, `handle_leave_frame`, `handle_topic_frame`, `handle_node_link_frame`, `handle_node_unlink_frame`, `relay` (to every other linked link on which the frame's node is not known); `cn` is `Node::refs` and a user's circuit is `User::via` |
 | `UserJoin`, `UserLeave` | `user_login`, `user_logout`, `publish_message` |
 | `ChangeTopic` | `cmd_topic` |
