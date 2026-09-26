@@ -491,7 +491,7 @@ fn route_new_message_with_wp_fallback() {
     let engine = ForwardEngine::new(partners, id("TEST"));
 
     // Create WP store with mapping
-    let wp = crate::store::wp::Handle::open(&dir.path().join("wp.db"), true).unwrap();
+    let wp = crate::store::wp::Handle::open(&dir.path().join("wp.db")).unwrap();
     wp.update(
         &crate::types::station::Callsign::new("VK2DOT").unwrap(),
         wp::Type::User,

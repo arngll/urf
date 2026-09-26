@@ -98,28 +98,22 @@ pub(crate) fn cmd_mheard_ext(
     entries.unwrap_or_default().into_iter().map(store_to_mheard_entry).collect()
 }
 
-pub(crate) fn cmd_wp(
-    wp: &crate::store::wp::Handle,
-    call: Option<&station::Callsign>,
-) -> Result<WpResult, crate::apps::command::error::WpDisabled> {
-    if !wp.enabled() {
-        return Err(crate::apps::command::error::WpDisabled);
-    }
+pub(crate) fn cmd_wp(wp: &crate::store::wp::Handle, call: Option<&station::Callsign>) -> WpResult {
     let Some(call) = call else {
         let record_count = wp.record_count().unwrap_or_else(|e| {
             log::error!("WP record_count error: {e}");
             0
         });
-        return Ok(WpResult::Summary { record_count });
+        return WpResult::Summary { record_count };
     };
     let found = wp.lookup(call).unwrap_or_else(|e| {
         log::error!("WP lookup error: {e}");
         None
     });
     let Some(rec) = found else {
-        return Ok(WpResult::NotFound { call: call.clone() });
+        return WpResult::NotFound { call: call.clone() };
     };
-    Ok(WpResult::Found(WpRecord {
+    WpResult::Found(WpRecord {
         id: rec.callsign.into(),
         wp_type: rec.wp_type,
         name: rec.name.clone(),
@@ -127,7 +121,7 @@ pub(crate) fn cmd_wp(
         qth: rec.first_qth.clone(),
         zip: rec.first_zip.clone(),
         seen_count: u32::from(rec.seen_count),
-    }))
+    })
 }
 
 pub(crate) fn cmd_stats(uptime: SignedDuration, sessions: &SessionsView) -> StatsData {
@@ -262,14 +256,13 @@ pub(crate) fn cmd_fwdstat(cfg: &station::Config, hadr: &crate::store::hadr::Hand
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::transport::Protocol;
 
-    #[ignore = "usrv-6so.199"]
     #[test]
     fn the_white_pages_answer_while_they_are_not_broadcast() {
-        let wp = crate::store::wp::Handle::open(std::path::Path::new(":memory:"), false).unwrap();
-        assert_eq!(cmd_wp(&wp, None), Ok(WpResult::Summary { record_count: 0 }));
+        let wp = crate::store::wp::Handle::open(std::path::Path::new(":memory:")).unwrap();
+        assert_eq!(cmd_wp(&wp, None), WpResult::Summary { record_count: 0 });
     }
-    use crate::core::transport::Protocol;
 
     #[test]
     fn users_counts_the_sessions_and_names_each_user_with_how_it_arrived() {

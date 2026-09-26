@@ -24,14 +24,13 @@ use crate::store::schema;
 #[derive(Clone)]
 pub struct Handle {
     db: DbActor,
-    enabled: bool,
 }
 
 impl Handle {
     /// Open a WP store backed by SQLite at `path`.
-    pub(crate) fn open(path: &Path, enabled: bool) -> Result<Self, StoreError> {
+    pub(crate) fn open(path: &Path) -> Result<Self, StoreError> {
         let db = DbActor::open(path, schema::WP_SCHEMA, "wp-store")?;
-        Ok(Self { db, enabled })
+        Ok(Self { db })
     }
 }
 
@@ -100,11 +99,6 @@ impl Handle {
     /// Return all stored records.
     pub(crate) fn all_records(&self) -> Result<Vec<wp::Record>, StoreError> {
         self.db.call(do_all_records)
-    }
-
-    /// Whether the WP subsystem is enabled.
-    pub(crate) fn enabled(&self) -> bool {
-        self.enabled
     }
 
     /// Generate a WP broadcast message from changed records.
@@ -241,7 +235,7 @@ mod tests {
     }
 
     fn open_store() -> Handle {
-        Handle::open(Path::new(":memory:"), true).unwrap()
+        Handle::open(Path::new(":memory:")).unwrap()
     }
 
     fn user_info(name: &str, homebbs: &str, qth: &str, zip: &str) -> wp::UpdateInfo {
@@ -545,21 +539,11 @@ mod tests {
         assert_eq!(all[1].callsign.as_str(), "W1AW");
     }
 
-    // ── enabled ──────────────────────────────────────────────
-
-    #[test]
-    fn enabled_flag() {
-        let enabled = Handle::open(Path::new(":memory:"), true).unwrap();
-        assert!(enabled.enabled());
-        let disabled = Handle::open(Path::new(":memory:"), false).unwrap();
-        assert!(!disabled.enabled());
-    }
-
     #[test]
     fn a_record_whose_type_is_not_a_type_is_an_error_not_a_guess() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("wp.db");
-        let store = Handle::open(&path, true).unwrap();
+        let store = Handle::open(&path).unwrap();
         store
             .update(
                 &call("N7LEM"),

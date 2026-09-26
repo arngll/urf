@@ -419,7 +419,6 @@ async fn the_home_bbs_a_station_gave_answers_info_at() {
     );
 }
 
-#[ignore = "usrv-6so.199"]
 #[tokio::test]
 async fn a_station_this_node_knows_nothing_of_is_said_to_be_unknown() {
     let mut ui = make_text_ui();
@@ -449,7 +448,7 @@ async fn a_password_is_the_rest_of_the_line_as_typed() {
 async fn reading_someone_elses_message_is_refused_in_words() {
     let messages = message_store::Handle::open(Path::new(":memory:")).unwrap();
     let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
-    let wp = wp::Handle::open(Path::new(":memory:"), false).unwrap();
+    let wp = wp::Handle::open(Path::new(":memory:")).unwrap();
     let hdr = message::Header {
         id: message::Id(0),
         msg_type: message::Type::Personal,
@@ -568,7 +567,7 @@ async fn the_prompt_is_a_line_ending_in_the_angle_bracket_linbpq_waits_for_for_a
     assert_eq!(ui.prompt(), "N7LEM BBS> ");
     let messages = message_store::Handle::open(Path::new(":memory:")).unwrap();
     let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
-    let wp = wp::Handle::open(Path::new(":memory:"), false).unwrap();
+    let wp = wp::Handle::open(Path::new(":memory:")).unwrap();
     let bbs = Bbs::new(
         who("N7LEM"),
         false,
@@ -597,7 +596,7 @@ async fn the_prompt_is_a_line_ending_in_the_angle_bracket_linbpq_waits_for_for_a
 async fn a_forwarding_partners_welcome_opens_with_the_sid_it_is_offered() {
     let messages = message_store::Handle::open(Path::new(":memory:")).unwrap();
     let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
-    let wp = wp::Handle::open(Path::new(":memory:"), false).unwrap();
+    let wp = wp::Handle::open(Path::new(":memory:")).unwrap();
     let bbs = Bbs::new(
         who("N7LEM"),
         false,

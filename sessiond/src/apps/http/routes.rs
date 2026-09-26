@@ -20,7 +20,6 @@ use tower_http::trace::TraceLayer;
 use serde::{Deserialize, Serialize};
 
 use crate::chat::message::Topic;
-use crate::store::StoreError;
 use crate::types::message;
 use uaprsd::station::Station;
 
@@ -131,22 +130,12 @@ async fn handle_mail(State(state): State<HttpState>) -> Result<Markup, StatusCod
 }
 
 async fn handle_wp(State(state): State<HttpState>) -> Result<Markup, StatusCode> {
-    let call = &state.station.my_id;
-    let store_result: Result<Markup, StoreError> = (|| {
-        if !state.stores.wp.enabled() {
-            return Ok(pages::page_wp(call, None));
-        }
-        let mut records = state.stores.wp.all_records()?;
-        records.sort_by(|a, b| a.callsign.cmp(&b.callsign));
-        Ok(pages::page_wp(call, Some(&records)))
-    })();
-    match store_result {
-        Ok(page) => Ok(page),
-        Err(e) => {
-            log::error!("store error: {e}");
-            Err(StatusCode::INTERNAL_SERVER_ERROR)
-        }
-    }
+    let mut records = state.stores.wp.all_records().map_err(|e| {
+        log::error!("store error: {e}");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
+    records.sort_by(|a, b| a.callsign.cmp(&b.callsign));
+    Ok(pages::page_wp(&state.station.my_id, &records))
 }
 
 async fn handle_profiles(State(state): State<HttpState>) -> Result<Markup, StatusCode> {

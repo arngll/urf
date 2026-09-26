@@ -371,10 +371,6 @@ impl Bbs {
         Ok(self.wp.lookup(operator)?.map(Known::from))
     }
 
-    pub(crate) fn white_pages_enabled(&self) -> bool {
-        self.wp.enabled()
-    }
-
     pub(crate) fn known_by(&self, query: &crate::store::Query) -> Result<Vec<Known>, StoreError> {
         let mut found = std::collections::BTreeMap::new();
         for profile in self.profiles.matching(query)? {
@@ -526,9 +522,7 @@ impl Bbs {
 
     /// Best-effort WP update; errors are swallowed.
     fn wp_update(&self, info: &wp::UpdateInfo, now: Timestamp) {
-        if self.wp.enabled()
-            && let Err(e) = self.wp.update(&self.operator, wp::Type::User, info, now)
-        {
+        if let Err(e) = self.wp.update(&self.operator, wp::Type::User, info, now) {
             log::warn!("WP update for {}: {e}", self.operator);
         }
     }
@@ -694,7 +688,7 @@ pub(crate) mod tests_support {
         let memory = std::path::Path::new(":memory:");
         let messages = message_store::Handle::open(memory).unwrap();
         let profiles = profile::Handle::open(memory).unwrap();
-        let wp = crate::store::wp::Handle::open(memory, false).unwrap();
+        let wp = crate::store::wp::Handle::open(memory).unwrap();
         let hadr = hadr();
         let identity: crate::identity::Local =
             crate::identity::Local::new(crate::identity::store::Handle::in_memory());
@@ -769,6 +763,7 @@ pub(crate) mod tests_support {
                 maint_interval: None,
                 connector: std::sync::Arc::new(crate::core::transport::Unattached),
                 my_id: crate::types::station::Id::try_from("N7LEM").unwrap(),
+                wp_enabled: false,
                 wp_broadcast_to: Vec::new(),
             },
             tokio_util::sync::CancellationToken::new(),

@@ -39,6 +39,7 @@ pub struct Setup {
     pub maint_interval: Option<Duration>,
     pub connector: Arc<dyn Connector>,
     pub my_id: station::Id,
+    pub wp_enabled: bool,
     pub wp_broadcast_to: Vec<config::WpAddress>,
 }
 
@@ -60,12 +61,12 @@ pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> ForwardHan
         maint_interval,
         connector,
         my_id,
+        wp_enabled,
         wp_broadcast_to,
     } = setup;
     let crate::apps::StoreHandles { messages, profiles, wp, hadr, mheard: _ } = stores;
     let (tx, rx) = mpsc::channel(FORWARD_CMD_CAPACITY);
     let handle = ForwardHandle::new(tx);
-    let wp_enabled = wp.enabled();
     let task = ForwardTask {
         clock,
         engine,
@@ -92,7 +93,6 @@ struct ForwardTask {
     messages: message_store::Handle,
     profiles: profile::Handle,
     wp: wp::Handle,
-    /// Whether White Pages is on, read once: it is configuration.
     wp_enabled: bool,
     hadr: hadr::Handle,
     autofwd: AutofwdConfig,
@@ -265,23 +265,33 @@ impl ForwardTask {
     }
 
     fn receive(&mut self, delivery: Delivery) -> Result<message::Id, Rejection> {
-        let wp_lookup = self
-            .wp_enabled
-            .then(|| (delivery.from.clone(), delivery.dst.clone(), delivery.body.clone()));
+        let (from, dst, body) =
+            (delivery.from.clone(), delivery.dst.clone(), delivery.body.clone());
         let now = self.clock.now();
         let result = self.engine.receive_message(delivery, &self.messages, now);
         if let Ok(msg_id) = &result {
-            if let Some((
-                message::Originator::Station(from),
-                message::Destination::Station { to, .. },
-                body,
-            )) = wp_lookup
-            {
-                update_wp_from_message(&self.wp, &from, &to, &body, now);
-            }
+            self.learn(&from, &dst, &body, now);
             self.route(*msg_id);
         }
         result
+    }
+
+    fn learn(
+        &self,
+        from: &message::Originator,
+        dst: &message::Destination,
+        body: &[u8],
+        now: Timestamp,
+    ) {
+        let (message::Originator::Station(from), message::Destination::Station { to, .. }) =
+            (from, dst)
+        else {
+            return;
+        };
+        update_wp_from_message(&self.wp, from, now);
+        if self.wp_enabled && to.is("WP") {
+            take_wp_updates(&self.wp, body, now);
+        }
     }
 
     fn session_ended(
@@ -436,15 +446,13 @@ impl ForwardTask {
                 return;
             }
         };
-        let wp_ref: Option<&crate::store::wp::Handle> =
-            if self.wp_enabled { Some(&self.wp) } else { None };
         let now = self.clock.now();
         let history = Learned { hadr: &self.hadr, reselect: self.autofwd.reselect_interval, now };
         let history: Option<&dyn crate::mail::routing::History> =
             self.autofwd.enabled.then_some(&history);
         let queued = match self.engine.route_new_message_with_profiles(
             &hdr,
-            wp_ref,
+            Some(&self.wp),
             Some(&self.profiles),
             history,
             &self.messages,
@@ -476,15 +484,8 @@ fn endpoint(via: &ForwardVia, dst: station::Id, my_id: &station::Id) -> Endpoint
     }
 }
 
-/// Update WhitePages from a received message's sender and, if addressed
-/// to "WP", parse the body as a WP update message.
-fn update_wp_from_message(
-    wp: &wp::Handle,
-    from: &message::Sender,
-    to: &message::Recipient,
-    body: &[u8],
-    now: Timestamp,
-) {
+/// Update WhitePages from a received message's sender.
+fn update_wp_from_message(wp: &wp::Handle, from: &message::Sender, now: Timestamp) {
     if let Some(sender) = crate::types::wp::callsign(from)
         && let Err(e) = wp.update(
             &sender,
@@ -495,10 +496,9 @@ fn update_wp_from_message(
     {
         log::warn!("WP update for sender {sender}: {e}");
     }
+}
 
-    if !to.is("WP") {
-        return;
-    }
+fn take_wp_updates(wp: &wp::Handle, body: &[u8], now: Timestamp) {
     let body_str = String::from_utf8_lossy(body);
     for entry in &crate::mail::wp::message::parse_wp_message(&body_str) {
         if let Err(e) = wp.update(
@@ -562,6 +562,7 @@ mod tests {
                 maint_interval: None,
                 connector: Arc::new(crate::apps::test_helpers::Double::routing(tables)),
                 my_id: station::Id::parse("N7LEM").unwrap(),
+                wp_enabled: false,
                 wp_broadcast_to: Vec::new(),
             },
             cancel.clone(),
@@ -617,6 +618,7 @@ mod tests {
                 maint_interval: None,
                 connector,
                 my_id,
+                wp_enabled: false,
                 wp_broadcast_to: Vec::new(),
             },
             cancel,
@@ -731,6 +733,7 @@ mod tests {
                 maint_interval: None,
                 connector: Arc::new(crate::apps::test_helpers::Double::answering(calls_tx)),
                 my_id: station::Id::parse("N7LEM").unwrap(),
+                wp_enabled: false,
                 wp_broadcast_to: Vec::new(),
             },
             cancel.clone(),
@@ -807,7 +810,6 @@ mod tests {
         cancel.cancel();
     }
 
-    #[ignore = "usrv-6so.199"]
     #[tokio::test]
     async fn a_sender_is_seen_while_the_white_pages_are_not_broadcast() {
         let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
@@ -876,7 +878,6 @@ mod tests {
         cancel.cancel();
     }
 
-    #[ignore = "usrv-6so.199"]
     #[tokio::test]
     async fn a_home_bbs_the_white_pages_know_routes_while_they_are_not_broadcast() {
         use crate::types::config::{AtCall, ForwardRemoteConfig};
@@ -1043,12 +1044,12 @@ mod tests {
 
         cancel.cancel();
     }
-    #[tokio::test]
-    async fn housekeeping_sends_the_white_pages_to_each_configured_address() {
-        let crate::store::Stores { profiles, wp: _, hadr, mheard, messages } =
+
+    async fn housekeeping_with_white_pages(
+        wp_enabled: bool,
+    ) -> (ForwardHandle, message_store::Handle, CancellationToken) {
+        let crate::store::Stores { profiles, wp, hadr, mheard, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
-        let wp = wp::Handle::open(std::path::Path::new(":memory:"), true).unwrap();
-        let changed = Timestamp::constant(1_700_000_000, 0);
         wp.update(
             &station::Callsign::new("VK2DOT").unwrap(),
             crate::types::wp::Type::User,
@@ -1058,7 +1059,7 @@ mod tests {
                 qth: Some("Seattle".into()),
                 zip: Some("98101".into()),
             },
-            changed,
+            Timestamp::constant(1_700_000_000, 0),
         )
         .unwrap();
         let cancel = CancellationToken::new();
@@ -1081,12 +1082,19 @@ mod tests {
                 maint_interval: None,
                 connector: Arc::new(crate::core::transport::Unattached),
                 my_id: station::Id::parse("N7LEM").unwrap(),
+                wp_enabled,
                 wp_broadcast_to: vec!["WP@W1AW".parse().unwrap(), "WP@VK2DOT".parse().unwrap()],
             },
             cancel.clone(),
         );
 
         handle.run_housekeeping().await.unwrap();
+        (handle, messages, cancel)
+    }
+
+    #[tokio::test]
+    async fn housekeeping_sends_the_white_pages_to_each_configured_address() {
+        let (handle, messages, cancel) = housekeeping_with_white_pages(true).await;
 
         let headers = messages.all_headers().unwrap();
         let sent: Vec<_> = headers
@@ -1117,7 +1125,7 @@ mod tests {
             ],
             "the report to the sysop, then one bulletin per address"
         );
-        let date = crate::types::time::utc(changed, "%y%m%d");
+        let date = crate::types::time::utc(Timestamp::constant(1_700_000_000, 0), "%y%m%d");
         assert_eq!(
             messages.read_body(headers[1].id).unwrap(),
             format!("On {date} VK2DOT/U @ W1AW zip 98101 Dan Seattle\r\n")
@@ -1126,6 +1134,15 @@ mod tests {
         let broadcasts =
             messages.all_headers().unwrap().iter().filter(|h| h.subject == "WP Update").count();
         assert_eq!(broadcasts, 2, "nothing changed since, so nothing more is sent");
+        cancel.cancel();
+    }
+
+    #[tokio::test]
+    async fn housekeeping_sends_no_white_pages_while_the_station_does_not_take_part() {
+        let (_handle, messages, cancel) = housekeeping_with_white_pages(false).await;
+        let subjects: Vec<String> =
+            messages.all_headers().unwrap().into_iter().map(|h| h.subject).collect();
+        assert_eq!(subjects, ["Housekeeping"]);
         cancel.cancel();
     }
 }

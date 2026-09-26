@@ -73,8 +73,7 @@ pub struct Stores {
 /// Open all station-level data stores.
 pub fn open_stores(config: &station::Config) -> Result<Stores, StoreError> {
     let profiles = profile::Handle::open(&db_path(config, "profiles_node.db")?)?;
-    let wp_enabled = config.mail().is_some_and(|m| m.wp_enabled);
-    let wp = wp::Handle::open(&db_path(config, "wp.db")?, wp_enabled)?;
+    let wp = wp::Handle::open(&db_path(config, "wp.db")?)?;
     let hadr = hadr::Handle::open(&db_path(config, "hadr.db")?)?;
     let keep = config
         .services

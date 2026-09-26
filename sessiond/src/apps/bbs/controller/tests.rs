@@ -6,7 +6,7 @@ use std::path::Path;
 fn test_stores() -> (message_store::Handle, profile::Handle, crate::store::wp::Handle) {
     let messages = message_store::Handle::open(Path::new(":memory:")).unwrap();
     let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
-    let wp = crate::store::wp::Handle::open(Path::new(":memory:"), false).unwrap();
+    let wp = crate::store::wp::Handle::open(Path::new(":memory:")).unwrap();
     (messages, profiles, wp)
 }
 
@@ -572,7 +572,6 @@ async fn set_homebbs() {
     assert_eq!(profile.homebbs, message::At::new("N7LEM.#WA.USA.NOAM"));
 }
 
-#[ignore = "usrv-6so.199"]
 #[tokio::test]
 async fn the_home_bbs_a_user_sets_is_kept_while_the_white_pages_are_not_broadcast() {
     let (messages, profiles, wp) = test_stores();
@@ -590,10 +589,7 @@ async fn the_home_bbs_a_user_sets_is_kept_while_the_white_pages_are_not_broadcas
     )
     .unwrap();
     bbs.set_homebbs(&message::At::new("N7LEM.#WA.USA.NOAM").unwrap()).unwrap();
-    assert_eq!(
-        wp.lookup_homebbs(&who("N7LEM")).unwrap(),
-        message::At::new("N7LEM.#WA.USA.NOAM")
-    );
+    assert_eq!(wp.lookup_homebbs(&who("N7LEM")).unwrap(), message::At::new("N7LEM.#WA.USA.NOAM"));
 }
 
 #[tokio::test]

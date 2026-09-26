@@ -335,7 +335,7 @@ and its listeners.  Present, the BBS runs.
 | `services.bbs.data_dir` | path | `"./mail"` | Where messages are kept. |
 | `services.bbs.operator` | station ID | none | Where `O` reaches a person: the address the talk service answers at. |
 | `services.bbs.otp_keyphrase` | string | none | The one-time-password keyphrase for sysop login over radio. |
-| `services.bbs.wp_enabled` | bool | `#false` | Take part in the white pages. |
+| `services.bbs.wp_enabled` | bool | `#false` | Take part in the White Pages: send the broadcast `wp_broadcast_to` names, and take the updates other BBSs send to `WP`.  The station keeps, looks up and shows the White Pages either way. |
 | `services.bbs.wp_broadcast_to` | `"TO@BBS"`, repeats | none | Where the white pages broadcast goes: a bulletin titled `WP Update` to each address at every housekeeping run, saying what changed in the last five days. |
 | `services.bbs.srp` | bool | `#false` | Offer SRP authentication to callers. |
 | `services.bbs.personal_lifetime_days` | integer | `30` | How long a personal message is kept. |

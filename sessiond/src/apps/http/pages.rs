@@ -205,30 +205,25 @@ pub(crate) fn page_mail(node_id: &station::Id, messages: &[&message::Header]) ->
     layout::page("Mail", node_id, &body)
 }
 
-pub(crate) fn page_wp(node_id: &station::Id, records: Option<&[wp::Record]>) -> Markup {
+pub(crate) fn page_wp(node_id: &station::Id, records: &[wp::Record]) -> Markup {
     let body = html! {
         h2 { "White Pages" }
-        @match records {
-            None => { p { "White Pages is not enabled" } }
-            Some(records) => {
-            p { (records.len()) " records" }
-            table {
-                tr { th { "Call" } th { "Type" } th { "Home BBS" } th { "Name" } th { "QTH" } th { "Seen" } }
-                @if records.is_empty() {
-                    tr { td colspan="6" { "(no records)" } }
-                } @else {
-                    @for rec in records {
-                        tr {
-                            td { (rec.callsign) }
-                            td { (rec.wp_type) }
-                            td { (rec.first_homebbs.as_deref().unwrap_or_default()) }
-                            td { (rec.name) }
-                            td { (rec.first_qth) }
-                            td { (rec.seen_count) }
-                        }
+        p { (records.len()) " records" }
+        table {
+            tr { th { "Call" } th { "Type" } th { "Home BBS" } th { "Name" } th { "QTH" } th { "Seen" } }
+            @if records.is_empty() {
+                tr { td colspan="6" { "(no records)" } }
+            } @else {
+                @for rec in records {
+                    tr {
+                        td { (rec.callsign) }
+                        td { (rec.wp_type) }
+                        td { (rec.first_homebbs.as_deref().unwrap_or_default()) }
+                        td { (rec.name) }
+                        td { (rec.first_qth) }
+                        td { (rec.seen_count) }
                     }
                 }
-            }
             }
         }
     };
@@ -527,12 +522,6 @@ mod tests {
     }
 
     #[test]
-    fn wp_page_disabled() {
-        let body = page_wp(&test_call(), None).into_string();
-        assert!(body.contains("not enabled"));
-    }
-
-    #[test]
     fn profiles_page_empty() {
         let body = page_profiles(&test_call(), &[]).into_string();
         assert!(body.contains("(no profiles)"));
@@ -665,7 +654,7 @@ mod tests {
         record.name = "ARRL HQ".into();
         record.first_qth = "Newington".into();
         record.seen_count = 42;
-        let body = page_wp(&test_call(), Some(&[record])).into_string();
+        let body = page_wp(&test_call(), &[record]).into_string();
         assert!(body.contains("1 records"), "{body}");
         assert!(
             body.contains("<tr><td>W1AW</td><td>U</td><td>W1AW-5</td><td>ARRL HQ</td><td>Newington</td><td>42</td></tr>"),

@@ -383,8 +383,8 @@ mod tests {
 
     // --- WP routing fallback tests ---
 
-    fn make_wp_store(dir: &tempfile::TempDir, enabled: bool) -> crate::store::wp::Handle {
-        crate::store::wp::Handle::open(&dir.path().join("wp.db"), enabled).unwrap()
+    fn make_wp_store(dir: &tempfile::TempDir) -> crate::store::wp::Handle {
+        crate::store::wp::Handle::open(&dir.path().join("wp.db")).unwrap()
     }
 
     #[test]
@@ -393,7 +393,7 @@ mod tests {
         use tempfile::TempDir;
 
         let dir = TempDir::new().unwrap();
-        let wp = make_wp_store(&dir, true);
+        let wp = make_wp_store(&dir);
 
         // Add WP record for N7LEM → home BBS is W1AW
         wp.update(
@@ -421,7 +421,7 @@ mod tests {
         use tempfile::TempDir;
 
         let dir = TempDir::new().unwrap();
-        let wp = make_wp_store(&dir, true);
+        let wp = make_wp_store(&dir);
         wp.update(
             &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,
@@ -445,7 +445,7 @@ mod tests {
         use tempfile::TempDir;
 
         let dir = TempDir::new().unwrap();
-        let wp = make_wp_store(&dir, true);
+        let wp = make_wp_store(&dir);
 
         let mut p = make_partner("RELAY");
         p.at_calls = vec!["W1AW".parse().unwrap()];
@@ -463,7 +463,7 @@ mod tests {
         use tempfile::TempDir;
 
         let dir = TempDir::new().unwrap();
-        let wp = make_wp_store(&dir, true);
+        let wp = make_wp_store(&dir);
         wp.update(
             &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,
@@ -488,7 +488,7 @@ mod tests {
         use tempfile::TempDir;
 
         let dir = TempDir::new().unwrap();
-        let wp = make_wp_store(&dir, true);
+        let wp = make_wp_store(&dir);
         wp.update(
             &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,
@@ -562,7 +562,7 @@ mod tests {
         profiles.put(p).unwrap();
 
         // WP says N7LEM's home BBS is "WP_BBS"
-        let wp = make_wp_store(&dir, true);
+        let wp = make_wp_store(&dir);
         wp.update(
             &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,
@@ -597,7 +597,7 @@ mod tests {
         profiles.get_or_create(&who("N7LEM"), Timestamp::from_second(1000).unwrap()).unwrap();
 
         // WP has a homebbs
-        let wp = make_wp_store(&dir, true);
+        let wp = make_wp_store(&dir);
         wp.update(
             &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,

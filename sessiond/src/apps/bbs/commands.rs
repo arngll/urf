@@ -462,11 +462,7 @@ fn look_up(bbs: &Bbs, lookup: Lookup) -> Result<Evaluated, Diagnostic> {
         Lookup::Home(area) => (by(Query::Area(area))?, "Nobody here in that area"),
     };
     if found.is_empty() {
-        return Ok(Evaluated::text(if bbs.white_pages_enabled() {
-            format!("{nobody}.\n")
-        } else {
-            format!("{nobody}, and the White Pages is not enabled.\n")
-        }));
+        return Ok(Evaluated::text(format!("{nobody}.\n")));
     }
     Ok(Evaluated::text(format::format_known(&found)))
 }

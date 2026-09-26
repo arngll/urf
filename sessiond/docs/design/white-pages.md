@@ -63,6 +63,26 @@ is how good the information is, and a field we do not have is `?`.  A
 broadcast stops at a hundred thousand octets.  This line is what other
 BBSs read, so its shape is fixed; everything above it is ours.
 
+## Taking part
+
+The White Pages are kept whether or not the station takes part in
+them.  A received message's sender is seen, a user's own name, home
+BBS, QTH and postal code are recorded, housekeeping promotes what has
+been stable, routing looks up a home BBS, and the `WP` and `I`
+commands and the web page show the records, all regardless of
+`services.bbs.wp_enabled`.  That setting says whether the station
+takes part: whether it sends the broadcast `wp_broadcast_to` names,
+and whether it takes the updates other BBSs send to `WP`.
+
+LinBPQ draws the line in the same place for the broadcast: `SendWP`
+gates only `CreateWPMessage` (`Housekeeping.c` 323), while the `I`
+lookup (`DoWPLookup`, `WPRoutines.c` 1240, called from
+`BBSUtilities.c` 13059), the web pages (`BBSHTMLConfig.c` 591-606,
+1008-1035) and the lookup of a home BBS when a message is sent
+(`BBSUtilities.c` 5495-5525) never ask it.  LinBPQ also processes the
+updates sent to `WP` whatever `SendWP` says (`BBSUtilities.c` 6395);
+usrv takes them only when it takes part.
+
 ## Where it runs
 
 `mail::wp::logic` is the specification in code and `store::wp` runs

@@ -26,9 +26,7 @@ pub async fn run_mail_timer(wp: wp::Handle, clock: Clock, cancel: CancellationTo
 
 /// Run one round of mail maintenance.
 fn run_mail_maintenance(wp: &wp::Handle, now: jiff::Timestamp) {
-    if wp.enabled()
-        && let Err(e) = wp.housekeeping(now)
-    {
+    if let Err(e) = wp.housekeeping(now) {
         log::error!("WP housekeeping: {e}");
     }
 }
@@ -50,10 +48,9 @@ mod tests {
         }
     }
 
-    #[ignore = "usrv-6so.199"]
     #[test]
     fn maintenance_promotes_by_the_time_it_is_given() {
-        let store = wp::Handle::open(Path::new(":memory:"), false).unwrap();
+        let store = wp::Handle::open(Path::new(":memory:")).unwrap();
         let n7lem = station::Callsign::new("N7LEM").unwrap();
         let heard = Timestamp::from_second(2000).unwrap();
         store
