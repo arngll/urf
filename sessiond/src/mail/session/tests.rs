@@ -1620,3 +1620,33 @@ fn a_partner_that_asks_for_it_ends_a_body_with_ctrl_z() {
     let (actions, _) = step_line(expect_line(next), "W1AW >");
     assert_eq!(said(&actions), "SP K1ABC @ NOAM\ronly\r\u{1a}");
 }
+
+#[ignore = "usrv-6so.189.34"]
+#[test]
+fn an_mbl_message_is_marked_forwarded_on_the_prompt_after_it() {
+    let queue = vec![
+        make_tx_entry(message::Id(1), "K1ABC", "1_N7LEM", b"first\r"),
+        make_tx_entry(message::Id(2), "VK2DOT", "2_N7LEM", b"second\r"),
+    ];
+    let phase = AwaitingSid::new_outgoing(&mbl_partner(false), queue);
+    let (_, next) = step_line(LinePhase::AwaitingSid(phase), "[MBL-2.0-H$]");
+
+    let (actions, next) = step_line(expect_line(next), "W1AW >");
+    assert_eq!(actions, vec![FwdAction::Send(b"SP K1ABC @ NOAM\rfirst\r/EX\r".to_vec())]);
+
+    let (actions, next) = step_line(expect_line(next), "W1AW >");
+    assert_eq!(
+        actions,
+        vec![
+            FwdAction::MarkForwarded { msg_id: message::Id(1) },
+            FwdAction::Send(b"SP VK2DOT @ NOAM\rsecond\r/EX\r".to_vec()),
+        ]
+    );
+
+    let (actions, done) = step_line(expect_line(next), "W1AW >");
+    assert_eq!(
+        actions,
+        vec![FwdAction::MarkForwarded { msg_id: message::Id(2) }, FwdAction::Send(b"B\r".to_vec())]
+    );
+    expect_done(done, End::Disconnect);
+}
