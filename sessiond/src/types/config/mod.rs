@@ -26,7 +26,7 @@ pub(crate) use uaprsd::types::Position;
 /// Used for `lifetime_from`, `lifetime_to`, and `lifetime_at` config entries.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LifetimeOverride {
-    /// Callsign pattern to match.
+    /// Callsign to match.
     pub call: String,
     /// Lifetime in days.
     pub days: u32,
