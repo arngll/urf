@@ -145,3 +145,139 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use std::f64::consts::PI;
+
+    use num_complex::Complex64;
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::strategy::{
+        self, largest_difference, sample_pair, samples, shift_error, superposition_error,
+    };
+
+    const COEFFICIENT_TOLERANCE: f64 = 1e-6;
+    const GAIN_TOLERANCE: f64 = 1e-5;
+    const OUTPUT_TOLERANCE: f64 = 1e-5;
+    const SUPERPOSITION_TOLERANCE: f64 = 1e-5;
+
+    #[derive(Debug, Clone, Copy)]
+    struct Design {
+        center_hz: f32,
+        q: f32,
+        sample_rate: f32,
+    }
+
+    impl Design {
+        fn run(self, x: &[f32]) -> Vec<f32> {
+            let mut filter = BiquadBandpass::new(self.center_hz, self.q, self.sample_rate);
+            x.iter().map(|&sample| filter.process(sample)).collect()
+        }
+    }
+
+    /// Centers from 300 Hz to 0.4 of the sample rate, Q from 0.5 to 5.
+    fn design() -> impl Strategy<Value = Design> {
+        prop::sample::select(vec![9600.0f32, 22050.0, 44100.0, 48000.0])
+            .prop_flat_map(|sample_rate| {
+                (
+                    300.0f32..=0.4 * sample_rate,
+                    0.5f32..=5.0,
+                    Just(sample_rate),
+                )
+            })
+            .prop_map(|(center_hz, q, sample_rate)| Design {
+                center_hz,
+                q,
+                sample_rate,
+            })
+    }
+
+    /// The RBJ cookbook bandpass with 0 dB peak gain, divided by a0:
+    /// [b0, b1, b2, a1, a2].
+    fn cookbook(design: Design) -> [f64; 5] {
+        let w0 = 2.0 * PI * f64::from(design.center_hz) / f64::from(design.sample_rate);
+        let alpha = w0.sin() / (2.0 * f64::from(design.q));
+        let a0 = 1.0 + alpha;
+        [
+            alpha / a0,
+            0.0,
+            -alpha / a0,
+            -2.0 * w0.cos() / a0,
+            (1.0 - alpha) / a0,
+        ]
+    }
+
+    fn coefficients(filter: &BiquadBandpass) -> [f64; 5] {
+        [filter.b0, filter.b1, filter.b2, filter.a1, filter.a2].map(f64::from)
+    }
+
+    /// H(e^{jw}) of the biquad [b0, b1, b2, a1, a2].
+    fn response([b0, b1, b2, a1, a2]: [f64; 5], w: f64) -> Complex64 {
+        let z1 = Complex64::from_polar(1.0, -w);
+        let z2 = z1 * z1;
+        (b0 + b1 * z1 + b2 * z2) / (1.0 + a1 * z1 + a2 * z2)
+    }
+
+    /// The biquad [b0, b1, b2, a1, a2] in direct form I, in f64.
+    fn reference([b0, b1, b2, a1, a2]: [f64; 5], x: &[f32]) -> Vec<f64> {
+        let (mut x1, mut x2, mut y1, mut y2) = (0.0, 0.0, 0.0, 0.0);
+        x.iter()
+            .map(|&sample| {
+                let x0 = f64::from(sample);
+                let y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+                (x2, x1, y2, y1) = (x1, x0, y1, y0);
+                y0
+            })
+            .collect()
+    }
+
+    proptest! {
+        #![proptest_config(strategy::config())]
+
+        #[test]
+        fn the_coefficients_are_the_cookbook_bandpass(design in design()) {
+            let filter = BiquadBandpass::new(design.center_hz, design.q, design.sample_rate);
+            let error = largest_difference(coefficients(&filter), cookbook(design));
+            prop_assert!(error <= COEFFICIENT_TOLERANCE, "coefficients differ by {error}");
+        }
+
+        #[test]
+        fn the_gain_is_one_at_the_center_and_nothing_at_dc_and_nyquist(design in design()) {
+            let filter = BiquadBandpass::new(design.center_hz, design.q, design.sample_rate);
+            let [b0, b1, b2, ..] = coefficients(&filter);
+            prop_assert_eq!(b0 + b1 + b2, 0.0);
+            prop_assert_eq!(b0 - b1 + b2, 0.0);
+            let w0 = 2.0 * PI * f64::from(design.center_hz) / f64::from(design.sample_rate);
+            let gain = response(coefficients(&filter), w0).norm();
+            prop_assert!((gain - 1.0).abs() <= GAIN_TOLERANCE, "gain {gain} at the center");
+        }
+
+        #[test]
+        fn the_output_is_the_direct_form_i_filter(design in design(), x in samples(1024)) {
+            let error = largest_difference(
+                design.run(&x).into_iter().map(f64::from),
+                reference(cookbook(design), &x),
+            );
+            prop_assert!(error <= OUTPUT_TOLERANCE, "output differs by {error}");
+        }
+
+        #[test]
+        fn the_filter_is_linear(
+            design in design(),
+            (x, z) in sample_pair(1024),
+            a in -2.0f32..=2.0,
+            b in -2.0f32..=2.0,
+        ) {
+            let error = superposition_error(|x| design.run(x), (&x, &z), (a, b));
+            prop_assert!(error <= SUPERPOSITION_TOLERANCE, "superposition differs by {error}");
+        }
+
+        #[test]
+        fn the_filter_is_time_invariant_exactly(design in design(), x in samples(1024), d in 0usize..=256) {
+            let error = shift_error(|x| design.run(x), &x, d);
+            prop_assert_eq!(error, 0.0);
+        }
+    }
+}

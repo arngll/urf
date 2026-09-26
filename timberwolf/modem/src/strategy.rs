@@ -62,3 +62,46 @@ pub(crate) fn convolve_magnitude(h: &[f64], x: &[f32]) -> Vec<f64> {
     let rectified: Vec<f32> = x.iter().map(|sample| sample.abs()).collect();
     convolve(&magnitudes, &rectified)
 }
+
+/// Two input sequences of one length.
+pub(crate) fn sample_pair(
+    len: impl Into<SizeRange>,
+) -> impl Strategy<Value = (Vec<f32>, Vec<f32>)> {
+    prop::collection::vec((-1.0f32..=1.0, -1.0f32..=1.0), len)
+        .prop_map(|pairs| pairs.into_iter().unzip())
+}
+
+/// The largest difference between a filter's response to a·x + b·z and
+/// a·(its response to x) + b·(its response to z).
+pub(crate) fn superposition_error(
+    run: impl Fn(&[f32]) -> Vec<f32>,
+    (x, z): (&[f32], &[f32]),
+    (a, b): (f32, f32),
+) -> f64 {
+    let combined: Vec<f32> = x.iter().zip(z).map(|(&x, &z)| a * x + b * z).collect();
+    let superposed = run(x)
+        .into_iter()
+        .zip(run(z))
+        .map(|(x, z)| f64::from(a) * f64::from(x) + f64::from(b) * f64::from(z));
+    largest_difference(run(&combined).into_iter().map(f64::from), superposed)
+}
+
+/// The largest difference between a filter's response to x delayed by d
+/// samples and its response to x, delayed by d samples.
+pub(crate) fn shift_error(run: impl Fn(&[f32]) -> Vec<f32>, x: &[f32], d: usize) -> f64 {
+    let mut delayed = vec![0.0; d];
+    delayed.extend_from_slice(x);
+    let expected = std::iter::repeat_n(0.0, d).chain(run(x).into_iter().map(f64::from));
+    largest_difference(run(&delayed).into_iter().map(f64::from), expected)
+}
+
+/// The largest difference between two sequences, pairwise.
+pub(crate) fn largest_difference(
+    a: impl IntoIterator<Item = f64>,
+    b: impl IntoIterator<Item = f64>,
+) -> f64 {
+    a.into_iter()
+        .zip(b)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0, f64::max)
+}

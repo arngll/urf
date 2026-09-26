@@ -157,3 +157,112 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::strategy::{
+        self, largest_difference, sample_pair, samples, shift_error, superposition_error,
+    };
+
+    const OUTPUT_TOLERANCE: f64 = 1e-5;
+    const DECAY_TOLERANCE: f64 = 1e-5;
+    const SUPERPOSITION_TOLERANCE: f64 = 1e-5;
+    const AGC_TOLERANCE: f64 = 1e-4;
+
+    fn run(alpha: f32, x: &[f32]) -> Vec<f32> {
+        let mut filter = DcBlocker::new(alpha);
+        x.iter().map(|&sample| filter.process(sample)).collect()
+    }
+
+    /// y[n] = x[n] - x[n-1] + α·y[n-1], in f64.
+    fn reference(alpha: f32, x: &[f32]) -> Vec<f64> {
+        let alpha = f64::from(alpha);
+        let (mut x1, mut y1) = (0.0, 0.0);
+        x.iter()
+            .map(|&sample| {
+                let x0 = f64::from(sample);
+                y1 = x0 - x1 + alpha * y1;
+                x1 = x0;
+                y1
+            })
+            .collect()
+    }
+
+    proptest! {
+        #![proptest_config(strategy::config())]
+
+        #[test]
+        fn the_output_is_the_first_order_highpass(alpha in 0.9f32..=0.999, x in samples(4096)) {
+            let error = largest_difference(run(alpha, &x).into_iter().map(f64::from), reference(alpha, &x));
+            prop_assert!(error <= OUTPUT_TOLERANCE, "output differs by {error}");
+        }
+
+        #[test]
+        fn a_constant_decays_as_alpha_to_the_n(alpha in 0.9f32..=0.999, c in -1.0f32..=1.0) {
+            let y = run(alpha, &[c; 4096]);
+            let decay = (0..4096).map(|n| f64::from(c) * f64::from(alpha).powi(n));
+            let error = largest_difference(y.into_iter().map(f64::from), decay);
+            prop_assert!(error <= DECAY_TOLERANCE, "the decay differs by {error}");
+        }
+
+        #[test]
+        fn the_filter_is_linear(
+            alpha in 0.9f32..=0.999,
+            (x, z) in sample_pair(4096),
+            a in -2.0f32..=2.0,
+            b in -2.0f32..=2.0,
+        ) {
+            let error = superposition_error(|x| run(alpha, x), (&x, &z), (a, b));
+            prop_assert!(error <= SUPERPOSITION_TOLERANCE, "superposition differs by {error}");
+        }
+
+        #[test]
+        fn the_filter_is_time_invariant_exactly(alpha in 0.9f32..=0.999, x in samples(1024), d in 0usize..=256) {
+            prop_assert_eq!(shift_error(|x| run(alpha, x), &x, d), 0.0);
+        }
+
+        #[test]
+        fn the_envelope_stays_between_its_start_and_the_input_magnitudes(
+            target in 0.1f32..=1.0,
+            attack in 1.0f32..=1000.0,
+            release in 1.0f32..=10000.0,
+            x in prop::collection::vec(-10.0f32..=10.0, 1..=2048),
+        ) {
+            let mut agc = Agc::new(target, attack, release);
+            let (mut low, mut high) = (target, target);
+            for sample in x {
+                low = low.min(sample.abs());
+                high = high.max(sample.abs());
+                let output = agc.process(sample);
+                prop_assert!(agc.envelope >= low && agc.envelope <= high,
+                    "envelope {} outside [{low}, {high}]", agc.envelope);
+                prop_assert_eq!(output > 0.0, sample > 0.0);
+                prop_assert_eq!(output < 0.0, sample < 0.0);
+            }
+        }
+
+        #[test]
+        fn a_constant_magnitude_settles_to_the_target_geometrically(
+            target in 0.1f32..=1.0,
+            attack in 1.0f32..=1000.0,
+            release in 1.0f32..=10000.0,
+            magnitude in 1e-3f32..=10.0,
+            signs in prop::collection::vec(any::<bool>(), 1..=2048),
+        ) {
+            let mut agc = Agc::new(target, attack, release);
+            let rate = if magnitude > target { 1.0 / attack } else { 1.0 / release };
+            let (a, t) = (f64::from(magnitude), f64::from(target));
+            for (n, positive) in signs.into_iter().enumerate() {
+                let sample = if positive { magnitude } else { -magnitude };
+                let output = agc.process(sample);
+                let envelope = a + (t - a) * (1.0 - f64::from(rate)).powi(n as i32 + 1);
+                let expected = f64::from(sample) * t / envelope;
+                prop_assert!((f64::from(output) - expected).abs() <= AGC_TOLERANCE * expected.abs(),
+                    "sample {n}: {output} against {expected}");
+            }
+        }
+    }
+}

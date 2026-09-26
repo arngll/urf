@@ -106,3 +106,79 @@ mod tests {
         assert!(out.abs() < 0.05, "DC output should be near zero, got {out}");
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use std::f64::consts::PI;
+
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::strategy::{
+        self, UNIT_ROUNDOFF, sample_pair, samples, shift_error, superposition_error,
+    };
+
+    const SUPERPOSITION_TOLERANCE: f64 = 2e-6;
+
+    fn run(sample_rate: f32, x: &[f32]) -> Vec<f32> {
+        let mut filter = PreEmphasis::new(sample_rate);
+        x.iter().map(|&sample| filter.process(sample)).collect()
+    }
+
+    fn alpha(sample_rate: f32) -> f64 {
+        (-2.0 * PI * 300.0 / f64::from(sample_rate)).exp()
+    }
+
+    proptest! {
+        #![proptest_config(strategy::config())]
+
+        #[test]
+        fn the_impulse_response_is_one_then_minus_alpha(sample_rate in 8000.0f32..=96000.0) {
+            let filter = PreEmphasis::new(sample_rate);
+            prop_assert!((f64::from(filter.alpha) - alpha(sample_rate)).abs() <= 1e-7);
+            let mut impulse = vec![0.0f32; 8];
+            impulse[0] = 1.0;
+            let mut expected = vec![0.0f32; 8];
+            expected[0] = 1.0;
+            expected[1] = -filter.alpha;
+            prop_assert_eq!(run(sample_rate, &impulse), expected);
+        }
+
+        #[test]
+        fn the_output_is_x_minus_alpha_times_the_previous_x(
+            sample_rate in 8000.0f32..=96000.0,
+            x in samples(1..=1024),
+        ) {
+            let y = run(sample_rate, &x);
+            let alpha = alpha(sample_rate);
+            let mut previous = 0.0f32;
+            for (&sample, &output) in x.iter().zip(&y) {
+                let exact = f64::from(sample) - alpha * f64::from(previous);
+                let tolerance = 1e-7 + 2.0 * UNIT_ROUNDOFF * (f64::from(sample.abs()) + f64::from(previous.abs()));
+                prop_assert!((f64::from(output) - exact).abs() <= tolerance,
+                    "{output} against {exact}");
+                previous = sample;
+            }
+        }
+
+        #[test]
+        fn the_filter_is_linear(
+            sample_rate in 8000.0f32..=96000.0,
+            (x, z) in sample_pair(1024),
+            a in -2.0f32..=2.0,
+            b in -2.0f32..=2.0,
+        ) {
+            let error = superposition_error(|x| run(sample_rate, x), (&x, &z), (a, b));
+            prop_assert!(error <= SUPERPOSITION_TOLERANCE, "superposition differs by {error}");
+        }
+
+        #[test]
+        fn the_filter_is_time_invariant_exactly(
+            sample_rate in 8000.0f32..=96000.0,
+            x in samples(1024),
+            d in 0usize..=256,
+        ) {
+            prop_assert_eq!(shift_error(|x| run(sample_rate, x), &x, d), 0.0);
+        }
+    }
+}

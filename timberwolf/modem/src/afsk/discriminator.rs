@@ -148,3 +148,63 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::strategy;
+
+    const RELATIVE_TOLERANCE: f64 = 1e-4;
+
+    fn sample_rate() -> impl Strategy<Value = f32> {
+        prop::sample::select(vec![9600.0f32, 22050.0, 44100.0, 48000.0])
+    }
+
+    proptest! {
+        #![proptest_config(strategy::config())]
+
+        #[test]
+        fn the_envelope_stays_between_zero_and_the_largest_magnitude_so_far(
+            sample_rate in sample_rate(),
+            x in prop::collection::vec(-10.0f32..=10.0, 1..=2048),
+        ) {
+            let mut detector = EnvelopeDetector::new(ATTACK_MS, RELEASE_MS, sample_rate);
+            let mut high = 0.0f32;
+            for sample in x {
+                high = high.max(sample.abs());
+                let envelope = detector.process(sample);
+                prop_assert!((0.0..=high).contains(&envelope), "envelope {envelope} over {high}");
+            }
+        }
+
+        #[test]
+        fn a_constant_magnitude_is_approached_at_the_attack_rate(
+            sample_rate in sample_rate(),
+            magnitude in 1e-3f32..=10.0,
+            signs in prop::collection::vec(any::<bool>(), 1..=2048),
+        ) {
+            let mut detector = EnvelopeDetector::new(ATTACK_MS, RELEASE_MS, sample_rate);
+            let keep = 1.0 - f64::from(detector.attack);
+            for (n, positive) in signs.into_iter().enumerate() {
+                let envelope = detector.process(if positive { magnitude } else { -magnitude });
+                let expected = f64::from(magnitude) * (1.0 - keep.powi(n as i32 + 1));
+                prop_assert!((f64::from(envelope) - expected).abs() <= RELATIVE_TOLERANCE * expected,
+                    "sample {n}: {envelope} against {expected}");
+            }
+        }
+
+        #[test]
+        fn a_mark_never_weaker_than_the_space_never_decides_space(
+            sample_rate in sample_rate(),
+            pairs in prop::collection::vec((-1.0f32..=1.0, 0.0f32..=1.0), 1..=2048),
+        ) {
+            let mut discriminator = Discriminator::new(sample_rate);
+            for (n, (mark, fraction)) in pairs.into_iter().enumerate() {
+                let decision = discriminator.decide(mark, mark * fraction);
+                prop_assert!(decision >= 0.0, "sample {n}: {decision}");
+            }
+        }
+    }
+}

@@ -43,3 +43,38 @@ the delayed output within 2γ_N).
 Random roll-offs never put a tap at t = ±1/(4α), where the pulse
 formula is zero over zero, so a worked example checks the taps at roll-offs
 1/4 (9600 baud), 1/3 and 1/2 (12000 baud), where a tap lands there.
+
+The recursive filters start from rest, so a run of leading zeros leaves
+their state exactly zero: each is time invariant exactly, the delayed
+response equal to the response delayed, bit for bit.
+
+**Biquad bandpass** (centers from 300 Hz to 0.4 of the sample rate, Q
+0.5 to 5, at 9600, 22050, 44100 and 48000 Hz). The coefficients are
+the RBJ cookbook bandpass with 0 dB peak gain within 1e-6. Their
+response is exactly zero at DC and at Nyquist, and 1 within 1e-5 at
+the center. Over 1024 samples the output is the f64 direct form I
+filter within 1e-5, and superposition holds within 1e-5.
+
+**Pre-emphasis** (8 to 96 kHz). The impulse response is 1, then -α,
+then zeros, with α = e^(-2π·300/fs) within 1e-7. Each output is
+x[n] - α·x[n-1] within 1e-7 + 2u·(|x[n]| + |x[n-1]|), and
+superposition holds within 2e-6.
+
+**DC blocker** (pole 0.9 to 0.999). Over 4096 samples the output is the
+f64 recurrence y[n] = x[n] - x[n-1] + α·y[n-1] within 1e-5; a constant
+c gives c·α^n within 1e-5, which is its removal of DC; superposition
+holds within 1e-5. The G3RUH demodulator uses this filter with pole
+0.998.
+
+**AGC** (target 0.1 to 1, attack 1 to 1000 samples, release 1 to 10000).
+The envelope stays between the smallest and largest of the target and
+the input magnitudes so far, and every output has its input's sign. A
+constant magnitude A settles geometrically: the envelope after n
+samples is A + (target - A)·(1 - c)^n, c the attack or release rate,
+and each output is x·target/envelope within a relative 1e-4.
+
+**Envelope detector and discriminator.** The envelope stays between
+zero and the largest input magnitude so far, and approaches a constant
+magnitude A as A·(1 - (1 - attack)^n) within a relative 1e-4. The
+envelope is monotone in its input, so a mark never weaker than the
+space, sample by sample, never decides space.
