@@ -1746,7 +1746,15 @@ and nothing sends it again, since an RR only acknowledges and PLP
 does not retransmit (`rose_in.c`, state 3): the call stalls there
 until the idle timer clears it or a reset.  An N(R) that
 acknowledges nothing we sent resets the call, and a reset either
-way zeroes the numbers and sends what was unacknowledged again.
+way zeroes the numbers and sends what was unacknowledged again
+(`rose_requeue_frames`).  So a reset may repeat a piece, and never
+loses one: what the far end took and had not yet acknowledged when
+the reset came is unacknowledged here and goes again from zero, and
+the far end, its V(R) zeroed too, takes it a second time.  X.25 lets
+a reset lose data in transit instead, and PLP has nothing that tells
+a repeat from a new piece; Linux trades the loss for the repeat, and
+ukza follows Linux.  This is X.25's limit, not a fault to fix here;
+`rose_call.tla` checks the loss and not the repeat.
 REJ, which Linux does not send, is taken as RR plus a resend, and a
 far end that rejects as many times in a row as the modulus has
 numbers with nothing acknowledged since is not following the

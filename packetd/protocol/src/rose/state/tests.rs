@@ -683,6 +683,44 @@ fn the_far_ends_reset_sends_again_from_zero_what_was_not_acknowledged() {
     );
     assert_eq!(a.state(), State::DataTransfer);
 }
+
+/// A piece the far end took and had not yet acknowledged when a reset
+/// came is sent again from zero and taken again, as Linux's
+/// `rose_requeue_frames` has it: X.25 lets a reset lose data in
+/// transit, and the requeue trades that loss for a repeat.
+#[test]
+fn a_reset_repeats_what_the_far_end_took_and_had_not_acknowledged() {
+    let (mut a, mut b) = connected();
+    let sent = a.send(Bytes::from_static(b"one"), false);
+    let taken = deliver(&sent, &mut b);
+    assert_eq!(
+        taken.indications,
+        vec![Indication::Data {
+            data: Bytes::from_static(b"one"),
+            qualified: false,
+            more: false
+        }]
+    );
+    assert!(taken.transmit.is_empty(), "the acknowledgment is held back");
+
+    let resetting = b.on_packet(&Packet {
+        lci: lci(1),
+        body: PacketBody::Rr { nr: seq(5) },
+    });
+    assert_eq!(b.state(), State::AwaitingResetConfirmation);
+    let requeued = deliver(&resetting, &mut a);
+    let again = deliver(&requeued, &mut b);
+    assert_eq!(
+        again.indications,
+        vec![Indication::Data {
+            data: Bytes::from_static(b"one"),
+            qualified: false,
+            more: false
+        }]
+    );
+    assert_eq!(b.state(), State::DataTransfer);
+}
+
 /// Our clear, or the far end's, drops what waits and what is out.
 #[test]
 fn a_clear_either_way_drops_what_waits_and_what_is_out() {

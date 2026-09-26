@@ -23,6 +23,15 @@
 \* what was unacknowledged, as the code did before ukza-831.71,
 \* and rose_call_unrequeued.cfg shows ResetLosesNothing fails.
 \*
+\* What a reset cannot promise is that nothing is repeated.  A piece
+\* the far end took and had not yet acknowledged when the reset came
+\* is unacknowledged here, so it goes again from zero, and the far end,
+\* its V(R) zeroed too, takes it a second time.  X.25 lets a reset lose
+\* data in transit; Linux's rose_requeue_frames, which the code
+\* follows, trades that loss for this repeat, and nothing in PLP tells
+\* the two apart.  It is X.25's limit and is not checked here: this
+\* model has one end, and what the far end passed up is not in it.
+\*
 \* The goodbye's own clear is an action of its own here, where the
 \* code sends it in the same step as the acknowledgment that empties
 \* the window (the tail of on_packet).  So the model admits one state
