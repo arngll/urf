@@ -128,7 +128,7 @@ sends those two bytes, and a host from then on.  The name in its
 greeting is what its members are recorded under -- not the callsign
 it was called at, which the wire never uses.
 
-Six things a station running this found out that the protocol
+Seven things a station running this found out that the protocol
 reading did not say:
 
 * **A host line ends with CR.**  A conference host reaches a station
@@ -153,17 +153,29 @@ reading did not say:
   end whenever the far end's greeting arrived first.
 * **A host is told who is here when it greets.**  As JNOS does
   (`convers.c`, the `HOST` command), the answer to a greeting is a
-  `USER` line from -1 for every member here and every member at a
-  third host.  A link that comes back after a drop learns the
-  conference again that way; nothing else would tell it.
+  `USER` line from -1 for every member here and every member heard
+  through another link.  A link that comes back after a drop learns
+  the conference again that way; nothing else would tell it.
 * **A link going down while its spare stands loses nobody.**  The
-  spare speaks from then on, and the far host's members stay.  A
-  host that called us hanging up is a link going down, the same as
-  one of ours ending.
+  spare speaks from then on, and everyone heard through the link is
+  heard through the spare.  A host that called us hanging up is a
+  link going down, the same as one of ours ending.
 * **A link is no caller.**  A circuit that has sent the mark is never
   timed out as an idle caller: hosts say nothing when nobody talks,
   and the caller idle timeout dropped every link after five minutes
   and sent the node's prompt down it.
+* **What one host says goes on to the others.**  A member's arrival,
+  move or leave, what they say on a channel, a message or invitation
+  to someone elsewhere, and their personal data all go on to every
+  other host, never back down the link they came on, as JNOS's
+  `h_user_command` does through `send_user_change_msg`.  That is what
+  makes a chain of hosts one conference.  Each member elsewhere is
+  recorded with the link they were heard through, so a link going
+  down takes everyone heard through it, whatever host they are at,
+  and the other hosts are told they left.  An arrival that is no
+  news here goes no further, which ends a repeated `USER` line; a
+  channel line has nothing like that, so the links must form a tree:
+  a cycle of hosts passes a line round it for ever.
 
 ## What this is not
 

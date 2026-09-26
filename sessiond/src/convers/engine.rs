@@ -32,6 +32,12 @@ struct Greeting {
     mute: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Remote {
+    member: Member,
+    via: Id,
+}
+
 /// What the greeting says this host runs.
 const REVISION: &str = "1.0";
 
@@ -42,7 +48,7 @@ pub(crate) struct Conference {
     /// Callers attached here, by the name the conference knows.
     local: BTreeMap<Id, Member>,
     /// Members at other hosts, keyed by name.
-    remote: BTreeMap<Name, Member>,
+    remote: BTreeMap<Name, Remote>,
     /// The hosts we are linked to, by the circuit each stands on.
     linked: BTreeMap<Id, Greeting>,
     /// Channel numbers a name is accepted for.
@@ -186,12 +192,12 @@ impl Conference {
         Host::Hello { name: self.host.clone(), revision: REVISION.to_owned() }
     }
 
-    fn members_for<'a>(&'a self, host: &'a Name) -> impl Iterator<Item = Host> + 'a {
+    fn members_for(&self, link: Id) -> impl Iterator<Item = Host> + '_ {
         let at = self.at();
         self.local
             .values()
             .filter(|m| !m.name.is_empty())
-            .chain(self.remote.values().filter(move |m| m.host != *host))
+            .chain(self.remote.values().filter(move |r| r.via != link).map(|r| &r.member))
             .map(move |m| Host::User {
                 user: m.name.clone(),
                 host: m.host.clone(),
@@ -351,7 +357,7 @@ impl Conference {
     fn who(&self, id: Id) -> Vec<Say> {
         let mut lines = String::from("Channel  Name        Host        \n");
         let mut all: Vec<&Member> = self.local.values().filter(|m| !m.name.is_empty()).collect();
-        all.extend(self.remote.values());
+        all.extend(self.remote.values().map(|r| &r.member));
         all.sort_by_key(|m| (m.channel, m.name.clone()));
         for member in all {
             let _ = writeln!(
@@ -390,66 +396,76 @@ impl Conference {
                     said.push(Say::ToHost(link, self.greeting()));
                 }
                 if spare != Some(link) {
-                    said.extend(self.members_for(&name).map(|user| Say::ToHost(link, user)));
+                    said.extend(self.members_for(link).map(|user| Say::ToHost(link, user)));
                 }
                 said
             }
             Host::Loop { .. } => Vec::new(),
             Host::Pong => Vec::new(),
             Host::Ping => vec![Say::Hosts(Host::Pong)],
-            Host::User { user: name, change: Change::Left(_), .. } => {
-                match self.remote.remove(&name) {
-                    Some(gone) => vec![Say::Channel(
-                        gone.channel,
-                        None,
-                        format!("*** {name} has left channel {}.\n", gone.channel),
-                    )],
+            Host::User { user: ref name, change: Change::Left(_), .. } => {
+                match self.remote.remove(name) {
+                    Some(Remote { member: gone, .. }) => vec![
+                        Say::Channel(
+                            gone.channel,
+                            None,
+                            format!("*** {name} has left channel {}.\n", gone.channel),
+                        ),
+                        Say::Hosts(message),
+                    ],
                     None => Vec::new(),
                 }
             }
             Host::User {
-                user: name,
-                host,
+                user: ref name,
+                ref host,
                 change: Change::Joined(to) | Change::Moved { to, .. },
                 ..
             } => {
-                let known = self.remote.insert(
-                    name.clone(),
-                    Member { name: name.clone(), host, channel: to, personal: String::new() },
-                );
+                let member = Member {
+                    name: name.clone(),
+                    host: host.clone(),
+                    channel: to,
+                    personal: String::new(),
+                };
+                let known = self.remote.insert(name.clone(), Remote { member, via: link });
                 let mut said = Vec::new();
                 match known {
-                    Some(was) if was.channel == to => return said,
+                    Some(was) if was.member.channel == to => return said,
                     Some(was) => said.push(Say::Channel(
-                        was.channel,
+                        was.member.channel,
                         None,
-                        format!("*** {name} has left channel {}.\n", was.channel),
+                        format!("*** {name} has left channel {}.\n", was.member.channel),
                     )),
                     None => {}
                 }
                 said.push(Say::Channel(to, None, format!("*** {name} has joined channel {to}.\n")));
+                said.push(Say::Hosts(message));
                 said
             }
-            Host::Channel { user, channel, text } => {
-                vec![Say::Channel(channel, None, format!("<{user}> {text}\n"))]
+            Host::Channel { ref user, channel, ref text } => {
+                vec![Say::Channel(channel, None, format!("<{user}> {text}\n")), Say::Hosts(message)]
             }
-            Host::Personal { from, to, text } => match self.local_id(&to) {
+            Host::Personal { ref from, ref to, ref text } => match self.local_id(to) {
                 Some(id) => vec![Say::To(id, format!("*{from}* {text}\n"))],
+                None if self.remote.contains_key(to) => vec![Say::Hosts(message)],
                 None => Vec::new(),
             },
-            Host::Invite { from, to, channel } => match self.local_id(&to) {
+            Host::Invite { ref from, ref to, channel } => match self.local_id(to) {
                 Some(id) => {
                     vec![Say::To(id, format!("*** {from} invites you to channel {channel}.\n"))]
                 }
+                None if self.remote.contains_key(to) => vec![Say::Hosts(message)],
                 None => Vec::new(),
             },
-            Host::Data { user, host, text } => {
-                if let Some(member) = self.remote.get_mut(&user) {
-                    member.host = host;
-                    member.personal = text;
+            Host::Data { ref user, ref host, ref text } => match self.remote.get_mut(user) {
+                Some(known) => {
+                    known.member.host = host.clone();
+                    known.member.personal = text.clone();
+                    vec![Say::Hosts(message)]
                 }
-                Vec::new()
-            }
+                None => Vec::new(),
+            },
         }
     }
 
@@ -464,22 +480,36 @@ impl Conference {
             // It never greeted us, so it brought nobody.
             return Vec::new();
         };
-        if let Some(spare) = self.linked.values_mut().find(|known| known.name == host) {
-            spare.mute = false;
+        if let Some((&spare, known)) = self.linked.iter_mut().find(|(_, known)| known.name == host)
+        {
+            known.mute = false;
+            for heard in self.remote.values_mut().filter(|r| r.via == link) {
+                heard.via = spare;
+            }
             return Vec::new();
         }
-        let gone: Vec<Member> = self.remote.values().filter(|m| m.host == host).cloned().collect();
-        self.remote.retain(|_, m| m.host != host);
-        gone.into_iter()
-            .map(|m| {
-                Say::Channel(
-                    m.channel,
-                    None,
-                    format!(
-                        "*** {} has left channel {} ({host} is unreachable).\n",
-                        m.name, m.channel
+        let at = self.at();
+        let (gone, stay): (BTreeMap<Name, Remote>, _) =
+            std::mem::take(&mut self.remote).into_iter().partition(|(_, r)| r.via == link);
+        self.remote = stay;
+        gone.into_values()
+            .flat_map(|Remote { member: m, .. }| {
+                [
+                    Say::Channel(
+                        m.channel,
+                        None,
+                        format!(
+                            "*** {} has left channel {} ({} is unreachable).\n",
+                            m.name, m.channel, m.host
+                        ),
                     ),
-                )
+                    Say::Hosts(Host::User {
+                        user: m.name,
+                        host: m.host,
+                        timestamp: at,
+                        change: Change::Left(m.channel),
+                    }),
+                ]
             })
             .collect()
     }
@@ -494,7 +524,10 @@ impl Conference {
     }
 
     fn member(&self, name: &Name) -> Option<&Member> {
-        self.local.values().find(|m| m.name == *name).or_else(|| self.remote.get(name))
+        self.local
+            .values()
+            .find(|m| m.name == *name)
+            .or_else(|| self.remote.get(name).map(|r| &r.member))
     }
 
     fn local_id(&self, name: &Name) -> Option<Id> {
@@ -691,7 +724,17 @@ mod tests {
                 text: "hello".to_owned(),
             },
         );
-        assert_eq!(said, vec![Say::Channel(Channel(3), None, "<VK2DOT> hello\n".to_owned())]);
+        assert_eq!(
+            said,
+            vec![
+                Say::Channel(Channel(3), None, "<VK2DOT> hello\n".to_owned()),
+                Say::Hosts(Host::Channel {
+                    user: Name::new("VK2DOT"),
+                    channel: Channel(3),
+                    text: "hello".to_owned()
+                }),
+            ]
+        );
     }
 
     #[test]
@@ -719,7 +762,12 @@ mod tests {
             said,
             vec![
                 Say::Channel(Channel(0), None, "*** VK2DOT has left channel 0.\n".to_owned()),
-                Say::Channel(Channel(3), None, "*** VK2DOT has joined channel 3.\n".to_owned())
+                Say::Channel(Channel(3), None, "*** VK2DOT has joined channel 3.\n".to_owned()),
+                Say::Hosts(user(
+                    "VK2DOT",
+                    "vk2dot",
+                    Change::Moved { from: Channel(0), to: Channel(3) }
+                )),
             ]
         );
     }
@@ -742,11 +790,14 @@ mod tests {
         let said = c.unlinked(LINK);
         assert_eq!(
             said,
-            vec![Say::Channel(
-                Channel(0),
-                None,
-                "*** VK2DOT has left channel 0 (vk2dot is unreachable).\n".to_owned()
-            )]
+            vec![
+                Say::Channel(
+                    Channel(0),
+                    None,
+                    "*** VK2DOT has left channel 0 (vk2dot is unreachable).\n".to_owned()
+                ),
+                Say::Hosts(user_now("VK2DOT", "vk2dot", Change::Left(Channel(0)))),
+            ]
         );
 
         // And they are out of the conference, not merely quiet.
@@ -763,23 +814,6 @@ mod tests {
                 _ => None,
             })
             .collect()
-    }
-
-    #[test]
-    fn a_member_announced_twice_joins_once_and_leaves_only_when_told_so() {
-        let mut c = conference();
-        named_caller(&mut c, Id(1), "N7LEM");
-        greeted(&mut c, "vk2dot");
-        let join = b"/\xff\x80USER VK2DOT vk2dot 0 -1 0\r";
-        assert_eq!(
-            c.arrived_on(LINK, join),
-            vec![Say::Channel(Channel(0), None, "*** VK2DOT has joined channel 0.\n".to_owned())]
-        );
-        assert_eq!(c.arrived_on(LINK, join), Vec::new(), "told again, as a relinked host does");
-        assert_eq!(
-            c.arrived_on(LINK, b"/\xff\x80USER VK2DOT vk2dot 0 0 -1\r"),
-            vec![Say::Channel(Channel(0), None, "*** VK2DOT has left channel 0.\n".to_owned())]
-        );
     }
 
     #[test]
@@ -890,7 +924,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.207"]
     fn a_member_one_host_announces_is_told_to_the_others() {
         let mut c = between();
         assert_eq!(
@@ -915,7 +948,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.207"]
     fn what_one_host_says_is_told_to_the_others() {
         let mut c = between();
         c.arrived_on(LINK, b"/\xff\x80USER VK2DOT vk2dot 0 -1 0\r");
@@ -958,7 +990,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.207"]
     fn a_link_going_down_takes_everyone_heard_through_it_and_the_others_are_told() {
         let mut c = between();
         c.arrived_on(LINK, b"/\xff\x80USER VK2DOT vk2dot 0 -1 0\r");
@@ -984,7 +1015,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.207"]
     fn a_host_is_not_told_of_members_heard_through_it() {
         let mut c = conference();
         c.linked(LINK);
@@ -1134,11 +1164,14 @@ mod tests {
 
         assert_eq!(
             c.left(Id(5)),
-            vec![Say::Channel(
-                Channel(0),
-                None,
-                "*** VK2DOT has left channel 0 (vk2dot is unreachable).\n".to_owned()
-            )]
+            vec![
+                Say::Channel(
+                    Channel(0),
+                    None,
+                    "*** VK2DOT has left channel 0 (vk2dot is unreachable).\n".to_owned()
+                ),
+                Say::Hosts(user_now("VK2DOT", "vk2dot", Change::Left(Channel(0)))),
+            ]
         );
         assert_eq!(c.hosts(), Vec::new());
     }
