@@ -36,5 +36,7 @@
   "netrom_circuit.cfg": {"spec":"netrom_circuit","expect":"holds"},
   "rose_call.cfg": {"spec":"rose_call","expect":"holds"},
   "rose_call_unrequeued.cfg": {"spec":"rose_call","expect":"violates","invariant":"ResetLosesNothing"},
-  "rose_transit.cfg": {"spec":"rose_transit","expect":"holds"}
+  "rose_transit.cfg": {"spec":"rose_transit","expect":"holds"},
+  "rose_transit_alternatives.cfg": {"spec":"rose_transit","expect":"holds"},
+  "rose_transit_unretried.cfg": {"spec":"rose_transit","expect":"violates","invariant":"NetClearOnlyWhenNoAlternative"}
 }

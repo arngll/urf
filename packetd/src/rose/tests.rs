@@ -731,3 +731,170 @@ fn a_first_restart_leaves_the_calls_that_waited_for_it() {
     );
     assert_eq!(told(&mut reader), vec![]);
 }
+
+// --- alternative routes ---
+
+/// A ROSE thread at `HERE` with neighbors L, R and M linked, `THERE`
+/// routed through R, then M, then L.
+fn switching_three() -> (super::Rose, Neighbor, Neighbor, Neighbor) {
+    let (mut rose, l, r) = switching();
+    let m = Neighbor::linked(&mut rose, "N0M");
+    rose.routes = protocol::rose::route::Routes::default();
+    let all = protocol::rose::route::Mask::new(10).expect("a mask");
+    rose.routes.add(address(THERE), all, r.via);
+    rose.routes.add(address(THERE), all, m.via);
+    rose.routes.add(address(THERE), all, l.via);
+    (rose, l, r, m)
+}
+
+fn on(lci_: Lci, body: PacketBody) -> Packet {
+    Packet { lci: lci_, body }
+}
+
+/// A switched call the next switch refuses not obtainable or out of
+/// order before accepting it goes to the next alternative, the
+/// refusal confirmed there and the caller's pairing moved to the new
+/// channel (W2VY, "The ROSE X.25 Packet Switch", 1989, Routing).
+#[test]
+fn a_switched_call_refused_by_the_network_goes_to_the_next_alternative() {
+    let (mut rose, l, r, m) = switching_three();
+    let call = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &call);
+    assert_eq!(r.heard(), vec![switched(&call, lci(1))]);
+
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::NotObtainable)));
+    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
+    assert_eq!(m.heard(), vec![switched(&call, lci(1))]);
+    assert_eq!(l.heard(), vec![], "the caller hears nothing of it");
+
+    m.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    assert_eq!(l.heard(), vec![on(lci(7), PacketBody::CallAccepted)]);
+    let data = on(
+        lci(7),
+        PacketBody::Data {
+            ns: protocol::seq::Seq::zero(protocol::seq::Mod8),
+            nr: protocol::seq::Seq::zero(protocol::seq::Mod8),
+            q: false,
+            more: false,
+            data: bytes::Bytes::from_static(b"73"),
+        },
+    );
+    l.sends(&mut rose, &data);
+    assert_eq!(m.heard(), vec![switched(&data, lci(1))]);
+    assert_eq!(r.heard(), vec![]);
+}
+
+/// Once the alternatives run out, the last refusal goes back to the
+/// caller as it came, and the caller's confirmation crosses to the
+/// switch that sent it.
+#[test]
+fn the_last_alternatives_refusal_goes_back_to_the_caller() {
+    let (mut rose, l, r, m) = switching_three();
+    let call = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &call);
+    let _ = r.heard();
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::OutOfOrder)));
+    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
+    assert_eq!(m.heard(), vec![switched(&call, lci(1))]);
+
+    let refusal = refused_here(
+        lci(1),
+        Cause::NotObtainable,
+        &Failed {
+            call: station::Id::try_from("N0M").expect("a station"),
+            address: address("2043651003"),
+        },
+    );
+    m.sends(&mut rose, &refusal);
+    assert_eq!(l.heard(), vec![switched(&refusal, lci(7))]);
+    assert_eq!(m.heard(), vec![], "the caller confirms it");
+    assert_eq!(r.heard(), vec![]);
+
+    l.sends(&mut rose, &on(lci(7), PacketBody::ClearConfirmation));
+    assert_eq!(m.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
+}
+
+/// Only a network-level refusal before CALL ACCEPTED is tried
+/// elsewhere: a busy number, or a clear once the call is up, goes back
+/// to the caller.
+#[test]
+fn a_busy_number_or_a_clear_after_acceptance_goes_back_to_the_caller() {
+    let (mut rose, l, r, m) = switching_three();
+    let call = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &call);
+    let _ = r.heard();
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::NumberBusy)));
+    assert_eq!(
+        l.heard(),
+        vec![on(lci(7), clear_request(Cause::NumberBusy))]
+    );
+    assert_eq!((r.heard(), m.heard()), (vec![], vec![]));
+
+    let second = call_request(lci(6), "2080123456", "KE7XO");
+    l.sends(&mut rose, &second);
+    assert_eq!(r.heard(), vec![switched(&second, lci(2))]);
+    r.sends(&mut rose, &on(lci(2), PacketBody::CallAccepted));
+    assert_eq!(l.heard(), vec![on(lci(6), PacketBody::CallAccepted)]);
+    r.sends(&mut rose, &on(lci(2), clear_request(Cause::OutOfOrder)));
+    assert_eq!(
+        l.heard(),
+        vec![on(lci(6), clear_request(Cause::OutOfOrder))]
+    );
+    assert_eq!((r.heard(), m.heard()), (vec![], vec![]));
+}
+
+/// A call this node places is tried on the next alternative as a
+/// switched one is, and its session hears only how it ended: up on
+/// the next, or refused as the last refused it.
+#[test]
+fn a_call_placed_here_goes_to_the_next_alternative_when_refused() {
+    let (mut rose, l, r, m) = switching_three();
+    let (mut reader, _writer) = place_call(&mut rose);
+    let [request] = &r.heard()[..] else {
+        panic!("one CALL REQUEST");
+    };
+    assert_eq!(request.lci, lci(1));
+
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::OutOfOrder)));
+    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
+    assert_eq!(m.heard(), vec![switched(request, lci(1))]);
+    assert_eq!(told(&mut reader), vec![]);
+
+    m.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    assert_eq!(told(&mut reader), vec![crate::session::Received::Connected]);
+
+    let (mut reader, _writer) = place_call(&mut rose);
+    let refuse = |by: &Neighbor, rose: &mut super::Rose, cause: Cause| {
+        let [request] = &by.heard()[..] else {
+            panic!("one CALL REQUEST for {}", by.via.id);
+        };
+        by.sends(rose, &on(request.lci, clear_request(cause)));
+    };
+    refuse(&r, &mut rose, Cause::NotObtainable);
+    refuse(&m, &mut rose, Cause::OutOfOrder);
+    refuse(&l, &mut rose, Cause::NotObtainable);
+    assert_eq!(
+        told(&mut reader),
+        vec![crate::session::Received::Closed(
+            crate::session::Closed::NoRoute
+        )]
+    );
+}
+
+/// A refusal that crosses the caller's own clear is not tried
+/// elsewhere: the call is going anyway.
+#[test]
+fn a_refusal_crossing_the_callers_clear_is_not_tried_elsewhere() {
+    let (mut rose, l, r, m) = switching_three();
+    let call = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &call);
+    let _ = r.heard();
+    l.sends(&mut rose, &on(lci(7), clear_request(Cause::DteOriginated)));
+    assert_eq!(
+        r.heard(),
+        vec![on(lci(1), clear_request(Cause::DteOriginated))]
+    );
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::NotObtainable)));
+    assert_eq!(m.heard(), vec![]);
+    assert_eq!(r.heard(), vec![]);
+}

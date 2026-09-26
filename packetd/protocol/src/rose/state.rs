@@ -212,13 +212,32 @@ impl Call {
     pub fn request(lci: Lci, facilities: Facilities, params: Params) -> (Self, Effects) {
         let call = Self::new(lci, facilities, params, State::AwaitingCallAccepted);
         let mut out = Effects::default();
-        out.transmit.push(call.packet(PacketBody::CallRequest {
-            dest: call.facilities.called.address,
-            src: call.facilities.calling.address,
-            facilities: Bytes::from(call.facilities.encode()),
-        }));
-        out.timers.timer = Some(TimerChange::Start(call.params.t1));
+        call.ask(&mut out);
         (call, out)
+    }
+
+    /// Ask again on `lci`, a channel to the next alternative route,
+    /// the last having refused the call before accepting it: CALL
+    /// REQUEST goes there, T1 runs afresh, and what the session wrote
+    /// still waits for CALL ACCEPTED.  A call past Awaiting Call
+    /// Accepted stays where it is.
+    pub fn redirect(&mut self, lci: Lci) -> Effects {
+        let mut out = Effects::default();
+        if self.state == State::AwaitingCallAccepted {
+            self.lci = lci;
+            self.ask(&mut out);
+        }
+        out
+    }
+
+    /// CALL REQUEST, and T1.
+    fn ask(&self, out: &mut Effects) {
+        out.transmit.push(self.packet(PacketBody::CallRequest {
+            dest: self.facilities.called.address,
+            src: self.facilities.calling.address,
+            facilities: Bytes::from(self.facilities.encode()),
+        }));
+        out.timers.timer = Some(TimerChange::Start(self.params.t1));
     }
 
     /// A call placed to us on `lci`: taken at once with CALL ACCEPTED

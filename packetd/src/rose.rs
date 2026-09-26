@@ -11,10 +11,13 @@
 //! A CALL REQUEST for this node's X.121 address is offered to the
 //! ROSE listeners and accepted or cleared; one for another address
 //! is switched, as Linux's `rose_route.c` switches it: a channel on
-//! the neighbor the routes name for it, the two channels paired in
-//! the transit table, and every packet on either rewritten to the
-//! other's channel until a CLEAR CONFIRMATION crosses, a link goes or
-//! a neighbor restarts.
+//! the first neighbor the routes name for it that can take it, the
+//! two channels paired in the transit table, and every packet on
+//! either rewritten to the other's channel until a CLEAR CONFIRMATION
+//! crosses, a link goes or a neighbor restarts.  A network-level
+//! refusal before CALL ACCEPTED sends the call to the next neighbor
+//! the routes name, as W2VY's switch does, for a call this node
+//! places as for one it switches.
 //! The session server places calls through `Handle::connect`.  Calls
 //! are session pairs as circuits are: data goes to the session while
 //! it has room, and the far end is told RNR while it has none.
@@ -24,7 +27,7 @@
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md), rose.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -152,6 +155,9 @@ struct Served {
     call: Call,
     /// The session the call is for, and what it has not taken yet.
     session: served::Served,
+    /// The neighbors left to try, in order, should the one asked
+    /// refuse the call before accepting it.
+    alternatives: VecDeque<Via<port::Id>>,
 }
 
 type CallKey = (Via<port::Id>, Lci);
@@ -166,10 +172,22 @@ struct Transit {
     /// from the other side or this node's refusal of the call come
     /// back, and is not yet confirmed.
     clearing: bool,
+    /// On the side toward the neighbor a call was sent on to, until
+    /// it accepts: what to ask the next alternative should it refuse.
+    attempt: Option<Attempt>,
     calling_address: RoseAddress,
     calling_call: station::Id,
     called_call: station::Id,
     rand: Option<u16>,
+}
+
+/// A switched call not yet accepted: where it is for, the facilities
+/// its CALL REQUEST said, and the neighbors left to try, in order.
+#[derive(Debug, Clone)]
+struct Attempt {
+    dest: RoseAddress,
+    facilities: Bytes,
+    alternatives: VecDeque<Via<port::Id>>,
 }
 
 impl Transit {
@@ -406,8 +424,78 @@ impl Rose {
         if let PacketBody::CallRequest { .. } = packet.body {
             return self.call_on_switched(key, clearing, packet);
         }
-        self.forward(key, other, packet.body);
+        self.onward(key, other, packet.body);
         None
+    }
+
+    /// A packet on a switched channel that is not a new call: a
+    /// network-level refusal before CALL ACCEPTED sends the call to the
+    /// next alternative that can take it, CALL ACCEPTED or any other
+    /// clear ends the trying of alternatives, and all but a refusal
+    /// taken here crosses the pairing.
+    fn onward(&mut self, key: CallKey, other: CallKey, body: PacketBody) {
+        match body {
+            PacketBody::ClearRequest { cause, .. }
+                if tries_next(cause) && self.switch_to_next(key) =>
+            {
+                return;
+            }
+            PacketBody::CallAccepted | PacketBody::ClearRequest { .. } => {
+                self.transits
+                    .entry(key)
+                    .and_modify(|transit| transit.attempt = None);
+            }
+            _ => {}
+        }
+        self.forward(key, other, body);
+    }
+
+    /// The neighbor a switched call was sent on to, `key`, refused it
+    /// for a network-level cause before accepting it: while neither
+    /// side has a clear out, the refusal is confirmed there and the
+    /// call sent on to the next alternative that can take it, the
+    /// caller's pairing moved to that channel.  Whether one could.
+    fn switch_to_next(&mut self, key: CallKey) -> bool {
+        let Some(mut transit) = self.transits.remove(&key) else {
+            return false;
+        };
+        let src = transit.calling_address;
+        let caller_clearing = self
+            .transits
+            .get(&transit.other)
+            .is_some_and(|caller| caller.clearing);
+        let asked = match &mut transit.attempt {
+            Some(attempt) if !transit.clearing && !caller_clearing => {
+                self.next_leg(&mut attempt.alternatives).ok().map(|next| {
+                    let request = PacketBody::CallRequest {
+                        dest: attempt.dest,
+                        src,
+                        facilities: attempt.facilities.clone(),
+                    };
+                    (next, request)
+                })
+            }
+            _ => None,
+        };
+        let Some((next, request)) = asked else {
+            self.transits.insert(key, transit);
+            return false;
+        };
+        info!(neighbor = %key.0.id, lci = %key.1, next = %next.0.id, next_lci = %next.1,
+            "ROSE: switched call refused; trying the next alternative");
+        self.send_on(key.0, confirmation(key.1));
+        if let Some(caller) = self.transits.get_mut(&transit.other) {
+            caller.other = next;
+        }
+        self.send_on(
+            next.0,
+            Packet {
+                lci: next.1,
+                body: request,
+            },
+        );
+        self.transits.insert(next, transit);
+        true
     }
 
     /// A CALL REQUEST on a switched channel: dropped while a clear is
@@ -488,8 +576,48 @@ impl Rose {
             self.end_call(key, session::Closed::Normal);
             return Some(packet);
         }
-        self.drive(key, |c| c.on_packet(&packet));
+        self.on_call_packet(key, &packet);
         None
+    }
+
+    /// A packet for a call of ours: a network-level refusal of a call
+    /// this node placed sends it to the next alternative that can take
+    /// it, and the rest drives the call.
+    fn on_call_packet(&mut self, key: CallKey, packet: &Packet) {
+        if let PacketBody::ClearRequest { cause, .. } = packet.body
+            && tries_next(cause)
+            && self.place_next(key)
+        {
+            return;
+        }
+        self.drive(key, |c| c.on_packet(packet));
+    }
+
+    /// The neighbor a call this node placed was sent to, `key`, refused
+    /// it for a network-level cause before accepting it: the refusal
+    /// is confirmed there and the call asked again of the next
+    /// alternative that can take it, its session and what it wrote
+    /// going with it.  Whether one could.
+    fn place_next(&mut self, key: CallKey) -> bool {
+        let Some(mut served) = self.calls.remove(&key) else {
+            return false;
+        };
+        let next = (served.call.state() == state::State::AwaitingCallAccepted)
+            .then(|| self.next_leg(&mut served.alternatives).ok())
+            .flatten();
+        let Some(next) = next else {
+            self.calls.insert(key, served);
+            return false;
+        };
+        info!(neighbor = %key.0.id, lci = %key.1, next = %next.0.id, next_lci = %next.1,
+            "ROSE: call refused; trying the next alternative");
+        self.timers.cancel(Timer::Call(key));
+        self.timers.cancel(Timer::Idle(key));
+        self.send_on(key.0, confirmation(key.1));
+        let effects = served.call.redirect(next.1);
+        self.calls.insert(next, served);
+        self.apply(next, effects);
+        true
     }
 
     /// A packet on a channel with no call: held for a clear
@@ -525,15 +653,7 @@ impl Rose {
                 src,
                 facilities,
             } => self.on_call_request(key, dest, src, facilities),
-            PacketBody::ClearRequest { .. } => {
-                self.send_on(
-                    key.0,
-                    Packet {
-                        lci: packet.lci,
-                        body: PacketBody::ClearConfirmation,
-                    },
-                );
-            }
+            PacketBody::ClearRequest { .. } => self.send_on(key.0, confirmation(key.1)),
             other => {
                 debug!(neighbor = %key.0.id, lci = %key.1, ?other, "ROSE: packet for no call")
             }
@@ -591,6 +711,7 @@ impl Rose {
                 Served {
                     call,
                     session: served::Served::new(attachment),
+                    alternatives: VecDeque::new(),
                 },
             );
             self.apply(key, effects);
@@ -601,12 +722,13 @@ impl Rose {
         }
     }
 
-    /// A CALL REQUEST for another node, switched to the neighbor the
-    /// routes name for it: a channel there, the two paired, the
-    /// request sent on.  A call that loops back to this node, a
-    /// destination no route reaches, a neighbor that cannot be
-    /// linked, or a neighbor with no free channel, is cleared with
-    /// the cause Linux gives.
+    /// A CALL REQUEST for another node, switched to the first neighbor
+    /// the routes name for it that can take it, the one it came from
+    /// aside: a channel there, the two paired, the request sent on,
+    /// and the neighbors after it kept to try should it refuse the call
+    /// (`switch_to_next`).  A call that loops back to this node is
+    /// cleared not obtainable, as is one no route reaches; one no
+    /// neighbor can take, with the cause the last gave (`next_leg`).
     fn switch_call(
         &mut self,
         key: CallKey,
@@ -625,48 +747,44 @@ impl Rose {
             self.refuse(key, Cause::NotObtainable);
             return;
         }
-        let next = self
-            .routes
-            .neighbors_for(&dest)
-            .copied()
-            .find(|next| *next != via);
-        let Some(next) = next else {
-            info!(neighbor = %via.id, %lci, called = %dest, "ROSE: a call for another node; no route; not obtainable");
-            self.refuse(key, Cause::NotObtainable);
-            return;
-        };
-        if !self.open_link(next) {
-            self.refuse(key, Cause::OutOfOrder);
-            return;
-        }
-        let Some(next_lci) = self.new_lci(next) else {
-            warn!(neighbor = %next.id, "ROSE: no free channel to switch a call onto");
-            self.refuse(key, Cause::NetworkCongestion);
-            return;
+        let mut alternatives = self.alternatives(&dest, Some(via));
+        let there = match self.next_leg(&mut alternatives) {
+            Ok(there) => there,
+            Err(cause) => {
+                info!(neighbor = %via.id, %lci, called = %dest, ?cause, "ROSE: a call for another node; refused");
+                self.refuse(key, cause);
+                return;
+            }
         };
         info!(neighbor = %via.id, %lci, called = %dest, calling = %src,
-            next = %next.id, next_lci = %next_lci, "ROSE: call switched");
-        let there = (next, next_lci);
+            next = %there.0.id, next_lci = %there.1, "ROSE: call switched");
         let transit = Transit {
             other: there,
             clearing: false,
+            attempt: None,
             calling_address: src,
             calling_call: facilities.calling.call,
             called_call: facilities.called.call,
             rand: facilities.rand,
         };
+        let attempt = Attempt {
+            dest,
+            facilities: raw.clone(),
+            alternatives,
+        };
         self.transits.insert(
             there,
             Transit {
                 other: key,
+                attempt: Some(attempt),
                 ..transit.clone()
             },
         );
         self.transits.insert(key, transit);
         self.send_on(
-            next,
+            there.0,
             Packet {
-                lci: next_lci,
+                lci: there.1,
                 body: PacketBody::CallRequest {
                     dest,
                     src,
@@ -674,6 +792,43 @@ impl Rose {
                 },
             },
         );
+    }
+
+    /// The neighbors the routes name for `dest`, best first and each
+    /// once, but `from`, the neighbor a switched call came from.
+    fn alternatives(
+        &self,
+        dest: &RoseAddress,
+        from: Option<Via<port::Id>>,
+    ) -> VecDeque<Via<port::Id>> {
+        let mut alternatives = VecDeque::new();
+        for next in self.routes.neighbors_for(dest).copied() {
+            if Some(next) != from && !alternatives.contains(&next) {
+                alternatives.push_back(next);
+            }
+        }
+        alternatives
+    }
+
+    /// The first of `alternatives` a call can go to now, taken from
+    /// them with those passed over: its link up or placed, and a free
+    /// channel on it.  When none can, why the last could not: not
+    /// obtainable with none to try, out of order for a link that
+    /// cannot be placed, network congestion for no free channel.
+    fn next_leg(&mut self, alternatives: &mut VecDeque<Via<port::Id>>) -> Result<CallKey, Cause> {
+        let mut why = Cause::NotObtainable;
+        while let Some(next) = alternatives.pop_front() {
+            if !self.open_link(next) {
+                why = Cause::OutOfOrder;
+                continue;
+            }
+            if let Some(lci) = self.new_lci(next) {
+                return Ok((next, lci));
+            }
+            warn!(neighbor = %next.id, "ROSE: no free channel for a call");
+            why = Cause::NetworkCongestion;
+        }
+        Err(why)
     }
 
     /// A free channel on the link to `via` for a new call: not one of
@@ -746,19 +901,14 @@ impl Rose {
             });
             return;
         }
-        let Some(via) = self.routes.neighbors_for(&dst).next().copied() else {
-            warn!(%dst, "ROSE: no route");
-            attachment.send_closed(session::Closed::NoRoute);
-            return;
-        };
-        if !self.open_link(via) {
-            attachment.send_closed(session::Closed::NoRoute);
-            return;
-        }
-        let Some(lci) = self.new_lci(via) else {
-            warn!(neighbor = %via.id, "ROSE: no free channel");
-            attachment.send_closed(session::Closed::Busy);
-            return;
+        let mut alternatives = self.alternatives(&dst, None);
+        let (via, lci) = match self.next_leg(&mut alternatives) {
+            Ok(next) => next,
+            Err(cause) => {
+                warn!(%dst, ?cause, "ROSE: no neighbor can take the call");
+                attachment.send_closed(closed_for(cause));
+                return;
+            }
         };
         let facilities = Facilities {
             called: Party {
@@ -782,6 +932,7 @@ impl Rose {
             Served {
                 call,
                 session: served::Served::new(attachment),
+                alternatives,
             },
         );
         self.apply(key, effects);
@@ -1029,6 +1180,22 @@ fn closed_for(cause: Cause) -> session::Closed {
         | Cause::LocalProcedure
         | Cause::ShipAbsent
         | Cause::Other(_) => session::Closed::Normal,
+    }
+}
+
+/// Whether a refusal for `cause` before CALL ACCEPTED sends the call to
+/// the next alternative: the network-level errors W2VY's switch tries
+/// the next route on, "No Path" (not obtainable, which a loop and a
+/// missing route are cleared with) and "Out of Order".
+fn tries_next(cause: Cause) -> bool {
+    matches!(cause, Cause::NotObtainable | Cause::OutOfOrder)
+}
+
+/// A CLEAR CONFIRMATION on `lci`.
+fn confirmation(lci: Lci) -> Packet {
+    Packet {
+        lci,
+        body: PacketBody::ClearConfirmation,
     }
 }
 

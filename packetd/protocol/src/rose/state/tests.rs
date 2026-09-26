@@ -750,6 +750,42 @@ fn a_clear_either_way_drops_what_waits_and_what_is_out() {
     assert_eq!((c.window.outstanding(), c.queued()), (0, 0));
 }
 
+/// A call sent on to the next alternative asks again on the new
+/// channel with the same facilities, T1 afresh, and what the session
+/// wrote still waits for CALL ACCEPTED.
+#[test]
+fn a_call_redirected_asks_again_on_the_new_channel() {
+    let (mut a, asked) = Call::request(lci(1), facilities(), Params::default());
+    let _ = a.send(Bytes::from_static(b"73"), false);
+    let again = a.redirect(lci(4));
+    assert_eq!(
+        again,
+        Effects {
+            transmit: vec![Packet {
+                lci: lci(4),
+                body: asked.transmit[0].body.clone()
+            }],
+            timers: Timers {
+                timer: Some(TimerChange::Start(Duration::from_secs(200))),
+                idle: None
+            },
+            indications: vec![],
+        }
+    );
+    assert_eq!(
+        (a.lci(), a.state(), a.queued()),
+        (lci(4), State::AwaitingCallAccepted, 1)
+    );
+
+    let (mut b, _) = connected();
+    assert_eq!(
+        b.redirect(lci(4)),
+        Effects::default(),
+        "a call up stays where it is"
+    );
+    assert_eq!(b.lci(), lci(1));
+}
+
 #[test]
 fn t1_and_then_t3_give_a_call_nobody_answers_up() {
     let (mut a, _) = Call::request(lci(9), facilities(), Params::default());

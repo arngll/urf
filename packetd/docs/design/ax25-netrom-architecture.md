@@ -1819,10 +1819,27 @@ its calls: a CALL REQUEST whose called address is not ours is checked
 against the table for a call looping back (the same calling address,
 callsigns and call id, the keys W2VY's ROSE switch checks, cleared
 not obtainable), given a fresh channel on the first neighbor the
-routes name for the address other than the one it came from (none: not obtainable; a link that cannot
-be placed: out of order; no free channel: network congestion),
+routes name for the address, other than the one it came from, that
+can take it (`next_leg`: a link up or placed, and a free channel),
 sent on with that channel, and the two (neighbor, channel) keys are
-paired both ways.  A call this node places has a call id, the calls
+paired both ways.  None can: not obtainable when the routes name
+none, else the cause the last gave, out of order for a link that
+cannot be placed and network congestion for no free channel.  The
+neighbors after it are the call's alternatives, as W2VY's switch
+keeps them (`docs/specs/rose-cnc1989-w2vy.pdf`, Routing): a CLEAR
+REQUEST from the neighbor the call was sent to, before CALL ACCEPTED,
+for a network-level cause -- "No Path", which is not obtainable, the
+cause a loop and a missing route are cleared with, or out of order
+-- is confirmed there, and the call is sent to the next alternative
+that can take it, the caller's pairing moved to the new channel
+(`switch_to_next`).  Only when none is left does the refusal cross
+to the caller, as it came, with where it failed.  CALL ACCEPTED, or
+any other clear, ends the trying, and so does a clear out on either
+side: a refusal crossing the caller's own clear is not tried again.
+A call this node places tries its alternatives the same way, with
+the session told only how it ends (`place_next`, `Call::redirect`,
+which asks again on the new channel with what the session wrote
+still waiting).  A call this node places has a call id, the calls
 placed so far (modulo 256) over a random byte, as W2VY's switch
 numbers them (`docs/specs/rose-cnc1989-w2vy.pdf`), so that two calls
 between the same two stations are not taken for one looping back.
@@ -1854,15 +1871,22 @@ not obtainable is no route, a busy number or a congested network
 is busy, and the rest is the far end hanging up.
 
 The pairing is modeled in `docs/formal/rose_transit.tla`, checked
-with TLC: two neighbors that may send anything on any channel, links
-that go down and come back, and neighbors that restart.  A pairing is
-symmetric and never doubles a channel; every CLEAR REQUEST not yet
-answered is on a channel clearing or held, so none is paired again
-before its confirmation, and no channel has two out; a neighbor
-whose calls are lost, its link gone or its interface restarted, is
-left no pairing, and the partner of each has a clear out by the end
-of the step; a pairing ends only when a CLEAR CONFIRMATION crosses
-it, a CALL REQUEST lands on it, or its calls are lost; and once a
+with TLC: neighbors that may send anything on any channel, links
+that go down and come back, and neighbors that restart, two of them
+with two channels each (`rose_transit.cfg`) and three with one each,
+so a call has an alternative (`rose_transit_alternatives.cfg`).  A
+pairing is symmetric, joins two different neighbors and never doubles
+a channel; a call not yet accepted is paired and its alternatives
+name neither end; every CLEAR REQUEST not yet answered is on a
+channel clearing or held, so none is paired again before its
+confirmation, and no channel has two out; a neighbor whose calls are
+lost, its link gone or its interface restarted, is left no pairing,
+and the partner of each has a clear out by the end of the step; a
+pairing ends only when a CLEAR CONFIRMATION crosses it or is sent on
+it, a CALL REQUEST lands on it, or its calls are lost; a network-level
+refusal reaches the caller only when no alternative is left that
+could take the call, where with the retry taken out
+(`rose_transit_unretried.cfg`) TLC finds one that does; and once a
 CLEAR REQUEST is out on a paired channel the pairing ends, and a
 held channel is freed, given that the neighbor answers the clear.
 
@@ -2324,8 +2348,9 @@ session is told `Connected`; not, or for another address, CLEAR
 REQUEST goes (not obtainable), and one for another address is
 switched (`rose::route`, above).  A
 call placed through `Handle::connect` takes the first neighbor the
-routes give for the address, a free channel from the neighbor's
-allocator, and sends CALL REQUEST with facilities naming the called
+routes give for the address that can take it (`next_leg`), a free
+channel from the neighbor's allocator, keeps the rest as its
+alternatives, and sends CALL REQUEST with facilities naming the called
 address under the callsign the endpoint calls there (the operator's
 own when it names none) and this node's under the operator's.  Data goes to the
 session while it has room and is kept, with the far end told RNR,
@@ -2338,9 +2363,11 @@ address or on whatever is dialled.  `Accept` reports protocol ROSE,
 no port, the calling address as remote, the called as local, and the
 calling operator, from the facilities, as `user`.  `Connect` with a
 `RoseEndpoint` places a call and reports the address called as
-remote and the operator as local and as `user`; no route is `NoRoute`, no free
-channel `Busy`, a clear before acceptance `Refused`, T1 and T3
-running out `Timeout`.  `call --protocol rose <x121>` places one,
+remote and the operator as local and as `user`; no route is
+`NoRoute`, no link to be had `LinkFailure`, no free channel `Busy`,
+a clear before acceptance, once no alternative is left, what its
+cause means (above), T1 and T3 running out `Timeout`.
+`call --protocol rose <x121>` places one,
 `--to-call` naming the callsign called there.
 
 **Config.**  The `rose` block: `address`, the node's X.121 address;

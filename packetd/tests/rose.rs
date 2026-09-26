@@ -607,7 +607,7 @@ fn a_transit_node_with_no_free_channel_refuses_the_call_as_busy() {
         three.logs()
     );
     assert!(
-        three.log_says("b", "ROSE: no free channel to switch a call onto"),
+        three.log_says("b", "ROSE: no free channel for a call"),
         "B did not run out of channels:\n{}",
         three.logs()
     );
