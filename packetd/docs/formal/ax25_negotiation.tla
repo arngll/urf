@@ -26,23 +26,52 @@
 \* on_dm, on_frmr, on_peer_same, on_peer_other and on_t1_expired
 \* (one Asking<M>, the command and its modulus being the type M);
 \* Disconnected's on_sabm, on_sabme, refuse_connection, on_xid_command
-\* and answer_command; XidAnswered's on_sabm; Connected's
-\* on_sabm_while_connected and on_xid_command.
+\* and answer_command; XidAnswered's on_sabm; Connected's on_i_frame,
+\* on_xid_command and, in link.rs, sabm_on (repeats, answer_again,
+\* on_sabm_while_connected).
 \*
 \* Which request is out is the state here, as it is the type there:
 \* XidSent, SabmSent and SabmeSent -- the last two Asking<Sabm> and
 \* Asking<Sabme>, the modulus a constant of the marker -- rather than
-\* one state with the modulus in a field.  There is no fallback: a station asks for one
-\* thing, and a DM to it refuses the call rather than the version.
-\* That is what ax25_collision.tla's negotiated configuration says
-\* closes the modulus hazard.
+\* one state with the modulus in a field.  There is no fallback: a
+\* station asks for one thing, and a DM to it refuses the call rather
+\* than the version.  What that does for the pair, and what it does
+\* not, is ax25_collision.tla's to say.
 \*
 \* The peer is unconstrained: at every step it may answer anything a
 \* peer could, or nothing, so every interleaving the code can meet is
-\* explored.  What is checked is safety: the link never runs at a
-\* modulus the peer did not agree to, V20 never asks for or takes v2.2,
-\* a station that negotiates never has a SABM(E) out that its
-\* negotiation did not ask for, and retries are bounded.
+\* explored.  What is checked is safety: the link runs at the modulus
+\* its SABM(E) settled whatever an XID says afterward, V20 never asks
+\* for or takes v2.2, a station that negotiates never has a SABM(E) out
+\* that its negotiation did not ask for, and retries are bounded.
+\*
+\* Where the specification is silent the model follows:
+\*   the code, for the XID's retry count (XidMaxRetries), which 6.3.2
+\*     does not give;
+\*   LinBPQ and Linux, for what a station that will not negotiate
+\*     answers an XID with: LinBPQ FRMR, to an XID whose HDLC field it
+\*     reads the other way round, so it is asked once more its way; and
+\*     Linux, with no XID code, DM.  The second FRMR, or the DM, is
+\*     6.3.2's default set;
+\*   LinBPQ, for a SABM(E) of the link's own kind before the peer's
+\*     first I frame (L2Code.c, a SABM on an existing session, case 4):
+\*     the peer asking again because the UA was lost, answered again
+\*     and not a reset (ukza-831.57), where 6.3.3 resets on any.
+\*
+\* What the model leaves out: the peer's own state, which is
+\* ax25_collision's subject, and so whether the two ends agree; DISC,
+\* FRMR on a link that is up, and data transfer, which are
+\* ax25_connected's; the frame lifetime's rule for a copy of the
+\* SABM(E) the link answered (ukza-831.49), which answers a copy again
+\* even after the peer's first I frame.
+\*
+\* Two knobs put invariants to the test.  Fallback is the code before
+\* ukza-uug: a DM to a SABME, or N2 of them unanswered, and the station
+\* asks again with SABM.  Reopen is an XID on a link that is up setting
+\* the modulus, which Connected::on_xid_command must not do.  Both are
+\* FALSE in ax25_negotiation.cfg, which holds;
+\* ax25_negotiation_fallback.cfg violates AsksForWhatWasSettled and
+\* ax25_negotiation_reopen.cfg violates ConnectedAtTheAgreedModulus.
 \*
 \* The values negotiated are out of scope: the window (k), the I field
 \* (N1), T1, N2, the reject mode and compression.  What is modelled is
@@ -58,11 +87,16 @@ EXTENDS Integers
 CONSTANTS
     MaxRetries,         \* N2: attempts before giving up
     XidMaxRetries,      \* unanswered XIDs before a station is taken for v2.0
-    MaxEvents           \* Bound on total events (for a finite model)
+    MaxEvents,          \* Bound on total events (for a finite model)
+    Fallback,           \* whether a refused or unanswered SABME is followed
+                        \* by a SABM, as before ukza-uug
+    Reopen              \* whether an XID on a link that is up sets its modulus
 
 ASSUME MaxRetries >= 1
 ASSUME XidMaxRetries >= 0
 ASSUME MaxEvents >= 1
+ASSUME Fallback \in BOOLEAN
+ASSUME Reopen \in BOOLEAN
 
 Versions == {"Auto", "V20", "V20Plus", "V22"}
 Moduli == {8, 128}
@@ -72,18 +106,21 @@ VARIABLES
     version,        \* the operator's word for this peer, fixed for a run
     state,          \* link state: which request, if any, is out
     modulus,        \* the link's modulus, in Connected
-    agreed,         \* the modulus the peer agreed to by UA, or we took
-                    \* from its SABM(E)
+    agreed,         \* the modulus the SABM(E) that made the link asked
+                    \* for: ours, which the peer's UA accepted, or the
+                    \* peer's, which we answered
     settled,        \* the modulus the negotiation settled on, ours or
                     \* the answer we gave the peer's, 0 for none
     retries,        \* T1 retries of whatever is out
     order,          \* which way round the HDLC field of the XID out went
     frmrs,          \* FRMRs this call's XIDs have drawn
     heard,          \* whether the peer answered this call's XID
+    heard_information, \* the peer's I frame has been read on this link
     events
 
 asking == <<order, frmrs, heard>>
-vars == <<version, state, modulus, agreed, settled, retries, asking, events>>
+vars == <<version, state, modulus, agreed, settled, retries, asking,
+          heard_information, events>>
 
 \* Whether a link under `v` speaks v2.2 (Version::speaks_v22).
 SpeaksV22(v) == v # "V20"
@@ -102,6 +139,7 @@ Init ==
     /\ order = "Figure"
     /\ frmrs = 0
     /\ heard = FALSE
+    /\ heard_information = FALSE
     /\ events = 0
 
 Tick == events' = events + 1 /\ events < MaxEvents
@@ -120,7 +158,7 @@ ConnectRequest ==
             /\ settled' = 0
        ELSE /\ state' = IF version = "V20" THEN "SabmSent" ELSE "SabmeSent"
             /\ settled' = IF version = "V20" THEN 8 ELSE 128
-    /\ UNCHANGED <<version, modulus, agreed>>
+    /\ UNCHANGED <<version, modulus, agreed, heard_information>>
 
 \* XidSent::on_xid_response: both stations are v2.2, and what they
 \* agree to is what the connection is made with.  A response asking for
@@ -132,7 +170,7 @@ XidResponded ==
         /\ settled' = m
         /\ state' = IF m = 128 THEN "SabmeSent" ELSE "SabmSent"
     /\ retries' = 0
-    /\ UNCHANGED <<version, modulus, agreed, order, frmrs>>
+    /\ UNCHANGED <<version, modulus, agreed, order, frmrs, heard_information>>
     /\ heard' = TRUE
 
 \* XidSent::on_dm: a station with no XID in it at all, as Linux
@@ -148,7 +186,7 @@ XidDm ==
             /\ UNCHANGED settled
        ELSE /\ state' = "SabmSent"
             /\ settled' = 8
-    /\ UNCHANGED <<version, modulus, agreed, asking>>
+    /\ UNCHANGED <<version, modulus, agreed, asking, heard_information>>
 
 \* XidSent::on_frmr.  To an XID in the figure's order it may be LinBPQ,
 \* which reads the HDLC field the other way round and refuses what it
@@ -167,7 +205,7 @@ XidFrmr ==
        ELSE /\ state' = IF version = "V22" THEN "Disconnected" ELSE "SabmSent"
             /\ settled' = IF version = "V22" THEN settled ELSE 8
             /\ UNCHANGED order
-    /\ UNCHANGED <<version, modulus, agreed, heard>>
+    /\ UNCHANGED <<version, modulus, agreed, heard, heard_information>>
 
 \* XidSent::on_t1_expired: ask again, or take silence for v2.0.  A
 \* station the operator called V22 and that will not negotiate is a
@@ -185,7 +223,7 @@ XidT1Expired ==
        ELSE /\ state' = "SabmSent"
             /\ settled' = 8
             /\ retries' = 0
-    /\ UNCHANGED <<version, modulus, agreed, asking>>
+    /\ UNCHANGED <<version, modulus, agreed, asking, heard_information>>
 
 \* Asking::on_ua, for SabmSent and SabmeSent.  4.3.3.2: the UA to a SABME is
 \* acceptance of modulo 128.
@@ -197,29 +235,31 @@ PeerUa ==
         /\ agreed' = m
     /\ state' = "Connected"
     /\ retries' = 0
-    /\ UNCHANGED <<version, settled, asking>>
+    /\ UNCHANGED <<version, settled, asking, heard_information>>
 
 \* Asking::on_dm and on_frmr, for SabmSent and SabmeSent: the peer refuses the call.
 \* Nothing falls back.  Either the negotiation said this station takes
 \* what was asked for, so a DM to it refuses the call rather than the
-\* version, or the operator said so and was wrong.
+\* version, or the operator said so and was wrong.  Under Fallback a
+\* refused SABME is followed by a SABM, as it was before ukza-uug.
 PeerDm ==
     /\ state \in {"SabmSent", "SabmeSent"}
     /\ Tick
-    /\ state' = "Disconnected"
+    /\ state' = IF Fallback /\ state = "SabmeSent" THEN "SabmSent" ELSE "Disconnected"
     /\ retries' = 0
-    /\ UNCHANGED <<version, modulus, agreed, settled, asking>>
+    /\ UNCHANGED <<version, modulus, agreed, settled, asking, heard_information>>
 
-\* on_t1_expired with a SABM(E) out: ask again, or give up at N2.
+\* on_t1_expired with a SABM(E) out: ask again, or give up at N2, or,
+\* under Fallback, follow the SABME with a SABM.
 T1Expired ==
     /\ state \in {"SabmSent", "SabmeSent"}
     /\ Tick
     /\ IF retries < MaxRetries
        THEN /\ retries' = retries + 1
             /\ UNCHANGED state
-       ELSE /\ state' = "Disconnected"
+       ELSE /\ state' = IF Fallback /\ state = "SabmeSent" THEN "SabmSent" ELSE "Disconnected"
             /\ retries' = 0
-    /\ UNCHANGED <<version, modulus, agreed, settled, asking>>
+    /\ UNCHANGED <<version, modulus, agreed, settled, asking, heard_information>>
 
 \* XidSent::on_xid_command: both asked at once.  The answer says what
 \* we would bring to a link; ours is still out, and its response is
@@ -227,7 +267,7 @@ T1Expired ==
 PeerXidWhileAsking ==
     /\ state = "XidSent"
     /\ Tick
-    /\ UNCHANGED <<version, state, modulus, agreed, settled, retries, asking>>
+    /\ UNCHANGED <<version, state, modulus, agreed, settled, retries, asking, heard_information>>
 
 \* XidSent::on_peer_sabm and on_peer_sabme: the peer opened a link
 \* while we were still asking.  Nothing of ours is out to collide with
@@ -241,7 +281,7 @@ PeerSabmWhileAsking ==
         /\ modulus' = m
         /\ agreed' = m
     /\ retries' = 0
-    /\ UNCHANGED <<version, settled, asking>>
+    /\ UNCHANGED <<version, settled, asking, heard_information>>
 
 \* Asking::on_peer_same (the peer's SABM to our SabmSent, its SABME to
 \* our SabmeSent) and Asking::on_peer_other, the two crossed pairs.
@@ -260,7 +300,7 @@ PeerSabmWhileAwaiting ==
         ELSE /\ state' = "Disconnected"
              /\ UNCHANGED <<modulus, agreed>>
     /\ retries' = 0
-    /\ UNCHANGED <<version, settled, asking>>
+    /\ UNCHANGED <<version, settled, asking, heard_information>>
 
 \* on_sabm / on_sabme while Disconnected: the peer's request sets the
 \* modulus, unless it asks for v2.2 of a link that will not speak it,
@@ -276,14 +316,14 @@ PeerSabmWhileDisconnected ==
         ELSE /\ state' = "Connected"
              /\ modulus' = m
              /\ agreed' = m
-    /\ UNCHANGED <<version, settled, retries, asking>>
+    /\ UNCHANGED <<version, settled, retries, asking, heard_information>>
 
 \* Disconnected::answer_command: a command with no link to act on, and
 \* answered with DM.
 PeerCommandWhileDisconnected ==
     /\ state = "Disconnected"
     /\ Tick
-    /\ UNCHANGED <<version, state, modulus, agreed, settled, retries, asking>>
+    /\ UNCHANGED <<version, state, modulus, agreed, settled, retries, asking, heard_information>>
 
 \* Disconnected::on_xid_command: the peer asks what we will do before it
 \* opens a link, which is how LinBPQ opens one.  The answer is the lesser
@@ -296,7 +336,7 @@ PeerXidWhileDisconnected ==
     /\ state' = "XidAnswered"
     /\ settled' \in IF SpeaksV22(version) THEN Moduli ELSE {8}
     /\ retries' = 0
-    /\ UNCHANGED <<version, modulus, agreed, asking>>
+    /\ UNCHANGED <<version, modulus, agreed, asking, heard_information>>
 
 \* XidAnswered's SABM and SABME: the link, at the modulus the peer asks
 \* for, which is the SABM(E)'s to settle whatever the answer said; a
@@ -311,7 +351,7 @@ PeerSabmWhileAnswered ==
         ELSE /\ state' = "Connected"
              /\ modulus' = m
              /\ agreed' = m
-    /\ UNCHANGED <<version, settled, retries, asking>>
+    /\ UNCHANGED <<version, settled, retries, asking, heard_information>>
 
 \* XidAnswered and any other command, answered as with no link, or the
 \* kill timer: there is no link, and nothing is sent to take one down.
@@ -319,29 +359,45 @@ AnswerAbandoned ==
     /\ state = "XidAnswered"
     /\ Tick
     /\ state' = "Disconnected"
-    /\ UNCHANGED <<version, modulus, agreed, settled, retries, asking>>
+    /\ UNCHANGED <<version, modulus, agreed, settled, retries, asking, heard_information>>
 
-\* on_sabm_while_connected: a reset, at the modulus the peer asks for
-\* (error F); a SABME the link will not take brings it down instead.
+\* Connected::on_i_frame: the peer has sent data on the link.
+PeerIFrame ==
+    /\ state = "Connected"
+    /\ Tick
+    /\ heard_information' = TRUE
+    /\ UNCHANGED <<version, state, modulus, agreed, settled, retries, asking>>
+
+\* sabm_on: a SABM(E) of the link's own kind before the peer's first I
+\* frame is the peer asking again because the UA was lost, answered
+\* again; any other is a reset at the modulus the peer asks for (error
+\* F).  A SABME the link will not take brings it down instead.
 PeerSabmWhileConnected ==
     /\ state = "Connected"
     /\ Tick
     /\ \E m \in Moduli :
         IF m = 128 /\ ~SpeaksV22(version)
         THEN /\ state' = "Disconnected"
+             /\ heard_information' = FALSE
              /\ UNCHANGED <<modulus, agreed>>
+        ELSE IF m = modulus /\ ~heard_information
+        THEN UNCHANGED <<state, modulus, agreed, heard_information>>
         ELSE /\ modulus' = m
              /\ agreed' = m
+             /\ heard_information' = FALSE
              /\ UNCHANGED state
     /\ UNCHANGED <<version, settled, retries, asking>>
 
 \* Connected::on_xid_command: the peer's proposal on a live link,
 \* answered.  The modulus is not reopened, the SABM(E) having settled
-\* it, and nothing of ours is ever out here.
+\* it, and nothing of ours is ever out here.  Under Reopen it is.
 PeerXidWhileConnected ==
     /\ state = "Connected"
     /\ Tick
-    /\ UNCHANGED <<version, state, modulus, agreed, settled, retries, asking>>
+    /\ IF Reopen
+       THEN modulus' \in Moduli
+       ELSE UNCHANGED modulus
+    /\ UNCHANGED <<version, state, agreed, settled, retries, asking, heard_information>>
 
 \* Either side ends the link.
 Disconnect ==
@@ -349,6 +405,7 @@ Disconnect ==
     /\ Tick
     /\ state' = "Disconnected"
     /\ retries' = 0
+    /\ heard_information' = FALSE
     /\ UNCHANGED <<version, modulus, agreed, settled, asking>>
 
 Next ==
@@ -368,6 +425,7 @@ Next ==
     \/ PeerXidWhileDisconnected
     \/ PeerSabmWhileAnswered
     \/ AnswerAbandoned
+    \/ PeerIFrame
     \/ PeerSabmWhileConnected
     \/ PeerXidWhileConnected
     \/ Disconnect
@@ -388,9 +446,11 @@ TypeOK ==
     /\ order \in {"Figure", "Reversed"}
     /\ frmrs \in 0..2
     /\ heard \in BOOLEAN
+    /\ heard_information \in BOOLEAN
 
-\* A connected link runs at the modulus the peer agreed to.  A peer
-\* that took SABME is at 128 whatever it thinks of XID.
+\* A connected link runs at the modulus the SABM(E) that made it asked
+\* for, which the peer agreed to: nothing said after, an XID least of
+\* all, moves it.  ax25_negotiation_reopen.cfg breaks it.
 ConnectedAtTheAgreedModulus ==
     state = "Connected" => modulus = agreed
 
@@ -405,12 +465,10 @@ V20IsV20 ==
 AnsweringAsksNothing ==
     state = "XidAnswered" => retries = 0
 
-\* The property this module exists for.  A station that negotiates
-\* never has a SABM(E) out that its negotiation did not ask for: the
-\* request matches what was settled, so one modulus is in the session
-\* and not two, and no stale answer has a second one to complete.
-\* This is what ax25_collision.tla's negotiated configuration measures
-\* the worth of.
+\* A station that negotiates never has a SABM(E) out that its
+\* negotiation did not ask for: the request matches what was settled,
+\* so a call asks for one modulus and not two.
+\* ax25_negotiation_fallback.cfg breaks it.
 AsksForWhatWasSettled ==
     /\ (state = "SabmSent" => settled = 8)
     /\ (state = "SabmeSent" => settled = 128)
