@@ -305,6 +305,9 @@ done.  ukza ends one with `Close{ reason }`, and then the stream
 ends, so a clean disconnect is distinguishable from a failure.  The
 asymmetry is deliberate: why a circuit ended is the engine's to
 report, and usrv has no link to fail and no engine to shut down.
+A session may let go of its circuit as soon as it has hung up; usrv
+then reads the engine's half of the stream until it ends, so the
+`Disconnect` reaches the engine before the stream is cancelled.
 
 A link that starts over beneath a circuit — the far end's SABM(E)
 on a link that was up, AX.25 6.3.1 — is `Reset{ reason }` on the
@@ -430,7 +433,7 @@ where it differs from the design, and names the bead that fixes it.
 | `stale_call` | a placed call is forgotten after the next is placed | IdsNeverConfused |
 | `reset_dropped` | a reset the session has no room for is dropped | ResetHeard |
 | `unbounded` | the goodbye's wait has no bound | EveryCircuitEnds |
-| `cut_goodbye` | as built: the session letting go of its stream cuts its goodbye short (ukza-831.99) | GoodbyeLosesNothing |
+| `cut_goodbye` | as built: the engine ends the link at once when the session lets go of its stream after its `Disconnect` (ukza-831.99); usrv's half, letting go before the `Disconnect` reached the engine, is fixed (usrv-6so.189.53) | GoodbyeLosesNothing |
 | `disc_undrained` | as built: a far end's DISC closes with acknowledged data undelivered (ukza-831.100) | NothingLostUnsaid |
 | `close_drops_reset` | as built: a close drops a reset still waiting for room (ukza-831.101) | ResetHeard |
 

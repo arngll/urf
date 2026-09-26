@@ -103,7 +103,6 @@ wildmatch = "2.6.1"
 lru = "0.12"
 lexopt = "0.3.2"
 async-channel = "2"
-sync_wrapper = "1"
 axum-extra = { version = "0.12.6", features = ["cookie"] }
 mail-parser = "0.11.9"
 mail-builder = "1.0.0"

@@ -872,7 +872,6 @@ async fn a_loss_the_engine_does_not_explain_is_the_engine_failing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "usrv-6so.189.53"]
 async fn a_session_that_hangs_up_and_lets_go_at_once_still_says_goodbye() {
     let (double, mut overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", Some("port1"))), &[1]);

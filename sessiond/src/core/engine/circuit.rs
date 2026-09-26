@@ -19,10 +19,9 @@
 //! after that and [`requests`] builds either.
 
 use bytes::Bytes;
-use sync_wrapper::SyncWrapper;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
-use tonic::Streaming;
+use tonic::{Status, Streaming};
 use usession::{
     Close, Disconnect, Established, FromEngine, Inbound, Outbound, from_engine, inbound, outbound,
 };
@@ -139,7 +138,8 @@ pub(crate) async fn opened(stream: &mut Streaming<FromEngine>) -> Result<Establi
 /// One circuit in the engine, as the session reads it.
 pub(crate) struct Stream {
     /// The engine's half of the stream, read where the session reads.
-    from_engine: SyncWrapper<Streaming<FromEngine>>,
+    from_engine: mpsc::Receiver<Result<FromEngine, Status>>,
+    asks: mpsc::Sender<()>,
     /// Set when usrv is done with the circuit.
     closed: CancellationToken,
 }
@@ -147,45 +147,73 @@ pub(crate) struct Stream {
 impl Stream {
     /// Take over a stream the engine has established.
     pub(crate) fn new(from_engine: Streaming<FromEngine>, closed: CancellationToken) -> Self {
-        Self { from_engine: SyncWrapper::new(from_engine), closed }
+        let (asks, asked) = mpsc::channel(1);
+        let (tx, rx) = mpsc::channel(1);
+        tokio::spawn(relay(from_engine, asked, tx));
+        Self { asks, from_engine: rx, closed }
+    }
+
+    async fn ask(&mut self) -> Result<Option<Result<FromEngine, Status>>, Error> {
+        match self.from_engine.try_recv() {
+            Err(mpsc::error::TryRecvError::Empty) => {
+                let _ = self.asks.try_send(());
+                tokio::select! {
+                    () = self.closed.cancelled() => Err(Error::Disconnected),
+                    next = self.from_engine.recv() => Ok(next),
+                }
+            }
+            waiting => Ok(waiting.ok()),
+        }
     }
 }
 
 #[async_trait::async_trait]
 impl Reader for Stream {
     async fn recv(&mut self) -> Result<Received, Error> {
-        let next = tokio::select! {
-            () = self.closed.cancelled() => return Err(Error::Disconnected),
-            next = self.from_engine.get_mut().message() => next,
-        };
-        Ok(match next {
-            Ok(Some(FromEngine { message: Some(from_engine::Message::Data(data)) })) => {
-                Received::Data(Bytes::from(data))
-            }
-            Ok(Some(FromEngine { message: Some(from_engine::Message::Reset(reset)) })) => {
-                match transport::Reset::try_from(&reset) {
-                    Ok(reset) => Received::Reset(reset),
-                    Err(why) => engine_failed(why.to_string()),
-                }
-            }
-            Ok(Some(FromEngine { message: Some(from_engine::Message::Loss(loss)) })) => {
-                match transport::Loss::try_from(&loss) {
-                    Ok(loss) => Received::Lost(loss),
-                    Err(why) => engine_failed(why.to_string()),
-                }
-            }
-            Ok(Some(FromEngine { message: Some(from_engine::Message::Close(close)) })) => {
-                ended(&close)
-            }
-            Ok(Some(_)) => {
-                engine_failed("the engine reopened a circuit that was already open".to_owned())
-            }
-            // The interface ends a circuit with Close, so a stream that
-            // just stops has lost the engine rather than the far end.
-            Ok(None) => engine_failed("the stream ended without a close".to_owned()),
-            Err(status) => engine_failed(status.message().to_owned()),
-        })
+        Ok(received(self.ask().await?))
     }
+}
+
+fn received(next: Option<Result<FromEngine, Status>>) -> Received {
+    match next {
+        Some(Ok(FromEngine { message: Some(from_engine::Message::Data(data)) })) => {
+            Received::Data(Bytes::from(data))
+        }
+        Some(Ok(FromEngine { message: Some(from_engine::Message::Reset(reset)) })) => {
+            match transport::Reset::try_from(&reset) {
+                Ok(reset) => Received::Reset(reset),
+                Err(why) => engine_failed(why.to_string()),
+            }
+        }
+        Some(Ok(FromEngine { message: Some(from_engine::Message::Loss(loss)) })) => {
+            match transport::Loss::try_from(&loss) {
+                Ok(loss) => Received::Lost(loss),
+                Err(why) => engine_failed(why.to_string()),
+            }
+        }
+        Some(Ok(FromEngine { message: Some(from_engine::Message::Close(close)) })) => ended(&close),
+        Some(Ok(_)) => {
+            engine_failed("the engine reopened a circuit that was already open".to_owned())
+        }
+        // The interface ends a circuit with Close, so a stream that
+        // just stops has lost the engine rather than the far end.
+        None => engine_failed("the stream ended without a close".to_owned()),
+        Some(Err(status)) => engine_failed(status.message().to_owned()),
+    }
+}
+
+async fn relay(
+    mut from_engine: Streaming<FromEngine>,
+    mut asked: mpsc::Receiver<()>,
+    tx: mpsc::Sender<Result<FromEngine, Status>>,
+) {
+    while asked.recv().await.is_some() {
+        let Some(next) = from_engine.message().await.transpose() else {
+            return;
+        };
+        let _ = tx.send(next).await;
+    }
+    while let Ok(Some(_)) = from_engine.message().await {}
 }
 
 /// What a `Close` means to the session that was reading.
