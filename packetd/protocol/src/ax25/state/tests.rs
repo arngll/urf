@@ -24,11 +24,7 @@ impl Connected {
 }
 
 fn default_connected() -> Connected {
-    Connected::initial(
-        Modulus::Mod8,
-        RejectMode::Rej,
-        WindowSize::new(4, Modulus::Mod8).unwrap(),
-    )
+    Connected::initial(RejectMode::Rej, WindowSize::new(4, Modulus::Mod8).unwrap())
 }
 
 // --- T2, the acknowledgment the session's reading owes the peer ---
@@ -246,7 +242,7 @@ fn window_size_valid_mod8() {
 #[test]
 fn configured_parameters_start_a_link_at_modulo_8_with_rej_and_no_compression() {
     let configured = Configured {
-        window_size: WindowSize::new(2, Modulus::Mod8).unwrap(),
+        window_size: Mod8Window::new(2).unwrap(),
         max_info_len: NonZeroU16::new(128).unwrap(),
         t1: Duration::from_secs(7),
         t2: Duration::from_millis(250),
@@ -257,7 +253,6 @@ fn configured_parameters_start_a_link_at_modulo_8_with_rej_and_no_compression() 
     assert_eq!(
         NegotiatedParams::from(configured),
         NegotiatedParams {
-            modulus: Modulus::Mod8,
             window_size: WindowSize::new(2, Modulus::Mod8).unwrap(),
             max_info_len: 128,
             ack_timeout: Duration::from_secs(7),
@@ -298,7 +293,7 @@ fn window_size_valid_mod128() {
 
 #[test]
 fn v2_0_defaults_modulus_is_mod8() {
-    assert_eq!(NegotiatedParams::v2_0_defaults().modulus, Modulus::Mod8);
+    assert_eq!(NegotiatedParams::v2_0_defaults().modulus(), Modulus::Mod8);
 }
 
 #[test]
@@ -356,7 +351,6 @@ fn connected_initial_pending_empty() {
 #[test]
 fn connected_initial_mod128_srej() {
     let conn = Connected::initial(
-        Modulus::Mod128,
         RejectMode::Srej,
         WindowSize::new(32, Modulus::Mod128).unwrap(),
     );
@@ -694,7 +688,7 @@ fn disconnected_on_sabm() {
     assert_eq!(state.reject_mode, RejectMode::Rej);
 
     // Context updated to mod-8
-    assert_eq!(ctx.params.modulus, Modulus::Mod8);
+    assert_eq!(ctx.params.modulus(), Modulus::Mod8);
 
     // UA F=1 (copies P=1), response (dst C=0, src C=1)
     let frames = state.windows.tx.take_frames();
@@ -722,7 +716,7 @@ fn disconnected_on_sabme() {
 
     assert_eq!(state.modulus(), Modulus::Mod128);
     assert_eq!(state.vs().value(), 0);
-    assert_eq!(ctx.params.modulus, Modulus::Mod128);
+    assert_eq!(ctx.params.modulus(), Modulus::Mod128);
 
     let frames = state.windows.tx.take_frames();
     assert_eq!(frames.len(), 1);
@@ -843,7 +837,7 @@ fn awaiting_mod128_on_ua_connects() {
     assert_eq!(connected.modulus(), Modulus::Mod128);
     assert_eq!(connected.vs().value(), 0);
     assert_eq!(connected.windows.rx.vr().value(), 0);
-    assert_eq!(ctx.params.modulus, Modulus::Mod128);
+    assert_eq!(ctx.params.modulus(), Modulus::Mod128);
 
     // The UA is the whole of it.  Whatever was to be negotiated
     // was negotiated before the SABME went out, so nothing is
@@ -1009,7 +1003,7 @@ fn a_silent_peer_costs_xid_commands_and_then_a_sabm() {
         }
     );
     assert_eq!(
-        ctx.params.modulus,
+        ctx.params.modulus(),
         Modulus::Mod8,
         "6.3.2's default set, modulo 8 among it"
     );
@@ -1050,7 +1044,7 @@ fn a_frmr_or_dm_to_our_xid_makes_the_v2_0_connection() {
     // among it, and the connection made with SABM.
     for kind in [UnnumberedKind::Frmr, UnnumberedKind::Dm] {
         let mut ctx = test_ctx();
-        ctx.params.modulus = Modulus::Mod128;
+        ctx.params = ctx.params.at(Modulus::Mod128);
         let answer = Frame::response_u(
             station::Id::try_from("NJ7P").unwrap(),
             station::Id::try_from("N7LEM").unwrap(),
@@ -1072,7 +1066,7 @@ fn a_frmr_or_dm_to_our_xid_makes_the_v2_0_connection() {
                 asked: PhantomData,
             }
         );
-        assert_eq!(ctx.params.modulus, Modulus::Mod8);
+        assert_eq!(ctx.params.modulus(), Modulus::Mod8);
         let [ref frame] = effects.transmit[..] else {
             panic!("expected Send");
         };
@@ -1110,7 +1104,7 @@ fn an_xid_response_that_agrees_to_mod_128_makes_the_v2_2_connection() {
             asked: PhantomData,
         }
     );
-    assert_eq!(ctx.params.modulus, Modulus::Mod128);
+    assert_eq!(ctx.params.modulus(), Modulus::Mod128);
     let [ref frame] = effects.transmit[..] else {
         panic!("expected Send");
     };
@@ -1149,7 +1143,7 @@ fn an_xid_response_that_asks_for_mod_8_makes_the_v2_0_connection() {
             asked: PhantomData,
         }
     );
-    assert_eq!(ctx.params.modulus, Modulus::Mod8);
+    assert_eq!(ctx.params.modulus(), Modulus::Mod8);
 }
 
 #[test]
@@ -1333,11 +1327,7 @@ fn connected_send_window_full() {
     // Send window capacity = tx_window ring buffer size.
     let mut ctx = test_ctx();
     ctx.params.window_size = WindowSize::new(2, Modulus::Mod8).unwrap();
-    let mut conn = Connected::initial(
-        Modulus::Mod8,
-        RejectMode::Rej,
-        WindowSize::new(2, Modulus::Mod8).unwrap(),
-    );
+    let mut conn = Connected::initial(RejectMode::Rej, WindowSize::new(2, Modulus::Mod8).unwrap());
 
     // Fill the send window (2 frames per ctx.params.window_size).
     assert!(
@@ -1419,11 +1409,7 @@ fn connected_receive_out_of_sequence() {
 fn a_window_past_half_the_modulus_files_nothing_ahead_and_a_stale_copy_never_takes_a_later_frames_place()
  {
     let ctx = test_ctx();
-    let mut conn = Connected::initial(
-        Modulus::Mod8,
-        RejectMode::Rej,
-        WindowSize::new(7, Modulus::Mod8).unwrap(),
-    );
+    let mut conn = Connected::initial(RejectMode::Rej, WindowSize::new(7, Modulus::Mod8).unwrap());
     for (ns, text) in [(0u8, &b"0"[..]), (1, b"1")] {
         let _ = conn.on_i_frame(&ctx, &inbound_i_frame(ns, 0, text));
         assert_eq!(
@@ -1663,11 +1649,7 @@ fn recv_window_below_low_sends_rr() {
 fn recv_window_full_sends_rnr() {
     // Window full → RNR.
     let ctx = test_ctx();
-    let mut conn = Connected::initial(
-        Modulus::Mod8,
-        RejectMode::Rej,
-        WindowSize::new(3, Modulus::Mod8).unwrap(),
-    );
+    let mut conn = Connected::initial(RejectMode::Rej, WindowSize::new(3, Modulus::Mod8).unwrap());
 
     // Fill 3-slot window.
     let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
@@ -1802,11 +1784,7 @@ fn recv_window_full_at_modulus_half_sends_rnr() {
 #[test]
 fn recv_window_above_window_not_full_sends_rej() {
     let ctx = test_ctx();
-    let mut conn = Connected::initial(
-        Modulus::Mod8,
-        RejectMode::Rej,
-        WindowSize::new(3, Modulus::Mod8).unwrap(),
-    );
+    let mut conn = Connected::initial(RejectMode::Rej, WindowSize::new(3, Modulus::Mod8).unwrap());
 
     // Insert frames 0 and 1 — window has 2 of 3 slots occupied.
     let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
@@ -1900,11 +1878,7 @@ fn take_rx_data_delivers_and_syncs_vr() {
 #[test]
 fn take_rx_data_clears_rx_busy_and_sends_rr() {
     let ctx = test_ctx();
-    let mut conn = Connected::initial(
-        Modulus::Mod8,
-        RejectMode::Rej,
-        WindowSize::new(3, Modulus::Mod8).unwrap(),
-    );
+    let mut conn = Connected::initial(RejectMode::Rej, WindowSize::new(3, Modulus::Mod8).unwrap());
 
     // Fill 3-slot window.
     let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
@@ -1956,11 +1930,7 @@ fn recv_window_srej_for_newly_revealed_gap() {
     // SREJ mode: out-of-order frame sends SREJ for the newly
     // revealed gap (contiguous range old_high.next()..ns).
     let ctx = test_ctx();
-    let mut conn = Connected::initial(
-        Modulus::Mod8,
-        RejectMode::Srej,
-        WindowSize::new(4, Modulus::Mod8).unwrap(),
-    );
+    let mut conn = Connected::initial(RejectMode::Srej, WindowSize::new(4, Modulus::Mod8).unwrap());
 
     // Frame 0 first (in order, no gap).
     let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
@@ -1985,11 +1955,7 @@ fn recv_window_srej_for_newly_revealed_gap() {
 fn recv_window_srej_not_repeated_for_known_gap() {
     // Subsequent frames after a gap don't re-SREJ for the same gap.
     let ctx = test_ctx();
-    let mut conn = Connected::initial(
-        Modulus::Mod8,
-        RejectMode::Srej,
-        WindowSize::new(4, Modulus::Mod8).unwrap(),
-    );
+    let mut conn = Connected::initial(RejectMode::Srej, WindowSize::new(4, Modulus::Mod8).unwrap());
 
     // Frame 1 reveals gap at 0 → SREJ(0).
     let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
@@ -2009,11 +1975,7 @@ fn recv_window_srej_gap_fill_no_spurious_reject() {
     // ns.distance_from(old_high) wraps to a large value unless
     // we guard against it.
     let ctx = test_ctx();
-    let mut conn = Connected::initial(
-        Modulus::Mod8,
-        RejectMode::Srej,
-        WindowSize::new(4, Modulus::Mod8).unwrap(),
-    );
+    let mut conn = Connected::initial(RejectMode::Srej, WindowSize::new(4, Modulus::Mod8).unwrap());
 
     // Frame 2 arrives — SREJ(0), SREJ(1) for the gap: two is half
     // the window, which is not yet a gap for REJ.
@@ -2051,11 +2013,7 @@ fn recv_window_srej_gap_fill_no_spurious_reject() {
 fn recv_window_srej_large_gap_falls_back_to_rej() {
     // Gap larger than half the window → fall back to REJ.
     let ctx = test_ctx();
-    let mut conn = Connected::initial(
-        Modulus::Mod8,
-        RejectMode::Srej,
-        WindowSize::new(4, Modulus::Mod8).unwrap(),
-    );
+    let mut conn = Connected::initial(RejectMode::Srej, WindowSize::new(4, Modulus::Mod8).unwrap());
 
     // Frame 3 arrives with low=0 → gap of 3 (> half of 4) → REJ.
     let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"d"));
@@ -2214,7 +2172,7 @@ fn connected_mod128() -> (Connected, LinkContext) {
         NegotiatedParams::defaults_at(Modulus::Mod128),
         std::num::NonZeroU32::new(1200).unwrap(),
     );
-    let conn = Connected::initial(Modulus::Mod128, RejectMode::Rej, ctx.params.window_size);
+    let conn = Connected::initial(RejectMode::Rej, ctx.params.window_size);
     (conn, ctx)
 }
 
@@ -2329,11 +2287,7 @@ fn a_peer_that_rejects_every_burst_is_answered_at_once_only_n2_times() {
 #[test]
 fn connected_srej_retransmits_one() {
     let ctx = test_ctx();
-    let mut conn = Connected::initial(
-        Modulus::Mod8,
-        RejectMode::Srej,
-        WindowSize::new(4, Modulus::Mod8).unwrap(),
-    );
+    let mut conn = Connected::initial(RejectMode::Srej, WindowSize::new(4, Modulus::Mod8).unwrap());
 
     // Send 3 frames.
     let _ = conn.on_data_request(
@@ -2748,6 +2702,30 @@ fn connected_sabm_while_connected_resets() {
     );
 }
 
+/// A SABM on a link an XID left at modulo 128 with a window of 32
+/// starts the link over at modulo 8 with what the port gave it, as the
+/// SDL's "set version 2.0" has it: the window is the port's 4, not a
+/// 32 no modulo-8 window can hold (ukza-831.96.29).
+#[test]
+fn a_sabm_on_a_mod_128_link_starts_it_over_at_mod_8_with_the_ports_parameters() {
+    let mut ctx = test_ctx();
+    ctx.params = ctx
+        .params
+        .settled(NegotiatedParams::defaults_at(Modulus::Mod128));
+    let conn = Connected::initial(RejectMode::Rej, ctx.params.window_size);
+
+    let (reset, effects) =
+        conn.on_sabm_while_connected(&mut ctx, &inbound_u_frame(UnnumberedKind::Sabm, true));
+
+    assert_eq!(ctx.params, NegotiatedParams::v2_0_defaults());
+    assert_eq!(reset.modulus(), Modulus::Mod8);
+    assert_eq!(reset.windows.rx.capacity(), 4);
+    assert_eq!(
+        effects.indications,
+        vec![Indication::Error { code: ErrorCode::F }]
+    );
+}
+
 #[test]
 fn a_peers_sabm_at_our_modulus_is_the_link_and_another_modulus_is_refused() {
     let mut ctx = LinkContext::new(
@@ -2878,13 +2856,13 @@ fn an_xid_command_is_answered_with_what_both_agree_on() {
         NegotiatedParams::defaults_at(Modulus::Mod128),
         std::num::NonZeroU32::new(1200).unwrap(),
     );
-    let mut conn = Connected::initial(Modulus::Mod128, RejectMode::Rej, ctx.params.window_size);
-    let mut proposed = NegotiatedParams::from(Configured {
-        window_size: WindowSize::new(2, Modulus::Mod128).unwrap(),
+    let mut conn = Connected::initial(RejectMode::Rej, ctx.params.window_size);
+    let proposed = NegotiatedParams::from(Configured {
+        window_size: Mod8Window::new(2).unwrap(),
         max_info_len: NonZeroU16::new(128).unwrap(),
         ..Configured::default()
     });
-    proposed.modulus = Modulus::Mod128;
+    let proposed = proposed.at(Modulus::Mod128);
     let mut xid = Frame::command_u(
         station::Id::try_from("NJ7P").unwrap(),
         station::Id::try_from("N7LEM").unwrap(),
@@ -2896,7 +2874,7 @@ fn an_xid_command_is_answered_with_what_both_agree_on() {
     conn.on_xid_command(&mut ctx, &xid);
     assert_eq!(ctx.params.window_size.get(), 2, "the smaller window");
     assert_eq!(ctx.params.max_info_len, 128, "the smaller I-field");
-    assert_eq!(ctx.params.modulus, Modulus::Mod128);
+    assert_eq!(ctx.params.modulus(), Modulus::Mod128);
     assert_eq!(
         conn.windows.rx.capacity(),
         2,
@@ -2928,15 +2906,10 @@ fn an_xid_command_is_answered_with_what_both_agree_on() {
 fn modulus_derived_from_seq() {
     // After removing the modulus field, modulus() must be derived
     // from vs.modulus() and agree with vr and va.
-    let conn = Connected::initial(
-        Modulus::Mod8,
-        RejectMode::Rej,
-        WindowSize::new(4, Modulus::Mod8).unwrap(),
-    );
+    let conn = Connected::initial(RejectMode::Rej, WindowSize::new(4, Modulus::Mod8).unwrap());
     assert_eq!(conn.modulus(), Modulus::Mod8);
 
     let conn128 = Connected::initial(
-        Modulus::Mod128,
         RejectMode::Rej,
         WindowSize::new(32, Modulus::Mod128).unwrap(),
     );
@@ -3138,7 +3111,6 @@ fn tla_trace3_accumulation_overflow_loses_the_batch() {
     // Allow large I-frames so Error O doesn't reject them first.
     ctx.params.max_info_len = 8192;
     let mut conn = Connected::initial(
-        Modulus::Mod128,
         RejectMode::Rej,
         WindowSize::new(32, Modulus::Mod128).unwrap(),
     );
@@ -3437,11 +3409,7 @@ fn an_i_frame_acknowledging_the_timed_frame_ends_its_round_trip() {
 #[test]
 fn an_srej_sends_its_frame_again_and_measures_nothing() {
     let ctx = test_ctx();
-    let mut conn = Connected::initial(
-        Modulus::Mod8,
-        RejectMode::Srej,
-        WindowSize::new(4, Modulus::Mod8).unwrap(),
-    );
+    let mut conn = Connected::initial(RejectMode::Srej, WindowSize::new(4, Modulus::Mod8).unwrap());
     let _ = conn
         .on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"x"))
         .expect("room to send");
@@ -3526,7 +3494,6 @@ fn a_gap_past_eight_falls_back_to_rej_even_in_a_wide_window() {
     let ctx = test_ctx();
     let wide = || {
         Connected::initial(
-            Modulus::Mod128,
             RejectMode::Srej,
             WindowSize::new(32, Modulus::Mod128).unwrap(),
         )
@@ -3612,9 +3579,9 @@ fn a_settled_negotiation_keeps_our_own_t2_t3_and_xid_retries() {
 #[test]
 fn an_xid_command_asking_for_another_modulus_gets_the_defaults_at_the_links_own() {
     let mut ctx = ctx_with(NegotiatedParams::defaults_at(Modulus::Mod128));
-    let mut conn = Connected::initial(Modulus::Mod128, RejectMode::Rej, ctx.params.window_size);
+    let mut conn = Connected::initial(RejectMode::Rej, ctx.params.window_size);
     let proposed = NegotiatedParams::from(Configured {
-        window_size: WindowSize::new(2, Modulus::Mod8).unwrap(),
+        window_size: Mod8Window::new(2).unwrap(),
         max_info_len: NonZeroU16::new(128).unwrap(),
         ..Configured::default()
     });
@@ -3630,7 +3597,6 @@ fn an_xid_command_asking_for_another_modulus_gets_the_defaults_at_the_links_own(
     assert_eq!(
         ctx.params,
         NegotiatedParams {
-            modulus: Modulus::Mod128,
             window_size: WindowSize::new(32, Modulus::Mod128).unwrap(),
             max_info_len: 256,
             ack_timeout: Duration::from_secs(3),

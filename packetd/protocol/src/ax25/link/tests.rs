@@ -152,7 +152,6 @@ fn sabm_command() -> Frame {
 
 /// Drive link from Disconnected to Connected (v2.0 mode, no XID).
 fn connected_link(ctx: &mut LinkContext) -> Link {
-    ctx.params.modulus = super::super::Modulus::Mod8;
     let link = Link::Disconnected(Disconnected);
     let (link, _effects) = link.handle(ctx, Event::ConnectRequest);
     // The XID draws a DM, so the v2.0 connection is asked for.
@@ -178,8 +177,10 @@ const OWN_T2: Duration = Duration::from_millis(700);
 const OWN_T3: Duration = Duration::from_secs(45);
 
 fn with_own_timers(mut ctx: LinkContext) -> LinkContext {
-    ctx.params.resp_delay = OWN_T2;
-    ctx.params.idle_timeout = OWN_T3;
+    for params in [&mut ctx.params, &mut ctx.configured] {
+        params.resp_delay = OWN_T2;
+        params.idle_timeout = OWN_T3;
+    }
     ctx
 }
 
@@ -994,7 +995,7 @@ fn a_v20_only_link_refuses_a_sabme_while_disconnected_and_says_so() {
         "the daemon must hear that the call was refused"
     );
     assert_eq!(
-        ctx.params.modulus,
+        ctx.params.modulus(),
         Modulus::Mod8,
         "and nothing was renegotiated"
     );
@@ -1019,7 +1020,7 @@ fn a_v20_only_link_refuses_a_sabme_while_connected_and_comes_down() {
         vec![Indication::ConnectRefused],
         "the daemon must hear that the link was refused a reset"
     );
-    assert_eq!(ctx.params.modulus, Modulus::Mod8);
+    assert_eq!(ctx.params.modulus(), Modulus::Mod8);
 }
 
 #[test]
@@ -1036,7 +1037,7 @@ fn a_v20_only_link_refuses_a_sabme_while_recovering_and_comes_down() {
         Timers::stop(TimerId::T1).and_stop(TimerId::T3)
     );
     assert_eq!(effects.indications, vec![Indication::ConnectRefused]);
-    assert_eq!(ctx.params.modulus, Modulus::Mod8);
+    assert_eq!(ctx.params.modulus(), Modulus::Mod8);
 }
 
 fn dm_response() -> Frame {
@@ -1123,7 +1124,7 @@ fn an_xid_command_with_no_link_is_answered_with_what_this_station_can_do() {
 
     // And nothing is settled by it: the modulus is still what the
     // SABM(E) that follows will say.
-    assert_eq!(ctx.params.modulus, Modulus::Mod8);
+    assert_eq!(ctx.params.modulus(), Modulus::Mod8);
     assert!(effects.indications.is_empty());
 }
 
@@ -2602,7 +2603,7 @@ fn frmr_response() -> Frame {
 /// The state, the modulus and the effects `frame` leaves `link` with.
 fn answered(link: Link, ctx: &mut LinkContext, frame: Frame) -> (String, Modulus, Effects) {
     let (link, effects) = link.handle(ctx, Event::FrameReceived(frame));
-    (link.to_string(), ctx.params.modulus, effects)
+    (link.to_string(), ctx.params.modulus(), effects)
 }
 
 /// A call whose XID drew a DM, so that its SABM is out.

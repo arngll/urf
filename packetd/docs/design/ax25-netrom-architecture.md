@@ -368,11 +368,11 @@ pub struct LinkContext {
     pub local_id: station::Id,
     pub remote_id: station::Id,
     pub params: NegotiatedParams,
+    pub configured: NegotiatedParams,  // what the port gave: a reset starts over from it
 }
 
 pub struct NegotiatedParams {
-    modulus: Modulus,            // 8 or 128
-    window_size: u8,            // k: max outstanding I-frames
+    window_size: WindowSize,    // k, and the modulus (8 or 128) it is counted under
     max_info_len: u16,          // N1: max I-field octets
     ack_timeout: Duration,      // T1, floored by the channel
     resp_delay: Duration,       // T2
@@ -381,6 +381,14 @@ pub struct NegotiatedParams {
     reject_mode: RejectMode,
 }
 ```
+
+`WindowSize` is `Mod8(Window<7>)` or `Mod128(Window<127>)`, so a window
+no smaller than its modulus cannot be built and the modulus is read
+from it (`NegotiatedParams::modulus`); there is no second field to
+disagree with it.  A peer's SABM(E) on a link that is up starts it over
+at the modulus asked for from `configured`, as the SDL's "set version"
+has it, rather than keeping what an XID settled: a mod-128 window of 32
+kept into a SABM's modulo 8 is what panicked (ukza-831.96.29).
 
 ##### Transition Pattern
 

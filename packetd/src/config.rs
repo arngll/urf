@@ -10,8 +10,7 @@ use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
 use protocol::Callsign;
-use protocol::ax25::Modulus;
-use protocol::ax25::state::WindowSize;
+use protocol::ax25::state::Mod8Window;
 use protocol::hamaddr::HamAddr;
 use protocol::netrom::routing::{Alias, Quality};
 use protocol::netrom::transport::Window;
@@ -170,10 +169,7 @@ pub(crate) struct Ax25Params {
 
 /// The window a link starts at unless the port says otherwise: all
 /// modulo 8 allows.
-const DEFAULT_WINDOW_SIZE: WindowSize = match WindowSize::new(7, Modulus::Mod8) {
-    Some(window) => window,
-    None => panic!("seven is a window at modulo 8"),
-};
+const DEFAULT_WINDOW_SIZE: Mod8Window = Mod8Window::MAX;
 
 impl Default for Ax25Params {
     /// What a port runs its links with when the file says nothing: the
@@ -1569,9 +1565,7 @@ fn parse_ax25_params(doc: &kdl::KdlDocument, parent: &str) -> Result<Ax25Params,
         // The most a link asks for by default; a v2.2 link may agree to
         // more when it negotiates modulo 128.
         params.link.window_size = bounded(v, parent, "window-size", "1..=7", |v| {
-            u8::try_from(v)
-                .ok()
-                .and_then(|w| WindowSize::new(w, Modulus::Mod8))
+            u8::try_from(v).ok().and_then(Mod8Window::new)
         })?;
     }
     if let Some(node) = doc.get("kill-timeout") {

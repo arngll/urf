@@ -143,6 +143,9 @@ impl<const MAX: u8> Window<MAX> {
     /// The most the protocol allows.
     pub const MAX: Self = Self(NonZeroU8::new(MAX).expect("a window's bound is at least one"));
 
+    /// The least there is: one frame.
+    pub const MIN: Self = Self(NonZeroU8::MIN);
+
     /// A window of `frames`, if that is one to the bound.
     pub const fn new(frames: u8) -> Option<Self> {
         match NonZeroU8::new(frames) {

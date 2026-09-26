@@ -812,7 +812,7 @@ fn sabm_on(
         return (stay(connected), Effects::EMPTY);
     }
     let reset = connected.on_sabm_while_connected(ctx, frame);
-    let (next, out) = crate::ax25::state::answering(reset, ctx, ctx.params.modulus);
+    let (next, out) = crate::ax25::state::answering(reset, ctx, ctx.params.modulus());
     (Link::Connected(next), out.into())
 }
 

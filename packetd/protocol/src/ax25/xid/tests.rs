@@ -4,7 +4,6 @@ use super::*;
 
 fn v22_negotiated() -> NegotiatedParams {
     NegotiatedParams {
-        modulus: Modulus::Mod128,
         window_size: WindowSize::new(7, Modulus::Mod128).unwrap(),
         max_info_len: 256,
         ack_timeout: Duration::from_millis(3000),
@@ -125,7 +124,7 @@ fn negotiate_mod128_requires_both() {
     mod8_only.hdlc_options.insert(HdlcOptions::MOD8);
 
     let result = mod128.negotiate(&mod8_only);
-    assert_eq!(result.modulus, Modulus::Mod8);
+    assert_eq!(result.modulus(), Modulus::Mod8);
 }
 
 #[test]
@@ -149,7 +148,6 @@ fn the_option_bits_are_the_figures_and_unknown_ones_are_kept_as_they_came() {
 #[test]
 fn the_negotiable_fields_are_the_bits_figure_4_5_names() {
     let mod128 = XidParams::from_params(&NegotiatedParams {
-        modulus: Modulus::Mod128,
         reject_mode: RejectMode::Rej,
         ..v22_negotiated()
     });
@@ -162,15 +160,13 @@ fn the_negotiable_fields_are_the_bits_figure_4_5_names() {
     assert!(!mod128.supports_srej());
 
     let mod8 = XidParams::from_params(&NegotiatedParams {
-        modulus: Modulus::Mod8,
         reject_mode: RejectMode::Rej,
-        ..v22_negotiated()
+        ..v22_negotiated().at(Modulus::Mod8)
     });
     assert_eq!(mod8.hdlc_options.bits(), 0x02_A482, "modulo 8 is bit 10");
     assert!(!mod8.supports_mod128());
 
     let srej = XidParams::from_params(&NegotiatedParams {
-        modulus: Modulus::Mod128,
         reject_mode: RejectMode::Srej,
         ..v22_negotiated()
     });
@@ -200,7 +196,6 @@ fn the_negotiable_fields_are_the_bits_figure_4_5_names() {
 #[test]
 fn the_octets_go_out_lowest_bits_first() {
     let ours = XidParams::from_params(&NegotiatedParams {
-        modulus: Modulus::Mod128,
         reject_mode: RejectMode::Rej,
         ..v22_negotiated()
     });

@@ -438,35 +438,71 @@ impl From<WindowEffects> for Effects {
 // NegotiatedParams
 // ---------------------------------------------------------------------------
 
-/// Validated window size (k): 1..=max_window for the modulus.
-///
-/// Guarantees non-zero and within the modulus limit at construction.
+/// The window a link starts at, before anything moves it to modulo 128.
+pub type Mod8Window = crate::seq::Window<7>;
+
+/// The window (k) and the modulus it is counted under: one to seven
+/// at modulo 8, one to 127 at modulo 128.  A window no smaller than its
+/// modulus cannot be built, so no link can be made with one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WindowSize(NonZeroU8);
+pub enum WindowSize {
+    /// At modulo 8.
+    Mod8(Mod8Window),
+    /// At modulo 128.
+    Mod128(crate::seq::Window<127>),
+}
 
 impl WindowSize {
-    /// Create a validated window size.  Returns `None` if `value` is
-    /// 0 or exceeds the modulus limit.
-    pub const fn new(value: u8, modulus: Modulus) -> Option<Self> {
-        match NonZeroU8::new(value) {
-            Some(at_once) if value <= modulus.max_window() => Some(Self(at_once)),
-            _ => None,
+    /// A window of `value` at `modulus`, if it is one to less than the
+    /// modulus.
+    pub fn new(value: u8, modulus: Modulus) -> Option<Self> {
+        Some(match modulus {
+            Modulus::Mod8 => Self::Mod8(crate::seq::Window::new(value)?),
+            Modulus::Mod128 => Self::Mod128(crate::seq::Window::new(value)?),
+        })
+    }
+
+    /// The least window at `modulus`: one frame.
+    pub fn one(modulus: Modulus) -> Self {
+        match modulus {
+            Modulus::Mod8 => Self::Mod8(crate::seq::Window::MIN),
+            Modulus::Mod128 => Self::Mod128(crate::seq::Window::MIN),
         }
     }
 
-    /// The minimum valid window size (1) for any modulus.
-    pub fn one() -> Self {
-        Self(NonZeroU8::MIN)
+    /// This window at `modulus`: the same number of frames where the
+    /// modulus holds them, and all it allows where it does not.
+    #[must_use]
+    pub fn at(self, modulus: Modulus) -> Self {
+        match modulus {
+            Modulus::Mod8 => {
+                Self::Mod8(crate::seq::Window::new(self.get()).unwrap_or(crate::seq::Window::MAX))
+            }
+            Modulus::Mod128 => {
+                Self::Mod128(crate::seq::Window::new(self.get()).unwrap_or(crate::seq::Window::MAX))
+            }
+        }
+    }
+
+    /// The modulus the window is counted under.
+    pub fn modulus(self) -> Modulus {
+        match self {
+            Self::Mod8(_) => Modulus::Mod8,
+            Self::Mod128(_) => Modulus::Mod128,
+        }
     }
 
     /// How many frames the window holds at once, never zero.
     pub fn at_once(self) -> NonZeroU8 {
-        self.0
+        match self {
+            Self::Mod8(window) => window.into(),
+            Self::Mod128(window) => window.into(),
+        }
     }
 
-    /// The raw window size value.
+    /// How many frames the window holds at once.
     pub fn get(self) -> u8 {
-        self.0.get()
+        self.at_once().get()
     }
 }
 
@@ -476,7 +512,7 @@ impl WindowSize {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Configured {
     /// k: the window a link starts at, within modulo 8.
-    pub window_size: WindowSize,
+    pub window_size: Mod8Window,
     /// N1: maximum I-field length in octets.
     pub max_info_len: NonZeroU16,
     /// T1: outstanding I-frame or P-bit timeout.
@@ -495,7 +531,7 @@ pub struct Configured {
 impl Default for Configured {
     fn default() -> Self {
         Self {
-            window_size: WindowSize::new(4, Modulus::Mod8).expect("four is a window at modulo 8"),
+            window_size: Mod8Window::new(4).expect("four is a window at modulo 8"),
             max_info_len: NonZeroU16::new(256).expect("two hundred and fifty-six"),
             t1: Duration::from_millis(3000),
             t2: Duration::from_millis(500),
@@ -511,8 +547,7 @@ impl From<Configured> for NegotiatedParams {
     /// version negotiation and XID move it from there.
     fn from(configured: Configured) -> Self {
         Self {
-            modulus: Modulus::Mod8,
-            window_size: configured.window_size,
+            window_size: WindowSize::Mod8(configured.window_size),
             max_info_len: configured.max_info_len.get(),
             ack_timeout: configured.t1,
             resp_delay: configured.t2,
@@ -530,9 +565,7 @@ impl From<Configured> for NegotiatedParams {
 /// Begin at v2.0 defaults; updated by XID negotiation in v2.2 mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NegotiatedParams {
-    /// Sequence number modulus (8 or 128).
-    pub(crate) modulus: Modulus,
-    /// k: maximum outstanding I-frames (window size).
+    /// k: maximum outstanding I-frames, and the modulus they are counted under.
     pub(crate) window_size: WindowSize,
     /// N1: maximum I-field length in octets.
     pub(crate) max_info_len: u16,
@@ -607,13 +640,25 @@ impl NegotiatedParams {
             Modulus::Mod128 => WindowSize::new(32, Modulus::Mod128),
         };
         Self {
-            modulus,
             window_size: window_size.expect("the specification's default window fits its modulus"),
             ..Self::v2_0_defaults()
         }
     }
 
-    /// Create a fresh `Windows` pair matching these parameters.
+    /// The modulus the link's sequence numbers run under: the window's.
+    pub(crate) fn modulus(&self) -> Modulus {
+        self.window_size.modulus()
+    }
+
+    /// These parameters at `modulus`, as a SABM or a SABME sets it.
+    #[must_use]
+    pub(crate) fn at(self, modulus: Modulus) -> Self {
+        Self {
+            window_size: self.window_size.at(modulus),
+            ..self
+        }
+    }
+
     /// The same parameters with compression agreed or not, as XID
     /// would leave them; for tests of what sits above the link.
     #[must_use]
@@ -730,7 +775,8 @@ pub(crate) struct Windows {
 
 impl Windows {
     /// Create new windows for a fresh connection.
-    pub fn new(window_size: WindowSize, modulus: Modulus) -> Self {
+    pub fn new(window_size: WindowSize) -> Self {
+        let modulus = window_size.modulus();
         Self {
             rx: crate::seq::ReceiveWindow::new(window_size.get(), Seq::zero(modulus)),
             tx: super::tx_window::TransmitWindow::new(window_size.at_once(), modulus),
@@ -766,8 +812,8 @@ impl Windows {
     }
 
     /// Reset windows for parameter renegotiation (XID).
-    pub fn reset(&mut self, window_size: WindowSize, modulus: Modulus) {
-        *self = Self::new(window_size, modulus);
+    pub fn reset(&mut self, window_size: WindowSize) {
+        *self = Self::new(window_size);
     }
 
     /// I frames sent and not yet acknowledged by the peer.
@@ -845,13 +891,9 @@ pub(crate) enum Timed {
 impl Connected {
     /// Initial Connected state: all sequences zero, all flags clear,
     /// and windows sized to what was negotiated.
-    pub(crate) fn initial(
-        modulus: Modulus,
-        reject_mode: RejectMode,
-        window_size: WindowSize,
-    ) -> Self {
+    pub(crate) fn initial(reject_mode: RejectMode, window_size: WindowSize) -> Self {
         Self {
-            windows: Box::new(Windows::new(window_size, modulus)),
+            windows: Box::new(Windows::new(window_size)),
             reject_mode,
             flow: Busy::empty(),
             conditions: Conditions::default(),
@@ -877,8 +919,7 @@ impl Connected {
     ///
     /// Resets windows unconditionally via `Windows::reset`.
     pub(crate) fn apply_negotiated_params(&mut self, ctx: &LinkContext) {
-        self.windows
-            .reset(ctx.params.window_size, ctx.params.modulus);
+        self.windows.reset(ctx.params.window_size);
         self.windows.guard_lifetime(ctx);
         self.reject_mode = ctx.params.reject_mode;
     }
@@ -1518,7 +1559,9 @@ impl Connected {
     }
 
     /// SABM(E) received while connected: the peer starts the link over
-    /// at the modulus it asks for, and the reset is reported (error F).
+    /// at the modulus it asks for, with what the port gave it, as the
+    /// SDL's "set version" has a reset do; what an XID settled goes
+    /// with the old link.  The reset is reported (error F).
     pub(crate) fn on_sabm_while_connected(
         self,
         ctx: &mut LinkContext,
@@ -1531,9 +1574,9 @@ impl Connected {
             } => Modulus::Mod128,
             _ => Modulus::Mod8,
         };
-        ctx.params.modulus = modulus;
+        ctx.start_over(modulus);
         let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
-        let mut connected = Connected::initial(modulus, RejectMode::Rej, ctx.params.window_size);
+        let mut connected = Connected::initial(RejectMode::Rej, ctx.params.window_size);
         connected.windows.guard_lifetime(ctx);
         connected.windows.tx.push(ua);
         let effects = WindowEffects {
@@ -1552,11 +1595,11 @@ impl Connected {
     /// proposal that disagrees with it, or cannot be read, gets the
     /// defaults at it.
     pub(crate) fn on_xid_command(&mut self, ctx: &mut LinkContext, frame: &Frame) {
-        let modulus = ctx.params.modulus;
+        let modulus = ctx.params.modulus();
         let our_xid = super::xid::XidParams::from_params(&ctx.params);
         let agreed = match super::xid::XidParams::parse(&frame.info) {
             Ok(peer_xid) => match our_xid.negotiate(&peer_xid) {
-                agreed if agreed.modulus == modulus => agreed,
+                agreed if agreed.modulus() == modulus => agreed,
                 _ => NegotiatedParams::defaults_at(modulus),
             },
             Err(_) => NegotiatedParams::defaults_at(modulus),
@@ -1757,6 +1800,8 @@ pub struct LinkContext {
     pub(crate) remote_id: station::Id,
     /// Current negotiated parameters.
     pub(crate) params: NegotiatedParams,
+    /// What the port gave the link: what it starts over from.
+    pub(crate) configured: NegotiatedParams,
     /// How long the link waits: T1, floored by the channel, and a
     /// question's own time.
     pub(crate) timing: super::timer::Timing,
@@ -1790,6 +1835,7 @@ impl LinkContext {
             local_id,
             remote_id,
             params,
+            configured: params,
             timing,
             frame_lifetime: None,
             dama: Dama::None,
@@ -1806,13 +1852,17 @@ impl LinkContext {
         self
     }
 
-    /// Set the per-peer version negotiation override.
+    /// The link starts over at `modulus` from what the port gave it.
+    pub(crate) fn start_over(&mut self, modulus: Modulus) {
+        self.params = self.configured.at(modulus);
+    }
+
     /// The modulus the link's sequence numbers run under, and so the
     /// width of its I- and S-frames' control fields.  Set by connection
     /// establishment, which is all U-frames, before any I- or S-frame
     /// can arrive.
     pub fn modulus(&self) -> Modulus {
-        self.params.modulus
+        self.params.modulus()
     }
 
     /// T1: how long the link waits for an acknowledgment, as the
@@ -2106,10 +2156,10 @@ fn accept_connection(
     modulus: Modulus,
     reject_mode: RejectMode,
 ) -> (Connected, WindowEffects) {
-    ctx.params.modulus = modulus;
+    ctx.params = ctx.params.at(modulus);
     ctx.params.reject_mode = reject_mode;
     let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
-    let mut connected = Connected::initial(modulus, reject_mode, ctx.params.window_size);
+    let mut connected = Connected::initial(reject_mode, ctx.params.window_size);
     connected.windows.guard_lifetime(ctx);
     connected.windows.tx.push(ua);
     let effects = WindowEffects {
@@ -2139,8 +2189,8 @@ fn came_up(
         Modulus::Mod128 => ctx.params.reject_mode,
         Modulus::Mod8 => RejectMode::Rej,
     };
-    ctx.params.modulus = modulus;
-    let mut connected = Connected::initial(modulus, reject_mode, ctx.params.window_size);
+    ctx.params = ctx.params.at(modulus);
+    let mut connected = Connected::initial(reject_mode, ctx.params.window_size);
     connected.windows.guard_lifetime(ctx);
     if let Some(answer) = answer {
         connected.windows.tx.push(answer);
@@ -2268,7 +2318,7 @@ impl XidSent {
             return no_negotiation(ctx);
         };
         ctx.params = ctx.params.settled(ours.negotiate(&peer));
-        match ctx.params.modulus {
+        match ctx.params.modulus() {
             Modulus::Mod128 => ConnectRequestResult::Sabme(
                 SabmeSent {
                     retry_count: 0,

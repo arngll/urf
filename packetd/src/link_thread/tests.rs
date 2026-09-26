@@ -11,7 +11,7 @@ use crate::session::UP_CAPACITY;
 use bytes::Bytes;
 use protocol::ax25::Frame;
 use protocol::ax25::frame::UnnumberedKind;
-use protocol::ax25::state::{NegotiatedParams, Timers, WindowSize};
+use protocol::ax25::state::{Mod8Window, NegotiatedParams, Timers};
 use protocol::ax25::{
     ControlField, Final, Modulus, Poll, PollFinal, Seq, SupervisoryKind, Version,
 };
@@ -1319,10 +1319,10 @@ fn data_that_arrives_during_recovery_reaches_the_session() {
 
 // --- Segmentation and compression, above the window ---
 
-fn params_at(modulus: Modulus, compression: bool) -> LinkParams {
+fn params_compressing(compression: bool) -> LinkParams {
     let mut params = test_link_params();
     params.params = NegotiatedParams::from(protocol::ax25::state::Configured {
-        window_size: WindowSize::new(4, modulus).unwrap(),
+        window_size: Mod8Window::new(4).unwrap(),
         ..Default::default()
     })
     .with_compression(compression);
@@ -1341,7 +1341,7 @@ fn connected_at(
     session::Session,
 ) {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) =
-        test_link_thread_speaking(params_at(modulus, compression));
+        test_link_thread_speaking(params_compressing(compression));
     let (attachment, mut session) = session::attach();
     lt.attach(attachment);
     let kind = match modulus {

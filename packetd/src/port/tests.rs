@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
-use protocol::ax25::Modulus;
-use protocol::ax25::state::WindowSize;
+use protocol::ax25::state::Mod8Window;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -367,7 +366,7 @@ fn test_mac() -> (Mac, crossbeam_channel::Receiver<Bytes>) {
         .with_hamaddrs(vec![ham("VK3XX")])
         .with_digipeat(vec![test_id("RELAY")], None)
         .with_params(NegotiatedParams::from(protocol::ax25::state::Configured {
-            window_size: WindowSize::new(7, Modulus::Mod8).unwrap(),
+            window_size: Mod8Window::new(7).unwrap(),
             ..Default::default()
         }));
     (mac, rx)
@@ -420,7 +419,7 @@ fn mac_transmit_full_channel_does_not_panic() {
     let (tx, _rx) = crossbeam_channel::bounded(0); // zero-capacity
     let mac = Mac::for_tests("full", test_id("VK3XX"), tx)
         .with_params(NegotiatedParams::from(protocol::ax25::state::Configured {
-            window_size: WindowSize::new(7, Modulus::Mod8).unwrap(),
+            window_size: Mod8Window::new(7).unwrap(),
             ..Default::default()
         }))
         .with_kill_timeout(None);

@@ -442,7 +442,7 @@ fn a_clean_channel_opens_the_link_each_pairing_should() {
             continue;
         };
         assert_eq!(
-            (caller.ctx.params.modulus, called.ctx.params.modulus),
+            (caller.ctx.params.modulus(), called.ctx.params.modulus()),
             (modulus, modulus),
             "{pairing:?}"
         );

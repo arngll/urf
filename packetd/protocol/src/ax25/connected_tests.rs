@@ -22,11 +22,7 @@ fn test_id(call: &str) -> station::Id {
 }
 
 fn default_connected() -> Connected {
-    Connected::initial(
-        Modulus::Mod8,
-        RejectMode::Rej,
-        WindowSize::new(4, Modulus::Mod8).unwrap(),
-    )
+    Connected::initial(RejectMode::Rej, WindowSize::new(4, Modulus::Mod8).unwrap())
 }
 
 fn test_ctx() -> LinkContext {
@@ -80,7 +76,6 @@ fn mod128_event_strategy() -> impl Strategy<Value = ProtocolEvent> {
 
 fn connected_mod128() -> Connected {
     Connected::initial(
-        Modulus::Mod128,
         RejectMode::Rej,
         WindowSize::new(32, Modulus::Mod128).unwrap(),
     )
@@ -88,7 +83,6 @@ fn connected_mod128() -> Connected {
 
 fn ctx_mod128() -> LinkContext {
     let mut params = NegotiatedParams::v2_0_defaults();
-    params.modulus = Modulus::Mod128;
     params.window_size = WindowSize::new(32, Modulus::Mod128).unwrap();
     LinkContext::new(
         test_id("NJ7P"),
@@ -519,7 +513,6 @@ proptest! {
     ) {
         let ctx = test_ctx();
         let mut conn = Connected::initial(
-            Modulus::Mod8,
             RejectMode::Srej,
             WindowSize::new(4, Modulus::Mod8).unwrap(),
         );
@@ -547,7 +540,6 @@ proptest! {
     ) {
         let ctx = ctx_mod128();
         let mut conn = Connected::initial(
-            Modulus::Mod128,
             RejectMode::Srej,
             WindowSize::new(32, Modulus::Mod128).unwrap(),
         );
@@ -697,8 +689,8 @@ fn apply_lifecycle_event(
             LifecycleEvent::PeerSabmReset => {
                 // SABM-while-connected: reset to fresh Connected.
                 let modulus = conn.modulus();
-                let ws = ctx.params.window_size;
-                let new_conn = Connected::initial(modulus, conn.reject_mode, ws);
+                let ws = ctx.params.window_size.at(modulus);
+                let new_conn = Connected::initial(conn.reject_mode, ws);
                 peer.peer_vs = Seq::zero(modulus);
                 LinkTestState::Connected(new_conn)
             }
@@ -748,8 +740,8 @@ fn apply_lifecycle_event(
             // SendData rejected in TimerRecovery, T3 ignored, XID ignored, reset works.
             LifecycleEvent::PeerSabmReset => {
                 let modulus = tr.inner.modulus();
-                let ws = ctx.params.window_size;
-                let new_conn = Connected::initial(modulus, tr.inner.reject_mode, ws);
+                let ws = ctx.params.window_size.at(modulus);
+                let new_conn = Connected::initial(tr.inner.reject_mode, ws);
                 peer.peer_vs = Seq::zero(modulus);
                 LinkTestState::Connected(new_conn)
             }
@@ -895,8 +887,8 @@ proptest! {
 
         // SABM reset — fresh Connected.
         let modulus = conn.modulus();
-        let ws = ctx.params.window_size;
-        conn = Connected::initial(modulus, conn.reject_mode, ws);
+        let ws = ctx.params.window_size.at(modulus);
+        conn = Connected::initial(conn.reject_mode, ws);
         peer = PeerState::for_modulus(modulus);
         check_all_invariants(&conn, &ctx);
 

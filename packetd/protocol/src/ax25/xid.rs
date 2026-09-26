@@ -183,7 +183,7 @@ impl XidParams {
             RejectMode::Rej => HdlcOptions::REJ,
             RejectMode::Srej => HdlcOptions::SREJ,
         };
-        let modulus = match params.modulus {
+        let modulus = match params.modulus() {
             Modulus::Mod8 => HdlcOptions::MOD8,
             Modulus::Mod128 => HdlcOptions::MOD128,
         };
@@ -206,10 +206,7 @@ impl XidParams {
     /// the modulus is not settled until its SABM(E) says so.  `v22`
     /// is whether we would take a v2.2 link with this peer at all.
     pub(crate) fn capabilities(params: &NegotiatedParams, v22: bool) -> Self {
-        Self::from_params(&NegotiatedParams {
-            modulus: if v22 { Modulus::Mod128 } else { Modulus::Mod8 },
-            ..*params
-        })
+        Self::from_params(&params.at(if v22 { Modulus::Mod128 } else { Modulus::Mod8 }))
     }
 
     /// Whether this station advertises modulo-128 capability.
@@ -348,10 +345,9 @@ impl XidParams {
         let max_window = modulus.max_window();
         let raw_window = self.window_size_rx.min(peer.window_size_rx).min(max_window);
         // Clamp to 1 if both peers advertised 0 (defensive).
-        let window_size = WindowSize::new(raw_window, modulus).unwrap_or_else(WindowSize::one);
+        let window_size = WindowSize::new(raw_window, modulus).unwrap_or(WindowSize::one(modulus));
 
         NegotiatedParams {
-            modulus,
             window_size,
             max_info_len: self.i_field_length_rx.min(peer.i_field_length_rx),
             ack_timeout: Duration::from_millis(u64::from(self.ack_timer_ms.max(peer.ack_timer_ms))),
