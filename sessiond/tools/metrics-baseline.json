@@ -24340,9 +24340,9 @@
     },
     {
       "code_lines": 32,
-      "cognitive_complexity": 3,
+      "cognitive_complexity": 5,
       "containing_type": "impl Conference",
-      "cyclomatic_complexity": 4,
+      "cyclomatic_complexity": 6,
       "file": "convers/engine.rs",
       "name": "name",
       "root": "src"
