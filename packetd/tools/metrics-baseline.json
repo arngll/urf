@@ -161,7 +161,7 @@
   "protocol/src/ax25/link.rs::::gone": [1,0,7],
   "protocol/src/ax25/link.rs::::retried": [2,1,6],
   "protocol/src/ax25/link.rs::::unexpected_ua": [1,0,6],
-  "protocol/src/ax25/link.rs::AwaitingRelease::dispatch": [5,3,24],
+  "protocol/src/ax25/link.rs::AwaitingRelease::dispatch": [6,3,24],
   "protocol/src/ax25/link.rs::Connected::dispatch": [19,7,105],
   "protocol/src/ax25/link.rs::Disconnected::dispatch": [12,6,57],
   "protocol/src/ax25/link.rs::Link::answer_disconnected": [3,2,12],
