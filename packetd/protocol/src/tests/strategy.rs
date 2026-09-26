@@ -165,9 +165,9 @@ pub(crate) fn frame(modulus: Modulus) -> impl Strategy<Value = Frame> {
     })
 }
 
-/// XID parameters as a station could send them.  The HDLC options
-/// keep the extended-address bit, which is how the parser tells the
-/// order of their three bytes.
+/// XID parameters as a station could send them.  The classes keep
+/// balanced ABM and the HDLC options the extended-address bit, which
+/// is how the parser tells the order of each field's octets.
 pub(crate) fn xid_params() -> impl Strategy<Value = XidParams> {
     (
         any::<u16>(),
@@ -180,7 +180,7 @@ pub(crate) fn xid_params() -> impl Strategy<Value = XidParams> {
     )
         .prop_map(
             |(classes, options, i_field, window, ack, retries, compress)| XidParams {
-                classes: Classes::from_bits_retain(classes),
+                classes: Classes::from_bits_retain(classes) | Classes::ABM,
                 hdlc_options: HdlcOptions::from_bits_retain(options)
                     | HdlcOptions::EXTENDED_ADDRESS,
                 i_field_length_rx: i_field,

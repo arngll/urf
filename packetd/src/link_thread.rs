@@ -1377,6 +1377,12 @@ impl LinkThread {
                     self.reset_session(session::Reset::Remote);
                 }
             }
+            Indication::ReceiveLimitIgnored { octets } => {
+                warn!(
+                    port = %self.port_name, %remote, %local, octets,
+                    "peer's XID names a receive limit below 256 octets; keeping 256"
+                );
+            }
             Indication::DataRequestRejected { pid, data } => {
                 // The window is full or the peer is busy.  We keep the
                 // piece and offer it again when the window opens;

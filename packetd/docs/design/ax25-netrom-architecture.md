@@ -894,12 +894,24 @@ XID frames hold operational parameters in ISO 8885 TLV encoding:
 FI (0x82) + GI (0x80) + 2-byte group length + PI/PL/PV tuples.
 
 `XidParams` captures the negotiable parameters:
-- Classes of Procedures (PI 0x02): balanced ABM, mod-128 capability
-- HDLC Optional Functions (PI 0x03): REJ, SREJ support
+- Classes of Procedures (PI 0x02): balanced ABM, half duplex
+- HDLC Optional Functions (PI 0x03): REJ, SREJ, the modulus
 - I-field length receive (PI 0x06): max info octets (in bits on wire)
 - Window size receive (PI 0x08): max outstanding I-frames
 - Ack timer (PI 0x09): T1 suggestion in milliseconds
 - Retries (PI 0x0A): N2
+
+A numeric field (figure 4.5's type B) is as many octets as its PL
+says, most significant first, and one of up to four is read: JNOS2's
+`sendxid` sends PI 5, 6 and 9 in two octets, and LinBPQ its PI 6 in
+two (`L2Code.c`, `L2SENDXID`).  A PL of zero is the default.  The
+classes are read either way round, as the HDLC field is, balanced ABM
+deciding: LinBPQ sends them 0x00 0x21.
+
+A peer's receive limit (PI 6) below AX.25 v2.0's 256 octets is not
+credible: the link keeps 256, and the link thread logs the peer's call
+and the value it named at warn (`Indication::ReceiveLimitIgnored`,
+ukza-831.96.43).  Taking one at its word would cut every frame to it.
 
 `XidParams::negotiate(&self, peer)` produces `NegotiatedParams` using:
 - Sizes: min(ours, theirs) — honor receiver limits

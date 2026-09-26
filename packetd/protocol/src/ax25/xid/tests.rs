@@ -105,15 +105,15 @@ fn negotiate_uses_min_window() {
 #[test]
 fn negotiate_uses_min_i_field() {
     let ours = XidParams {
-        i_field_length_rx: 256,
+        i_field_length_rx: 1024,
         ..v22_params()
     };
     let theirs = XidParams {
-        i_field_length_rx: 128,
+        i_field_length_rx: 512,
         ..v22_params()
     };
     let result = ours.negotiate(&theirs);
-    assert_eq!(result.max_info_len, 128);
+    assert_eq!(result.max_info_len, 512);
 }
 
 #[test]
@@ -326,6 +326,101 @@ fn an_empty_group_leaves_the_default_set() {
             retries: 10,
             can_compress: false,
         })
+    );
+}
+
+/// What JNOS2's `sendxid` (lapb.c) puts in an XID at its defaults:
+/// classes and HDLC functions in the figure's order, then PI 5, 6 and 9
+/// as two-octet numbers, most significant first.  Its PI 6 is its
+/// receive buffer in bits (`Axwindow`, 2048 octets), PI 7 and 8 are
+/// `Maxframe` (1), PI 9 is its T1 (4000 here) and PI 10 is N2 (10).
+const JNOS2_XID: [u8; 34] = [
+    0x82, 0x80, 0x00, 0x1E, //
+    0x02, 0x02, 0x21, 0x00, //
+    0x03, 0x03, 0x82, 0xA8, 0x02, //
+    0x05, 0x02, 0x08, 0x00, //
+    0x06, 0x02, 0x40, 0x00, //
+    0x07, 0x01, 0x01, //
+    0x08, 0x01, 0x01, //
+    0x09, 0x02, 0x0F, 0xA0, //
+    0x0A, 0x01, 0x0A,
+];
+
+/// A numeric field is as many octets as its length says, not four
+/// (figure 4.5's N): JNOS2 sends two, and LinBPQ sends its PI 6 in two
+/// (ukza-831.96.43).
+#[test]
+fn a_jnos2_xid_reads_as_it_was_written() {
+    assert_eq!(
+        XidParams::parse(&JNOS2_XID),
+        Ok(XidParams {
+            classes: Classes::ABM | Classes::HALF_DUPLEX,
+            hdlc_options: HdlcOptions::ALWAYS | HdlcOptions::REJ | HdlcOptions::MOD128,
+            i_field_length_rx: 2048,
+            window_size_rx: 1,
+            ack_timer_ms: 4000,
+            retries: 10,
+            can_compress: false,
+        })
+    );
+}
+
+/// Against JNOS2 the I field is ours, the smaller, and the window its.
+#[test]
+fn negotiating_with_jnos2_keeps_our_i_field() {
+    let ours = XidParams::from_params(&NegotiatedParams::defaults_at(Modulus::Mod128));
+    let theirs = XidParams::parse(&JNOS2_XID).unwrap();
+    assert_eq!(
+        ours.negotiate(&theirs),
+        NegotiatedParams {
+            window_size: WindowSize::new(1, Modulus::Mod128).unwrap(),
+            max_info_len: 256,
+            ack_timeout: Duration::from_millis(4000),
+            resp_delay: Duration::from_millis(500),
+            idle_timeout: Duration::from_secs(180),
+            max_retries: 10,
+            xid_max_retries: NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
+            reject_mode: RejectMode::Rej,
+            compression: false,
+        }
+    );
+}
+
+/// An XID whose PI 6 is `octets`, in a four-octet field.
+fn receive_limit_of(octets: u32) -> Vec<u8> {
+    let mut data = vec![0x82, 0x80, 0x00, 0x06, PI_I_FIELD_LENGTH_RX, 4];
+    data.extend_from_slice(&(octets * 8).to_be_bytes());
+    data
+}
+
+/// A receive limit below AX.25 v2.0's 256 octets is not believed: the
+/// link keeps 256.  One of 256 is taken as it is.
+#[test]
+fn a_receive_limit_below_256_octets_is_taken_as_256() {
+    let ours = XidParams::from_params(&NegotiatedParams::v2_0_defaults());
+    let small = XidParams::parse(&receive_limit_of(128)).unwrap();
+    let default = XidParams::parse(&receive_limit_of(256)).unwrap();
+    assert_eq!(
+        (small.i_field_length_rx, default.i_field_length_rx),
+        (128, 256)
+    );
+    assert_eq!(
+        (
+            ours.negotiate(&small).max_info_len,
+            ours.negotiate(&default).max_info_len
+        ),
+        (256, 256)
+    );
+}
+
+/// LinBPQ writes its classes most significant octet first, 0x00 0x21;
+/// balanced ABM, at one always, says which way round a field is.
+#[test]
+fn classes_read_either_way_round() {
+    let linbpq = [0x82, 0x80, 0x00, 0x04, PI_CLASSES, 2, 0x00, 0x21];
+    assert_eq!(
+        XidParams::parse(&linbpq).unwrap().classes,
+        Classes::ABM | Classes::HALF_DUPLEX
     );
 }
 

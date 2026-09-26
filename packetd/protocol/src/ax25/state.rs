@@ -233,6 +233,12 @@ pub enum Indication {
     /// answered DM.  Where the link was up it is down: the peer
     /// asked to continue in a version this link does not speak.
     ConnectRefused,
+    /// The peer's XID named a receive limit below AX.25 v2.0's 256
+    /// octets, which is not credible, and the link keeps 256.
+    ReceiveLimitIgnored {
+        /// The limit the peer named, in octets.
+        octets: u16,
+    },
 }
 
 impl Indication {
@@ -1594,16 +1600,15 @@ impl Connected {
     /// same.  The modulus is not reopened: SABM(E) settled it, and a
     /// proposal that disagrees with it, or cannot be read, gets the
     /// defaults at it.
-    pub(crate) fn on_xid_command(&mut self, ctx: &mut LinkContext, frame: &Frame) {
+    pub(crate) fn on_xid_command(&mut self, ctx: &mut LinkContext, frame: &Frame) -> WindowEffects {
         let modulus = ctx.params.modulus();
         let our_xid = super::xid::XidParams::from_params(&ctx.params);
-        let agreed = match super::xid::XidParams::parse(&frame.info) {
-            Ok(peer_xid) => match our_xid.negotiate(&peer_xid) {
-                agreed if agreed.modulus() == modulus => agreed,
-                _ => NegotiatedParams::defaults_at(modulus),
-            },
-            Err(_) => NegotiatedParams::defaults_at(modulus),
-        };
+        let peer = super::xid::XidParams::parse(&frame.info).ok();
+        let agreed = peer
+            .as_ref()
+            .map(|peer| our_xid.negotiate(peer))
+            .filter(|agreed| agreed.modulus() == modulus)
+            .unwrap_or_else(|| NegotiatedParams::defaults_at(modulus));
         ctx.params = ctx.params.settled(agreed);
         // Applying them replaces the windows, which starts V(S) and
         // V(R) over and drops what is queued.  That is right for a
@@ -1627,6 +1632,10 @@ impl Connected {
         let mut answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame);
         answer.info = Bytes::from(super::xid::XidParams::from_params(&ctx.params).encode());
         self.windows.tx.push(answer);
+        WindowEffects {
+            indications: peer.as_ref().map_or_else(Vec::new, doubted),
+            ..WindowEffects::NONE
+        }
     }
 }
 
@@ -1981,6 +1990,15 @@ fn response_s(ctx: &LinkContext, kind: SupervisoryKind, nr: Seq) -> Frame {
     Frame::response_s(ctx.remote_id, ctx.local_id, kind, nr, Final::NotFinal)
 }
 
+/// What a peer's XID leaves the session to be told: a receive limit
+/// it named that is not believed.
+fn doubted(peer: &super::xid::XidParams) -> Vec<Indication> {
+    peer.ignored_receive_limit()
+        .map(|octets| Indication::ReceiveLimitIgnored { octets })
+        .into_iter()
+        .collect()
+}
+
 fn command_u(ctx: &LinkContext, kind: UnnumberedKind) -> Frame {
     Frame::command_u(ctx.remote_id, ctx.local_id, kind, Poll::Poll)
 }
@@ -2318,20 +2336,24 @@ impl XidSent {
             return no_negotiation(ctx);
         };
         ctx.params = ctx.params.settled(ours.negotiate(&peer));
+        let told = |effects: Effects| Effects {
+            indications: doubted(&peer),
+            ..effects
+        };
         match ctx.params.modulus() {
             Modulus::Mod128 => ConnectRequestResult::Sabme(
                 SabmeSent {
                     retry_count: 0,
                     asked: PhantomData,
                 },
-                ask(ctx, UnnumberedKind::Sabme),
+                told(ask(ctx, UnnumberedKind::Sabme)),
             ),
             Modulus::Mod8 => ConnectRequestResult::Sabm(
                 SabmSent {
                     retry_count: 0,
                     asked: PhantomData,
                 },
-                ask(ctx, UnnumberedKind::Sabm),
+                told(ask(ctx, UnnumberedKind::Sabm)),
             ),
         }
     }

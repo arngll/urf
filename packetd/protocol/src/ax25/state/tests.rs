@@ -2853,13 +2853,16 @@ fn an_xid_command_is_answered_with_what_both_agree_on() {
     let mut ctx = LinkContext::new(
         station::Id::try_from("NJ7P").unwrap(),
         station::Id::try_from("N7LEM").unwrap(),
-        NegotiatedParams::defaults_at(Modulus::Mod128),
+        NegotiatedParams {
+            max_info_len: 1024,
+            ..NegotiatedParams::defaults_at(Modulus::Mod128)
+        },
         std::num::NonZeroU32::new(1200).unwrap(),
     );
     let mut conn = Connected::initial(RejectMode::Rej, ctx.params.window_size);
     let proposed = NegotiatedParams::from(Configured {
         window_size: Mod8Window::new(2).unwrap(),
-        max_info_len: NonZeroU16::new(128).unwrap(),
+        max_info_len: NonZeroU16::new(512).unwrap(),
         ..Configured::default()
     });
     let proposed = proposed.at(Modulus::Mod128);
@@ -2871,9 +2874,9 @@ fn an_xid_command_is_answered_with_what_both_agree_on() {
     );
     xid.info = Bytes::from(super::super::xid::XidParams::from_params(&proposed).encode());
 
-    conn.on_xid_command(&mut ctx, &xid);
+    assert_eq!(conn.on_xid_command(&mut ctx, &xid), WindowEffects::NONE);
     assert_eq!(ctx.params.window_size.get(), 2, "the smaller window");
-    assert_eq!(ctx.params.max_info_len, 128, "the smaller I-field");
+    assert_eq!(ctx.params.max_info_len, 512, "the smaller I-field");
     assert_eq!(ctx.params.modulus(), Modulus::Mod128);
     assert_eq!(
         conn.windows.rx.capacity(),
@@ -3593,7 +3596,10 @@ fn an_xid_command_asking_for_another_modulus_gets_the_defaults_at_the_links_own(
     );
     xid.info = Bytes::from(super::super::xid::XidParams::from_params(&proposed).encode());
 
-    conn.on_xid_command(&mut ctx, &xid);
+    assert_eq!(
+        conn.on_xid_command(&mut ctx, &xid).indications,
+        vec![Indication::ReceiveLimitIgnored { octets: 128 }]
+    );
     assert_eq!(
         ctx.params,
         NegotiatedParams {
@@ -3631,15 +3637,53 @@ fn t1_lengthens_to_the_round_trips_the_link_measures() {
 /// are what the negotiation settled.
 #[test]
 fn a_link_fills_and_compresses_as_its_negotiation_settled() {
-    let mut ctx = ctx_with(NegotiatedParams::v2_0_defaults().with_compression(true));
-    assert_eq!(ctx.max_info_len(), 256);
+    let mut ctx = ctx_with(
+        NegotiatedParams::from(Configured {
+            max_info_len: NonZeroU16::new(512).unwrap(),
+            ..Configured::default()
+        })
+        .with_compression(true),
+    );
+    assert_eq!(ctx.max_info_len(), 512);
     assert!(ctx.compression());
 
+    let peer = NegotiatedParams::from(Configured {
+        max_info_len: NonZeroU16::new(300).unwrap(),
+        ..Configured::default()
+    });
+    let _ = XidSent { retry_count: 0 }.on_xid_response(&mut ctx, &xid_response_saying(&peer));
+    assert_eq!(ctx.max_info_len(), 300);
+    assert!(!ctx.compression(), "the peer does not compress");
+}
+
+/// A peer that says it receives less than AX.25 v2.0's 256 octets is
+/// not believed, and the link says so, to be logged (ukza-831.96.43).
+#[test]
+fn a_receive_limit_that_is_not_believed_is_told() {
     let peer = NegotiatedParams::from(Configured {
         max_info_len: NonZeroU16::new(128).unwrap(),
         ..Configured::default()
     });
-    let _ = XidSent { retry_count: 0 }.on_xid_response(&mut ctx, &xid_response_saying(&peer));
-    assert_eq!(ctx.max_info_len(), 128);
-    assert!(!ctx.compression(), "the peer does not compress");
+    let mut ctx = test_ctx();
+    let ConnectRequestResult::Sabme(_, effects) =
+        XidSent { retry_count: 0 }.on_xid_response(&mut ctx, &xid_response_saying(&peer))
+    else {
+        panic!("a SABME");
+    };
+    assert_eq!(ctx.params.max_info_len, 256);
+    assert_eq!(
+        effects.indications,
+        vec![Indication::ReceiveLimitIgnored { octets: 128 }]
+    );
+
+    let mut ctx = ctx_with(NegotiatedParams::defaults_at(Modulus::Mod128));
+    let mut conn = Connected::initial(RejectMode::Rej, ctx.params.window_size);
+    let mut xid = inbound_u_frame(UnnumberedKind::Xid, true);
+    xid.info = Bytes::from(super::super::xid::XidParams::from_params(&peer).encode());
+    let effects = conn.on_xid_command(&mut ctx, &xid);
+    assert_eq!(ctx.params.max_info_len, 256);
+    assert_eq!(
+        effects.indications,
+        vec![Indication::ReceiveLimitIgnored { octets: 128 }]
+    );
 }

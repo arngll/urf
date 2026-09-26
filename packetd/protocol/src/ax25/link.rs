@@ -776,8 +776,8 @@ fn unnumbered_on(
             // Nothing of ours is ever out here: 6.3.2 has
             // the negotiation happen before the connection
             // is made, and XidSent is where it happens.
-            connected.on_xid_command(ctx, frame);
-            (stay(connected), Effects::EMPTY)
+            let out = connected.on_xid_command(ctx, frame);
+            (stay(connected), out.into())
         }
         // A UA on a link that is already the answer to a
         // request: error C, "unexpected UA in states 3, 4 or

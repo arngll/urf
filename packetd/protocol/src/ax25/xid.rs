@@ -35,6 +35,10 @@ const PI_RETRIES: u8 = 0x0A;
 const PI_CAN_COMPRESS: u8 = 0x10;
 const PI_COMPRESS_OK: u8 = 0x11;
 
+/// AX.25 v2.0's I field, 256 octets: the least receive limit a peer
+/// is believed to have.
+const LEAST_RECEIVE_LIMIT: u16 = 256;
+
 bitflags! {
     /// Classes of Procedures (PI 0x02), two octets, from figure 4.5:
     /// bit 0 balanced ABM is always one, bits 1-4 and 7-15 are always
@@ -118,6 +122,28 @@ fn octets_to_bits([a, b, c]: [u8; 3]) -> HdlcOptions {
     } else {
         forward
     }
+}
+
+/// Classes of procedures, read either way round as the HDLC field is:
+/// balanced ABM, at one always, decides.  LinBPQ sends 0x00 0x21.
+fn octets_to_classes([a, b]: [u8; 2]) -> Classes {
+    let forward = Classes::from_bits_retain(u16::from_le_bytes([a, b]));
+    let reversed = Classes::from_bits_retain(u16::from_be_bytes([a, b]));
+    if !forward.contains(Classes::ABM) && reversed.contains(Classes::ABM) {
+        reversed
+    } else {
+        forward
+    }
+}
+
+/// A numeric field's value (figure 4.5's type B): its octets, most
+/// significant first, however many there are up to four.  None where
+/// there are none, which is the default, or more than fit.
+fn number(pv: &[u8]) -> Option<u32> {
+    (1..=4).contains(&pv.len()).then(|| {
+        pv.iter()
+            .fold(0, |value, &octet| value << 8 | u32::from(octet))
+    })
 }
 
 /// Error returned when XID info bytes cannot be parsed.
@@ -262,22 +288,41 @@ impl XidParams {
     /// value; the wrong shape, or an unknown identifier, says nothing.
     fn set(&mut self, pi: u8, pv: &[u8]) {
         match (pi, pv) {
-            (PI_CLASSES, &[lo, hi, ..]) => {
-                self.classes = Classes::from_bits_retain(u16::from_le_bytes([lo, hi]));
-            }
+            (PI_CLASSES, &[a, b, ..]) => self.classes = octets_to_classes([a, b]),
             (PI_HDLC_OPTIONS, &[a, b, c, ..]) => self.hdlc_options = octets_to_bits([a, b, c]),
-            (PI_I_FIELD_LENGTH_RX, &[a, b, c, d, ..]) => {
-                let bits = u32::from_be_bytes([a, b, c, d]);
-                self.i_field_length_rx = u16::try_from(bits / 8).unwrap_or(u16::MAX);
-            }
             (PI_WINDOW_SIZE_RX, &[window, ..]) => self.window_size_rx = window,
-            (PI_ACK_TIMER, &[a, b, c, d, ..]) => {
-                self.ack_timer_ms = u32::from_be_bytes([a, b, c, d]);
-            }
-            (PI_RETRIES, &[retries, ..]) => self.retries = retries,
             (PI_CAN_COMPRESS | PI_COMPRESS_OK, _) => self.can_compress = true,
+            _ => self.set_number(pi, pv),
+        }
+    }
+
+    /// One numeric item's parameter, by its identifier; a value of no
+    /// octets, or more than four, says nothing.
+    fn set_number(&mut self, pi: u8, pv: &[u8]) {
+        let Some(value) = number(pv) else {
+            return;
+        };
+        match pi {
+            PI_I_FIELD_LENGTH_RX => {
+                self.i_field_length_rx = u16::try_from(value / 8).unwrap_or(u16::MAX);
+            }
+            PI_ACK_TIMER => self.ack_timer_ms = value,
+            PI_RETRIES => self.retries = u8::try_from(value).unwrap_or(u8::MAX),
             _ => {}
         }
+    }
+
+    /// The most the peer says it can receive, unless that is less than
+    /// AX.25 v2.0's default: a limit below it is not credible.
+    fn credible_receive_limit(&self) -> u16 {
+        self.i_field_length_rx.max(LEAST_RECEIVE_LIMIT)
+    }
+
+    /// The receive limit this XID names, where it is one
+    /// [`credible_receive_limit`](Self::credible_receive_limit) does
+    /// not believe.
+    pub(crate) fn ignored_receive_limit(&self) -> Option<u16> {
+        (self.i_field_length_rx < LEAST_RECEIVE_LIMIT).then_some(self.i_field_length_rx)
     }
 
     /// Encode to XID info field bytes.
@@ -349,7 +394,7 @@ impl XidParams {
 
         NegotiatedParams {
             window_size,
-            max_info_len: self.i_field_length_rx.min(peer.i_field_length_rx),
+            max_info_len: self.i_field_length_rx.min(peer.credible_receive_limit()),
             ack_timeout: Duration::from_millis(u64::from(self.ack_timer_ms.max(peer.ack_timer_ms))),
             resp_delay: Duration::from_millis(500),
             idle_timeout: Duration::from_secs(180),
