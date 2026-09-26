@@ -236,7 +236,7 @@ impl ForwardEngine {
                     Proposal::Message(m) => {
                         self.filters.what_to_do(&filters::Message {
                             kind: m.msg_type,
-                            from: &m.from,
+                            from: &m.from.to_string(),
                             to: m.to.as_str(),
                             at: m.at_bbs.as_ref().map_or("", message::At::as_str),
                             bid: Some(&m.bid),
@@ -275,7 +275,7 @@ impl ForwardEngine {
         let body_text = String::from_utf8_lossy(&body);
         let filter_result = self.filters.what_to_do(&filters::Message {
             kind: msg_type,
-            from: &from,
+            from: &from.to_string(),
             to: to.as_str(),
             at: at_bbs.as_ref().map_or("", message::At::as_str),
             bid: bid.as_ref(),

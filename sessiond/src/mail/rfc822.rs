@@ -98,8 +98,15 @@ fn mailbox(name: &str, call: &str, node_id: &station::Id) -> String {
     field(name, &Address::new_address(None::<&str>, address(call, node_id)))
 }
 
-pub(crate) fn from(call: &str, node_id: &station::Id) -> String {
-    mailbox("From", call, node_id)
+pub(crate) fn sender_address(from: &message::Originator, node_id: &station::Id) -> String {
+    match from {
+        message::Originator::Station(sender) => address(sender, node_id),
+        message::Originator::Email(address) => address.to_string(),
+    }
+}
+
+pub(crate) fn from(originator: &message::Originator, node_id: &station::Id) -> String {
+    field("From", &Address::new_address(None::<&str>, sender_address(originator, node_id)))
 }
 
 fn to(dst: &message::Destination, node_id: &station::Id) -> String {

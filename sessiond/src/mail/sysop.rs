@@ -32,12 +32,12 @@ impl Address {
             Self::Mailbox => message::Recipient::from("SYSOP"),
             Self::Operator(operator) => message::Recipient::from(operator.as_str()),
         };
-        from_system(to, subject, body, now)
+        from_system(message::Destination::Station { to, at: None }, subject, body, now)
     }
 }
 
 pub(crate) fn from_system(
-    to: message::Recipient,
+    dst: message::Destination,
     subject: String,
     body: String,
     now: Timestamp,
@@ -46,7 +46,7 @@ pub(crate) fn from_system(
         id: message::Id(0),
         msg_type: message::Type::Personal,
         from: SYSTEM.into(),
-        dst: message::Destination::Station { to, at: None },
+        dst,
         bid: None,
         subject,
         body_length: body.len(),

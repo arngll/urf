@@ -13,7 +13,7 @@ use crate::types::station;
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Message<'a> {
     pub kind: message::Type,
-    pub from: &'a message::Sender,
+    pub from: &'a str,
     pub to: &'a str,
     pub at: &'a str,
     pub bid: Option<&'a message::Bid>,
@@ -103,13 +103,12 @@ mod tests {
     use message::Type::{Bulletin, Personal, Traffic};
     use std::sync::LazyLock;
 
-    static N7LEM: LazyLock<message::Sender> = LazyLock::new(|| "N7LEM".into());
     static BID: LazyLock<message::Bid> = LazyLock::new(|| message::Bid::new("1234_N7LEM").unwrap());
 
     fn message() -> Message<'static> {
         Message {
             kind: Personal,
-            from: &N7LEM,
+            from: "N7LEM",
             to: "W1AW",
             at: "W1AW.CT.USA.NA",
             bid: Some(&BID),
@@ -163,12 +162,12 @@ mod tests {
             assert_eq!(checking.what_to_do(&message), FilterResult::Reject, "{from:?}");
         }
         assert_eq!(
-            checking.what_to_do(&Message { from: &"SYSOP".into(), ..message() }),
+            checking.what_to_do(&Message { from: "SYSOP", ..message() }),
             FilterResult::Accept
         );
         let not_checking =
             MailFilterConfig { dont_check_from_call: true, ..MailFilterConfig::default() };
-        let message = Message { from: &"JOHN.DOE".into(), ..message() };
+        let message = Message { from: "JOHN.DOE", ..message() };
         assert_eq!(not_checking.what_to_do(&message), FilterResult::Accept);
     }
 
@@ -251,7 +250,7 @@ mod tests {
             ..MailFilterConfig::default()
         };
         assert_eq!(config.what_to_do(&message()), FilterResult::Accept, "the from does not match");
-        let theirs = Message { from: &"VK2DOT".into(), ..message() };
+        let theirs = Message { from: "VK2DOT", ..message() };
         assert_eq!(config.what_to_do(&theirs), FilterResult::Reject);
     }
 

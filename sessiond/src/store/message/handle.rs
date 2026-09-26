@@ -534,7 +534,7 @@ fn do_create_message(
         params![
             id_val,
             msg_type,
-            header.from.as_str(),
+            header.from.to_string(),
             dst.to,
             dst.at,
             header.bid.as_ref().map_or("", message::Bid::as_str),

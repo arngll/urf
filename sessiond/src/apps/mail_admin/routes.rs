@@ -143,7 +143,7 @@ async fn handle_msg_list(
         .rev()
         .filter(|h| {
             wanted.is_empty()
-                || h.from.contains(&wanted)
+                || h.from.to_string().to_uppercase().contains(&wanted)
                 || h.dst.to_string().to_uppercase().contains(&wanted)
                 || h.bid.as_ref().is_some_and(|bid| bid.to_uppercase().contains(&wanted))
                 || h.subject.to_uppercase().contains(&wanted)

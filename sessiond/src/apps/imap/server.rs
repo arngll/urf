@@ -602,7 +602,7 @@ fn current_flags(msg: &MailboxMessage) -> Vec<FlagFetch<'static>> {
 }
 
 fn build_envelope(msg: &MailboxMessage, node_id: &station::Id) -> MessageDataItem<'static> {
-    let from_addr = make_address(&msg.header.from, node_id);
+    let from_addr = envelope_from(&msg.header.from, node_id);
     let to_addr = envelope_to(&msg.header.dst, node_id);
     let date = string_to_nstring(&rfc822::date(msg.header.created));
     let subject = string_to_nstring(&msg.header.subject);
@@ -631,6 +631,13 @@ fn build_internal_date(msg: &MailboxMessage) -> MessageDataItem<'static> {
         DateTime::try_from(created)
             .unwrap_or_else(|_| DateTime::unvalidated(chrono::DateTime::UNIX_EPOCH.fixed_offset())),
     )
+}
+
+fn envelope_from(from: &message::Originator, node_id: &station::Id) -> Address<'static> {
+    match from {
+        message::Originator::Station(sender) => make_address(sender, node_id),
+        message::Originator::Email(address) => mailbox(address.local(), address.domain()),
+    }
 }
 
 fn envelope_to(dst: &message::Destination, node_id: &station::Id) -> Address<'static> {

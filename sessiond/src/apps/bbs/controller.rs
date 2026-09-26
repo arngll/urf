@@ -121,10 +121,7 @@ impl Bbs {
         let subject = super::format::prefixed(&content.header.subject, "Re:");
         let composition = Composition {
             kind: message::Type::Personal,
-            dst: message::Destination::Station {
-                to: content.header.from.as_str().into(),
-                at: None,
-            },
+            dst: (&content.header.from).into(),
             subject: Some(subject),
         };
         self.composing = Some(composition.clone());
@@ -213,7 +210,7 @@ impl Bbs {
             Selection::New => keep(&|h| h.id > self.last_listed),
             Selection::Mine => keep(&|h| h.dst.names(self.operator.as_str())),
             Selection::Ids(ids) => keep(&|h| ids.contains(&h.id)),
-            Selection::From(call) => keep(&|h| h.from == *call),
+            Selection::From(call) => keep(&|h| h.from.is(call)),
             Selection::To(call) => keep(&|h| h.dst.names(call)),
             Selection::At(bbs) => keep(
                 &|h| matches!(&h.dst, message::Destination::Station { at: Some(at), .. } if at.is_named(bbs)),
@@ -323,8 +320,8 @@ impl Bbs {
     /// operator their own.
     pub(crate) fn kill(&self, id: message::Id) -> Result<KillResult, StoreError> {
         let header = self.messages.get_header(id)?.ok_or(StoreError::NotFound(id))?;
-        let own = header.from.eq_ignore_ascii_case(self.operator.as_str())
-            || header.dst.names(self.operator.as_str());
+        let own =
+            header.from.is(self.operator.as_str()) || header.dst.names(self.operator.as_str());
         if !(self.is_sysop || own) {
             return Ok(KillResult::NotYours);
         }
@@ -334,8 +331,8 @@ impl Bbs {
 
     pub(crate) fn unkill(&self, id: message::Id) -> Result<UnkillResult, StoreError> {
         let header = self.messages.get_header(id)?.ok_or(StoreError::NotFound(id))?;
-        let own = header.from.eq_ignore_ascii_case(self.operator.as_str())
-            || header.dst.names(self.operator.as_str());
+        let own =
+            header.from.is(self.operator.as_str()) || header.dst.names(self.operator.as_str());
         if !(self.is_sysop || own) {
             return Ok(UnkillResult::NotYours);
         }
@@ -416,7 +413,7 @@ impl Bbs {
         let columns = dst.columns();
         let filter_result = self.config.filters.what_to_do(&filters::Message {
             kind: msg_type,
-            from: &self.operator.as_str().into(),
+            from: self.operator.as_str(),
             to: &columns.to,
             at: &columns.at,
             bid: bid.as_ref(),

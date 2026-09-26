@@ -58,9 +58,9 @@ impl ListFilter {
             Self::B => h.msg_type == message::Type::Bulletin,
             Self::P => h.msg_type == message::Type::Personal,
             Self::T => h.msg_type == message::Type::Traffic,
-            Self::Mine => h.from.eq_ignore_ascii_case(caller) || h.dst.names(caller),
+            Self::Mine => h.from.is(caller) || h.dst.names(caller),
             Self::ToMe => h.dst.names(caller),
-            Self::FromMe => h.from.eq_ignore_ascii_case(caller),
+            Self::FromMe => h.from.is(caller),
         }
     }
 

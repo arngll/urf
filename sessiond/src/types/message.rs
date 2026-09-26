@@ -219,6 +219,76 @@ macro_rules! written_word {
 written_word!(Recipient);
 written_word!(Sender);
 
+fn after_smtp(text: &str) -> Option<&str> {
+    let mut input = text;
+    let smtp: Result<&str, ContextError> = Caseless("SMTP:").parse_next(&mut input);
+    smtp.ok().map(|_| input)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
+pub enum Originator {
+    Station(Sender),
+    Email(email::Address),
+}
+
+impl Default for Originator {
+    fn default() -> Self {
+        Self::Station(Sender::default())
+    }
+}
+
+impl Originator {
+    pub(crate) fn is(&self, station: &str) -> bool {
+        matches!(self, Self::Station(sender) if sender.is(station))
+    }
+}
+
+impl From<&str> for Originator {
+    fn from(text: &str) -> Self {
+        match after_smtp(text).map(str::parse) {
+            Some(Ok(address)) => Self::Email(address),
+            _ => Self::Station(text.into()),
+        }
+    }
+}
+
+impl From<String> for Originator {
+    fn from(text: String) -> Self {
+        Self::from(text.as_str())
+    }
+}
+
+impl From<&station::Id> for Originator {
+    fn from(id: &station::Id) -> Self {
+        Self::Station(id.into())
+    }
+}
+
+impl From<Originator> for String {
+    fn from(originator: Originator) -> Self {
+        originator.to_string()
+    }
+}
+
+impl fmt::Display for Originator {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Station(sender) => fmt::Display::fmt(sender, f),
+            Self::Email(address) => f.pad(&format!("SMTP:{address}")),
+        }
+    }
+}
+
+impl From<&Originator> for Destination {
+    fn from(originator: &Originator) -> Self {
+        match originator {
+            Originator::Station(sender) => Self::Station { to: sender.into(), at: None },
+            Originator::Email(address) => Self::Email(address.clone()),
+        }
+    }
+}
+
 /// A reply goes to whoever sent the message.
 impl From<&Sender> for Recipient {
     fn from(sender: &Sender) -> Self {
@@ -248,10 +318,8 @@ impl Default for Destination {
 
 impl Destination {
     pub(crate) fn parse(text: &str) -> Result<Self, email::NotAnAddress> {
-        let mut input = text;
-        let smtp: Result<&str, ContextError> = Caseless("SMTP:").parse_next(&mut input);
-        if smtp.is_ok() {
-            return Ok(Self::Email(input.parse()?));
+        if let Some(address) = after_smtp(text) {
+            return Ok(Self::Email(address.parse()?));
         }
         let (to, at) = parse_to_at(text);
         Ok(Self::Station { to, at })
@@ -473,8 +541,7 @@ pub(crate) struct Attachment {
 pub(crate) struct Header {
     pub id: Id,
     pub msg_type: Type,
-    /// Sender callsign.
-    pub from: Sender,
+    pub from: Originator,
     #[serde(flatten)]
     pub dst: Destination,
     /// Bulletin ID for dup detection; a message has one once it is
@@ -520,7 +587,7 @@ impl Header {
     pub(crate) fn readable_by(&self, operator: &station::Callsign, sysop: bool) -> bool {
         sysop
             || self.msg_type == Type::Bulletin
-            || self.from.eq_ignore_ascii_case(operator.as_str())
+            || self.from.is(operator.as_str())
             || self.dst.names(operator.as_str())
     }
 

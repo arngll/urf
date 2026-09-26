@@ -61,8 +61,8 @@ async fn a_held_message_is_noticed_to_sysop_or_to_the_station_callsign() {
         assert!(matches!(held, SendResult::Held(message::Id(1))), "{held:?}");
         let notice = t.messages.get_header(message::Id(2)).unwrap().expect("a notice");
         assert_eq!(
-            (notice.from.as_str(), notice.dst.to_string().as_str(), notice.subject.as_str()),
-            ("SYSTEM", noticed, "Held message 1")
+            (notice.from, notice.dst, notice.subject.as_str()),
+            ("SYSTEM".into(), crate::test_util::station(noticed, ""), "Held message 1")
         );
         assert_eq!(
             t.messages.read_body(message::Id(2)).unwrap(),
@@ -518,7 +518,7 @@ async fn list_from_filters_by_sender() {
 
     let headers = bbs.list(&message::Selection::From("W1AW".into())).unwrap();
     assert_eq!(headers.len(), 1);
-    assert_eq!(headers[0].from, "W1AW");
+    assert_eq!(headers[0].from.to_string(), "W1AW");
 }
 
 // ── list_to ──────────────────────────────────────────────
@@ -682,12 +682,17 @@ async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
 }
 
 #[tokio::test]
-#[ignore = "usrv-6so.187.124"]
 async fn a_reply_to_an_email_sender_goes_to_the_address_as_written() {
     let (mut bbs, messages) = test_bbs("K1ABC");
     let from = "SMTP:john.wiseman@ntlworld.com";
-    let header =
-        crate::test_util::header(0, message::Type::Personal, from, "K1ABC", "hello", tests_support::NOW);
+    let header = crate::test_util::header(
+        0,
+        message::Type::Personal,
+        from,
+        "K1ABC",
+        "hello",
+        tests_support::NOW,
+    );
     let id = messages.create_message(header, "body").unwrap();
 
     let Taken::Got(composing) = bbs.reply_to(id).unwrap() else { panic!("the message is there") };
@@ -712,7 +717,7 @@ async fn a_copy_goes_to_another_station_word_for_word() {
     assert_eq!(all.len(), 2);
     assert_eq!(all[1].dst, crate::test_util::station("VK2DOT", ""));
     assert_eq!(all[1].subject, "a notice");
-    assert_eq!(all[1].from, "K1ABC", "a copy is sent by whoever copied it");
+    assert_eq!(all[1].from.to_string(), "K1ABC", "a copy is sent by whoever copied it");
     let Read::Message(read) = bbs.read(all[1].id).unwrap() else { panic!("a copy is a message") };
     assert_eq!(read.body, "the body\nof it");
 }

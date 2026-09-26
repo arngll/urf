@@ -57,7 +57,20 @@ destination.  That also reads the rows written before this type, which
 kept the address upper-cased in `to_call` or `at_bbs`; their case is
 lost, and they read as it was stored.  No migration is needed.
 
+## The sender
+
+A message's sender, `message::Originator`, has the same choice: a
+station, or an email address.  A Winlink B2 message from the internet
+names its sender `From: SMTP:user@domain` (`lzhuf32.c` 1030-1043);
+LinBPQ keeps `SMTP:` as the sender and the address as written in
+`emailfrom`, and a reply goes to `SMTP:` and that address
+(`BBSUtilities.c` 5169-5173).  usrv reads such a sender as an email
+address that keeps its case, stores it as `SMTP:user@domain` in
+`from_call`, and a reply to it is an email destination.  It writes the
+address back in a B2 `From:`, as LinBPQ does (`FBBRoutines.c`
+1780-1781), and `SMTP:` alone in an FA or FB proposal's From field,
+which holds six characters.
+
 ## Out of scope
 
-An inbound B2 message from an `SMTP:` sender (usrv-6so.187.124) and
-the SMTP server's recipients (usrv-6so.187.125) still name stations.
+The SMTP server's recipients (usrv-6so.187.125) still name stations.

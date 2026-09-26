@@ -255,7 +255,7 @@ async fn deliver_inbound(forward: Option<&ForwardHandle>, email: &ReceivedEmail,
 
     let delivery = crate::mail::Delivery {
         msg_type: routing.msg_type,
-        from: from_call,
+        from: message::Originator::Station(from_call),
         to: routing.to,
         at_bbs: routing.at,
         bid: Some(bid),
@@ -378,7 +378,7 @@ fn collect_queued_outbound(
                 .collect();
 
             let domain = &config.my_domain;
-            let from_email = format!("{}@{domain}", header.from.to_ascii_lowercase());
+            let from_email = from_email(&header.from, domain);
 
             entries.push(IspOutbound {
                 msg_id: header.id,
@@ -475,6 +475,13 @@ struct IspOutbound {
 /// Returns the destination email address, or `None` if not an email destination.
 /// Messages addressed to the `remote_email` domain or with an `@` in the AT field
 /// are candidates for ISP forwarding.
+fn from_email(from: &message::Originator, domain: &str) -> String {
+    match from {
+        message::Originator::Station(sender) => format!("{}@{domain}", sender.to_ascii_lowercase()),
+        message::Originator::Email(address) => address.to_string(),
+    }
+}
+
 fn resolve_outbound_email(
     dst: &message::Destination,
     remote_email: Option<&str>,

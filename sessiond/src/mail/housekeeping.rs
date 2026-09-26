@@ -162,7 +162,7 @@ fn named(overrides: &[LifetimeOverride], call: &str) -> Option<SignedDuration> {
 impl HousekeepingConfig {
     fn bulletin_life(&self, header: &message::Header) -> SignedDuration {
         let columns = header.dst.columns();
-        named(&self.lifetime_from, &header.from)
+        named(&self.lifetime_from, &header.from.to_string())
             .or_else(|| named(&self.lifetime_to, &columns.to))
             .or_else(|| named(&self.lifetime_at, &columns.at))
             .unwrap_or(self.bulletin)
@@ -224,7 +224,7 @@ pub(crate) fn expire(
         if header.msg_type == message::Type::Personal
             && matches!(stage(header, queued), Stage::Waiting | Stage::Queued)
             && !header.delivered
-            && header.from != sysop::SYSTEM
+            && !header.from.is(sysop::SYSTEM)
         {
             expiry.non_delivery_reports.push(non_delivery_report(header, now));
         }

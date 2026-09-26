@@ -52,8 +52,7 @@ pub struct Message {
     pub format: Kind,
     /// Message type: Personal, Bulletin, or Traffic.
     pub msg_type: message::Type,
-    /// Originating callsign.
-    pub from: message::Sender,
+    pub from: message::Originator,
     /// Destination callsign or bulletin category.
     pub to: message::Recipient,
     /// Destination BBS hierarchical address (e.g. `NOAM`).
@@ -266,12 +265,19 @@ pub(crate) fn encode_proposal_line(p: &Proposal) -> String {
             "{} {} {} {} {} {} {}",
             m.format.as_str(),
             m.msg_type.as_char(),
-            m.from,
+            proposed_from(&m.from),
             m.at_bbs.as_deref().unwrap_or(""),
             m.to,
             m.bid,
             m.size,
         ),
+    }
+}
+
+fn proposed_from(from: &message::Originator) -> &str {
+    match from {
+        message::Originator::Station(sender) => sender.as_str(),
+        message::Originator::Email(_) => "SMTP:",
     }
 }
 

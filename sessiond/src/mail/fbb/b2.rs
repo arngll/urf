@@ -52,8 +52,7 @@ pub(crate) struct Em {
     pub date: Timestamp,
     /// Message type.
     pub msg_type: message::Type,
-    /// Sender callsign.
-    pub from: message::Sender,
+    pub from: message::Originator,
     /// Destination callsign or bulletin category.
     pub to: message::Recipient,
     /// Message subject.
@@ -125,7 +124,7 @@ impl Em {
             mid: None,
             date: Timestamp::UNIX_EPOCH,
             msg_type: message::Type::Personal,
-            from: message::Sender::default(),
+            from: message::Originator::default(),
             to: message::Recipient::default(),
             subject: String::new(),
             mbo: String::new(),
@@ -427,7 +426,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.187.124"]
     fn an_smtp_sender_keeps_the_address_as_written_both_ways() {
         let c_output = b"MID: XR88I1J160EB\r\nDate: 2009/07/25 18:17\r\nType: Private\r\nFrom: SMTP:john.wiseman@ntlworld.com\r\nTo: G8BPQ\r\nSubject: RE: RMS Test Message\r\nMbo: SMTP\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: 8bit\r\nBody: 13\r\n\r\nHello, World!";
         let em = Em::parse(c_output).unwrap();
@@ -445,7 +443,7 @@ mod tests {
                 mid: message::Bid::new("XR88I1J160EB"),
                 date: at(2009, 7, 25, 18, 17),
                 msg_type: message::Type::Personal,
-                from: "SMTP:JOHN.WISEMAN@NTLWORLD.COM".into(),
+                from: "SMTP:john.wiseman@ntlworld.com".into(),
                 to: "G8BPQ".into(),
                 subject: "RE: RMS Test Message".into(),
                 mbo: "SMTP".into(),

@@ -260,7 +260,7 @@ impl ForwardTask {
         let now = self.clock.now();
         let result = self.engine.receive_message(delivery, &self.messages, now);
         if let Ok(msg_id) = &result {
-            if let Some((from, to, body)) = wp_lookup {
+            if let Some((message::Originator::Station(from), to, body)) = wp_lookup {
                 update_wp_from_message(&self.wp, &from, &to, &body, now);
             }
             self.route(*msg_id);
@@ -907,26 +907,26 @@ mod tests {
         let headers = messages.all_headers().unwrap();
         let sent: Vec<_> = headers
             .iter()
-            .map(|h| (h.msg_type, h.from.as_str(), h.dst.clone(), h.subject.as_str()))
+            .map(|h| (h.msg_type, h.from.clone(), h.dst.clone(), h.subject.as_str()))
             .collect();
         assert_eq!(
             sent,
             [
                 (
                     message::Type::Personal,
-                    "SYSTEM",
+                    "SYSTEM".into(),
                     crate::test_util::station("SYSOP", ""),
                     "Housekeeping"
                 ),
                 (
                     message::Type::Bulletin,
-                    "N7LEM",
+                    "N7LEM".into(),
                     crate::test_util::station("WP", "W1AW"),
                     "WP Update"
                 ),
                 (
                     message::Type::Bulletin,
-                    "N7LEM",
+                    "N7LEM".into(),
                     crate::test_util::station("WP", "VK2DOT"),
                     "WP Update"
                 ),

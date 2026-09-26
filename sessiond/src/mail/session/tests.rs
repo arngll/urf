@@ -507,7 +507,7 @@ fn b2_receive_decompress_and_extract() {
     match &actions[0] {
         FwdAction::StoreMessage(Delivery { msg_type, from, to, bid, subject, body, .. }) => {
             assert_eq!(*msg_type, message::Type::Personal);
-            assert_eq!(from, "W1AW");
+            assert_eq!(from.to_string(), "W1AW");
             assert_eq!(to, "N7LEM");
             assert_eq!(bid.as_deref(), Some("BID_RX"));
             assert_eq!(subject, "Test B2 Message");

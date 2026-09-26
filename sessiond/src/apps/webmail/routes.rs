@@ -309,7 +309,8 @@ async fn handle_list(
                     true
                 } else {
                     let f = filter.to_ascii_uppercase();
-                    h.from.contains(&f) || h.dst.to_string().to_ascii_uppercase().contains(&f)
+                    h.from.to_string().to_ascii_uppercase().contains(&f)
+                        || h.dst.to_string().to_ascii_uppercase().contains(&f)
                 }
             })
             .collect();
@@ -625,11 +626,8 @@ async fn handle_reply(
     let quoted: String =
         content.body.lines().map(|line| format!("> {line}")).collect::<Vec<_>>().join("\n");
 
-    let reply_to = if header.from.eq_ignore_ascii_case(&caller) {
-        header.dst.to_string()
-    } else {
-        header.from.to_string()
-    };
+    let reply_to =
+        if header.from.is(&caller) { header.dst.to_string() } else { header.from.to_string() };
 
     let subject = crate::apps::bbs::format::prefixed(&header.subject, "Re:");
 

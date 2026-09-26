@@ -325,8 +325,8 @@ fn a_forwarded_message_held_is_noticed_to_the_station_callsign_when_configured()
 
     let notice = store.get_header(message::Id(id.0 + 1)).unwrap().expect("a notice");
     assert_eq!(
-        (notice.from.as_str(), notice.dst.to_string().as_str(), notice.subject.as_str()),
-        ("SYSTEM", "N7LEM", "Held message 1")
+        (notice.from, notice.dst, notice.subject.as_str()),
+        ("SYSTEM".into(), crate::test_util::station("N7LEM", ""), "Held message 1")
     );
     assert_eq!(store.read_body(notice.id).unwrap(), "Held message 1\nFrom VK2DOT to KZ2X: Offer\n");
 }
@@ -355,7 +355,7 @@ fn receive_message_creates_in_store() {
         .unwrap();
 
     let hdr = store.get_header(id).unwrap().unwrap();
-    assert_eq!(hdr.from, "VK2DOT");
+    assert_eq!(hdr.from.to_string(), "VK2DOT");
     assert_eq!(hdr.dst, crate::test_util::station("N7LEM", "NOAM"));
     assert_eq!(hdr.bid.as_deref(), Some("BID123"));
     assert!(store.has_bid(&message::Bid::new("BID123").unwrap()).unwrap());
@@ -837,7 +837,7 @@ fn a_housekeeping_run_reports_to_the_sysop_and_to_whoever_was_not_delivered_to()
     let all = store.all_headers().unwrap();
     let ndr =
         all.iter().find(|h| h.dst.names("K1ABC")).expect("its sender is told it was not delivered");
-    assert_eq!(ndr.from, "SYSTEM");
+    assert_eq!(ndr.from.to_string(), "SYSTEM");
     assert_eq!(ndr.subject, "NDR: Message 1 to VK2DOT undelivered");
     assert_eq!(
         store.read_body(ndr.id).unwrap(),

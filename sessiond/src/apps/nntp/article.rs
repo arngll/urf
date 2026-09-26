@@ -44,7 +44,7 @@ pub(crate) fn format_xover_line(
         "{}\t{}\t{}\t{}\t{}\t\t{}\t{}",
         article_num,
         one_line(&header.subject),
-        rfc822::address(&header.from, node_id),
+        rfc822::sender_address(&header.from, node_id),
         rfc822::date(header.created),
         rfc822::message_id(header.id, node_id),
         header.body_length,

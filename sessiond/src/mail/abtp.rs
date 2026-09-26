@@ -19,7 +19,7 @@ use crate::types::message;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Envelope {
-    pub from: message::Sender,
+    pub from: message::Originator,
     pub to: message::Recipient,
     #[serde(with = "message::blank_or")]
     pub at: Option<message::At>,
