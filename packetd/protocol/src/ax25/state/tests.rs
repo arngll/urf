@@ -3803,3 +3803,26 @@ fn a_negotiated_t1_is_what_the_link_waits() {
     .on_xid_response(&mut ctx, &xid_response_saying(&peer));
     assert_eq!(ctx.t1(), Duration::from_secs(10));
 }
+
+/// An XID on a link whose V(R) has come round to zero with a frame
+/// received and not yet taken keeps the windows: replacing them would
+/// drop the frame, which the peer was told it had (ukza-831.96.25).
+#[test]
+fn an_xid_after_a_wrap_keeps_a_frame_not_yet_taken() {
+    let mut ctx = test_ctx();
+    let mut conn = Connected::initial(RejectMode::Rej, WindowSize::new(7, Modulus::Mod8).unwrap());
+    for ns in 0..7 {
+        let _ = conn.on_i_frame(&ctx, &inbound_i_frame(ns, 0, b"taken"));
+        assert!(conn.take_rx_data(&ctx).is_some());
+    }
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(7, 0, b"unread"));
+    assert_eq!(conn.windows.rx.vr(), Seq::new(0, Modulus::Mod8).unwrap());
+    let _ = conn.take_frames();
+
+    let _ = conn.on_xid_command(&mut ctx, &inbound_u_frame(UnnumberedKind::Xid, true));
+
+    assert_eq!(
+        conn.take_rx_data(&ctx),
+        Some((super::super::Pid::NoLayer3, Bytes::from_static(b"unread")))
+    );
+}

@@ -896,13 +896,16 @@ impl Windows {
         self.tx.outstanding()
     }
 
-    /// True while nothing sequenced has passed either way and nothing
-    /// waits to go out.
+    /// True while nothing waits either way and both numberings stand at
+    /// zero, where new windows start them.
     ///
-    /// New windows start V(S) and V(R) over and drop what is queued,
-    /// so this is the one state in which replacing them loses nothing.
+    /// New windows start V(S) and V(R) over and drop what is queued
+    /// and what the session has not taken, so this is the one state in
+    /// which replacing them loses nothing.  V(R) back at zero after a
+    /// wrap with a frame not yet taken is not it (ukza-831.96.25).
     pub(crate) fn untouched(&self) -> bool {
-        self.tx.untouched() && self.rx.vr() == Seq::zero(self.rx.vr().modulus())
+        let zero = Seq::zero(self.rx.vr().modulus());
+        self.tx.untouched() && self.rx.read() == zero && self.rx.high() == zero
     }
 }
 

@@ -840,6 +840,11 @@ outstanding; the acknowledgment would then name a frame the link no
 longer owns.  What a new frame is built from lives in the context and
 takes effect either way.  The N(R) that showed this up had been
 tolerated, so the loss was invisible.
+Nor does one on a link whose V(R) has come round to zero with a frame
+received and not yet taken: `Windows::untouched` asks that the receive
+window be empty and read from zero too, which is what
+`ax25_connected.tla`'s `XidNegotiate` requires, and the model now lets
+a link in timer recovery answer one as the code does (ukza-831.96.25).
 
 The model is where the fallback was measured and where it was decided
 against.  It says the pair cannot have agreement on the modulus over a

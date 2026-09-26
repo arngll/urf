@@ -641,14 +641,20 @@ FinalResponse ==
 \* ================================================================
 
 \* XID changes window size (and potentially other params).
-\* Precondition: connection just established (tx_low=recv_read=tx_high=0, window empty).
-\* This models apply_negotiated_params in the Rust code.
+\* Precondition: nothing to lose -- both numberings at zero, the
+\* receive window empty and nothing outstanding or waiting to go out
+\* (Windows::untouched).  A link in timer recovery answers an XID as
+\* one that is up does (link.rs, unnumbered_on).  This models
+\* apply_negotiated_params in the Rust code; with anything to lose the
+\* windows stay as they are, which changes nothing here
+\* (ukza-831.96.25).
 XidNegotiate ==
-    /\ link_state = "Connected"
+    /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ tx_high = 0  /\ recv_read = 0  /\ tx_low = 0
     /\ RecvWindowEmpty
     /\ TxOutstanding = 0
+    /\ outbox_i = 0 /\ outbox_rr = 0 /\ outbox_other = 0
     /\ \E new_ws \in 1..MaxWindowSize :
         /\ new_ws # window_size
         /\ window_size' = new_ws
@@ -661,16 +667,13 @@ XidNegotiate ==
         /\ tx_head' = 0
     /\ tx_low' = 0
     /\ tx_high' = 0
-    /\ outbox_i' = 0
-    /\ outbox_rr' = 0
-    /\ outbox_other' = 0
     /\ decompress_buf' = 0
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<recv_read, flow_state, reject_exception,
                     link_state, retry_count,
                     peer_vs, peer_va,
                     compression_resets, peer_in_batch,
-                    delivered>>
+                    delivered, outbox_i, outbox_rr, outbox_other>>
     /\ UNCHANGED rejects
 
 \* ================================================================
