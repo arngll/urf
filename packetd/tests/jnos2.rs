@@ -309,10 +309,11 @@ async fn say_then_hear(listening: support::Listening, greeting: String, hears: S
 }
 
 /// Every frame the monitor reports until it has been quiet for two
-/// seconds, parsed.
+/// seconds, parsed at `modulus`, the link's.
 fn drain(
     runtime: &tokio::runtime::Runtime,
     frames: &mut tokio::sync::mpsc::Receiver<usession::MonitoredFrame>,
+    modulus: Modulus,
 ) -> Vec<Frame> {
     let mut seen = Vec::new();
     runtime.block_on(async {
@@ -322,7 +323,7 @@ fn drain(
             seen.push(frame);
         }
     });
-    parsed(&seen, Modulus::Mod8)
+    parsed(&seen, modulus)
 }
 
 /// Whether `frame` went from `src` to `dst`.
@@ -390,12 +391,13 @@ fn mailbox_prompt(area: &str) -> String {
 ///
 /// JNOS2 answers XID only on a link it already has (lapb.c, the
 /// LAPB_CONNECTED case); to a station it has none with, an XID is one
-/// more frame with P set, and that draws DM.  A DM to the XID says the
-/// station is v2.0, so the call goes on with SABM, and no SABME goes
-/// out, though JNOS2 would take one.
+/// more frame with P set, and that draws DM.  A DM says the station
+/// has no link, not that it has no v2.2, so the call goes on with a
+/// tentative SABME, which JNOS2 takes, and the link is up at modulo
+/// 128 (ukza-831.105).
 #[test]
 #[ignore = "stands a real JNOS2 up: tools/interop.sh"]
-fn a_call_from_ukza_has_its_xid_refused_with_dm_and_comes_up_at_v2_0() {
+fn a_call_from_ukza_has_its_xid_refused_with_dm_and_comes_up_at_v2_2_with_sabme() {
     let pair = pair(false);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let mut frames = runtime.block_on(watch(&pair.sessions[0]));
@@ -413,18 +415,18 @@ fn a_call_from_ukza_has_its_xid_refused_with_dm_and_comes_up_at_v2_0() {
         pair.logs()
     );
 
-    let seen = drain(&runtime, &mut frames);
+    let seen = drain(&runtime, &mut frames, Modulus::Mod128);
     assert_eq!(
         link_unnumbered(&seen, "N7LEM", JNOS2),
         vec![
             (UnnumberedKind::Xid, true),
             (UnnumberedKind::Dm, false),
-            (UnnumberedKind::Sabm, true),
+            (UnnumberedKind::Sabme, true),
             (UnnumberedKind::Ua, false),
             (UnnumberedKind::Disc, true),
             (UnnumberedKind::Ua, false),
         ],
-        "XID, DM, SABM, UA is what JNOS2 gives, and UA to the caller's DISC\n{}",
+        "XID, DM, SABME, UA is what JNOS2 gives, and UA to the caller's DISC\n{}",
         pair.logs()
     );
     assert_eq!(
@@ -490,7 +492,7 @@ fn a_call_from_jnos2_comes_up_at_v2_0_and_data_crosses_both_ways() {
     );
     assert_eq!(at_listener, format!("{}\r", long_line()), "{}", pair.logs());
 
-    let seen = drain(&runtime, &mut frames);
+    let seen = drain(&runtime, &mut frames, Modulus::Mod8);
     assert_eq!(
         link_unnumbered(&seen, "N7LEM-13", "N7LEM"),
         [
@@ -518,8 +520,11 @@ fn a_call_from_jnos2_comes_up_at_v2_0_and_data_crosses_both_ways() {
 /// says it only in answer to an XID on a link it already has, which
 /// ukza never sends; `xid/tests.rs` holds what ukza makes of it if it
 /// ever did, min(ours, 2048).  Either way N1 settles at ukza's own
-/// 256: on the caller's link to JNOS2, the long line goes in two I
-/// fields of 256 and one of 89, and nothing longer.
+/// 256.  The caller's link to JNOS2 is at modulo 128, JNOS2 having
+/// taken our tentative SABME, so the long line goes as segments
+/// (6.6), each with its segment header, two octets on the first and
+/// one on each after: two I fields of 256 and one of 93, 601 octets
+/// and four of headers, and nothing longer.
 #[test]
 #[ignore = "stands a real JNOS2 up: tools/interop.sh"]
 fn jnos2s_receive_buffer_does_not_raise_our_n1() {
@@ -551,11 +556,11 @@ fn jnos2s_receive_buffer_does_not_raise_our_n1() {
         })
         .unwrap_or_else(|why| panic!("{why}\n{}", pair.logs()));
 
-    let seen = drain(&runtime, &mut frames);
+    let seen = drain(&runtime, &mut frames, Modulus::Mod128);
     assert_eq!(
         i_fields(&seen, "N7LEM-2", JNOS2),
-        vec![1, 14, 256, 256, 89],
-        "the return, the gateway command, then the line at our N1\n{}",
+        vec![1, 14, 256, 256, 93],
+        "the return, the gateway command, then the line in segments at our N1\n{}",
         pair.logs()
     );
 }

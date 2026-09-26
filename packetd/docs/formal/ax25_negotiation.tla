@@ -22,8 +22,9 @@
 \*
 \* Matches protocol/src/ax25/state.rs: on_connect_request; XidSent's
 \* on_xid_response, on_frmr, on_dm, on_xid_command, on_peer_sabm,
-\* on_peer_sabme and on_t1_expired; SabmSent's and SabmeSent's on_ua,
-\* on_dm, on_frmr, on_peer_same, on_peer_other and on_t1_expired
+\* on_peer_sabme and on_t1_expired; SabmSent's, SabmeSent's,
+\* SabmeTried's and SabmeRefused's on_ua, on_dm, on_frmr,
+\* on_peer_same, on_peer_other and on_t1_expired or on_refusal_waited
 \* (one Asking<M>, the command and its modulus being the type M);
 \* Disconnected's on_sabm, on_sabme, refuse_connection, on_xid_command
 \* and answer_command; XidAnswered's on_sabm; Connected's on_i_frame,
@@ -31,12 +32,16 @@
 \* on_sabm_while_connected).
 \*
 \* Which request is out is the state here, as it is the type there:
-\* XidSent, SabmSent and SabmeSent -- the last two Asking<Sabm> and
-\* Asking<Sabme>, the modulus a constant of the marker -- rather than
-\* one state with the modulus in a field.  There is no fallback: a
-\* station asks for one thing, and a DM to it refuses the call rather
-\* than the version.  What that does for the pair, and what it does
-\* not, is ax25_collision.tla's to say.
+\* XidSent, SabmSent, SabmeSent, SabmeTried and SabmeRefused -- the
+\* last four Asking<Sabm>, Asking<Sabme>, Asking<Tentative> and
+\* Asking<Refused>, the modulus a constant of the marker -- rather
+\* than one state with the modulus in a field.  There is one
+\* fallback: a SABME asked after a DM to our XID, when nothing was
+\* settled (SabmeTried), is marked refused by a DM or FRMR
+\* (SabmeRefused) and followed by a SABM when T1 runs out, unless a UA
+\* comes first.  Otherwise a station asks for one thing, and a DM to
+\* it refuses the call rather than the version.  What that does for
+\* the pair, and what it does not, is ax25_collision.tla's to say.
 \*
 \* The peer is unconstrained: at every step it may answer anything a
 \* peer could, or nothing, so every interleaving the code can meet is
@@ -51,8 +56,11 @@
 \*   LinBPQ and Linux, for what a station that will not negotiate
 \*     answers an XID with: LinBPQ FRMR, to an XID whose HDLC field it
 \*     reads the other way round, so it is asked once more its way; and
-\*     Linux, with no XID code, DM.  The second FRMR, or the DM, is
-\*     6.3.2's default set;
+\*     Linux, with no XID code, DM.  The second FRMR is 6.3.2's
+\*     default set.  The DM says only that the station has no link,
+\*     as Linux and JNOS2 answer any command but SABM(E) with none, so
+\*     it is asked with SABME, and a refusal of that is the default
+\*     set (Direwolf, ax25_link.c, dm_frame in state 5);
 \*   LinBPQ, for a SABM(E) of the link's own kind before the peer's
 \*     first I frame (L2Code.c, a SABM on an existing session, case 4):
 \*     the peer asking again because the UA was lost, answered again
@@ -100,7 +108,8 @@ ASSUME Reopen \in BOOLEAN
 
 Versions == {"Auto", "V20", "V20Plus", "V22"}
 Moduli == {8, 128}
-States == {"Disconnected", "XidAnswered", "XidSent", "SabmSent", "SabmeSent", "Connected"}
+States == {"Disconnected", "XidAnswered", "XidSent", "SabmSent", "SabmeSent",
+           "SabmeTried", "SabmeRefused", "Connected"}
 
 VARIABLES
     version,        \* the operator's word for this peer, fixed for a run
@@ -173,20 +182,22 @@ XidResponded ==
     /\ UNCHANGED <<version, modulus, agreed, order, frmrs, heard_information>>
     /\ heard' = TRUE
 
-\* XidSent::on_dm: a station with no XID in it at all, as Linux
-\* net/ax25 is.  Section 6.3.2's default set stands, modulo 8 among it,
-\* and the connection is made with SABM.  Under V22 the operator said the
-\* station negotiates, so the call fails (ukza-831.96.49).
+\* XidSent::on_dm: a station with no XID in it at all, or none before a
+\* link, answering a command it has no state for, as Linux net/ax25
+\* and JNOS2 do.  C5.2 takes only an FRMR to mean v2.0, and a DM
+\* settles nothing, so the station is asked with SABME, tentatively:
+\* a UA makes the link at modulo 128 (SabmeTried), and a DM or FRMR to
+\* it is the version refused, not the call (ukza-831.105).  Under V22
+\* the operator said the station negotiates, so the call fails
+\* (ukza-831.96.49).
 XidDm ==
     /\ state = "XidSent"
     /\ Tick
     /\ retries' = 0
     /\ IF version = "V22"
-       THEN /\ state' = "Disconnected"
-            /\ UNCHANGED settled
-       ELSE /\ state' = "SabmSent"
-            /\ settled' = 8
-    /\ UNCHANGED <<version, modulus, agreed, asking, heard_information>>
+       THEN state' = "Disconnected"
+       ELSE state' = "SabmeTried"
+    /\ UNCHANGED <<version, modulus, agreed, settled, asking, heard_information>>
 
 \* XidSent::on_frmr.  To an XID in the figure's order it may be LinBPQ,
 \* which reads the HDLC field the other way round and refuses what it
@@ -228,9 +239,9 @@ XidT1Expired ==
 \* Asking::on_ua, for SabmSent and SabmeSent.  4.3.3.2: the UA to a SABME is
 \* acceptance of modulo 128.
 PeerUa ==
-    /\ state \in {"SabmSent", "SabmeSent"}
+    /\ state \in {"SabmSent", "SabmeSent", "SabmeTried", "SabmeRefused"}
     /\ Tick
-    /\ LET m == IF state = "SabmeSent" THEN 128 ELSE 8 IN
+    /\ LET m == IF state = "SabmSent" THEN 8 ELSE 128 IN
         /\ modulus' = m
         /\ agreed' = m
     /\ state' = "Connected"
@@ -242,24 +253,39 @@ PeerUa ==
 \* what was asked for, so a DM to it refuses the call rather than the
 \* version, or the operator said so and was wrong.  Under Fallback a
 \* refused SABME is followed by a SABM, as it was before ukza-uug.
+\* SabmeTried is the exception: nothing was settled, and a DM or FRMR
+\* to the tentative SABME may be the version refused, or a copy of the
+\* DM that answered the XID, so the SABME is marked refused
+\* (SabmeRefused) and T1 decides: a UA before it is the link at 128,
+\* and at T1 the call goes on with SABM, as Direwolf's does for the
+\* KPC-3+ (ax25_link.c, dm_frame in state 5).  A DM while refused
+\* changes nothing.
 PeerDm ==
-    /\ state \in {"SabmSent", "SabmeSent"}
+    /\ state \in {"SabmSent", "SabmeSent", "SabmeTried", "SabmeRefused"}
     /\ Tick
-    /\ state' = IF Fallback /\ state = "SabmeSent" THEN "SabmSent" ELSE "Disconnected"
-    /\ retries' = 0
-    /\ UNCHANGED <<version, modulus, agreed, settled, asking, heard_information>>
+    /\ IF state \in {"SabmeTried", "SabmeRefused"}
+       THEN state' = "SabmeRefused"
+       ELSE state' = IF Fallback /\ state = "SabmeSent" THEN "SabmSent" ELSE "Disconnected"
+    /\ UNCHANGED <<version, modulus, agreed, settled, retries, asking, heard_information>>
 
 \* on_t1_expired with a SABM(E) out: ask again, or give up at N2, or,
-\* under Fallback, follow the SABME with a SABM.
+\* under Fallback, follow the SABME with a SABM.  With the tentative
+\* SABME refused, T1 sends the SABM and 6.3.2's default set stands
+\* (on_refusal_waited).
 T1Expired ==
-    /\ state \in {"SabmSent", "SabmeSent"}
+    /\ state \in {"SabmSent", "SabmeSent", "SabmeTried", "SabmeRefused"}
     /\ Tick
-    /\ IF retries < MaxRetries
+    /\ IF state = "SabmeRefused"
+       THEN /\ state' = "SabmSent"
+            /\ settled' = 8
+            /\ retries' = 0
+       ELSE IF retries < MaxRetries
        THEN /\ retries' = retries + 1
-            /\ UNCHANGED state
+            /\ UNCHANGED <<state, settled>>
        ELSE /\ state' = IF Fallback /\ state = "SabmeSent" THEN "SabmSent" ELSE "Disconnected"
             /\ retries' = 0
-    /\ UNCHANGED <<version, modulus, agreed, settled, asking, heard_information>>
+            /\ UNCHANGED settled
+    /\ UNCHANGED <<version, modulus, agreed, asking, heard_information>>
 
 \* XidSent::on_xid_command: both asked at once.  The answer says what
 \* we would bring to a link; ours is still out, and its response is
@@ -289,10 +315,10 @@ PeerSabmWhileAsking ==
 \* send UA and enter the indicated state; different, both enter the
 \* disconnected state and send DM.
 PeerSabmWhileAwaiting ==
-    /\ state \in {"SabmSent", "SabmeSent"}
+    /\ state \in {"SabmSent", "SabmeSent", "SabmeTried", "SabmeRefused"}
     /\ Tick
     /\ \E m \in Moduli :
-        LET ours == IF state = "SabmeSent" THEN 128 ELSE 8 IN
+        LET ours == IF state = "SabmSent" THEN 8 ELSE 128 IN
         IF m = ours
         THEN /\ state' = "Connected"
              /\ modulus' = m
@@ -457,7 +483,7 @@ ConnectedAtTheAgreedModulus ==
 \* V20 never asks for v2.2 and never takes it.
 V20IsV20 ==
     version = "V20" =>
-        /\ state # "SabmeSent"
+        /\ state \notin {"SabmeSent", "SabmeTried", "SabmeRefused"}
         /\ (state = "Connected" => modulus = 8)
         /\ settled \in {0, 8}
 
@@ -472,11 +498,13 @@ AnsweringAsksNothing ==
 AsksForWhatWasSettled ==
     /\ (state = "SabmSent" => settled = 8)
     /\ (state = "SabmeSent" => settled = 128)
+    /\ (state \in {"SabmeTried", "SabmeRefused"} => settled = 0)
 
 \* Retries are bounded by N2, and the XID's by its own limit.
 RetriesBounded ==
     /\ (state = "XidSent" => retries <= XidMaxRetries)
-    /\ (state \in {"SabmSent", "SabmeSent"} => retries <= MaxRetries)
+    /\ (state \in {"SabmSent", "SabmeSent", "SabmeTried", "SabmeRefused"}
+        => retries <= MaxRetries)
 
 \* The XID in LinBPQ's order is asked only after an FRMR to the one in
 \* the figure's, and only once: a station that answered the first is
@@ -491,7 +519,8 @@ SecondXidFollowsAnFrmr ==
 \* be read fails the call rather than being taken for v2.0
 \* (ukza-831.96.49).
 V22IsV22 ==
-    version = "V22" => (state \in {"SabmSent", "SabmeSent"} => heard)
+    version = "V22" =>
+        (state \in {"SabmSent", "SabmeSent", "SabmeTried", "SabmeRefused"} => heard)
 
 SafetyInvariant ==
     /\ TypeOK

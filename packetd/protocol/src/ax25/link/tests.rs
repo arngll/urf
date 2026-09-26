@@ -150,18 +150,14 @@ fn sabm_command() -> Frame {
     inbound_command(UnnumberedKind::Sabm)
 }
 
-/// Drive link from Disconnected to Connected (v2.0 mode, no XID).
+/// Drive link from Disconnected to Connected at v2.0, as a v2.0 TNC
+/// that refuses both the XID and the tentative SABME with DM takes it.
 fn connected_link(ctx: &mut LinkContext) -> Link {
-    let link = Link::Disconnected(Disconnected);
-    let (link, _effects) = link.handle(ctx, Event::ConnectRequest);
-    // The XID draws a DM, so the v2.0 connection is asked for.
-    let dm = Frame::response_u(
-        station::Id::try_from("NJ7P").unwrap(),
-        station::Id::try_from("N7LEM").unwrap(),
-        UnnumberedKind::Dm,
-        Final::Final,
-    );
-    let (link, _effects) = link.handle(ctx, Event::FrameReceived(dm));
+    // The XID draws a DM, and so does the tentative SABME that
+    // follows, so once T1 has run out the v2.0 connection is asked
+    // for.
+    let link = trying_sabme(ctx);
+    let (link, _effects) = refused_and_waited(ctx, link, UnnumberedKind::Dm);
     // Now in SabmSent.  UA → Connected with v2.0 params.
     let (link, effects) = link.handle(ctx, Event::FrameReceived(ua_response()));
     assert!(matches!(link, Link::Connected(_)));
@@ -200,6 +196,117 @@ fn a_station_that_frmrs_both_xids_gets_a_sabm_after_two() {
     );
 }
 
+// --- A DM to our XID draws a tentative SABME (ukza-831.105) ---
+
+/// The kinds of the unnumbered frames `effects` puts on the air.
+fn unnumbered_sent(effects: &Effects) -> Vec<UnnumberedKind> {
+    effects
+        .transmit
+        .iter()
+        .filter_map(|frame| match frame.control {
+            ControlField::U { kind, .. } => Some(kind),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The tentative SABME refused with `refusal`, which sends nothing and
+/// waits out T1, and then T1: the link, and what T1 put on the air.
+fn refused_and_waited(
+    ctx: &mut LinkContext,
+    link: Link,
+    refusal: UnnumberedKind,
+) -> (Link, Effects) {
+    let (link, refused) = link.handle(
+        ctx,
+        Event::FrameReceived(inbound_response(refusal, Final::Final)),
+    );
+    assert!(matches!(link, Link::SabmeRefused(_)), "{refusal:?}: {link}");
+    assert_eq!(refused, Effects::EMPTY, "{refusal:?}");
+    link.handle(ctx, Event::T1Expired)
+}
+
+/// A call whose XID drew DM, with the tentative SABME out.
+fn trying_sabme(ctx: &mut LinkContext) -> Link {
+    let (link, _) = Link::Disconnected(Disconnected).handle(ctx, Event::ConnectRequest);
+    let (link, tried) = link.handle(ctx, Event::FrameReceived(dm_response()));
+    assert_eq!(unnumbered_sent(&tried), [UnnumberedKind::Sabme]);
+    link
+}
+
+/// Linux and JNOS2 answer an XID with DM, having no link, and take a
+/// SABME: the call comes up at modulo 128 with its defaults.
+#[test]
+fn a_station_that_dms_our_xid_and_takes_sabme_comes_up_at_mod_128() {
+    let mut ctx = test_ctx();
+    let link = trying_sabme(&mut ctx);
+    let (link, up) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
+    assert!(matches!(link, Link::Connected(_)), "{link}");
+    assert_eq!(up.indications, [Indication::ConnectConfirm]);
+    assert_eq!(ctx.params, NegotiatedParams::defaults_at(Modulus::Mod128));
+}
+
+/// A v2.0 TNC, the KPC-3+ among them, answers the XID and the SABME
+/// with DM: the call goes on with SABM and comes up at modulo 8 with
+/// the v2.0 defaults.  An FRMR to the SABME is the same refusal.
+#[test]
+fn a_station_that_refuses_the_tentative_sabme_is_called_with_sabm() {
+    for refusal in [UnnumberedKind::Dm, UnnumberedKind::Frmr] {
+        let mut ctx = test_ctx();
+        let link = trying_sabme(&mut ctx);
+        let (link, asked) = refused_and_waited(&mut ctx, link, refusal);
+        assert_eq!(
+            unnumbered_sent(&asked),
+            [UnnumberedKind::Sabm],
+            "{refusal:?}"
+        );
+        assert_eq!(asked.indications, [], "{refusal:?}");
+        let (link, up) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
+        assert!(matches!(link, Link::Connected(_)), "{refusal:?}: {link}");
+        assert_eq!(up.indications, [Indication::ConnectConfirm]);
+        assert_eq!(ctx.params, NegotiatedParams::v2_0_defaults(), "{refusal:?}");
+    }
+}
+
+/// A channel that copies frames delivers the DM that answered the XID
+/// twice: the copy comes after the tentative SABME went out and before
+/// its UA.  Taken for a refusal at once, it would send a SABM and come
+/// up at modulo 8 on that UA while the peer ran at 128.  It marks the
+/// SABME refused instead, sends nothing, and the UA before T1 is the
+/// link at modulo 128 (ukza-831.105).
+#[test]
+fn a_copy_of_the_xids_dm_does_not_bring_the_link_up_at_mod_8() {
+    let mut ctx = test_ctx();
+    let link = trying_sabme(&mut ctx);
+    let (link, copy) = link.handle(&mut ctx, Event::FrameReceived(dm_response()));
+    assert!(matches!(link, Link::SabmeRefused(_)), "{link}");
+    assert_eq!(copy, Effects::EMPTY);
+    let (link, up) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
+    assert!(matches!(link, Link::Connected(_)), "{link}");
+    assert_eq!(up.indications, [Indication::ConnectConfirm]);
+    assert_eq!(ctx.params.modulus(), Modulus::Mod128);
+}
+
+/// A SABME the XID response settled is refused by a DM, as before: the
+/// peer said it takes one, so the DM refuses the call.
+#[test]
+fn a_dm_to_a_sabme_the_xid_settled_refuses_the_call() {
+    let mut ctx = test_ctx();
+    let (link, _) = Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest);
+    let answer = xid_response(&ctx);
+    let (link, asked) = link.handle(&mut ctx, Event::FrameReceived(answer));
+    assert_eq!(unnumbered_sent(&asked), [UnnumberedKind::Sabme]);
+    let (link, refused) = link.handle(&mut ctx, Event::FrameReceived(dm_response()));
+    assert!(matches!(link, Link::Disconnected(_)), "{link}");
+    assert_eq!(unnumbered_sent(&refused), []);
+    assert_eq!(
+        refused.indications,
+        [Indication::Disconnect {
+            remote: remote_id()
+        }]
+    );
+}
+
 // --- What XID has no field for is the station's own (ukza-buu) ---
 
 /// T2 and T3 as a port might configure them: neither is v2.0's.
@@ -234,10 +341,20 @@ fn an_xid_answer_leaves_this_stations_t2_and_t3() {
 fn a_peer_that_does_no_xid_leaves_this_stations_t2_and_t3_and_the_default_set_stands() {
     let mut ctx = with_own_timers(test_ctx());
     let (link, _effects) = Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest);
-    let dm = inbound_response(UnnumberedKind::Dm, Final::Final);
+    let dm = || Event::FrameReceived(inbound_response(UnnumberedKind::Dm, Final::Final));
 
-    let (link, _effects) = link.handle(&mut ctx, Event::FrameReceived(dm));
+    // The DM to the XID: the tentative SABME, with the defaults at
+    // modulo 128.
+    let (link, _effects) = link.handle(&mut ctx, dm());
+    assert!(matches!(link, Link::SabmeTried(_)), "{link}");
+    assert_eq!(own_timers(&ctx), (OWN_T2, OWN_T3));
+    assert_eq!(
+        (ctx.params.window_size.get(), ctx.params.max_info_len),
+        (32, 256)
+    );
 
+    // The DM to that and T1: the SABM, with v2.0's.
+    let (link, _effects) = refused_and_waited(&mut ctx, link, UnnumberedKind::Dm);
     assert!(matches!(link, Link::SabmSent(_)), "{link}");
     assert_eq!(own_timers(&ctx), (OWN_T2, OWN_T3));
     assert_eq!(
@@ -1532,11 +1649,10 @@ fn disconnected_ui_with_poll_sends_dm_response() {
 #[test]
 fn awaiting_connection_dm_mod8_disconnects() {
     let mut ctx = test_ctx();
-    let link = Link::Disconnected(Disconnected);
-    // ConnectRequest → the SABME.
-    let (link, _effects) = link.handle(&mut ctx, Event::ConnectRequest);
-    // DM → falls back to the SABM.
-    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(dm_response()));
+    // The XID drew DM and the tentative SABME is out.
+    let link = trying_sabme(&mut ctx);
+    // DM, and T1 → falls back to the SABM.
+    let (link, effects) = refused_and_waited(&mut ctx, link, UnnumberedKind::Dm);
     assert!(matches!(link, Link::SabmSent(_)));
     // SABM fallback command sent.
     let [ref frame] = effects.transmit[..] else {
@@ -2684,10 +2800,7 @@ fn a_link_negotiating_hands_a_piece_back() {
 #[test]
 fn a_link_asking_with_sabm_hands_a_piece_back() {
     let mut ctx = test_ctx();
-    let (link, _) = Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest);
-    let dm = inbound_response(UnnumberedKind::Dm, Final::Final);
-    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(dm));
-    assert!(matches!(link, Link::SabmSent(_)));
+    let link = asking_with_sabm(&mut ctx);
     let (link, effects) = send(link, &mut ctx);
     assert!(matches!(link, Link::SabmSent(_)));
     assert_eq!(effects, handed_back());
@@ -2853,10 +2966,11 @@ fn answered(link: Link, ctx: &mut LinkContext, frame: Frame) -> (String, Modulus
     (link.to_string(), ctx.params.modulus(), effects)
 }
 
-/// A call whose XID drew a DM, so that its SABM is out.
+/// A call whose XID and tentative SABME drew DMs, so that once T1 ran
+/// out its SABM is out.
 fn asking_with_sabm(ctx: &mut LinkContext) -> Link {
-    let (link, _) = Link::Disconnected(Disconnected).handle(ctx, Event::ConnectRequest);
-    let (link, _) = link.handle(ctx, Event::FrameReceived(dm_response()));
+    let link = trying_sabme(ctx);
+    let (link, _) = refused_and_waited(ctx, link, UnnumberedKind::Dm);
     assert!(matches!(link, Link::SabmSent(_)), "{link}");
     link
 }
@@ -2923,11 +3037,11 @@ fn a_link_asking_with_sabme_answers_each_frame_the_peer_may_send() {
 #[test]
 fn a_link_negotiating_answers_each_frame_the_peer_may_send() {
     let t1 = test_ctx().t1();
-    let sabm = Effects {
+    let tentative = Effects {
         transmit: vec![Frame::command_u(
             remote_id(),
             local_id(),
-            UnnumberedKind::Sabm,
+            UnnumberedKind::Sabme,
             Poll::Poll,
         )],
         timers: Timers::start(TimerId::T1, t1),
@@ -2943,7 +3057,7 @@ fn a_link_negotiating_answers_each_frame_the_peer_may_send() {
     for (frame, expected) in [
         (
             inbound_response(UnnumberedKind::Dm, Final::Final),
-            ("SabmSent".to_string(), Modulus::Mod8, sabm),
+            ("SabmeTried".to_string(), Modulus::Mod128, tentative),
         ),
         (
             sabm_command(),

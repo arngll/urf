@@ -3782,14 +3782,19 @@ async fn a_call_the_peer_refuses_fails_as_refused() {
     let mut client = client(&engine).await;
 
     // The XID first; the peer says DM, which is a station with no
-    // XID in it, so the SABM follows; DM again, and that is the
-    // peer refusing the link.  Connect answers only once the link
-    // has, so the peer is a thread.
+    // link, so the tentative SABME follows; DM again, and once T1 has
+    // run out the SABM; DM a third time, and that is the peer refusing
+    // the link.  Connect answers only once the link has, so the peer
+    // is a thread.
     let peer = {
         let wire = engine.wire.clone();
         let switch = engine.switch.clone();
         std::thread::spawn(move || {
-            for kind in [UnnumberedKind::Xid, UnnumberedKind::Sabm] {
+            for kind in [
+                UnnumberedKind::Xid,
+                UnnumberedKind::Sabme,
+                UnnumberedKind::Sabm,
+            ] {
                 wait_for(
                     &wire,
                     |f| matches!(f.control(), ControlField::U { kind: k, .. } if *k == kind),

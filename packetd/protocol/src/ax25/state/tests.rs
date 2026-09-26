@@ -862,6 +862,14 @@ fn awaiting_mod8_on_ua_connects() {
     assert_eq!(effects.indications, vec![Indication::ConnectConfirm]);
 }
 
+/// The effects of a call refused, which is what `result` must be.
+fn refused_call(result: ConnectRequestResult) -> Effects {
+    let ConnectRequestResult::Refused(Disconnected, effects) = result else {
+        panic!("the call is refused");
+    };
+    effects
+}
+
 #[test]
 fn a_dm_or_frmr_to_our_sabme_is_the_peer_refusing_the_call() {
     let ctx = test_ctx();
@@ -869,8 +877,7 @@ fn a_dm_or_frmr_to_our_sabme_is_the_peer_refusing_the_call() {
     // Nothing falls back here.  Either the XID response said this
     // station takes a SABME, so a DM to one refuses the call rather
     // than the version, or the operator said v20+ and was wrong.
-    let (next, effects) = SabmeSent::new().on_dm(&ctx, &dm_frame());
-    assert_eq!(next, Disconnected);
+    let effects = refused_call(SabmeSent::new().on_dm(&ctx, &dm_frame()));
     assert_eq!(
         effects,
         Effects {
@@ -891,25 +898,22 @@ fn a_dm_or_frmr_to_our_sabme_is_the_peer_refusing_the_call() {
         UnnumberedKind::Frmr,
         Final::Final,
     );
-    let (next, from_frmr) = SabmeSent::new().on_frmr(&ctx, &frmr);
-    assert_eq!(next, Disconnected);
+    let from_frmr = refused_call(SabmeSent::new().on_frmr(&ctx, &frmr));
     assert_eq!(from_frmr, effects, "the same answer, said another way");
 
     // And a peer that will not take a SABM has refused it too.
-    let (next, _) = SabmSent::new().on_frmr(&ctx, &frmr);
-    assert_eq!(next, Disconnected);
+    let _ = refused_call(SabmSent::new().on_frmr(&ctx, &frmr));
 }
 
 #[test]
 fn a_dm_to_our_sabm_is_the_peer_refusing() {
     let ctx = test_ctx();
     let state = SabmSent::new();
-    let result = state.on_dm(&ctx, &dm_frame());
 
     // The peer said no.  That is a disconnect the peer began, not
     // a timeout: nothing more is sent and T1 stops.
-    let (next, effects) = result;
-    assert_eq!(next, Disconnected);
+    let effects = refused_call(state.on_dm(&ctx, &dm_frame()));
+
     assert_eq!(
         effects,
         Effects {
@@ -1016,13 +1020,13 @@ fn a_silent_peer_the_operator_called_v22_is_a_failed_call() {
     );
 }
 
+/// Linux net/ax25 has no XID code at all and JNOS2 answers XID only
+/// on a link it has, and both answer DM, which says only that the
+/// station has no link: it is asked with a tentative SABME, at the
+/// defaults for modulo 128 (ukza-831.105).
 #[test]
-fn a_dm_to_our_xid_makes_the_v2_0_connection() {
-    // Linux net/ax25 has no XID code at all and answers DM, and 6.3.2
-    // says what to do with it: the default set, modulo 8 among it,
-    // and the connection made with SABM.
+fn a_dm_to_our_xid_asks_with_a_tentative_sabme() {
     let mut ctx = test_ctx();
-    ctx.params = ctx.params.at(Modulus::Mod128);
     let dm = Frame::response_u(
         station::Id::try_from("NJ7P").unwrap(),
         station::Id::try_from("N7LEM").unwrap(),
@@ -1034,7 +1038,24 @@ fn a_dm_to_our_xid_makes_the_v2_0_connection() {
         order: Order::Figure,
     }
     .on_dm(&mut ctx, &dm);
-    assert_sabm_follows(result, &ctx);
+    let ConnectRequestResult::SabmeTried(next, effects) = result else {
+        panic!("expected the tentative SABME");
+    };
+    assert_eq!(next, SabmeTried::new());
+    assert_eq!(ctx.params, NegotiatedParams::defaults_at(Modulus::Mod128));
+    assert_eq!(
+        effects,
+        Effects {
+            transmit: vec![Frame::command_u(
+                ctx.remote_id,
+                ctx.local_id,
+                UnnumberedKind::Sabme,
+                Poll::Poll
+            )],
+            timers: Timers::start(TimerId::T1, ctx.timing.t1()),
+            ..Effects::EMPTY
+        }
+    );
 }
 
 /// The SABM a refused negotiation leaves, and nothing else, at the

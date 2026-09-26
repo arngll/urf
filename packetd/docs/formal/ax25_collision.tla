@@ -15,14 +15,16 @@
 \*     as Disconnected, and the kill timeout.
 \*   XidSent: on_xid_response, on_dm, on_xid_command, on_peer_sabm,
 \*     on_peer_sabme, on_t1_expired.
-\*   Asking<Sabm> and Asking<Sabme> (SabmSent, SabmeSent): on_ua,
-\*     on_peer_same, on_peer_other, on_dm, on_t1_expired.
+\*   Asking<Sabm>, Asking<Sabme>, Asking<Tentative> and Asking<Refused>
+\*     (SabmSent, SabmeSent, SabmeTried, SabmeRefused): on_ua,
+\*     on_peer_same, on_peer_other, on_dm, on_t1_expired and
+\*     on_refusal_waited.
 \*   Connected: sabm_on (repeats, answer_again,
 \*     on_sabm_while_connected), refuse_connection for a SABME to a
 \*     link that does not speak v2.2, the unexpected UA (error C),
 \*     on_peer_dm, on_xid_command, and the reading of an I frame.
 \* The code says with types what this says with the state Asking and
-\* the variable attempt: which request is out.  Version is the
+\* the variables attempt and trial: which request is out.  Version is the
 \* operator's word for the peer, per station; two ukza are Auto.
 \*
 \* What the specification says, and where the model follows something
@@ -35,11 +37,16 @@
 \*   2.2 or higher".  So Auto and V22 send XID and ask with the SABM(E)
 \*   the answer settles, and a station answers the peer's XID with the
 \*   lesser of the two offers and waits in XidAnswered for its SABM(E).
-\*   A DM to the XID, or silence after XidMaxRetries retries, is 6.3.2's
-\*   default set, modulo 8 among it, and the call goes on with SABM;
-\*   under V22 either fails the call.  The specification has no retry
-\*   count for the XID; the code's is its own.  An FRMR to the XID, and
-\*   the second XID in LinBPQ's order that follows it, are
+\*   Silence after XidMaxRetries retries is 6.3.2's default set,
+\*   modulo 8 among it, and the call goes on with SABM.  A DM to the
+\*   XID settles nothing: C5.2 names only FRMR, and a station with no
+\*   link answers any command but SABM(E) with DM, so the call goes on
+\*   with a tentative SABME.  A DM to that marks it refused, since it
+\*   may be a copy of the DM to the XID, and T1 then sends the SABM
+\*   unless a UA came first, as Direwolf falls back (ukza-831.105).
+\*   Under V22 a DM or silence fails the call.  The specification has
+\*   no retry count for the XID; the code's is its own.  An FRMR to the
+\*   XID, and the second XID in LinBPQ's order that follows it, are
 \*   ax25_negotiation's: neither station here sends one.
 \*
 \*   A UA carries no modulus.  4.3.3.2 has the UA to a SABME be
@@ -96,6 +103,11 @@
 \*   The channel keeps each direction in order, so a copy of a SABM(E)
 \*   always arrives before its sender's first I frame, where the rule
 \*   of the link's own kind already answers it.
+\*   A channel that copies frames.  The channel here loses and delays
+\*   but never copies; with copies the model needs the frame lifetime
+\*   too, since a copy of a UA breaks the pair on its own
+\*   (ukza-831.107).  protocol/src/ax25/paired/tests.rs copies frames
+\*   within a T1.
 \*   Sequence numbers and what an XID settles beyond the modulus.  A
 \*   sequenced frame is one Data frame, written at the modulus its
 \*   sender's link runs; whether it is read at another is the harm.
@@ -192,6 +204,9 @@ Frames == [kind: Kinds, m: {0} \cup Moduli, age: 0..MaxDelay]
 VARIABLES
     state,          \* per station: link state
     attempt,        \* per station: modulus of the SABM(E) out, in Asking
+    trial,          \* per station: of the SABM(E) out, "None", or the
+                    \* tentative SABME a DM to our XID drew ("Tentative"),
+                    \* or that SABME refused and T1 awaited ("Refused")
     modulus,        \* per station: the link's modulus, in Connected
     retries,        \* per station: T1 retries of the XID or SABM(E) out
     heard,          \* per station: a sequenced frame was read on this link
@@ -207,7 +222,7 @@ VARIABLES
     t1s,            \* T1 expiries
     events
 
-vars == <<state, attempt, modulus, retries, heard, answered, air, misread,
+vars == <<state, attempt, trial, modulus, retries, heard, answered, air, misread,
           resets, stale_resets, lost_requests, t1s, events>>
 
 Other(x) == IF x = "A" THEN "B" ELSE "A"
@@ -251,11 +266,16 @@ MaxTries == IF MaxRetries > XidMaxRetries THEN MaxRetries ELSE XidMaxRetries
 
 \* A SABM(E) from x that x no longer asks with: x has come up, given
 \* up, or asks for the other modulus now.
+\* Which request a station has out: its modulus, and whether it is the
+\* tentative SABME.
+request == <<attempt, trial>>
+
 Stale(x, f) == ~(state[x] = "Asking" /\ attempt[x] = f.m)
 
 Init ==
     /\ state = [x \in Stations |-> "Disconnected"]
     /\ attempt = [x \in Stations |-> 8]
+    /\ trial = [x \in Stations |-> "None"]
     /\ modulus = [x \in Stations |-> 8]
     /\ retries = [x \in Stations |-> 0]
     /\ heard = [x \in Stations |-> FALSE]
@@ -283,10 +303,11 @@ Call(x) ==
     /\ IF NegotiatesFirst(x)
        THEN /\ state' = [state EXCEPT ![x] = "XidSent"]
             /\ air' = [air EXCEPT ![x] = Append(@, XidCmd(Capability(x)))]
-            /\ UNCHANGED attempt
+            /\ UNCHANGED request
        ELSE LET m == IF Version(x) = "V20" THEN 8 ELSE 128 IN
             /\ state' = [state EXCEPT ![x] = "Asking"]
             /\ attempt' = [attempt EXCEPT ![x] = m]
+            /\ trial' = [trial EXCEPT ![x] = "None"]
             /\ air' = [air EXCEPT ![x] = Append(@, Sabm(m))]
     /\ UNCHANGED <<modulus, heard, counters>>
 
@@ -297,7 +318,7 @@ Lose(x) ==
     /\ air' = [air EXCEPT ![x] = Tail(@)]
     /\ lost_requests' =
         IF Head(air[x]).kind = "Sabm" THEN lost_requests + 1 ELSE lost_requests
-    /\ UNCHANGED <<state, attempt, modulus, retries, heard, answered, misread,
+    /\ UNCHANGED <<state, request, modulus, retries, heard, answered, misread,
                    resets, stale_resets, t1s>>
 
 \* A station with a link sends on it, at the modulus its own link runs.
@@ -306,7 +327,7 @@ Send(x) ==
     /\ Room(x)
     /\ Tick
     /\ air' = [air EXCEPT ![x] = Append(@, Data(modulus[x]))]
-    /\ UNCHANGED <<state, attempt, modulus, retries, heard, answered, counters>>
+    /\ UNCHANGED <<state, request, modulus, retries, heard, answered, counters>>
 
 \* y comes up at m, answering f with UA or taking a UA as the answer.
 Up(y, m) ==
@@ -318,6 +339,14 @@ Up(y, m) ==
 Ask(y, m) ==
     /\ state' = [state EXCEPT ![y] = "Asking"]
     /\ attempt' = [attempt EXCEPT ![y] = m]
+    /\ trial' = [trial EXCEPT ![y] = "None"]
+    /\ retries' = [retries EXCEPT ![y] = 0]
+
+\* y asks with the tentative SABME a DM to its XID draws (ukza-831.105).
+Try(y) ==
+    /\ state' = [state EXCEPT ![y] = "Asking"]
+    /\ attempt' = [attempt EXCEPT ![y] = 128]
+    /\ trial' = [trial EXCEPT ![y] = "Tentative"]
     /\ retries' = [retries EXCEPT ![y] = 0]
 
 \* y, with no link, takes f.
@@ -327,26 +356,26 @@ AtDisconnected(y, x, f) ==
        /\ Room(y)
        /\ Up(y, f.m)
        /\ air' = Answered(x, y, Ua)
-       /\ UNCHANGED <<attempt, retries, answered, counters>>
+       /\ UNCHANGED <<request, retries, answered, counters>>
     \/ \* refuse_connection: a SABME to a link that does not speak v2.2.
        \* answer_command: an I frame, a command, with no link to act on.
        /\ \/ f.kind = "Sabm" /\ f.m = 128 /\ ~SpeaksV22(y)
           \/ f.kind = "Data"
        /\ Room(y)
        /\ air' = Answered(x, y, Dm)
-       /\ UNCHANGED <<state, attempt, modulus, retries, heard, answered, counters>>
+       /\ UNCHANGED <<state, request, modulus, retries, heard, answered, counters>>
     \/ \* on_xid_command: the lesser of the two offers, and the station
        \* waits in XidAnswered for the SABM(E).
        /\ f.kind = "XidCmd"
        /\ Room(y)
        /\ state' = [state EXCEPT ![y] = "XidAnswered"]
        /\ air' = Answered(x, y, XidRsp(Lesser(y, f.m)))
-       /\ UNCHANGED <<attempt, modulus, retries, heard, answered, counters>>
+       /\ UNCHANGED <<request, modulus, retries, heard, answered, counters>>
     \/ \* An answer with no request to go with it.  A UA is errors C and
        \* D (C4.1), reported and nothing else (ukza-831.96.37).
        /\ f.kind \in {"Ua", "Dm", "XidRsp"}
        /\ air' = Taken(x)
-       /\ UNCHANGED <<state, attempt, modulus, retries, heard, answered, counters>>
+       /\ UNCHANGED <<state, request, modulus, retries, heard, answered, counters>>
 
 \* y, having answered the peer's XID, takes f: the SABM(E) is the link, a
 \* second XID is answered afresh, and anything else is the Disconnected
@@ -356,21 +385,21 @@ AtXidAnswered(y, x, f) ==
        /\ Room(y)
        /\ Up(y, f.m)
        /\ air' = Answered(x, y, Ua)
-       /\ UNCHANGED <<attempt, retries, answered, counters>>
+       /\ UNCHANGED <<request, retries, answered, counters>>
     \/ /\ f.kind = "XidCmd"
        /\ Room(y)
        /\ air' = Answered(x, y, XidRsp(Lesser(y, f.m)))
-       /\ UNCHANGED <<state, attempt, modulus, retries, heard, answered, counters>>
+       /\ UNCHANGED <<state, request, modulus, retries, heard, answered, counters>>
     \/ /\ \/ f.kind = "Sabm" /\ f.m = 128 /\ ~SpeaksV22(y)
           \/ f.kind = "Data"
        /\ Room(y)
        /\ state' = [state EXCEPT ![y] = "Disconnected"]
        /\ air' = Answered(x, y, Dm)
-       /\ UNCHANGED <<attempt, modulus, retries, heard, answered, counters>>
+       /\ UNCHANGED <<request, modulus, retries, heard, answered, counters>>
     \/ /\ f.kind \in {"Ua", "Dm", "XidRsp"}
        /\ state' = [state EXCEPT ![y] = "Disconnected"]
        /\ air' = Taken(x)
-       /\ UNCHANGED <<attempt, modulus, retries, heard, answered, counters>>
+       /\ UNCHANGED <<request, modulus, retries, heard, answered, counters>>
 
 \* y, its XID out, takes f.
 AtXidSent(y, x, f) ==
@@ -381,32 +410,33 @@ AtXidSent(y, x, f) ==
           /\ Ask(y, m)
           /\ air' = Answered(x, y, Sabm(m))
        /\ UNCHANGED <<modulus, heard, answered, counters>>
-    \/ \* on_dm: no negotiation, 6.3.2's default set, and SABM; under
-       \* V22 the call fails.
+    \/ \* on_dm: a station with no link answering a command it has no
+       \* state for, which settles nothing: a tentative SABME.  Under V22
+       \* the call fails.
        /\ f.kind = "Dm"
        /\ IF Version(y) = "V22"
           THEN /\ state' = [state EXCEPT ![y] = "Disconnected"]
                /\ air' = Taken(x)
-               /\ UNCHANGED <<attempt, retries>>
+               /\ UNCHANGED <<request, retries>>
           ELSE /\ Room(y)
-               /\ Ask(y, 8)
-               /\ air' = Answered(x, y, Sabm(8))
+               /\ Try(y)
+               /\ air' = Answered(x, y, Sabm(128))
        /\ UNCHANGED <<modulus, heard, answered, counters>>
     \/ \* on_xid_command: both asked at once; ours is still out.
        /\ f.kind = "XidCmd"
        /\ Room(y)
        /\ air' = Answered(x, y, XidRsp(Lesser(y, f.m)))
-       /\ UNCHANGED <<state, attempt, modulus, retries, heard, answered, counters>>
+       /\ UNCHANGED <<state, request, modulus, retries, heard, answered, counters>>
     \/ \* on_peer_sabm, on_peer_sabme: nothing of ours is out to collide
        \* with, so the request is the link.
        /\ f.kind = "Sabm"
        /\ Room(y)
        /\ Up(y, f.m)
        /\ air' = Answered(x, y, Ua)
-       /\ UNCHANGED <<attempt, retries, answered, counters>>
+       /\ UNCHANGED <<request, retries, answered, counters>>
     \/ /\ f.kind \in {"Ua", "Data"}
        /\ air' = Taken(x)
-       /\ UNCHANGED <<state, attempt, modulus, retries, heard, answered, counters>>
+       /\ UNCHANGED <<state, request, modulus, retries, heard, answered, counters>>
 
 \* y, its SABM(E) out, takes f.
 AtAsking(y, x, f) ==
@@ -414,7 +444,7 @@ AtAsking(y, x, f) ==
        /\ f.kind = "Ua"
        /\ Up(y, attempt[y])
        /\ air' = Taken(x)
-       /\ UNCHANGED <<attempt, retries, answered, counters>>
+       /\ UNCHANGED <<request, retries, answered, counters>>
     \/ \* on_peer_same: UA, and what becomes of our request is Policy's.
        /\ f.kind = "Sabm" /\ f.m = attempt[y]
        /\ Room(y)
@@ -424,22 +454,29 @@ AtAsking(y, x, f) ==
           ELSE UNCHANGED <<state, modulus, heard>>
        /\ answered' =
             IF Policy = "AdoptOnT1" THEN [answered EXCEPT ![y] = f.m] ELSE answered
-       /\ UNCHANGED <<attempt, retries, counters>>
+       /\ UNCHANGED <<request, retries, counters>>
     \/ \* on_peer_other: different requests, and 6.3.6.2's text has both
        \* ends enter the disconnected state and send DM.
        /\ f.kind = "Sabm" /\ f.m # attempt[y]
        /\ Room(y)
        /\ air' = Answered(x, y, Dm)
        /\ state' = [state EXCEPT ![y] = "Disconnected"]
-       /\ UNCHANGED <<attempt, modulus, retries, heard, answered, counters>>
-    \/ \* on_dm: the peer refuses the call, and nothing falls back.
+       /\ UNCHANGED <<request, modulus, retries, heard, answered, counters>>
+    \/ \* on_dm: the peer refuses the call, and nothing falls back,
+       \* unless what it refused is the tentative SABME: then it may be
+       \* the version refused or a copy of the DM that answered the
+       \* XID, and the request is marked refused for T1 to decide.
        /\ f.kind = "Dm"
-       /\ state' = [state EXCEPT ![y] = "Disconnected"]
+       /\ IF trial[y] = "None"
+          THEN /\ state' = [state EXCEPT ![y] = "Disconnected"]
+               /\ UNCHANGED trial
+          ELSE /\ trial' = [trial EXCEPT ![y] = "Refused"]
+               /\ UNCHANGED state
        /\ air' = Taken(x)
        /\ UNCHANGED <<attempt, modulus, retries, heard, answered, counters>>
     \/ /\ f.kind \in {"XidCmd", "XidRsp", "Data"}
        /\ air' = Taken(x)
-       /\ UNCHANGED <<state, attempt, modulus, retries, heard, answered, counters>>
+       /\ UNCHANGED <<state, request, modulus, retries, heard, answered, counters>>
 
 \* y, with a link, takes f from x.
 AtConnected(y, x, f) ==
@@ -448,7 +485,7 @@ AtConnected(y, x, f) ==
        /\ Room(y)
        /\ air' = Answered(x, y, Dm)
        /\ state' = [state EXCEPT ![y] = "Disconnected"]
-       /\ UNCHANGED <<attempt, modulus, retries, heard, answered, counters>>
+       /\ UNCHANGED <<request, modulus, retries, heard, answered, counters>>
     \/ \* sabm_on: the peer asking again for the link it has, answered
        \* again; any other SABM(E) starts the link over at what it asks.
        /\ f.kind = "Sabm" /\ (f.m = 8 \/ SpeaksV22(y))
@@ -461,30 +498,30 @@ AtConnected(y, x, f) ==
                /\ resets' = resets + 1
                /\ stale_resets' =
                     IF Stale(x, f) THEN stale_resets + 1 ELSE stale_resets
-       /\ UNCHANGED <<state, attempt, retries, answered, misread, lost_requests, t1s>>
+       /\ UNCHANGED <<state, request, retries, answered, misread, lost_requests, t1s>>
     \/ \* on_xid_command: answered with what the link runs; the modulus
        \* is not reopened.
        /\ f.kind = "XidCmd"
        /\ Room(y)
        /\ air' = Answered(x, y, XidRsp(modulus[y]))
-       /\ UNCHANGED <<state, attempt, modulus, retries, heard, answered, counters>>
+       /\ UNCHANGED <<state, request, modulus, retries, heard, answered, counters>>
     \/ \* on_peer_dm: the link comes down.
        /\ f.kind = "Dm"
        /\ state' = [state EXCEPT ![y] = "Disconnected"]
        /\ air' = Taken(x)
-       /\ UNCHANGED <<attempt, modulus, retries, heard, answered, counters>>
+       /\ UNCHANGED <<request, modulus, retries, heard, answered, counters>>
     \/ \* A sequenced frame, read at the modulus this link runs.
        /\ f.kind = "Data"
        /\ air' = Taken(x)
        /\ heard' = [heard EXCEPT ![y] = TRUE]
        /\ misread' = IF f.m # modulus[y] THEN misread + 1 ELSE misread
-       /\ UNCHANGED <<state, attempt, modulus, retries, answered, resets,
+       /\ UNCHANGED <<state, request, modulus, retries, answered, resets,
                       stale_resets, lost_requests, t1s>>
     \/ \* The unexpected UA, error C, and an XID response nothing asked
        \* for: reported or dropped, and nothing else.
        /\ f.kind \in {"Ua", "XidRsp"}
        /\ air' = Taken(x)
-       /\ UNCHANGED <<state, attempt, modulus, retries, heard, answered, counters>>
+       /\ UNCHANGED <<state, request, modulus, retries, heard, answered, counters>>
 
 \* The far end takes the oldest frame in flight from x.
 Deliver(x) ==
@@ -513,30 +550,36 @@ T1(x) ==
              THEN /\ Room(x)
                   /\ retries' = [retries EXCEPT ![x] = @ + 1]
                   /\ air' = [Aged(air) EXCEPT ![x] = Append(@, XidCmd(Capability(x)))]
-                  /\ UNCHANGED <<state, attempt>>
+                  /\ UNCHANGED <<state, request>>
              ELSE IF Version(x) = "V22"
              THEN /\ state' = [state EXCEPT ![x] = "Disconnected"]
                   /\ air' = Aged(air)
-                  /\ UNCHANGED <<attempt, retries>>
+                  /\ UNCHANGED <<request, retries>>
              ELSE /\ Room(x)
                   /\ Ask(x, 8)
                   /\ air' = [Aged(air) EXCEPT ![x] = Append(@, Sabm(8))]
           /\ UNCHANGED <<modulus, heard, answered>>
        \/ \* Asking: under AdoptOnT1 the request answered is the link;
-          \* otherwise ask again, or give up at N2.
+          \* with the tentative SABME refused, the SABM goes; otherwise
+          \* ask again, or give up at N2.
           /\ state[x] = "Asking"
           /\ IF Policy = "AdoptOnT1" /\ answered[x] # 0
              THEN /\ Up(x, answered[x])
                   /\ air' = Aged(air)
-                  /\ UNCHANGED <<attempt, retries>>
+                  /\ UNCHANGED <<request, retries>>
+             ELSE IF trial[x] = "Refused"
+             THEN /\ Room(x)
+                  /\ Ask(x, 8)
+                  /\ air' = [Aged(air) EXCEPT ![x] = Append(@, Sabm(8))]
+                  /\ UNCHANGED <<modulus, heard>>
              ELSE IF retries[x] >= MaxRetries
              THEN /\ state' = [state EXCEPT ![x] = "Disconnected"]
                   /\ air' = Aged(air)
-                  /\ UNCHANGED <<attempt, retries, modulus, heard>>
+                  /\ UNCHANGED <<request, retries, modulus, heard>>
              ELSE /\ Room(x)
                   /\ retries' = [retries EXCEPT ![x] = @ + 1]
                   /\ air' = [Aged(air) EXCEPT ![x] = Append(@, Sabm(attempt[x]))]
-                  /\ UNCHANGED <<state, attempt, modulus, heard>>
+                  /\ UNCHANGED <<state, request, modulus, heard>>
           /\ UNCHANGED answered
     /\ UNCHANGED <<misread, resets, stale_resets, lost_requests>>
 
@@ -546,7 +589,7 @@ Abandon(x) ==
     /\ state[x] = "XidAnswered"
     /\ Tick
     /\ state' = [state EXCEPT ![x] = "Disconnected"]
-    /\ UNCHANGED <<attempt, modulus, retries, heard, answered, air, counters>>
+    /\ UNCHANGED <<request, modulus, retries, heard, answered, air, counters>>
 
 Next ==
     \E x \in Stations :
@@ -566,6 +609,7 @@ Spec == Init /\ [][Next]_vars
 TypeOK ==
     /\ state \in [Stations -> States]
     /\ attempt \in [Stations -> Moduli]
+    /\ trial \in [Stations -> {"None", "Tentative", "Refused"}]
     /\ modulus \in [Stations -> Moduli]
     /\ retries \in [Stations -> 0..MaxTries]
     /\ heard \in [Stations -> BOOLEAN]

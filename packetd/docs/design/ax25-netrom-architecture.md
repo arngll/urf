@@ -28,7 +28,7 @@ protocols over ARNGLL are deferred.
 | Protocols | AX.25 (v2.0/v2.2) + ARNGLL | Multi-protocol from day one keeps abstractions honest |
 | Port topology | Multi-port, static config, protocol-agnostic | Ports are the operator's: numbered and named in config, each on one channel of one modem in the `modem` table |
 | Config format | KDL | Consistent with timberwolf |
-| AX.25 version | v2.2, negotiated by XID before connecting; v2.0 where the peer refuses or ignores the XID | 6.3.2 of the 2017 revision; Linux answers XID with DM and gets modulo 8, or modulo 128 under `v20+` |
+| AX.25 version | v2.2, negotiated by XID before connecting; a tentative SABME where the peer answers the XID with DM; v2.0 where the peer refuses both or ignores the XID | 6.3.2 of the 2017 revision and C5.2; Linux and JNOS2 answer XID with DM and take the SABME at modulo 128 |
 | Workspace | Two crates: `protocol` (lib) + `ukza` (bin) | Functional core / imperative shell |
 | Concurrency | OS threads for ports and links; one tokio runtime, owned by `main`, for the modem client and the session server | Simple, debuggable; tonic requires tokio anyway |
 | Digipeat/relay | Pure functions in protocol crate | Stateless frame transformation, per-protocol |
@@ -589,12 +589,36 @@ type says which of the two is out.
    that one is a station older than v2.2 (4.3.3.2): section 6.3.2's
    default set stands, modulo 8 among it, and the connection is made
    with SABM, after exactly two XIDs (ukza-831.96.44).  DM to the XID →
-   a station with no XID in it at all, Linux `net/ax25` or JNOS2 with no
-   link up (`lapb.c`, `LAPB_DISCONNECTED`'s default arm): the default
-   set and SABM at once.  Under `v22` the operator said the station
-   negotiates, so a DM, an FRMR to both XIDs, or an answer that cannot
-   be read fails the call, as silence does (step 5), rather than taking
-   it for v2.0; `ax25_negotiation.tla`'s `V22IsV22` holds it to that
+   a station with no link, Linux `net/ax25` with no XID code at all or
+   JNOS2 with no link up (`lapb.c`, `LAPB_DISCONNECTED`'s default arm),
+   answering a command it has no state for.  C5.2 takes only an FRMR
+   to the XID to mean v2.0, and C4.1 has a station with no link answer
+   any command but SABM(E) with DM, so the DM says nothing of the
+   version: the station is asked with a tentative SABME
+   (`SabmeTried`, `Asking<Tentative>`) at `defaults_at(Mod128)`.  A UA
+   makes the link at modulo 128, which Linux and JNOS2 give.  A DM or
+   FRMR to it is the version refused, not the call: nothing was
+   settled, so section 6.3.2's default set stands and the call goes on
+   with SABM.  That is how Direwolf treats a DM to its SABME
+   (`ax25_link.c`, `dm_frame` in state 5), having found that the
+   KPC-3+ answers a SABME with DM rather than the FRMR the v2.0 text
+   asks for, and a v2.0 TNC that DMs our XID DMs the SABME too
+   (ukza-831.105).  The SABM waits for T1: a DM carries nothing to say
+   which command it answers, and a channel that copies frames can
+   deliver a second copy of the DM to the XID after the SABME has gone
+   out.  Taken for a refusal at once, it would send the SABM and bring
+   this end up at modulo 8 on the UA the peer sent the SABME, the peer
+   at 128.  So the DM marks the SABME refused (`SabmeRefused`,
+   `Asking<Refused>`), a UA before T1 is still the link at 128, and at
+   T1 the SABM goes; a KPC-3+ costs one T1.  A copy that outlives a
+   whole T1 is the stale-frame class that `ax25_collision_stale.cfg`
+   records, and the paired proptest that found this copies frames
+   within a T1.  A SABME that an XID response settled is different:
+   the peer said it takes one, and a DM to it refuses the call.  Under
+   `v22` the operator said the station negotiates, so a DM, an FRMR to
+   both XIDs, or an answer that cannot be read fails the call, as
+   silence does (step 5), rather than taking it for v2.0;
+   `ax25_negotiation.tla`'s `V22IsV22` holds it to that
    (ukza-831.96.49).
 5. The XID unanswered `xid_max_retries` times (default 1, `xid-retries`
    in the port's `ax25` block) → silence is not refusal, so under `auto`
@@ -2705,19 +2729,21 @@ wire rather than assumed:
 | Peer | XID command | SABME | so |
 |------|-------------|-------|-----|
 | LinBPQ 6.0.25.39 | FRMR in the figure's order; answers one in its own | FRMR | `auto`: two XIDs to v2.2 at modulo 8.  It sends its own XID before its SABM, which is the 2017 order |
-| Linux `net/ax25` | DM (no XID code exists) | UA at modulo 128, unconditionally | `v20+`: asking costs the modulus it would have given |
-| JNOS2 2.0q with VE4KLM's 2026 v2.2 work | DM with no link up; on a link that is up, its own fixed values, reading none of ours | UA at modulo 128; never sends one | `auto`: one exchange to v2.0; `v20+` for modulo 128 |
+| Linux `net/ax25` | DM (no XID code exists) | UA at modulo 128, unconditionally | `auto`: XID, DM, then the tentative SABME, at modulo 128; `v20+` skips the XID |
+| JNOS2 2.0q with VE4KLM's 2026 v2.2 work | DM with no link up; on a link that is up, its own fixed values, reading none of ours | UA at modulo 128; never sends one | `auto`: XID, DM, then the tentative SABME, at modulo 128 |
 | TM-D710, silent TNCs | silence | silence | `v20`: no exchange, no timeout |
 | Old TNCs | both C-bits 0 | -- | pre-v2.0 compatible mode |
 | ARNGLL nodes | N/A (different protocol) | N/A | ARNGLL relay/bridge only |
 
-Linux is the case that earns `v20+` its place.  `ax25_in.c` sets modulo
-128 and the extended window on any SABME that arrives, with no version
-gate and no way to refuse, while `AX25_XID` is defined in
-`include/net/ax25.h` and referenced nowhere in the tree -- so an XID
-command falls into the state-0 arm that answers anything but SABM(E)
-and DM with a DM.  Negotiating with it would be answered honestly and
-land us at modulo 8 with a station that would have given us 128.  Its
+Linux is the case that shaped `v20+` and the tentative SABME.
+`ax25_in.c` sets modulo 128 and the extended window on any SABME that
+arrives, with no version gate and no way to refuse, while `AX25_XID`
+is defined in `include/net/ax25.h` and referenced nowhere in the tree
+-- so an XID command falls into the state-0 arm that answers anything
+but SABM(E) and DM with a DM.  Taking that DM for v2.0 landed us at
+modulo 8 with a station that would have given us 128; the tentative
+SABME that follows it now gets the 128, and `v20+` saves only the XID.
+Its
 window defaults are 2 at modulo 8 and 32 at modulo 128
 (`AX25_DEF_WINDOW`, `AX25_DEF_EWINDOW`).  The second is
 `NegotiatedParams::defaults_at`'s at modulo 128, which is where a

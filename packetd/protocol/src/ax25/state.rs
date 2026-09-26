@@ -770,6 +770,26 @@ pub trait Asked: Copy + std::fmt::Debug + PartialEq + Eq {
     const KIND: UnnumberedKind;
     /// The modulus a UA to it is acceptance of.
     const MODULUS: Modulus;
+    /// What a DM or FRMR to it means.
+    const REFUSAL: Refusal = Refusal::Call;
+}
+
+/// What a DM or FRMR to a SABM(E) means, which depends on what was
+/// settled before it went out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// The call is refused: the XID response, or the operator, said the
+    /// peer takes what was asked, so a DM refuses the call rather than
+    /// the version.
+    Call,
+    /// The version may be refused: nothing was settled, so a DM or
+    /// FRMR marks the request refused, and the link waits out T1 in
+    /// case it was a copy of the DM that answered the XID
+    /// (ukza-831.105).
+    Version,
+    /// Refused already, waiting out T1: a UA before it expires is the
+    /// link, and at T1 the call goes on with SABM.
+    Waiting,
 }
 
 /// A SABM: modulo 8.
@@ -788,6 +808,42 @@ pub struct Sabme;
 impl Asked for Sabme {
     const KIND: UnnumberedKind = UnnumberedKind::Sabme;
     const MODULUS: Modulus = Modulus::Mod128;
+}
+
+/// A SABME asked after a DM to our XID: modulo 128 if the peer takes
+/// it, and nothing settled.  A DM says the peer has no link, not that
+/// it has no v2.2, since a station with no link answers any command
+/// but SABM(E) with DM (C4.1) and C5.2 takes only an FRMR to the XID
+/// to mean v2.0; Linux and JNOS2 answer this way and take the SABME.
+/// A v2.0 TNC refuses it with DM too, as the KPC-3+ does, and once T1
+/// has run out ([`Refused`]) is asked with SABM, as Direwolf asks it
+/// (ax25_link.c, dm_frame in state 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tentative;
+
+impl Asked for Tentative {
+    const KIND: UnnumberedKind = UnnumberedKind::Sabme;
+    const MODULUS: Modulus = Modulus::Mod128;
+    const REFUSAL: Refusal = Refusal::Version;
+}
+
+/// The tentative SABME refused by a DM or FRMR, and T1 not yet run
+/// out.  A DM carries nothing to say which command it answers, and a
+/// channel that duplicates frames can deliver a second copy of the DM
+/// that answered the XID after the SABME has gone out; taken at once
+/// as a refusal, it would bring this end up at modulo 8 on the SABM
+/// while the peer came up at 128 on the SABME.  So a UA before T1
+/// expires is still the link at modulo 128, and at T1 the call goes on
+/// with SABM.  A copy that outlives a whole T1 is the stale frame
+/// [ax25_collision_stale.cfg](/docs/formal/ax25_collision_stale.cfg)
+/// records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Refused;
+
+impl Asked for Refused {
+    const KIND: UnnumberedKind = UnnumberedKind::Sabme;
+    const MODULUS: Modulus = Modulus::Mod128;
+    const REFUSAL: Refusal = Refusal::Waiting;
 }
 
 /// State 5: a SABM or a SABME sent, awaiting UA or DM.
@@ -823,6 +879,12 @@ pub(crate) type SabmSent = Asking<Sabm>;
 
 /// SABME sent, awaiting UA or DM: modulo 128 when it comes up.
 pub(crate) type SabmeSent = Asking<Sabme>;
+
+/// The tentative SABME out, awaiting UA, or DM or FRMR and a SABM.
+pub(crate) type SabmeTried = Asking<Tentative>;
+
+/// The tentative SABME refused, waiting out T1 for a UA.
+pub(crate) type SabmeRefused = Asking<Refused>;
 
 /// State 2: DISC sent, awaiting UA or DM.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2347,8 +2409,14 @@ pub(crate) enum ConnectRequestResult {
     Sabm(SabmSent, Effects),
     /// SABME sent: a v2.2 link, at modulo 128 if the peer takes it.
     Sabme(SabmeSent, Effects),
-    /// Nothing sent: a station told to negotiate would not, and the
-    /// call is refused.
+    /// The tentative SABME sent after a DM to our XID: modulo 128 if
+    /// the peer takes it, and a SABM if it refuses.
+    SabmeTried(SabmeTried, Effects),
+    /// The tentative SABME refused, waiting out T1 for a UA that
+    /// would still make the link at modulo 128.
+    SabmeRefused(SabmeRefused, Effects),
+    /// Nothing sent: the call is refused, by the peer or by a station
+    /// told to negotiate that would not.
     Refused(Disconnected, Effects),
 }
 
@@ -2564,11 +2632,16 @@ impl XidSent {
         }
     }
 
-    /// DM to our XID: a station with no XID in it, answering a command
-    /// it has no state for.  Linux `net/ax25` answers this way, having
-    /// no XID code at all.  The same conclusion as a FRMR.
+    /// DM to our XID: a station with no link, answering a command it
+    /// has no state for, which says nothing of its version.  It is
+    /// asked with a tentative SABME ([`Tentative`]), and under `v22`,
+    /// where the operator said it negotiates, the call fails.
     pub(crate) fn on_dm(self, ctx: &mut LinkContext, _frame: &Frame) -> ConnectRequestResult {
-        no_negotiation(ctx)
+        if ctx.version == Version::V22 {
+            return no_negotiation(ctx);
+        }
+        ctx.settle(NegotiatedParams::defaults_at(Modulus::Mod128));
+        ConnectRequestResult::SabmeTried(SabmeTried::new(), ask(ctx, UnnumberedKind::Sabme))
     }
 
     /// The peer's DISC: it has no link with us to release, and is told
@@ -2749,31 +2822,66 @@ impl<M: Asked> Asking<M> {
         answer_dm(ctx, frame)
     }
 
-    /// DM received -- the peer refuses the connection.
+    /// DM received -- the peer refuses what was asked.
     ///
-    /// There is nothing to fall back to.  A SABM is the least a station
-    /// can be asked for.  A SABME went out because the XID response
-    /// said this station takes one, in which case a DM to it is the
-    /// station refusing the call rather than the version, or because
-    /// the operator said so with `v20+` and was wrong; asking again
-    /// with SABM would put a second modulus into a session that has
-    /// already settled one, which is what the fallback used to do
-    /// ([ax25_collision.tla](/docs/formal/ax25_collision.tla)).
-    pub(crate) fn on_dm(self, ctx: &LinkContext, _frame: &Frame) -> (Disconnected, Effects) {
-        let effects = Effects {
-            timers: Timers::stop(TimerId::T1),
-            indications: vec![Indication::Disconnect {
-                remote: ctx.remote_id,
-            }],
-            ..Effects::EMPTY
-        };
-        (Disconnected, effects)
+    /// For a request whose [`Refusal`] is `Call` there is nothing to
+    /// fall back to.  A SABM is the least a station can be asked for.
+    /// A SABME went out because the XID response said this station
+    /// takes one, in which case a DM to it is the station refusing the
+    /// call rather than the version, or because the operator said so
+    /// with `v20+` and was wrong; asking again with SABM would put a
+    /// second modulus into a session that has already settled one,
+    /// which is what the fallback used to do
+    /// ([ax25_collision.tla](/docs/formal/ax25_collision.tla)).  The
+    /// tentative SABME settled nothing, and a DM to it is the version
+    /// refused: the link waits out T1 as [`Refused`] and then asks with
+    /// SABM, unless the session has hung up meanwhile.
+    pub(crate) fn on_dm(self, ctx: &LinkContext, _frame: &Frame) -> ConnectRequestResult {
+        match M::REFUSAL {
+            Refusal::Version | Refusal::Waiting if !self.disconnect_requested => {
+                ConnectRequestResult::SabmeRefused(self.refused(), Effects::EMPTY)
+            }
+            _ => {
+                let effects = Effects {
+                    timers: Timers::stop(TimerId::T1),
+                    indications: vec![Indication::Disconnect {
+                        remote: ctx.remote_id,
+                    }],
+                    ..Effects::EMPTY
+                };
+                ConnectRequestResult::Refused(Disconnected, effects)
+            }
+        }
     }
 
     /// FRMR received -- an older implementation's way of refusing what
     /// it cannot read, and the same answer as a DM.
-    pub(crate) fn on_frmr(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
+    pub(crate) fn on_frmr(self, ctx: &LinkContext, frame: &Frame) -> ConnectRequestResult {
         self.on_dm(ctx, frame)
+    }
+
+    /// The same request, marked refused.
+    fn refused(self) -> SabmeRefused {
+        Asking {
+            retry_count: self.retry_count,
+            asked: PhantomData,
+            disconnect_requested: self.disconnect_requested,
+        }
+    }
+
+    /// T1 expired with the tentative SABME refused: the call goes on
+    /// with SABM and 6.3.2's default set, unless the session has hung
+    /// up meanwhile, which ends the call with its hang-up confirmed.
+    pub(crate) fn on_refusal_waited(self, ctx: &mut LinkContext) -> ConnectRequestResult {
+        if self.disconnect_requested {
+            let effects = Effects {
+                timers: Timers::stop(TimerId::T1),
+                indications: vec![Indication::DisconnectConfirm],
+                ..Effects::EMPTY
+            };
+            return ConnectRequestResult::Refused(Disconnected, effects);
+        }
+        no_negotiation(ctx)
     }
 
     /// T1 expired -- ask again, or give up at N2.

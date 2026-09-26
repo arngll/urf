@@ -51,6 +51,24 @@ fn v22() -> Station {
     }
 }
 
+/// A station speaking AX.25 2.2 under `auto`, the default: it
+/// negotiates, and a DM to its XID draws a tentative SABME.
+fn auto() -> Station {
+    Station {
+        version: Version::Auto,
+        ..v22()
+    }
+}
+
+/// A 2.2 station with no XID in it, which answers one with DM and
+/// takes a SABME, as Linux `net/ax25` and JNOS2 with no link up do.
+fn linux() -> Station {
+    Station {
+        answers_xid: false,
+        ..v22()
+    }
+}
+
 /// A station told by its operator that the far end takes SABME: it
 /// opens with one, asking nothing first.
 fn v20_plus() -> Station {
@@ -225,9 +243,28 @@ fn step() -> impl Strategy<Value = Step> {
     ]
 }
 
+/// What the channel may do with a frame across a T1 expiry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Channel {
+    /// Hold it for as long as the schedule says, as a digipeater path
+    /// or an AXIP link with T1 shorter than its round trip does.
+    Faulty,
+    /// Hold nothing across a T1 expiry: what is in flight when T1 runs
+    /// out is lost.  The assumption every retransmission in AX.25
+    /// rests on, T1 being longer than the round trip; a frame that
+    /// outlives a T1 is the stale frame ax25_collision_stale.cfg
+    /// records.
+    WithinT1,
+}
+
 /// Run `steps` between N7LEM set up as `caller` says and NJ7P as
-/// `called` says, checking the invariants after each.
-fn run(steps: &[Step], caller: Station, called: Station) -> Result<(), TestCaseError> {
+/// `called` says, checking the invariants after each, over `channel`.
+fn run(
+    steps: &[Step],
+    caller: Station,
+    called: Station,
+    channel: Channel,
+) -> Result<(), TestCaseError> {
     let mut caller = End::new("N7LEM", "NJ7P", caller);
     let mut called = End::new("NJ7P", "N7LEM", called);
     // The channel: frames in flight, and which end each is for.
@@ -272,6 +309,9 @@ fn run(steps: &[Step], caller: Station, called: Station) -> Result<(), TestCaseE
                     continue;
                 }
                 end.running[*timer] = false;
+                if *timer == T1 && channel == Channel::WithinT1 {
+                    air.clear();
+                }
                 let event = match *timer {
                     T1 => Event::T1Expired,
                     T2 => Event::T2Expired,
@@ -329,14 +369,14 @@ proptest! {
     fn a_v20_link_delivers_in_order_once_over_a_faulty_channel(
         steps in prop::collection::vec(step(), 0..120),
     ) {
-        run(&steps, v20(), v20())?;
+        run(&steps, v20(), v20(), Channel::Faulty)?;
     }
 
     #[test]
     fn a_v22_link_negotiated_to_mod128_delivers_in_order_once_over_a_faulty_channel(
         steps in prop::collection::vec(step(), 0..120),
     ) {
-        run(&steps, v22(), v22())?;
+        run(&steps, v22(), v22(), Channel::Faulty)?;
     }
 
     /// A 2.2 station calling a 2.0 one: the XID answer offers modulo
@@ -345,17 +385,31 @@ proptest! {
     fn a_v22_station_negotiates_down_to_a_v20_station_over_a_faulty_channel(
         steps in prop::collection::vec(step(), 0..120),
     ) {
-        run(&steps, v22(), v20())?;
+        run(&steps, v22(), v20(), Channel::Faulty)?;
     }
 
-    /// A 2.2 station calling one with no XID in it: the DM to its XID
-    /// is taken for a 2.0 station, and the link made with SABM
-    /// delivers as a 2.0 link does.
+    /// A 2.2 station calling a 2.0 one with no XID in it: the DM to its
+    /// XID draws a tentative SABME, the DM to that a SABM, and the link
+    /// it makes delivers as a 2.0 link does (ukza-831.105).
     #[test]
-    fn a_v22_station_falls_back_to_sabm_on_a_dm_to_its_xid_over_a_faulty_channel(
+    fn a_station_that_dms_the_xid_and_the_sabme_is_called_with_sabm_over_a_faulty_channel(
         steps in prop::collection::vec(step(), 0..120),
     ) {
-        run(&steps, v22(), no_xid())?;
+        run(&steps, auto(), no_xid(), Channel::Faulty)?;
+    }
+
+    /// A 2.2 station calling a 2.2 one with no XID in it: the DM to its
+    /// XID draws a tentative SABME, which it takes, and the link at
+    /// modulo 128 delivers, whatever the channel loses or copies
+    /// within a T1 (ukza-831.105).  A copy of the DM is not a refusal
+    /// until T1 runs out, and the UA comes before; a channel that holds
+    /// the UA across a T1 is the stale-frame class, which the SABM that
+    /// T1 sends cannot be told from.
+    #[test]
+    fn a_station_that_dms_the_xid_and_takes_the_sabme_comes_up_at_mod_128_within_t1(
+        steps in prop::collection::vec(step(), 0..120),
+    ) {
+        run(&steps, auto(), linux(), Channel::WithinT1)?;
     }
 
     /// A station opening with SABME to a 2.0 one is refused and makes
@@ -365,7 +419,7 @@ proptest! {
     fn a_sabme_refused_by_a_v20_station_makes_no_link_over_a_faulty_channel(
         steps in prop::collection::vec(step(), 0..120),
     ) {
-        run(&steps, v20_plus(), v20())?;
+        run(&steps, v20_plus(), v20(), Channel::Faulty)?;
     }
 }
 

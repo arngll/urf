@@ -8,8 +8,9 @@
 
 use super::state::{
     Answered, Asked, Asking, AwaitingRelease, Busy, ConnectRequestResult, Connected, Dama,
-    Disconnected, Effects, ErrorCode, Indication, LinkContext, Reply, Retry, RoundTrip, SabmSent,
-    SabmeSent, TimerId, TimerRecovery, Timers, Windows, XidAnswered, XidSent, XidSentT1Result,
+    Disconnected, Effects, ErrorCode, Indication, LinkContext, Refusal, Reply, Retry, RoundTrip,
+    SabmSent, SabmeRefused, SabmeSent, SabmeTried, TimerId, TimerRecovery, Timers, Windows,
+    XidAnswered, XidSent, XidSentT1Result,
 };
 use super::{CommandResponse, ControlField, Frame, SupervisoryKind, UnnumberedKind};
 use bytes::Bytes;
@@ -32,6 +33,8 @@ fn asked(result: ConnectRequestResult) -> (Link, Effects) {
         ConnectRequestResult::Xid(next, out) => (Link::XidSent(next), out),
         ConnectRequestResult::Sabm(next, out) => (Link::SabmSent(next), out),
         ConnectRequestResult::Sabme(next, out) => (Link::SabmeSent(next), out),
+        ConnectRequestResult::SabmeTried(next, out) => (Link::SabmeTried(next), out),
+        ConnectRequestResult::SabmeRefused(next, out) => (Link::SabmeRefused(next), out),
         ConnectRequestResult::Refused(next, out) => (Link::Disconnected(next), out),
     }
 }
@@ -49,6 +52,12 @@ pub enum Link {
     SabmSent(SabmSent),
     /// Our SABME sent, awaiting UA.
     SabmeSent(SabmeSent),
+    /// Our tentative SABME sent, a DM having answered our XID: awaiting
+    /// UA, or a refusal and our SABM.
+    SabmeTried(SabmeTried),
+    /// Our tentative SABME refused, waiting out T1 for a UA before our
+    /// SABM goes.
+    SabmeRefused(SabmeRefused),
     /// Our DISC sent, awaiting UA.
     AwaitingRelease(AwaitingRelease),
     /// Connected.
@@ -94,6 +103,8 @@ impl Link {
             | Self::XidSent(_)
             | Self::SabmSent(_)
             | Self::SabmeSent(_)
+            | Self::SabmeTried(_)
+            | Self::SabmeRefused(_)
             | Self::AwaitingRelease(_) => None,
         }
     }
@@ -108,6 +119,8 @@ impl Link {
             | Self::XidSent(_)
             | Self::SabmSent(_)
             | Self::SabmeSent(_)
+            | Self::SabmeTried(_)
+            | Self::SabmeRefused(_)
             | Self::AwaitingRelease(_) => None,
         }
     }
@@ -164,6 +177,8 @@ impl Link {
             | Self::XidSent(_)
             | Self::SabmSent(_)
             | Self::SabmeSent(_)
+            | Self::SabmeTried(_)
+            | Self::SabmeRefused(_)
             | Self::AwaitingRelease(_) => None,
         }
     }
@@ -178,6 +193,8 @@ impl Link {
             | Self::XidSent(_)
             | Self::SabmSent(_)
             | Self::SabmeSent(_)
+            | Self::SabmeTried(_)
+            | Self::SabmeRefused(_)
             | Self::AwaitingRelease(_) => None,
         }
     }
@@ -383,6 +400,8 @@ impl Link {
             Link::Disconnected(s) => s.dispatch(ctx, event),
             Link::SabmSent(s) => s.dispatch(ctx, event, Link::SabmSent),
             Link::SabmeSent(s) => s.dispatch(ctx, event, Link::SabmeSent),
+            Link::SabmeTried(s) => s.dispatch(ctx, event, Link::SabmeTried),
+            Link::SabmeRefused(s) => s.dispatch(ctx, event, Link::SabmeRefused),
             Link::XidAnswered(s) => s.dispatch(ctx, event),
             Link::XidSent(s) => s.dispatch(ctx, event),
             Link::AwaitingRelease(s) => s.dispatch(ctx, event),
@@ -505,7 +524,10 @@ impl<M: Asked> Asking<M> {
     ) -> (Link, Effects) {
         match event {
             Event::FrameReceived(frame) => self.heard(ctx, &frame, stay),
-            Event::T1Expired => retried(self.on_t1_expired(ctx), stay),
+            Event::T1Expired => match M::REFUSAL {
+                Refusal::Waiting => asked(self.on_refusal_waited(ctx)),
+                Refusal::Call | Refusal::Version => retried(self.on_t1_expired(ctx), stay),
+            },
             Event::DisconnectRequest => (stay(self.on_disconnect_request()), Effects::EMPTY),
             event => unanswered(stay(self), event),
         }
@@ -533,16 +555,10 @@ impl<M: Asked> Asking<M> {
             }
             // A DM without F is sent unsolicited (6.3.6.3) and answers
             // nothing of ours: it falls to the last arm.
-            UnnumberedKind::Dm if frame.poll_final() => {
-                let (next, out) = self.on_dm(ctx, frame);
-                (Link::Disconnected(next), out)
-            }
+            UnnumberedKind::Dm if frame.poll_final() => asked(self.on_dm(ctx, frame)),
             // A peer refusing what it cannot read: the same answer
             // as DM, from an implementation that says it that way.
-            UnnumberedKind::Frmr => {
-                let (next, out) = self.on_frmr(ctx, frame);
-                (Link::Disconnected(next), out)
-            }
+            UnnumberedKind::Frmr => asked(self.on_frmr(ctx, frame)),
             UnnumberedKind::Disc => {
                 let out = self.on_disc(ctx, frame);
                 (stay(self), out)
