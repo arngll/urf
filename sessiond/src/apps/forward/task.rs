@@ -20,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 
 use std::sync::Arc;
 
-use crate::core::services::forward::{FORWARD_CMD_CAPACITY, ForwardCommand, ForwardHandle};
+use crate::core::services::forward::{Called, FORWARD_CMD_CAPACITY, ForwardCommand, ForwardHandle};
 use crate::core::transport::{Connector, Endpoint};
 use crate::mail::fbb::sid::Offer;
 use crate::mail::r_line;
@@ -82,6 +82,7 @@ pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> ForwardHan
         my_id,
         handle: handle.clone(),
         wp_broadcast_to,
+        sessions: std::collections::HashMap::new(),
     };
     tokio::spawn(task.run(maint_interval, rx, cancel));
     handle
@@ -101,6 +102,7 @@ struct ForwardTask {
     my_id: station::Id,
     handle: ForwardHandle,
     wp_broadcast_to: Vec<config::WpAddress>,
+    sessions: std::collections::HashMap<station::Id, tokio::task::JoinHandle<()>>,
 }
 
 struct Learned<'a> {
@@ -254,6 +256,9 @@ impl ForwardTask {
                 let _ = reply
                     .send(self.engine.remote_config(&remote).map(|c| Offer::to(Some(c.as_ref()))));
             }
+            ForwardCommand::ForwardNow { remote, reply } => {
+                let _ = reply.send(self.forward_now(remote));
+            }
             ForwardCommand::IsPartner { remote, reply } => {
                 let remote = self.partner(remote);
                 let _ = reply.send(self.engine.remote_config(&remote).is_some());
@@ -329,6 +334,17 @@ impl ForwardTask {
     }
 
     /// Spawn an outgoing forward session for a ready remote.
+    fn forward_now(&mut self, remote: station::Id) -> Called {
+        let remote = self.partner(remote);
+        if self.engine.remote_config(&remote).is_none() {
+            return Called::NotAPartner;
+        }
+        if self.sessions.get(&remote).is_some_and(|session| !session.is_finished()) {
+            return Called::AlreadyForwarding;
+        }
+        Called::Started
+    }
+
     fn spawn_session(&self, remote: &station::Id) {
         // Verify the remote is still configured, and take how it is
         // reached from the same place its callsign comes from.
@@ -730,23 +746,18 @@ mod tests {
         cancel.cancel();
     }
 
-    async fn calls_on_the_first_tick(reverse_flag: bool) -> Option<Endpoint> {
-        use crate::types::config::ForwardRemoteConfig;
-        use crate::types::station;
+    type Calls = tokio::sync::mpsc::Receiver<(Endpoint, crate::protocol::transport::Circuit)>;
 
+    fn answered_task_for(
+        partner: crate::types::config::ForwardRemoteConfig,
+    ) -> (ForwardHandle, Calls, CancellationToken) {
         let crate::store::Stores { profiles, wp, hadr, mheard, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
-        let engine = crate::mail::ForwardEngine::new(
-            vec![ForwardRemoteConfig {
-                fwd_interval: Some(Duration::from_secs(60)),
-                reverse_flag,
-                ..ForwardRemoteConfig::new(station::Id::parse("W1AW").unwrap())
-            }],
-            station::Id::parse("N7LEM").unwrap(),
-        );
-        let (calls_tx, mut calls) = tokio::sync::mpsc::channel(4);
+        let engine =
+            crate::mail::ForwardEngine::new(vec![partner], station::Id::parse("N7LEM").unwrap());
+        let (calls_tx, calls) = tokio::sync::mpsc::channel(4);
         let cancel = CancellationToken::new();
-        let _forward = spawn_forward_task(
+        let forward = spawn_forward_task(
             Setup {
                 clock: Clock::fixed(Timestamp::constant(1_700_000_000, 0)),
                 engine,
@@ -761,9 +772,46 @@ mod tests {
             },
             cancel.clone(),
         );
+        (forward, calls, cancel)
+    }
+
+    async fn calls_on_the_first_tick(reverse_flag: bool) -> Option<Endpoint> {
+        use crate::types::config::ForwardRemoteConfig;
+
+        let (_forward, mut calls, cancel) = answered_task_for(ForwardRemoteConfig {
+            fwd_interval: Some(Duration::from_secs(60)),
+            reverse_flag,
+            ..ForwardRemoteConfig::new(station::Id::parse("W1AW").unwrap())
+        });
         let call = tokio::time::timeout(Duration::from_secs(90), calls.recv()).await;
         cancel.cancel();
         call.ok().flatten().map(|(endpoint, _far)| endpoint)
+    }
+
+    #[ignore = "usrv-6so.218.2"]
+    #[tokio::test]
+    async fn a_partner_is_called_at_once_when_the_sysop_says_so_and_only_once() {
+        use crate::types::config::ForwardRemoteConfig;
+
+        let w1aw = station::Id::parse("W1AW").unwrap();
+        let (forward, mut calls, cancel) = answered_task_for(ForwardRemoteConfig {
+            fwd_interval: None,
+            ..ForwardRemoteConfig::new(w1aw.clone())
+        });
+
+        assert_eq!(forward.forward_now(&w1aw).await.unwrap(), Called::Started);
+        let (endpoint, _far) =
+            tokio::time::timeout(Duration::from_secs(10), calls.recv()).await.unwrap().unwrap();
+        assert_eq!(
+            endpoint,
+            Endpoint::Netrom { dst: w1aw.clone(), user: station::Id::parse("N7LEM").unwrap() }
+        );
+        assert_eq!(forward.forward_now(&w1aw).await.unwrap(), Called::AlreadyForwarding);
+        assert_eq!(
+            forward.forward_now(&station::Id::parse("K1ABC").unwrap()).await.unwrap(),
+            Called::NotAPartner
+        );
+        cancel.cancel();
     }
 
     #[tokio::test(start_paused = true)]

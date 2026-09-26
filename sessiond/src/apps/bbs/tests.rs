@@ -725,3 +725,11 @@ async fn a_user_who_is_not_the_sysop_has_no_hold_or_unhold() {
     assert_eq!(say(&mut ui, "HOLD 1").await, said("*** Unknown command: HOLD\n"));
     assert_eq!(say(&mut ui, "UH 1").await, said("*** Unknown command: UH\n"));
 }
+
+#[ignore = "usrv-6so.218.2"]
+#[tokio::test]
+async fn a_sysop_starts_forwarding_to_a_partner_now_as_linbpq_answers() {
+    let mut ui = make_sysop_ui();
+    assert_eq!(say(&mut ui, "FWD W1AW NOW").await, said("Forwarding Started\n"));
+    assert_eq!(say(&mut ui, "fwd k1abc now").await, said("BBS K1ABC not found\n"));
+}

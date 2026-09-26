@@ -10,8 +10,10 @@ use async_trait::async_trait;
 use crate::apps::command::definitions::{Binding, Diagnostic, Invocation, Value, ValueType};
 use crate::apps::command::eval::{Bound, Commands, Evaluated, Reads, Signature};
 use crate::apps::session::State;
+use crate::core::services::forward::{Called, ForwardHandle};
 use crate::store::StoreError;
 use crate::types::message::{self, Selection};
+use crate::types::station;
 
 use super::commands::{chosen, store_error};
 use super::{Bbs, Holding, format};
@@ -28,6 +30,7 @@ pub(crate) fn definitions() -> &'static Binding<BbsSysopCommands> {
 pub(crate) enum BbsSysopCommands {
     Hold(Vec<Selection>),
     Unhold(Vec<Selection>),
+    ForwardNow(station::Id),
 }
 
 const WHICH: &[Reads] = &[Reads::required("which", ValueType::MsgList)];
@@ -35,6 +38,14 @@ const WHICH: &[Reads] = &[Reads::required("which", ValueType::MsgList)];
 const SIGNATURES: &[Signature] = &[
     Signature { operation: "hold", params: WHICH, quals: &[] },
     Signature { operation: "unhold", params: WHICH, quals: &[] },
+    Signature {
+        operation: "fwd",
+        params: &[
+            Reads::required("partner", ValueType::Station),
+            Reads::required("action", ValueType::Word),
+        ],
+        quals: &[],
+    },
 ];
 
 fn selections(bound: &Invocation<'_>) -> Result<Vec<Selection>, Diagnostic> {
@@ -64,9 +75,23 @@ impl Bound for BbsSysopCommands {
         match operation {
             "hold" => Ok(Self::Hold(selections(bound)?)),
             "unhold" => Ok(Self::Unhold(selections(bound)?)),
+            "fwd" => Ok(Self::ForwardNow(bound.station("partner")?)),
             other => Err(Diagnostic::Unknown(other.to_owned())),
         }
     }
+}
+
+async fn forward_now(
+    forward: ForwardHandle,
+    partner: &station::Id,
+) -> Result<Evaluated, Diagnostic> {
+    let said = match forward.forward_now(partner).await {
+        Ok(Called::Started) => "Forwarding Started\n".to_owned(),
+        Ok(Called::AlreadyForwarding) => "Already Connected\n".to_owned(),
+        Ok(Called::NotAPartner) => format!("BBS {partner} not found\n"),
+        Err(e) => format!("*** FWD: {e}\n"),
+    };
+    Ok(Evaluated::text(said))
 }
 
 fn each(
@@ -97,10 +122,14 @@ impl Commands for BbsSysopCommands {
         context: &mut Self::Context,
         _state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
-        let bbs = context.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let bbs = || context.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         match self {
-            Self::Hold(which) => each(&bbs, &which, Bbs::hold),
-            Self::Unhold(which) => each(&bbs, &which, Bbs::unhold),
+            Self::Hold(which) => each(&bbs(), &which, Bbs::hold),
+            Self::Unhold(which) => each(&bbs(), &which, Bbs::unhold),
+            Self::ForwardNow(partner) => {
+                let forward = bbs().forward();
+                forward_now(forward, &partner).await
+            }
         }
     }
 }
@@ -116,7 +145,7 @@ mod tests {
         assert_eq!(defs.binds(), Some("BbsSysopCommands"));
         assert_eq!(defs.aligned_with(BbsSysopCommands::signatures()), Ok(()));
         let names: Vec<&str> = defs.commands().iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["HOLD", "UNHOLD"]);
+        assert_eq!(names, ["HOLD", "UNHOLD", "FWD"]);
         assert_eq!(defs.abbrev("UH"), Some("unhold"));
         assert!(defs.command("ho").is_none(), "HO stays HOMEBBS's");
         assert!(defs.help().iter().all(|e| e.category == "Sysop" || e.category == "Abbreviations"));

@@ -71,10 +71,21 @@ pub(crate) enum ForwardCommand {
         remote: station::Id,
         reply: oneshot::Sender<Option<Offer>>,
     },
+    ForwardNow {
+        remote: station::Id,
+        reply: oneshot::Sender<Called>,
+    },
     IsPartner {
         remote: station::Id,
         reply: oneshot::Sender<bool>,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Called {
+    Started,
+    AlreadyForwarding,
+    NotAPartner,
 }
 
 /// Cloneable handle for sending commands to the forward task.
@@ -220,6 +231,15 @@ impl ForwardHandle {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
             .send(ForwardCommand::Offer { remote: remote.clone(), reply: reply_tx })
+            .await
+            .map_err(|_| ForwardError::Gone)?;
+        reply_rx.await.map_err(|_| ForwardError::Gone)
+    }
+
+    pub(crate) async fn forward_now(&self, remote: &station::Id) -> Result<Called, ForwardError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(ForwardCommand::ForwardNow { remote: remote.clone(), reply: reply_tx })
             .await
             .map_err(|_| ForwardError::Gone)?;
         reply_rx.await.map_err(|_| ForwardError::Gone)
