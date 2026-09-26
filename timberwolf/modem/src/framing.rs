@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use twl2::fx25_encode::fx25_encode;
-use twl2::hdlc_encode::hdlc_encode;
+use twl2::hdlc_encode::{hdlc_encode, hdlc_encode_bits};
 use twl2::ieee802154::Ieee802154Encoder;
 use twl2::il2p::TrailingCrc;
 use twl2::il2p_encode::il2p_encode;
@@ -139,6 +139,15 @@ fn idle(framing: Framing, octets: usize) -> Vec<bool> {
 
 /// One frame's bits as its framing encodes it, and no more.
 pub fn frame(payload: &[u8], framing: Framing) -> Result<Vec<bool>, String> {
+    if framing == Framing::Hdlc {
+        let mut buf = [0u8; 8192];
+        let len = hdlc_encode_bits(payload, &mut buf).map_err(|e| format!("HDLC encode: {}", e))?;
+        return Ok(buf
+            .iter()
+            .flat_map(|&octet| framing.octet_bits(octet))
+            .take(len)
+            .collect());
+    }
     Ok(encode(payload, framing)?
         .into_iter()
         .flat_map(|octet| framing.octet_bits(octet))
@@ -151,26 +160,8 @@ pub fn burst(preamble: &[bool], frames: &[Vec<bool>], tail: &[bool]) -> Vec<bool
     let mut bits = preamble.to_vec();
     bits.extend(frames.iter().flatten());
     bits.extend(tail);
+    bits.resize(bits.len().next_multiple_of(8), false);
     bits
-}
-
-pub fn bits(
-    payload: &[u8],
-    framing: Framing,
-    bit_rate: f64,
-    tx_delay: Option<std::time::Duration>,
-    tx_tail: Option<std::time::Duration>,
-) -> Result<Vec<bool>, String> {
-    let encoded = encode(payload, framing)?;
-    let fill = framing.fill();
-    let data_rate = bit_rate / framing.spreading();
-    let lead = flags_for(tx_delay, data_rate, fill.lead);
-    let tail = flags_for(tx_tail, data_rate, fill.tail);
-    Ok(std::iter::repeat_n(fill.octet, lead)
-        .chain(encoded)
-        .chain(std::iter::repeat_n(fill.octet, tail))
-        .flat_map(|octet| framing.octet_bits(octet))
-        .collect())
 }
 
 fn flags_for(lead: Option<std::time::Duration>, bit_rate: f64, whole_flags: usize) -> usize {
@@ -224,30 +215,17 @@ mod tests {
             .iter()
             .flat_map(|word| (0..32).map(move |bit| word & (1 << bit) != 0))
             .collect();
-        let frame = bits(b"123456789", Framing::Ieee802154, 32000.0, None, None).unwrap();
         let octet = Some(Duration::from_millis(2));
-        let mut expected = zero_octet.clone();
-        expected.extend(&frame);
-        expected.extend(&zero_octet);
+        let framing = Framing::Ieee802154;
+        assert_eq!(preamble(framing, 32000.0, octet), zero_octet);
+        assert_eq!(tail(framing, 32000.0, octet), zero_octet);
         assert_eq!(
-            bits(b"123456789", Framing::Ieee802154, 32000.0, octet, octet).unwrap(),
-            expected
+            preamble(framing, 32000.0, Some(Duration::from_millis(4))),
+            zero_octet.repeat(2)
         );
-
-        let two_octets = Some(Duration::from_millis(4));
-        let mut expected = zero_octet.repeat(2);
-        expected.extend(&frame);
-        assert_eq!(
-            bits(
-                b"123456789",
-                Framing::Ieee802154,
-                32000.0,
-                two_octets,
-                Some(Duration::ZERO)
-            )
-            .unwrap(),
-            expected
-        );
+        assert_eq!(tail(framing, 32000.0, Some(Duration::ZERO)), Vec::<bool>::new());
+        assert_eq!(preamble(framing, 32000.0, None), Vec::<bool>::new());
+        assert_eq!(tail(framing, 32000.0, None), Vec::<bool>::new());
     }
 
     fn msb_first(octets: &[u8]) -> Vec<bool> {
@@ -258,7 +236,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_two_frame_hdlc_burst_is_preamble_frames_tail_and_one_pad() {
         let first: &[u8] = &[
             134, 162, 64, 64, 64, 64, 224, 156, 96, 134, 130, 152, 152, 97, 3, 240, 72, 101, 108,

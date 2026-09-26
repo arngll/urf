@@ -50,7 +50,12 @@ impl Tx {
         lead: Option<Duration>,
         tail: Option<Duration>,
     ) -> Result<Signal, String> {
-        let bits = framing::bits(payload, framing, self.modulation.bit_rate(), lead, tail)?;
+        let bit_rate = self.modulation.bit_rate();
+        let bits = framing::burst(
+            &framing::preamble(framing, bit_rate, lead),
+            &[framing::frame(payload, framing)?],
+            &framing::tail(framing, bit_rate, tail),
+        );
         Ok(self.burst(&bits, framing))
     }
 

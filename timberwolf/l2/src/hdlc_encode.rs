@@ -15,7 +15,12 @@ use crate::hdlc::HdlcError;
 /// Returns [`HdlcError::EncodeBufTooSmall`] if `buf` is too small for the
 /// encoded output.
 pub fn hdlc_encode_bits(frame: &[u8], buf: &mut [u8]) -> Result<usize, HdlcError> {
-    hdlc_encode(frame, buf).map(|bytes| bytes * 8)
+    let len = hdlc_encode(frame, buf)?;
+    let last = buf[..len]
+        .iter()
+        .rposition(|&octet| octet != 0)
+        .expect("an HDLC frame ends with a closing flag");
+    Ok(last * 8 + 8 - buf[last].trailing_zeros() as usize + 1)
 }
 
 /// Encode a raw frame into an HDLC byte sequence.
@@ -174,7 +179,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn an_encoded_frame_is_as_many_bits_as_up_to_its_closing_flag() {
         let mut buf = [0u8; 64];
         let aligned: &[u8] = &[

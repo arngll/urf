@@ -66,6 +66,18 @@ slot and senses again before its first draw, and draws once per slot
 after that (xmit.c `wait_for_clear_channel`).  The specification checks
 both orders.
 
+A keying sends its frames in one burst: TXDELAY of the framing's idle
+octet, each frame back to back as it encodes itself, TXTAIL, and zeros
+to a whole octet at the very end (`modem/src/framing.rs` `burst`).
+Nothing goes between frames.  Dire Wolf does the same: hdlc_send.c
+`ax25_only_hdlc_send_frame` sends a flag to start each frame (line
+131) and another to end it (line 149), and xmit.c `xmit_ax25_frames`
+sends each bundled frame with `send_one_frame` directly after the last,
+so two HDLC frames are separated by two flags; FX.25 and IL2P frames
+follow each other the same way.  The idle octet is the flag for HDLC
+and FX.25, 0x55 for IL2P, and for IEEE 802.15.4 the zero octet, its
+preamble symbol (IEEE Std 802.15.4-2003 6.3.1.1).
+
 ## Model
 
 Time passes in slots.  Each station latches carrier detect at the slot
