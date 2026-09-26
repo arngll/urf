@@ -13,7 +13,7 @@
 //! and receives `Frame` or `Handshake` variants.  The bridge task at
 //! the IO boundary handles wire encoding (`\r`-delimited) and reassembly.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::num::NonZeroUsize;
 use tokio::time::Instant;
@@ -197,6 +197,7 @@ pub(crate) struct Engine {
     users: BTreeMap<(station::Id, station::Id), User>,
     /// All known remote nodes, keyed by node id.
     nodes: BTreeMap<station::Id, Node>,
+    heard_of: BTreeSet<station::Id>,
     /// Chat links (parallel to config.links).
     links: Vec<Link>,
     /// Whether /F asked for the link tasks to be woken.
@@ -235,6 +236,7 @@ impl Engine {
             config,
             users: BTreeMap::new(),
             nodes: BTreeMap::new(),
+            heard_of: BTreeSet::new(),
             links,
             wake_links: false,
             local_users: HashMap::new(),
@@ -680,6 +682,10 @@ impl Engine {
         }
     }
 
+    pub(crate) fn has_heard_of(&self, node: &station::Id) -> bool {
+        self.heard_of.contains(node)
+    }
+
     pub(crate) fn may_dial(&mut self, link_id: LinkId) -> bool {
         if !self.neighbor_known(link_id) {
             return true;
@@ -798,6 +804,7 @@ impl Engine {
             .entry(cfg_id.clone())
             .or_insert_with(|| Node::heard(cfg_id.clone(), cfg_alias.clone(), None))
             .refer(link_id);
+        self.heard_of.insert(cfg_id.clone());
 
         // Exchange state
         self.state_tell(link_id);
@@ -941,6 +948,7 @@ impl Engine {
 
         // Relay
         self.relay(origin_link, frame);
+        self.heard_of.insert(remote_id.clone());
         self.nodes
             .entry(remote_id.clone())
             .or_insert_with(|| Node::heard(remote_id, alias, version))

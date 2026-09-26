@@ -84,6 +84,10 @@ pub(crate) enum Command {
     LinkTaskUp {
         link_id: LinkId,
     },
+    HeardOf {
+        node: station::Id,
+        reply: oneshot::Sender<bool>,
+    },
     MayDial {
         link_id: LinkId,
         reply: oneshot::Sender<bool>,
@@ -170,8 +174,22 @@ impl Handle {
         caller: &station::Id,
         circuit: Circuit,
     ) -> Result<(), Circuit> {
-        let Some(link) = self.links.get(caller) else { return Err(circuit) };
-        link.send(circuit).await.map_err(|mpsc::error::SendError(circuit)| circuit)
+        if let Some(link) = self.links.get(caller) {
+            return link.send(circuit).await.map_err(|mpsc::error::SendError(circuit)| circuit);
+        }
+        if !self.heard_of(caller).await {
+            return Err(circuit);
+        }
+        let refusal = format!("No chat link to {caller} is configured here; closing.\r");
+        let _ = circuit.send(Bytes::from(refusal)).await;
+        circuit.disconnect();
+        Ok(())
+    }
+
+    async fn heard_of(&self, node: &station::Id) -> bool {
+        let (reply, heard) = oneshot::channel();
+        let asked = Command::HeardOf { node: node.clone(), reply };
+        self.cmd_tx.send(asked).await.is_ok() && heard.await == Ok(true)
     }
 
     /// Log a user out of chat.
@@ -603,6 +621,10 @@ fn handle_command(engine: &mut Engine, force_notifiers: &[Arc<Notify>], cmd: Com
             }
         }
 
+        Command::HeardOf { node, reply } => {
+            let _ = reply.send(engine.has_heard_of(&node));
+        }
+
         Command::MayDial { link_id, reply } => {
             let _ = reply.send(engine.may_dial(link_id));
         }
@@ -898,7 +920,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[ignore]
     async fn a_known_node_that_is_no_chat_link_is_told_so_and_closed() {
         let cancel = tokio_util::sync::CancellationToken::new();
         let (handle, mut accept_rx) = spawn_test_chat(test_config_with_link(), cancel.clone());
