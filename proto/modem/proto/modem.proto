@@ -223,4 +223,5 @@ enum Framing {
   FRAMING_FX25        = 2;
   FRAMING_IL2P        = 3;
   FRAMING_IEEE802154  = 4;
+  FRAMING_IL2PC       = 5;  // IL2P with the trailing CRC; both stations must agree
 }

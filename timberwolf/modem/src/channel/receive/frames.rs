@@ -21,8 +21,10 @@ impl Frames {
             hdlc: framings.contains(&Framing::Hdlc).then(HdlcDecoder::new),
             fx25: framings.contains(&Framing::Fx25).then(Fx25Decoder::new),
             il2p: framings
-                .contains(&Framing::Il2p)
-                .then_some(Il2pDecoder::new(TrailingCrc::Absent)),
+                .iter()
+                .copied()
+                .find_map(Framing::il2p_trailing_crc)
+                .and(Some(Il2pDecoder::new(TrailingCrc::Absent))),
             buffer: [0; 4096],
         }
     }
@@ -56,12 +58,12 @@ impl Frames {
         if let Some(il2p) = &mut self.il2p {
             match il2p.push_bit(raw) {
                 Ok(Some(frame)) => events.push(Event::Decoded {
-                    framing: Framing::Il2p,
+                    framing: Framing::Il2p(TrailingCrc::Absent),
                     payload: frame.data,
                     corrections: frame.rs_corrections,
                 }),
                 Ok(None) => {}
-                Err(_) => events.push(Event::Rejected(Framing::Il2p)),
+                Err(_) => events.push(Event::Rejected(Framing::Il2p(TrailingCrc::Absent))),
             }
         }
     }

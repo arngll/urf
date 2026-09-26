@@ -66,7 +66,7 @@ pub enum Il2pError {
 
 /// Whether IL2P packets end with the Hamming-coded CRC-16 that v0.6 makes
 /// optional.  Both stations must agree on it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TrailingCrc {
     Absent,
     Present,

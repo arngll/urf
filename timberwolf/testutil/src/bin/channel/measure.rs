@@ -7,6 +7,7 @@ use rand_chacha::{
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use twl2::il2p::TrailingCrc;
 use twmodem::channel::{Modulation, Signal, Tx, receive};
 use twmodem::framing;
 use twmodem::psk::Mode;
@@ -34,7 +35,7 @@ fn framing(profile: Profile) -> framing::Framing {
     match profile.framing {
         Framing::Hdlc => framing::Framing::Hdlc,
         Framing::Fx25 => framing::Framing::Fx25,
-        Framing::Il2p => framing::Framing::Il2p,
+        Framing::Il2p => framing::Framing::Il2p(TrailingCrc::Absent),
         Framing::Ieee802154 => framing::Framing::Ieee802154,
     }
 }

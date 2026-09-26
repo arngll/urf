@@ -47,6 +47,39 @@ fn recovers(modulation: ModulationConfig, framing: config::Framing) {
     recovers_payload(modulation, framing, PAYLOAD);
 }
 
+/// The framing and payload of every frame a `framing` channel decodes
+/// from `samples`, fed `chunk_size` samples at a time.
+fn receive(
+    modulation: &ModulationConfig,
+    framing: config::Framing,
+    samples: &[f32],
+    chunk_size: usize,
+) -> Vec<(i32, Vec<u8>)> {
+    let (audio_tx, audio_rx) = crossbeam_channel::unbounded();
+    for chunk in samples.chunks(chunk_size) {
+        audio_tx.send(Arc::from(chunk)).unwrap();
+    }
+    drop(audio_tx);
+    let (frame_tx, mut frame_rx) = tokio::sync::broadcast::channel(16);
+    crate::processing::run_channel(
+        "legacy-test".into(),
+        modulation.clone(),
+        vec![framing],
+        48000,
+        audio_rx,
+        frame_tx,
+        Arc::new(std::sync::Mutex::new(
+            crate::telemetry::ChannelTelemetry::new(),
+        )),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let mut frames = Vec::new();
+    while let Ok(frame) = frame_rx.try_recv() {
+        frames.push((frame.framing, frame.payload.to_vec()));
+    }
+    frames
+}
+
 fn recovers_payload(
     modulation: ModulationConfig,
     framing: config::Framing,
@@ -58,28 +91,10 @@ fn recovers_payload(
         _ => [1, 1024],
     };
     for chunk_size in sizes {
-        let (audio_tx, audio_rx) = crossbeam_channel::unbounded();
-        for chunk in samples.chunks(chunk_size) {
-            audio_tx.send(Arc::from(chunk)).unwrap();
-        }
-        drop(audio_tx);
-        let (frame_tx, mut frame_rx) = tokio::sync::broadcast::channel(16);
-        crate::processing::run_channel(
-            "legacy-test".into(),
-            modulation.clone(),
-            vec![framing],
-            48000,
-            audio_rx,
-            frame_tx,
-            Arc::new(std::sync::Mutex::new(
-                crate::telemetry::ChannelTelemetry::new(),
-            )),
-            Arc::new(AtomicBool::new(false)),
-        );
-        let mut frames = Vec::new();
-        while let Ok(frame) = frame_rx.try_recv() {
-            frames.push(frame.payload);
-        }
+        let frames: Vec<Vec<u8>> = receive(&modulation, framing, &samples, chunk_size)
+            .into_iter()
+            .map(|(_, payload)| payload)
+            .collect();
         assert_eq!(
             frames,
             vec![payload.to_vec()],
@@ -100,7 +115,32 @@ fn afsk_fx25() {
 
 #[test]
 fn afsk_il2p() {
-    recovers(ModulationConfig::Afsk1200(vec![]), config::Framing::Il2p);
+    recovers(
+        ModulationConfig::Afsk1200(vec![]),
+        config::Framing::Il2p(config::TrailingCrc::Absent),
+    );
+}
+
+#[test]
+#[ignore]
+fn il2pc_frames_decode_with_the_crc() {
+    let modulation = ModulationConfig::Afsk1200(vec![]);
+    let il2pc = config::Framing::Il2p(config::TrailingCrc::Present);
+    let samples = transmit(modulation.clone(), il2pc, PAYLOAD);
+    assert_eq!(
+        receive(&modulation, il2pc, &samples, 1024),
+        vec![(modem_api::Framing::Il2pc as i32, PAYLOAD.to_vec())]
+    );
+}
+
+#[test]
+#[ignore]
+fn il2p_frames_without_the_crc_do_not_decode_as_il2pc() {
+    let modulation = ModulationConfig::Afsk1200(vec![]);
+    let il2p = config::Framing::Il2p(config::TrailingCrc::Absent);
+    let samples = transmit(modulation.clone(), il2p, PAYLOAD);
+    let il2pc = config::Framing::Il2p(config::TrailingCrc::Present);
+    assert_eq!(receive(&modulation, il2pc, &samples, 1024), vec![]);
 }
 
 #[test]
@@ -115,7 +155,10 @@ fn g3ruh_fx25() {
 
 #[test]
 fn g3ruh_il2p() {
-    recovers(ModulationConfig::G3ruh9600, config::Framing::Il2p);
+    recovers(
+        ModulationConfig::G3ruh9600,
+        config::Framing::Il2p(config::TrailingCrc::Absent),
+    );
 }
 
 fn psk(oqpsk: bool, fec: config::FecType) -> ModulationConfig {
@@ -139,7 +182,7 @@ fn finite_psk_packets_recover_without_another_transmission() {
             for framing in [
                 config::Framing::Hdlc,
                 config::Framing::Fx25,
-                config::Framing::Il2p,
+                config::Framing::Il2p(config::TrailingCrc::Absent),
             ] {
                 recovers(psk(oqpsk, fec), framing);
             }
@@ -167,7 +210,7 @@ fn ldpc_il2p(oqpsk: bool, rate: f32) {
     } else {
         ModulationConfig::Qpsk(psk)
     };
-    recovers_payload(modulation, config::Framing::Il2p, b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0\x00\xa1\x5b\x5d\x39\xb5\xbf\x90\xae\x88\x91\x79\x25\xc6\x3f\x45\xf3\x8c\x53\xb6\xc5\x08\xb7\x71\x6d\x52\x67\x16\x58\xf9\xb2\x9a");
+    recovers_payload(modulation, config::Framing::Il2p(config::TrailingCrc::Absent), b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0\x00\xa1\x5b\x5d\x39\xb5\xbf\x90\xae\x88\x91\x79\x25\xc6\x3f\x45\xf3\x8c\x53\xb6\xc5\x08\xb7\x71\x6d\x52\x67\x16\x58\xf9\xb2\x9a");
 }
 
 #[test]

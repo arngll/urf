@@ -86,7 +86,7 @@ impl Modem for ModemService {
         let framing = match modem_api::Framing::try_from(inner.framing) {
             Ok(modem_api::Framing::Hdlc) => config::Framing::Hdlc,
             Ok(modem_api::Framing::Fx25) => config::Framing::Fx25,
-            Ok(modem_api::Framing::Il2p) => config::Framing::Il2p,
+            Ok(modem_api::Framing::Il2p) => config::Framing::Il2p(config::TrailingCrc::Absent),
             Ok(modem_api::Framing::Ieee802154) => config::Framing::Ieee802154,
             _ => {
                 return Ok(Response::new(modem_api::TransmitResponse {
@@ -281,6 +281,19 @@ mod tests {
         broadcast::Sender<modem_api::DcdEvent>,
         Arc<AtomicBool>,
     ) {
+        service_with(vec![], std::sync::mpsc::channel().0)
+    }
+
+    /// Build a ModemService whose one channel has `framings` and sends
+    /// transmit requests to `tx_sender`.
+    fn service_with(
+        framings: Vec<config::Framing>,
+        tx_sender: std::sync::mpsc::Sender<TxRequest>,
+    ) -> (
+        ModemService,
+        broadcast::Sender<modem_api::DcdEvent>,
+        Arc<AtomicBool>,
+    ) {
         let (frame_tx, _) = broadcast::channel(16);
         let (dcd_tx, _) = broadcast::channel::<modem_api::DcdEvent>(64);
         let dcd_active = Arc::new(AtomicBool::new(false));
@@ -294,7 +307,7 @@ mod tests {
                     device: "null".into(),
                     sample_rate: 48000,
                     modulations: vec![],
-                    framings: vec![],
+                    framings,
                     ptt: config::PttConfig::NoOp,
                     dcd_hold: None,
                     tx_delay: None,
@@ -304,12 +317,55 @@ mod tests {
                 ptt_active: Arc::new(AtomicBool::new(false)),
                 dcd_active: dcd_active.clone(),
                 dcd_tx: dcd_tx.clone(),
-                tx_sender: std::sync::mpsc::channel().0,
+                tx_sender,
             },
         );
 
         let svc = ModemService::new(frame_tx, Arc::new(channels));
         (svc, dcd_tx, dcd_active)
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn list_channels_names_il2p_with_the_crc_il2pc() {
+        let framings = vec![config::Framing::Il2p(config::TrailingCrc::Present)];
+        let (svc, _, _) = service_with(framings, std::sync::mpsc::channel().0);
+        let channels = svc
+            .list_channels(Request::new(modem_api::ListChannelsRequest {}))
+            .await
+            .unwrap()
+            .into_inner()
+            .channels;
+        assert_eq!(channels[0].framing, vec![modem_api::Framing::Il2pc as i32]);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn transmit_sends_il2pc_as_il2p_with_the_crc() {
+        let (tx_sender, requests) = std::sync::mpsc::channel::<TxRequest>();
+        let (svc, _, _) = service_with(vec![], tx_sender);
+        let channel = std::thread::spawn(move || {
+            let TxRequest { framing, reply, .. } = requests.recv().unwrap();
+            reply.send(TxResult::Accepted).unwrap();
+            framing
+        });
+        let response = svc
+            .transmit(Request::new(modem_api::TransmitRequest {
+                channel: "test-ch".into(),
+                modulation: modem_api::Modulation::Afsk1200 as i32,
+                framing: modem_api::Framing::Il2pc as i32,
+                payload: b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0"
+                    .to_vec()
+                    .into(),
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!((response.accepted, response.error), (true, String::new()));
+        assert_eq!(
+            channel.join().unwrap(),
+            config::Framing::Il2p(config::TrailingCrc::Present)
+        );
     }
 
     #[tokio::test]

@@ -10,7 +10,7 @@ use twl2::il2p_encode::il2p_encode;
 pub enum Framing {
     Hdlc,
     Fx25,
-    Il2p,
+    Il2p(TrailingCrc),
     Ieee802154,
 }
 
@@ -19,8 +19,19 @@ impl From<Framing> for modem_api::Framing {
         match f {
             Framing::Hdlc => Self::Hdlc,
             Framing::Fx25 => Self::Fx25,
-            Framing::Il2p => Self::Il2p,
+            Framing::Il2p(_) => Self::Il2p,
             Framing::Ieee802154 => Self::Ieee802154,
+        }
+    }
+}
+
+impl Framing {
+    /// Whether IL2P packets end with the trailing CRC, or `None` for
+    /// framings other than IL2P.
+    pub fn il2p_trailing_crc(self) -> Option<TrailingCrc> {
+        match self {
+            Framing::Il2p(crc) => Some(crc),
+            _ => None,
         }
     }
 }
@@ -39,7 +50,7 @@ pub fn encode(payload: &[u8], framing: Framing) -> Result<Vec<u8>, String> {
                 .map_err(|e| format!("HDLC encode for FX.25: {}", e))?;
             fx25_encode(&hdlc_buf[..hdlc_len]).map_err(|e| format!("FX.25 encode: {}", e))
         }
-        Framing::Il2p => {
+        Framing::Il2p(_) => {
             il2p_encode(payload, TrailingCrc::Absent).map_err(|e| format!("IL2P encode: {}", e))
         }
         Framing::Ieee802154 => {
@@ -61,7 +72,7 @@ pub fn bits(
     let encoded_bytes = encode(payload, framing)?;
     let filler = match framing {
         Framing::Hdlc | Framing::Fx25 => Some(0x7e),
-        Framing::Il2p => Some(0x55),
+        Framing::Il2p(_) => Some(0x55),
         Framing::Ieee802154 => None,
     };
     let preamble_count = if filler.is_some() {

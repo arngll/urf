@@ -67,9 +67,9 @@ impl Tx {
 
     pub fn modulate(&mut self, bits: &[bool], framing: Framing) -> Signal {
         match (&mut self.encoder, framing) {
-            (Encoder::Afsk(tx), Framing::Il2p) => Signal::Real(tx.encode_symbols(bits)),
+            (Encoder::Afsk(tx), Framing::Il2p(_)) => Signal::Real(tx.encode_symbols(bits)),
             (Encoder::Afsk(tx), _) => Signal::Real(tx.encode_bits(bits)),
-            (Encoder::G3ruh(tx), Framing::Il2p) => Signal::Real(tx.encode_symbols(bits)),
+            (Encoder::G3ruh(tx), Framing::Il2p(_)) => Signal::Real(tx.encode_symbols(bits)),
             (Encoder::G3ruh(tx), _) => Signal::Real(tx.encode_bits(bits)),
             (Encoder::Psk(tx), _) => Signal::Iq(tx.modulate(bits).to_vec()),
         }

@@ -216,6 +216,7 @@ impl ModulationConfig {
     }
 }
 
+pub use twl2::il2p::TrailingCrc;
 pub use twmodem::framing::Framing;
 
 impl DaemonConfig {
@@ -668,7 +669,7 @@ fn parse_framing(s: &str) -> Result<Framing> {
     match s {
         "hdlc" => Ok(Framing::Hdlc),
         "fx25" => Ok(Framing::Fx25),
-        "il2p" => Ok(Framing::Il2p),
+        "il2p" => Ok(Framing::Il2p(TrailingCrc::Absent)),
         "802.15.4" => Ok(Framing::Ieee802154),
         other => bail!("unknown framing: '{}'", other),
     }
@@ -767,7 +768,11 @@ channel "uhf" {
         assert_eq!(vhf.modulations, vec![ModulationConfig::Afsk1200(vec![])]);
         assert_eq!(
             vhf.framings,
-            vec![Framing::Hdlc, Framing::Fx25, Framing::Il2p]
+            vec![
+                Framing::Hdlc,
+                Framing::Fx25,
+                Framing::Il2p(TrailingCrc::Absent)
+            ]
         );
 
         let uhf = &cfg.channels[1];
@@ -775,7 +780,10 @@ channel "uhf" {
         assert_eq!(uhf.device, "hw:2,0");
         assert_eq!(uhf.sample_rate, 48000);
         assert_eq!(uhf.modulations, vec![ModulationConfig::G3ruh9600]);
-        assert_eq!(uhf.framings, vec![Framing::Hdlc, Framing::Il2p]);
+        assert_eq!(
+            uhf.framings,
+            vec![Framing::Hdlc, Framing::Il2p(TrailingCrc::Absent)]
+        );
     }
 
     #[test]
@@ -889,6 +897,52 @@ channel "test" {
         let err = DaemonConfig::parse(input).unwrap_err();
         let msg = format!("{:#}", err);
         assert!(msg.contains("fsk300"), "{}", msg);
+    }
+
+    #[test]
+    #[ignore]
+    fn il2pc_selects_il2p_with_the_trailing_crc() {
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "test" {
+    device "default"
+    sample-rate 44100
+    modulation { afsk1200 }
+    framing "hdlc" "il2pc"
+}
+"#;
+        let cfg = DaemonConfig::parse(input).unwrap();
+        assert_eq!(
+            cfg.channels[0].framings,
+            vec![Framing::Hdlc, Framing::Il2p(TrailingCrc::Present)]
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn il2p_and_il2pc_exclude_each_other() {
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "test" {
+    device "default"
+    sample-rate 44100
+    modulation { afsk1200 }
+    framing "il2p" "il2pc"
+}
+"#;
+        let err = DaemonConfig::parse(input).unwrap_err();
+        assert_eq!(
+            format!("{err:#}"),
+            "channel 'test': framings 'il2p' and 'il2pc' exclude each other"
+        );
     }
 
     #[test]
