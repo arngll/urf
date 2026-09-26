@@ -3921,3 +3921,33 @@ fn without_a_frame_lifetime_a_call_given_up_holds_nothing_back() {
         ("SabmSent".to_string(), vec![sabm_out()])
     );
 }
+
+// --- F on the answer to our DISC (ukza-831.96.72) ---
+
+#[test]
+fn a_link_being_released_takes_only_a_final_ua_or_dm_for_the_answer() {
+    let error_d = Effects {
+        indications: vec![Indication::Error {
+            code: super::super::state::ErrorCode::D,
+        }],
+        ..Effects::EMPTY
+    };
+    for (frame, expected) in [
+        (
+            inbound_response(UnnumberedKind::Ua, Final::NotFinal),
+            error_d,
+        ),
+        (
+            inbound_response(UnnumberedKind::Dm, Final::NotFinal),
+            Effects::EMPTY,
+        ),
+    ] {
+        let mut ctx = test_ctx();
+        let link = awaiting_release_link(&mut ctx);
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frame));
+        assert_eq!(
+            (link.to_string(), effects),
+            ("AwaitingRelease".to_string(), expected)
+        );
+    }
+}

@@ -10,7 +10,7 @@ use super::state::{
     Answered, Asked, Asking, AwaitingRelease, Busy, ConnectRequestResult, Connected, Dama,
     Disconnected, Effects, ErrorCode, Indication, LinkContext, Refusal, Reply, Retry, RoundTrip,
     SabmSent, SabmeRefused, SabmeSent, SabmeTried, Settling, TimerId, TimerRecovery, Timers,
-    Windows, XidAnswered, XidSent, XidSentT1Result,
+    Windows, XidAnswered, XidSent, XidSentT1Result, unasked_ua,
 };
 use super::{CommandResponse, ControlField, Frame, SupervisoryKind, UnnumberedKind};
 use bytes::Bytes;
@@ -703,17 +703,25 @@ impl AwaitingRelease {
                 ControlField::U {
                     kind: UnnumberedKind::Ua,
                     ..
-                } => {
+                } if frame.poll_final() => {
                     let (next, out) = s.on_ua(ctx, &frame);
                     (Link::Disconnected(next), out)
                 }
                 ControlField::U {
                     kind: UnnumberedKind::Dm,
                     ..
-                } => {
+                } if frame.poll_final() => {
                     let (next, out) = s.on_dm(ctx, &frame);
                     (Link::Disconnected(next), out)
                 }
+                // A UA without F answers no DISC of ours, which went
+                // with P set: error D, and the wait goes on (C4.3).  A
+                // DM without F is sent unsolicited (6.3.6.3), and the
+                // last arm leaves it alone.
+                ControlField::U {
+                    kind: UnnumberedKind::Ua,
+                    ..
+                } => (Link::AwaitingRelease(s), unasked_ua()),
                 ControlField::U {
                     kind: UnnumberedKind::Disc,
                     ..

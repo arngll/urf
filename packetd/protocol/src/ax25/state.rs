@@ -2282,6 +2282,15 @@ fn response_u_echoing(ctx: &LinkContext, kind: UnnumberedKind, frame: &Frame) ->
     )
 }
 
+/// Error D: a UA without F, where a command we sent with P set is out
+/// and a UA answering it would have F set.  Reported and nothing else.
+pub(crate) fn unasked_ua() -> Effects {
+    Effects {
+        indications: vec![Indication::Error { code: ErrorCode::D }],
+        ..Effects::EMPTY
+    }
+}
+
 /// DM in answer to `frame`, F copying P: there is no link here for it
 /// to act on.
 fn answer_dm(ctx: &LinkContext, frame: &Frame) -> Effects {
@@ -2838,11 +2847,7 @@ impl<M: Asked> Asking<M> {
     /// ours: error D, and ours stays out (C4.2, C4.6b).
     pub(crate) fn on_ua(self, ctx: &mut LinkContext, frame: &Frame) -> Reply<M> {
         if !frame.poll_final() {
-            let out = Effects {
-                indications: vec![Indication::Error { code: ErrorCode::D }],
-                ..Effects::EMPTY
-            };
-            return Reply::Asking(self, out);
+            return Reply::Asking(self, unasked_ua());
         }
         if self.disconnect_requested {
             return Reply::Released(

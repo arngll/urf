@@ -771,7 +771,10 @@ with UA but takes it as the end of the link (`ax25_std_in.c`, state
 2), and LinBPQ answers any DISC with UA and drops the link; either
 leaves the peer's UA to our DISC arriving at a station with no link.
 The model has the transitions as `PeerCommandWhileRelease` and
-`ReleaseT1Expired`.
+`ReleaseT1Expired`.  Only a UA or DM with F set answers our DISC, which
+went with P set: a UA with F clear is error D and the wait goes on,
+and a DM with F clear is left alone (C4.3, ukza-831.96.72).  Linux
+checks the bit in state 2 as well; JNOS2's `LAPB_DISCPENDING` does not.
 
 A link that is asking answers the peer's DISC with DM, F copying P,
 and asks on: the peer has no link with us to release (C4.2 state 1,

@@ -37,10 +37,11 @@
 \* a session that hangs up while it asks is released once the answer
 \* comes (HangUpWhileAwaiting, PeerUaWhileHungUp, ukza-831.96.33).
 \*
-\* P and F are left out: the UA and DM that PeerUaWhileAwaiting and
-\* PeerDmWhileAwaiting stand for answer a command sent with P set, so
-\* F is set on them.  One with F clear is error D or nothing in the
-\* code and moves no state (ukza-831.96.32).
+\* P and F are left out: the UA and DM that PeerUaWhileAwaiting,
+\* PeerDmWhileAwaiting and PeerResponseWhileRelease stand for answer a
+\* command sent with P set, so F is set on them.  One with F clear is
+\* error D or nothing in the code and moves no state (ukza-831.96.32,
+\* ukza-831.96.72).
 \*
 \* An FRMR on a link that is up is error K and asks for the link again
 \* (PeerFrmrWhileConnected, ukza-831.96.24).
