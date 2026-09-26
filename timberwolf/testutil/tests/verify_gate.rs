@@ -74,3 +74,16 @@ fn verification_requires_successful_gates_and_build_processes() {
     input.as_array_mut().unwrap().pop();
     check(input, true);
 }
+
+#[test]
+#[ignore = "timberwolf-z1r.36: verify-build runs il2p.sh"]
+fn verification_requires_the_il2p_gate() {
+    let record = json!({"reason":"il2p","status":0,"report":{"blocked":false}});
+    let mut input = records();
+    input.as_array_mut().unwrap().insert(0, record);
+    check(input.clone(), false);
+    input[0]["status"] = json!(2);
+    input[0]["report"] = json!({"blocked":true});
+    check(input, true);
+    check(records(), true);
+}
