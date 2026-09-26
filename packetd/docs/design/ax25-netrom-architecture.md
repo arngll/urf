@@ -991,14 +991,25 @@ confirmed a second time under a session -- into
 `Received::Reset(Reset::Remote)` for the session (`reset_session`),
 after starting segments and compression over as it does for a
 first connect.  The session stays on the link; what the old receive
-window held that the session had not taken is gone with the old
-link, and what the session wrote that the peer had not acknowledged
-is gone with the old transmit window.  A session that has not read
+window held that the session had not taken is handed to it first,
+ahead of the reset, the peer having been told it arrived; what the
+session wrote that the peer had not acknowledged is gone with the old
+transmit window.  A session that has not read
 what the old link gave it has no room to be told, so the Reset
 waits (`pending_reset`), delivered after that data and before the
 new link's, rather than being dropped.  The router and ROSE are not
 told: their frames reach them by the tap, and NET/ROM and ROSE each
 recover a lost frame themselves.
+
+Every transition that consumes a link that is up hands out what its
+receive window held before the indication that ends or resets it:
+the peer's DISC and DM, a SABME a v2.0 link refuses, a SABM(E) that
+resets the link, an FRMR, N2 expiries in timer recovery, and a DAMA
+master's silence (`Connected::undelivered`).  Each of those frames
+was acknowledged on arrival, so the peer takes it as delivered; the
+peer's DM, the refused SABME, the N2 give-up and the reset dropped
+it until ukza-831.96.22 and .70.  A session's own hang-up is the one
+exception: it asked for the link to go.
 
 ##### XID Parameter Negotiation (`ax25::xid`)
 

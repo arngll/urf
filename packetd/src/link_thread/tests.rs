@@ -2222,8 +2222,9 @@ fn a_reset_waits_behind_what_the_session_has_not_read() {
     }
 
     // The peer starts the link over.  The frame still in the old
-    // receive window goes with it; the session has no room to be
-    // told, so the link holds the Reset until it has.
+    // receive window is handed out ahead of the reset; the session
+    // has no room to be told of either, so the link holds them until
+    // it has.
     frame_tx.send(&sabm_frame()).unwrap();
     assert!(lt.process_one());
     let ua = port_rx.try_iter().last().expect("UA for the SABM");
@@ -2250,9 +2251,20 @@ fn a_reset_waits_behind_what_the_session_has_not_read() {
             })
         );
     }
-    assert_eq!(session.try_recv(), None, "the Reset waits for room");
+    assert_eq!(
+        session.try_recv(),
+        None,
+        "the last frame and the Reset wait for room"
+    );
     frame_tx.send(&i_frame(0, b"new")).unwrap();
     assert!(lt.process_one());
+    assert_eq!(
+        session.try_recv(),
+        Some(Received::Data {
+            pid: Pid::NoLayer3,
+            data: Bytes::from_static(b"7"),
+        })
+    );
     assert_eq!(session.try_recv(), Some(Received::Reset(Reset::Remote)));
     assert_eq!(
         session.try_recv(),

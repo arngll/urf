@@ -1657,14 +1657,17 @@ impl Connected {
 
     /// The peer's DM while we are connected: it has no link with us,
     /// whatever we thought, so ours is down (error E): T1 and T3 stop
-    /// and the session is told.  Nothing is sent; there is nobody to
-    /// send it to.
-    pub(crate) fn on_peer_dm(self, ctx: &LinkContext) -> (Disconnected, Effects) {
+    /// and the session is told, after what the peer sent that it had
+    /// not taken, the window going with this state.  Nothing is sent;
+    /// there is nobody to send it to.
+    pub(crate) fn on_peer_dm(mut self, ctx: &LinkContext) -> (Disconnected, Effects) {
+        let mut indications = self.undelivered();
+        indications.push(Indication::Disconnect {
+            remote: ctx.remote_id,
+        });
         let effects = Effects {
             timers: Timers::stop(TimerId::T1).and_stop(TimerId::T3),
-            indications: vec![Indication::Disconnect {
-                remote: ctx.remote_id,
-            }],
+            indications,
             ..Effects::EMPTY
         };
         (Disconnected, effects)
@@ -1698,17 +1701,20 @@ impl Connected {
     /// The peer has asked to continue in a version this link cannot
     /// read, and what it had is gone with the reset it asked for:
     /// DM says so, and the link is disconnected rather than left
-    /// pretending.
+    /// pretending.  What the peer sent that the session had not taken
+    /// goes to it first.
     pub(crate) fn refuse_connection(
-        self,
+        mut self,
         ctx: &LinkContext,
         frame: &Frame,
     ) -> (Disconnected, Effects) {
         let dm = response_u_echoing(ctx, UnnumberedKind::Dm, frame);
+        let mut indications = self.undelivered();
+        indications.push(Indication::ConnectRefused);
         let effects = Effects {
             transmit: vec![dm],
             timers: Timers::stop(TimerId::T1).and_stop(TimerId::T3),
-            indications: vec![Indication::ConnectRefused],
+            indications,
             round_trip: RoundTrip::None,
         };
         (Disconnected, effects)
@@ -1767,9 +1773,10 @@ impl Connected {
     /// SABM(E) received while connected: the peer starts the link over
     /// at the modulus it asks for, with what the port gave it, as the
     /// SDL's "set version" has a reset do; what an XID settled goes
-    /// with the old link.  The reset is reported (error F).
+    /// with the old link.  The reset is reported (error F), after what
+    /// the peer sent on the old link that the session had not taken.
     pub(crate) fn on_sabm_while_connected(
-        self,
+        mut self,
         ctx: &mut LinkContext,
         frame: &Frame,
     ) -> (Connected, WindowEffects) {
@@ -1780,6 +1787,8 @@ impl Connected {
             } => Modulus::Mod128,
             _ => Modulus::Mod8,
         };
+        let mut indications = self.undelivered();
+        indications.push(Indication::Error { code: ErrorCode::F });
         ctx.start_over(modulus);
         let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
         let mut connected = Connected::initial(RejectMode::Rej, ctx.params.window_size);
@@ -1787,7 +1796,7 @@ impl Connected {
         connected.windows.tx.push(ua);
         let effects = WindowEffects {
             timers: Timers::stop(TimerId::T1).and_start(TimerId::T3, ctx.params.idle_timeout),
-            indications: vec![Indication::Error { code: ErrorCode::F }],
+            indications,
             round_trip: RoundTrip::None,
         };
         (connected, effects)
@@ -1863,11 +1872,14 @@ impl TimerRecovery {
                 UnnumberedKind::Dm,
                 Final::NotFinal,
             );
+            // What the peer sent that the session has not taken goes
+            // to it first, the window going with this state.
+            let code = self.exhausted();
+            let mut indications = self.inner.undelivered();
+            indications.push(Indication::Error { code });
             let effects = Effects {
                 transmit: vec![dm],
-                indications: vec![Indication::Error {
-                    code: self.exhausted(),
-                }],
+                indications,
                 ..Effects::EMPTY
             };
             return Retry::GiveUp(Disconnected, effects);

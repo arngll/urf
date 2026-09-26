@@ -676,7 +676,7 @@ fn a_copy_of_the_sabm_a_link_answered_does_not_reset_it_within_the_lifetime() {
     let (_, effects) = link.handle(&mut ctx, Event::FrameReceived(sabm_command()));
     assert_eq!(
         effects.indications,
-        vec![Indication::Error { code: ErrorCode::F }]
+        vec![unread(), Indication::Error { code: ErrorCode::F }]
     );
     assert_eq!(answer(&effects), vec![ua]);
 }
@@ -1035,9 +1035,12 @@ fn connected_sabm_resets_link() {
     // Error F indication.
     assert_eq!(
         effects.indications,
-        vec![Indication::Error {
-            code: super::super::state::ErrorCode::F,
-        }]
+        vec![
+            unread(),
+            Indication::Error {
+                code: super::super::state::ErrorCode::F,
+            }
+        ]
     );
     // UA response sent via tx_window.
     let frames = effects.transmit;
@@ -2909,9 +2912,12 @@ fn a_sabm_after_the_peers_first_i_frame_resets_the_link() {
     assert!(matches!(link, Link::Connected(_)));
     assert_eq!(
         effects.indications,
-        vec![Indication::Error {
-            code: super::super::state::ErrorCode::F,
-        }]
+        vec![
+            unread(),
+            Indication::Error {
+                code: super::super::state::ErrorCode::F,
+            }
+        ]
     );
     assert_eq!(link.outstanding(), 0, "started over");
 }
@@ -3591,4 +3597,97 @@ fn a_link_asked_for_again_after_an_frmr_is_up_on_the_ua() {
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
     assert!(matches!(link, Link::Connected(_)), "{link}");
     assert_eq!(effects.indications, vec![Indication::ConnectConfirm]);
+}
+
+// --- What the peer sent goes to the session before the link does (ukza-831.96.22, .70) ---
+
+/// What `first_i_frame` hands the session when the link it arrived on goes.
+fn unread() -> Indication {
+    Indication::Data {
+        pid: super::super::Pid::NoLayer3,
+        data: Bytes::from_static(b"data"),
+    }
+}
+
+/// `link` holding the peer's first I frame, which the session has not taken.
+fn holding_unread(link: Link, ctx: &mut LinkContext) -> Link {
+    let (link, _) = link.handle(ctx, Event::FrameReceived(first_i_frame()));
+    link
+}
+
+#[test]
+fn a_dm_on_a_link_that_is_up_hands_out_what_the_peer_sent_first() {
+    for up in [connected_link as Ask, timer_recovery_link] {
+        let mut ctx = test_ctx();
+        let link = holding_unread(up(&mut ctx), &mut ctx);
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(dm_response()));
+        assert_eq!(
+            (link.to_string(), effects.indications),
+            (
+                "Disconnected".to_string(),
+                vec![
+                    unread(),
+                    Indication::Disconnect {
+                        remote: remote_id()
+                    }
+                ]
+            )
+        );
+    }
+}
+
+#[test]
+fn a_refused_sabme_hands_out_what_the_peer_sent_first() {
+    let mut ctx = v20_only_ctx();
+    let link = holding_unread(connected_v20_link(&mut ctx), &mut ctx);
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(sabme_command()));
+    assert_eq!(
+        (link.to_string(), effects.indications),
+        (
+            "Disconnected".to_string(),
+            vec![unread(), Indication::ConnectRefused]
+        )
+    );
+}
+
+#[test]
+fn a_link_that_gives_up_at_n2_hands_out_what_the_peer_sent_first() {
+    let mut ctx = test_ctx();
+    let mut link = holding_unread(connected_link(&mut ctx), &mut ctx);
+    for _ in 0..ctx.params.max_retries {
+        let (next, _) = link.handle(&mut ctx, Event::T1Expired);
+        link = next;
+    }
+    let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
+    assert_eq!(
+        (link.to_string(), effects.indications),
+        (
+            "Disconnected".to_string(),
+            vec![
+                unread(),
+                Indication::Error {
+                    code: super::super::state::ErrorCode::T
+                }
+            ]
+        )
+    );
+}
+
+#[test]
+fn a_link_reset_by_the_peer_hands_out_what_the_peer_sent_first() {
+    let mut ctx = test_ctx();
+    let link = holding_unread(answered_and_sending(&mut ctx), &mut ctx);
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(sabm_command()));
+    assert_eq!(
+        (link.to_string(), effects.indications),
+        (
+            "Connected".to_string(),
+            vec![
+                unread(),
+                Indication::Error {
+                    code: super::super::state::ErrorCode::F
+                }
+            ]
+        )
+    );
 }
