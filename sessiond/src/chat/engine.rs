@@ -665,6 +665,10 @@ impl Engine {
         }
     }
 
+    pub(crate) fn link_answered(&mut self, link_id: LinkId) {
+        todo!("{link_id:?}")
+    }
+
     /// Link's L4 session disconnected. Clean up remote users/nodes from this link.
     pub(crate) fn link_disconnected(&mut self, link_id: LinkId) {
         if let Some(link) = self.find_link_mut(link_id) {
@@ -1862,6 +1866,105 @@ mod tests {
         engine.link_connected(LinkId(0));
 
         assert_eq!(drain(&mut rx), vec![line("*RTL")]);
+    }
+
+    #[test]
+    #[ignore]
+    fn an_answered_link_that_sends_rtl_is_linked_and_told_the_state() {
+        let mut engine = Engine::new(test_config_with_link());
+        let (tx, mut rx) = mpsc::channel(16);
+        engine.set_link_tx(LinkId(0), tx);
+        let (user_tx, _user_rx) = mpsc::channel(16);
+        let _ = engine.user_login(&id("W1AW"), "Hiram", user_tx);
+
+        engine.link_answered(LinkId(0));
+        assert_eq!(engine.links[0].life.name(), "Answering");
+        assert_eq!(drain(&mut rx), vec![]);
+
+        engine.link_message_received(LinkId(0), LinkMessage::Handshake("*RTL".to_string()));
+        assert_eq!(
+            drain(&mut rx),
+            vec![
+                line("OK"),
+                framed(protocol::frame_join(&id("N7LEM"), &id("W1AW"), "Hiram", "")),
+                framed(protocol::frame_keepalive(&id("N7LEM"), &id("VK2DOT"), "noded")),
+            ]
+        );
+        assert_eq!(engine.links[0].life, Life::Linked(Linked));
+    }
+
+    #[test]
+    #[ignore]
+    fn an_answered_link_from_a_node_already_known_is_refused() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
+        engine.link_disconnected(LinkId(0));
+        heard(&mut engine, 1, protocol::frame_node_link(&id("VK2RZA"), &id("VK2DOT"), None, ""));
+        drain(&mut rx0);
+        drain(&mut rx1);
+
+        engine.link_answered(LinkId(0));
+        engine.link_message_received(LinkId(0), LinkMessage::Handshake("*RTL".to_string()));
+
+        assert_eq!(
+            drain(&mut rx0),
+            vec![line("Link refused: VK2DOT is already known to N7LEM."), Outbound::Close]
+        );
+        assert_eq!(drain(&mut rx1), vec![]);
+        assert_eq!(engine.links[0].life, Life::Idle(Idle));
+    }
+
+    #[test]
+    #[ignore]
+    fn an_answered_link_that_says_anything_but_rtl_is_closed() {
+        let mut engine = Engine::new(test_config_with_link());
+        let (tx, mut rx) = mpsc::channel(16);
+        engine.set_link_tx(LinkId(0), tx);
+        engine.link_answered(LinkId(0));
+
+        let sid = LinkMessage::Handshake("[BPQChatServer-6.0.25.1]".to_string());
+        engine.link_message_received(LinkId(0), sid);
+        assert_eq!(drain(&mut rx), vec![]);
+
+        engine.link_message_received(LinkId(0), LinkMessage::Handshake("hello".to_string()));
+        assert_eq!(
+            drain(&mut rx),
+            vec![line("Unexpected line on a chat link; disconnecting."), Outbound::Close]
+        );
+        assert_eq!(engine.links[0].life, Life::Idle(Idle));
+    }
+
+    #[test]
+    #[ignore]
+    fn rtl_on_a_link_usrv_dialed_is_not_answered() {
+        let mut engine = Engine::new(test_config_with_link());
+        let (tx, mut rx) = mpsc::channel(16);
+        engine.set_link_tx(LinkId(0), tx);
+        engine.link_connected(LinkId(0));
+        drain(&mut rx);
+
+        engine.link_message_received(LinkId(0), LinkMessage::Handshake("*RTL".to_string()));
+
+        assert_eq!(drain(&mut rx), vec![]);
+        assert_eq!(engine.links[0].life, Life::Greeting(Greeting));
+    }
+
+    #[test]
+    #[ignore]
+    fn an_answered_circuit_replaces_the_link_it_had() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
+
+        engine.link_answered(LinkId(0));
+
+        assert_eq!(engine.links[0].life.name(), "Answering");
+        assert_eq!(drain(&mut rx0), vec![]);
+        assert_eq!(
+            drain(&mut rx1),
+            vec![
+                framed(protocol::frame_leave(&id("VK2DOT"), &id("W1AW"), "Hiram", "CT")),
+                framed(protocol::frame_node_unlink(&id("N7LEM"), &id("VK2DOT"))),
+            ]
+        );
+        assert!(!engine.users.contains_key(&at("W1AW", "VK2DOT")));
     }
 
     #[test]
