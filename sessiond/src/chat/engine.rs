@@ -2090,6 +2090,23 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn a_topic_named_in_another_case_is_the_same_topic() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, user } = linked_to_two();
+
+        assert_eq!(
+            engine.user_input(user, "/T general").unwrap(),
+            "Topic changed to: General\n  G4ABC @ VK2RZA\n  K1LOC\n  W1AW @ VK2DOT\n"
+        );
+        heard(&mut engine, 0, protocol::frame_topic(&id("VK2DOT"), &id("W1AW"), "GENERAL"));
+
+        assert_eq!(drain(&mut rx0), vec![]);
+        assert_eq!(drain(&mut rx1), vec![]);
+        assert_eq!(drain(&mut local), Vec::<String>::new());
+        assert_eq!(engine.all_topics(), vec![(Topic::default(), 3)]);
+    }
+
+    #[test]
     fn a_link_whose_node_is_known_is_not_dialed() {
         let Linked2 { mut engine, links: [mut rx0, _], .. } = linked_to_two();
         engine.link_disconnected(LinkId(0));
