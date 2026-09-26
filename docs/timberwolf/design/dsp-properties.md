@@ -88,3 +88,15 @@ is within γ_S·Σ|h||x| + 1e-7·Σ|x| of it, S taps a sub-filter. The
 prototype's DC gain is 1, so a settled constant comes out scaled by
 1/factor, within 1e-5 at factor 3. Whether the cutoff belongs at half
 the original rate, with gain L, is timberwolf-z1r.53.
+
+**Correlator** (windows of 8 to 80 samples at 9600, 22050, 44100 and
+48000 Hz). Each output is the mark tone's power minus the space tone's
+over the last window of samples, computed in f64, within 1e-5·(Σ|x|)²
+over that window. At the default one-bit window a mark tone of any
+phase and amplitude from 0.01 to 1 decides mark, and a space tone
+space, at every sample once the window has filled.
+
+**Fractional delay** (`psk::delay`, 0 to 40 samples). A whole delay
+is the input that many samples late, bit for bit. A fractional delay d
+is (1 - f)·x[n - ⌊d⌋] + f·x[n - ⌊d⌋ - 1], f = d - ⌊d⌋, within
+2u·(|x[n - ⌊d⌋]| + |x[n - ⌊d⌋ - 1]|).

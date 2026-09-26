@@ -170,3 +170,92 @@ mod tests {
         assert!(mark_val > 0.0, "expected positive for mark, got {mark_val}");
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use std::f64::consts::PI;
+
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::strategy::{self, samples};
+
+    const RELATIVE_TOLERANCE: f64 = 1e-5;
+
+    fn sample_rate() -> impl Strategy<Value = f32> {
+        prop::sample::select(vec![9600.0f32, 22050.0, 44100.0, 48000.0])
+    }
+
+    fn run(mut correlator: Correlator, x: &[f32]) -> Vec<f32> {
+        x.iter().map(|&sample| correlator.process(sample)).collect()
+    }
+
+    /// |Σ x·e^{j2πf_mark t}|² - |Σ x·e^{j2πf_space t}|² over the last
+    /// `window` samples, the oldest at t = 0, in f64; and the scale
+    /// (Σ|x|)² it is measured against.
+    fn reference(sample_rate: f32, window: usize, x: &[f32]) -> Vec<(f64, f64)> {
+        let power = |tone: f32, samples: &[f64]| {
+            let w = 2.0 * PI * f64::from(tone) / f64::from(sample_rate);
+            let (i, q) = samples
+                .iter()
+                .enumerate()
+                .fold((0.0, 0.0), |(i, q), (t, &s)| {
+                    (i + s * (w * t as f64).cos(), q + s * (w * t as f64).sin())
+                });
+            i * i + q * q
+        };
+        let mut padded = vec![0.0f64; window];
+        padded.extend(x.iter().map(|&sample| f64::from(sample)));
+        padded
+            .windows(window)
+            .skip(1)
+            .map(|last| {
+                let scale = last.iter().map(|s| s.abs()).sum::<f64>();
+                (
+                    power(MARK_FREQ, last) - power(SPACE_FREQ, last),
+                    scale * scale,
+                )
+            })
+            .collect()
+    }
+
+    fn tone(frequency: f32, sample_rate: f32, amplitude: f32, phase: f32, n: usize) -> Vec<f32> {
+        (0..n)
+            .map(|t| {
+                amplitude * (2.0 * PI as f32 * frequency * t as f32 / sample_rate + phase).sin()
+            })
+            .collect()
+    }
+
+    proptest! {
+        #![proptest_config(strategy::config())]
+
+        #[test]
+        fn the_output_is_the_windowed_tone_power_difference(
+            sample_rate in sample_rate(),
+            window in 8usize..=80,
+            x in samples(0..=512),
+        ) {
+            let y = run(Correlator::with_window(sample_rate, window), &x);
+            for (n, (output, (exact, scale))) in y.into_iter().zip(reference(sample_rate, window, &x)).enumerate() {
+                prop_assert!((f64::from(output) - exact).abs() <= RELATIVE_TOLERANCE * scale,
+                    "sample {n}: {output} against {exact}");
+            }
+        }
+
+        #[test]
+        fn a_mark_tone_is_positive_and_a_space_tone_negative_once_the_window_fills(
+            sample_rate in sample_rate(),
+            amplitude in 0.01f32..=1.0,
+            phase in 0.0f32..std::f32::consts::TAU,
+        ) {
+            let window = (sample_rate / BAUD_RATE) as usize;
+            let mark = run(Correlator::new(sample_rate), &tone(MARK_FREQ, sample_rate, amplitude, phase, 4 * window));
+            let space = run(Correlator::new(sample_rate), &tone(SPACE_FREQ, sample_rate, amplitude, phase, 4 * window));
+            for n in window..4 * window {
+                prop_assert!(mark[n] > 0.0, "mark {} at sample {n}", mark[n]);
+                prop_assert!(space[n] < 0.0, "space {} at sample {n}", space[n]);
+            }
+        }
+    }
+}
