@@ -6,8 +6,7 @@ cd "$(git rev-parse --show-toplevel)" || exit 1
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
 export NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1
 
-cargo fmt
-cargo clippy --fix --allow-dirty --workspace --all-targets >/dev/null 2>&1
+tools/lint.sh >/dev/null 2>&1
 
 build_log=$(mktemp) || exit 1
 trap 'rm -f "$build_log"' EXIT HUP INT TERM
@@ -16,6 +15,9 @@ trap 'rm -f "$build_log"' EXIT HUP INT TERM
   tools/test-test.sh >"$build_log" 2>&1
   jq -n --argjson status "$?" --rawfile output "$build_log" \
     '{reason:"test_tests",status:$status,report:($output | fromjson? // {error:$output})}'
+  tools/lint-test.sh >"$build_log" 2>&1
+  jq -n --argjson status "$?" --rawfile output "$build_log" \
+    '{reason:"lint_tests",status:$status,report:($output | fromjson? // {error:$output})}'
   tools/coverage-test.sh >"$build_log" 2>&1
   jq -n --argjson status "$?" --rawfile output "$build_log" \
     '{reason:"coverage_tests",status:$status,report:($output | fromjson? // {error:$output})}'

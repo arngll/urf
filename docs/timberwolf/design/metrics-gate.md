@@ -69,3 +69,16 @@ stderr when nonzero, and blocks on nonzero; the specification requires 100
 for the red run, 4 when nothing matches, 96 for the rejected config with its
 reason, and 137 for a nextest killed after one test passed.
 tools/verify-build.sh runs it and blocks when it does not hold.
+
+tools/lint.sh formats, applies clippy's machine-applicable fixes and prints
+the diagnostics that remain on stdout, blocking when there are any.
+tools/verify-build.sh runs it for its format and fix step. cargo clippy
+--fix refuses a tree with no version control, and a jj workspace has a .jj
+directory but no .git, so lint.sh passes --allow-no-vcs there: jj
+snapshots the working copy, so the fix can be undone. Anywhere else cargo
+decides. tools/lint-test.sh runs lint.sh on three copies of a fixture crate
+whose one function compares a length with zero: in a jj workspace and in a
+git repository the fix makes it `v.is_empty()` and nothing remains; in a
+tree with neither the fix is refused, the source is unchanged, and lint.sh
+reports clippy::len_zero and exits 2. tools/verify-build.sh runs it and
+blocks when it does not hold.

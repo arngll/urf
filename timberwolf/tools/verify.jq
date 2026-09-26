@@ -14,6 +14,7 @@
     tla_tests: ([.[] | select(.reason == "tla_tests")] | first | del(.reason)),
     tla: ([.[] | select(.reason == "tla")] | first | del(.reason)),
     test_tests: ([.[] | select(.reason == "test_tests")] | first | del(.reason)),
+    lint_tests: ([.[] | select(.reason == "lint_tests")] | first | del(.reason)),
     coverage_tests: ([.[] | select(.reason == "coverage_tests")] | first | del(.reason)),
     clippy_process: ([.[] | select(.reason == "clippy_status")] | first | del(.reason)),
     nextest: ([.[] | select(.reason == "nextest")] | first | del(.reason)),
@@ -30,6 +31,7 @@
       or .tla_tests.status != 0 or .tla_tests.report.blocked != false
       or .tla.status != 0 or .tla.report.blocked != false
       or .test_tests.status != 0 or .test_tests.report.blocked != false
+      or .lint_tests.status != 0 or .lint_tests.report.blocked != false
       or .coverage_tests.status != 0 or .coverage_tests.report.blocked != false
       or .clippy_process.status != 0 or .nextest.status != 0
       or (.tests.passed + .tests.failed) == 0)
