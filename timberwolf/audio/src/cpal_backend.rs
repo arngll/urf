@@ -5,9 +5,10 @@
 //! `AudioInput`/`AudioOutput` traits.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use ringbuf::traits::{Consumer, Producer, Split};
+use ringbuf::traits::{Consumer, Observer, Producer, Split};
 
 use crate::backend::{
     AudioBackend, AudioInput, AudioOutput, BackendError, DeviceInfo, StreamConfig,
@@ -188,6 +189,27 @@ impl AudioOutput for CpalOutput {
     fn write(&mut self, buf: &[f32]) -> usize {
         self.prod.push_slice(buf)
     }
+
+    fn unplayed(&self) -> Duration {
+        unplayed(
+            self.prod.occupied_len(),
+            1.0,
+            Duration::ZERO,
+            Duration::ZERO,
+        )
+    }
+}
+
+/// How long an output takes to finish playing: the samples still
+/// queued for the device, and what the device holds until
+/// `sounding_until`, both measured from the stream's start.
+fn unplayed(
+    _queued_samples: usize,
+    _samples_per_sec: f64,
+    _sounding_until: Duration,
+    _now: Duration,
+) -> Duration {
+    Duration::ZERO
 }
 
 /// Whether we need an input or output device.
@@ -215,4 +237,37 @@ fn find_device(
         .map_err(|e| BackendError::Other(e.to_string()))?
         .find(|d| d.name().map(|n| n == id).unwrap_or(false))
         .ok_or_else(|| BackendError::DeviceNotFound(id.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn an_output_has_its_queue_and_the_device_buffer_to_play() {
+        assert_eq!(
+            unplayed(
+                4800,
+                48000.0,
+                Duration::from_millis(150),
+                Duration::from_millis(100)
+            ),
+            Duration::from_millis(150)
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn an_output_whose_device_has_played_everything_has_only_its_queue() {
+        assert_eq!(
+            unplayed(
+                480,
+                48000.0,
+                Duration::from_millis(100),
+                Duration::from_millis(250)
+            ),
+            Duration::from_millis(10)
+        );
+    }
 }

@@ -6,6 +6,8 @@
 //! - `LoopbackBackend` for testing (TX output → RX input in memory)
 //! - Future backends (SDR, network audio, etc.)
 
+use std::time::Duration;
+
 use ringbuf::traits::{Consumer, Producer, Split};
 
 /// Audio stream configuration.
@@ -27,6 +29,9 @@ pub trait AudioOutput: Send + 'static {
     /// Write samples from the buffer. Returns the number of samples consumed.
     /// Non-blocking: returns 0 if the buffer is full.
     fn write(&mut self, buf: &[f32]) -> usize;
+
+    /// How long the samples already written take to finish playing.
+    fn unplayed(&self) -> Duration;
 }
 
 /// Factory for creating audio input/output pairs.
@@ -127,6 +132,9 @@ pub fn loopback_pair(buffer_size: usize) -> (LoopbackOutput, LoopbackInput) {
 }
 
 /// TX side of a loopback pair.
+///
+/// It plays what it is given at once: the input can read it as soon as
+/// it is written.
 pub struct LoopbackOutput {
     prod: ringbuf::HeapProd<f32>,
 }
@@ -134,6 +142,10 @@ pub struct LoopbackOutput {
 impl AudioOutput for LoopbackOutput {
     fn write(&mut self, buf: &[f32]) -> usize {
         self.prod.push_slice(buf)
+    }
+
+    fn unplayed(&self) -> Duration {
+        Duration::ZERO
     }
 }
 
@@ -164,6 +176,10 @@ struct NullOutput;
 impl AudioOutput for NullOutput {
     fn write(&mut self, buf: &[f32]) -> usize {
         buf.len()
+    }
+
+    fn unplayed(&self) -> Duration {
+        Duration::ZERO
     }
 }
 
@@ -199,5 +215,12 @@ mod tests {
         let data = [1.0f32; 10];
         let written = tx.write(&data);
         assert_eq!(written, 4); // buffer capacity
+    }
+
+    #[test]
+    fn a_loopback_plays_what_it_is_given_at_once() {
+        let (mut tx, _rx) = loopback_pair(16);
+        tx.write(&[1.0; 8]);
+        assert_eq!(tx.unplayed(), Duration::ZERO);
     }
 }
