@@ -524,7 +524,9 @@ impl<M: Asked> Asking<M> {
                 let (next, out) = self.on_peer_other(ctx, frame);
                 (Link::Disconnected(next), out)
             }
-            UnnumberedKind::Dm => {
+            // A DM without F is sent unsolicited (6.3.6.3) and answers
+            // nothing of ours: it falls to the last arm.
+            UnnumberedKind::Dm if frame.poll_final() => {
                 let (next, out) = self.on_dm(ctx, frame);
                 (Link::Disconnected(next), out)
             }
@@ -578,10 +580,11 @@ impl XidSent {
                     kind: UnnumberedKind::Frmr,
                     ..
                 } => asked(s.on_frmr(ctx, &frame)),
+                // As while a SABM(E) is out, only a DM with F answers.
                 ControlField::U {
                     kind: UnnumberedKind::Dm,
                     ..
-                } => asked(s.on_dm(ctx, &frame)),
+                } if frame.poll_final() => asked(s.on_dm(ctx, &frame)),
                 // The peer opened a link while we were still asking.
                 ControlField::U {
                     kind: UnnumberedKind::Sabm,

@@ -2675,8 +2675,16 @@ impl<M: Asked> Asking<M> {
     /// UA received -- the link is up at the modulus asked for, 4.3.3.2
     /// making the UA to a SABME acceptance of it.  Where the session
     /// hung up meanwhile, the request it left is taken up now and the
-    /// link is released at once.
-    pub(crate) fn on_ua(self, ctx: &mut LinkContext, _frame: &Frame) -> Reply<M> {
+    /// link is released at once.  A UA without F answers no request of
+    /// ours: error D, and ours stays out (C4.2, C4.6b).
+    pub(crate) fn on_ua(self, ctx: &mut LinkContext, frame: &Frame) -> Reply<M> {
+        if !frame.poll_final() {
+            let out = Effects {
+                indications: vec![Indication::Error { code: ErrorCode::D }],
+                ..Effects::EMPTY
+            };
+            return Reply::Asking(self, out);
+        }
         if self.disconnect_requested {
             return Reply::Released(
                 AwaitingRelease { retry_count: 0 },

@@ -115,6 +115,11 @@
 \* sent again then crosses the UA to the first.  0 is a channel that
 \* may hold a frame for ever.
 \*
+\* Every UA and DM that ends a wait here answers a SABM(E) or an XID,
+\* each sent with P set, so F is set on them and the model leaves P
+\* and F out.  A UA or DM with F clear is not an answer (C4.2, C4.6):
+\* error D or nothing, and the request stays out (ukza-831.96.32).
+\*
 \* Counters make the cost visible: t1s is every T1 expiry, resets is
 \* every SABM(E) that started a link over, lost_requests is every
 \* SABM(E) the channel dropped, and misread is every sequenced frame

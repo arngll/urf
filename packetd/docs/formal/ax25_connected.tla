@@ -37,6 +37,11 @@
 \* a session that hangs up while it asks is released once the answer
 \* comes (HangUpWhileAwaiting, PeerUaWhileHungUp, ukza-831.96.33).
 \*
+\* P and F are left out: the UA and DM that PeerUaWhileAwaiting and
+\* PeerDmWhileAwaiting stand for answer a command sent with P set, so
+\* F is set on them.  One with F clear is error D or nothing in the
+\* code and moves no state (ukza-831.96.32).
+\*
 \* A frame is acknowledged when it arrives, not when the session
 \* reads it (4.2.2.4: V(R) is updated on the reception of an
 \* error-free I frame; 6.4.2.1: a TNC that is not busy accepts the

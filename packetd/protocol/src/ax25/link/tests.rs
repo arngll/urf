@@ -3365,3 +3365,32 @@ fn a_link_asked_to_hang_up_answers_the_peers_same_request_and_keeps_asking() {
         assert_eq!((link.to_string(), effects), (state.to_string(), expected));
     }
 }
+
+// --- F on the answer to a SABM(E) or an XID (ukza-831.96.32) ---
+
+#[test]
+fn a_link_asking_takes_only_a_final_ua_or_dm_for_the_answer() {
+    let error_d = Effects {
+        indications: vec![Indication::Error {
+            code: super::super::state::ErrorCode::D,
+        }],
+        ..Effects::EMPTY
+    };
+    let ua = inbound_response(UnnumberedKind::Ua, Final::NotFinal);
+    let dm = inbound_response(UnnumberedKind::Dm, Final::NotFinal);
+    for (ask, state) in &asking()[..2] {
+        for (frame, expected) in [(ua.clone(), error_d.clone()), (dm.clone(), Effects::EMPTY)] {
+            let mut ctx = test_ctx();
+            let link = ask(&mut ctx);
+            let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frame));
+            assert_eq!((link.to_string(), effects), (state.to_string(), expected));
+        }
+    }
+    let mut ctx = test_ctx();
+    let link = negotiating(&mut ctx);
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(dm));
+    assert_eq!(
+        (link.to_string(), effects),
+        ("XidSent".to_string(), Effects::EMPTY)
+    );
+}

@@ -773,6 +773,15 @@ once: T1 stops and the session is told `DisconnectConfirm`.  The model
 has these as `HangUpWhileAwaiting`, `PeerUaWhileHungUp` and
 `PeerCommandWhileAwaiting`.
 
+Only a UA or DM with F set answers the SABM(E) or the XID, each of
+which goes with P set (C4.2, C4.6a and b).  A UA with F clear is
+error D and the request stays out; a DM with F clear is one 6.3.6.3
+has a station send unsolicited so that it is not taken for an answer,
+and is left alone (ukza-831.96.32).  Linux checks the bit in state 1
+too; LinBPQ does not.  Neither model has P or F: every UA and DM in
+them answers a command sent with P set, and a frame with F clear moves
+no state.
+
 Both ends calling at once: the peer's SABM(E) while ours is out is
 answered with UA at the modulus we asked for, and that request is
 the link.  Ours is abandoned rather than retransmitted
