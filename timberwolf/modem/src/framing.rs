@@ -61,6 +61,54 @@ pub fn encode(payload: &[u8], framing: Framing) -> Result<Vec<u8>, String> {
     }
 }
 
+/// The octet a framing keys up and holds the key with, and how many of
+/// it go out when a channel names no tx-delay or tx-tail.
+struct Fill {
+    octet: u8,
+    lead: usize,
+    tail: usize,
+}
+
+impl Framing {
+    fn fill(self) -> Fill {
+        match self {
+            Framing::Hdlc | Framing::Fx25 => Fill {
+                octet: 0x7e,
+                lead: 32,
+                tail: 4,
+            },
+            Framing::Il2p(_) => Fill {
+                octet: 0x55,
+                lead: 32,
+                tail: 4,
+            },
+            Framing::Ieee802154 => Fill {
+                octet: 0x00,
+                lead: 0,
+                tail: 0,
+            },
+        }
+    }
+
+    /// Channel bits a data bit takes: 802.15.4 spreads each to 8 chips.
+    fn spreading(self) -> f64 {
+        match self {
+            Framing::Ieee802154 => 8.0,
+            _ => 1.0,
+        }
+    }
+
+    fn octet_bits(self, octet: u8) -> Vec<bool> {
+        match self {
+            Framing::Ieee802154 => crate::psk::dsss::spread_byte(octet).to_vec(),
+            Framing::Fx25 => (0..8).map(|bit| (octet >> bit) & 1 != 0).collect(),
+            Framing::Hdlc | Framing::Il2p(_) => {
+                (0..8).rev().map(|bit| (octet >> bit) & 1 != 0).collect()
+            }
+        }
+    }
+}
+
 pub fn bits(
     payload: &[u8],
     framing: Framing,
@@ -68,54 +116,16 @@ pub fn bits(
     tx_delay: Option<std::time::Duration>,
     tx_tail: Option<std::time::Duration>,
 ) -> Result<Vec<bool>, String> {
-    let encoded_bytes = encode(payload, framing)?;
-    let filler = match framing {
-        Framing::Hdlc | Framing::Fx25 => Some(0x7e),
-        Framing::Il2p(_) => Some(0x55),
-        Framing::Ieee802154 => None,
-    };
-    let preamble_count = if filler.is_some() {
-        flags_for(tx_delay, bit_rate, 32)
-    } else {
-        0
-    };
-    let tail_count = if filler.is_some() {
-        flags_for(tx_tail, bit_rate, 4)
-    } else {
-        0
-    };
-    let mut bits =
-        Vec::with_capacity(preamble_count * 8 + encoded_bytes.len() * 8 + tail_count * 8);
-    for _ in 0..preamble_count {
-        for bit_idx in (0..8).rev() {
-            bits.push((filler.unwrap_or(0) >> bit_idx) & 1 != 0);
-        }
-    }
-    if framing == Framing::Ieee802154 {
-        bits.extend(
-            encoded_bytes
-                .iter()
-                .flat_map(|&byte| crate::psk::dsss::spread_byte(byte)),
-        );
-    } else {
-        for &byte in &encoded_bytes {
-            for bit_idx in (0..8).rev() {
-                let shift = if framing == Framing::Fx25 {
-                    7 - bit_idx
-                } else {
-                    bit_idx
-                };
-                bits.push((byte >> shift) & 1 != 0);
-            }
-        }
-    }
-    for _ in 0..tail_count {
-        for bit_idx in (0..8).rev() {
-            bits.push((filler.unwrap_or(0) >> bit_idx) & 1 != 0);
-        }
-    }
-
-    Ok(bits)
+    let encoded = encode(payload, framing)?;
+    let fill = framing.fill();
+    let data_rate = bit_rate / framing.spreading();
+    let lead = flags_for(tx_delay, data_rate, fill.lead);
+    let tail = flags_for(tx_tail, data_rate, fill.tail);
+    Ok(std::iter::repeat_n(fill.octet, lead)
+        .chain(encoded)
+        .chain(std::iter::repeat_n(fill.octet, tail))
+        .flat_map(|octet| framing.octet_bits(octet))
+        .collect())
 }
 
 fn flags_for(lead: Option<std::time::Duration>, bit_rate: f64, whole_flags: usize) -> usize {
@@ -164,7 +174,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn an_ieee802154_frame_keys_up_and_holds_with_zero_octets() {
         let zero_octet: Vec<bool> = [0xd9c3522e_u32; 2]
             .iter()

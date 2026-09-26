@@ -34,6 +34,9 @@ channel "vhf" {
     // TXDELAY and TXTAIL.  Left out, the channel sends the 32 and 4
     // HDLC flags it always did -- 213ms and 27ms at 1200 baud.  A rig
     // keyed over CAT or RTS needs less lead than one on VOX.
+    // IEEE 802.15.4 keys up and holds with zero octets, its preamble
+    // symbol, 64 chips each; left out, it sends none beyond the four
+    // its frame begins with.
     // tx-delay "120ms"
     // tx-tail "30ms"
     // How the channel contends for the air, KISS P, SlotTime and

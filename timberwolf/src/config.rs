@@ -75,10 +75,12 @@ pub struct ChannelConfig {
     /// DCD deassert hold time.  If `None`, derived from the fastest
     /// modulation's baud rate at channel startup.
     pub dcd_hold: Option<std::time::Duration>,
-    /// How long to key up before the frame.  `None` keeps the 32
-    /// flags the TX thread always sent.
+    /// How long to key up before the frame, in the framing's idle
+    /// octets.  `None` keeps the 32 flags the TX thread always sent, and
+    /// no zero octets ahead of an IEEE 802.15.4 frame's own preamble.
     pub tx_delay: Option<std::time::Duration>,
-    /// How long to hold the key after it.  `None` keeps 4 flags.
+    /// How long to hold the key after it.  `None` keeps 4 flags, and
+    /// none for IEEE 802.15.4.
     pub tx_tail: Option<std::time::Duration>,
     /// How the channel contends for the air.
     pub access: Access,

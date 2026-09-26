@@ -141,7 +141,7 @@ arbitrates nothing.
 |--------|------|---------|
 | Tick (DCD latch and hold) | `dcd.rs` `DcdTracker::update`, `signal_meter.rs` `process_with_dcd`, `processing.rs` reader thread | Yes; hold_samples is DcdHold |
 | Defer, Key | `channel_access.rs` `contend`; `tx_thread.rs` `Transmitter::wait_for_clear_channel` senses DCD once a slot, KISS order; `persist`, `slot-time` and `full-duplex` channel config | Yes, as `channel_access.cfg`; `channel_access_ignores_dcd.cfg` shows the code before timberwolf-z1r.40 |
-| StartFrame | `tx_thread.rs` audio write loop; TXDELAY as preamble flags in `modem/src/framing.rs` | HDLC, FX.25 and IL2P yes; IEEE 802.15.4 has no preamble: timberwolf-z1r.43, as `channel_access_no_tx_delay.cfg` |
+| StartFrame | `tx_thread.rs` audio write loop; TXDELAY as idle octets in `modem/src/framing.rs`: HDLC and FX.25 flags, IL2P 0x55, IEEE 802.15.4 zero octets, its preamble symbol (IEEE Std 802.15.4-2003 6.3.1.1: the preamble field "shall be composed of 32 binary zeros") | Yes, as `channel_access.cfg`; `channel_access_no_tx_delay.cfg` shows 802.15.4 before timberwolf-z1r.43 |
 | EnterTail | TXTAIL as trailing flags in `modem/src/framing.rs` | One frame per keying: timberwolf-z1r.42, as `channel_access_one_frame_per_key.cfg` |
 | Unkey | `PttGuard` drop in `tx_thread.rs` `Transmitter::send`, after `wait_until_played` finds `AudioOutput::unplayed` zero; the cpal output counts its queue and the device's playback latency | Yes, as `channel_access.cfg`; `channel_access_unkeys_on_handoff.cfg` shows the code before timberwolf-z1r.41 |
 | LimitReached | `ANTI_HOGGING_LIMIT` (T107), 5 s from key-up, bounds the audio write and the wait for it to play in `tx_thread.rs`; a frame it cuts off is refused | Yes |
