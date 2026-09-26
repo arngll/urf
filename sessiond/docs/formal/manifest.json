@@ -1,1 +1,13 @@
-{}
+{
+  "fbb_forward.cfg": {"spec":"fbb_forward","expect":"holds"},
+  "fbb_forward_batches.cfg": {"spec":"fbb_forward","expect":"holds"},
+  "fbb_forward_defer_settles.cfg": {"spec":"fbb_forward","expect":"violates","invariant":"NoMessageLost"},
+  "fbb_forward_fq_echo.cfg": {"spec":"fbb_forward","expect":"violates","invariant":"NothingAfterFq"},
+  "fbb_forward_mark_on_send.cfg": {"spec":"fbb_forward","expect":"violates","invariant":"ForwardedOnlyWhenReceived"},
+  "fbb_forward_mark_on_send_live.cfg": {"spec":"fbb_forward","expect":"violates","invariant":"AcceptedIsDeliveredOrRetried"},
+  "fbb_forward_no_bid_check.cfg": {"spec":"fbb_forward","expect":"violates","invariant":"NoBidDeliveredTwice"},
+  "fbb_forward_nobody_hangs_up.cfg": {"spec":"fbb_forward","expect":"violates","invariant":"EverySessionEnds"},
+  "fbb_forward_proposer_takes_turn.cfg": {"spec":"fbb_forward","expect":"violates","invariant":"TurnsAgree"},
+  "fbb_forward_reject_keeps_queued.cfg": {"spec":"fbb_forward","expect":"violates","invariant":"EveryQueuedMessageSettles"},
+  "fbb_forward_store_error_receipt.cfg": {"spec":"fbb_forward","expect":"violates","invariant":"ForwardedOnlyWhenReceived"}
+}

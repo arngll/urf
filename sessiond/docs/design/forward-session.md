@@ -127,6 +127,8 @@ standard Handle pattern:
 
 `mail::session` is pure logic (no I/O).  It models the FBB forwarding
 protocol as typestate phases.
+[fbb-forward-model.md](fbb-forward-model.md) specifies the exchange
+between two BBSes in TLA+.
 
 ### Phases
 
