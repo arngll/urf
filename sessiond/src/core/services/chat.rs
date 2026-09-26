@@ -84,6 +84,10 @@ pub(crate) enum Command {
     LinkTaskUp {
         link_id: LinkId,
     },
+    MayDial {
+        link_id: LinkId,
+        reply: oneshot::Sender<bool>,
+    },
     LinkAnswered {
         link_id: LinkId,
     },
@@ -579,6 +583,10 @@ fn handle_command(engine: &mut Engine, force_notifiers: &[Arc<Notify>], cmd: Com
             }
         }
 
+        Command::MayDial { link_id, reply } => {
+            let _ = reply.send(engine.may_dial(link_id));
+        }
+
         Command::LinkAnswered { link_id } => {
             engine.link_answered(link_id);
         }
@@ -1049,6 +1057,34 @@ mod tests {
         tokio::time::advance(std::time::Duration::from_secs(6)).await;
         let (redialed, _) = accept_rx.recv().await.unwrap();
         assert_eq!(redialed, station::Id::parse("VK2DOT").unwrap());
+        cancel.cancel();
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[ignore]
+    async fn a_link_task_dials_only_when_the_engine_says_it_may() {
+        let (connector, mut accept_rx) = test_connector();
+        let (_msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
+        let (cmd_tx, mut cmd_rx) = mpsc::channel::<Command>(64);
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let force = Arc::new(Notify::new());
+        tokio::spawn(link_task(connector, cmd_tx, &cancel, msg_rx, &force).run());
+
+        let Some(Command::MayDial { link_id, reply }) = cmd_rx.recv().await else {
+            panic!("the task asks before it dials");
+        };
+        assert_eq!(link_id, LinkId(0));
+        reply.send(false).unwrap();
+        tokio::task::yield_now().await;
+        assert!(accept_rx.try_recv().is_err());
+
+        tokio::time::advance(std::time::Duration::from_secs(6)).await;
+        let Some(Command::MayDial { reply, .. }) = cmd_rx.recv().await else {
+            panic!("the task asks again after its backoff");
+        };
+        reply.send(true).unwrap();
+        let (dialed, _far) = accept_rx.recv().await.unwrap();
+        assert_eq!(dialed, station::Id::parse("VK2DOT").unwrap());
         cancel.cancel();
     }
 

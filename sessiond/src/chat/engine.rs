@@ -674,6 +674,10 @@ impl Engine {
         }
     }
 
+    pub(crate) fn may_dial(&mut self, link_id: LinkId) -> bool {
+        todo!("{link_id:?}")
+    }
+
     pub(crate) fn link_answered(&mut self, link_id: LinkId) {
         if self.find_link(link_id).is_some_and(|link| !link.life.is_idle()) {
             self.link_disconnected(link_id);
@@ -1961,6 +1965,37 @@ mod tests {
             drain(&mut rx),
             vec![line("Unexpected line on a chat link; disconnecting."), Outbound::Close]
         );
+        assert_eq!(engine.links[0].life, Life::Idle(Idle));
+    }
+
+    #[test]
+    #[ignore]
+    fn a_link_whose_node_is_known_is_not_dialed() {
+        let Linked2 { mut engine, links: [mut rx0, _], .. } = linked_to_two();
+        engine.link_disconnected(LinkId(0));
+        assert!(engine.may_dial(LinkId(0)));
+        heard(&mut engine, 1, protocol::frame_node_link(&id("VK2RZA"), &id("VK2DOT"), None, ""));
+        drain(&mut rx0);
+
+        assert!(!engine.may_dial(LinkId(0)));
+        assert_eq!(engine.links[0].life, Life::Idle(Idle));
+        assert_eq!(drain(&mut rx0), vec![]);
+    }
+
+    #[test]
+    #[ignore]
+    fn ok_from_a_node_that_became_known_meanwhile_drops_the_link() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
+        engine.link_disconnected(LinkId(0));
+        engine.link_connected(LinkId(0));
+        heard(&mut engine, 1, protocol::frame_node_link(&id("VK2RZA"), &id("VK2DOT"), None, ""));
+        drain(&mut rx0);
+        drain(&mut rx1);
+
+        engine.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
+
+        assert_eq!(drain(&mut rx0), vec![Outbound::Close]);
+        assert_eq!(drain(&mut rx1), vec![]);
         assert_eq!(engine.links[0].life, Life::Idle(Idle));
     }
 
