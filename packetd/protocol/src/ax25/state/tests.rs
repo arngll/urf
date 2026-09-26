@@ -3639,11 +3639,7 @@ fn an_enquirys_answer_that_leaves_a_frame_outstanding_still_measures_the_channel
         .on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"x"))
         .expect("room to send");
     let _ = conn.take_frames();
-    let Retry::Again(recovering, effects) =
-        (TimerRecovery { inner: conn }).on_first_t1_expired(&ctx)
-    else {
-        panic!("the first T1 asks");
-    };
+    let (recovering, effects) = conn.on_t1_expired(&ctx);
     assert_eq!(effects.round_trip, RoundTrip::Begin);
 
     let (mut recovering, effects) = recovering

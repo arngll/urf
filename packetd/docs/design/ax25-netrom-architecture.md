@@ -722,7 +722,9 @@ N(R) names a frame never sent is error J, and recovery goes on.
 Giving up at N2 is error I with frames unacknowledged, U with the
 peer busy and T with it silent, and sends a DM with F clear, so a
 peer that can still hear us knows the link is gone (6.3.5, SDL
-C4.5c).
+C4.5c).  The enquiry that T1 or T3 running out on a link that is up
+sends is the first of those N2 (SDL C4.4b, RC <- 1), whichever timer
+it was.
 Without the retransmission an I-frame lost on the air was never sent
 again, and the link polled for good, which the lossy ether found.
 It found two more: a session

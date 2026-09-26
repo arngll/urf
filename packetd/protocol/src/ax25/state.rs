@@ -1124,27 +1124,47 @@ impl Connected {
         }
     }
 
-    /// T3 expired — idle supervision.  Send enquiry (RR P=1) to check
-    /// if the peer is still alive.  Enters timer recovery.
-    pub(crate) fn on_t3_expired(
-        mut self,
-        ctx: &LinkContext,
-    ) -> (super::state::TimerRecovery, WindowEffects) {
-        let rr = Frame::command_s(
+    /// The enquiry: RR at V(R) with P set, which asks the peer to say
+    /// where it is.
+    fn enquiry(&self, ctx: &LinkContext) -> Frame {
+        Frame::command_s(
             ctx.remote_id,
             ctx.local_id,
             SupervisoryKind::Rr,
             self.windows.rx.vr(),
             Poll::Poll,
-        );
-        self.conditions.timed = Some(Timed::Poll);
+        )
+    }
+
+    /// T1 or T3 ran out on a link that is up: the peer is asked, and
+    /// the link is in timer recovery with one enquiry out (SDL C4.4b,
+    /// RC <- 1), timed as a fresh command.
+    fn enquire(mut self, ctx: &LinkContext) -> TimerRecovery {
+        let rr = self.enquiry(ctx);
         self.windows.tx.push(rr);
+        self.conditions.retry_count = 1;
+        self.conditions.timed = Some(Timed::Poll);
+        TimerRecovery { inner: self }
+    }
+
+    /// T1 expired with something unanswered: recovery.
+    pub(crate) fn on_t1_expired(self, ctx: &LinkContext) -> (TimerRecovery, WindowEffects) {
+        let effects = WindowEffects {
+            timers: Timers::start(TimerId::T1, ctx.timing.t1()),
+            round_trip: RoundTrip::Begin,
+            ..WindowEffects::NONE
+        };
+        (self.enquire(ctx), effects)
+    }
+
+    /// T3 expired — idle supervision: is the peer still there?
+    pub(crate) fn on_t3_expired(self, ctx: &LinkContext) -> (TimerRecovery, WindowEffects) {
         let effects = WindowEffects {
             timers: Timers::stop(TimerId::T3).and_start(TimerId::T1, ctx.timing.t1()),
             round_trip: RoundTrip::Begin,
             ..WindowEffects::NONE
         };
-        (TimerRecovery { inner: self }, effects)
+        (self.enquire(ctx), effects)
     }
 
     /// Upper layer requests data transmission.  Returns `Err(data)` if
@@ -1752,13 +1772,7 @@ impl TimerRecovery {
             return Retry::GiveUp(Disconnected, effects);
         }
         self.inner.conditions.retry_count += 1;
-        let rr = Frame::command_s(
-            ctx.remote_id,
-            ctx.local_id,
-            SupervisoryKind::Rr,
-            self.inner.windows.rx.vr(),
-            Poll::Poll,
-        );
+        let rr = self.inner.enquiry(ctx);
         self.inner.windows.tx.push(rr);
         let effects = WindowEffects {
             timers: Timers::start(TimerId::T1, ctx.timing.t1()),
@@ -1778,20 +1792,6 @@ impl TimerRecovery {
             ErrorCode::U
         } else {
             ErrorCode::T
-        }
-    }
-
-    /// Ending in Connected: T1 ran out with something unanswered, and the
-    /// enquiry recovery sends is a fresh command, timed.
-    pub(crate) fn on_first_t1_expired(mut self, ctx: &LinkContext) -> Retry<Self, WindowEffects> {
-        self.inner.conditions.timed = None;
-        match self.on_t1_expired(ctx) {
-            Retry::Again(mut recovering, mut effects) => {
-                recovering.inner.conditions.timed = Some(Timed::Poll);
-                effects.round_trip = RoundTrip::Begin;
-                Retry::Again(recovering, effects)
-            }
-            gave_up => gave_up,
         }
     }
 

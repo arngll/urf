@@ -304,16 +304,16 @@ SendData ==
                     delivered>>
     /\ UNCHANGED rejects
 
-\* Peer sends RR(nr): exit_tx_busy + acknowledge_up_to.
+\* Peer sends RR(nr): exit_tx_busy + acknowledge_up_to.  An RR that
+\* acknowledges nothing new still withdraws the peer's RNR.
 PeerAcks ==
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
-    /\ TxOutstanding > 0
     /\ \E nr \in 0..(Modulus - 1) :
         /\ NrInWindow(nr, tx_low, tx_high)
-        /\ nr # tx_low
-        /\ TxAckUpTo(nr)
-        /\ rejects' = 0
+        /\ IF nr # tx_low
+           THEN TxAckUpTo(nr) /\ rejects' = 0
+           ELSE UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, rejects>>
         /\ flow_state' = ClearTxBusy(flow_state)
         /\ total_events' = total_events + 1
         /\ UNCHANGED <<tx_high, outbox_i, outbox_rr, outbox_other,
@@ -576,21 +576,38 @@ DrainOutbox ==
 \* Timer recovery actions
 \* ================================================================
 
-\* T3 expires in Connected: enter TimerRecovery.
-T3Expired ==
-    /\ link_state = "Connected"
-    /\ total_events < MaxFrames
+\* T1 or T3 expires in Connected: an RR P=1 enquiry goes into the
+\* outbox, and the link is in TimerRecovery with one enquiry out (SDL
+\* C4.4b: RC <- 1).
+Enquire ==
     /\ link_state' = "TimerRecovery"
-    /\ retry_count' = 0
+    /\ retry_count' = 1
+    /\ outbox_rr' = 1
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
-                    outbox_i, outbox_rr, outbox_other,
+                    outbox_i, outbox_other,
                     recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_vars,
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
                     delivered>>
     /\ UNCHANGED rejects
+
+\* T3 expires: the link has been idle.
+T3Expired ==
+    /\ link_state = "Connected"
+    /\ total_events < MaxFrames
+    /\ Enquire
+
+\* T1 expires in Connected.  It runs while frames are outstanding, and
+\* while the peer is busy with nothing outstanding (ukza-831.51); the
+\* guard allows it wherever either holds, which is at least as often
+\* as the code runs it.
+T1ExpiredConnected ==
+    /\ link_state = "Connected"
+    /\ total_events < MaxFrames
+    /\ TxOutstanding > 0 \/ IsTxBusy(flow_state)
+    /\ Enquire
 
 \* T1 expires in TimerRecovery: retry (send enquiry) or give up.
 T1Expired ==
@@ -604,14 +621,15 @@ T1Expired ==
            /\ link_state' = "Disconnected"
            /\ outbox_other' = outbox_other + 1
            /\ decompress_buf' = 0
-           /\ UNCHANGED retry_count
+           /\ UNCHANGED <<retry_count, outbox_rr>>
        ELSE
-           \* Retry — send RR P=1 enquiry, increment retry_count.
+           \* Retry — RR P=1 enquiry into the outbox, increment retry_count.
            /\ retry_count' = retry_count + 1
+           /\ outbox_rr' = 1
            /\ UNCHANGED <<link_state, outbox_other, decompress_buf>>
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
-                    outbox_i, outbox_rr,
+                    outbox_i,
                     recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_vars,
                     peer_vs, peer_va,
@@ -917,6 +935,7 @@ Next ==
     \/ DrainOutbox
     \* Timer recovery
     \/ T3Expired
+    \/ T1ExpiredConnected
     \/ T1Expired
     \/ FinalResponse
     \* XID

@@ -731,8 +731,8 @@ impl Connected {
             // recovery.  There is no other kind here, the negotiation
             // being over before the link was made.
             Event::T1Expired => {
-                let tr = TimerRecovery { inner: s };
-                retried(tr.on_first_t1_expired(ctx), Link::TimerRecovery)
+                let (tr, out) = s.on_t1_expired(ctx);
+                (Link::TimerRecovery(tr), out.into())
             }
             Event::T2Expired => {
                 s.on_t2_expired(ctx);

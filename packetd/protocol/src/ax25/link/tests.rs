@@ -827,6 +827,48 @@ fn connected_t3_expired_enters_timer_recovery() {
     );
 }
 
+/// How many enquiries, RR commands with P set, `frames` holds.
+fn enquiries(frames: &[Frame]) -> usize {
+    frames
+        .iter()
+        .filter(|frame| {
+            matches!(
+                frame.control,
+                ControlField::S {
+                    kind: SupervisoryKind::Rr,
+                    poll_final: PollFinal::Poll(Poll::Poll),
+                    ..
+                }
+            )
+        })
+        .count()
+}
+
+/// The enquiries a link makes from `event` until it gives up on a
+/// silent peer.
+fn enquiries_until_given_up(event: Event) -> usize {
+    let mut ctx = test_ctx();
+    let (mut link, effects) = connected_link(&mut ctx).handle(&mut ctx, event);
+    let mut asked = enquiries(&effects.transmit);
+    for _ in 0..=ctx.params.max_retries {
+        let (next, effects) = link.handle(&mut ctx, Event::T1Expired);
+        asked += enquiries(&effects.transmit);
+        link = next;
+        if matches!(link, Link::Disconnected(_)) {
+            return asked;
+        }
+    }
+    panic!("never gave up");
+}
+
+#[test]
+fn a_silent_peer_is_asked_n2_times_whether_t1_or_t3_began_it() {
+    let ctx = test_ctx();
+    let n2 = usize::from(ctx.params.max_retries);
+    assert_eq!(enquiries_until_given_up(Event::T1Expired), n2);
+    assert_eq!(enquiries_until_given_up(Event::T3Expired), n2);
+}
+
 // --- Connected: DISC received → Disconnected ---
 
 #[test]
