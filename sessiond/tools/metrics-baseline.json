@@ -14955,7 +14955,7 @@
       "code_lines": 17,
       "cognitive_complexity": 6,
       "containing_type": "impl LineMode<U>",
-      "cyclomatic_complexity": 5,
+      "cyclomatic_complexity": 6,
       "file": "apps/session/mode/line.rs",
       "name": "say",
       "root": "src"
