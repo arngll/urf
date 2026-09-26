@@ -16,7 +16,7 @@ fn metrics_comparator_specifies_all_ratchet_bounds() {
         String::from_utf8_lossy(&result.stderr)
     );
     let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_eq!(report["passed"], 23);
+    assert_eq!(report["passed"], 24);
     assert_eq!(report["failures"], serde_json::json!([]));
     assert_eq!(report["blocked"], false);
 }
@@ -37,8 +37,8 @@ fn stock_metrics_tool_measures_every_crate_and_preserves_identity() {
         String::from_utf8_lossy(&result.stderr)
     );
     let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_eq!(report["passed"], 23);
-    assert_eq!(report["integration_passed"], 24);
+    assert_eq!(report["passed"], 24);
+    assert_eq!(report["integration_passed"], 25);
     assert_eq!(report["blocked"], false);
 }
 
