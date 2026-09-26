@@ -15,9 +15,7 @@
 //! - `disconnect()` — tears down the connection.
 //!
 //! The implementation owns the internal channels (SPSC in each
-//! direction).  The link task's `select!` loop reads the
-//! session→link channel and writes to the link→session channel;
-//! flow control (RNR/RR) is driven by channel capacity.
+//! direction).
 
 use bytes::Bytes;
 use tokio::sync::mpsc;
