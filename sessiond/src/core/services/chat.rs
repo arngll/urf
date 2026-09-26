@@ -94,6 +94,10 @@ pub(crate) enum Command {
         text: String,
         reply: oneshot::Sender<Result<(), String>>,
     },
+    MayReplace {
+        link_id: LinkId,
+        reply: oneshot::Sender<bool>,
+    },
     MayDial {
         link_id: LinkId,
         reply: oneshot::Sender<bool>,
@@ -509,7 +513,14 @@ impl LinkTask {
 
                 () = self.cancel.cancelled() => return Ended::Stopped,
 
-                Some(newer) = self.answered.recv() => return Ended::Replaced(newer),
+                Some(newer) = self.answered.recv() => {
+                    if self.may_replace().await {
+                        return Ended::Replaced(newer);
+                    }
+                    let refusal = format!("Link refused: {} is already calling {}.\r", self.local, self.dst);
+                    let _ = newer.send(Bytes::from(refusal)).await;
+                    newer.disconnect();
+                }
 
                 outgoing = self.msg_rx.recv() => {
                     match outgoing {
@@ -547,6 +558,12 @@ impl LinkTask {
                 }
             }
         }
+    }
+
+    async fn may_replace(&self) -> bool {
+        let (reply, answer) = oneshot::channel();
+        let asked = Command::MayReplace { link_id: self.link_id, reply };
+        self.cmd_tx.send(asked).await.is_err() || answer.await != Ok(false)
     }
 
     /// Sleep for backoff duration, buffering incoming messages.
@@ -645,6 +662,10 @@ fn handle_command(engine: &mut Engine, force_notifiers: &[Arc<Notify>], cmd: Com
 
         Command::Post { id, topic, text, reply } => {
             let _ = reply.send(engine.post(&id, &topic, &text));
+        }
+
+        Command::MayReplace { link_id, reply } => {
+            let _ = reply.send(engine.may_replace(link_id));
         }
 
         Command::MayDial { link_id, reply } => {
@@ -777,11 +798,16 @@ mod tests {
     struct Peer {
         peer: std::sync::Mutex<Option<Handle>>,
         together: Option<Arc<tokio::sync::Barrier>>,
+        dials: std::sync::atomic::AtomicUsize,
     }
 
     impl Peer {
         fn new(together: Option<&Arc<tokio::sync::Barrier>>) -> Arc<Self> {
-            Arc::new(Self { peer: std::sync::Mutex::new(None), together: together.cloned() })
+            Arc::new(Self {
+                peer: std::sync::Mutex::new(None),
+                together: together.cloned(),
+                dials: std::sync::atomic::AtomicUsize::new(0),
+            })
         }
     }
 
@@ -794,6 +820,7 @@ mod tests {
             let crate::core::transport::Endpoint::Netrom { dst, user } = endpoint else {
                 panic!("chat dials NET/ROM circuits, got {endpoint}");
             };
+            self.dials.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let peer = self.peer.lock().unwrap().clone().expect("the peer is running");
             let (near, far) = crate::protocol::transport::pair(64);
             match &self.together {
@@ -895,12 +922,23 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[ignore]
     async fn two_chat_nodes_that_call_each_other_at_once_still_link() {
-        crosses(Some(&Arc::new(tokio::sync::Barrier::new(2)))).await;
+        let (to_b, to_a, a, b) = crosses(Some(&Arc::new(tokio::sync::Barrier::new(2)))).await;
+        assert_eq!(to_b.dials.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(to_a.dials.load(std::sync::atomic::Ordering::SeqCst), 1);
+        for chat in [a, b] {
+            let links = chat.query_links().await;
+            assert_eq!(
+                links.iter().map(|l| l.state).collect::<Vec<_>>(),
+                vec![Life::Linked(crate::chat::types::Linked)]
+            );
+        }
     }
 
-    async fn crosses(together: Option<&Arc<tokio::sync::Barrier>>) {
+    async fn crosses(
+        together: Option<&Arc<tokio::sync::Barrier>>,
+    ) -> (Arc<Peer>, Arc<Peer>, Handle, Handle) {
+        let started = Instant::now();
         let cancel = tokio_util::sync::CancellationToken::new();
         let to_b = Peer::new(together);
         let to_a = Peer::new(together);
@@ -927,7 +965,8 @@ mod tests {
         heard(&mut b_rx, "KD8AAA: hello from A\n").await;
         b.user_input(b_user, "hi back from B".to_string()).await.unwrap();
         heard(&mut a_rx, "KD8BBB: hi back from B\n").await;
-        cancel.cancel();
+        assert!(started.elapsed() < RETRY_BASE, "linked within one backoff");
+        (to_b, to_a, a, b)
     }
 
     /// Test connector that refuses every connect, reporting attempts.

@@ -724,6 +724,13 @@ impl Engine {
             .is_some_and(|link| self.nodes.contains_key(&self.config.links[link.config_index].id))
     }
 
+    pub(crate) fn may_replace(&self, link_id: LinkId) -> bool {
+        self.find_link(link_id).is_none_or(|link| {
+            !matches!(link.life, Life::Greeting(_))
+                || self.config.links[link.config_index].id < self.config.node_id
+        })
+    }
+
     pub(crate) fn link_answered(&mut self, link_id: LinkId) {
         if self.find_link(link_id).is_some_and(|link| !link.life.is_idle()) {
             self.link_disconnected(link_id);
