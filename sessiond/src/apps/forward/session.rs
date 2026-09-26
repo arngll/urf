@@ -527,6 +527,7 @@ mod tests {
                     ForwardCommand::Partner { reply, .. } => {
                         let _ = reply.send(Ok(None));
                     }
+                    ForwardCommand::Reached { .. } => {}
                     ForwardCommand::SessionEnded { reply, .. } => {
                         let _ = reply.send(());
                     }
@@ -536,6 +537,38 @@ mod tests {
             (bids, confirmed)
         });
         (ForwardHandle::new(tx), stored)
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[ignore = "usrv-6so.193"]
+    async fn an_outgoing_session_hangs_up_on_a_partner_silent_for_fifteen_minutes() {
+        let (calls_tx, mut calls) = mpsc::channel(1);
+        let connector = Arc::new(crate::apps::test_helpers::Double::answering(calls_tx));
+        let (fwd, _stored) = recording_forward();
+        let remote = station::Id::parse("VK2DOT").unwrap();
+        let endpoint = Endpoint::Netrom { dst: remote.clone(), user: remote.clone() };
+        let started = Instant::now();
+        let session = tokio::spawn(run_forward_session(
+            connector,
+            fwd,
+            remote.clone(),
+            endpoint,
+            Arc::new(ForwardRemoteConfig::new(remote)),
+            Vec::new(),
+            Timestamp::UNIX_EPOCH,
+        ));
+        let (_, mut partner) = calls.recv().await.unwrap();
+        partner.send(Bytes::from_static(b"[FBB-7.0.10-FHB$]\rN7LEM BBS> ")).await.unwrap();
+
+        let ended = loop {
+            match tokio::time::timeout(Duration::from_secs(3600), partner.recv()).await {
+                Ok(Ok(Received::Data(_))) => {}
+                Ok(Ok(Received::Closed(_))) => break Some(started.elapsed()),
+                other => panic!("unexpected {other:?}"),
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(60), session).await.unwrap().unwrap();
+        assert_eq!(ended, Some(Duration::from_secs(900)));
     }
 
     #[tokio::test(start_paused = true)]
