@@ -24331,7 +24331,7 @@
     },
     {
       "code_lines": 3,
-      "cognitive_complexity": 2,
+      "cognitive_complexity": 4,
       "containing_type": "impl Conference",
       "cyclomatic_complexity": 1,
       "file": "convers/engine.rs",
@@ -24385,9 +24385,9 @@
     },
     {
       "code_lines": 83,
-      "cognitive_complexity": 24,
+      "cognitive_complexity": 25,
       "containing_type": "impl Conference",
-      "cyclomatic_complexity": 24,
+      "cyclomatic_complexity": 27,
       "file": "convers/engine.rs",
       "name": "told",
       "root": "src"
@@ -24403,16 +24403,16 @@
     },
     {
       "code_lines": 22,
-      "cognitive_complexity": 9,
+      "cognitive_complexity": 13,
       "containing_type": "impl Conference",
-      "cyclomatic_complexity": 3,
+      "cyclomatic_complexity": 4,
       "file": "convers/engine.rs",
       "name": "unlinked",
       "root": "src"
     },
     {
       "code_lines": 14,
-      "cognitive_complexity": 3,
+      "cognitive_complexity": 4,
       "containing_type": "impl Conference",
       "cyclomatic_complexity": 2,
       "file": "convers/engine.rs",
