@@ -7276,7 +7276,7 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 4
+      "minimum": 2
     },
     "oqpsk16000/ldpc-tc512/hdlc/frequency/-6": {
       "parameters": {
