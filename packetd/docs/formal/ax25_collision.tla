@@ -1,6 +1,6 @@
 ---- MODULE ax25_collision ----
-\* Two stations calling each other at once, over a channel that loses
-\* and delays.
+\* Two stations calling each other at once, over a channel that loses,
+\* delays and copies.
 \*
 \* ax25_negotiation models one station's negotiation against an
 \* unconstrained peer, which cannot say what a collision costs: the
@@ -103,11 +103,6 @@
 \*   The channel keeps each direction in order, so a copy of a SABM(E)
 \*   always arrives before its sender's first I frame, where the rule
 \*   of the link's own kind already answers it.
-\*   A channel that copies frames.  The channel here loses and delays
-\*   but never copies; with copies the model needs the frame lifetime
-\*   too, since a copy of a UA breaks the pair on its own
-\*   (ukza-831.107).  protocol/src/ax25/paired/tests.rs copies frames
-\*   within a T1.
 \*   Sequence numbers and what an XID settles beyond the modulus.  A
 \*   sequenced frame is one Data frame, written at the modulus its
 \*   sender's link runs; whether it is read at another is the harm.
@@ -116,7 +111,9 @@
 \*   N(R) inside the window, and the code does not confirm the modulus
 \*   either way.
 \*
-\* The channel.  Each direction is in order and may lose any frame.
+\* The channel.  Each direction is in order and may lose any frame, and
+\* under Copies may copy one, the copy following it as old as it, as
+\* AXIP and a ring of digipeaters do (ukza-831.107).
 \* MaxDelay is how many T1 expiries a frame may outlive in flight:
 \* every expiry, at either station, ages what is in flight, and a frame
 \* at MaxDelay can only be lost.  MaxDelay 1 is a channel that holds no
@@ -165,6 +162,11 @@
 \*   ax25_collision_misread.cfg         the code, MaxDelay 2;
 \*                                      NoFrameIsReadAtTheWrongWidth
 \*                                      holds, as above.
+\*   ax25_collision_copies.cfg          the code, MaxDelay 2, Copies;
+\*                                      SafetyInvariant holds with Hold,
+\*                                      and at MaxDelay 3 as well.
+\*   ax25_collision_copies_unheld.cfg   as above without Hold;
+\*                                      AgreeOnModulus is violated.
 \*   ax25_collision_copies_reset.cfg    Repeats FALSE, MaxDelay 2;
 \*                                      NoStaleReset is violated in eight
 \*                                      states by a SABM(E) sent again
@@ -187,6 +189,8 @@ CONSTANTS
     Hold,               \* whether a station that gives up a request without
                         \* a link waits a frame lifetime before it calls
                         \* again, as a port with one does (ukza-831.96.71)
+    Copies,             \* whether the channel copies a frame, as AXIP and a
+                        \* ring of digipeaters do (ukza-831.107)
     Policy
 
 Versions == {"Auto", "V20", "V20Plus", "V22"}
@@ -201,6 +205,7 @@ ASSUME VersionA \in Versions
 ASSUME VersionB \in Versions
 ASSUME Repeats \in BOOLEAN
 ASSUME Hold \in BOOLEAN
+ASSUME Copies \in BOOLEAN
 ASSUME Policy \in Policies
 
 Stations == {"A", "B"}
@@ -320,6 +325,16 @@ Call(x) ==
     /\ UNCHANGED <<modulus, heard, counters>>
 
 \* The channel drops what a station sent.
+\* The channel copies what a station sent: the copy follows the frame,
+\* as old as it, so it dies when the frame's lifetime runs out.
+Copy(x) ==
+    /\ Copies
+    /\ Len(air[x]) > 0
+    /\ Room(x)
+    /\ Tick
+    /\ air' = [air EXCEPT ![x] = <<Head(@)>> \o @]
+    /\ UNCHANGED <<state, request, modulus, retries, heard, answered, counters>>
+
 Lose(x) ==
     /\ Len(air[x]) > 0
     /\ Tick
@@ -630,6 +645,7 @@ Next ==
         \/ Call(x)
         \/ Send(x)
         \/ Lose(x)
+        \/ Copy(x)
         \/ Deliver(x)
         \/ T1(x)
         \/ Abandon(x)

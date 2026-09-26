@@ -3133,7 +3133,12 @@ found a station's own abandoned SABME, still in flight at MaxDelay 3,
 bring the far end up at 128 and its UA complete the next SABM(8).  A
 tentative SABME (ukza-831.105) given up with no link settles like any
 other call; one refused falls to SABM after T1 rather than to
-Disconnected, and the model finds no harm there at MaxDelay 3.
+Disconnected, and the model finds no harm there at MaxDelay 3.  The
+model's channel copies frames as well as losing and delaying them
+(ukza-831.107): a copy is as old as its frame and dies with it, and
+with the hold `AgreeOnModulus` holds (`ax25_collision_copies.cfg`);
+without it a copy of an answer to the call given up completes the
+next (`ax25_collision_copies_unheld.cfg`).
 
 A copy of the SABM(E) that
 brought a link up is answered again and does not start it over, for
