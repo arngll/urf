@@ -59,6 +59,41 @@ corrected at least one symbol: a packet RS decoded without correction is
 emitted even if its CRC bytes arrived damaged. A corrected packet whose CRC
 disagrees is rejected as a miscorrection.
 
+## Differential test against il2p-test
+
+`tools/il2p.sh` builds il2p-test's coder from the reference tree
+(`IL2P_TEST`, never vendored) behind `tools/il2p-reference.c`, a line
+protocol that encodes, encodes with a Type 0 header, or decodes. The
+`il2p-differential` binary drives it with seeded packets in four classes:
+translatable, UI, untranslatable (digipeaters, seven-bit callsign
+characters, foreign PIDs, SABME and unknown U-frames, reserved and C bits
+out of place, random bytes), and disputed (the table above). Both coders
+use the trailing CRC. For every packet, the two encodings are byte
+identical, except disputed packets, which timberwolf sends as il2p-test's
+own Type 0 encoding; and each decoder reconstructs the packet from the
+other's encoding.
+
+The sweep sends il2p-test's encodings through a binary symmetric channel
+at eleven bit error rates from 1e-6 to 1e-1, half translatable and half
+untranslatable packets, and gives both decoders the same corrupted bytes at
+sync tolerance 1. It blocks if il2p-test alone decodes any trial. With seed
+0, 1000 trials per rate and 50 information bytes (the defaults), both
+decode:
+
+| BER | il2p-test | timberwolf | timberwolf false decodes |
+|-----|-----------|------------|--------------------------|
+| 1.000e-6 | 1000 | 1000 | 0 |
+| 3.162e-6 | 1000 | 1000 | 0 |
+| 1.000e-5 | 1000 | 1000 | 0 |
+| 3.162e-5 | 1000 | 1000 | 0 |
+| 1.000e-4 | 1000 | 1000 | 0 |
+| 3.162e-4 | 1000 | 1000 | 0 |
+| 1.000e-3 | 990 | 990 | 0 |
+| 3.162e-3 | 947 | 947 | 0 |
+| 1.000e-2 | 573 | 573 | 0 |
+| 3.162e-2 | 2 | 2 | 0 |
+| 1.000e-1 | 0 | 0 | 0 |
+
 ## Fixtures
 
 The specification PDF in `docs/il2p/` is Nino Carrillo's (KK4HEJ), copied
