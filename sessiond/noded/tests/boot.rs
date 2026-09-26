@@ -63,6 +63,58 @@ fn noded_boots_serves_and_shuts_down_cleanly() {
 }
 
 #[test]
+#[ignore = "usrv-6so.200"]
+fn noded_exits_on_sigterm_with_a_relay_session_holding_half_a_body() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(
+        dir.path(),
+        &format!(
+            r#"
+{}services {{
+    relay {{
+        address tcp "127.0.0.1" 0
+    }}
+    bbs {{
+    }}
+}}
+"#,
+            station_in_memory()
+        ),
+    );
+    let child = spawn_noded(&config);
+    let relay_port = child.bound("Relay server", Duration::from_secs(10)).port();
+
+    let mut relay = connect(relay_port, Duration::from_secs(10));
+    relay.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    relay.write_all(b"VK2DOT\r\nsecret\r\n").unwrap();
+    heard_until(&mut relay, ">\r\n");
+    relay.write_all(b"[FBB-7.0.10-FHB$]\r\nFB P VK2DOT NOAM N7LEM BID456 4 0\rF> 21\r").unwrap();
+    heard_until(&mut relay, "FS +\r");
+    relay.write_all(&[0x01, 0x10, b'F', b'i', b'f', b't', b'h', 0x00]).unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+
+    child.sigterm();
+    let output = child.wait_exit(Duration::from_secs(10));
+    assert!(
+        output.status.success(),
+        "noded exit status: {:?}; stderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn heard_until(stream: &mut std::net::TcpStream, needle: &str) {
+    let mut heard = Vec::new();
+    let mut buf = [0u8; 256];
+    while !String::from_utf8_lossy(&heard).contains(needle) {
+        match stream.read(&mut buf) {
+            Ok(0) | Err(_) => panic!("never heard {needle:?}; heard {:?}", String::from_utf8_lossy(&heard)),
+            Ok(n) => heard.extend_from_slice(&buf[..n]),
+        }
+    }
+}
+
+#[test]
 fn noded_refuses_telnet_without_a_daemon_to_serve_it() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
