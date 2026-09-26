@@ -101,7 +101,7 @@ before changing what they govern.
   frame lifetime and compression, with the configurations that check
   them.
 * `docs/`: the AX.25 and NET/ROM specifications; `docs/specs/`: the
-  FlexNet, INP3 and XNet papers.
+  FlexNet, INP3, XNet and ROSE papers.
 
 The session interface is the `usession` protocol, defined in its own
 repository beside this one; [usrv](../usrv) is the session daemon that
