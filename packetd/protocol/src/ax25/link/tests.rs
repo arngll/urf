@@ -3548,16 +3548,40 @@ fn connected_v22_link(ctx: &mut LinkContext) -> Link {
 
 #[test]
 fn an_frmr_on_a_link_that_is_up_reports_k_and_asks_for_it_again() {
-    for (up, state, kind) in [
-        (connected_link as Ask, "SabmSent", UnnumberedKind::Sabm),
-        (timer_recovery_link, "SabmSent", UnnumberedKind::Sabm),
-        (connected_v22_link, "SabmeSent", UnnumberedKind::Sabme),
+    for (up, state, kind, modulus) in [
+        (
+            connected_link as Ask,
+            "SabmSent",
+            UnnumberedKind::Sabm,
+            Modulus::Mod8,
+        ),
+        (
+            timer_recovery_link,
+            "SabmSent",
+            UnnumberedKind::Sabm,
+            Modulus::Mod8,
+        ),
+        (
+            connected_v22_link,
+            "SabmeSent",
+            UnnumberedKind::Sabme,
+            Modulus::Mod128,
+        ),
     ] {
         let mut ctx = test_ctx();
         let link = up(&mut ctx);
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frmr_response()));
         let expected = Effects {
-            transmit: vec![Frame::command_u(remote_id(), local_id(), kind, Poll::Poll)],
+            transmit: vec![
+                Frame::response_s(
+                    remote_id(),
+                    local_id(),
+                    SupervisoryKind::Rr,
+                    Seq::zero(modulus),
+                    Final::NotFinal,
+                ),
+                Frame::command_u(remote_id(), local_id(), kind, Poll::Poll),
+            ],
             timers: Timers::stop(TimerId::T3).and_start(TimerId::T1, ctx.t1()),
             indications: vec![Indication::Error {
                 code: super::super::state::ErrorCode::K,
@@ -3730,5 +3754,86 @@ fn an_nr_outside_the_window_is_reported_and_dropped_and_the_link_stays_up() {
     assert_eq!(
         (pid, data),
         (super::super::Pid::NoLayer3, Bytes::from_static(b"data"))
+    );
+}
+
+// --- A SABM that starts a link over is not taken for a copy (ukza-831.49, .57) ---
+
+/// Hand each frame `from` put on the air to `to`, and what `to` put on
+/// the air in answer.
+fn carry(
+    to: Link,
+    ctx: &mut LinkContext,
+    frames: Vec<Frame>,
+) -> (Link, Vec<Frame>, Vec<Indication>) {
+    let mut link = to;
+    let mut out = Vec::new();
+    let mut told = Vec::new();
+    for frame in frames {
+        let (next, effects) = link.handle(ctx, Event::FrameReceived(frame));
+        out.extend(effects.transmit);
+        told.extend(effects.indications);
+        link = next;
+    }
+    (link, out, told)
+}
+
+#[test]
+fn a_link_asked_for_again_after_an_frmr_is_started_over_at_the_far_end() {
+    // A calls B; B sends before A does, so B has heard no I frame when
+    // A, told FRMR, asks for the link again.  B must start over on that
+    // SABM, not answer it as a copy of the first, or the two ends'
+    // numbers part.
+    let mut a_ctx = test_ctx().with_version(Version::V20);
+    let mut b_ctx = LinkContext::new(
+        remote_id(),
+        local_id(),
+        NegotiatedParams::v2_0_defaults(),
+        NonZeroU32::new(1200).unwrap(),
+    )
+    .with_version(Version::V20);
+    let (a, sabm) = Link::Disconnected(Disconnected).handle(&mut a_ctx, Event::ConnectRequest);
+    let (b, ua, _) = carry(Link::Disconnected(Disconnected), &mut b_ctx, sabm.transmit);
+    let (a, _, _) = carry(a, &mut a_ctx, ua);
+    let (b, first) = b.handle(
+        &mut b_ctx,
+        Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"one")),
+    );
+    let (a, _, _) = carry(a, &mut a_ctx, first.transmit);
+
+    let (a, again) = a.handle(&mut a_ctx, Event::FrameReceived(frmr_response()));
+    assert_eq!(
+        again.indications,
+        vec![
+            Indication::Data {
+                pid: super::super::Pid::NoLayer3,
+                data: Bytes::from_static(b"one"),
+            },
+            Indication::Error {
+                code: super::super::state::ErrorCode::K,
+            },
+        ],
+        "A hands out what B sent, once"
+    );
+    let (b, ua, told) = carry(b, &mut b_ctx, again.transmit);
+    assert_eq!(
+        told,
+        vec![Indication::Error {
+            code: super::super::state::ErrorCode::F,
+        }],
+        "B starts over"
+    );
+    let (a, _, _) = carry(a, &mut a_ctx, ua);
+    assert!(matches!(a, Link::Connected(_)), "{a}");
+
+    let (_, second) = b.handle(
+        &mut b_ctx,
+        Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"two")),
+    );
+    let (mut a, _, _) = carry(a, &mut a_ctx, second.transmit);
+    let (pid, data, _) = a.take_rx_data(&a_ctx).expect("B's next frame reaches A");
+    assert_eq!(
+        (pid, data),
+        (super::super::Pid::NoLayer3, Bytes::from_static(b"two"))
     );
 }

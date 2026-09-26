@@ -3108,11 +3108,23 @@ peer's sender, and TLC finds the loss there.
 A copy of the SABM(E) that
 brought a link up is answered again and does not start it over, for
 two turns of the lifetime timer (ukza-831.49).  Whatever the port, a
-SABM(E) of the link's own kind before the peer's first I frame is the
-peer asking again because the UA was lost, as LinBPQ takes it
-(L2Code.c, a SABM on an existing session, case 4): it is answered
-again and nothing is reset, the peer having acknowledged and sent
-nothing (ukza-831.57); `ax25_collision.tla` checks the rule as
+SABM(E) of the link's own kind before the peer's first I or
+supervisory frame is the peer asking again because the UA was lost,
+as LinBPQ takes it (L2Code.c, a SABM on an existing session, case 4):
+it is answered again and nothing is reset, the peer having
+acknowledged and sent nothing (ukza-831.57).  LinBPQ counts only an I
+frame, and that is too few: a peer that took our data, acknowledged
+it on arrival and was then told FRMR before its RR went out asked for
+the link again, had its SABM answered as a copy, and heard our data
+twice on the new link (ukza-831.96.77).  An RR counts too, and a link
+asked for again after an FRMR sends one at V(R) ahead of its SABM(E),
+so the far end knows it holds the link and starts over with it.
+LinBPQ does not count it: it sets `SESSACTIVE` only on an I frame
+(L2Code.c, `SDIFRM`, line 2547) and repeats the UA to a SABM while
+that is clear (lines 1283-1287), so a LinBPQ far end keeps its
+numbers when we ask for the link again before sending any I frame,
+and what it had sent us is delivered twice (ukza-831.96.78).
+`ax25_collision.tla` checks the rule as
 `NoStaleReset`, which fails without it
 (`ax25_collision_copies_reset.cfg`).  What a later reset does to
 copies from before it is not covered: the counts start again with the

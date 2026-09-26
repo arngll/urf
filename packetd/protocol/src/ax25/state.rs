@@ -1020,10 +1020,14 @@ pub(crate) struct Conditions {
     /// What is being timed for T1, while something is: the first
     /// frame out, or an enquiry.
     pub(crate) timed: Option<Timed>,
-    /// The peer has sent an I frame on this link.  Until it has, a
-    /// SABM(E) of the kind that made the link is the peer asking again,
-    /// the UA having been lost, as LinBPQ takes it (ukza-831.57).
-    pub(crate) heard_information: bool,
+    /// The peer has sent an I or supervisory frame on this link, which
+    /// it does only once it holds the link.  Until it has, a SABM(E) of
+    /// the kind that made the link is the peer asking again, the UA
+    /// having been lost, as LinBPQ takes it (ukza-831.57); LinBPQ
+    /// counts only an I frame, and a peer that has acknowledged our
+    /// data and not yet sent any would then have its new link taken
+    /// for a copy (ukza-831.96.77).
+    pub(crate) heard_numbered: bool,
 }
 
 /// What a link times a round trip of.
@@ -1305,6 +1309,7 @@ impl Connected {
         let ControlField::S { kind, nr, .. } = frame.control else {
             return WindowEffects::NONE;
         };
+        self.conditions.heard_numbered = true;
 
         // Validate and advance V(A), drain acknowledged frames.
         if !nr.in_window(self.va(), self.vs()) {
@@ -1430,7 +1435,7 @@ impl Connected {
     /// appropriate protocol response.  Data delivery is NOT through
     /// `WindowEffects` — the session pulls via `ReceiveWindow::take_next()`.
     pub(crate) fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> WindowEffects {
-        self.conditions.heard_information = true;
+        self.conditions.heard_numbered = true;
         let out = self.on_i_content(ctx, frame);
         if frame.is_poll() {
             self.answer_poll(ctx);
@@ -1725,13 +1730,21 @@ impl Connected {
     /// T3 stops and T1 starts on the SABM(E).  What the receive window
     /// held that the session had not taken goes to it first, the window
     /// going with this state.
+    ///
+    /// An RR at V(R) goes ahead of the SABM(E).  A peer that has heard
+    /// no I or supervisory frame from us takes a SABM(E) of the link's
+    /// kind for our first, sent again because its UA was lost, and
+    /// keeps its numbers (ukza-831.57); the RR tells it we hold the
+    /// link, so it starts over with us (ukza-831.96.77).
     pub(crate) fn on_frmr(mut self, ctx: &LinkContext) -> ConnectRequestResult {
         let mut indications = self.undelivered();
         indications.push(Indication::Error { code: ErrorCode::K });
+        let rr = response_s(ctx, SupervisoryKind::Rr, self.windows.rx.vr());
         let asked = |kind| {
             let mut effects = ask(ctx, kind);
             effects.timers = effects.timers.and_stop(TimerId::T3);
             effects.indications = indications;
+            effects.transmit.insert(0, rr);
             effects
         };
         match self.modulus() {
@@ -1750,8 +1763,7 @@ impl Connected {
     /// of the link's own kind sent again because the UA was lost
     /// (ukza-831.57).
     pub(crate) fn repeats(&self, kind: UnnumberedKind) -> bool {
-        self.windows.tx.repeats(kind)
-            || (!self.conditions.heard_information && kind == self.made_by())
+        self.windows.tx.repeats(kind) || (!self.conditions.heard_numbered && kind == self.made_by())
     }
 
     /// The SABM(E) that makes a link at this link's modulus.
@@ -1917,6 +1929,7 @@ impl TimerRecovery {
         kind: SupervisoryKind,
         nr: Seq,
     ) -> Answered {
+        self.inner.conditions.heard_numbered = true;
         if !nr.in_window(self.inner.va(), self.inner.vs()) {
             let effects = WindowEffects {
                 indications: vec![Indication::Error { code: ErrorCode::J }],
