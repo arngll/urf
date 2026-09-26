@@ -94,14 +94,14 @@ database; there is no trait, because nothing else answers it:
 
 ```rust
 impl Local {
-    async fn verify(&self, call, password) -> Verified;  // Authenticated { sysop } | Failed | Disabled
-    async fn is_sysop(&self, call) -> bool;               // the sysop role
-    async fn has_password(&self, call) -> bool;           // a hash or a verifier is there
-    async fn set_password(&self, call, password);          // empty clears
-    async fn srp_challenge(&self, call) -> Option<Challenge { salt, b_pub, token }>;
-    async fn srp_prove(&self, token, a_pub, m1) -> Option<Proven { server_proof, session_key }>;
-    async fn ssh_keys / set_ssh_keys / flags / set_flags;
-    async fn roles(&self, call) -> Vec<Role>; async fn grant / revoke(&self, call, Role);
+    async fn verify(&self, operator, password) -> Result<Verified, Error>;  // Authenticated { sysop } | Failed | Disabled
+    fn is_sysop(&self, operator) -> Result<bool, Error>;                   // the sysop role
+    fn has_password(&self, operator) -> Result<bool, Error>;               // a hash or a verifier is there
+    async fn set_password(&self, params, operator, password) -> Result<(), Error>;  // empty clears
+    fn srp_challenge(&self, operator) -> Result<Option<Challenge { salt, b_pub, token }>, Error>;
+    fn srp_prove(&self, token, a_pub, m1) -> Option<Proven { server_proof, session_key }>;
+    fn ssh_keys / set_ssh_keys / flags / set_flags;
+    fn grant / revoke(&self, operator, Role) -> Result<(), Error>;
 }
 ```
 
