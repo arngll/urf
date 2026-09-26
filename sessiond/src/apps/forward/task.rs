@@ -649,6 +649,50 @@ mod tests {
         cancel.cancel();
     }
 
+    #[tokio::test]
+    #[ignore = "usrv-6so.192"]
+    async fn a_partner_calling_from_its_base_callsign_is_known_as_its_block() {
+        use crate::types::config::ForwardRemoteConfig;
+        use crate::types::station;
+
+        let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
+            crate::store::open_stores(&test_config()).expect("open test stores");
+        let w1aw_bbs = station::Id::parse("W1AW-1").unwrap();
+        let header = crate::test_util::header(
+            0,
+            message::Type::Personal,
+            "N7LEM",
+            "W1AW",
+            "Queued",
+            Timestamp::UNIX_EPOCH,
+        );
+        let queued = messages.create_message(header, "body").unwrap();
+        messages.enqueue_for_remotes(queued, vec![w1aw_bbs.clone()], Timestamp::UNIX_EPOCH).unwrap();
+        let engine = crate::mail::ForwardEngine::new(
+            vec![ForwardRemoteConfig::new(w1aw_bbs)],
+            station::Id::parse("N7LEM").unwrap(),
+        );
+        let cancel = CancellationToken::new();
+        let forward = spawn_test_fwd(
+            engine,
+            HousekeepingConfig::default(),
+            messages,
+            profiles,
+            wp,
+            hadr,
+            cancel.clone(),
+        );
+
+        let caller = station::Id::parse("W1AW").unwrap();
+        assert!(forward.offer(&caller).await.unwrap().is_some());
+        assert!(forward.is_partner(&caller).await.unwrap());
+        let queue = forward.tx_queue(&caller).await.unwrap();
+        assert_eq!(queue.iter().map(|entry| entry.msg_id).collect::<Vec<_>>(), [queued]);
+        assert!(forward.offer(&station::Id::parse("K1ABC").unwrap()).await.unwrap().is_none());
+
+        cancel.cancel();
+    }
+
     async fn calls_on_the_first_tick(reverse_flag: bool) -> Option<Endpoint> {
         use crate::types::config::ForwardRemoteConfig;
         use crate::types::station;
