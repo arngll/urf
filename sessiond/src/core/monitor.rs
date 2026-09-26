@@ -184,7 +184,7 @@ fn unnumbered(byte: u8) -> &'static str {
         0x0F => "DM",
         0x63 => "UA",
         0x87 => "FRMR",
-        0xAB => "XID",
+        0xAF => "XID",
         0xE3 => "TEST",
         _ => "U",
     }
@@ -815,7 +815,6 @@ mod tests {
         );
     }
 
-    #[ignore = "usrv-6so.229"]
     #[test]
     fn each_kind_of_frame_reads_as_its_name() {
         for (control, said) in [
