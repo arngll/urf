@@ -701,6 +701,31 @@ pub struct XidSent {
     pub(crate) order: Order,
 }
 
+/// A peer's XID command answered with no link up, awaiting the SABM(E)
+/// that opens the link with what the answer said.
+///
+/// LinBPQ opens every link this way (L2Code.c, ProcessXIDCommand, its
+/// state 1), and the link it makes runs what both agreed: the peer's
+/// smaller window and I field are its limits (4.3.3.7).  Nothing of
+/// ours is out, so nothing times it here; the port's kill timeout
+/// reaps one whose SABM(E) never comes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct XidAnswered;
+
+impl XidAnswered {
+    /// The peer's SABM or SABME: the link, at the modulus it asks for,
+    /// with what the XID agreed.
+    pub(crate) fn on_sabm(
+        self,
+        ctx: &mut LinkContext,
+        frame: &Frame,
+        modulus: Modulus,
+    ) -> (Connected, WindowEffects) {
+        let link = accept_connection(ctx, frame, modulus, ctx.params.reject_mode);
+        answering(link, ctx, modulus)
+    }
+}
+
 /// What a SABM or a SABME asks for: the modulus a UA to it brings
 /// the link up at.
 pub trait Asked: Copy + std::fmt::Debug + PartialEq + Eq {
@@ -2112,25 +2137,34 @@ impl Disconnected {
     }
 
     /// An XID command with no link: the peer is asking what this
-    /// station can do before it opens one, which is what AX.25 2.2
-    /// has XID for and how LinBPQ opens a link to a node it has
-    /// heard.  The answer says what we would bring to a link and
-    /// settles nothing, there being no link to apply it to; the
-    /// SABM(E) that follows is what makes one, and what that asks for
-    /// is what the link runs.  Ignoring it, as this did, leaves such
-    /// a station sending XID to its retry limit and never connecting.
+    /// station will do before it opens one, which is what AX.25 2.2
+    /// has XID for and how LinBPQ opens a link to a node it has heard.
+    /// Section 6.3.2: the answer is what both accept, the lesser of the
+    /// two offers, and both set up from it; the context takes it for
+    /// the SABM(E) that follows.  One that cannot be read is answered
+    /// with what this station can do, and settles nothing.
     pub(crate) fn on_xid_command(
         self,
-        ctx: &LinkContext,
+        ctx: &mut LinkContext,
         frame: &Frame,
-    ) -> (Disconnected, Effects) {
+    ) -> (XidAnswered, Effects) {
+        ctx.params = ctx.configured;
         let ours = super::xid::XidParams::capabilities(&ctx.params, ctx.version.speaks_v22());
+        let peer = super::xid::XidParams::parse(&frame.info).ok();
+        let said = match &peer {
+            Some(peer) => {
+                ctx.params = ctx.params.settled(ours.negotiate(peer));
+                super::xid::XidParams::from_params(&ctx.params)
+            }
+            None => ours,
+        };
         let mut answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame);
-        answer.info = Bytes::from(ours.encode());
+        answer.info = Bytes::from(said.encode());
         (
-            Disconnected,
+            XidAnswered,
             Effects {
                 transmit: vec![answer],
+                indications: peer.as_ref().map_or_else(Vec::new, doubted),
                 ..Effects::EMPTY
             },
         )
@@ -2395,12 +2429,16 @@ impl XidSent {
     }
 
     /// The peer's own XID command, both having asked at once.  The
-    /// answer says what we would bring to a link; ours is still out,
-    /// and its response is what settles this.
+    /// answer is the lesser of the two offers, as 6.3.2 has a responder
+    /// give; ours is still out, and its response is what settles this.
     pub(crate) fn on_xid_command(&self, ctx: &LinkContext, frame: &Frame) -> Effects {
         let ours = super::xid::XidParams::capabilities(&ctx.params, ctx.version.speaks_v22());
+        let said = match super::xid::XidParams::parse(&frame.info) {
+            Ok(peer) => super::xid::XidParams::from_params(&ours.negotiate(&peer)),
+            Err(_) => ours,
+        };
         let mut answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame);
-        answer.info = Bytes::from(ours.encode());
+        answer.info = Bytes::from(said.encode());
         Effects {
             transmit: vec![answer],
             ..Effects::EMPTY

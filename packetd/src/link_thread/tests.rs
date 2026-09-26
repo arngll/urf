@@ -1291,6 +1291,40 @@ fn a_link_whose_session_only_writes_is_not_reaped() {
     assert!(lt.deadline() > Some(reaped_at));
 }
 
+/// A peer's XID answered with no SABM(E) after it is reaped by the kill
+/// timer, and nothing is sent: there is no link to take down
+/// (ukza-831.96.41).
+#[test]
+fn an_answered_xid_whose_sabm_never_comes_is_reaped() {
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+    let kill = test_link_params()
+        .kill_timeout
+        .expect("the test links reap");
+    frame_tx
+        .send(&Frame::command_u(
+            test_id("NJ7P"),
+            test_id("N7LEM"),
+            UnnumberedKind::Xid,
+            Poll::Poll,
+        ))
+        .unwrap();
+    assert!(lt.process_one());
+    let answered_at = lt.timing.now;
+    assert_eq!(
+        controls(&port_rx),
+        vec![ControlField::U {
+            kind: UnnumberedKind::Xid,
+            poll_final: PollFinal::Final(Final::Final),
+        }]
+    );
+    assert!(matches!(lt.link, Link::XidAnswered(_)));
+    assert_eq!(lt.deadline(), Some(answered_at + kill));
+
+    lt.reap_if_idle_at(answered_at + kill);
+    assert_eq!(controls(&port_rx), vec![], "nothing to take down");
+    assert!(lt.finished());
+}
+
 #[test]
 fn data_that_arrives_during_recovery_reaches_the_session() {
     let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();

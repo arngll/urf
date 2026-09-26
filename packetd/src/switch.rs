@@ -30,13 +30,19 @@ use crate::sync::RwLock;
 
 /// Whether this frame is asking to open a link.
 ///
-/// SABM and SABME are the only frames that bring a link into being;
-/// everything else presupposes one.
+/// SABM and SABME are what bring a link into being, and an XID command
+/// is what comes before one where the peer negotiates first, as LinBPQ
+/// does for every link it opens (`L2Code.c`, `L2FORUS`): the link it
+/// builds keeps what the answer agreed for the SABM(E) that follows.
+/// Everything else presupposes one.
 fn is_connection_request(frame: &protocol::ax25::Addressed) -> bool {
-    matches!(
-        frame.unnumbered(),
-        Some(UnnumberedKind::Sabm | UnnumberedKind::Sabme)
-    )
+    match frame.unnumbered() {
+        Some(UnnumberedKind::Sabm | UnnumberedKind::Sabme) => true,
+        Some(UnnumberedKind::Xid) => {
+            frame.command_response() == protocol::ax25::CommandResponse::Command
+        }
+        _ => false,
+    }
 }
 
 /// Whether `frame` asks for a v2.2 link.

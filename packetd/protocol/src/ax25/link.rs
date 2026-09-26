@@ -9,7 +9,7 @@
 use super::state::{
     AwaitingRelease, Busy, ConnectRequestResult, Connected, Dama, Disconnected, Effects, ErrorCode,
     Indication, LinkContext, Retry, RoundTrip, SabmSent, SabmeSent, TimerId, TimerRecovery, Timers,
-    Windows, XidSent, XidSentT1Result,
+    Windows, XidAnswered, XidSent, XidSentT1Result,
 };
 use super::{CommandResponse, ControlField, Frame, SupervisoryKind, UnnumberedKind};
 use bytes::Bytes;
@@ -40,6 +40,8 @@ fn asked(result: ConnectRequestResult) -> (Link, Effects) {
 pub enum Link {
     /// No link.
     Disconnected(Disconnected),
+    /// The peer's XID answered, awaiting its SABM(E).
+    XidAnswered(XidAnswered),
     /// Our XID sent, awaiting the peer's answer.
     XidSent(XidSent),
     /// Our SABM sent, awaiting UA.
@@ -87,6 +89,7 @@ impl Link {
             Self::Connected(connected) => Some(connected),
             Self::TimerRecovery(recovering) => Some(&recovering.inner),
             Self::Disconnected(_)
+            | Self::XidAnswered(_)
             | Self::XidSent(_)
             | Self::SabmSent(_)
             | Self::SabmeSent(_)
@@ -100,6 +103,7 @@ impl Link {
             Self::Connected(connected) => Some(connected),
             Self::TimerRecovery(recovering) => Some(&mut recovering.inner),
             Self::Disconnected(_)
+            | Self::XidAnswered(_)
             | Self::XidSent(_)
             | Self::SabmSent(_)
             | Self::SabmeSent(_)
@@ -155,6 +159,7 @@ impl Link {
             Self::Connected(s) => Some(&s.windows),
             Self::TimerRecovery(s) => Some(&s.inner.windows),
             Self::Disconnected(_)
+            | Self::XidAnswered(_)
             | Self::XidSent(_)
             | Self::SabmSent(_)
             | Self::SabmeSent(_)
@@ -168,6 +173,7 @@ impl Link {
             Self::Connected(s) => Some(&mut s.windows),
             Self::TimerRecovery(s) => Some(&mut s.inner.windows),
             Self::Disconnected(_)
+            | Self::XidAnswered(_)
             | Self::XidSent(_)
             | Self::SabmSent(_)
             | Self::SabmeSent(_)
@@ -376,6 +382,7 @@ impl Link {
             Link::Disconnected(s) => s.dispatch(ctx, event),
             Link::SabmSent(s) => s.dispatch(ctx, event),
             Link::SabmeSent(s) => s.dispatch(ctx, event),
+            Link::XidAnswered(s) => s.dispatch(ctx, event),
             Link::XidSent(s) => s.dispatch(ctx, event),
             Link::AwaitingRelease(s) => s.dispatch(ctx, event),
             Link::Connected(s) => s.dispatch(ctx, event),
@@ -422,7 +429,7 @@ impl Disconnected {
                     ..
                 } if matches!(frame.command_response(), CommandResponse::Command) => {
                     let (next, out) = s.on_xid_command(ctx, &frame);
-                    (Link::Disconnected(next), out)
+                    (Link::XidAnswered(next), out)
                 }
                 ControlField::U {
                     kind: UnnumberedKind::Disc,
@@ -439,6 +446,43 @@ impl Disconnected {
                 _ => (Link::Disconnected(s), Effects::EMPTY),
             },
             event => unanswered(Link::Disconnected(s), event),
+        }
+    }
+}
+
+impl XidAnswered {
+    /// The SABM(E) makes the link with what the XID agreed, and a
+    /// second XID is answered afresh; anything else is the Disconnected
+    /// state's, there being no link yet.  A disconnect request, the
+    /// kill timer's, ends it with nothing sent.
+    fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
+        match event {
+            Event::FrameReceived(frame) => match frame.control {
+                ControlField::U {
+                    kind: UnnumberedKind::Sabm,
+                    ..
+                } => {
+                    let (next, out) = self.on_sabm(ctx, &frame, super::Modulus::Mod8);
+                    (Link::Connected(next), out.into())
+                }
+                ControlField::U {
+                    kind: UnnumberedKind::Sabme,
+                    ..
+                } if ctx.version.speaks_v22() => {
+                    let (next, out) = self.on_sabm(ctx, &frame, super::Modulus::Mod128);
+                    (Link::Connected(next), out.into())
+                }
+                ControlField::U {
+                    kind: UnnumberedKind::Ui,
+                    ..
+                } => {
+                    let (_, out) = Disconnected.on_ui(ctx, &frame);
+                    (Link::XidAnswered(self), out)
+                }
+                _ => Disconnected.dispatch(ctx, Event::FrameReceived(frame)),
+            },
+            Event::DisconnectRequest => (Link::Disconnected(Disconnected), Effects::EMPTY),
+            event => unanswered(Link::XidAnswered(self), event),
         }
     }
 }

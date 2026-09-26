@@ -476,6 +476,7 @@ states.  This is the only place where dynamic dispatch occurs:
 ```rust
 pub enum Link {
     Disconnected(Disconnected),
+    XidAnswered(XidAnswered),
     XidSent(XidSent),
     SabmSent(SabmSent),
     SabmeSent(SabmeSent),
@@ -663,13 +664,24 @@ than refused (`Disconnected::on_xid_command`).  Negotiating before a
 connection is what 6.3.2 has, so this is the other half of what a call
 from here does, and it is how LinBPQ opens a link to a node it has
 heard: XID first, then SABM.
-The answer says what this station would bring to a link, modulo 128
-where the peer is one we would take a v2.2 link with, and settles
-nothing -- there is no link to apply it to, and the SABM(E) that
-follows is what makes one at the modulus it asks for.  Ignoring it,
-as this did, left LinBPQ asking every five seconds to its retry limit
-and no link was ever made, so LinBPQ could place no circuit to us at
-all once it had heard our NODES.
+Section 6.3.2 has the responder answer with the values it accepts,
+"the lesser of the selection offered", and both stations set up from
+the response, the window and I field (4.3.3.7) being the peer's limits.
+So the answer is what `XidParams::negotiate` makes of the two offers,
+and the link keeps it: the switch builds a link for an admitted XID
+command as it does for a SABM(E), and the link waits in `XidAnswered`,
+with what was agreed in its context, for the SABM(E) that opens it at
+the modulus it asks for (ukza-831.96.41).  That is LinBPQ's own shape,
+a link in its state 1 until the SABM comes (`L2Code.c`,
+`ProcessXIDCommand`).  Nothing of ours is out, so nothing times it; the
+port's kill timeout reaps one whose SABM(E) never comes, and sends
+nothing, there being no link to take down.  An XID that cannot be read
+is answered with what this station can do and settles nothing.  Our
+own XID crossing the peer's (`XidSent::on_xid_command`) answers it the
+same way and applies nothing, our response being what settles that
+exchange.  Ignoring the XID, as this once did, left LinBPQ asking every
+five seconds to its retry limit and no link was ever made, so LinBPQ
+could place no circuit to us at all once it had heard our NODES.
 
 An XID command received on a connected link is answered the same way
 (`Connected::on_xid_command`): what both proposals agree on is applied

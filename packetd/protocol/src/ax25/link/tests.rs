@@ -1118,6 +1118,69 @@ fn timer_recovery_link(ctx: &mut LinkContext) -> Link {
 
 // --- Disconnected + XID: what this station can do ---
 
+/// LinBPQ's XID command as L2SENDXID writes it, with a window of 2: its
+/// classes and HDLC field most significant octet first, and its receive
+/// limit, 256 octets, in two.
+const LINBPQ_XID: [u8; 20] = [
+    0x82, 0x80, 0x00, 0x10, //
+    0x02, 0x02, 0x00, 0x21, //
+    0x03, 0x03, 0x22, 0xA4, 0x86, //
+    0x06, 0x02, 0x08, 0x00, //
+    0x08, 0x01, 0x02,
+];
+
+/// Section 6.3.2: the responder answers with what both accept, the
+/// lesser of the two, and both set up from the answer.  A peer that
+/// XIDs before its SABM, as LinBPQ opens every link, gets a link with
+/// its window and modulus, and our answer says them (ukza-831.96.41).
+#[test]
+fn a_peer_that_xids_first_gets_the_lesser_of_the_two_and_its_sabm_makes_the_link_with_it() {
+    let mut ctx = LinkContext::new(
+        local_id(),
+        remote_id(),
+        NegotiatedParams::from(super::super::state::Configured {
+            window_size: super::super::state::Mod8Window::new(7).unwrap(),
+            max_info_len: std::num::NonZeroU16::new(512).unwrap(),
+            ..Default::default()
+        }),
+        NonZeroU32::new(1200).unwrap(),
+    );
+    let mut xid = inbound_command(UnnumberedKind::Xid);
+    xid.info = Bytes::from_static(&LINBPQ_XID);
+
+    let (link, effects) =
+        Link::Disconnected(Disconnected).handle(&mut ctx, Event::FrameReceived(xid));
+
+    assert!(matches!(link, Link::XidAnswered(_)), "{link}");
+    let [answer] = &effects.transmit[..] else {
+        panic!("an XID response, got {:?}", effects.transmit);
+    };
+    let said = super::super::xid::XidParams::parse(&answer.info).expect("our own XID");
+    assert_eq!(
+        (
+            said.supports_mod128(),
+            said.window_size_rx,
+            said.i_field_length_rx
+        ),
+        (false, 2, 256),
+        "the answer says modulo 8, its window and its I field"
+    );
+
+    let (link, _effects) = link.handle(&mut ctx, Event::FrameReceived(sabm_command()));
+    let Link::Connected(connected) = &link else {
+        panic!("connected, got {link}");
+    };
+    assert_eq!(connected.windows.rx.capacity(), 2);
+    assert_eq!(
+        (
+            ctx.params.modulus(),
+            ctx.params.window_size.get(),
+            ctx.params.max_info_len
+        ),
+        (Modulus::Mod8, 2, 256)
+    );
+}
+
 #[test]
 fn an_xid_command_with_no_link_is_answered_with_what_this_station_can_do() {
     // LinBPQ opens a link to a node it has heard by asking with
@@ -1131,7 +1194,10 @@ fn an_xid_command_with_no_link_is_answered_with_what_this_station_can_do() {
         &mut ctx,
         Event::FrameReceived(inbound_command(UnnumberedKind::Xid)),
     );
-    assert!(matches!(link, Link::Disconnected(_)), "no link is made");
+    assert!(
+        matches!(link, Link::XidAnswered(_)),
+        "the link waits for the SABM(E)"
+    );
     let [answer] = &effects.transmit[..] else {
         panic!("an XID response, got {:?}", effects.transmit);
     };
@@ -1152,8 +1218,8 @@ fn an_xid_command_with_no_link_is_answered_with_what_this_station_can_do() {
     assert_eq!(said.window_size_rx, ctx.params.window_size.get());
     assert_eq!(said.i_field_length_rx, ctx.params.max_info_len);
 
-    // And nothing is settled by it: the modulus is still what the
-    // SABM(E) that follows will say.
+    // And an XID with nothing in it settles nothing: the modulus is
+    // still what the SABM(E) that follows will say.
     assert_eq!(ctx.params.modulus(), Modulus::Mod8);
     assert!(effects.indications.is_empty());
 }

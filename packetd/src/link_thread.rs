@@ -225,6 +225,13 @@ impl LinkThread {
         matches!(self.link, Link::Connected(_) | Link::TimerRecovery(_))
     }
 
+    /// Whether the kill timer reaps this link when it has been idle: a
+    /// link that is up, or a peer's XID answered whose SABM(E) has not
+    /// come.
+    fn reaped_when_idle(&self) -> bool {
+        self.is_up() || matches!(self.link, Link::XidAnswered(_))
+    }
+
     /// Give this link a session to serve.
     ///
     /// If the link is already up, the session is told so at once: it
@@ -411,7 +418,9 @@ impl LinkThread {
             None
         };
         let kill = match (self.timing.kill_timeout, self.timing.last_data) {
-            (Some(kill_timeout), Some(last)) if self.is_up() => Some(last + kill_timeout),
+            (Some(kill_timeout), Some(last)) if self.reaped_when_idle() => {
+                Some(last + kill_timeout)
+            }
             _ => None,
         };
         [self.timing.timers.next_but(self.held()), retry, kill]
@@ -550,6 +559,11 @@ impl LinkThread {
         }
 
         // Track transitions out of Disconnected (new connection).
+        // An XID answered starts the wait for its SABM(E) over.
+        if matches!(new_link, Link::XidAnswered(_)) {
+            self.timing.last_data = Some(self.timing.now);
+        }
+
         if was_disconnected && !matches!(new_link, Link::Disconnected(_)) {
             crate::metrics::record_link_created(&self.port_name);
         }
@@ -1229,7 +1243,7 @@ impl LinkThread {
         let Some(kill_timeout) = self.timing.kill_timeout else {
             return;
         };
-        if !self.is_up() {
+        if !self.reaped_when_idle() {
             return;
         }
         let stale = match self.timing.last_data {
