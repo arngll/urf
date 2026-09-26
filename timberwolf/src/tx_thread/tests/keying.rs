@@ -187,3 +187,40 @@ fn a_frame_the_output_stalls_on_is_cut_off_at_the_limit_and_refused() {
     expected.push(Event::Unkeyed);
     assert_eq!(log, expected);
 }
+
+struct Observed {
+    ptt_active: Arc<AtomicBool>,
+    seen: Arc<Mutex<Vec<bool>>>,
+}
+
+impl crate::ptt::Ptt for Observed {
+    fn key(&mut self) -> anyhow::Result<()> {
+        let active = self.ptt_active.load(Ordering::Relaxed);
+        self.seen.lock().unwrap().push(active);
+        Ok(())
+    }
+
+    fn unkey(&mut self) -> anyhow::Result<()> {
+        let active = self.ptt_active.load(Ordering::Relaxed);
+        self.seen.lock().unwrap().push(active);
+        Ok(())
+    }
+}
+
+#[test]
+#[ignore]
+fn ptt_active_reports_keyed_only_once_ptt_has_keyed() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (output, _input) = twaudio::backend::loopback_pair(16);
+    let mut transmitter = on_a_clear_channel(output);
+    transmitter.ptt = Box::new(Observed {
+        ptt_active: transmitter.ptt_active.clone(),
+        seen: seen.clone(),
+    });
+    assert_eq!(
+        transmitter.send(&[0.0; 4], "keying-test"),
+        TxResult::Accepted
+    );
+    assert_eq!(*seen.lock().unwrap(), vec![false, true]);
+    assert!(!transmitter.ptt_active.load(Ordering::Relaxed));
+}
