@@ -920,6 +920,23 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "usrv-6so.222"]
+    fn a_caller_who_names_themselves_as_they_are_is_only_told_so() {
+        let mut c = conference();
+        c.signed_on(Id(1), "kd8eee");
+        assert_eq!(
+            c.typed(Id(1), "/name KD8EEE"),
+            vec![Say::To(Id(1), "*** You are KD8EEE on channel 0.\n".to_owned())]
+        );
+        c.arrived(Id(2));
+        assert_eq!(
+            c.typed(Id(2), "/name kd8eee"),
+            vec![Say::To(Id(2), "*** kd8eee is taken here.  Choose another.\n".to_owned())],
+            "while anyone else is still refused it"
+        );
+    }
+
+    #[test]
     fn a_caller_whose_callsign_is_taken_is_asked_for_a_name() {
         let mut c = conference();
         named_caller(&mut c, Id(1), "kd8qqq");
