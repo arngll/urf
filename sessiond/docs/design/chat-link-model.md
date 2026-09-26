@@ -217,7 +217,7 @@ sets, aliases, versions, and the corrupt-frame check; CONVERS.
 | `ChangeTopic` | `cmd_topic` |
 | `Say` | `user_input`, `publish_message`, `text_tell_topic`, `send_to_all_links` (no topic check) |
 | `LoseLink`, `LinkDrop` | `bridge_loop`, `Command::LinkDisconnected`, `link_disconnected` |
-| `ExpireDup` | `dup_cache` and `DUP_TTL_SECS`, read only for a local user's input (usrv-6so.189.50) |
+| `ExpireDup` | `dup_cache` and `DUP_TTL_SECS`, read for a message from a link and, unlike LinBPQ, for a local user's input (usrv-6so.189.50) |
 
 The code differs from the model in usrv-6so.189.39 through
 usrv-6so.189.51.

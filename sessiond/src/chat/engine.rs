@@ -771,13 +771,16 @@ impl Engine {
     }
 
     fn handle_data_frame(&mut self, origin_link: LinkId, frame: &Frame) {
-        if let Some(mut msg) = Message::parse(frame) {
-            // Resolve the user's current topic from our local state.
-            let user_key = (msg.origin.clone(), msg.node.clone());
-            msg.topic = self.users.get(&user_key).map(|u| u.topic.clone()).unwrap_or_default();
-
-            self.publish_message(&msg, Some(origin_link));
+        let Some(mut msg) = Message::parse(frame) else { return };
+        let MessageBody::Text(ref text) = msg.body else { return };
+        if self.is_duplicate(&msg.origin, text) {
+            return;
         }
+        // Resolve the user's current topic from our local state.
+        let user_key = (msg.origin.clone(), msg.node.clone());
+        let Some(user) = self.users.get(&user_key) else { return };
+        msg.topic = user.topic.clone();
+        self.publish_message(&msg, Some(origin_link));
     }
 
     fn handle_join_frame(&mut self, origin_link: LinkId, frame: &Frame) {
@@ -1250,7 +1253,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_message_heard_on_two_links_is_shown_and_relayed_once() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local } = linked_to_two();
         let said = protocol::frame_data(&id("VK2DOT"), &id("W1AW"), "Hello");
@@ -1264,7 +1266,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_message_from_a_user_not_known_is_neither_shown_nor_relayed() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local } = linked_to_two();
 
@@ -1594,41 +1595,6 @@ mod tests {
         engine.link_message_received(LinkId(0), LinkMessage::Frame(frame));
         // Should not generate any relay actions (node == our_node)
         assert!(rx.try_recv().is_err());
-    }
-
-    #[test]
-    fn gossip_relay_forwards_remote() {
-        let mut engine = Engine::new(test_config_with_link());
-        engine.links[0].life = Life::idle().connecting().session_up().answered();
-
-        // Add a second link
-        engine.config.links.push(LinkCfg {
-            id: station::Id::parse("VK2RZA").unwrap(),
-            alias: Some(netrom::Alias::parse("RAZOR2").unwrap()),
-        });
-        engine.links.push(Link {
-            id: LinkId(1),
-            config_index: 1,
-            life: Life::idle().connecting().session_up().answered(),
-            last_heard: Instant::now(),
-        });
-
-        // Register channels for both links
-        let (tx0, mut rx0) = mpsc::channel(16);
-        let (tx1, mut rx1) = mpsc::channel(16);
-        engine.set_link_tx(LinkId(0), tx0);
-        engine.set_link_tx(LinkId(1), tx1);
-
-        let frame = protocol::frame_data(&id("VK2DOT"), &id("W1AW"), "Hello");
-        engine.link_message_received(LinkId(0), LinkMessage::Frame(frame.clone()));
-
-        assert_eq!(rx1.try_recv(), Ok(LinkMessage::Frame(frame)), "expected relay to link 1");
-        assert_eq!(rx1.try_recv(), Err(mpsc::error::TryRecvError::Empty));
-        assert_eq!(
-            rx0.try_recv(),
-            Err(mpsc::error::TryRecvError::Empty),
-            "should not relay back to source link"
-        );
     }
 
     #[test]
