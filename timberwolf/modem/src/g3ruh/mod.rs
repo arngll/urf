@@ -16,14 +16,13 @@
 //!   data bits -> scramble -> NRZ baseband -> RRC pulse shaping -> audio samples.
 
 pub mod clock_recovery;
-mod dc_block;
 pub mod descrambler;
 mod mueller_muller;
 mod polyphase;
 pub mod rrc_filter;
 pub mod tx;
 
-use dc_block::DcBlocker;
+use crate::dc_block::DcBlocker;
 use mueller_muller::MuellerMuller;
 use polyphase::PolyphaseInterpolator;
 use rrc_filter::RrcFilter;
@@ -172,7 +171,7 @@ impl G3ruh9600DemodBuilder {
         };
 
         G3ruh9600Demod {
-            dc_block: DcBlocker::new(),
+            dc_block: DcBlocker::new(0.998),
             matched_rrc,
             timing,
         }
