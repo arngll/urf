@@ -156,11 +156,11 @@ Each other configuration must violate what the manifest names.
 
 | Configuration | Changes | Violates |
 |---|---|---|
-| `flood` | usrv's relay: no duplicate check on a frame from a link, and every frame sent or relayed to every link but the one it came on (usrv-6so.189.39, usrv-6so.189.40) | NoMessageShownTwice |
+| `flood` | usrv's relay before usrv-6so.189.39 and usrv-6so.189.40: no duplicate check on a frame from a link, and every frame sent or relayed to every link but the one it came on (usrv-6so.189.39, usrv-6so.189.40) | NoMessageShownTwice |
 | `flood_live` | the same, on the cycle with a fourth node hanging off it where the speaker is; that user's join and topic frames go round the cycle for good | EventuallyQuiet |
 | `dup_expires` | duplicate-list entries may expire, once | NoMessageShownTwice |
 | `same_text` | two messages from one user with the same text, on the chain | ReachesItsTopic |
-| `forget_neighbor_only` | usrv's `link_disconnected`, on the chain: a lost link forgets only the neighbor's users and tells the others one unlink (usrv-6so.189.41) | PresenceAgreesWhenQuiet |
+| `forget_neighbor_only` | usrv's `link_disconnected` before usrv-6so.189.41, on the chain: a lost link forgets only the neighbor's users and tells the others one unlink (usrv-6so.189.41) | PresenceAgreesWhenQuiet |
 | `topic_as_sender` | LinBPQ's `topic_xmit` in `state_tell`, on the chain (see below) | PresenceAgreesWhenQuiet |
 | `cycle` | nothing: the cycle checked for presence | PresenceAgreesWhenQuiet |
 | `cycle_reach` | nothing: the cycle checked for delivery | ReachesItsTopic |
