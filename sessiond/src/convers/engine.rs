@@ -84,6 +84,10 @@ impl Conference {
         )]
     }
 
+    pub(crate) fn signed_on(&mut self, id: Id, _name: &str) -> Vec<Say> {
+        self.arrived(id)
+    }
+
     /// A caller went away.
     pub(crate) fn left(&mut self, id: Id) -> Vec<Say> {
         if self.linked.contains_key(&id) {
@@ -802,6 +806,60 @@ mod tests {
             to: Name::new("VK2DOT"),
             text: "still there?".to_owned()
         })));
+    }
+
+    #[test]
+    #[ignore = "usrv-6so.198"]
+    fn a_caller_from_the_node_is_signed_on_under_their_callsign() {
+        let mut c = conference();
+        assert_eq!(
+            c.signed_on(Id(1), "kd8qqq"),
+            vec![
+                Say::To(Id(1), "CONVERS.  /? for help.\n".to_owned()),
+                Say::To(Id(1), "*** You are kd8qqq on channel 0.\n".to_owned()),
+                Say::Channel(
+                    Channel(0),
+                    Some(Id(1)),
+                    "*** kd8qqq has joined channel 0.\n".to_owned()
+                ),
+                Say::Hosts(Host::User {
+                    user: Name::new("kd8qqq"),
+                    host: Name::new("kz2x"),
+                    timestamp: 1_700_000_000,
+                    change: Change::Joined(Channel(0)),
+                }),
+            ]
+        );
+        assert_eq!(
+            c.typed(Id(1), "hello"),
+            vec![
+                Say::Channel(Channel(0), Some(Id(1)), "<kd8qqq> hello\n".to_owned()),
+                Say::Hosts(Host::Channel {
+                    user: Name::new("kd8qqq"),
+                    channel: Channel(0),
+                    text: "hello".to_owned()
+                }),
+            ],
+            "and may speak at once"
+        );
+    }
+
+    #[test]
+    #[ignore = "usrv-6so.198"]
+    fn a_caller_whose_callsign_is_taken_is_asked_for_a_name() {
+        let mut c = conference();
+        named_caller(&mut c, Id(1), "kd8qqq");
+        assert_eq!(
+            c.signed_on(Id(2), "kd8qqq"),
+            vec![
+                Say::To(Id(2), "CONVERS.  /? for help.\n".to_owned()),
+                Say::To(Id(2), "*** kd8qqq is taken here.  Choose another.\n".to_owned()),
+            ]
+        );
+        assert_eq!(
+            c.typed(Id(2), "hello"),
+            vec![Say::To(Id(2), "*** Tell me who you are first: /name <yours>.\n".to_owned())]
+        );
     }
 
     #[test]

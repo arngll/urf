@@ -106,6 +106,7 @@ pub(crate) enum Next {
     Chat,
     /// The CONVERS conference.
     Convers,
+    ConversAddress,
     /// An outbound call, over whichever protocol the endpoint names.
     Call(Endpoint),
     /// FBB B2F mail relay protocol.
@@ -126,7 +127,7 @@ impl From<&Next> for crate::core::sessions::Doing {
             Next::Node => Self::Node,
             Next::Bbs => Self::Bbs,
             Next::Chat => Self::Chat,
-            Next::Convers => Self::Convers,
+            Next::Convers | Next::ConversAddress => Self::Convers,
             Next::Abtp => Self::Abtp,
             Next::Didadit(_) => Self::Didadit,
             Next::FbbRelay { .. } => Self::Relay,
@@ -155,6 +156,8 @@ pub(crate) enum Kind {
     /// The CONVERS conference.
     #[strum(serialize = "CONVERS")]
     Convers,
+    #[strum(serialize = "CONVERS")]
+    ConversAddress,
 }
 
 impl Next {
@@ -166,6 +169,7 @@ impl Next {
             Self::Bbs => Some(Kind::Bbs),
             Self::Chat => Some(Kind::Chat),
             Self::Convers => Some(Kind::Convers),
+            Self::ConversAddress => Some(Kind::ConversAddress),
             Self::Call(_)
             | Self::FbbRelay { .. }
             | Self::Spawn(_)
@@ -593,6 +597,7 @@ impl Cache {
             Next::Bbs => Kind::Bbs,
             Next::Chat => Kind::Chat,
             Next::Convers => Kind::Convers,
+            Next::ConversAddress => Kind::ConversAddress,
             Next::Call(endpoint) => {
                 return self.ephemeral(maker.gateway(endpoint.clone(), state, tty).await);
             }

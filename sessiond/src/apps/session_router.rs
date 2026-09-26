@@ -196,7 +196,7 @@ fn mode_for(
         Service::Node => Next::Node,
         Service::Bbs => Next::Bbs,
         Service::Chat => Next::Chat,
-        Service::Convers => Next::Convers,
+        Service::Convers => Next::ConversAddress,
         Service::Abtp => Next::Abtp,
         Service::Spawn(cfg) => Next::Spawn(cfg),
         Service::Gateway(cfg) => Next::Call(match &cfg.call {

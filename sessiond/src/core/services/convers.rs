@@ -43,7 +43,7 @@ const RELINK: std::time::Duration = std::time::Duration::from_secs(30);
 #[derive(Debug)]
 enum Command {
     /// A circuit arrived, reachable on `to_them`.
-    Arrived { to_them: mpsc::Sender<Bytes>, reply: oneshot::Sender<Id> },
+    Arrived { to_them: mpsc::Sender<Bytes>, name: Option<String>, reply: oneshot::Sender<Id> },
     /// A whole line off a circuit, from a caller or from a host.
     Arrival { id: Id, line: Vec<u8> },
     /// A circuit ended.
@@ -66,8 +66,20 @@ impl Handle {
     /// Whether it holds a person or another host is not asked here:
     /// the conference learns that from what the circuit sends.
     pub(crate) async fn arrived(&self, to_them: mpsc::Sender<Bytes>) -> Option<Id> {
+        self.arrive(to_them, None).await
+    }
+
+    pub(crate) async fn signed_on(
+        &self,
+        to_them: mpsc::Sender<Bytes>,
+        caller: &station::Id,
+    ) -> Option<Id> {
+        self.arrive(to_them, Some(caller.operator().to_string().to_ascii_lowercase())).await
+    }
+
+    async fn arrive(&self, to_them: mpsc::Sender<Bytes>, name: Option<String>) -> Option<Id> {
         let (reply, answer) = oneshot::channel();
-        self.cmd_tx.send(Command::Arrived { to_them, reply }).await.ok()?;
+        self.cmd_tx.send(Command::Arrived { to_them, name, reply }).await.ok()?;
         answer.await.ok()
     }
 
@@ -144,7 +156,7 @@ async fn run(
         };
 
         match command {
-            Command::Arrived { to_them, reply } => {
+            Command::Arrived { to_them, name, reply } => {
                 let id = next;
                 next = Id(next.0 + 1);
                 reach.insert(id, to_them);
@@ -152,7 +164,10 @@ async fn run(
                     reach.remove(&id);
                     continue;
                 }
-                let said = conference.arrived(id);
+                let said = match name {
+                    Some(name) => conference.signed_on(id, &name),
+                    None => conference.arrived(id),
+                };
                 deliver(&conference, &mut reach, said, None).await;
             }
             Command::Arrival { id, line } => {

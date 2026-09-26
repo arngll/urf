@@ -136,9 +136,16 @@ pub fn app_modes(
         modes.register(Kind::Chat, chat_mode_factory(chat));
     }
     if let Some(convers) = services.convers.clone() {
-        modes.register(Kind::Convers, convers_mode_factory(convers));
+        modes.register(Kind::Convers, convers_mode_factory(convers.clone(), Entry::Node));
+        modes.register(Kind::ConversAddress, convers_mode_factory(convers, Entry::Address));
     }
     modes
+}
+
+#[derive(Clone, Copy)]
+enum Entry {
+    Node,
+    Address,
 }
 
 /// Build the conference-mode factory.
@@ -146,18 +153,20 @@ pub fn app_modes(
 /// The factory joins the conference for this session and spawns the
 /// bridge that gives it what the operator types, telling it they are
 /// gone when the mode is dropped.
-fn convers_mode_factory(convers: convers_service::Handle) -> AppModeFactory {
+fn convers_mode_factory(convers: convers_service::Handle, entry: Entry) -> AppModeFactory {
     use session::mode::convers::ConversMode;
     use tokio::sync::mpsc;
 
-    Box::new(move |_state| -> AppModeFuture {
+    Box::new(move |state| -> AppModeFuture {
         let convers = convers.clone();
+        let caller = state.id.clone();
         Box::pin(async move {
             let (said_tx, said_rx) = mpsc::channel(CONVERS_SAID_CHANNEL_CAPACITY);
-            let id = convers
-                .arrived(said_tx)
-                .await
-                .ok_or_else(|| format!("{} is not available.\n", Kind::Convers))?;
+            let id = match entry {
+                Entry::Node => convers.signed_on(said_tx, &caller).await,
+                Entry::Address => convers.arrived(said_tx).await,
+            }
+            .ok_or_else(|| format!("{} is not available.\n", Kind::Convers))?;
 
             let (typed_tx, mut typed_rx) = mpsc::channel::<Vec<u8>>(CONVERS_TYPED_CHANNEL_CAPACITY);
             tokio::spawn(async move {
