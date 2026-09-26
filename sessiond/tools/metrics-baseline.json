@@ -1,6 +1,6 @@
 {
   "analyzer": "rust-stats-generator 0.1.0",
-  "exact_clone_blocks": 44,
+  "exact_clone_blocks": 46,
   "functions": [
     {
       "code_lines": 9,
@@ -16312,9 +16312,9 @@
     },
     {
       "code_lines": 22,
-      "cognitive_complexity": 2,
+      "cognitive_complexity": 4,
       "containing_type": "",
-      "cyclomatic_complexity": 6,
+      "cyclomatic_complexity": 7,
       "file": "apps/smtp.rs",
       "name": "handle_smtp_connection",
       "root": "src"
