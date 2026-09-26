@@ -149,6 +149,21 @@ mod tests {
         assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
     }
 
+    #[tokio::test]
+    #[ignore = "usrv-6so.215"]
+    async fn a_host_circuit_the_conference_lets_go_is_hung_up() {
+        let (mut mode, said_tx, _typed_rx) = relay();
+        let mut io = MockIo::new();
+        let mut state = test_state();
+        io.push_bytes(b"/\xff\x80HOST vk2dot 1.0\r");
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            drop(said_tx);
+        });
+
+        assert_eq!(mode.run(io.tty(), &mut state).await, None, "not left at the node prompt");
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_circuit_that_spoke_as_a_host_is_never_timed_out() {
         let (mut mode, _said_tx, mut typed_rx) = relay();

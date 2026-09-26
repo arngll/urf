@@ -1073,6 +1073,44 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "usrv-6so.215"]
+    fn a_host_heard_through_a_second_neighbor_is_a_loop_and_that_link_is_closed() {
+        let mut c = between();
+        c.arrived_on(LINK, b"/\xff\x80USER N0CALL k0far 0 -1 0\r");
+        let said = c.arrived_on(FAR, b"/\xff\x80USER N0CALL k0far 0 -1 0\r");
+        assert_eq!(to_host(&said, FAR), vec![b"/\xff\x80LOOP kz2x k0far vk2dot\r".to_vec()]);
+        assert_eq!(
+            said.last(),
+            Some(&Say::Close(FAR)),
+            "as JNOS closes the link the loop came in on"
+        );
+        assert_eq!(said.len(), 2, "and nobody here is told anything");
+        assert_eq!(
+            c.arrived_on(LINK, b"/\xff\x80USER N0CALL k0far 0 0 -1\r").len(),
+            2,
+            "N0CALL is still heard through vk2dot"
+        );
+    }
+
+    #[test]
+    #[ignore = "usrv-6so.215"]
+    fn the_same_member_heard_on_two_links_to_one_neighbor_is_no_loop() {
+        let mut c = conference();
+        c.linked(LINK);
+        c.arrived_on(LINK, b"/\xff\x80HOST vk2dot 1.0\r");
+        c.arrived_on(Id(3), b"/\xff\x80HOST vk2dot 1.0\r");
+        c.arrived_on(LINK, b"/\xff\x80USER N0CALL k0far 0 -1 0\r");
+        assert_eq!(c.arrived_on(Id(3), b"/\xff\x80USER N0CALL k0far 0 -1 0\r"), Vec::new());
+    }
+
+    #[test]
+    #[ignore = "usrv-6so.215"]
+    fn a_host_that_reports_a_loop_has_its_link_closed() {
+        let mut c = between();
+        assert_eq!(c.arrived_on(FAR, b"/\xff\x80LOOP w1aw k0far vk2dot\r"), vec![Say::Close(FAR)]);
+    }
+
+    #[test]
     fn a_link_going_down_leaves_our_own_callers_alone() {
         let mut c = conference();
         named_caller(&mut c, Id(1), "N7LEM");

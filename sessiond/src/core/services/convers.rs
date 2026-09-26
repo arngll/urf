@@ -29,6 +29,7 @@ use crate::core::transport::{Connector, Endpoint, EngineError};
 use crate::protocol::transport::{Received, lines};
 use crate::types::config::ConversConfig;
 use crate::types::station;
+use crate::types::time::Clock;
 
 /// Capacity for the conference command channel.
 const CMD_CHANNEL_CAPACITY: usize = 64;
@@ -38,6 +39,33 @@ const QUEUE: usize = 64;
 
 /// How long to wait before opening a link again.
 const RELINK: std::time::Duration = std::time::Duration::from_secs(30);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ended {
+    Lost,
+    Looped,
+}
+
+struct Relink {
+    clock: Clock,
+    since: jiff::Timestamp,
+}
+
+impl Relink {
+    fn new(clock: Clock) -> Self {
+        let since = clock.now();
+        Self { clock, since }
+    }
+
+    fn linked(&mut self) {
+        self.since = self.clock.now();
+    }
+
+    fn ended(&mut self, _how: Ended) -> std::time::Duration {
+        let _ = self.since;
+        RELINK
+    }
+}
 
 /// Commands sent to the conference task.
 #[derive(Debug)]
@@ -107,7 +135,8 @@ pub fn spawn(
     let host =
         config.host.clone().unwrap_or_else(|| local.operator().to_string().to_ascii_lowercase());
     let names = channel_names(&config.channels);
-    let conference = Conference::new(&host, names, crate::types::time::Clock::system());
+    let clock = Clock::system();
+    let conference = Conference::new(&host, names, clock.clone());
 
     let (cmd_tx, cmd_rx) = mpsc::channel(CMD_CHANNEL_CAPACITY);
 
@@ -120,6 +149,7 @@ pub fn spawn(
             local.clone(),
             cmd_tx.clone(),
             connector.clone(),
+            Relink::new(clock.clone()),
             cancel.clone(),
         ));
     }
@@ -252,19 +282,28 @@ async fn run_link(
     local: station::Id,
     cmd_tx: mpsc::Sender<Command>,
     connector: Arc<dyn Connector>,
+    mut relink: Relink,
     cancel: tokio_util::sync::CancellationToken,
 ) {
     loop {
-        match open(link, &dst, &local, &cmd_tx, connector.as_ref(), &cancel).await {
-            Ok(()) => log::info!("the conference link to {dst} ended"),
-            Err(e) => log::warn!("the conference link to {dst} is not up: {e}"),
-        }
+        let how = match open(link, &dst, &local, &cmd_tx, connector.as_ref(), &mut relink, &cancel)
+            .await
+        {
+            Ok(how) => {
+                log::info!("the conference link to {dst} ended");
+                how
+            }
+            Err(e) => {
+                log::warn!("the conference link to {dst} is not up: {e}");
+                Ended::Lost
+            }
+        };
         if cmd_tx.send(Command::Unlinked { link }).await.is_err() {
             return;
         }
         tokio::select! {
             () = cancel.cancelled() => return,
-            () = tokio::time::sleep(RELINK) => {}
+            () = tokio::time::sleep(relink.ended(how)) => {}
         }
     }
 }
@@ -280,20 +319,23 @@ async fn open(
     local: &station::Id,
     cmd_tx: &mpsc::Sender<Command>,
     connector: &dyn Connector,
+    relink: &mut Relink,
     cancel: &tokio_util::sync::CancellationToken,
-) -> Result<(), EngineError> {
+) -> Result<Ended, EngineError> {
     let established =
         connector.connect(Endpoint::Netrom { dst: dst.clone(), user: local.clone() }).await?;
     let mut circuit = established.circuit;
     log::info!("the conference is linked to {dst}");
+    relink.linked();
 
     let (to_host, mut outbound) = mpsc::channel::<Bytes>(QUEUE);
     if cmd_tx.send(Command::Linked { link, to_host }).await.is_err() {
         circuit.disconnect();
-        return Ok(());
+        return Ok(Ended::Lost);
     }
 
     let mut held = Vec::new();
+    let mut how = Ended::Lost;
     loop {
         tokio::select! {
             biased;
@@ -306,7 +348,10 @@ async fn open(
                         break;
                     }
                 }
-                None => break,
+                None => {
+                    how = Ended::Looped;
+                    break;
+                }
             },
 
             incoming = circuit.recv() => match incoming {
@@ -323,5 +368,55 @@ async fn open(
         }
     }
     circuit.disconnect();
-    Ok(())
+    Ok(how)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use jiff::{SignedDuration, Timestamp};
+
+    use super::*;
+
+    fn relink() -> (Relink, Arc<Mutex<Timestamp>>) {
+        let at = Arc::new(Mutex::new(Timestamp::constant(1_700_000_000, 0)));
+        (Relink::new(Clock::following(Arc::clone(&at))), at)
+    }
+
+    fn up_for(relink: &mut Relink, at: &Mutex<Timestamp>, secs: i64, how: Ended) -> Duration {
+        relink.linked();
+        let now = *at.lock().unwrap();
+        *at.lock().unwrap() = now.checked_add(SignedDuration::from_secs(secs)).unwrap();
+        relink.ended(how)
+    }
+
+    #[test]
+    #[ignore = "usrv-6so.215"]
+    fn a_link_closed_as_a_loop_waits_twice_as_long_each_time_up_to_ten_minutes() {
+        let (mut relink, at) = relink();
+        let waits: Vec<u64> =
+            (0..6).map(|_| up_for(&mut relink, &at, 5, Ended::Looped).as_secs()).collect();
+        assert_eq!(waits, vec![60, 120, 240, 480, 600, 600]);
+    }
+
+    #[test]
+    #[ignore = "usrv-6so.215"]
+    fn a_link_that_stays_up_ten_minutes_starts_over() {
+        let (mut relink, at) = relink();
+        up_for(&mut relink, &at, 5, Ended::Looped);
+        up_for(&mut relink, &at, 5, Ended::Looped);
+        assert_eq!(up_for(&mut relink, &at, 600, Ended::Lost), Duration::from_secs(30));
+        assert_eq!(up_for(&mut relink, &at, 5, Ended::Looped), Duration::from_secs(60));
+    }
+
+    #[test]
+    #[ignore = "usrv-6so.215"]
+    fn a_link_lost_soon_after_a_loop_is_retried_as_usual_but_the_loop_is_remembered() {
+        let (mut relink, at) = relink();
+        up_for(&mut relink, &at, 5, Ended::Looped);
+        assert_eq!(up_for(&mut relink, &at, 5, Ended::Lost), Duration::from_secs(30));
+        assert_eq!(up_for(&mut relink, &at, 5, Ended::Looped), Duration::from_secs(120));
+    }
 }

@@ -26,6 +26,11 @@ impl Clock {
         Self(std::sync::Arc::new(move || at))
     }
 
+    #[cfg(test)]
+    pub(crate) fn following(at: std::sync::Arc<std::sync::Mutex<Timestamp>>) -> Self {
+        Self(std::sync::Arc::new(move || *at.lock().unwrap()))
+    }
+
     pub(crate) fn now(&self) -> Timestamp {
         (self.0)()
     }
