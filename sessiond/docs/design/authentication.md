@@ -3,23 +3,16 @@
 This document describes the authentication architecture for usrv,
 replacing the ad-hoc plaintext password system inherited from LinBPQ.
 
-## Problem
+## History
 
-Authentication is fragmented across two independent subsystems:
-
-1. **Config-based** (`apps/src/auth.rs`): A single sysop account with a
-   plaintext password from the config file.  Used by Telnet, SSH, FTP,
-   and HTTP admin routes.  Credentials live in memory as `auth::Config`.
-
-2. **Store-backed** (`core/src/auth.rs`): Argon2id password hashes in
-   the profile store.  Used by IMAP, POP3, SMTP, NNTP, and webmail.
-   Any callsign can set a password via BBS `PASSWORD` command.
-
-These systems don't talk to each other.  A callsign authenticated via
-the config path has no profile store entry; a callsign with a store
-password can't log into SSH.  SRP-6a primitives exist in
-`types/src/crypto/srp.rs` and are wired for Telnet, but no other
-transport uses them.
+Authentication was once split across two subsystems that did not
+talk to each other.  A single sysop account with a plaintext password
+from the config file served Telnet, SSH, FTP and the HTTP admin
+routes; Argon2id hashes in the profile store served IMAP, POP3, SMTP,
+NNTP and webmail.  A callsign authenticated by the config had no
+profile entry, a callsign with a stored password could not log into
+SSH, and SRP-6a reached Telnet alone.  The identity database below
+replaced both (usrv-h6i.5, usrv-1dn).
 
 ## Design principles
 
