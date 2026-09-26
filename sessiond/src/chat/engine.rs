@@ -1221,6 +1221,7 @@ mod tests {
         engine: Engine,
         links: [mpsc::Receiver<LinkMessage>; 2],
         local: mpsc::Receiver<String>,
+        user: UserId,
     }
 
     fn drain<T>(rx: &mut mpsc::Receiver<T>) -> Vec<T> {
@@ -1246,15 +1247,15 @@ mod tests {
         heard(&mut engine, 0, protocol::frame_join(&id("VK2DOT"), &id("W1AW"), "Hiram", "CT"));
         heard(&mut engine, 1, protocol::frame_join(&id("VK2RZA"), &id("G4ABC"), "Bob", "UK"));
         let (tx, local) = mpsc::channel(64);
-        let _ = engine.user_login(&id("K1LOC"), "Loc", tx);
+        let (user, _) = engine.user_login(&id("K1LOC"), "Loc", tx);
         drain(&mut rx0);
         drain(&mut rx1);
-        Linked2 { engine, links: [rx0, rx1], local }
+        Linked2 { engine, links: [rx0, rx1], local, user }
     }
 
     #[test]
     fn a_message_heard_on_two_links_is_shown_and_relayed_once() {
-        let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local } = linked_to_two();
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, .. } = linked_to_two();
         let said = protocol::frame_data(&id("VK2DOT"), &id("W1AW"), "Hello");
 
         heard(&mut engine, 0, said.clone());
@@ -1267,12 +1268,125 @@ mod tests {
 
     #[test]
     fn a_message_from_a_user_not_known_is_neither_shown_nor_relayed() {
-        let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local } = linked_to_two();
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, .. } = linked_to_two();
 
         heard(&mut engine, 0, protocol::frame_data(&id("VK2DOT"), &id("K1XX"), "Hi"));
 
         assert_eq!(drain(&mut local), Vec::<String>::new());
         assert_eq!(drain(&mut rx0), vec![]);
+        assert_eq!(drain(&mut rx1), vec![]);
+    }
+
+    #[test]
+    #[ignore]
+    fn a_frame_from_a_node_not_known_is_dropped() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, .. } = linked_to_two();
+
+        heard(&mut engine, 0, protocol::frame_join(&id("KB9ZZZ"), &id("W9X"), "Al", "IL"));
+
+        assert_eq!(drain(&mut local), Vec::<String>::new());
+        assert_eq!(drain(&mut rx0), vec![]);
+        assert_eq!(drain(&mut rx1), vec![]);
+        assert!(!engine.users.contains_key(&at("W9X", "KB9ZZZ")));
+    }
+
+    #[test]
+    #[ignore]
+    fn a_join_for_a_user_already_known_is_not_relayed() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, .. } = linked_to_two();
+
+        heard(&mut engine, 0, protocol::frame_join(&id("VK2DOT"), &id("W1AW"), "Hiram", "CT"));
+
+        assert_eq!(drain(&mut local), Vec::<String>::new());
+        assert_eq!(drain(&mut rx0), vec![]);
+        assert_eq!(drain(&mut rx1), vec![]);
+    }
+
+    #[test]
+    #[ignore]
+    fn a_leave_for_a_user_not_known_is_not_relayed() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, .. } = linked_to_two();
+
+        heard(&mut engine, 0, protocol::frame_leave(&id("VK2DOT"), &id("K1XX"), "Al", "IL"));
+
+        assert_eq!(drain(&mut local), Vec::<String>::new());
+        assert_eq!(drain(&mut rx0), vec![]);
+        assert_eq!(drain(&mut rx1), vec![]);
+    }
+
+    #[test]
+    #[ignore]
+    fn a_topic_frame_is_relayed_only_when_it_changes_a_known_users_topic() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, .. } = linked_to_two();
+        let moved = protocol::frame_topic(&id("VK2DOT"), &id("W1AW"), "DX");
+
+        heard(&mut engine, 0, moved.clone());
+        heard(&mut engine, 0, moved.clone());
+        heard(&mut engine, 0, protocol::frame_topic(&id("VK2DOT"), &id("K1XX"), "DX"));
+
+        assert_eq!(drain(&mut local), vec!["*** W1AW changed topic to DX\n".to_string()]);
+        assert_eq!(drain(&mut rx0), vec![]);
+        assert_eq!(drain(&mut rx1), vec![LinkMessage::Frame(moved)]);
+    }
+
+    #[test]
+    #[ignore]
+    fn a_node_link_frame_is_relayed_only_for_a_node_not_known() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
+        let heard_of = protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, "");
+
+        heard(&mut engine, 0, heard_of.clone());
+        heard(&mut engine, 0, heard_of.clone());
+
+        assert_eq!(drain(&mut rx0), vec![]);
+        assert_eq!(drain(&mut rx1), vec![LinkMessage::Frame(heard_of)]);
+    }
+
+    #[test]
+    #[ignore]
+    fn a_frame_is_not_relayed_toward_a_link_on_which_its_node_is_known() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, .. } = linked_to_two();
+
+        heard(&mut engine, 1, protocol::frame_join(&id("VK2DOT"), &id("K2BBB"), "Bea", "NY"));
+
+        assert_eq!(drain(&mut local), vec!["*** K2BBB (VK2DOT) has joined the chat\n".to_string()]);
+        assert_eq!(drain(&mut rx0), vec![]);
+        assert_eq!(drain(&mut rx1), vec![]);
+    }
+
+    #[test]
+    #[ignore]
+    fn a_node_unlink_frame_counts_only_on_the_link_that_knows_the_node() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
+
+        heard(&mut engine, 1, protocol::frame_node_unlink(&id("VK2RZA"), &id("VK2DOT")));
+        assert_eq!(drain(&mut rx0), vec![]);
+        assert!(engine.nodes.contains_key(&id("VK2DOT")));
+
+        heard(&mut engine, 0, protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, ""));
+        drain(&mut rx1);
+        let gone = protocol::frame_node_unlink(&id("VK2DOT"), &id("KB1XYZ"));
+        heard(&mut engine, 0, gone.clone());
+        assert_eq!(drain(&mut rx0), vec![]);
+        assert_eq!(drain(&mut rx1), vec![LinkMessage::Frame(gone)]);
+        assert!(!engine.nodes.contains_key(&id("KB1XYZ")));
+    }
+
+    #[test]
+    #[ignore]
+    fn a_message_goes_only_to_links_with_a_user_in_its_topic() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, user } = linked_to_two();
+        heard(&mut engine, 1, protocol::frame_topic(&id("VK2RZA"), &id("G4ABC"), "DX"));
+        drain(&mut rx0);
+        drain(&mut local);
+
+        engine.user_input(user, "hi");
+        heard(&mut engine, 0, protocol::frame_data(&id("VK2DOT"), &id("W1AW"), "Hello"));
+
+        assert_eq!(
+            drain(&mut rx0),
+            vec![LinkMessage::Frame(protocol::frame_data(&id("N7LEM"), &id("K1LOC"), "hi"))]
+        );
         assert_eq!(drain(&mut rx1), vec![]);
     }
 
