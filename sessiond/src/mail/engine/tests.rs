@@ -386,12 +386,11 @@ fn a_known_bid_is_declined_and_the_rest_accepted() {
         })
     };
 
-    let decided = engine.dispositions(&[proposal("KNOWN"), proposal("NEW"), proposal("")], &store);
+    let decided = engine.dispositions(&[proposal("KNOWN"), proposal("NEW")], &store);
 
-    assert_eq!(decided, vec![Disposition::Reject, Disposition::Accept, Disposition::Accept]);
+    assert_eq!(decided, vec![Disposition::Reject, Disposition::Accept]);
 }
 
-#[ignore = "usrv-6so.189.35"]
 #[test]
 fn a_proposal_with_no_bid_is_refused() {
     let dir = TempDir::new().unwrap();
@@ -432,10 +431,7 @@ fn a_bid_the_store_cannot_check_is_deferred_not_taken() {
         })
     };
 
-    assert_eq!(
-        engine.dispositions(&[proposal("UNCHECKED"), proposal("")], &store),
-        vec![Disposition::Defer, Disposition::Accept]
-    );
+    assert_eq!(engine.dispositions(&[proposal("UNCHECKED")], &store), vec![Disposition::Defer]);
 }
 
 #[test]
@@ -815,7 +811,7 @@ fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
             from: from.into(),
             to: "ALL".into(),
             at_bbs: crate::types::message::At::new("NOAM"),
-            bid: None,
+            bid: crate::types::message::Bid::new(&format!("{from}_{size}")),
             size,
         })
     };

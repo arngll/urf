@@ -222,9 +222,9 @@ impl ForwardEngine {
         Ok(queue)
     }
 
-    /// Decide a partner's proposals: a BID the store knows is
-    /// declined, one the filters would throw away is declined, and
-    /// everything else accepted.
+    /// Decide a partner's proposals: one with no BID or a BID the store
+    /// knows is declined, one the filters would throw away is declined,
+    /// and everything else accepted.
     pub(crate) fn dispositions(
         &self,
         proposals: &[Proposal],
@@ -252,7 +252,7 @@ impl ForwardEngine {
                     return Disposition::Reject;
                 }
                 let Some(bid) = prop.bid() else {
-                    return Disposition::Accept;
+                    return Disposition::Reject;
                 };
                 match store.has_bid(bid) {
                     Ok(true) => Disposition::Reject,
