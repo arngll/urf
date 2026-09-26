@@ -332,6 +332,115 @@ fails or ends without a `Close` is `EngineFailure` with the detail
 the far end drops.  `recv` errs only when usrv itself has
 disconnected.
 
+## A circuit's life, checked
+
+[circuit_lifecycle.tla](/docs/formal/circuit_lifecycle.tla) is a
+TLA+ specification of one circuit from open to close across the
+three parties to it: the session (noded's modes, which read until
+an end, may write, and may hang up), usrv's client of the interface
+(`core::engine::circuit`), and the engine (ukza's `sessions.rs`, its
+`session.rs` attachment and the parts of `link_thread.rs` a session
+sees), with the far station behind the engine.  `tools/tla.sh` checks
+it.  The specification holds no prose; this section is its
+explanation, and the two change together.
+
+Circuit data is counted, not named: every hop is first in, first
+out, so how many pieces went each way is enough.  The engine's
+stream to usrv is one bounded queue, of `UpCap` messages beside the
+slot reserved for `Close`, standing for the session channel
+(`session.rs`, `UP_CAPACITY`) and the stream's window together; usrv's
+request queue is `Cap` (`circuit::QUEUE`).  What the far end sends
+goes straight up the stream when it has room, as the link thread
+passes it on, and waits in the receive window, already acknowledged,
+only when it has none.  Opening is one step: the engine answers
+`Established` and usrv has read it.  The safety configurations check
+two circuits, one piece written and two read on each, one message on
+the stream beside `Close`, and one failure; the liveness ones check
+one circuit, one piece each way, and one failure.
+
+### What it holds to
+
+* **EndsOnce.**  A circuit ends at its session at most once: as
+  `Closed` with a reason, or as the session's own hang-up, after
+  which `recv` says only that usrv disconnected.
+* **NoDataAfterClosed.**  Nothing follows a `Close` on a stream.
+* **GoodbyeLosesNothing.**  When a session hangs up and the engine
+  takes the link down for it, the far end has everything the session
+  wrote, unless the link was reset beneath it.  usrv sends what is
+  queued ahead of the `Disconnect`, and the engine sends DISC only
+  once nothing is owed; T1 and N2 bound that wait, and a far end
+  that never acknowledges ends it as `Timeout`.  A session that lets
+  go of its stream once its `Disconnect` is sent does not cut the
+  wait short.
+* **NothingLostUnsaid.**  A session that reads `Closed(Normal)` and
+  neither `Reset` nor `Loss` has read everything the far end sent.
+  A far end's DISC therefore closes the circuit only after what the
+  engine already acknowledged has gone up the stream, unless the
+  session has hung up and reads no more.
+* **BothSidesAgree.**  The reason the session reads is the reason
+  the engine closed with, and `EngineFailure` only when the engine
+  died or the connection to it broke.
+* **ResetHeard.**  A session that reads a `Close` has been told of
+  every reset before it.  Two resets while the session has no room
+  for the first reach it as one `Reset`: a reset says the stream
+  broke, and one notice says that of both.
+* **IdsNeverConfused.**  Circuit ids are unique within one run of
+  one engine, and a call a session placed is recorded against the
+  circuit it is in.  Ids start again at 1 when the engine restarts,
+  and usrv's own server numbers its terminal circuits from 1 too, so
+  an id alone does not name a circuit across engines or restarts.
+  Nothing in usrv looks one up that way: sessions hold their circuit,
+  and `Sessions::call_ended` compares ids only for the call the same
+  session placed, whose `PlacedCall` is dropped before that session
+  can place another.
+* **EveryCircuitEnds**, under fairness for everything but the far
+  end and the failures: every circuit's link comes down and its
+  session ends or dies with its process.  A session that never hangs
+  up is ended by its idle timeout.
+
+Failures are bounded by `MaxFaults` over a run: a reset, a loss, a
+link failure, the engine stopping or crashing, the connection between
+usrv and the engine breaking, or noded (or usrv, for the calls it
+places itself) restarting.  A restart loses everything its process
+held; a crash of the engine ends every stream without a `Close`.
+
+### What each configuration shows
+
+`circuit_lifecycle.cfg` is the design and holds every invariant;
+`circuit_lifecycle_liveness.cfg` is the design and holds
+EveryCircuitEnds, the one property TLC checks in it.  Each other
+configuration changes one thing and must violate the invariant, or
+for `unbounded` the property, that the manifest names for it: the
+first group puts back a mistake the code has made or could make, to
+show the invariant would notice; the second is the code as it stands
+where it differs from the design, and names the bead that fixes it.
+
+| Configuration | Changes | Violates |
+|---|---|---|
+| `unbiased` | the `Disconnect` may overtake queued data (before usrv-b8p) | GoodbyeLosesNothing |
+| `impatient` | DISC at once on a `Disconnect` | GoodbyeLosesNothing |
+| `late_write` | a write after the hang-up is taken | GoodbyeLosesNothing |
+| `silent_loss` | an unreadable batch is dropped unsaid (ukza-831.95) | NothingLostUnsaid |
+| `silent_reset` | a reset is not told | NothingLostUnsaid |
+| `unreserved` | `Close` has no reserved slot and is dropped when the stream is full | BothSidesAgree |
+| `flattened` | every close is sent as `Normal` | BothSidesAgree |
+| `read_past_close` | the session reads on after `Closed` | EndsOnce |
+| `drain_after_close` | the window is delivered after the `Close` | NoDataAfterClosed |
+| `stale_call` | a placed call is forgotten after the next is placed | IdsNeverConfused |
+| `reset_dropped` | a reset the session has no room for is dropped | ResetHeard |
+| `unbounded` | the goodbye's wait has no bound | EveryCircuitEnds |
+| `cut_goodbye` | as built: the session letting go of its stream cuts its goodbye short (ukza-831.99) | GoodbyeLosesNothing |
+| `disc_undrained` | as built: a far end's DISC closes with acknowledged data undelivered (ukza-831.100) | NothingLostUnsaid |
+| `close_drops_reset` | as built: a close drops a reset still waiting for room (ukza-831.101) | ResetHeard |
+
+Left out, as not bearing on what is checked: AX.25, NET/ROM and
+ROSE themselves (sequence numbers, timers and windows are an
+acknowledgment that may come, a timeout that may fire, and a bounded
+window); more than one circuit on a link; ROSE, whose clear does not
+wait for what is owed; listener backlogs; datagrams, the monitor and
+the read-only calls; and usrv serving telnet and SSH, which
+usrv-6so.189.30 adds.
+
 ## Alternatives considered
 
 **One multiplexed stream for every circuit.**  Rejected: it
