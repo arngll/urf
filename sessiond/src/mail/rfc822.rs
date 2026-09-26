@@ -103,7 +103,7 @@ pub(crate) fn from(call: &str, node_id: &station::Id) -> String {
 }
 
 pub(crate) fn date(at: Timestamp) -> String {
-    crate::types::time::utc(at, "%a, %d %b %Y %H:%M:%S +0000")
+    Date::new(at.as_second()).to_rfc822()
 }
 
 pub(crate) fn headers(header: &message::Header, node_id: &station::Id) -> String {
@@ -171,7 +171,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.187.120"]
     fn a_date_is_rfc_5322_in_utc() {
         assert_eq!(date(Timestamp::UNIX_EPOCH), "Thu, 1 Jan 1970 00:00:00 +0000");
         assert_eq!(
