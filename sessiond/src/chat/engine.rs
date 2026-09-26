@@ -271,7 +271,7 @@ impl Engine {
         id: &station::Id,
         name: &str,
         tx: mpsc::Sender<String>,
-    ) -> (UserId, String) {
+    ) -> Result<(UserId, String), String> {
         let user_id = UserId(self.next_user_id);
         self.next_user_id += 1;
 
@@ -316,7 +316,7 @@ impl Engine {
             welcome.push_str(&user_list);
         }
 
-        (user_id, welcome)
+        Ok((user_id, welcome))
     }
 
     /// Local user leaves chat. Broadcasts Leave to all links.
@@ -1330,7 +1330,7 @@ mod tests {
         heard(&mut engine, 0, protocol::frame_join(&id("VK2DOT"), &id("W1AW"), "Hiram", "CT"));
         heard(&mut engine, 1, protocol::frame_join(&id("VK2RZA"), &id("G4ABC"), "Bob", "UK"));
         let (tx, local) = mpsc::channel(64);
-        let (user, _) = engine.user_login(&id("K1LOC"), "Loc", tx);
+        let (user, _) = engine.user_login(&id("K1LOC"), "Loc", tx).unwrap();
         drain(&mut rx0);
         drain(&mut rx1);
         Linked2 { engine, links: [rx0, rx1], local, user }
@@ -1502,7 +1502,8 @@ mod tests {
     fn user_login_success() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, welcome) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, welcome) =
+            engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
         assert_eq!(id, UserId(1));
         assert_eq!(
             welcome,
@@ -1514,7 +1515,7 @@ mod tests {
     fn user_login_creates_user_entry() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let _ = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let _ = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
         assert!(engine.users.contains_key(&at("W1AW", "N7LEM")));
     }
 
@@ -1522,7 +1523,7 @@ mod tests {
     fn user_logout_removes_entry() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
         engine.user_logout(id);
         assert!(!engine.users.contains_key(&at("W1AW", "N7LEM")));
         assert!(!engine.local_users.contains_key(&id));
@@ -1533,8 +1534,10 @@ mod tests {
         let mut engine = Engine::new(test_config());
         let (tx1, _rx1) = mpsc::channel(16);
         let (tx2, mut rx2) = mpsc::channel(16);
-        let (id1, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx1);
-        let (_id2, _) = engine.user_login(&station::Id::parse("N7LEM-2").unwrap(), "Test", tx2);
+        let (id1, _) =
+            engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx1).unwrap();
+        let (_id2, _) =
+            engine.user_login(&station::Id::parse("N7LEM-2").unwrap(), "Test", tx2).unwrap();
         engine.user_input(id1, "Hello!");
         // User 2 should receive the message
         let msg = rx2.try_recv().unwrap();
@@ -1545,7 +1548,7 @@ mod tests {
     fn topic_change() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
 
         let resp = engine.user_input(id, "/T General").unwrap();
         assert_eq!(resp, "Topic changed to: General\n  W1AW\n");
@@ -1558,7 +1561,7 @@ mod tests {
     fn join_is_topic() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
 
         assert_eq!(engine.user_input(id, "/J DX").unwrap(), "Topic changed to: DX\n  W1AW\n");
         assert_eq!(engine.users.get(&at("W1AW", "N7LEM")).unwrap().topic, "DX");
@@ -1571,8 +1574,10 @@ mod tests {
         let mut engine = Engine::new(test_config());
         let (tx1, _rx1) = mpsc::channel(16);
         let (tx2, _rx2) = mpsc::channel(16);
-        let (id1, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx1);
-        let (_id2, _) = engine.user_login(&station::Id::parse("N7LEM-2").unwrap(), "Test", tx2);
+        let (id1, _) =
+            engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx1).unwrap();
+        let (_id2, _) =
+            engine.user_login(&station::Id::parse("N7LEM-2").unwrap(), "Test", tx2).unwrap();
 
         engine.user_input(id1, "/T DX");
         let resp = engine.user_input(id1, "/T").unwrap();
@@ -1584,8 +1589,10 @@ mod tests {
         let mut engine = Engine::new(test_config());
         let (tx1, _rx1) = mpsc::channel(16);
         let (tx2, mut rx2) = mpsc::channel(16);
-        let (id1, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx1);
-        let (_id2, _) = engine.user_login(&station::Id::parse("N7LEM-2").unwrap(), "Test", tx2);
+        let (id1, _) =
+            engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx1).unwrap();
+        let (_id2, _) =
+            engine.user_login(&station::Id::parse("N7LEM-2").unwrap(), "Test", tx2).unwrap();
 
         let resp = engine.user_input(id1, "/S N7LEM-2 Hello private").unwrap();
         assert_eq!(resp, "Private to N7LEM-2: Hello private\n");
@@ -1598,7 +1605,7 @@ mod tests {
     fn set_name_and_qth() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
 
         let resp = engine.user_input(id, "/N John Smith").unwrap();
         assert_eq!(resp, "Name set to: John Smith\n");
@@ -1611,7 +1618,7 @@ mod tests {
     fn toggle_echo() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
 
         let resp = engine.user_input(id, "/E").unwrap();
         assert_eq!(resp, "Echo: ON\n");
@@ -1624,7 +1631,7 @@ mod tests {
     fn help_command() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
 
         assert_eq!(
             engine.user_input(id, "/H").unwrap(),
@@ -1642,7 +1649,7 @@ mod tests {
     fn h_is_help_and_hi_is_history() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
 
         let helped = engine.user_input(id, "/H").unwrap();
         assert!(helped.starts_with("Chat commands:"), "{helped}");
@@ -1657,7 +1664,7 @@ mod tests {
     fn a_command_no_truncation_reaches_is_unknown() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
 
         let said = engine.user_input(id, "/NOSUCHTHING").unwrap();
         assert_eq!(said, "*** Unknown command: NOSUCHTHING\n");
@@ -1667,7 +1674,7 @@ mod tests {
     fn known_nodes() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
 
         assert_eq!(engine.user_input(id, "/K").unwrap(), "Known nodes:\n  N7LEM (TEST) *local*\n");
     }
@@ -1687,7 +1694,7 @@ mod tests {
     fn history() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
 
         engine.user_input(id, "Test message");
         assert_eq!(
@@ -1700,7 +1707,7 @@ mod tests {
     fn history_takes_a_number_of_minutes_and_five_without_one() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
 
         assert_eq!(
             engine.user_input(id, "/History many").unwrap(),
@@ -1746,7 +1753,8 @@ mod tests {
         engine.set_link_tx(LinkId(0), link_tx);
         engine.links[0].life = Life::idle().connecting().session_up().answered();
         let (tx, _rx) = mpsc::channel(16);
-        let (user, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (user, _) =
+            engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
         while link_rx.try_recv().is_ok() {}
 
         engine.user_input(user, "/name Hiram Percy");
@@ -1812,7 +1820,7 @@ mod tests {
     fn state_tell_sends_users() {
         let mut engine = Engine::new(test_config_with_link());
         let (user_tx, _user_rx) = mpsc::channel(16);
-        let _ = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", user_tx);
+        let _ = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", user_tx).unwrap();
 
         let (link_tx, mut link_rx) = mpsc::channel(16);
         engine.set_link_tx(LinkId(0), link_tx);
@@ -1834,7 +1842,7 @@ mod tests {
     fn ports_command() {
         let mut engine = Engine::new(test_config_with_link());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
 
         // Links start in Connecting state (immediate connect queued).
         assert_eq!(
@@ -1847,7 +1855,7 @@ mod tests {
     fn send_missing_args() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
 
         assert_eq!(engine.user_input(id, "/S").unwrap(), "*** Usage: S[END] call text\n");
     }
@@ -1856,7 +1864,7 @@ mod tests {
     fn send_user_not_found() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
 
         assert_eq!(engine.user_input(id, "/S NOBODY hello").unwrap(), "User NOBODY not found\n");
     }
@@ -1912,7 +1920,7 @@ mod tests {
         let (tx, mut rx) = mpsc::channel(16);
         engine.set_link_tx(LinkId(0), tx);
         let (user_tx, _user_rx) = mpsc::channel(16);
-        let _ = engine.user_login(&id("W1AW"), "Hiram", user_tx);
+        let _ = engine.user_login(&id("W1AW"), "Hiram", user_tx).unwrap();
 
         engine.link_answered(LinkId(0));
         assert_eq!(engine.links[0].life.name(), "Answering");
@@ -2018,6 +2026,45 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn a_callsign_in_chat_at_another_node_is_refused() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
+        let (tx, _rx) = mpsc::channel(16);
+
+        assert_eq!(
+            engine.user_login(&id("W1AW"), "Hiram", tx),
+            Err("*** W1AW is already in chat at VK2DOT.\n".to_string())
+        );
+        assert_eq!(drain(&mut rx0), vec![]);
+        assert_eq!(drain(&mut rx1), vec![]);
+        assert_eq!(engine.users[&at("W1AW", "VK2DOT")].via, Via::Link(LinkId(0)));
+    }
+
+    #[test]
+    #[ignore]
+    fn a_callsign_that_joins_again_here_closes_its_older_session() {
+        let Linked2 { mut engine, links: [mut rx0, _], mut local, .. } = linked_to_two();
+        let (tx, _rx) = mpsc::channel(16);
+
+        let (_, welcome) = engine.user_login(&id("K1LOC"), "Loc", tx).unwrap();
+
+        assert_eq!(
+            welcome,
+            "*** Your other chat session here is closed.\nWelcome!\nHello K1LOC, welcome to N7LEM chat\nType /H for help\nUsers:\n  G4ABC @ VK2RZA\n  K1LOC\n  W1AW @ VK2DOT\n"
+        );
+        assert_eq!(
+            drain(&mut rx0),
+            vec![
+                framed(protocol::frame_leave(&id("N7LEM"), &id("K1LOC"), "Loc", "")),
+                framed(protocol::frame_join(&id("N7LEM"), &id("K1LOC"), "Loc", "")),
+            ]
+        );
+        assert_eq!(drain(&mut local), Vec::<String>::new());
+        assert_eq!(local.try_recv(), Err(mpsc::error::TryRecvError::Disconnected));
+        assert_eq!(engine.local_user_count(), 1);
+    }
+
+    #[test]
     fn a_link_whose_node_is_known_is_not_dialed() {
         let Linked2 { mut engine, links: [mut rx0, _], .. } = linked_to_two();
         engine.link_disconnected(LinkId(0));
@@ -2085,7 +2132,7 @@ mod tests {
         assert!(!engine.take_link_wake());
 
         let (tx, _rx) = mpsc::channel(16);
-        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx);
+        let (id, _) = engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
         assert_eq!(engine.user_input(id, "/F"), Some("Link reconnect forced\n".to_string()));
         assert_eq!(engine.links[0].life, Life::Connecting(Connecting));
         assert!(engine.take_link_wake());
@@ -2120,7 +2167,7 @@ mod tests {
     async fn the_history_shows_only_the_minutes_asked_for() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
-        let (user, _) = engine.user_login(&id("W1AW"), "Hiram", tx);
+        let (user, _) = engine.user_login(&id("W1AW"), "Hiram", tx).unwrap();
         engine.user_input(user, "an old word");
         tokio::time::advance(std::time::Duration::from_secs(6 * 60)).await;
         engine.user_input(user, "a new word");

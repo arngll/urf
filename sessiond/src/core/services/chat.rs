@@ -69,7 +69,7 @@ pub(crate) enum Command {
         id: station::Id,
         name: String,
         tx: mpsc::Sender<String>,
-        reply: oneshot::Sender<(UserId, String)>,
+        reply: oneshot::Sender<Result<(UserId, String), String>>,
     },
     /// A local user leaves chat.
     UserLogout {
@@ -162,7 +162,7 @@ impl Handle {
             .send(Command::UserLogin { id, name, tx, reply: reply_tx })
             .await
             .map_err(|_| ChatError::Gone)?;
-        reply_rx.await.map_err(|_| ChatError::Gone)
+        reply_rx.await.map_err(|_| ChatError::Gone)?.map_err(ChatError::Refused)
     }
 
     pub(crate) async fn answer(
@@ -243,6 +243,8 @@ pub(crate) enum ChatError {
     /// The chat task has shut down and is unreachable.
     #[error("chat task gone")]
     Gone,
+    #[error("{0}")]
+    Refused(String),
 }
 
 /// Spawn the chat task.
