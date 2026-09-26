@@ -7,6 +7,8 @@ blocked() {
     exit 2
 }
 
+seeds=$(seq 1 20)
+
 channel_tmp=$(mktemp -d)
 trap 'rm -rf "$channel_tmp"' EXIT HUP INT TERM
 
@@ -36,11 +38,24 @@ if [ "$mode" = --matrix ] || [ "$mode" = --measure-clean ] || [ "$mode" = --meas
     "$channel" "$mode" || blocked 'channel measurement failed'
     exit 0
 fi
-"$channel" > "$channel_tmp/current.json" || blocked 'channel measurement failed'
+pids=
+failed=
+for seed in $seeds; do
+    "$channel" --seed "$seed" > "$channel_tmp/$seed.json" &
+    pids="$pids $!"
+done
+for pid in $pids; do
+    wait "$pid" || failed=1
+done
+[ -z "$failed" ] || blocked 'channel measurement failed'
+for seed in $seeds; do cat "$channel_tmp/$seed.json"; done | jq -s '. as $reports |
+    {seeds:map(.seed),cases:(.[0].cases | with_entries(.key as $case |
+        .value |= {parameters,sent,decoded:[$reports[].cases[$case].decoded]}))}' \
+    > "$channel_tmp/current.json"
 if [ -f tools/channel-baseline.json ]; then
     cp -f tools/channel-baseline.json "$channel_tmp/baseline.json"
 elif [ "$mode" = --rebaseline ]; then
-    jq '{seed,cases:(.cases | map_values({parameters,sent,minimum:0}))}' "$channel_tmp/current.json" > "$channel_tmp/baseline.json"
+    jq '{seeds,cases:(.cases | map_values({parameters,sent,minimum:0,sigma:0}))}' "$channel_tmp/current.json" > "$channel_tmp/baseline.json"
 else
     blocked 'missing tools/channel-baseline.json; initialize explicitly with --rebaseline'
 fi
@@ -48,6 +63,7 @@ jq -n --slurpfile baseline "$channel_tmp/baseline.json" --slurpfile current "$ch
     '{baseline:$baseline[0],current:$current[0]}' > "$channel_tmp/input.json"
 compare < "$channel_tmp/input.json"
 if [ "$mode" = --rebaseline ]; then
-    jq '{seed,cases:(.cases | map_values({parameters,sent,minimum:(.decoded | unique | length)}))}' \
+    jq --slurpfile report "$channel_tmp/report.json" '{seeds,cases:(.cases | with_entries(.key as $case |
+        .value |= {parameters,sent,minimum:$report[0].counts[$case],sigma:$report[0].sigma[$case]}))}' \
         "$channel_tmp/current.json" > tools/channel-baseline.json
 fi

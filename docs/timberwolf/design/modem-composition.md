@@ -66,9 +66,11 @@ Channel transformations operate at 48000 samples per second in this order:
 4. AWGN uses measured mean sample power after the preceding transformations.
    Noise variance is power / 10^(SNR/10); complex noise splits that variance
    equally between independently sampled I and Q components. rand_distr
-   StandardNormal uses a fresh ChaCha8 seed 42 stream for each case, separate
-   from payload generation. The paired noise realizations remain fixed
-   across SNR points. This is sample SNR, not Eb/N0.
+   StandardNormal uses a fresh ChaCha8 stream for each case, seeded with the
+   run's noise seed (42, or the N of `--seed N`), separate from payload
+   generation, which stays at seed 42. Within one run the paired noise
+   realizations remain fixed across SNR points. This is sample SNR, not
+   Eb/N0.
 
 Numerical specifications fix signed rotations, even/odd analytic tones,
 DC/Nyquist handling, signed interpolation and the de-emphasis impulse.
@@ -80,8 +82,58 @@ decoded payloads, and all four payloads at every clean control.
 The analytic-signal convention follows the
 [SciPy Hilbert definition](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.hilbert.html);
 transform normalization follows [RustFFT](https://docs.rs/rustfft/6.4.1/rustfft/).
-The baseline records each case's parameters, transmitted identities and
-minimum number of unique decodes. The comparator rejects count decreases,
-unknown payloads, changed inputs or parameters, missing/extra cases and
-incomplete clean controls. Baseline updates require an explicit
-tools/channel.sh --rebaseline in a separate commit.
+
+## Channel gate
+
+tools/channel.sh measures the matrix once for each noise seed 1 through 20,
+running the 20 measurements concurrently, and tools/channel.jq compares the
+result with tools/channel-baseline.json. The baseline records the seed set
+and, for each case, its parameters, transmitted identities, the total number
+of unique decodes over the 20 seeds (the minimum) and the sample standard
+deviation sigma of the per-seed counts. With N = 20 seeds and z = 3:
+
+- A case's total may not fall below minimum - ceil(z sigma sqrt(2N)). A case
+  with sigma 0 is held exactly.
+- Over the cases with sigma > 0, the sum of totals may not fall below the
+  sum of minima - ceil(z sqrt(sum of 2N sigma^2)). A real regression moves
+  many cases the same way and fails this bound even when each case stays
+  within its own; a change that only moves noise alignment moves cases both
+  ways, and those moves cancel in the sum.
+- Every clean control recovers each transmitted frame at every seed.
+- No decode is a frame that was not transmitted, and the seed set, case
+  set, parameters and transmitted identities match the baseline.
+
+sqrt(2N) sigma is the standard deviation of the difference between two
+sums of N independent per-seed counts, so each bound is a z-sigma bound on
+the difference between the baseline and a measurement whose noise has been
+redrawn.
+
+The bound comes from a sweep of the full 918-case matrix over seeds 1
+through 20 and 42 on 9727b345. 292 cases vary with the seed, and 60 cases
+counted more than half a frame above their 20-seed mean at seed 42 alone,
+so a single-seed minimum records luck. The sweep models a change that only
+moves noise alignment by comparing the sum over seeds 1..N with the sum
+over the next N seeds:
+
+- Held exactly, per case: 212 cases differ at N = 4 (largest difference
+  11), 260 at N = 8 (14), 264 at N = 10 (14). Summing over curves or
+  profiles does not help: at N = 8, 139 of 218 curves and 40 of 43 profiles
+  differ, and the matrix total differs by 73.
+- A fixed per-case tolerance k: at N = 8, 53 cases still exceed k = 4 and 10
+  exceed k = 8.
+- z sqrt(2N) sigma, with sigma taken over all 20 seeds: z = 2 fails 9, 7
+  and 5 cases at N = 4, 8 and 10; z = 3 fails none.
+- The same bound with sigma taken from only the N seeds being compared
+  fails 31, 21 and 15 cases at z = 3, mostly cases with no spread over those
+  N seeds that vary over the others. The gate therefore measures sigma over
+  the same 20 seeds it checks.
+- The aggregate bound, halves 1..10 against 11..20 and odd against even
+  seeds, both directions: the noisy sums move by 10 and 28 frames against
+  a bound of 202, and no case fails its own bound.
+
+A case with no spread over the 20 seeds but rare noise is held exactly, so
+a change can block on it without losing anything real. Rebaseline it with
+the evidence, as timberwolf-z1r.42 did for drift/6.
+
+Baseline updates require an explicit tools/channel.sh --rebaseline in a
+separate commit.
