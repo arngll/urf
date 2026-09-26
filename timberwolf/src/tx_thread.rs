@@ -106,8 +106,9 @@ pub struct Transmitting {
     pub tx_tail: Option<std::time::Duration>,
 }
 
-/// The longest PTT stays keyed for one transmission.
-const TRANSMISSION_LIMIT: Duration = Duration::from_secs(5);
+/// The longest PTT stays keyed for one transmission: AX.25 2.2's T107,
+/// the anti-hogging limit, which gives no value.
+const ANTI_HOGGING_LIMIT: Duration = Duration::from_secs(5);
 
 /// The time, and a way to let it pass, for the TX thread.
 pub trait Clock: Send {
@@ -189,16 +190,18 @@ impl Transmitter {
             channel_id,
         };
 
-        let deadline = self.clock.now() + TRANSMISSION_LIMIT;
-        write(
-            self.audio.as_mut(),
-            self.clock.as_mut(),
-            samples,
-            deadline,
-            channel_id,
+        let deadline = self.clock.now() + ANTI_HOGGING_LIMIT;
+        let written = write(self.audio.as_mut(), self.clock.as_mut(), samples, deadline);
+        let played = wait_until_played(self.audio.as_ref(), self.clock.as_mut(), deadline);
+        if written && played {
+            return TxResult::Accepted;
+        }
+        let error = format!(
+            "transmission limit of {:?} reached before the frame had played",
+            ANTI_HOGGING_LIMIT
         );
-        wait_until_played(self.audio.as_ref(), self.clock.as_mut(), deadline);
-        TxResult::Accepted
+        tracing::error!(channel = %channel_id, "{}", error);
+        TxResult::Error(error)
     }
 }
 
@@ -207,13 +210,11 @@ fn write(
     clock: &mut dyn Clock,
     samples: &[f32],
     deadline: Instant,
-    channel_id: &str,
-) {
+) -> bool {
     let mut offset = 0;
     while offset < samples.len() {
         if clock.now() > deadline {
-            tracing::error!(channel = %channel_id, "TX audio write timeout");
-            break;
+            return false;
         }
         let written = audio.write(&samples[offset..]);
         if written == 0 {
@@ -221,17 +222,20 @@ fn write(
         }
         offset += written;
     }
+    true
 }
 
-fn wait_until_played(audio: &dyn AudioOutput, clock: &mut dyn Clock, deadline: Instant) {
+fn wait_until_played(audio: &dyn AudioOutput, clock: &mut dyn Clock, deadline: Instant) -> bool {
     loop {
-        let left = audio
-            .unplayed()
-            .min(deadline.saturating_duration_since(clock.now()));
+        let left = audio.unplayed();
         if left.is_zero() {
-            break;
+            return true;
         }
-        clock.sleep(left);
+        let remaining = deadline.saturating_duration_since(clock.now());
+        if remaining.is_zero() {
+            return false;
+        }
+        clock.sleep(left.min(remaining));
     }
 }
 

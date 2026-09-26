@@ -172,7 +172,6 @@ fn a_persistence_of_255_keys_on_the_first_clear_slot() {
 }
 
 #[test]
-#[ignore]
 fn a_frame_the_output_stalls_on_is_cut_off_at_the_limit_and_refused() {
     let access = Access {
         persistence: Persistence(255),

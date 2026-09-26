@@ -144,7 +144,7 @@ arbitrates nothing.
 | StartFrame | `tx_thread.rs` audio write loop; TXDELAY as preamble flags in `modem/src/framing.rs` | HDLC, FX.25 and IL2P yes; IEEE 802.15.4 has no preamble: timberwolf-z1r.43, as `channel_access_no_tx_delay.cfg` |
 | EnterTail | TXTAIL as trailing flags in `modem/src/framing.rs` | One frame per keying: timberwolf-z1r.42, as `channel_access_one_frame_per_key.cfg` |
 | Unkey | `PttGuard` drop in `tx_thread.rs` `Transmitter::send`, after `wait_until_played` finds `AudioOutput::unplayed` zero; the cpal output counts its queue and the device's playback latency | Yes, as `channel_access.cfg`; `channel_access_unkeys_on_handoff.cfg` shows the code before timberwolf-z1r.41 |
-| LimitReached | `TRANSMISSION_LIMIT`, 5 s from key-up, bounds the audio write and the wait for it to play in `tx_thread.rs` | Bounds key time; replies Accepted for a truncated frame, timberwolf-z1r.44 |
+| LimitReached | `ANTI_HOGGING_LIMIT` (T107), 5 s from key-up, bounds the audio write and the wait for it to play in `tx_thread.rs`; a frame it cuts off is refused | Yes |
 | Queue order | one `std::sync::mpsc` channel per TX thread | Yes |
 
 Carrier detect in timberwolf is an energy squelch; AX.25 2.2 and Dire
