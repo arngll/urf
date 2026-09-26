@@ -456,6 +456,9 @@ async fn dispatch_fwd_actions<L: Link>(
                 ledger.taken(msg_id);
                 let _ = fwd.confirm_sent(msg_id, remote.clone()).await;
             }
+            FwdAction::MarkRefused { msg_id } => {
+                let _ = fwd.confirm_sent(msg_id, remote.clone()).await;
+            }
             FwdAction::Error(e) => return Err(e.into()),
         }
     }
@@ -770,7 +773,6 @@ mod tests {
         }
     }
 
-    #[ignore = "usrv-6so.189.31"]
     #[tokio::test(start_paused = true)]
     async fn a_message_the_partner_refuses_leaves_its_queue_and_is_not_counted_as_delivered() {
         let (mut ours, mut partner) = pair(8);

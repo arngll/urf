@@ -136,6 +136,4 @@ times, reverse calls, idle timers and ABTP.
 | `Drain`, `HangUp`, `HangupTimeout` | `hang_up` and `HANGUP_WAIT` |
 | `LinkLost`, `ReadDisc` | `run_phases` on `Received::Reset`, `Lost` and `Closed` |
 | settling as forwarded | `FwdAction::MarkForwarded`, `ForwardHandle::confirm_sent`, the store's `confirm_sent` |
-
-The code differs from the model in usrv-6so.189.31 (a refusal does not
-settle).
+| settling as refused | `FwdAction::MarkRefused` from `AwaitingFs::process_line`, `ForwardHandle::confirm_sent`, the store's `confirm_sent` |

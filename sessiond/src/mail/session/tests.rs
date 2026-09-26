@@ -264,9 +264,20 @@ fn a_partner_that_proposes_after_the_bodies_confirms_them() {
 }
 
 #[test]
-fn a_rejected_message_is_neither_sent_nor_confirmed() {
+fn a_refused_message_is_settled_and_not_sent() {
     let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello");
     let (actions, next) = after_fs(vec![entry], "FS -");
+    assert_eq!(actions, vec![FwdAction::MarkRefused { msg_id: message::Id(42) }]);
+
+    let (actions, next) = step_line(expect_line(next), "FF");
+    assert_eq!(actions, vec![fq()]);
+    expect_done(next, End::PartnerDisconnects);
+}
+
+#[test]
+fn a_deferred_message_is_neither_sent_nor_settled() {
+    let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello");
+    let (actions, next) = after_fs(vec![entry], "FS =");
     assert_eq!(actions, vec![]);
 
     let (actions, next) = step_line(expect_line(next), "FF");
@@ -281,7 +292,10 @@ fn only_the_accepted_message_goes_out_and_is_confirmed() {
     let (actions, next) = after_fs(vec![e1, e2], "FS +-");
     let body = transfer::encode("BID1", &lzhuf::compress(b"msg1", lzhuf::Framing::B0).unwrap(), 0)
         .unwrap();
-    assert_eq!(actions, vec![FwdAction::Send(body)]);
+    assert_eq!(
+        actions,
+        vec![FwdAction::MarkRefused { msg_id: message::Id(2) }, FwdAction::Send(body)]
+    );
 
     let (actions, next) = step_line(expect_line(next), "FF");
     assert_eq!(actions, vec![FwdAction::MarkForwarded { msg_id: message::Id(1) }, fq()]);
@@ -1068,7 +1082,13 @@ fn a_partner_accepting_fewer_than_we_proposed_takes_its_turn_without_a_panic() {
     session.on_connected();
     let (_, next) = step_line(LinePhase::AwaitingSid(session), DIDADIT_SID);
     let (actions, next) = step_line(expect_line(next), "FS --+");
-    assert_eq!(actions, vec![]);
+    assert_eq!(
+        actions,
+        vec![
+            FwdAction::MarkRefused { msg_id: message::Id(1) },
+            FwdAction::MarkRefused { msg_id: message::Id(2) },
+        ]
+    );
     assert!(matches!(next, Transition::Line(LinePhase::ReceivingProposals(_))), "{next:?}");
 }
 
@@ -1192,6 +1212,7 @@ fn didadit_send_reject_skip() {
     let af = expect_line(next);
 
     let (actions, next) = step_line(af, "FS -+");
+    assert_eq!(actions[0], FwdAction::MarkRefused { msg_id: message::Id(1) });
     assert!(matches!(next, Transition::Binary(BinaryPhase::SendingDidadit(_))));
 
     let bytes = collect_sends(&actions);
@@ -1205,7 +1226,7 @@ fn a_didadit_partner_that_rejects_everything_gets_the_turn() {
     let (_, next) = step_line(LinePhase::AwaitingSid(session), DIDADIT_SID);
 
     let (actions, next) = step_line(expect_line(next), "FS -");
-    assert_eq!(actions, vec![]);
+    assert_eq!(actions, vec![FwdAction::MarkRefused { msg_id: message::Id(1) }]);
     assert!(matches!(next, Transition::Line(LinePhase::ReceivingProposals(_))));
 }
 

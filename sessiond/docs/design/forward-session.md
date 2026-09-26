@@ -258,12 +258,18 @@ Actions are dispatched via handles:
 - `Send(data)` → the circuit
 - `StoreMessage` → `fwd_handle.receive_message(...)`
 - `MarkForwarded` → `fwd_handle.confirm_sent(msg_id, remote)`
+- `MarkRefused` → `fwd_handle.confirm_sent(msg_id, remote)`, not
+  counted in the session's delivered bytes
 - `Error` → the runner's own `Error`, and the session ends
 
 ## Message Confirmation Flow
 
 1. State machine receives remote's "FS" (accept/reject) for a proposal
-   and sends the accepted bodies
+   and sends the accepted bodies.  A refused proposal (`-`) settles
+   its message at once with `FwdAction::MarkRefused { msg_id }`, as
+   LinBPQ (FBBRoutines.c:335-376) and JNOS2 (fbbfwd.c:1076-1098) do,
+   so it leaves the partner's queue and is not reported undelivered;
+   a deferred one (`=`) stays queued (usrv-6so.189.31)
 2. The partner's next line (its proposals, `FF` or `FQ`) is the
    receipt: the state machine emits `FwdAction::MarkForwarded { msg_id }`
    for each body sent (usrv-43f)

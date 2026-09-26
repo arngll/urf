@@ -42,7 +42,12 @@ pub(crate) enum FwdAction {
     /// Store a received message.
     StoreMessage(Delivery),
     /// Mark a message as forwarded.
-    MarkForwarded { msg_id: message::Id },
+    MarkForwarded {
+        msg_id: message::Id,
+    },
+    MarkRefused {
+        msg_id: message::Id,
+    },
     /// Protocol error.
     Error(Error),
 }
@@ -444,55 +449,59 @@ impl LinePhase {
 
 impl AwaitingFs {
     fn process_line(self, line: &str) -> (Vec<FwdAction>, Transition) {
-        if let Some(mut disps) = proposal::parse_fs_line(line) {
-            // DIDADIT: start the block transfer session.
-            if self.transfer == Transfer::Didadit {
-                // A malformed FS response may hold more dispositions than
-                // proposals we sent; only the ones for proposals count.
-                disps.truncate(self.batch.len());
-                if let Some((first, _)) = find_next_accepted_tx(&disps, 0) {
-                    return SendingDidadit::start(
-                        self.transfer,
-                        self.batch,
-                        disps,
-                        first,
-                        self.rest,
-                    );
-                }
-                return (Vec::new(), self.partners_turn(Vec::new()));
-            }
-
-            // FBB binary send path — bodies are encoded inline.
-            let mut actions = Vec::new();
-            let mut sent = Vec::new();
-
-            for (i, disp) in disps.iter().enumerate() {
-                let restart_offset = match disp {
-                    Disposition::Accept => Some(0),
-                    Disposition::Restart(off) => Some(*off),
-                    _ => None,
-                };
-
-                if let Some(offset) = restart_offset
-                    && let Some(entry) = self.batch.get(i)
-                {
-                    match transfer::encode(&entry.title, &entry.wire, offset) {
-                        Ok(encoded) => {
-                            actions.push(FwdAction::Send(encoded));
-                            sent.push(entry.msg_id);
-                        }
-                        Err(e) => {
-                            actions.push(FwdAction::Error(Error::Encode(e)));
-                        }
-                    }
-                }
-            }
-
-            (actions, self.partners_turn(sent))
-        } else {
+        let Some(mut disps) = proposal::parse_fs_line(line) else {
             // Not an FS line — ignore, stay in AwaitingFs.
-            (Vec::new(), Transition::Line(LinePhase::AwaitingFs(self)))
+            return (Vec::new(), Transition::Line(LinePhase::AwaitingFs(self)));
+        };
+        // A malformed FS response may hold more dispositions than
+        // proposals we sent; only the ones for proposals count.
+        disps.truncate(self.batch.len());
+        let mut actions: Vec<FwdAction> = self
+            .batch
+            .iter()
+            .zip(&disps)
+            .filter(|(_, disp)| matches!(disp, Disposition::Reject))
+            .map(|(entry, _)| FwdAction::MarkRefused { msg_id: entry.msg_id })
+            .collect();
+        let (mut sent, next) = match self.transfer {
+            // DIDADIT: start the block transfer session.
+            Transfer::Didadit => self.send_didadit(disps),
+            // FBB binary send path — bodies are encoded inline.
+            Transfer::Blocks(_) => self.send_blocks(&disps),
+        };
+        actions.append(&mut sent);
+        (actions, next)
+    }
+
+    fn send_didadit(self, disps: Vec<Disposition>) -> (Vec<FwdAction>, Transition) {
+        match find_next_accepted_tx(&disps, 0) {
+            Some((first, _)) => {
+                SendingDidadit::start(self.transfer, self.batch, disps, first, self.rest)
+            }
+            None => (Vec::new(), self.partners_turn(Vec::new())),
         }
+    }
+
+    fn send_blocks(self, disps: &[Disposition]) -> (Vec<FwdAction>, Transition) {
+        let mut actions = Vec::new();
+        let mut sent = Vec::new();
+        for (entry, disp) in self.batch.iter().zip(disps) {
+            let offset = match disp {
+                Disposition::Accept => 0,
+                Disposition::Restart(off) => *off,
+                Disposition::Reject | Disposition::Defer => continue,
+            };
+            match transfer::encode(&entry.title, &entry.wire, offset) {
+                Ok(encoded) => {
+                    actions.push(FwdAction::Send(encoded));
+                    sent.push(entry.msg_id);
+                }
+                Err(e) => {
+                    actions.push(FwdAction::Error(Error::Encode(e)));
+                }
+            }
+        }
+        (actions, self.partners_turn(sent))
     }
 
     fn partners_turn(self, sent: Vec<message::Id>) -> Transition {
