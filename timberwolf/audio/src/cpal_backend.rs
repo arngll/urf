@@ -5,7 +5,8 @@
 //! `AudioInput`/`AudioOutput` traits.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
@@ -105,15 +106,22 @@ impl AudioBackend for CpalBackend {
         // The consumer lives in the cpal callback (real-time thread).
         let cons = Arc::new(std::sync::Mutex::new(cons));
         let cons_cb = Arc::clone(&cons);
+        let sounding = Arc::new(Sounding {
+            started: Instant::now(),
+            samples_per_sec: f64::from(config.sample_rate) * f64::from(config.channels),
+            until_nanos: AtomicU64::new(0),
+        });
+        let sounding_cb = Arc::clone(&sounding);
 
         let stream = device
             .build_output_stream(
                 &stream_config,
-                move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
                     if let Ok(mut c) = cons_cb.try_lock() {
                         let n = c.pop_slice(data);
                         // Zero-fill any samples we couldn't provide.
                         data[n..].fill(0.0);
+                        sounding_cb.took(n, info);
                     } else {
                         data.fill(0.0);
                     }
@@ -131,6 +139,7 @@ impl AudioBackend for CpalBackend {
 
         Ok(Box::new(CpalOutput {
             prod,
+            sounding,
             _stream: stream,
         }))
     }
@@ -177,6 +186,7 @@ impl AudioInput for CpalInput {
 /// TX side: processing thread pushes samples, cpal callback pulls.
 struct CpalOutput {
     prod: ringbuf::HeapProd<f32>,
+    sounding: Arc<Sounding>,
     _stream: cpal::Stream,
 }
 
@@ -191,12 +201,7 @@ impl AudioOutput for CpalOutput {
     }
 
     fn unplayed(&self) -> Duration {
-        unplayed(
-            self.prod.occupied_len(),
-            1.0,
-            Duration::ZERO,
-            Duration::ZERO,
-        )
+        self.sounding.unplayed(self.prod.occupied_len())
     }
 }
 
@@ -204,12 +209,48 @@ impl AudioOutput for CpalOutput {
 /// queued for the device, and what the device holds until
 /// `sounding_until`, both measured from the stream's start.
 fn unplayed(
-    _queued_samples: usize,
-    _samples_per_sec: f64,
-    _sounding_until: Duration,
-    _now: Duration,
+    queued_samples: usize,
+    samples_per_sec: f64,
+    sounding_until: Duration,
+    now: Duration,
 ) -> Duration {
-    Duration::ZERO
+    Duration::from_secs_f64(queued_samples as f64 / samples_per_sec)
+        + sounding_until.saturating_sub(now)
+}
+
+/// When the last sample the device took finishes playing, shared
+/// between the output callback and the writer.
+struct Sounding {
+    started: Instant,
+    samples_per_sec: f64,
+    until_nanos: AtomicU64,
+}
+
+impl Sounding {
+    fn took(&self, samples: usize, info: &cpal::OutputCallbackInfo) {
+        if samples == 0 {
+            return;
+        }
+        let stamp = info.timestamp();
+        let latency = stamp
+            .playback
+            .duration_since(&stamp.callback)
+            .unwrap_or_default();
+        let until = self.started.elapsed()
+            + latency
+            + Duration::from_secs_f64(samples as f64 / self.samples_per_sec);
+        self.until_nanos
+            .store(until.as_nanos() as u64, Ordering::Relaxed);
+    }
+
+    fn unplayed(&self, queued_samples: usize) -> Duration {
+        unplayed(
+            queued_samples,
+            self.samples_per_sec,
+            Duration::from_nanos(self.until_nanos.load(Ordering::Relaxed)),
+            self.started.elapsed(),
+        )
+    }
 }
 
 /// Whether we need an input or output device.
@@ -244,7 +285,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore]
     fn an_output_has_its_queue_and_the_device_buffer_to_play() {
         assert_eq!(
             unplayed(
@@ -258,7 +298,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn an_output_whose_device_has_played_everything_has_only_its_queue() {
         assert_eq!(
             unplayed(

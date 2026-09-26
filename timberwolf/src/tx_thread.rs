@@ -106,6 +106,9 @@ pub struct Transmitting {
     pub tx_tail: Option<std::time::Duration>,
 }
 
+/// The longest PTT stays keyed for one transmission.
+const TRANSMISSION_LIMIT: Duration = Duration::from_secs(5);
+
 /// The time, and a way to let it pass, for the TX thread.
 pub trait Clock: Send {
     fn now(&self) -> Instant;
@@ -186,21 +189,49 @@ impl Transmitter {
             channel_id,
         };
 
-        // Write audio with 5-second timeout.
-        let write_start = self.clock.now();
-        let mut offset = 0;
-        while offset < samples.len() {
-            if self.clock.now() - write_start > Duration::from_secs(5) {
-                tracing::error!(channel = %channel_id, "TX audio write timeout");
-                break;
-            }
-            let written = self.audio.write(&samples[offset..]);
-            if written == 0 {
-                self.clock.sleep(Duration::from_millis(1));
-            }
-            offset += written;
-        }
+        let deadline = self.clock.now() + TRANSMISSION_LIMIT;
+        write(
+            self.audio.as_mut(),
+            self.clock.as_mut(),
+            samples,
+            deadline,
+            channel_id,
+        );
+        wait_until_played(self.audio.as_ref(), self.clock.as_mut(), deadline);
         TxResult::Accepted
+    }
+}
+
+fn write(
+    audio: &mut dyn AudioOutput,
+    clock: &mut dyn Clock,
+    samples: &[f32],
+    deadline: Instant,
+    channel_id: &str,
+) {
+    let mut offset = 0;
+    while offset < samples.len() {
+        if clock.now() > deadline {
+            tracing::error!(channel = %channel_id, "TX audio write timeout");
+            break;
+        }
+        let written = audio.write(&samples[offset..]);
+        if written == 0 {
+            clock.sleep(Duration::from_millis(1));
+        }
+        offset += written;
+    }
+}
+
+fn wait_until_played(audio: &dyn AudioOutput, clock: &mut dyn Clock, deadline: Instant) {
+    loop {
+        let left = audio
+            .unplayed()
+            .min(deadline.saturating_duration_since(clock.now()));
+        if left.is_zero() {
+            break;
+        }
+        clock.sleep(left);
     }
 }
 
