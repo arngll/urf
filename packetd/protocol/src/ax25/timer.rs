@@ -24,8 +24,8 @@ pub(crate) struct Timing {
     /// The link's speed, for timing a frame that is not the longest
     /// one.
     baud_rate: NonZeroU32,
-    /// What the channel has been measured to need, once it has been.
-    measured: Option<JacobsonKarels>,
+    /// What the channel has been measured to need.
+    measured: JacobsonKarels,
 }
 
 /// How much longer than the least T1 goes, however slow the channel
@@ -45,11 +45,12 @@ impl Timing {
     /// it, in which case that is T1.
     pub fn new(configured: Duration, baud_rate: NonZeroU32, max_frame_octets: u32) -> Self {
         let longest_both_ways = both_ways(max_frame_octets, baud_rate);
+        let least = configured.max(longest_both_ways);
         Self {
-            least: configured.max(longest_both_ways),
+            least,
             longest_both_ways,
             baud_rate,
-            measured: None,
+            measured: JacobsonKarels::new(least * MOST_OVER_LEAST),
         }
     }
 
@@ -68,16 +69,14 @@ impl Timing {
     /// the least until anything is measured.
     pub fn t1(&self) -> Duration {
         self.measured
-            .as_ref()
-            .map_or(self.least, |measured| measured.rto().max(self.least))
+            .rto()
+            .map_or(self.least, |rto| rto.max(self.least))
     }
 
     /// A round trip the link measured: what T1 must cover, as the
     /// channel is answering.
     pub fn measured(&mut self, round_trip: Duration) {
-        self.measured
-            .get_or_insert_with(|| JacobsonKarels::new(None, self.least * MOST_OVER_LEAST))
-            .update(round_trip);
+        self.measured.update(round_trip);
     }
 
     /// What an enquiry's round trip is short of a data frame's: a
@@ -105,74 +104,66 @@ impl Timing {
     }
 }
 
-/// Jacobson/Karels RTT estimator (RFC 6298) for NET/ROM L4 sessions.
+/// Jacobson/Karels RTT estimator (RFC 6298), for an AX.25 link's T1
+/// and a NET/ROM circuit's.
 ///
 /// Tracks SRTT and RTTVAR for more robust timeout calculation than
-/// simple EWMA; the RTO is capped at `max_rto`.  The circuit backs it
-/// off on retry.
+/// simple EWMA; the RTO is capped at `max_rto`.  Until a round trip
+/// has been measured it has no RTO to give: the one who asks has its
+/// own for then.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct JacobsonKarels {
+    /// What the samples so far say, once there is one.
+    estimate: Option<Estimate>,
+    /// Maximum RTO (cap on backoff).
+    max_rto_us: u64,
+}
+
+/// What an estimator's samples say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Estimate {
     /// Smoothed RTT in microseconds.
     srtt_us: u64,
     /// RTT variance in microseconds.
     rttvar_us: u64,
-    /// Maximum RTO (cap on backoff).
-    max_rto_us: u64,
-    /// Whether we have at least one sample.
-    has_sample: bool,
 }
 
 impl JacobsonKarels {
-    /// Create a new estimator, optionally seeded from a known SRTT.
-    ///
-    /// If `seed_srtt` is `None`, the first sample initializes SRTT.
-    /// `max_rto` caps the exponential backoff (default: 600s).
-    pub fn new(seed_srtt: Option<Duration>, max_rto: Duration) -> Self {
-        match seed_srtt {
-            Some(seed) => {
-                let srtt = u64::try_from(seed.as_micros()).unwrap_or(u64::MAX);
-                Self {
-                    srtt_us: srtt,
-                    rttvar_us: srtt / 2,
-                    max_rto_us: u64::try_from(max_rto.as_micros()).unwrap_or(u64::MAX),
-                    has_sample: true,
-                }
-            }
-            None => Self {
-                srtt_us: 0,
-                rttvar_us: 0,
-                max_rto_us: u64::try_from(max_rto.as_micros()).unwrap_or(u64::MAX),
-                has_sample: false,
-            },
+    /// An estimator with no sample yet, whose RTO is never over
+    /// `max_rto`.
+    pub fn new(max_rto: Duration) -> Self {
+        Self {
+            estimate: None,
+            max_rto_us: u64::try_from(max_rto.as_micros()).unwrap_or(u64::MAX),
         }
     }
 
     /// Update with a new RTT measurement (RFC 6298 algorithm).
     pub fn update(&mut self, sample: Duration) {
         let r = u64::try_from(sample.as_micros()).unwrap_or(u64::MAX);
-        if !self.has_sample {
+        self.estimate = Some(match self.estimate.take() {
             // First measurement: SRTT = R, RTTVAR = R/2.
-            self.srtt_us = r;
-            self.rttvar_us = r / 2;
-            self.has_sample = true;
-        } else {
+            None => Estimate {
+                srtt_us: r,
+                rttvar_us: r / 2,
+            },
             // RTTVAR = (1 - 1/4) * RTTVAR + 1/4 * |SRTT - R|
-            let diff = self.srtt_us.abs_diff(r);
-            self.rttvar_us = (self.rttvar_us * 3 + diff) / 4;
             // SRTT = (1 - 1/8) * SRTT + 1/8 * R
-            self.srtt_us = (self.srtt_us * 7 + r) / 8;
-        }
+            Some(Estimate { srtt_us, rttvar_us }) => Estimate {
+                srtt_us: (srtt_us * 7 + r) / 8,
+                rttvar_us: (rttvar_us * 3 + srtt_us.abs_diff(r)) / 4,
+            },
+        });
     }
 
     /// Compute RTO: `SRTT + max(G, 4 * RTTVAR)` where G is clock
-    /// granularity (1ms for our purposes).
-    pub fn rto(&self) -> Duration {
-        if !self.has_sample {
-            return Duration::from_secs(3); // RFC 6298 default.
-        }
+    /// granularity (1ms for our purposes); none before a sample.
+    pub fn rto(&self) -> Option<Duration> {
         let g = 1000u64; // 1ms granularity in microseconds.
-        let rto_us = self.srtt_us + g.max(self.rttvar_us * 4);
-        Duration::from_micros(rto_us.min(self.max_rto_us))
+        self.estimate.as_ref().map(|estimate| {
+            let rto_us = estimate.srtt_us + g.max(estimate.rttvar_us * 4);
+            Duration::from_micros(rto_us.min(self.max_rto_us))
+        })
     }
 }
 

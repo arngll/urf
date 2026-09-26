@@ -34,8 +34,7 @@ fn params() -> Params {
         paclen: NonZeroUsize::new(236).unwrap(),
         n2: 3,
         ack_delay: Duration::from_secs(1),
-        srtt: None,
-        min_rto: Duration::from_secs(3),
+        min_rto: Duration::from_secs(10),
         max_rto: Duration::from_secs(600),
     }
 }
@@ -47,7 +46,7 @@ fn windowed(frames: u8) -> Params {
     }
 }
 
-const RTO: Duration = Duration::from_secs(3);
+const RTO: Duration = Duration::from_secs(10);
 const LOCAL: CircuitId = CircuitId::new(1, 1);
 const REMOTE: CircuitId = CircuitId::new(10, 20);
 
@@ -219,7 +218,7 @@ fn the_connect_requests_retries_are_forgotten_once_connected() {
         Some(TimerChange::Start(RTO * 4)),
         "no round trip measured since the two expiries"
     );
-    for after in [24, 48, 48] {
+    for after in [80, 160, 160] {
         let effects = c.t1_expired(t0());
         assert_eq!(sent(&effects), vec![(0, 0, Opcode::Information, &b"a"[..])]);
         assert_eq!(
@@ -491,7 +490,7 @@ fn t1_sends_everything_unacknowledged_again_with_backoff_and_gives_up_at_n2() {
         (0, 0, Opcode::Information, b"a"),
         (1, 0, Opcode::Information, b"b"),
     ];
-    for (retry, after) in [(1u32, 6u64), (2, 12), (3, 24)] {
+    for (retry, after) in [(1u32, 20u64), (2, 40), (3, 80)] {
         let effects = c.t1_expired(t0());
         assert_eq!(sent(&effects), expected, "retry {retry}");
         assert_eq!(
@@ -516,24 +515,24 @@ fn t1_sends_everything_unacknowledged_again_with_backoff_and_gives_up_at_n2() {
 fn backoff_is_capped_at_max_rto_and_kept_until_a_round_trip_is_measured() {
     let mut c = connected(Params {
         n2: 10,
-        max_rto: Duration::from_secs(10),
+        max_rto: Duration::from_secs(60),
         ..params()
     });
     let start = t0();
     let _ = c.send(start, Bytes::from_static(b"a"));
     let starts: Vec<_> = (0..6).map(|_| c.t1_expired(start).timers.t1).collect();
     let s = |n| Some(TimerChange::Start(Duration::from_secs(n)));
-    assert_eq!(starts, vec![s(6), s(10), s(10), s(10), s(10), s(10)]);
+    assert_eq!(starts, vec![s(20), s(40), s(60), s(60), s(60), s(60)]);
     let _ = c.on_frame(start, &iack(1), Bytes::new());
     let effects = c.send(start, Bytes::from_static(b"b"));
     assert_eq!(
         effects.timers.t1,
-        s(10),
+        s(60),
         "an acknowledgment of a frame sent again measures nothing"
     );
-    let _ = c.on_frame(start + Duration::from_secs(2), &iack(2), Bytes::new());
+    let _ = c.on_frame(start + Duration::from_secs(4), &iack(2), Bytes::new());
     let effects = c.send(start, Bytes::from_static(b"c"));
-    assert_eq!(effects.timers.t1, s(6), "measured: SRTT 2 s, RTTVAR 1 s");
+    assert_eq!(effects.timers.t1, s(12), "measured: SRTT 4 s, RTTVAR 2 s");
 }
 
 /// N2 counts T1 expiries with nothing acknowledged in between; the
@@ -547,11 +546,11 @@ fn retries_are_forgotten_on_progress_and_the_backoff_is_not() {
     }
     let s = |n| Some(TimerChange::Start(Duration::from_secs(n)));
     let starts: Vec<_> = (0..3).map(|_| c.t1_expired(start).timers.t1).collect();
-    assert_eq!(starts, vec![s(6), s(12), s(24)]);
+    assert_eq!(starts, vec![s(20), s(40), s(80)]);
     let effects = c.on_frame(start, &iack(1), Bytes::new());
-    assert_eq!(effects.timers.t1, s(24));
+    assert_eq!(effects.timers.t1, s(80));
     let starts: Vec<_> = (0..3).map(|_| c.t1_expired(start).timers.t1).collect();
-    assert_eq!(starts, vec![s(48), s(48), s(48)]);
+    assert_eq!(starts, vec![s(160), s(160), s(160)]);
     let effects = c.t1_expired(start);
     assert_eq!(
         effects.indications,
@@ -565,13 +564,13 @@ fn a_round_trip_is_measured_on_the_first_frame_and_not_after_a_retransmit() {
     let start = t0();
     let _ = c.send(start, Bytes::from_static(b"a"));
     let _ = c.send(start, Bytes::from_static(b"b"));
-    // Acknowledged after two seconds: SRTT 2 s, RTTVAR 1 s, RTO 6 s.
-    let effects = c.on_frame(start + Duration::from_secs(2), &iack(2), Bytes::new());
+    // Acknowledged after four seconds: SRTT 4 s, RTTVAR 2 s, RTO 12 s.
+    let effects = c.on_frame(start + Duration::from_secs(4), &iack(2), Bytes::new());
     assert_eq!(effects.timers.t1, Some(TimerChange::Stop));
     let effects = c.send(start, Bytes::from_static(b"c"));
     assert_eq!(
         effects.timers.t1,
-        Some(TimerChange::Start(Duration::from_secs(6)))
+        Some(TimerChange::Start(Duration::from_secs(12)))
     );
     // Sent again on T1: Karn says the round trip of that frame is
     // not to be trusted, so an answer an hour later measures nothing,
@@ -581,7 +580,7 @@ fn a_round_trip_is_measured_on_the_first_frame_and_not_after_a_retransmit() {
     let effects = c.send(start, Bytes::from_static(b"d"));
     assert_eq!(
         effects.timers.t1,
-        Some(TimerChange::Start(Duration::from_secs(12)))
+        Some(TimerChange::Start(Duration::from_secs(24)))
     );
 }
 
@@ -592,19 +591,19 @@ fn an_ack_short_of_the_timed_frame_measures_nothing() {
     let start = t0();
     let _ = c.send(start, Bytes::from_static(b"a"));
     let _ = c.send(start, Bytes::from_static(b"b"));
-    let _ = c.on_frame(start + Duration::from_secs(2), &iack(1), Bytes::new());
-    let _ = c.send(start + Duration::from_secs(2), Bytes::from_static(b"c"));
-    let effects = c.on_frame(start + Duration::from_secs(12), &iack(2), Bytes::new());
+    let _ = c.on_frame(start + Duration::from_secs(4), &iack(1), Bytes::new());
+    let _ = c.send(start + Duration::from_secs(4), Bytes::from_static(b"c"));
+    let effects = c.on_frame(start + Duration::from_secs(14), &iack(2), Bytes::new());
     assert_eq!(
         effects.timers.t1,
-        Some(TimerChange::Start(Duration::from_secs(6)))
+        Some(TimerChange::Start(Duration::from_secs(12)))
     );
-    let effects = c.on_frame(start + Duration::from_secs(12), &iack(3), Bytes::new());
+    let effects = c.on_frame(start + Duration::from_secs(14), &iack(3), Bytes::new());
     assert_eq!(effects.timers.t1, Some(TimerChange::Stop));
     let effects = c.send(start, Bytes::from_static(b"d"));
     assert_eq!(
         effects.timers.t1,
-        Some(TimerChange::Start(Duration::from_secs(14)))
+        Some(TimerChange::Start(Duration::from_millis(16_750)))
     );
 }
 

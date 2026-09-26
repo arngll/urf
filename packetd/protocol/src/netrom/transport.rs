@@ -126,9 +126,8 @@ pub struct Params {
     pub n2: u8,
     /// How long an acknowledgment waits for a frame to ride on.
     pub ack_delay: Duration,
-    /// The round trip to start from, when the node knows one.
-    pub srtt: Option<Duration>,
-    /// The least T1 is, whatever the round trip measured.
+    /// The least T1 is, whatever the round trip measured, and what it
+    /// is before one has been.
     pub min_rto: Duration,
     /// The most T1 backs off to.
     pub max_rto: Duration,
@@ -327,7 +326,7 @@ fn receiving(window: Window) -> ReceiveWindow<Mod256, Held> {
 
 impl Circuit {
     fn new(local: CircuitId, remote_node: station::Id, state: State, params: Params) -> Self {
-        let rtt = JacobsonKarels::new(params.srtt, params.max_rto);
+        let rtt = JacobsonKarels::new(params.max_rto);
         Self {
             local,
             remote_node,
@@ -952,7 +951,8 @@ impl Circuit {
     /// expiry since a round trip was last measured, up to 2^4, and
     /// never over the cap.
     fn rto(&self) -> Duration {
-        let doubled = self.rtt.rto().max(self.params.min_rto) * (1u32 << self.backoff.min(4));
+        let measured = self.rtt.rto().unwrap_or_default().max(self.params.min_rto);
+        let doubled = measured * (1u32 << self.backoff.min(4));
         doubled.min(self.params.max_rto)
     }
 

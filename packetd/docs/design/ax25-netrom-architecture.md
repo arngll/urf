@@ -1287,9 +1287,12 @@ expiry since a round trip was last measured, up to 2^4 and capped at
 600 seconds.  An acknowledgment of a frame sent again measures nothing
 and leaves the backoff where it is (Karn; JNOS2 resets its backoff
 level only on such a measurement, nr4.c); N2 counts expiries with
-nothing acknowledged in between, as LinBPQ and Linux count them.  New
-sessions seed their initial SRTT from the destination node's known
-SRTT in the routing table.
+nothing acknowledged in between, as LinBPQ and Linux count them.  T1
+is never under 10 s, which is also what it is before a round trip is
+measured: a far end holds its acknowledgment for up to its own T2
+before sending it alone, and LinBPQ's default for that (L4DELAY) is
+10 s.  None of LinBPQ, Linux or JNOS2 starts a circuit's T1 from the
+routing table, and neither does ukza.
 
 #### `ax25::Addressed::digipeat`
 

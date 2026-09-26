@@ -3,9 +3,11 @@
 use super::*;
 
 impl JacobsonKarels {
-    /// Current smoothed RTT.
-    pub fn srtt(&self) -> Duration {
-        Duration::from_micros(self.srtt_us)
+    /// Current smoothed RTT, once there is one.
+    pub fn srtt(&self) -> Option<Duration> {
+        self.estimate
+            .as_ref()
+            .map(|estimate| Duration::from_micros(estimate.srtt_us))
     }
 }
 
@@ -78,49 +80,42 @@ fn t1_lengthens_to_what_the_link_measures_and_never_shortens_below_the_channel()
 
 #[test]
 fn jk_first_sample_initializes() {
-    let mut jk = JacobsonKarels::new(None, Duration::from_secs(600));
+    let mut jk = JacobsonKarels::new(Duration::from_secs(600));
     jk.update(Duration::from_millis(200));
-    assert_eq!(jk.srtt(), Duration::from_millis(200));
+    assert_eq!(jk.srtt(), Some(Duration::from_millis(200)));
 }
 
 #[test]
-fn jk_rfc6298_default_before_sample() {
-    let jk = JacobsonKarels::new(None, Duration::from_secs(600));
-    assert_eq!(jk.rto(), Duration::from_secs(3));
-}
-
-#[test]
-fn jk_seeded_from_known_srtt() {
-    let jk = JacobsonKarels::new(Some(Duration::from_millis(500)), Duration::from_secs(600));
-    assert_eq!(jk.srtt(), Duration::from_millis(500));
+fn jk_has_no_rto_before_a_sample() {
+    let jk = JacobsonKarels::new(Duration::from_secs(600));
+    assert_eq!((jk.srtt(), jk.rto()), (None, None));
 }
 
 #[test]
 fn jk_rto_includes_variance() {
-    let mut jk = JacobsonKarels::new(None, Duration::from_secs(600));
+    let mut jk = JacobsonKarels::new(Duration::from_secs(600));
     jk.update(Duration::from_millis(100));
     // After first sample: SRTT=100ms, RTTVAR=50ms.
     // RTO = SRTT + max(1ms, 4*RTTVAR) = 100 + 200 = 300ms.
-    assert_eq!(jk.rto(), Duration::from_millis(300));
+    assert_eq!(jk.rto(), Some(Duration::from_millis(300)));
 }
 
 #[test]
 fn jk_rto_capped_at_max_rto() {
-    let mut jk = JacobsonKarels::new(None, Duration::from_secs(10));
+    let mut jk = JacobsonKarels::new(Duration::from_secs(10));
     jk.update(Duration::from_secs(5));
     // RTO = 5 + max(0.001, 4*2.5) = 5 + 10 = 15s, capped at 10s.
-    assert_eq!(jk.rto(), Duration::from_secs(10));
+    assert_eq!(jk.rto(), Some(Duration::from_secs(10)));
 }
-
 #[test]
 fn jk_convergence() {
-    let mut jk = JacobsonKarels::new(None, Duration::from_secs(600));
+    let mut jk = JacobsonKarels::new(Duration::from_secs(600));
     // Feed steady 100ms samples.
     for _ in 0..20 {
         jk.update(Duration::from_millis(100));
     }
     // SRTT should converge near 100ms.
-    let srtt = jk.srtt().as_millis();
+    let srtt = jk.srtt().expect("measured").as_millis();
     assert!((95..=105).contains(&srtt), "SRTT={srtt}ms");
 }
 

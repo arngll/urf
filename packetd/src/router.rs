@@ -85,8 +85,14 @@ const POLL: Duration = Duration::from_millis(200);
 /// ports are up to send it.
 const FIRST_BROADCAST: Duration = Duration::from_secs(2);
 
-/// T1's floor and ceiling for a circuit.
-const MIN_RTO: Duration = Duration::from_secs(3);
+/// T1's floor for a circuit, and what it is before a round trip is
+/// measured.  A far end may hold its acknowledgment for its T2 before
+/// sending it on its own, and a T1 shorter than that sends the last
+/// frame of every burst again: LinBPQ holds it for L4DELAY, 10 s by
+/// default (config.c), Linux for 5 s (NR_DEFAULT_T2) and JNOS2 for
+/// 3 s (Nr4acktime).  The floor is the longest of them.
+const MIN_RTO: Duration = Duration::from_secs(10);
+/// T1's ceiling for a circuit, however far it backs off.
 const MAX_RTO: Duration = Duration::from_secs(600);
 
 /// What our RTT messages say we are.
@@ -399,7 +405,6 @@ impl Router {
                 paclen: NonZeroUsize::from(config.paclen),
                 n2: config.n2,
                 ack_delay: config.ack_delay,
-                srtt: None,
                 min_rto: MIN_RTO,
                 max_rto: MAX_RTO,
             },
