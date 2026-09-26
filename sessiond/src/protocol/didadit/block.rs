@@ -131,7 +131,6 @@ impl Block {
     }
 }
 
-/// Metadata exchanged in the INFO block.
 /// An MD5 digest as the wire writes it: thirty-two hex digits in
 /// either case.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,6 +162,7 @@ impl std::fmt::Display for Digest {
     }
 }
 
+/// Metadata exchanged in the INFO block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct InfoFields {
     /// Name of the file being transferred.
