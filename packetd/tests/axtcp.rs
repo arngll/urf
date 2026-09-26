@@ -108,7 +108,6 @@ fn a_call_crosses_two_axudp_peered_over_tcp() {
 /// port.  The host's SABM reaches the station behind `axudp`, and its
 /// UA comes back the same way.
 #[test]
-#[ignore = "specifies axudp's KISS channel"]
 fn a_kiss_host_on_axudp_is_answered_by_the_station_behind_it() {
     use std::io::{Read, Write};
 

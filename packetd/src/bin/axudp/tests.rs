@@ -38,7 +38,7 @@ fn fend_and_fesc_are_escaped_on_a_stream_and_read_back_as_themselves() {
 #[test]
 fn a_frame_on_a_stream_is_fend_the_frame_and_its_trailer_fend() {
     assert_eq!(
-        on_stream(b"123456789"),
+        fended(&Framing::Trailer.body(b"123456789")),
         b"\xc0123456789\x6e\x90\xc0".to_vec()
     );
 }
@@ -49,12 +49,12 @@ fn frames_read_off_a_stream_are_whole_however_it_arrives() {
     let corrupt = b"\xc0123456780\x6e\x90\xc0";
     let stream: Vec<u8> = [&good[..], &corrupt[..], &good[..]].concat();
     for piece in [1, 2, 5, stream.len()] {
-        let mut kiss = Kiss;
+        let mut codec = Delimited(Framing::Trailer);
         let mut buf = BytesMut::new();
         let mut frames = Vec::new();
         for chunk in stream.chunks(piece) {
             buf.extend_from_slice(chunk);
-            while let Some(frame) = kiss.decode(&mut buf).unwrap() {
+            while let Some(frame) = codec.decode(&mut buf).unwrap() {
                 frames.push(frame);
             }
         }
@@ -70,10 +70,34 @@ fn frames_read_off_a_stream_are_whole_however_it_arrives() {
 #[test]
 fn the_codec_writes_what_it_reads() {
     let mut out = BytesMut::new();
-    Kiss.encode(b"123456789", &mut out).unwrap();
+    Delimited(Framing::Trailer)
+        .encode(b"123456789", &mut out)
+        .unwrap();
     assert_eq!(&out[..], b"\xc0123456789\x6e\x90\xc0");
-    assert_eq!(Kiss.decode(&mut out).unwrap(), Some(b"123456789".to_vec()));
-    assert_eq!(Kiss.decode(&mut out).unwrap(), None);
+    assert_eq!(
+        Delimited(Framing::Trailer).decode(&mut out).unwrap(),
+        Some(b"123456789".to_vec())
+    );
+    assert_eq!(Delimited(Framing::Trailer).decode(&mut out).unwrap(), None);
+}
+
+#[test]
+fn a_kiss_data_frame_is_fend_the_port_zero_command_the_frame_fend() {
+    assert_eq!(
+        fended(&Framing::Kiss.body(b"a\xc0b")),
+        b"\xc0\x00a\xdb\xdcb\xc0".to_vec()
+    );
+}
+
+#[test]
+fn only_data_frames_for_port_zero_are_read_off_a_kiss_stream() {
+    // TXDELAY, a frame, a frame for port 1, a data frame with nothing
+    // in it, and another frame.
+    let stream = b"\xc0\x01\x32\xc0\x00first\xc0\xc0\x10other port\xc0\x00\xc0\x00second\xc0";
+    let mut src = BytesMut::from(&stream[..]);
+    let frames: Vec<_> =
+        std::iter::from_fn(|| Delimited(Framing::Kiss).decode(&mut src).unwrap()).collect();
+    assert_eq!(frames, vec![b"first".to_vec(), b"second".to_vec()]);
 }
 
 #[tokio::test]
@@ -83,9 +107,16 @@ async fn a_frame_crosses_two_axudp_peered_over_tcp_each_way() {
         .local_addr()
         .unwrap();
     let unused: SocketAddr = "127.0.0.1:0".parse().unwrap();
-    let slave = Axudp::start(unused, &[("link".into(), Reach::TcpListen(stream_at))], 500)
-        .await
-        .unwrap();
+    let slave = Axudp::start(
+        unused,
+        &[(
+            "link".into(),
+            Reach::Tcp(Side::Listen(stream_at), Framing::Trailer),
+        )],
+        500,
+    )
+    .await
+    .unwrap();
     let payload = |text: &[u8]| modem::TransmitRequest {
         channel: "link".into(),
         modulation: 0,
@@ -104,7 +135,10 @@ async fn a_frame_crosses_two_axudp_peered_over_tcp_each_way() {
 
     let master = Axudp::start(
         unused,
-        &[("link".into(), Reach::TcpConnect(stream_at))],
+        &[(
+            "link".into(),
+            Reach::Tcp(Side::Connect(stream_at), Framing::Trailer),
+        )],
         500,
     )
     .await
@@ -234,9 +268,18 @@ mod properties {
         prop::collection::vec(any::<u8>(), 15..=330)
     }
 
-    fn decode_all(stream: &[u8]) -> Vec<Vec<u8>> {
+    fn framing() -> impl Strategy<Value = Framing> {
+        prop_oneof![Just(Framing::Trailer), Just(Framing::Kiss)]
+    }
+
+    fn decode_all(framing: Framing, stream: &[u8]) -> Vec<Vec<u8>> {
         let mut src = BytesMut::from(stream);
-        std::iter::from_fn(|| Kiss.decode(&mut src).expect("decoding reads memory")).collect()
+        std::iter::from_fn(|| {
+            Delimited(framing)
+                .decode(&mut src)
+                .expect("decoding reads memory")
+        })
+        .collect()
     }
 
     proptest! {
@@ -254,17 +297,25 @@ mod properties {
         }
 
         #[test]
-        fn frames_on_the_stream_decode_in_order(frames in prop::collection::vec(frame(), 1..6)) {
+        fn frames_on_the_stream_decode_in_order(
+            framing in framing(),
+            frames in prop::collection::vec(frame(), 1..6),
+        ) {
             let mut stream = BytesMut::new();
             for frame in &frames {
-                Kiss.encode(frame.as_slice(), &mut stream).expect("encoding writes memory");
+                Delimited(framing)
+                    .encode(frame.as_slice(), &mut stream)
+                    .expect("encoding writes memory");
             }
-            prop_assert_eq!(decode_all(&stream), frames);
+            prop_assert_eq!(decode_all(framing, &stream), frames);
         }
 
         #[test]
-        fn any_stream_decodes_or_is_skipped(bytes in prop::collection::vec(any::<u8>(), 0..1024)) {
-            decode_all(&bytes);
+        fn any_stream_decodes_or_is_skipped(
+            framing in framing(),
+            bytes in prop::collection::vec(any::<u8>(), 0..1024),
+        ) {
+            decode_all(framing, &bytes);
         }
     }
 }

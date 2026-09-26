@@ -2562,7 +2562,11 @@ as LinBPQ's `TCP-Master` and `TCP-Slave` reach one: `--tcp-connect`
 makes it and `--tcp-listen` takes it, each frame on the stream is a
 KISS frame of its bytes and trailer, the connection is made again when
 lost, and a frame transmitted while there is none is refused
-(`tests/axtcp.rs`, ukza-mho.3).
+(`tests/axtcp.rs`, ukza-mho.3).  `--kiss-listen` serves a channel to
+a KISS host as a KISS TNC's TCP port does, JNOS2's `winrpr` interface
+being one: each frame is a KISS data frame for TNC port 0, with no
+trailer, and a KISS command or a frame for another port is dropped
+(ukza-831.97).
 
 That shared wire form is what lets `tests/linbpq.rs` put ukza
 against LinBPQ itself, the switch these protocols came from: ukza's

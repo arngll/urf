@@ -36,6 +36,14 @@
 //! FESC escaped, FEND.  The connection is made again when it is lost,
 //! and a frame transmitted while there is none is refused, since
 //! LinBPQ drops one then (ukza-mho.3).
+//!
+//! A channel may instead serve a KISS host over TCP, as a KISS TNC's
+//! TCP port does: the host connects, as JNOS2's `winrpr` interface and
+//! Direwolf's KISS clients do.  There each frame is a KISS data frame,
+//! FEND, the command byte for TNC port 0, the frame's bytes escaped,
+//! FEND, with no trailer, since a TNC checks the FCS on the air.  A
+//! command byte that is not a data frame on port 0 sets a TNC up or
+//! names another port, and what it holds is dropped.
 
 // tonic returns Result<Response<T>, Status>, and Status is large.
 // That is tonic's shape, not ours, and every handler here returns one.
@@ -83,6 +91,9 @@ const FESC: u8 = 0xDB;
 const TFEND: u8 = 0xDC;
 const TFESC: u8 = 0xDD;
 
+/// KISS's command byte for a data frame on TNC port 0.
+const DATA: u8 = 0x00;
+
 /// How long a TCP channel waits before connecting again.
 const RECONNECT: Duration = Duration::from_secs(5);
 
@@ -118,29 +129,69 @@ fn unescaped(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A frame as LinBPQ's AX/TCP writes it to the stream.
-fn on_stream(frame: &[u8]) -> Vec<u8> {
+/// What a frame is on the wire to a peer, before any escaping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Framing {
+    /// The frame and its CRC-16/X.25 trailer: LinBPQ's and ax25ipd's,
+    /// in a datagram or on LinBPQ's AX/TCP stream.
+    Trailer,
+    /// A KISS data frame: the command byte for TNC port 0, then the
+    /// frame.
+    Kiss,
+}
+
+impl Framing {
+    /// `frame` as this framing puts it on the wire.
+    fn body(self, frame: &[u8]) -> Vec<u8> {
+        match self {
+            Self::Trailer => with_trailer(frame),
+            Self::Kiss => [&[DATA][..], frame].concat(),
+        }
+    }
+
+    /// The frame in `body`, if it holds one.
+    fn frame_in(self, body: &[u8]) -> Option<&[u8]> {
+        match self {
+            Self::Trailer => frame_in(body),
+            Self::Kiss => match body.split_first() {
+                Some((&DATA, frame)) if !frame.is_empty() => Some(frame),
+                _ => None,
+            },
+        }
+    }
+
+    /// What [`body`](Self::body) adds to a frame.
+    fn adds(self) -> &'static str {
+        match self {
+            Self::Trailer => "the trailer",
+            Self::Kiss => "the command byte",
+        }
+    }
+}
+
+/// `body` KISS-escaped between FENDs, as it goes on a stream.
+fn fended(body: &[u8]) -> Vec<u8> {
     let mut out = vec![FEND];
-    out.extend(escaped(&with_trailer(frame)));
+    out.extend(escaped(body));
     out.push(FEND);
     out
 }
 
-/// LinBPQ's AX/TCP framing: a datagram, KISS-escaped, between FENDs.
-/// Decoding takes each FEND-delimited piece as it completes and hands
-/// on the frames whose trailer agrees; a keepalive or a corrupt frame
-/// between FENDs is skipped, and what follows the last FEND waits
-/// for more.
-struct Kiss;
+/// A stream of frames between FENDs, each framed as its [`Framing`]
+/// says.  Decoding takes each FEND-delimited piece as it completes and
+/// hands on the frames in it; a keepalive, a corrupt frame or a KISS
+/// command between FENDs is skipped, and what follows the last FEND
+/// waits for more.
+struct Delimited(Framing);
 
-impl Decoder for Kiss {
+impl Decoder for Delimited {
     type Item = Vec<u8>;
     type Error = std::io::Error;
 
     fn decode(&mut self, src: &mut BytesMut) -> Result<Option<Vec<u8>>, std::io::Error> {
         while let Some(end) = src.iter().position(|&b| b == FEND) {
             let between = src.split_to(end + 1);
-            if let Some(frame) = frame_in(&unescaped(&between[..end])) {
+            if let Some(frame) = self.0.frame_in(&unescaped(&between[..end])) {
                 return Ok(Some(frame.to_vec()));
             }
         }
@@ -148,11 +199,11 @@ impl Decoder for Kiss {
     }
 }
 
-impl Encoder<&[u8]> for Kiss {
+impl Encoder<&[u8]> for Delimited {
     type Error = std::io::Error;
 
     fn encode(&mut self, frame: &[u8], dst: &mut BytesMut) -> Result<(), std::io::Error> {
-        dst.extend_from_slice(&on_stream(frame));
+        dst.extend_from_slice(&fended(&self.0.body(frame)));
         Ok(())
     }
 }
@@ -207,9 +258,33 @@ struct Args {
     #[arg(long = "tcp-listen", value_parser = parse_peer)]
     tcp_listens: Vec<(String, SocketAddr)>,
 
-    /// The largest frame a peer reads, trailer included.
+    /// A channel whose peer is a KISS host that connects over TCP, as
+    /// `name=address:port` to listen on, as a KISS TNC's TCP port does.
+    #[arg(long = "kiss-listen", value_parser = parse_peer)]
+    kiss_listens: Vec<(String, SocketAddr)>,
+
+    /// The largest frame a peer reads, with what its framing adds.
     #[arg(long, default_value_t = 500)]
     mtu: usize,
+}
+
+impl Args {
+    /// Every channel the arguments name, and how its peer is reached.
+    fn channels(&self) -> Vec<(String, Reach)> {
+        let tcp = |named: &[(String, SocketAddr)], side: fn(SocketAddr) -> Side, framing| {
+            named
+                .iter()
+                .map(move |(name, addr)| (name.clone(), Reach::Tcp(side(*addr), framing)))
+                .collect::<Vec<_>>()
+        };
+        self.peers
+            .iter()
+            .map(|(name, addr)| (name.clone(), Reach::Udp(*addr)))
+            .chain(tcp(&self.tcp_connects, Side::Connect, Framing::Trailer))
+            .chain(tcp(&self.tcp_listens, Side::Listen, Framing::Trailer))
+            .chain(tcp(&self.kiss_listens, Side::Listen, Framing::Kiss))
+            .collect()
+    }
 }
 
 fn parse_peer(text: &str) -> Result<(String, SocketAddr), String> {
@@ -221,10 +296,27 @@ fn parse_peer(text: &str) -> Result<(String, SocketAddr), String> {
 enum Reach {
     /// Datagrams to and from this address.
     Udp(SocketAddr),
-    /// A TCP connection this end makes to the address.
-    TcpConnect(SocketAddr),
-    /// A TCP connection the peer makes to this address.
-    TcpListen(SocketAddr),
+    /// A TCP connection, and how frames cross it.
+    Tcp(Side, Framing),
+}
+
+/// Which end of a TCP connection makes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    /// This end connects to the address.
+    Connect(SocketAddr),
+    /// The peer connects to this address.
+    Listen(SocketAddr),
+}
+
+impl Side {
+    /// Ready to make or take the connection: a listener is bound.
+    async fn connecting(self) -> std::io::Result<Connecting> {
+        Ok(match self {
+            Self::Connect(addr) => Connecting::To(addr),
+            Self::Listen(addr) => Connecting::From(TcpListener::bind(addr).await?),
+        })
+    }
 }
 
 /// How a channel sends to its peer.
@@ -235,7 +327,17 @@ enum Peer {
     Tcp {
         outbox: mpsc::Sender<Vec<u8>>,
         connected: Arc<AtomicBool>,
+        framing: Framing,
     },
+}
+
+impl Peer {
+    fn framing(&self) -> Framing {
+        match self {
+            Self::Udp(_) => Framing::Trailer,
+            Self::Tcp { framing, .. } => *framing,
+        }
+    }
 }
 
 /// A channel: the peer it is, and what has been received on it.
@@ -295,36 +397,27 @@ impl Axudp {
         let mut built = BTreeMap::new();
         for (name, reach) in channels {
             let (received, _) = broadcast::channel(CHANNEL_DEPTH);
-            let connecting = match *reach {
-                Reach::Udp(addr) => {
-                    built.insert(
+            let peer = match *reach {
+                Reach::Udp(addr) => Peer::Udp(addr),
+                Reach::Tcp(side, framing) => {
+                    let (outbox, pending) = mpsc::channel(CHANNEL_DEPTH);
+                    let connected = Arc::new(AtomicBool::new(false));
+                    tokio::spawn(stream(
                         name.clone(),
-                        Channel {
-                            peer: Peer::Udp(addr),
-                            received,
-                        },
-                    );
-                    continue;
+                        side.connecting().await?,
+                        framing,
+                        pending,
+                        Arc::clone(&connected),
+                        received.clone(),
+                    ));
+                    Peer::Tcp {
+                        outbox,
+                        connected,
+                        framing,
+                    }
                 }
-                Reach::TcpConnect(addr) => Connecting::To(addr),
-                Reach::TcpListen(addr) => Connecting::From(TcpListener::bind(addr).await?),
             };
-            let (outbox, pending) = mpsc::channel(CHANNEL_DEPTH);
-            let connected = Arc::new(AtomicBool::new(false));
-            tokio::spawn(stream(
-                name.clone(),
-                connecting,
-                pending,
-                Arc::clone(&connected),
-                received.clone(),
-            ));
-            built.insert(
-                name.clone(),
-                Channel {
-                    peer: Peer::Tcp { outbox, connected },
-                    received,
-                },
-            );
+            built.insert(name.clone(), Channel { peer, received });
         }
         let this = Arc::new(Self {
             socket,
@@ -383,6 +476,7 @@ impl Axudp {
 async fn stream(
     name: String,
     connecting: Connecting,
+    framing: Framing,
     mut outbox: mpsc::Receiver<Vec<u8>>,
     connected: Arc<AtomicBool>,
     received: broadcast::Sender<modem::Frame>,
@@ -400,7 +494,7 @@ async fn stream(
         tracing::info!(channel = %name, "connected");
         connected.store(true, Ordering::SeqCst);
         let (reader, mut writer) = stream.into_split();
-        let mut frames = FramedRead::new(reader, Kiss);
+        let mut frames = FramedRead::new(reader, Delimited(framing));
         loop {
             tokio::select! {
                 frame = frames.next() => match frame {
@@ -447,11 +541,13 @@ impl Modem for Arc<Axudp> {
         let Some(channel) = self.channels.get(&request.channel) else {
             return Ok(refused(format!("unknown channel: '{}'", request.channel)));
         };
-        let framed = with_trailer(&request.payload);
+        let framing = channel.peer.framing();
+        let framed = framing.body(&request.payload);
         if framed.len() > self.mtu {
             return Ok(refused(format!(
-                "{} bytes with the trailer, and the peer reads {}",
+                "{} bytes with {}, and the peer reads {}",
                 framed.len(),
+                framing.adds(),
                 self.mtu
             )));
         }
@@ -465,11 +561,13 @@ impl Modem for Arc<Axudp> {
                     Err(e) => Ok(refused(e.to_string())),
                 }
             }
-            Peer::Tcp { outbox, connected } => {
+            Peer::Tcp {
+                outbox, connected, ..
+            } => {
                 if !connected.load(Ordering::SeqCst) {
                     return Ok(refused("the TCP peer is not connected".into()));
                 }
-                match outbox.try_send(on_stream(&request.payload)) {
+                match outbox.try_send(fended(&framed)) {
                     Ok(()) => Ok(accepted()),
                     Err(_) => Ok(refused("the TCP peer is not keeping up".into())),
                 }
@@ -537,23 +635,9 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
     let args = Args::parse();
-    let channels: Vec<(String, Reach)> = args
-        .peers
-        .iter()
-        .map(|(name, addr)| (name.clone(), Reach::Udp(*addr)))
-        .chain(
-            args.tcp_connects
-                .iter()
-                .map(|(name, addr)| (name.clone(), Reach::TcpConnect(*addr))),
-        )
-        .chain(
-            args.tcp_listens
-                .iter()
-                .map(|(name, addr)| (name.clone(), Reach::TcpListen(*addr))),
-        )
-        .collect();
+    let channels = args.channels();
     if channels.is_empty() {
-        anyhow::bail!("a channel is needed: --peer, --tcp-connect or --tcp-listen");
+        anyhow::bail!("a channel is needed: --peer, --tcp-connect, --tcp-listen or --kiss-listen");
     }
     let axudp = Axudp::start(args.bind, &channels, args.mtu).await?;
     tracing::info!(
