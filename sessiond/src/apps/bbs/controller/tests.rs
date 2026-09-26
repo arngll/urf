@@ -572,6 +572,30 @@ async fn set_homebbs() {
     assert_eq!(profile.homebbs, message::At::new("N7LEM.#WA.USA.NOAM"));
 }
 
+#[ignore = "usrv-6so.199"]
+#[tokio::test]
+async fn the_home_bbs_a_user_sets_is_kept_while_the_white_pages_are_not_broadcast() {
+    let (messages, profiles, wp) = test_stores();
+    let bbs = Bbs::new(
+        who("N7LEM"),
+        false,
+        Mail {
+            messages: messages.clone(),
+            profiles: profiles.clone(),
+            wp: wp.clone(),
+            forward: tests_support::forward_for(&messages, &profiles, &wp, &tests_support::hadr()),
+            config: test_config(),
+            clock: Clock::fixed(tests_support::NOW),
+        },
+    )
+    .unwrap();
+    bbs.set_homebbs(&message::At::new("N7LEM.#WA.USA.NOAM").unwrap()).unwrap();
+    assert_eq!(
+        wp.lookup_homebbs(&who("N7LEM")).unwrap(),
+        message::At::new("N7LEM.#WA.USA.NOAM")
+    );
+}
+
 #[tokio::test]
 async fn set_qth() {
     let (bbs, _) = test_bbs("N7LEM");

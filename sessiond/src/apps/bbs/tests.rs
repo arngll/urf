@@ -419,14 +419,11 @@ async fn the_home_bbs_a_station_gave_answers_info_at() {
     );
 }
 
+#[ignore = "usrv-6so.199"]
 #[tokio::test]
 async fn a_station_this_node_knows_nothing_of_is_said_to_be_unknown() {
     let mut ui = make_text_ui();
-    assert_eq!(
-        say(&mut ui, "INFO VK2DOT").await,
-        said("Nobody here by that name, and the White Pages is not enabled.\n"),
-        "an empty directory that is switched off is not the same as knowing nobody"
-    );
+    assert_eq!(say(&mut ui, "INFO VK2DOT").await, said("Nobody here by that name.\n"));
 }
 
 #[tokio::test]

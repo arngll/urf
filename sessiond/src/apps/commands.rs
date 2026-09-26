@@ -262,6 +262,13 @@ pub(crate) fn cmd_fwdstat(cfg: &station::Config, hadr: &crate::store::hadr::Hand
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[ignore = "usrv-6so.199"]
+    #[test]
+    fn the_white_pages_answer_while_they_are_not_broadcast() {
+        let wp = crate::store::wp::Handle::open(std::path::Path::new(":memory:"), false).unwrap();
+        assert_eq!(cmd_wp(&wp, None), Ok(WpResult::Summary { record_count: 0 }));
+    }
     use crate::core::transport::Protocol;
 
     #[test]

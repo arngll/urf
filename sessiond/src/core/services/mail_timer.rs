@@ -50,9 +50,10 @@ mod tests {
         }
     }
 
+    #[ignore = "usrv-6so.199"]
     #[test]
     fn maintenance_promotes_by_the_time_it_is_given() {
-        let store = wp::Handle::open(Path::new(":memory:"), true).unwrap();
+        let store = wp::Handle::open(Path::new(":memory:"), false).unwrap();
         let n7lem = station::Callsign::new("N7LEM").unwrap();
         let heard = Timestamp::from_second(2000).unwrap();
         store

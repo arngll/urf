@@ -807,6 +807,130 @@ mod tests {
         cancel.cancel();
     }
 
+    #[ignore = "usrv-6so.199"]
+    #[tokio::test]
+    async fn a_sender_is_seen_while_the_white_pages_are_not_broadcast() {
+        let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
+            crate::store::open_stores(&test_config()).expect("open test stores");
+        let engine = crate::mail::ForwardEngine::new(vec![], station::Id::parse("N7LEM").unwrap());
+        let cancel = CancellationToken::new();
+        let forward = spawn_test_fwd(
+            engine,
+            HousekeepingConfig::default(),
+            messages,
+            profiles,
+            wp.clone(),
+            hadr,
+            cancel.clone(),
+        );
+
+        forward
+            .receive_message(delivery(
+                message::Type::Personal,
+                "N7LEM",
+                "NOAM",
+                "BID1",
+                "Test",
+                b"Hello",
+            ))
+            .await
+            .unwrap();
+        let seen = wp
+            .lookup(&station::Callsign::new("VK2DOT").unwrap())
+            .unwrap()
+            .map(|record| (record.seen_count, record.last_seen));
+        assert_eq!(seen, Some((1, Some(Timestamp::constant(1_700_000_000, 0)))));
+
+        cancel.cancel();
+    }
+
+    #[tokio::test]
+    async fn a_white_pages_update_is_not_taken_while_the_white_pages_are_not_broadcast() {
+        let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
+            crate::store::open_stores(&test_config()).expect("open test stores");
+        let engine = crate::mail::ForwardEngine::new(vec![], station::Id::parse("N7LEM").unwrap());
+        let cancel = CancellationToken::new();
+        let forward = spawn_test_fwd(
+            engine,
+            HousekeepingConfig::default(),
+            messages,
+            profiles,
+            wp.clone(),
+            hadr,
+            cancel.clone(),
+        );
+
+        forward
+            .receive_message(delivery(
+                message::Type::Bulletin,
+                "WP",
+                "WW",
+                "BID2",
+                "WP Update",
+                b"On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n",
+            ))
+            .await
+            .unwrap();
+        assert_eq!(wp.lookup(&station::Callsign::new("N7LEM").unwrap()).unwrap(), None);
+
+        cancel.cancel();
+    }
+
+    #[ignore = "usrv-6so.199"]
+    #[tokio::test]
+    async fn a_home_bbs_the_white_pages_know_routes_while_they_are_not_broadcast() {
+        use crate::types::config::{AtCall, ForwardRemoteConfig};
+
+        let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
+            crate::store::open_stores(&test_config()).expect("open test stores");
+        let partner = station::Id::parse("AB8PA-1").unwrap();
+        let engine = crate::mail::ForwardEngine::new(
+            vec![ForwardRemoteConfig {
+                at_calls: vec![AtCall::Named(message::At::new("AB8PA").unwrap())],
+                ..ForwardRemoteConfig::new(partner.clone())
+            }],
+            station::Id::parse("AB8PB").unwrap(),
+        );
+        wp.update(
+            &station::Callsign::new("KD8XYZ").unwrap(),
+            crate::types::wp::Type::Guessed,
+            &crate::types::wp::UpdateInfo {
+                homebbs: message::At::new("AB8PA"),
+                ..Default::default()
+            },
+            Timestamp::constant(1_699_000_000, 0),
+        )
+        .unwrap();
+        let reply = messages
+            .create_message(
+                crate::test_util::header(
+                    0,
+                    message::Type::Personal,
+                    "KD8QQQ",
+                    "KD8XYZ",
+                    "Re: Playground test two",
+                    Timestamp::constant(1_700_000_000, 0),
+                ),
+                "Thanks, got it.",
+            )
+            .unwrap();
+        let cancel = CancellationToken::new();
+        let forward = spawn_test_fwd(
+            engine,
+            HousekeepingConfig::default(),
+            messages.clone(),
+            profiles,
+            wp,
+            hadr,
+            cancel.clone(),
+        );
+
+        forward.route_pending().await.unwrap();
+        assert_eq!(messages.pending_for_remote(&partner).unwrap(), vec![reply]);
+
+        cancel.cancel();
+    }
+
     #[tokio::test]
     async fn fwd_confirm_sent_via_forward_handle() {
         use crate::types::config::ForwardRemoteConfig;
