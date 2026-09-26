@@ -49,7 +49,6 @@ fn check(input: Value, blocked: bool) {
 }
 
 #[test]
-#[ignore]
 fn verification_requires_successful_gates_and_build_processes() {
     check(records(), false);
     for index in 0..7 {

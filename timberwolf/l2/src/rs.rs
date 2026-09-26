@@ -7,6 +7,8 @@
 //!
 //! FX.25 and CCSDS use fcr=1, prim=1. IL2P uses fcr=0, prim=1.
 //! All over GF(2^8) with primitive polynomial 0x11d.
+//!
+//! Design: [RS correction boundary](../../docs/design/rs-boundary.md)
 
 use std::ops::Range;
 

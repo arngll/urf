@@ -35,13 +35,11 @@ fn compare(data: Value, status: i32, violations: Value) {
 }
 
 #[test]
-#[ignore]
 fn agreeing_decoders_pass() {
     compare(report(), 0, json!([]));
 }
 
 #[test]
-#[ignore]
 fn a_mismatch_blocks() {
     let mut data = report();
     data["codes"][0]["mismatches"] = json!([{
@@ -58,13 +56,11 @@ fn a_mismatch_blocks() {
 }
 
 #[test]
-#[ignore]
 fn a_report_without_codes_blocks() {
     compare(json!({"codes": []}), 2, json!(["invalid rs report"]));
 }
 
 #[test]
-#[ignore]
 fn a_malformed_report_blocks() {
     compare(json!({}), 2, json!(["invalid rs report"]));
 }

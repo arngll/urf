@@ -9,6 +9,7 @@
                   | .suggested_replacement // empty] | .[0] // null)}]
       | unique),
     il2p: ([.[] | select(.reason == "il2p")] | first | del(.reason)),
+    rs: ([.[] | select(.reason == "rs")] | first | del(.reason)),
     metrics: ([.[] | select(.reason == "metrics")] | first | del(.reason)),
     tla_tests: ([.[] | select(.reason == "tla_tests")] | first | del(.reason)),
     tla: ([.[] | select(.reason == "tla")] | first | del(.reason)),
@@ -24,6 +25,7 @@
                       | {name, exec_time, stdout}]}
   } | .blocked = ((.clippy | length) > 0 or .tests.failed > 0
       or .il2p.status != 0 or .il2p.report.blocked != false
+      or .rs.status != 0 or .rs.report.blocked != false
       or .metrics.status != 0 or .metrics.report.blocked != false
       or .tla_tests.status != 0 or .tla_tests.report.blocked != false
       or .tla.status != 0 or .tla.report.blocked != false

@@ -212,6 +212,7 @@ yet written are tracked under timberwolf-z1r.
 | Decode count | WA8LMF TNC test CD, KK4HEJ measured-SNR tracks | `decode.sh` | No track decodes fewer frames; FCS-valid frames that pass the AX.25 parser count, including frames absent from the reference. |
 | Channel | seeded AWGN, offset, drift | `channel.sh` | No modem loses frames at any SNR point of its baseline curve; no wrong frame passes FCS. |
 | IL2P differential | KK4HEJ il2p-test | `il2p.sh` | Every seeded packet encodes byte-identically (disputed PIDs and callsigns as il2p-test's Type 0), each coder decodes the other's output, and at every BER step timberwolf decodes every trial il2p-test decodes. |
+| RS differential | KK4HEJ rs-test | `rs.sh` | At every error count up to the parity count, rs-test's decoder and timberwolf's both fail or correct each seeded IL2P and FX.25 block (at most 16 parity symbols) to the same codeword. |
 | Coverage | cargo-llvm-cov | `coverage.sh --check` | The total never drops; no file drops more than 0.5 points; a new file has at least 80% lines. |
 | Metrics | rust-stats-generator | `metrics.sh` | No existing function's cyclomatic or cognitive complexity rises (its length may grow); a new function stays at or under 10, 15 and 60 lines; exact clones do not increase. |
 | Properties | proptest | `proptests.sh` | Every framing and FEC encode/decode pair round-trips and never panics, 1024 cases minimum; DSP blocks match their references within a stated tolerance. |
