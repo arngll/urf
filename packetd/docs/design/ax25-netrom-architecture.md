@@ -1218,9 +1218,9 @@ which port the hop belongs to (for cross-port digipeat tracking).
 
 The digipeat function only modifies the frame — it does not decide
 where to transmit.  The switch determines the output:
-- **Same-port**: transmit back on the receiving port.
-- **Cross-port**: transmit on the port the next address belongs to
-  (`id_to_port`).
+- **Same-port**: the last hop repeated is the receiving port's.
+- **Cross-port**: transmit on the port the last hop repeated belongs
+  to (`id_to_port`): that is the station that transmits it.
 
 #### `arngll::frame`
 
@@ -2855,11 +2855,11 @@ forwards them to the modem.
 2. AX.25 path:
    a. **Digipeat**: `while digipeat(&mut frame, all_ids)` — marks
       all consecutive hops that belong to any of our ports without
-      intermediate RF transmission.  Tracks the output port (last
-      port whose identity matched).  Cross-port digipeating falls
-      out naturally from the precomputed `id_to_port` map.
+      intermediate RF transmission, and remembers the last hop it
+      marked.  Cross-port digipeating falls out naturally from the
+      precomputed `id_to_port` map.
    b. If digipeated and the frame is not for us: retransmit on the
-      output port.
+      port `repeats_to` names.
    c. If `dst_id` is one of our identities, or `(src, dst)` is a link
       this station holds, and the path is fully traversed
       (`path_complete`): `dispatch_to_link` on the destination's port,
@@ -2909,12 +2909,12 @@ forwards them to the modem.
 
    Where a repeated frame goes next is the port the operator said
    this one repeats to (`digipeat-to`, BPQ's cross-port
-   digipeating), else the port answering to the callsign it was
-   addressed through, which may be another, else back out the one
-   that heard it.  A station between two radios, or between two
-   point-to-point links, needs the first: what it hears on one it
-   repeats on the other, and the reverse path comes back the same
-   way because each port names the other.
+   digipeating), else the port answering to the last hop repeated,
+   the station that transmits it, which may be another.  A station
+   between two radios, or between two point-to-point links, needs
+   the first: what it hears on one it repeats on the other, and the
+   reverse path comes back the same way because each port names the
+   other.
 3. ARNGLL path: `relay(info, mac.hamaddrs())` → transmit on port.
    `generate_ack(info, raw)` → transmit on port.
 

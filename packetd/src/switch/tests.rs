@@ -2000,6 +2000,30 @@ fn routing_cross_port_retransmit() {
 }
 
 #[test]
+fn a_frame_repeated_through_hops_on_two_ports_leaves_by_the_last_hops_port() {
+    let (handle, _mgmt_rx, vhf_rx, uhf_rx) = test_two_port_handle("NJ7P", &[], "VK3XX", &[]);
+    let frame = Frame::command_u(
+        test_id("OTHER"),
+        test_id("N7LEM"),
+        protocol::ax25::frame::UnnumberedKind::Ui,
+        protocol::ax25::Poll::NoPoll,
+    )
+    .with_digipeaters(&[test_id("NJ7P"), test_id("VK3XX")]);
+    let raw = frame.encode();
+
+    handle.route_frame(UHF, &raw);
+
+    let mut expected = raw.to_vec();
+    expected[20] |= 0x80;
+    expected[27] |= 0x80;
+    assert_eq!(uhf_rx.try_recv().map(|b| b.to_vec()), Ok(expected));
+    assert_eq!(
+        vhf_rx.try_recv(),
+        Err(crossbeam_channel::TryRecvError::Empty)
+    );
+}
+
+#[test]
 fn an_owner_is_named_in_lowercase_for_logs_and_metrics() {
     assert_eq!(Owner::Netrom.name(), "netrom");
     assert_eq!(Owner::Rose.to_string(), "rose");

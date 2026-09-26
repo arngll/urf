@@ -848,27 +848,12 @@ impl Handle {
     /// digipeating).  Consecutive hops that belong to us are consumed
     /// without intermediate RF transmission.
     ///
-    /// Where the frame goes next: the port the operator said this one
-    /// repeats to, if any, which is what a station between two radios
-    /// wants; else the port answering to the callsign it was
-    /// addressed through, which may be another; else back out the one
-    /// that heard it.
+    /// Where the frame goes next is [`Handle::repeats_to`].
     fn route_ax25(&self, port_id: port::Id, mut frame: protocol::ax25::Addressed) {
         // Consume all consecutive hops that belong to any of our ports.
-        let mut output_port = self
-            .shared
-            .ports
-            .get(&port_id)
-            .and_then(|hearing| hearing.digipeat_to())
-            .unwrap_or(port_id);
-        let mut digipeated = false;
+        let mut last_hop = None;
         while let Some(matched_id) = frame.digipeat(&self.shared.all_ids) {
-            if output_port == port_id
-                && let Some(&pid) = self.shared.id_to_port.get(&matched_id)
-            {
-                output_port = pid;
-            }
-            digipeated = true;
+            last_hop = Some(matched_id);
         }
 
         let path_done = frame.path_complete();
@@ -896,8 +881,10 @@ impl Handle {
         }
 
         // Retransmit if we digipeated but the frame isn't for us here.
-        if digipeated && !for_us {
-            self.transmit_on_port(output_port, frame.encode());
+        if let Some(hop) = last_hop
+            && !for_us
+        {
+            self.transmit_on_port(self.repeats_to(port_id, hop), frame.encode());
         }
 
         // Deliver if addressed to us and the path is fully traversed.
@@ -908,6 +895,17 @@ impl Handle {
             let link = link.or_else(|| self.lookup_link(&key));
             self.dispatch_to_link(dp, mac, key, link, frame);
         }
+    }
+
+    /// The port a frame heard on `hearing`, whose last hop repeated
+    /// was `hop`, leaves by: the port the operator said the hearing
+    /// one repeats to, if any, which is what a station between two
+    /// radios wants; else the port answering to `hop`, the station
+    /// that transmits it, which may be another.
+    fn repeats_to(&self, hearing: port::Id, hop: station::Id) -> port::Id {
+        self.shared.ports[&hearing]
+            .digipeat_to()
+            .unwrap_or(self.shared.id_to_port[&hop])
     }
 
     /// Hand a UI frame heard on `port_id` to the datagram subscribers.
