@@ -436,7 +436,11 @@ mod tests {
 
     #[test]
     fn load_inbox_returns_personal_messages() {
-        let store = crate::store::message::Handle::open(std::path::Path::new(":memory:")).unwrap();
+        let store = crate::store::message::Handle::open(
+            std::path::Path::new(":memory:"),
+            &crate::test_util::test_call(),
+        )
+        .unwrap();
 
         let hdr = test_header(0, "W1AW", "N7LEM", "Hello");
         store.create_message(hdr, "body text").unwrap();
@@ -457,7 +461,11 @@ mod tests {
 
     #[test]
     fn load_mailbox_bulletin_category() {
-        let store = crate::store::message::Handle::open(std::path::Path::new(":memory:")).unwrap();
+        let store = crate::store::message::Handle::open(
+            std::path::Path::new(":memory:"),
+            &crate::test_util::test_call(),
+        )
+        .unwrap();
 
         let mut hdr = test_header(0, "W1AW", "WX", "Weather report");
         hdr.msg_type = message::Type::Bulletin;
@@ -491,7 +499,11 @@ mod tests {
 
     #[test]
     fn list_mailboxes_includes_inbox_and_categories() {
-        let store = crate::store::message::Handle::open(std::path::Path::new(":memory:")).unwrap();
+        let store = crate::store::message::Handle::open(
+            std::path::Path::new(":memory:"),
+            &crate::test_util::test_call(),
+        )
+        .unwrap();
 
         let mut hdr = test_header(0, "W1AW", "WX", "Weather");
         hdr.msg_type = message::Type::Bulletin;
@@ -510,7 +522,11 @@ mod tests {
 
     #[test]
     fn list_mailboxes_empty_store() {
-        let store = crate::store::message::Handle::open(std::path::Path::new(":memory:")).unwrap();
+        let store = crate::store::message::Handle::open(
+            std::path::Path::new(":memory:"),
+            &crate::test_util::test_call(),
+        )
+        .unwrap();
         let mailboxes = list_mailboxes(&store).unwrap();
         assert_eq!(mailboxes, vec![Mailbox::Inbox]);
     }

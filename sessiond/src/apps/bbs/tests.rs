@@ -446,7 +446,8 @@ async fn a_password_is_the_rest_of_the_line_as_typed() {
 
 #[tokio::test]
 async fn reading_someone_elses_message_is_refused_in_words() {
-    let messages = message_store::Handle::open(Path::new(":memory:")).unwrap();
+    let messages =
+        message_store::Handle::open(Path::new(":memory:"), &crate::test_util::test_call()).unwrap();
     let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
     let wp = wp::Handle::open(Path::new(":memory:")).unwrap();
     let hdr = message::Header {
@@ -565,7 +566,8 @@ async fn sysop_welcome() {
 async fn the_prompt_is_a_line_ending_in_the_angle_bracket_linbpq_waits_for_for_a_partner() {
     let ui = make_text_ui();
     assert_eq!(ui.prompt(), "N7LEM BBS> ");
-    let messages = message_store::Handle::open(Path::new(":memory:")).unwrap();
+    let messages =
+        message_store::Handle::open(Path::new(":memory:"), &crate::test_util::test_call()).unwrap();
     let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
     let wp = wp::Handle::open(Path::new(":memory:")).unwrap();
     let bbs = Bbs::new(
@@ -594,7 +596,8 @@ async fn the_prompt_is_a_line_ending_in_the_angle_bracket_linbpq_waits_for_for_a
 
 #[tokio::test]
 async fn a_forwarding_partners_welcome_opens_with_the_sid_it_is_offered() {
-    let messages = message_store::Handle::open(Path::new(":memory:")).unwrap();
+    let messages =
+        message_store::Handle::open(Path::new(":memory:"), &crate::test_util::test_call()).unwrap();
     let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
     let wp = wp::Handle::open(Path::new(":memory:")).unwrap();
     let bbs = Bbs::new(

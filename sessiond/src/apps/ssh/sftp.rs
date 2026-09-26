@@ -419,7 +419,8 @@ mod tests {
 
     fn seeded() -> (SftpSession, MsgId, MsgId) {
         use crate::types::message::{Header, Id, Type};
-        let store = message::Handle::open(Path::new(":memory:")).unwrap();
+        let store =
+            message::Handle::open(Path::new(":memory:"), &crate::test_util::test_call()).unwrap();
         let header = |msg_type, from: &str, to: &str| Header {
             id: Id(0),
             msg_type,

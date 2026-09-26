@@ -81,7 +81,7 @@ pub fn open_stores(config: &station::Config) -> Result<Stores, StoreError> {
         .and_then(|services| services.heard.as_ref())
         .map_or(mheard::KEEP, |heard| heard.keep);
     let mheard = mheard::Handle::open(&db_path(config, "mheard.db")?, keep)?;
-    let messages = message::Handle::open(&db_path(config, "messages.db")?)?;
+    let messages = message::Handle::open(&db_path(config, "messages.db")?, &config.station.id)?;
     Ok(Stores { profiles, wp, hadr, mheard, messages })
 }
 

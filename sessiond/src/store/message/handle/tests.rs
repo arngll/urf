@@ -9,7 +9,7 @@ fn at(secs: i64) -> Timestamp {
 }
 
 fn test_store() -> Handle {
-    Handle::open(Path::new(":memory:")).unwrap()
+    Handle::open(Path::new(":memory:"), &crate::test_util::test_call()).unwrap()
 }
 
 fn make_header(to: &str, mt: message::Type) -> message::Header {
@@ -171,7 +171,7 @@ fn an_older_store_keeps_its_read_messages_read_when_the_flag_column_goes() {
     .unwrap();
     drop(conn);
 
-    let store = Handle::open(&db_path).unwrap();
+    let store = Handle::open(&db_path, &crate::test_util::test_call()).unwrap();
     assert_eq!(
         store.get_header(message::Id(1)).unwrap().unwrap().read_at,
         Some(Timestamp::constant(1_700_000_000, 0))
@@ -195,7 +195,7 @@ fn corrupt_msg_type_returns_error() {
     // Use a file-backed store so we can corrupt via a second connection.
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("test.db");
-    let store = Handle::open(&db_path).unwrap();
+    let store = Handle::open(&db_path, &crate::test_util::test_call()).unwrap();
     let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
 
     // Corrupt via a second connection.
@@ -477,7 +477,7 @@ fn the_body_length_is_the_length_of_the_body_the_store_was_given() {
 fn an_email_destination_is_stored_with_no_to_and_the_address_at() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("messages.db");
-    let store = Handle::open(&path).unwrap();
+    let store = Handle::open(&path, &crate::test_util::test_call()).unwrap();
     let mut header = make_header("", message::Type::Personal);
     header.dst = message::Destination::Email("John.Doe@Example.com".parse().unwrap());
     let id = store.create_message(header.clone(), "hi").unwrap();
@@ -496,7 +496,7 @@ fn an_email_destination_is_stored_with_no_to_and_the_address_at() {
 fn a_row_with_an_address_in_to_or_at_reads_as_an_email_destination() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("messages.db");
-    let store = Handle::open(&path).unwrap();
+    let store = Handle::open(&path, &crate::test_util::test_call()).unwrap();
     Connection::open(&path)
         .unwrap()
         .execute_batch(
@@ -516,4 +516,41 @@ fn a_row_with_an_address_in_to_or_at_reads_as_an_email_destination() {
         store.get_header(message::Id(3)).unwrap().unwrap().dst,
         crate::test_util::station("N7LEM", "NOAM")
     );
+}
+
+#[ignore = "usrv-6so.201"]
+#[test]
+fn a_message_stored_without_a_bid_is_given_its_number_and_our_call_and_the_bid_is_known() {
+    let store = test_store();
+    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "a").unwrap();
+    assert_eq!(store.get_header(id).unwrap().unwrap().bid, message::Bid::new("1_N7LEM"));
+    assert!(store.has_bid(&message::Bid::new("1_N7LEM").unwrap()).unwrap());
+}
+
+#[ignore = "usrv-6so.201"]
+#[test]
+fn a_store_that_has_messages_without_bids_gives_each_one_when_it_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("test.db");
+    let store = Handle::open(&db_path, &crate::test_util::test_call()).unwrap();
+    let mut named = make_header("WX", message::Type::Bulletin);
+    named.bid = message::Bid::new("5_W1AW");
+    store.create_message(make_header("VK2DOT", message::Type::Personal), "a").unwrap();
+    store.create_message(named, "b").unwrap();
+    drop(store);
+    let conn = Connection::open(&db_path).unwrap();
+    conn.execute_batch(
+        "UPDATE message_headers SET bid = '' WHERE id = 1;\n\
+         DELETE FROM msg_bids WHERE bid = '1_N7LEM';",
+    )
+    .unwrap();
+
+    let store = Handle::open(&db_path, &crate::test_util::test_call()).unwrap();
+    let bid = |id| store.get_header(message::Id(id)).unwrap().unwrap().bid;
+    assert_eq!((bid(1), bid(2)), (message::Bid::new("1_N7LEM"), message::Bid::new("5_W1AW")));
+    assert!(store.has_bid(&message::Bid::new("1_N7LEM").unwrap()).unwrap());
+    let without: i64 = conn
+        .query_row("SELECT COUNT(*) FROM message_headers WHERE bid = ''", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(without, 0);
 }

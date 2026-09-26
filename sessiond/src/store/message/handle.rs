@@ -36,7 +36,7 @@ pub struct Handle {
 impl Handle {
     /// Open (or create) a SQLite message store at `path` and spawn the
     /// actor thread that owns the connection.
-    pub(crate) fn open(path: &Path) -> Result<Self, StoreError> {
+    pub(crate) fn open(path: &Path, _bbs: &station::Id) -> Result<Self, StoreError> {
         let db = DbActor::open(path, MESSAGE_SCHEMA, "msg-store")?;
         let handle = Self { db };
         handle.add_routed_at()?;

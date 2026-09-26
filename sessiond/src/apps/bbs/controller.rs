@@ -686,7 +686,7 @@ pub(crate) mod tests_support {
 
     pub(crate) fn bbs(call: &str, sysop: bool, config: BbsConfig) -> TestBbs {
         let memory = std::path::Path::new(":memory:");
-        let messages = message_store::Handle::open(memory).unwrap();
+        let messages = message_store::Handle::open(memory, &crate::test_util::test_call()).unwrap();
         let profiles = profile::Handle::open(memory).unwrap();
         let wp = crate::store::wp::Handle::open(memory).unwrap();
         let hadr = hadr();

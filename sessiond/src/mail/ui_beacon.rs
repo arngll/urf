@@ -295,7 +295,11 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn the_beacons_say_what_arrived_and_who_has_mail_and_only_that() {
-        let store = message_store::Handle::open(std::path::Path::new(":memory:")).unwrap();
+        let store = message_store::Handle::open(
+            std::path::Path::new(":memory:"),
+            &crate::test_util::test_call(),
+        )
+        .unwrap();
         store
             .create_message(make_header(0, Type::Bulletin, "N7LEM", "WX", "Storm"), "rain")
             .unwrap();

@@ -557,7 +557,8 @@ mod tests {
     fn isp_queue_records_the_poll_time() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("messages.db");
-        let messages = crate::store::message::Handle::open(&path).unwrap();
+        let messages =
+            crate::store::message::Handle::open(&path, &crate::test_util::test_call()).unwrap();
         let mut header = crate::test_util::header(
             0,
             message::Type::Personal,
