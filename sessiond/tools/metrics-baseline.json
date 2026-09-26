@@ -10930,9 +10930,9 @@
     },
     {
       "code_lines": 19,
-      "cognitive_complexity": 1,
+      "cognitive_complexity": 3,
       "containing_type": "",
-      "cyclomatic_complexity": 1,
+      "cyclomatic_complexity": 2,
       "file": "apps/node/mode.rs",
       "name": "factory",
       "root": "src"
@@ -12091,9 +12091,9 @@
     },
     {
       "code_lines": 28,
-      "cognitive_complexity": 4,
+      "cognitive_complexity": 6,
       "containing_type": "impl TextUi",
-      "cyclomatic_complexity": 6,
+      "cyclomatic_complexity": 7,
       "file": "apps/node/text_ui.rs",
       "name": "verify_proof",
       "root": "src"
@@ -17896,9 +17896,9 @@
     },
     {
       "code_lines": 3,
-      "cognitive_complexity": 0,
+      "cognitive_complexity": 1,
       "containing_type": "impl Connector for Double",
-      "cyclomatic_complexity": 1,
+      "cyclomatic_complexity": 2,
       "file": "apps/test_helpers.rs",
       "name": "status",
       "root": "src"
@@ -26806,9 +26806,9 @@
     },
     {
       "code_lines": 25,
-      "cognitive_complexity": 6,
+      "cognitive_complexity": 8,
       "containing_type": "",
-      "cyclomatic_complexity": 4,
+      "cyclomatic_complexity": 5,
       "file": "core/services/beacon.rs",
       "name": "run",
       "root": "src"
@@ -34033,9 +34033,9 @@
     },
     {
       "code_lines": 47,
-      "cognitive_complexity": 29,
+      "cognitive_complexity": 31,
       "containing_type": "",
-      "cyclomatic_complexity": 12,
+      "cyclomatic_complexity": 13,
       "file": "mail/ui_beacon.rs",
       "name": "run",
       "root": "src"
