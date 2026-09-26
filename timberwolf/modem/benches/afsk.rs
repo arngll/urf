@@ -89,19 +89,6 @@ fn bench_demod_with_all_conditioning(c: &mut Criterion) {
     });
 }
 
-fn bench_demod_mueller_muller(c: &mut Criterion) {
-    let samples = afsk_chunk(CHUNK);
-
-    // CorrelatorMM: correlator + Mueller & Müller timing.
-    // Compare to baseline (correlator + DPLL) to see timing recovery cost.
-    c.bench_function("afsk/demod_mm_1024", |b| {
-        let mut d = Afsk1200DemodBuilder::new(SR)
-            .discriminator(DiscriminatorType::CorrelatorMM)
-            .build();
-        b.iter(|| black_box(d.process(&samples)));
-    });
-}
-
 fn bench_demod_envelope(c: &mut Criterion) {
     let samples = afsk_chunk(CHUNK);
 
@@ -250,7 +237,6 @@ criterion_group!(
     bench_demod_with_dc_block,
     bench_demod_with_agc,
     bench_demod_with_all_conditioning,
-    bench_demod_mueller_muller,
     bench_demod_envelope,
     bench_demod_wide_window,
     bench_pipeline,

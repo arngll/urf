@@ -17,7 +17,7 @@ use std::path::Path;
 
 use hound::WavReader;
 use twl2::hdlc::HdlcDecoder;
-use twmodem::afsk::{Afsk1200Demod, Afsk1200DemodBuilder, DiscriminatorType};
+use twmodem::afsk::{Afsk1200Demod, Afsk1200DemodBuilder};
 use twmodem::nrzi::NrziDecoder;
 
 /// Maximum frame size.
@@ -122,24 +122,6 @@ fn configs() -> Vec<DemodConfig> {
                     .pre_emphasis(true)
                     .dc_block(true)
                     .agc(true)
-                    .build()
-            },
-        },
-        // M&M timing recovery (correlator + M&M instead of DPLL).
-        DemodConfig {
-            name: "mm-flat",
-            build: |sr| {
-                Afsk1200DemodBuilder::new(sr)
-                    .discriminator(DiscriminatorType::CorrelatorMM)
-                    .build()
-            },
-        },
-        DemodConfig {
-            name: "mm-deemph",
-            build: |sr| {
-                Afsk1200DemodBuilder::new(sr)
-                    .discriminator(DiscriminatorType::CorrelatorMM)
-                    .pre_emphasis(true)
                     .build()
             },
         },
