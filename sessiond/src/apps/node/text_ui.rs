@@ -95,6 +95,7 @@ pub(crate) struct TextUi {
     /// The monitor subscription, held while the session's LISTEN
     /// names any port.
     heard: Option<broadcast::Receiver<MonitorFrame>>,
+    decoder: crate::core::monitor::Decoder,
 }
 
 impl TextUi {
@@ -117,6 +118,7 @@ impl TextUi {
             monitor,
             connector,
             heard: None,
+            decoder: crate::core::monitor::Decoder,
         }
     }
 
@@ -250,17 +252,17 @@ impl TextUi {
 
     /// A heard frame as LISTEN shows it, when it was heard on a port
     /// the session listens to.
-    fn listened(connector: &dyn Connector, frame: &MonitorFrame, state: &State) -> Option<String> {
+    fn listened(
+        connector: &dyn Connector,
+        decoder: &mut crate::core::monitor::Decoder,
+        frame: &MonitorFrame,
+        state: &State,
+    ) -> Option<String> {
+        let decoded = decoder.decode(frame)?;
         let num = crate::core::transport::numbered(&connector.ports(), &frame.port)?;
         if !state.listen.contains(num) {
             return None;
         }
-        let decoded = crate::core::monitor::decode_frame(
-            &frame.raw,
-            &frame.port,
-            frame.direction,
-            frame.timestamp,
-        )?;
         Some(format!("{}\n", decoded.full_text))
     }
 }
@@ -311,7 +313,9 @@ impl LineUi for TextUi {
         loop {
             match heard.recv().await {
                 Ok(frame) => {
-                    if let Some(text) = Self::listened(&*self.connector, &frame, state) {
+                    if let Some(text) =
+                        Self::listened(&*self.connector, &mut self.decoder, &frame, state)
+                    {
                         return Aside::Say(text);
                     }
                 }

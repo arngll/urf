@@ -353,6 +353,15 @@ fn said_lines(parsed: &Parsed) -> Vec<String> {
     }
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct Decoder;
+
+impl Decoder {
+    pub(crate) fn decode(&mut self, frame: &MonitorFrame) -> Option<DecodedFrame> {
+        decode_frame(&frame.raw, &frame.port, frame.direction, frame.timestamp)
+    }
+}
+
 pub(crate) fn decode_frame(
     raw: &[u8],
     port: &port::Name,
@@ -474,16 +483,14 @@ pub fn spawn_monitor_log(
     monitor_tx: &tokio::sync::broadcast::Sender<MonitorFrame>,
     cancel: tokio_util::sync::CancellationToken,
 ) {
-    subscribe(monitor_tx, "monitor log", cancel, ToLog(log));
+    subscribe(monitor_tx, "monitor log", cancel, ToLog(log, Decoder));
 }
 
-struct ToLog(MonitorLog);
+struct ToLog(MonitorLog, Decoder);
 
 impl Sink for ToLog {
     async fn take(&mut self, frame: MonitorFrame) -> Flow {
-        if let Some(decoded) =
-            decode_frame(&frame.raw, &frame.port, frame.direction, frame.timestamp)
-        {
+        if let Some(decoded) = self.1.decode(&frame) {
             self.0.push(decoded);
         }
         Flow::Continue
@@ -497,14 +504,14 @@ pub fn spawn_mheard_updater(
     mheard: crate::store::mheard::Handle,
     cancel: tokio_util::sync::CancellationToken,
 ) {
-    subscribe(monitor_tx, "heard-stations", cancel, ToHeard(mheard));
+    subscribe(monitor_tx, "heard-stations", cancel, ToHeard(mheard, Decoder));
 }
 
-struct ToHeard(crate::store::mheard::Handle);
+struct ToHeard(crate::store::mheard::Handle, Decoder);
 
 impl Sink for ToHeard {
     async fn take(&mut self, frame: MonitorFrame) -> Flow {
-        if let Some(heard) = heard(&frame)
+        if let Some(heard) = heard(&mut self.1, &frame)
             && let Err(e) = self.0.update(&heard)
         {
             log::warn!("heard-stations store: {e}");
@@ -513,11 +520,11 @@ impl Sink for ToHeard {
     }
 }
 
-fn heard(frame: &MonitorFrame) -> Option<crate::types::mheard::Heard> {
+fn heard(decoder: &mut Decoder, frame: &MonitorFrame) -> Option<crate::types::mheard::Heard> {
     if frame.direction != Direction::Rx {
         return None;
     }
-    let decoded = decode_frame(&frame.raw, &frame.port, frame.direction, frame.timestamp)?;
+    let decoded = decoder.decode(frame)?;
     let digis = decoded.digis.iter().map(|hop| hop.id.clone()).collect();
     Some(crate::types::mheard::Heard {
         id: decoded.src,
@@ -573,7 +580,7 @@ pub(crate) fn spawn_monitor_to_file(
         monitor_tx,
         "monitor-to-file",
         child.clone(),
-        ToFile { log_dir, current_date: None, file: None },
+        ToFile { log_dir, current_date: None, file: None, decoder: Decoder },
     );
     child
 }
@@ -583,13 +590,13 @@ struct ToFile {
     // Track the currently open date so we rotate on day boundaries.
     current_date: Option<jiff::civil::Date>,
     file: Option<tokio::fs::File>,
+    decoder: Decoder,
 }
 
 impl Sink for ToFile {
     async fn take(&mut self, frame: MonitorFrame) -> Flow {
         use tokio::io::AsyncWriteExt;
-        let Some(decoded) = decode_frame(&frame.raw, &frame.port, frame.direction, frame.timestamp)
-        else {
+        let Some(decoded) = self.decoder.decode(&frame) else {
             return Flow::Continue;
         };
         let today = frame.timestamp.to_zoned(jiff::tz::TimeZone::UTC).date();
@@ -685,6 +692,56 @@ mod tests {
         decode_frame(raw, &"vhf0".into(), Direction::Rx, at(45296)).unwrap()
     }
 
+    fn on(port: &str, raw: Vec<u8>) -> MonitorFrame {
+        MonitorFrame {
+            port: port.into(),
+            direction: Direction::Rx,
+            raw: raw.into(),
+            timestamp: at(45296),
+        }
+    }
+
+    fn said(decoder: &mut Decoder, frame: &MonitorFrame) -> (String, String) {
+        let decoded = decoder.decode(frame).unwrap();
+        (decoded.frame_type, decoded.body)
+    }
+
+    #[ignore = "usrv-6so.212"]
+    #[test]
+    fn a_link_set_up_by_sabme_has_its_i_and_s_frames_read_modulo_128() {
+        let mut decoder = Decoder;
+        let info = frame("AB8PA", "AB8PB", &[], 0x06, &[0x0B, 0xF0, b'H', b'i']);
+        let rr = frame("AB8PB", "AB8PA", &[], 0x01, &[0x0E]);
+        let elsewhere = frame("AB8PA", "AB8PC", &[], 0x06, &[0x0B, 0xF0, b'H', b'i']);
+
+        assert_eq!(
+            said(&mut decoder, &on("udp0", info.clone())),
+            ("I s3 r0 pid=0B len=3".to_owned(), "3 octets".to_owned()),
+            "a link the monitor has not seen set up is read modulo 8"
+        );
+        decoder.decode(&on("udp0", frame("AB8PA", "AB8PB", &[], 0x7F, &[])));
+        assert_eq!(
+            said(&mut decoder, &on("udp0", info.clone())),
+            ("I s3 r5 p pid=F0 len=2".to_owned(), "Hi".to_owned())
+        );
+        assert_eq!(
+            said(&mut decoder, &on("udp0", rr.clone())),
+            ("RR r7".to_owned(), String::new()),
+            "either end, and no second octet read as text"
+        );
+        assert_eq!(
+            said(&mut decoder, &on("udp1", info.clone())).0,
+            "I s3 r0 pid=0B len=3",
+            "the same stations on another port are another link"
+        );
+        assert_eq!(said(&mut decoder, &on("udp0", elsewhere)).0, "I s3 r0 pid=0B len=3");
+        decoder.decode(&on("udp0", frame("AB8PB", "AB8PA", &[], 0x3F, &[])));
+        assert_eq!(
+            said(&mut decoder, &on("udp0", info)).0,
+            "I s3 r0 pid=0B len=3",
+            "a SABM sets the link up modulo 8 again"
+        );
+    }
     #[test]
     fn an_information_frame_says_its_path_its_numbers_and_its_text() {
         let raw = frame("N7LEM", "W1AW", &[], 0xA6, &[0xF0, b'H', b'i']);
