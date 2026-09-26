@@ -717,6 +717,7 @@ pub(crate) mod tests_support {
     pub(crate) struct TestBbs {
         pub(crate) bbs: Bbs,
         pub(crate) messages: message_store::Handle,
+        pub(crate) wp: crate::store::wp::Handle,
         pub(crate) identity: crate::identity::Local,
     }
 
@@ -742,7 +743,7 @@ pub(crate) mod tests_support {
             },
         )
         .unwrap();
-        TestBbs { bbs, messages, identity }
+        TestBbs { bbs, messages, wp, identity }
     }
 
     /// The moment every test BBS believes it is.

@@ -221,6 +221,67 @@ async fn the_send_abbreviations_choose_the_kind_and_the_route_follows_at() {
     assert_eq!(left_to_compose(&mut ui).kind, message::Type::Bulletin);
 }
 
+fn placed_by_the_white_pages(t: &controller::tests_support::TestBbs, call: &str, homebbs: &str) {
+    t.wp.update(
+        &who(call),
+        crate::types::wp::Type::User,
+        &crate::types::wp::UpdateInfo { homebbs: message::At::new(homebbs), ..Default::default() },
+        jiff::Timestamp::UNIX_EPOCH,
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "usrv-6so.225"]
+async fn send_to_a_station_the_white_pages_place_takes_their_home_bbs() {
+    let t = controller::tests_support::bbs("N7LEM", false, make_bbs_config());
+    placed_by_the_white_pages(&t, "VK2DOT", "VK2AAA");
+    let mut ui = TextUi::new(t.bbs, t.identity, Caller::User);
+    assert_eq!(say(&mut ui, "SP VK2DOT").await, said("Address @VK2AAA added from WP\n"));
+    assert_eq!(left_to_compose(&mut ui).dst, crate::test_util::station("VK2DOT", "VK2AAA"));
+    say(&mut ui, "SP VK2DOT @ VK2BBB").await;
+    assert_eq!(
+        left_to_compose(&mut ui).dst,
+        crate::test_util::station("VK2DOT", "VK2BBB"),
+        "an @ the sender gave stands"
+    );
+}
+
+#[tokio::test]
+#[ignore = "usrv-6so.225"]
+async fn send_to_a_user_here_takes_the_home_bbs_they_gave() {
+    let mut ui = make_text_ui();
+    say(&mut ui, "HOMEBBS KZ2X").await;
+    assert_eq!(say(&mut ui, "SP N7LEM").await, said("Address @KZ2X added from HomeBBS\n"));
+    assert_eq!(left_to_compose(&mut ui).dst, crate::test_util::station("N7LEM", "KZ2X"));
+}
+
+#[tokio::test]
+#[ignore = "usrv-6so.225"]
+async fn a_reply_takes_the_home_bbs_the_white_pages_give_the_sender() {
+    let t = controller::tests_support::bbs("N7LEM", false, make_bbs_config());
+    placed_by_the_white_pages(&t, "VK2DOT", "VK2AAA");
+    t.messages
+        .create_message(
+            message::Header {
+                msg_type: message::Type::Personal,
+                from: "VK2DOT".into(),
+                dst: crate::test_util::station("N7LEM", ""),
+                subject: "Hello".into(),
+                body_length: 2,
+                ..Default::default()
+            },
+            "Hi",
+        )
+        .unwrap();
+    let mut ui = TextUi::new(t.bbs, t.identity, Caller::User);
+    assert_eq!(
+        say(&mut ui, "SR 1").await,
+        said("Address @VK2AAA added from WP\nReply to VK2DOT @ VK2AAA -- Subject: Re: Hello\n")
+    );
+    assert_eq!(left_to_compose(&mut ui).dst, crate::test_util::station("VK2DOT", "VK2AAA"));
+}
+
 #[tokio::test]
 async fn send_without_a_station_or_with_a_route_not_after_at_is_usage() {
     let usage = said("*** Usage: S[END] to [route] [/P[ERSONAL]] [/B[ULLETIN]] [/T[RAFFIC]]\n");
