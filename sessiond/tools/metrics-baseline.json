@@ -1536,7 +1536,7 @@
       "code_lines": 6,
       "cognitive_complexity": 1,
       "containing_type": "impl Bound for BbsUiCommands",
-      "cyclomatic_complexity": 2,
+      "cyclomatic_complexity": 3,
       "file": "apps/bbs/mod.rs",
       "name": "bind",
       "root": "src"
@@ -1680,7 +1680,7 @@
       "code_lines": 37,
       "cognitive_complexity": 13,
       "containing_type": "impl TextUi",
-      "cyclomatic_complexity": 12,
+      "cyclomatic_complexity": 13,
       "file": "apps/bbs/mod.rs",
       "name": "process_line",
       "root": "src"
@@ -11580,7 +11580,7 @@
       "code_lines": 15,
       "cognitive_complexity": 1,
       "containing_type": "impl Bound for StationCommands",
-      "cyclomatic_complexity": 17,
+      "cyclomatic_complexity": 18,
       "file": "apps/node/station_commands.rs",
       "name": "bind",
       "root": "src"
@@ -12021,7 +12021,7 @@
       "code_lines": 27,
       "cognitive_complexity": 4,
       "containing_type": "impl TextUi",
-      "cyclomatic_complexity": 7,
+      "cyclomatic_complexity": 8,
       "file": "apps/node/text_ui.rs",
       "name": "dispatch_normal",
       "root": "src"
@@ -12102,7 +12102,7 @@
       "code_lines": 8,
       "cognitive_complexity": 1,
       "containing_type": "impl crate::apps::command::eval::Bound for UiCommands",
-      "cyclomatic_complexity": 4,
+      "cyclomatic_complexity": 6,
       "file": "apps/node/text_ui.rs",
       "name": "bind",
       "root": "src"
