@@ -27,6 +27,16 @@ with the final bit set ends `f`.  A frame with information says its
 protocol identifier and the length of the information: `pid=F0
 len=12`.
 
+A link set up by `SABME` numbers its information and supervisory frames
+modulo 128, in two control octets, and a link set up by `SABM` modulo
+8, in one.  So each reader of the monitor, the monitor page's log,
+the heard list, the capture to file and each session's `LISTEN`, keeps
+a decoder that remembers, for each port and pair of stations, which
+the link was last set up with, and reads that link's I and S frames
+accordingly.  A link it has not seen set up is read modulo 8.  A
+`LISTEN` begun after a modulo-128 link came up reads that link's
+frames modulo 8 until it is set up again (usrv-6so.212).
+
 Text is printed under the line, indented four spaces, one line per line
 of the text.  Anything not printable is shown as a dot, so the display
 stays a display.

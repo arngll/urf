@@ -108,7 +108,7 @@ fn address_field(input: &mut &[u8]) -> ModalResult<(station::Id, u8)> {
         .parse_next(input)
 }
 
-fn parse(raw: &[u8]) -> Option<Parsed> {
+fn parse(raw: &[u8], modulus: impl Fn(&station::Id, &station::Id) -> Modulus) -> Option<Parsed> {
     let mut input = raw;
     let (dst, dst_byte) = address_field(&mut input).ok()?;
     let (src, src_byte) = address_field(&mut input).ok()?;
@@ -129,37 +129,17 @@ fn parse(raw: &[u8]) -> Option<Parsed> {
         return None;
     }
 
-    let byte = byte::<_, ContextError>.parse_next(&mut input).ok()?;
-    let set = byte & 0x10 != 0;
+    let first = byte::<_, ContextError>.parse_next(&mut input).ok()?;
+    let (control, set) = if first & 0x03 != 0x03 && modulus(&src, &dst) == Modulus::OneTwentyEight {
+        let second = byte::<_, ContextError>.parse_next(&mut input).ok()?;
+        (wide(first, second), second & 0x01 != 0)
+    } else {
+        (narrow(first), first & 0x10 != 0)
+    };
     let sent = match sent {
         Sent::Command { .. } => Sent::Command { poll: set },
         Sent::Response { .. } => Sent::Response { final_: set },
         Sent::Neither => Sent::Neither,
-    };
-    let control = if byte & 0x01 == 0 {
-        Control::Information { ns: (byte >> 1) & 0x07, nr: (byte >> 5) & 0x07 }
-    } else if byte & 0x03 == 0x01 {
-        let kind = match (byte >> 2) & 0x03 {
-            0 => "RR",
-            1 => "RNR",
-            2 => "REJ",
-            _ => "SREJ",
-        };
-        Control::Supervisory { kind, nr: (byte >> 5) & 0x07 }
-    } else {
-        let kind = match byte & !0x10 {
-            0x03 => "UI",
-            0x2F => "SABM",
-            0x6F => "SABME",
-            0x43 => "DISC",
-            0x0F => "DM",
-            0x63 => "UA",
-            0x87 => "FRMR",
-            0xAB => "XID",
-            0xE3 => "TEST",
-            _ => "U",
-        };
-        Control::Unnumbered { kind }
     };
 
     let carries_info = matches!(control, Control::Information { .. })
@@ -174,6 +154,48 @@ fn parse(raw: &[u8]) -> Option<Parsed> {
     };
 
     Some(Parsed { src, dst, via, sent, control, pid, info })
+}
+
+fn supervisory(bits: u8) -> &'static str {
+    match bits & 0x03 {
+        0 => "RR",
+        1 => "RNR",
+        2 => "REJ",
+        _ => "SREJ",
+    }
+}
+
+fn narrow(byte: u8) -> Control {
+    if byte & 0x01 == 0 {
+        Control::Information { ns: (byte >> 1) & 0x07, nr: (byte >> 5) & 0x07 }
+    } else if byte & 0x03 == 0x01 {
+        Control::Supervisory { kind: supervisory(byte >> 2), nr: (byte >> 5) & 0x07 }
+    } else {
+        Control::Unnumbered { kind: unnumbered(byte) }
+    }
+}
+
+fn unnumbered(byte: u8) -> &'static str {
+    match byte & !0x10 {
+        0x03 => "UI",
+        0x2F => "SABM",
+        0x6F => "SABME",
+        0x43 => "DISC",
+        0x0F => "DM",
+        0x63 => "UA",
+        0x87 => "FRMR",
+        0xAB => "XID",
+        0xE3 => "TEST",
+        _ => "U",
+    }
+}
+
+fn wide(first: u8, second: u8) -> Control {
+    if first & 0x01 == 0 {
+        Control::Information { ns: first >> 1, nr: second >> 1 }
+    } else {
+        Control::Supervisory { kind: supervisory(first >> 2), nr: second >> 1 }
+    }
 }
 
 fn path(parsed: &Parsed) -> String {
@@ -353,22 +375,49 @@ fn said_lines(parsed: &Parsed) -> Vec<String> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Modulus {
+    Eight,
+    OneTwentyEight,
+}
+
+type Link = (port::Name, station::Id, station::Id);
+
+fn link(port: &port::Name, a: &station::Id, b: &station::Id) -> Link {
+    let (low, high) = if a <= b { (a, b) } else { (b, a) };
+    (port.clone(), low.clone(), high.clone())
+}
+
 #[derive(Debug, Default)]
-pub(crate) struct Decoder;
+pub(crate) struct Decoder {
+    links: std::collections::HashMap<Link, Modulus>,
+}
 
 impl Decoder {
     pub(crate) fn decode(&mut self, frame: &MonitorFrame) -> Option<DecodedFrame> {
-        decode_frame(&frame.raw, &frame.port, frame.direction, frame.timestamp)
+        let links = &self.links;
+        let modulus = |a: &station::Id, b: &station::Id| {
+            links.get(&link(&frame.port, a, b)).copied().unwrap_or(Modulus::Eight)
+        };
+        let parsed = parse(&frame.raw, modulus)?;
+        let set_up = match parsed.control {
+            Control::Unnumbered { kind: "SABME" } => Some(Modulus::OneTwentyEight),
+            Control::Unnumbered { kind: "SABM" } => Some(Modulus::Eight),
+            _ => None,
+        };
+        if let Some(modulus) = set_up {
+            self.links.insert(link(&frame.port, &parsed.src, &parsed.dst), modulus);
+        }
+        Some(decoded(parsed, &frame.port, frame.direction, frame.timestamp))
     }
 }
 
-pub(crate) fn decode_frame(
-    raw: &[u8],
+fn decoded(
+    parsed: Parsed,
     port: &port::Name,
     direction: Direction,
     timestamp: Timestamp,
-) -> Option<DecodedFrame> {
-    let parsed = parse(raw)?;
+) -> DecodedFrame {
     let clock = crate::types::time::utc(timestamp, "%H:%M:%S");
     let heard = match direction {
         Direction::Tx => "tx",
@@ -382,7 +431,7 @@ pub(crate) fn decode_frame(
         full_text.push_str("    ");
         full_text.push_str(line);
     }
-    Some(DecodedFrame {
+    DecodedFrame {
         src: parsed.src.clone(),
         dst: parsed.dst.clone(),
         digis: parsed.via,
@@ -391,7 +440,7 @@ pub(crate) fn decode_frame(
         full_text,
         port: port.to_owned(),
         direction,
-    })
+    }
 }
 
 // ── Monitor log subscriber ──────────────────────────────────────────
@@ -483,7 +532,7 @@ pub fn spawn_monitor_log(
     monitor_tx: &tokio::sync::broadcast::Sender<MonitorFrame>,
     cancel: tokio_util::sync::CancellationToken,
 ) {
-    subscribe(monitor_tx, "monitor log", cancel, ToLog(log, Decoder));
+    subscribe(monitor_tx, "monitor log", cancel, ToLog(log, Decoder::default()));
 }
 
 struct ToLog(MonitorLog, Decoder);
@@ -504,7 +553,7 @@ pub fn spawn_mheard_updater(
     mheard: crate::store::mheard::Handle,
     cancel: tokio_util::sync::CancellationToken,
 ) {
-    subscribe(monitor_tx, "heard-stations", cancel, ToHeard(mheard, Decoder));
+    subscribe(monitor_tx, "heard-stations", cancel, ToHeard(mheard, Decoder::default()));
 }
 
 struct ToHeard(crate::store::mheard::Handle, Decoder);
@@ -563,7 +612,7 @@ impl Capture {
 /// Spawn a monitor-to-file subscriber task.
 ///
 /// Subscribes to the monitor broadcast channel, decodes each raw frame
-/// using [`decode_frame`], and appends the decoded text to a daily-rotating
+/// using [`Decoder`], and appends the decoded text to a daily-rotating
 /// log file in `log_dir`.  Filenames follow the pattern
 /// `PacketLog_YYYY-MM-DD.log`.  The directory is created if it does not
 /// exist.
@@ -580,7 +629,7 @@ pub(crate) fn spawn_monitor_to_file(
         monitor_tx,
         "monitor-to-file",
         child.clone(),
-        ToFile { log_dir, current_date: None, file: None, decoder: Decoder },
+        ToFile { log_dir, current_date: None, file: None, decoder: Decoder::default() },
     );
     child
 }
@@ -689,7 +738,7 @@ mod tests {
     }
 
     fn heard(raw: &[u8]) -> DecodedFrame {
-        decode_frame(raw, &"vhf0".into(), Direction::Rx, at(45296)).unwrap()
+        Decoder::default().decode(&on("vhf0", raw.to_vec())).unwrap()
     }
 
     fn on(port: &str, raw: Vec<u8>) -> MonitorFrame {
@@ -706,10 +755,9 @@ mod tests {
         (decoded.frame_type, decoded.body)
     }
 
-    #[ignore = "usrv-6so.212"]
     #[test]
     fn a_link_set_up_by_sabme_has_its_i_and_s_frames_read_modulo_128() {
-        let mut decoder = Decoder;
+        let mut decoder = Decoder::default();
         let info = frame("AB8PA", "AB8PB", &[], 0x06, &[0x0B, 0xF0, b'H', b'i']);
         let rr = frame("AB8PB", "AB8PA", &[], 0x01, &[0x0E]);
         let elsewhere = frame("AB8PA", "AB8PC", &[], 0x06, &[0x0B, 0xF0, b'H', b'i']);
@@ -857,14 +905,15 @@ mod tests {
 
     #[test]
     fn a_frame_that_is_not_a_frame_is_not_decoded() {
-        assert!(decode_frame(&[0x00; 10], &"vhf0".into(), Direction::Rx, at(0)).is_none());
-        assert!(decode_frame(&[], &"vhf0".into(), Direction::Rx, at(0)).is_none());
+        assert!(Decoder::default().decode(&on("vhf0", vec![0x00; 10])).is_none());
+        assert!(Decoder::default().decode(&on("vhf0", Vec::new())).is_none());
     }
 
     #[test]
     fn what_is_sent_says_so() {
         let raw = frame("N7LEM", "W1AW", &[], 0x03, &[0xF0, b'x']);
-        let decoded = decode_frame(&raw, &"udp0".into(), Direction::Tx, at(45296)).unwrap();
+        let sent = MonitorFrame { direction: Direction::Tx, ..on("udp0", raw) };
+        let decoded = Decoder::default().decode(&sent).unwrap();
         assert_eq!(decoded.full_text, "12:34:56 tx udp0  N7LEM>W1AW  UI pid=F0 len=1\n    x");
     }
 

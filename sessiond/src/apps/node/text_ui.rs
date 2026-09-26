@@ -118,7 +118,7 @@ impl TextUi {
             monitor,
             connector,
             heard: None,
-            decoder: crate::core::monitor::Decoder,
+            decoder: crate::core::monitor::Decoder::default(),
         }
     }
 
