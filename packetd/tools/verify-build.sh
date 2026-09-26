@@ -36,8 +36,7 @@ unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
 export PROPTEST_RNG_SEED="${PROPTEST_RNG_SEED:-0}"
 export NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1
 
-cargo fmt
-cargo clippy --fix --allow-dirty --workspace --all-targets >/dev/null 2>&1
+tools/lint.sh >/dev/null 2>&1
 
 build_log=$(mktemp)
 coverage=$(mktemp)
@@ -54,7 +53,7 @@ gate() {
 }
 
 {
-  for gate in metrics-test coverage-test tla-test proptests-test inventory-test quality-test test-test sim-test loom-test interop-test metrics tla proptests; do
+  for gate in metrics-test coverage-test tla-test proptests-test inventory-test quality-test test-test lint-test sim-test loom-test interop-test metrics tla proptests; do
     gate "$gate" "tools/$gate.sh"
   done
   gate inline-tests tools/coverage.sh --inline-tests
@@ -104,6 +103,7 @@ gate() {
     inventory_spec: gate("inventory-test"),
     quality_spec: gate("quality-test"),
     test_spec: gate("test-test"),
+    lint_spec: gate("lint-test"),
     sim_spec: gate("sim-test"),
     loom_spec: gate("loom-test"),
     interop_spec: gate("interop-test"),
@@ -125,6 +125,7 @@ gate() {
                   or .inventory_spec.blocked != false
                   or .quality_spec.blocked != false
                   or .test_spec.blocked != false
+                  or .lint_spec.blocked != false
                   or .sim_spec.blocked != false
                   or .loom_spec.blocked != false
                   or .interop_spec.blocked != false)
