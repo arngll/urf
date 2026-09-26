@@ -209,14 +209,14 @@ sets, aliases, versions, and the corrupt-frame check; CONVERS.
 
 | Model | usrv |
 |---|---|
-| `Dial` | `run_link_task` and `connect_link`, then `Engine::link_connected` sends `*RTL`; no check for a known node (usrv-6so.189.44) |
+| `Dial` | `LinkTask::dial` and `connect_link`, then `Engine::link_connected` sends `*RTL`; no check for a known node (usrv-6so.189.44) |
 | `Answer` | `ServiceRouter::answer_chat_link` and `Handle::answer` hand a circuit from a configured link's node to its link task, which replaces any circuit it had; `Engine::link_answered`, then `handle_rtl` refuses a known node (`close_link`) or answers `OK`, `linked` and a keepalive |
 | `ReadOk` | `handle_ok`, `linked`, `state_tell`; no check for a known node |
 | `ReadFrame` | `process_control_frame` (the drop of a frame from our own node or one not known), `handle_data_frame`, `handle_join_frame`, `handle_leave_frame`, `handle_topic_frame`, `handle_node_link_frame`, `handle_node_unlink_frame`, `relay` (to every other linked link on which the frame's node is not known); `cn` is `Node::refs` and a user's circuit is `User::via` |
 | `UserJoin`, `UserLeave` | `user_login`, `user_logout`, `publish_message` |
 | `ChangeTopic` | `cmd_topic` |
 | `Say` | `user_input`, `show`, `text_tell_topic`, `send_to_links_where` with `interested` |
-| `LoseLink`, `LinkDrop` | `bridge_loop`, `Command::LinkDisconnected`, `link_disconnected`, `link_drop`, `tell_link_drop` |
+| `LoseLink`, `LinkDrop` | `LinkTask::bridge`, `Command::LinkDisconnected`, `link_disconnected`, `link_drop`, `tell_link_drop` |
 | `ExpireDup` | `dup_cache` and `DUP_TTL_SECS`, read for a message from a link and, unlike LinBPQ, for a local user's input (usrv-6so.189.50) |
 
 The code differs from the model in usrv-6so.189.39 through
