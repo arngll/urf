@@ -1530,6 +1530,35 @@ indications), and the router owns the timers.  Model:
   window it asks for; the router offers it to the listeners on the
   port it was heard on, and accepts or refuses it in the same step, so
   AwaitingAccept has no timer (ukza-831.96.61).
+- **References.**  `docs/netrom1.pdf` defines the six frames and what
+  each means, and no more; where it is silent the circuit follows a
+  reference implementation, and the model's header names which, with
+  file and line (ukza-831.96.68).  A connect acknowledgment forgets
+  the connect request's retries, as Linux (`nr_in.c:87`) and LinBPQ
+  (`L4Code.c:2294-2295`) do; JNOS2 counts connect tries apart
+  (`nr4timer.c:137-153`).  A disconnect acknowledgment, or a connect
+  acknowledgment with choke, on a circuit already made closes it, as
+  Linux (`nr_in.c:119-121`, `167-170`) and LinBPQ
+  (`L4Code.c:2268-2276`, `2365-2370`) do; JNOS2 ignores both
+  (`nr4.c:254-319`).  The reset (opcode 7) is Xrouter's extension,
+  not netrom1.pdf's, taken by LinBPQ (`L4Code.c:2200-2229`) and Linux
+  (`nr_in.c:99-102`, `130-133`, `264-267`); closing on it while our
+  connect request is out follows Linux only, since LinBPQ finds the
+  circuit by the far end's pair, which it learns from the connect
+  acknowledgment (`L4Code.c:2211-2212`, `2290-2291`); JNOS2 has no
+  reset.  The goodbye drains before the disconnect request goes out,
+  as LinBPQ's DISCPENDING does (`L4Code.c:1076-1079`, `2723-2728`);
+  Linux (`af_netrom.c:538-546`) and JNOS2 (`nr4user.c:172-205`,
+  `nr4.c:732-751`) send it at once and discard what was queued.  T1
+  running while choked and clearing the choke is LinBPQ's
+  (`L4Code.c:677-685`, `1273`); Linux clears the choke on T4
+  (`nr_timer.c:167-176`), JNOS2 on tchoke (`nr4subr.c:250-252`), and
+  XNet on BSYDelay (`docs/specs/xnet-manual-v138.pdf`, 4.3.14.3.1),
+  each 180 s by default.  The N2 bound on NAK-driven resends in a
+  row is ukza's own choice, against the class of
+  linux-netdev/mod-orphan PR 8; Linux (`nr_in.c:186-188`,
+  `214-216`), LinBPQ (`L4Code.c:2744-2763`) and JNOS2
+  (`nr4.c:286-287`, `310-311`) answer every NAK.
 
 #### `rose` — X.25 PLP over AX.25 (ROSE)
 

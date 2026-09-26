@@ -31,6 +31,50 @@
 \* nothing; and room() outside Connected records our choke without
 \* sending it, so Room is only in Connected.
 \*
+\* docs/netrom1.pdf defines the six frames and what each means, and
+\* no more.  Where it is silent the model follows a reference
+\* implementation, named here per behavior: Linux (net/netrom in
+\* reference/mod-orphan), LinBPQ (L4Code.c) and JNOS2 2.0q (nr4*.c).
+\*
+\*   - A connect acknowledgment forgets the connect request's retries
+\*     (PeerConnectAck): Linux nr_in.c:87, LinBPQ L4Code.c:2294-2295.
+\*     JNOS2 counts connect and disconnect tries in cdtries
+\*     (nr4timer.c:137-153) apart from each frame's retries
+\*     (nr4timer.c:100-105).
+\*   - A disconnect acknowledgment while connected closes
+\*     (PeerDisconnectAck): Linux nr_in.c:167-170, LinBPQ
+\*     L4Code.c:2365-2370.  JNOS2 ignores it (nr4.c:254-319).
+\*   - A connect acknowledgment with choke once the circuit is made
+\*     closes (PeerDisconnectAck): Linux nr_in.c:119-121 and 167-169,
+\*     LinBPQ L4Code.c:2268-2276.  Linux calls sending it as a reset
+\*     its own failed extension (af_netrom.c:948-955).  JNOS2 ignores
+\*     it (nr4.c:254-319).
+\*   - The reset, opcode 7, is not in netrom1.pdf.  It is Xrouter's
+\*     extension (af_netrom.c:953-959), which LinBPQ
+\*     (L4Code.c:2200-2229) and Linux (nr_in.c:99-102, 130-133,
+\*     264-267) take.  Closing on it in AwaitingAck (PeerReset)
+\*     follows Linux only: LinBPQ finds the circuit by the far end's
+\*     pair (L4Code.c:2211-2212), which it learns from the connect
+\*     acknowledgment (L4Code.c:2290-2291).  JNOS2 has no reset
+\*     (nr4.h:53-59).
+\*   - The goodbye waits until the far end has taken everything
+\*     before the disconnect request goes out (SessionGoodbye,
+\*     PeerAck): LinBPQ's DISCPENDING (L4Code.c:1076-1079,
+\*     2723-2728).  Linux (af_netrom.c:538-546) and JNOS2
+\*     (nr4user.c:172-205, nr4.c:732-751) send it at once and discard
+\*     what was queued.
+\*   - T1 runs while the far end's choke holds a piece back, and its
+\*     expiry clears the choke (SessionSend, PeerAck, T1Connected):
+\*     LinBPQ L4Code.c:677-685 and 1273.  Linux clears it on T4
+\*     (nr_in.c:176-182, nr_timer.c:167-176; 180 s), JNOS2 on tchoke
+\*     (nr4subr.c:250-252; Nr4choketime, 180 s, nr4.c:42), and XNet
+\*     on BSYDelay (docs/specs/xnet-manual-v138.pdf, 4.3.14.3.1).
+\*   - At most N2 NAK-driven resends in a row without progress
+\*     (PeerAck) is ukza's own choice, against the class of
+\*     linux-netdev/mod-orphan PR 8.  Linux (nr_in.c:186-188,
+\*     214-216), LinBPQ (L4Code.c:2744-2763) and JNOS2 (nr4.c:286-287,
+\*     310-311) answer every NAK.
+\*
 \* To check: tlc -deadlock -config netrom_circuit.cfg netrom_circuit
 
 EXTENDS Integers, FiniteSets
