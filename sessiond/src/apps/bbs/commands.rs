@@ -11,7 +11,7 @@
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
-use super::controller::{Bbs, DeliverResult, Read, Taken, UnkillResult};
+use super::controller::{Bbs, DeliverResult, HomeFrom, Placed, Read, Taken, UnkillResult};
 use super::format;
 use crate::apps::command::definitions::{DateSpec, Diagnostic, Invocation, Value, ValueType};
 use crate::apps::command::eval::{Bound, Commands, Control, Evaluated, Reads, Signature};
@@ -401,12 +401,26 @@ fn destination(bound: &Invocation<'_>) -> Result<message::Destination, Diagnosti
     }
 }
 
-fn send(bbs: &mut Bbs, kind: message::Type, dst: message::Destination) -> Evaluated {
+fn send(
+    bbs: &mut Bbs,
+    kind: message::Type,
+    dst: message::Destination,
+) -> Result<Evaluated, Diagnostic> {
     if !bbs.reaches(&dst) {
-        return Evaluated::text("*** Internet mail is not configured on this BBS\n".to_owned());
+        return Ok(Evaluated::text("*** Internet mail is not configured on this BBS\n".to_owned()));
     }
-    bbs.compose(kind, dst);
-    Evaluated::nothing()
+    Ok(match bbs.compose(kind, dst).map_err(|e| store_error(&e))? {
+        Some(placed) => Evaluated::text(placed_note(&placed)),
+        None => Evaluated::nothing(),
+    })
+}
+
+fn placed_note(placed: &Placed) -> String {
+    let from = match placed.from {
+        HomeFrom::User => "HomeBBS",
+        HomeFrom::WhitePages => "WP",
+    };
+    format!("Address @{} added from {from}\n", placed.at)
 }
 
 /// The messages a selection means, as ids: numbers as given, so a
@@ -520,7 +534,7 @@ impl BbsCommands {
             Self::SetPassword(_) => Ok(Evaluated::text("Password updated.\n".to_owned())),
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
             Self::Operator => ask_operator(bbs, state),
-            Self::Send { kind, dst } => Ok(send(bbs, kind, dst)),
+            Self::Send { kind, dst } => send(bbs, kind, dst),
             Self::Read { which } => each_chosen(bbs, &which, |bbs, id| {
                 Ok(format::format_message(&bbs.read(id).map_err(|e| store_error(&e))?))
             }),
@@ -564,8 +578,9 @@ impl BbsCommands {
                     return Ok(Evaluated::text("No messages.\n".to_owned()));
                 };
                 match bbs.reply_to(id).map_err(|e| store_error(&e))? {
-                    Taken::Got(composing) => Ok(Evaluated::text(format!(
-                        "Reply to {} -- Subject: {}\n",
+                    Taken::Got((composing, placed)) => Ok(Evaluated::text(format!(
+                        "{}Reply to {} -- Subject: {}\n",
+                        placed.as_ref().map(placed_note).unwrap_or_default(),
                         composing.dst,
                         composing.subject.unwrap_or_default()
                     ))),

@@ -108,24 +108,52 @@ impl Bbs {
 
     /// Begin composing a message: SEND has said whom to and of what
     /// kind, and the subject and body follow line by line.
-    pub(crate) fn compose(&mut self, kind: message::Type, dst: message::Destination) {
+    pub(crate) fn compose(
+        &mut self,
+        kind: message::Type,
+        dst: message::Destination,
+    ) -> Result<Option<Placed>, StoreError> {
+        let (dst, placed) = self.placed(kind, dst)?;
         self.composing = Some(Composition { kind, dst, subject: None });
+        Ok(placed)
     }
 
-    pub(crate) fn reply_to(&mut self, id: message::Id) -> Result<Taken<Composition>, StoreError> {
+    pub(crate) fn reply_to(
+        &mut self,
+        id: message::Id,
+    ) -> Result<Taken<(Composition, Option<Placed>)>, StoreError> {
         let content = match self.read(id)? {
             Read::Message(content) => content,
             Read::NotFound => return Ok(Taken::NotFound),
             Read::NotYours => return Ok(Taken::NotYours),
         };
         let subject = super::format::prefixed(&content.header.subject, "Re:");
-        let composition = Composition {
-            kind: message::Type::Personal,
-            dst: (&content.header.from).into(),
-            subject: Some(subject),
-        };
+        let (dst, placed) = self.placed(message::Type::Personal, (&content.header.from).into())?;
+        let composition =
+            Composition { kind: message::Type::Personal, dst, subject: Some(subject) };
         self.composing = Some(composition.clone());
-        Ok(Taken::Got(composition))
+        Ok(Taken::Got((composition, placed)))
+    }
+
+    fn placed(
+        &self,
+        kind: message::Type,
+        dst: message::Destination,
+    ) -> Result<(message::Destination, Option<Placed>), StoreError> {
+        let message::Destination::Station { to, at: None } = &dst else { return Ok((dst, None)) };
+        let Some(call) = station::Callsign::of(to).ok().filter(|_| kind == message::Type::Personal)
+        else {
+            return Ok((dst, None));
+        };
+        let placed = match self.profiles.lookup_homebbs(&call)? {
+            Some(at) => Some(Placed { at, from: HomeFrom::User }),
+            None => {
+                self.wp.lookup_homebbs(&call)?.map(|at| Placed { at, from: HomeFrom::WhitePages })
+            }
+        };
+        let Some(placed) = placed else { return Ok((dst, None)) };
+        let to = to.clone();
+        Ok((message::Destination::Station { to, at: Some(placed.at.clone()) }, Some(placed)))
     }
 
     pub(crate) fn copy_to(
@@ -603,6 +631,18 @@ pub(crate) struct Composition {
     pub kind: message::Type,
     pub dst: message::Destination,
     pub subject: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Placed {
+    pub at: message::At,
+    pub from: HomeFrom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HomeFrom {
+    User,
+    WhitePages,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

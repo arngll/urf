@@ -232,7 +232,6 @@ fn placed_by_the_white_pages(t: &controller::tests_support::TestBbs, call: &str,
 }
 
 #[tokio::test]
-#[ignore = "usrv-6so.225"]
 async fn send_to_a_station_the_white_pages_place_takes_their_home_bbs() {
     let t = controller::tests_support::bbs("N7LEM", false, make_bbs_config());
     placed_by_the_white_pages(&t, "VK2DOT", "VK2AAA");
@@ -248,7 +247,6 @@ async fn send_to_a_station_the_white_pages_place_takes_their_home_bbs() {
 }
 
 #[tokio::test]
-#[ignore = "usrv-6so.225"]
 async fn send_to_a_user_here_takes_the_home_bbs_they_gave() {
     let mut ui = make_text_ui();
     say(&mut ui, "HOMEBBS KZ2X").await;
@@ -257,7 +255,6 @@ async fn send_to_a_user_here_takes_the_home_bbs_they_gave() {
 }
 
 #[tokio::test]
-#[ignore = "usrv-6so.225"]
 async fn a_reply_takes_the_home_bbs_the_white_pages_give_the_sender() {
     let t = controller::tests_support::bbs("N7LEM", false, make_bbs_config());
     placed_by_the_white_pages(&t, "VK2DOT", "VK2AAA");
@@ -277,7 +274,7 @@ async fn a_reply_takes_the_home_bbs_the_white_pages_give_the_sender() {
     let mut ui = TextUi::new(t.bbs, t.identity, Caller::User);
     assert_eq!(
         say(&mut ui, "SR 1").await,
-        said("Address @VK2AAA added from WP\nReply to VK2DOT @ VK2AAA -- Subject: Re: Hello\n")
+        said("Address @VK2AAA added from WP\nReply to VK2DOT -- Subject: Re: Hello\n")
     );
     assert_eq!(left_to_compose(&mut ui).dst, crate::test_util::station("VK2DOT", "VK2AAA"));
 }

@@ -222,7 +222,7 @@ impl ForwardEngine {
                 msg_type: header.msg_type,
                 from: header.from.clone(),
                 to: to.clone(),
-                at_bbs: at.clone().or_else(|| message::At::new(&remote.to_string())),
+                at_bbs: at.clone().or_else(|| message::At::new(remote.operator().as_str())),
                 bid: header.bid.clone().ok_or(StoreError::NoBid(msg_id))?,
                 size: body.len(),
             };

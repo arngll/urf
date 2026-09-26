@@ -101,6 +101,15 @@ there.  A reply is such a message: the White Pages know where its
 recipient is from the R: lines of the message it answers
 ([r-lines](r-lines.md)).
 
+The BBS fills that `@BBS` in when the message is sent, as LinBPQ's
+`DecodeSendParams` does: SEND and SR to a personal recipient with no
+`@` take the local user's home BBS, else the White Pages', and tell the
+sender "Address @X added from HomeBBS" or "from WP".  The message then
+travels with its home BBS, so every BBS on the way routes it the same
+way.  One that nothing here knows a home for is proposed at the
+partner's callsign without its SSID, which is what the partner's
+`at_calls` name it by.
+
 **An email destination** (`SMTP:user@domain`) goes to no partner: the
 ISP gateway takes it.  See [email-address](email-address.md).
 

@@ -692,7 +692,9 @@ async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
     let sent = bbs.select(&message::Selection::All).unwrap();
     let id = sent[0].id;
 
-    let Taken::Got(composing) = bbs.reply_to(id).unwrap() else { panic!("the message is there") };
+    let Taken::Got((composing, None)) = bbs.reply_to(id).unwrap() else {
+        panic!("the message is there")
+    };
     assert_eq!(
         composing,
         Composition {
@@ -710,7 +712,9 @@ async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
     ))
     .unwrap();
     let again = bbs.select(&message::Selection::All).unwrap();
-    let Taken::Got(replied) = bbs.reply_to(again[1].id).unwrap() else { panic!("there too") };
+    let Taken::Got((replied, None)) = bbs.reply_to(again[1].id).unwrap() else {
+        panic!("there too")
+    };
     assert_eq!(
         replied.subject,
         Some("Re: a question".to_owned()),
@@ -732,7 +736,9 @@ async fn a_reply_to_an_email_sender_goes_to_the_address_as_written() {
     );
     let id = messages.create_message(header, "body").unwrap();
 
-    let Taken::Got(composing) = bbs.reply_to(id).unwrap() else { panic!("the message is there") };
+    let Taken::Got((composing, None)) = bbs.reply_to(id).unwrap() else {
+        panic!("the message is there")
+    };
     assert_eq!(composing.dst.to_string(), from);
 }
 

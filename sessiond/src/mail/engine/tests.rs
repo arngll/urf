@@ -192,7 +192,6 @@ fn a_message_with_no_home_bbs_is_proposed_at_the_partner() {
 }
 
 #[test]
-#[ignore = "usrv-6so.225"]
 fn a_message_with_no_home_bbs_is_proposed_at_the_partners_callsign_without_its_ssid() {
     let dir = TempDir::new().unwrap();
     let partners =
