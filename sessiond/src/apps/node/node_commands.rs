@@ -461,6 +461,41 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore]
+    async fn stats_and_dump_say_what_the_protocol_engine_is_serving() {
+        use crate::core::transport::{ListenerStatus, Protocol, Status};
+        let listening = ListenerStatus {
+            protocol: Protocol::Netrom,
+            address: None,
+            ports: Vec::new(),
+            backlog: 0,
+            pending: 0,
+        };
+        let mut handles = handles_with(crate::test_util::test_config());
+        handles.connector = std::sync::Arc::new(crate::apps::test_helpers::Double {
+            status: Some(Status { listeners: vec![listening], circuits: Vec::new() }),
+            ..crate::apps::test_helpers::Double::offering()
+        });
+        let parser =
+            DefinitionsParser::<NodeCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
+        let mut stack = CommandStack::new(vec![Box::new(parser)]);
+        let mut state = test_state();
+
+        assert_eq!(
+            say(&mut stack, &mut state, "stats").await,
+            vec![Response::Output(
+                "Uptime: 1h 1m 1s\nSessions: 0\nProtocol engine: attached: 1 listener(s), 0 circuit(s)\n".into()
+            )]
+        );
+        assert_eq!(
+            say(&mut stack, &mut state, "dump").await,
+            vec![Response::Output(
+                "=== Node State Dump ===\nCall: N7LEM\nSessions: 0\nMonitorLog: 0\nMHeard: 0\nProtocol engine: attached: 1 listener(s), 0 circuit(s)\n\n--- Active Sessions ---\n".into()
+            )]
+        );
+    }
+
+    #[tokio::test]
     async fn the_information_commands_are_worth_their_text() {
         let mut stack = session_stack();
         let mut state = test_state();

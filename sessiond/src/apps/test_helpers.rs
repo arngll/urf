@@ -168,6 +168,7 @@ pub(crate) struct Double {
             crate::protocol::transport::Circuit,
         )>,
     >,
+    pub status: Option<crate::core::transport::Status>,
 }
 
 impl Double {
@@ -238,7 +239,10 @@ impl Connector for Double {
     async fn status(
         &self,
     ) -> Result<crate::core::transport::Status, crate::core::transport::EngineError> {
-        Unattached.status().await
+        match &self.status {
+            Some(status) => Ok(status.clone()),
+            None => Unattached.status().await,
+        }
     }
 
     fn listen(&self, router: Arc<dyn crate::core::session::Router>) {
