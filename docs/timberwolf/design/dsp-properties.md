@@ -100,3 +100,21 @@ space, at every sample once the window has filled.
 is the input that many samples late, bit for bit. A fractional delay d
 is (1 - f)·x[n - ⌊d⌋] + f·x[n - ⌊d⌋ - 1], f = d - ⌊d⌋, within
 2u·(|x[n - ⌊d⌋]| + |x[n - ⌊d⌋ - 1]|).
+
+**Constellation.** For BPSK and QPSK every symbol maps to a point of
+unit energy (within 1e-6) that demaps to itself. Noise that stays
+inside the symbol's decision region (under 1/√2 on each axis for QPSK,
+under 1 on the real axis for BPSK) still demaps to it, with each LLR's
+sign its bit's. A quarter turn of a QPSK point changes exactly one
+bit: the map is Gray coded. BPSK has two points of one bit and
+QPSK four of two.
+
+**Costas loop** (loop bandwidth 0.04, noiseless, 1 to 30 samples a
+symbol, correcting every sample and tracking once a symbol as the
+demodulator runs it). For BPSK and QPSK, any starting carrier phase and
+any carrier offset up to 0.1 radians a symbol, the decisions from
+symbol 16 on are the sent symbols under one fixed rotation (a quarter
+turn for QPSK, a half turn for BPSK: the loop's phase ambiguity). After
+600 symbols the loop's frequency estimate is the offset within 1e-5
+radians a symbol, and its phase estimate is the carrier's within 0.01
+radians, up to that ambiguity.

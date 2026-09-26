@@ -181,3 +181,86 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use std::f32::consts::PI;
+
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::iq::iq;
+    use crate::strategy;
+
+    /// The loop bandwidth the demodulator runs the loop at.
+    const BANDWIDTH: f32 = 0.04;
+    /// The largest carrier offset, in radians a symbol, the loop pulls in.
+    const PULL_IN: f32 = 0.1;
+    /// Symbols the loop takes to lock.
+    const LOCK: usize = 16;
+    /// How closely the loop's frequency estimate matches the offset once
+    /// locked, in radians a symbol.
+    const FREQUENCY_TOLERANCE: f32 = 1e-5;
+    /// How closely the loop's phase estimate matches the carrier once
+    /// locked, up to its ambiguity, in radians.
+    const PHASE_TOLERANCE: f32 = 0.01;
+
+    fn constellation() -> impl Strategy<Value = Constellation> {
+        prop_oneof![Just(Constellation::Bpsk), Just(Constellation::Qpsk)]
+    }
+
+    /// The symbol a received point decides to after a rotation of `turns`
+    /// quarter turns (half turns for BPSK).
+    fn rotated(constellation: Constellation, symbol: u8, turns: u8) -> u8 {
+        let step = match constellation {
+            Constellation::Bpsk => iq(-1.0, 0.0),
+            Constellation::Qpsk => iq(0.0, 1.0),
+        };
+        let point = (0..turns).fold(constellation.map(symbol), |point, _| point * step);
+        demap(constellation, point).bits
+    }
+
+    proptest! {
+        #![proptest_config(strategy::config())]
+
+        #[test]
+        fn the_loop_locks_to_any_phase_and_any_offset_within_pull_in(
+            constellation in constellation(),
+            symbols in prop::collection::vec(0u8..4, 600),
+            phase in -PI..PI,
+            offset in -PULL_IN..=PULL_IN,
+            samples_per_symbol in 1usize..=30,
+        ) {
+            let symbols: Vec<u8> = symbols.into_iter().map(|s| s % constellation.order() as u8).collect();
+            let sps = samples_per_symbol as f32;
+            let carrier = |sample: usize| phase + offset / sps * sample as f32;
+            let mut costas = CostasLoop::new(constellation, BANDWIDTH);
+            let decided: Vec<u8> = symbols
+                .iter()
+                .enumerate()
+                .map(|(n, &symbol)| {
+                    let point = constellation.map(symbol);
+                    let last = (0..samples_per_symbol)
+                        .map(|m| costas.correct(point * Iq::from_polar(1.0, carrier(n * samples_per_symbol + m))))
+                        .last()
+                        .unwrap_or(point);
+                    costas.track(last, sps);
+                    demap(constellation, last).bits
+                })
+                .collect();
+            let (turns, ambiguity) = match constellation {
+                Constellation::Bpsk => (2, PI),
+                Constellation::Qpsk => (4, PI / 2.0),
+            };
+            let lock = (0..turns).find(|&turn| {
+                (LOCK..symbols.len()).all(|n| decided[n] == rotated(constellation, symbols[n], turn))
+            });
+            prop_assert!(lock.is_some(), "no fixed rotation from symbol {LOCK}: {decided:?}");
+            prop_assert!((costas.freq_estimate() - offset / sps).abs() <= FREQUENCY_TOLERANCE / sps,
+                "frequency {} against {}", costas.freq_estimate(), offset / sps);
+            let error = costas.phase_estimate() - carrier(symbols.len() * samples_per_symbol);
+            let error = error - ambiguity * (error / ambiguity).round();
+            prop_assert!(error.abs() <= PHASE_TOLERANCE, "phase off by {error}");
+        }
+    }
+}

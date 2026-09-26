@@ -168,3 +168,72 @@ mod tests {
         assert_eq!(demap(Constellation::Bpsk, iq(-0.3, 0.0)).bits, 1);
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::strategy;
+
+    fn constellation() -> impl Strategy<Value = Constellation> {
+        prop_oneof![Just(Constellation::Bpsk), Just(Constellation::Qpsk)]
+    }
+
+    #[test]
+    fn bpsk_has_two_points_of_one_bit_and_qpsk_four_of_two() {
+        let shape = |c: Constellation| (c.bits_per_symbol(), c.order());
+        assert_eq!(shape(Constellation::Bpsk), (1, 2));
+        assert_eq!(shape(Constellation::Qpsk), (2, 4));
+    }
+
+    fn symbol() -> impl Strategy<Value = (Constellation, u8)> {
+        constellation().prop_flat_map(|c| (Just(c), 0..c.order() as u8))
+    }
+
+    /// Noise that stays inside the symbol's decision region: under 1/√2
+    /// on each axis for QPSK, under 1 on the real axis for BPSK.
+    fn inside(
+        (constellation, symbol): (Constellation, u8),
+    ) -> impl Strategy<Value = (Constellation, u8, Iq)> {
+        let reach = match constellation {
+            Constellation::Bpsk => 0.999_999f32,
+            Constellation::Qpsk => std::f32::consts::FRAC_1_SQRT_2 * 0.999_999,
+        };
+        (-reach..=reach, -reach..=reach)
+            .prop_map(move |(re, im)| (constellation, symbol, iq(re, im)))
+    }
+
+    proptest! {
+        #![proptest_config(strategy::config())]
+
+        #[test]
+        fn a_mapped_symbol_demaps_to_itself_at_unit_energy((constellation, symbol) in symbol()) {
+            let point = constellation.map(symbol);
+            prop_assert!((point.norm_sqr() - 1.0).abs() <= 1e-6);
+            let soft = demap(constellation, point);
+            prop_assert_eq!(soft.bits, symbol);
+            prop_assert_eq!(soft.num_bits, constellation.bits_per_symbol());
+        }
+
+        #[test]
+        fn noise_inside_the_decision_region_demaps_to_the_symbol(
+            (constellation, symbol, noise) in symbol().prop_flat_map(inside),
+        ) {
+            let soft = demap(constellation, constellation.map(symbol) + noise);
+            prop_assert_eq!(soft.bits, symbol);
+            for bit in 0..soft.num_bits {
+                let one = (symbol >> (soft.num_bits - 1 - bit)) & 1 == 1;
+                let llr = soft.llr[usize::from(bit)];
+                prop_assert_eq!(llr < 0.0, one, "llr {} of bit {}", llr, bit);
+            }
+        }
+
+        #[test]
+        fn a_quarter_turn_changes_one_qpsk_bit(symbol in 0u8..4) {
+            let turned = Constellation::Qpsk.map(symbol) * iq(0.0, 1.0);
+            let bits = demap(Constellation::Qpsk, turned).bits;
+            prop_assert_eq!((bits ^ symbol).count_ones(), 1);
+        }
+    }
+}
