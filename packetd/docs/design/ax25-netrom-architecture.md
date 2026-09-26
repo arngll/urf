@@ -2453,9 +2453,11 @@ gate and no way to refuse, while `AX25_XID` is defined in
 command falls into the state-0 arm that answers anything but SABM(E)
 and DM with a DM.  Negotiating with it would be answered honestly and
 land us at modulo 8 with a station that would have given us 128.  Its
-window defaults, 2 at modulo 8 and 32 at modulo 128, are the same
-values `NegotiatedParams::defaults_at` uses, so a `v20+` link agrees on
-the window without negotiating it.
+window defaults are 2 at modulo 8 and 32 at modulo 128
+(`AX25_DEF_WINDOW`, `AX25_DEF_EWINDOW`).  The second is
+`NegotiatedParams::defaults_at`'s at modulo 128, which is where a
+`v20+` link runs, so it agrees on the window without negotiating it;
+at modulo 8 `defaults_at` has 4, but a `v20+` call never asks for modulo 8.
 
 ### Testing Strategy
 

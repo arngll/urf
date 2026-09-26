@@ -614,12 +614,12 @@ pub struct NegotiatedParams {
     pub(crate) idle_timeout: Duration,
     /// N2: maximum retry count.
     pub(crate) max_retries: u8,
-    /// Maximum SABME retries before falling back to SABM.
+    /// How many times an unanswered XID command goes again.
     ///
-    /// After this many unanswered XID commands, a station that
-    /// answers none is taken for v2.0 and the connection is made with
-    /// SABM.  Section 6.3.2 has no timeout in it; this is what a
-    /// station that says nothing at all costs.
+    /// After that, a station that answers none is taken for v2.0 and
+    /// the connection is made with SABM, or under `v22` the call fails.
+    /// Section 6.3.2 has no timeout in it; this is what a station that
+    /// says nothing at all costs.
     pub(crate) xid_max_retries: u8,
     /// Reject recovery mode.
     pub(crate) reject_mode: RejectMode,
@@ -628,8 +628,7 @@ pub struct NegotiatedParams {
 }
 
 impl NegotiatedParams {
-    /// Default SABME retry limit before falling back to SABM.
-    /// How many times an unanswered XID goes again.
+    /// How many times an unanswered XID goes again by default.
     ///
     /// One, not the three a SABM(E) fallback used to take.  Section
     /// 6.3.2 gives the negotiation no retry count, and what asking
@@ -2101,9 +2100,9 @@ fn response_u_echoing(ctx: &LinkContext, kind: UnnumberedKind, frame: &Frame) ->
 
 impl Disconnected {
     /// Upper layer requests connection.  Respects `version`:
-    /// - `Auto`: send SABME P=1 (try v2.2 first).
-    /// - `V20`: send SABM P=1 directly (skip SABME).
-    /// - `V20Plus`: send SABME P=1 (XID skipped later in on_ua).
+    /// - `Auto` and `V22`: send XID P=1, and let the answer decide.
+    /// - `V20`: send SABM P=1, asking nothing.
+    /// - `V20Plus`: send SABME P=1, asking nothing.
     pub(crate) fn on_connect_request(self, ctx: &mut LinkContext) -> ConnectRequestResult {
         match ctx.version {
             // Negotiate before the connection is made, which is what

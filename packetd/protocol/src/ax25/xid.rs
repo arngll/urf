@@ -1,8 +1,9 @@
 //! XID (Exchange Identification) parameter negotiation.
 //!
-//! After v2.2 connection setup (SABME → UA), both sides exchange XID
-//! frames to negotiate operational parameters: modulus, window size,
-//! I-field length, ack timer, retries, and HDLC optional functions.
+//! Before a connection is made (6.3.2), the caller's XID command and
+//! the peer's XID response negotiate operational parameters: modulus,
+//! window size, I-field length, ack timer, retries, and HDLC optional
+//! functions.  The SABM(E) that follows asks for what they settled.
 //!
 //! The info field of an XID U-frame uses ISO 8885 encoding:
 //! FI (0x82) + GI (0x80) + 2-byte group length + PI/PL/PV tuples.
