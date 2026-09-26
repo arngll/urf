@@ -94,7 +94,12 @@ enum Command {
     /// A link this station opened came up, reachable on `to_host`.
     Linked { link: Id, to_host: mpsc::Sender<Bytes> },
     /// A link this station opened went down.
-    Unlinked { link: Id },
+    Unlinked { link: Id, ended: oneshot::Sender<Ended> },
+}
+
+enum Circuit {
+    Open(mpsc::Sender<Bytes>),
+    LetGo,
 }
 
 /// Clone-friendly handle for reaching the conference task.
@@ -187,7 +192,7 @@ async fn run(
     cancel: tokio_util::sync::CancellationToken,
 ) {
     // Every circuit the conference can reach, person or host alike.
-    let mut reach: BTreeMap<Id, mpsc::Sender<Bytes>> = BTreeMap::new();
+    let mut reach: BTreeMap<Id, Circuit> = BTreeMap::new();
     let mut next = first_caller;
 
     loop {
@@ -204,7 +209,7 @@ async fn run(
             Command::Arrived { to_them, name, reply } => {
                 let id = next;
                 next = Id(next.0 + 1);
-                reach.insert(id, to_them);
+                reach.insert(id, Circuit::Open(to_them));
                 if reply.send(id).is_err() {
                     reach.remove(&id);
                     continue;
@@ -225,12 +230,16 @@ async fn run(
                 reach.remove(&id);
             }
             Command::Linked { link, to_host } => {
-                reach.insert(link, to_host);
+                reach.insert(link, Circuit::Open(to_host));
                 let said = conference.linked(link);
                 deliver(&conference, &mut reach, said, None).await;
             }
-            Command::Unlinked { link } => {
-                reach.remove(&link);
+            Command::Unlinked { link, ended } => {
+                let how = match reach.remove(&link) {
+                    Some(Circuit::LetGo) => Ended::Looped,
+                    Some(Circuit::Open(_)) | None => Ended::Lost,
+                };
+                let _ = ended.send(how);
                 let said = conference.unlinked(link);
                 deliver(&conference, &mut reach, said, Some(link)).await;
             }
@@ -245,7 +254,7 @@ async fn run(
 /// their session: the mode sees its channel close.
 async fn deliver(
     conference: &Conference,
-    reach: &mut BTreeMap<Id, mpsc::Sender<Bytes>>,
+    reach: &mut BTreeMap<Id, Circuit>,
     said: Vec<Say>,
     from: Option<Id>,
 ) {
@@ -270,15 +279,15 @@ async fn deliver(
                 say(reach, id, Bytes::from(message.encode())).await;
             }
             Say::Close(id) => {
-                reach.remove(&id);
+                reach.insert(id, Circuit::LetGo);
             }
         }
     }
 }
 
 /// Send one line to one circuit, forgetting a circuit that is gone.
-async fn say(reach: &mut BTreeMap<Id, mpsc::Sender<Bytes>>, id: Id, line: Bytes) {
-    if let Some(to) = reach.get(&id)
+async fn say(reach: &mut BTreeMap<Id, Circuit>, id: Id, line: Bytes) {
+    if let Some(Circuit::Open(to)) = reach.get(&id)
         && to.send(line).await.is_err()
     {
         reach.remove(&id);
@@ -301,21 +310,17 @@ async fn run_link(
     cancel: tokio_util::sync::CancellationToken,
 ) {
     loop {
-        let how = match open(link, &dst, &local, &cmd_tx, connector.as_ref(), &mut relink, &cancel)
-            .await
-        {
-            Ok(how) => {
-                log::info!("the conference link to {dst} ended");
-                how
-            }
-            Err(e) => {
-                log::warn!("the conference link to {dst} is not up: {e}");
-                Ended::Lost
-            }
-        };
-        if cmd_tx.send(Command::Unlinked { link }).await.is_err() {
+        match open(link, &dst, &local, &cmd_tx, connector.as_ref(), &mut relink, &cancel).await {
+            Ok(()) => log::info!("the conference link to {dst} ended"),
+            Err(e) => log::warn!("the conference link to {dst} is not up: {e}"),
+        }
+        let (ended, how) = oneshot::channel();
+        if cmd_tx.send(Command::Unlinked { link, ended }).await.is_err() {
             return;
         }
+        let Ok(how) = how.await else {
+            return;
+        };
         tokio::select! {
             () = cancel.cancelled() => return,
             () = tokio::time::sleep(relink.ended(how)) => {}
@@ -336,7 +341,7 @@ async fn open(
     connector: &dyn Connector,
     relink: &mut Relink,
     cancel: &tokio_util::sync::CancellationToken,
-) -> Result<Ended, EngineError> {
+) -> Result<(), EngineError> {
     let established =
         connector.connect(Endpoint::Netrom { dst: dst.clone(), user: local.clone() }).await?;
     let mut circuit = established.circuit;
@@ -346,11 +351,10 @@ async fn open(
     let (to_host, mut outbound) = mpsc::channel::<Bytes>(QUEUE);
     if cmd_tx.send(Command::Linked { link, to_host }).await.is_err() {
         circuit.disconnect();
-        return Ok(Ended::Lost);
+        return Ok(());
     }
 
     let mut held = Vec::new();
-    let mut how = Ended::Lost;
     loop {
         tokio::select! {
             biased;
@@ -363,10 +367,7 @@ async fn open(
                         break;
                     }
                 }
-                None => {
-                    how = Ended::Looped;
-                    break;
-                }
+                None => break,
             },
 
             incoming = circuit.recv() => match incoming {
@@ -383,7 +384,7 @@ async fn open(
         }
     }
     circuit.disconnect();
-    Ok(how)
+    Ok(())
 }
 
 #[cfg(test)]
