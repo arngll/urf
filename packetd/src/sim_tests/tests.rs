@@ -192,7 +192,6 @@ fn the_first_circuit_seeds_hold() {
 /// heard all the other wrote, and both were told the call ended
 /// normally.
 #[test]
-#[ignore = "NET/ROM does not yet: ukza-831.55, ukza-831.56"]
 fn without_a_modem_reset_every_call_ends_as_its_caller_ends_it() {
     for seed in 0..16 {
         for plan in [faulty(40), faulty_netrom(40)] {
