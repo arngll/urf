@@ -100,8 +100,18 @@ Once is not a loop: a message this BBS forwarded and is offered back
 is refused by its BID before it is received (see
 [fbb-forward-model](fbb-forward-model.md)).
 
-## Not yet
+## Dates
 
-LinBPQ also holds a message whose last R: line dates it more than a
-week ahead or older than the BID lifetime, or cannot be read
-(usrv-6so.202).
+The last R: line of a received message dates where it began.  A message
+it dates more than seven whole days ahead, or more whole days ago than
+the shorter of `services.bbs.bid_lifetime_days` and
+`services.bbs.max_age_days` (thirty unless said), or whose last R: line
+has a date that cannot be read, is held with a notice to the sysop
+saying why, as LinBPQ holds one (`BBSUtilities.c` 6292-6350; its
+`MaxAge`, thirty days unless set, 10688-10690) (usrv-6so.202).  Days
+are whole, counted toward zero, as LinBPQ counts them.
+
+The White Pages learn from the same dates: the sender's home BBS only
+when the last R: line is dated within them, and a BBS a line names only
+when that line is dated no more than a day ahead and not too long ago,
+as LinBPQ's `GetWPBBSInfo` skips a line (`WPRoutines.c` 744-752).

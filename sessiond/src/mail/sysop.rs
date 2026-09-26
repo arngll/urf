@@ -80,4 +80,8 @@ pub(crate) enum Hold {
     Looping,
     #[strum(to_string = "the date on its R: lines cannot be read")]
     Undated,
+    #[strum(to_string = "its R: lines date it more than a week ahead")]
+    Ahead,
+    #[strum(to_string = "its R: lines date it too long ago")]
+    TooOld,
 }

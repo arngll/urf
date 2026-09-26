@@ -357,7 +357,6 @@ fn held_at_ab8pa(r_line: &str) -> Option<String> {
     notice.map(|(_, text)| text)
 }
 
-#[ignore = "usrv-6so.202"]
 #[test]
 fn a_message_its_r_lines_date_more_than_a_week_ahead_is_held() {
     assert_eq!(
@@ -369,7 +368,6 @@ fn a_message_its_r_lines_date_more_than_a_week_ahead_is_held() {
     assert_eq!(held_at_ab8pa("R:261004/2104Z 1@AB8PB noded0.1.0"), None, "seven days ahead is not");
 }
 
-#[ignore = "usrv-6so.202"]
 #[test]
 fn a_message_its_r_lines_date_older_than_the_bid_lifetime_or_max_age_is_held() {
     assert_eq!(
@@ -379,7 +377,6 @@ fn a_message_its_r_lines_date_older_than_the_bid_lifetime_or_max_age_is_held() {
     assert_eq!(held_at_ab8pa("R:260826/2106Z 1@AB8PB noded0.1.0"), None, "thirty days is not");
 }
 
-#[ignore = "usrv-6so.202"]
 #[test]
 fn a_message_whose_first_r_line_date_cannot_be_read_is_held() {
     assert_eq!(
@@ -390,7 +387,6 @@ fn a_message_whose_first_r_line_date_cannot_be_read_is_held() {
     );
 }
 
-#[ignore = "usrv-6so.202"]
 #[test]
 fn the_oldest_r_line_date_taken_is_the_shorter_of_the_bid_lifetime_and_max_age() {
     let dir = TempDir::new().unwrap();

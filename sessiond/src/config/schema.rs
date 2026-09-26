@@ -399,6 +399,7 @@ static SERVICES_MAIL: Section = Section {
         key("bulletin_lifetime_days", Type::Value),
         key("traffic_lifetime_days", Type::Value),
         key("bid_lifetime_days", Type::Value),
+        key("max_age_days", Type::Value),
         key("maint", Type::Block(&MAINT)),
         key("beacon", Type::Block(&MAIL_BEACON)),
         key("lifetime_from", Type::BlockItems(&LIFETIME)),

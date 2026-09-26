@@ -61,6 +61,7 @@ struct Scheduled {
 pub struct ForwardEngine {
     local: station::Id,
     bbs: r_line::Bbs,
+    horizon: r_line::Horizon,
     partners: Vec<Scheduled>,
     /// The routing table: which partner a message goes to.
     routes: routing::Routes,
@@ -93,6 +94,10 @@ impl ForwardEngine {
         Self {
             local,
             bbs,
+            horizon: {
+                let lifetimes = crate::types::config::Lifetimes::default();
+                r_line::Horizon::of(lifetimes.bid, lifetimes.max_age)
+            },
             partners,
             routes,
             filters: MailFilterConfig::default(),
@@ -105,6 +110,7 @@ impl ForwardEngine {
             Some(mail) => Self {
                 filters: mail.filters.clone(),
                 sysop: crate::mail::sysop::Address::from_station_config(config),
+                horizon: r_line::Horizon::of(mail.lifetimes.bid, mail.lifetimes.max_age),
                 ..Self::with_routing(
                     mail.forward_remotes.clone(),
                     local,
@@ -302,7 +308,7 @@ impl ForwardEngine {
             return Err(Rejection::Filtered);
         }
 
-        let hold = self.why_hold(filter_result, &body);
+        let hold = self.why_hold(filter_result, &body, now);
         if let Some(why) = hold {
             log::info!("Forwarded message from {from} to {dst} held: {why}");
         }
@@ -337,7 +343,7 @@ impl ForwardEngine {
         Ok(id)
     }
 
-    fn why_hold(&self, filtered: FilterResult, body: &[u8]) -> Option<Hold> {
+    fn why_hold(&self, filtered: FilterResult, body: &[u8], now: Timestamp) -> Option<Hold> {
         if filtered == FilterResult::Hold {
             return Some(Hold::Filter);
         }
@@ -346,10 +352,18 @@ impl ForwardEngine {
         if passed > 1 {
             return Some(Hold::Looping);
         }
-        match r_line::origin(body) {
-            Some(Err(r_line::Unreadable)) => Some(Hold::Undated),
-            Some(Ok(_)) | None => None,
+        match r_line::origin(body)? {
+            Err(r_line::Unreadable) => Some(Hold::Undated),
+            Ok(hop) => match self.horizon.dated(hop.at, now, r_line::ORIGIN_AHEAD_DAYS) {
+                r_line::Dated::Ahead => Some(Hold::Ahead),
+                r_line::Dated::TooOld => Some(Hold::TooOld),
+                r_line::Dated::Taken => None,
+            },
         }
+    }
+
+    pub(crate) fn horizon(&self) -> r_line::Horizon {
+        self.horizon
     }
 
     /// Run housekeeping: expire old messages, purge killed, clean BIDs.

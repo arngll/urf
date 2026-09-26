@@ -54,18 +54,52 @@ pub(crate) fn stamp(body: &[u8], at: Timestamp, number: message::Id, bbs: &Bbs) 
 }
 
 pub(crate) fn read(body: &[u8]) -> Vec<Hop> {
-    let line =
-        terminated(preceded("R:", take_till(0.., (b'\r', b'\n'))), alt(("\r\n", "\r", "\n", eof)));
-    let lines: Vec<&[u8]> =
-        repeat(0.., line).parse_next(&mut &body[..]).unwrap_or_else(|_: ContextError| Vec::new());
-    lines.into_iter().filter_map(hop).collect()
+    lines(body).into_iter().filter_map(hop).collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Unreadable;
 
-pub(crate) fn origin(_body: &[u8]) -> Option<Result<Hop, Unreadable>> {
-    None
+pub(crate) fn origin(body: &[u8]) -> Option<Result<Hop, Unreadable>> {
+    lines(body).pop().map(|line| hop(line).ok_or(Unreadable))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Horizon {
+    days: i64,
+}
+
+impl Horizon {
+    pub(crate) fn of(bid_lifetime_days: u32, max_age_days: u32) -> Self {
+        Self { days: i64::from(bid_lifetime_days.min(max_age_days)) }
+    }
+
+    pub(crate) fn dated(self, at: Timestamp, now: Timestamp, ahead_days: i64) -> Dated {
+        let age = now.duration_since(at).as_secs() / 86_400;
+        if age < -ahead_days {
+            Dated::Ahead
+        } else if age > self.days {
+            Dated::TooOld
+        } else {
+            Dated::Taken
+        }
+    }
+}
+
+pub(crate) const ORIGIN_AHEAD_DAYS: i64 = 7;
+pub(crate) const HOP_AHEAD_DAYS: i64 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Dated {
+    Ahead,
+    TooOld,
+    Taken,
+}
+
+fn lines(body: &[u8]) -> Vec<&[u8]> {
+    let line =
+        terminated(preceded("R:", take_till(0.., (b'\r', b'\n'))), alt(("\r\n", "\r", "\n", eof)));
+    repeat(0.., line).parse_next(&mut &body[..]).unwrap_or_else(|_: ContextError| Vec::new())
 }
 
 fn hop(mut line: &[u8]) -> Option<Hop> {
@@ -191,7 +225,6 @@ mod tests {
         assert_eq!(read(b""), []);
     }
 
-    #[ignore = "usrv-6so.202"]
     #[test]
     fn the_last_line_says_where_the_message_began_or_that_it_cannot_be_read() {
         assert_eq!(origin(b"Hello\n"), None);

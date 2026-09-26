@@ -285,7 +285,7 @@ impl ForwardTask {
         else {
             return;
         };
-        update_wp_from_message(&self.wp, from, body, now);
+        update_wp_from_message(&self.wp, from, body, self.engine.horizon(), now);
         if self.wp_enabled && to.is("WP") {
             take_wp_updates(&self.wp, body, now);
         }
@@ -481,14 +481,26 @@ fn endpoint(via: &ForwardVia, dst: station::Id, my_id: &station::Id) -> Endpoint
 }
 
 /// Update WhitePages from a received message's sender.
-fn update_wp_from_message(wp: &wp::Handle, from: &message::Sender, body: &[u8], now: Timestamp) {
-    let hops = r_line::read(body);
+fn update_wp_from_message(
+    wp: &wp::Handle,
+    from: &message::Sender,
+    body: &[u8],
+    horizon: r_line::Horizon,
+    now: Timestamp,
+) {
+    let taken = |hop: &r_line::Hop, ahead_days| {
+        horizon.dated(hop.at, now, ahead_days) == r_line::Dated::Taken
+    };
     if let Some(sender) = crate::types::wp::callsign(from) {
-        let (homebbs, at) =
-            hops.last().map_or((None, now), |hop| (Some(hop.bbs.clone()), hop.at.min(now)));
+        let (homebbs, at) = match r_line::origin(body) {
+            Some(Ok(hop)) if taken(&hop, r_line::ORIGIN_AHEAD_DAYS) => {
+                (Some(hop.bbs), hop.at.min(now))
+            }
+            _ => (None, now),
+        };
         update_home_bbs(wp, &sender, crate::types::wp::Type::Guessed, homebbs, at);
     }
-    for hop in &hops {
+    for hop in r_line::read(body).iter().filter(|hop| taken(hop, r_line::HOP_AHEAD_DAYS)) {
         if let Some(bbs) = crate::types::wp::callsign(hop.callsign()) {
             let homebbs = Some(hop.bbs.clone());
             update_home_bbs(wp, &bbs, crate::types::wp::Type::Inferred, homebbs, hop.at.min(now));
@@ -957,7 +969,6 @@ mod tests {
         cancel.cancel();
     }
 
-    #[ignore = "usrv-6so.202"]
     #[tokio::test]
     async fn the_white_pages_learn_nothing_from_r_lines_dated_too_long_ago() {
         let (forward, _messages, wp, cancel) = forwarding_to_ab8pa();
