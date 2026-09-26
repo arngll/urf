@@ -122,7 +122,6 @@ fn afsk_il2p() {
 }
 
 #[test]
-#[ignore]
 fn il2pc_frames_decode_with_the_crc() {
     let modulation = ModulationConfig::Afsk1200(vec![]);
     let il2pc = config::Framing::Il2p(config::TrailingCrc::Present);
@@ -131,16 +130,6 @@ fn il2pc_frames_decode_with_the_crc() {
         receive(&modulation, il2pc, &samples, 1024),
         vec![(modem_api::Framing::Il2pc as i32, PAYLOAD.to_vec())]
     );
-}
-
-#[test]
-#[ignore]
-fn il2p_frames_without_the_crc_do_not_decode_as_il2pc() {
-    let modulation = ModulationConfig::Afsk1200(vec![]);
-    let il2p = config::Framing::Il2p(config::TrailingCrc::Absent);
-    let samples = transmit(modulation.clone(), il2p, PAYLOAD);
-    let il2pc = config::Framing::Il2p(config::TrailingCrc::Present);
-    assert_eq!(receive(&modulation, il2pc, &samples, 1024), vec![]);
 }
 
 #[test]

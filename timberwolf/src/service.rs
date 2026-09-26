@@ -87,6 +87,7 @@ impl Modem for ModemService {
             Ok(modem_api::Framing::Hdlc) => config::Framing::Hdlc,
             Ok(modem_api::Framing::Fx25) => config::Framing::Fx25,
             Ok(modem_api::Framing::Il2p) => config::Framing::Il2p(config::TrailingCrc::Absent),
+            Ok(modem_api::Framing::Il2pc) => config::Framing::Il2p(config::TrailingCrc::Present),
             Ok(modem_api::Framing::Ieee802154) => config::Framing::Ieee802154,
             _ => {
                 return Ok(Response::new(modem_api::TransmitResponse {
@@ -326,7 +327,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn list_channels_names_il2p_with_the_crc_il2pc() {
         let framings = vec![config::Framing::Il2p(config::TrailingCrc::Present)];
         let (svc, _, _) = service_with(framings, std::sync::mpsc::channel().0);
@@ -340,7 +340,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn transmit_sends_il2pc_as_il2p_with_the_crc() {
         let (tx_sender, requests) = std::sync::mpsc::channel::<TxRequest>();
         let (svc, _, _) = service_with(vec![], tx_sender);

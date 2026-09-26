@@ -375,6 +375,7 @@ fn framing_name(f: modem_api::Framing) -> &'static str {
         modem_api::Framing::Fx25 => "Fx25",
         modem_api::Framing::Il2p => "Il2p",
         modem_api::Framing::Ieee802154 => "Ieee802154",
+        modem_api::Framing::Il2pc => "Il2pc",
         _ => "Unknown",
     }
 }

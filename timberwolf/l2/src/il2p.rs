@@ -338,6 +338,11 @@ impl Il2pDecoder {
         }
     }
 
+    /// Whether the packets this decoder reads end with the trailing CRC.
+    pub fn crc(&self) -> TrailingCrc {
+        self.crc
+    }
+
     /// Feed one bit (MSB first). Returns a decoded frame when a complete
     /// IL2P packet is received and all RS blocks decode successfully.
     pub fn push_bit(&mut self, raw_bit: bool) -> Result<Option<Il2pFrame>, Il2pError> {

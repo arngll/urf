@@ -2,11 +2,7 @@
 
 use super::Event;
 use crate::framing::Framing;
-use twl2::{
-    fx25::Fx25Decoder,
-    hdlc::HdlcDecoder,
-    il2p::{Il2pDecoder, TrailingCrc},
-};
+use twl2::{fx25::Fx25Decoder, hdlc::HdlcDecoder, il2p::Il2pDecoder};
 
 pub(super) struct Frames {
     hdlc: Option<HdlcDecoder>,
@@ -24,7 +20,7 @@ impl Frames {
                 .iter()
                 .copied()
                 .find_map(Framing::il2p_trailing_crc)
-                .and(Some(Il2pDecoder::new(TrailingCrc::Absent))),
+                .map(Il2pDecoder::new),
             buffer: [0; 4096],
         }
     }
@@ -58,12 +54,12 @@ impl Frames {
         if let Some(il2p) = &mut self.il2p {
             match il2p.push_bit(raw) {
                 Ok(Some(frame)) => events.push(Event::Decoded {
-                    framing: Framing::Il2p(TrailingCrc::Absent),
+                    framing: Framing::Il2p(il2p.crc()),
                     payload: frame.data,
                     corrections: frame.rs_corrections,
                 }),
                 Ok(None) => {}
-                Err(_) => events.push(Event::Rejected(Framing::Il2p(TrailingCrc::Absent))),
+                Err(_) => events.push(Event::Rejected(Framing::Il2p(il2p.crc()))),
             }
         }
     }

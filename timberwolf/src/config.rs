@@ -381,6 +381,12 @@ fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
             id
         );
 
+        ensure!(
+            !mixes_il2p_crc(&framings),
+            "channel '{}': framings 'il2p' and 'il2pc' exclude each other",
+            id
+        );
+
         // Validate framing/modulation compatibility.
         // 802.15.4 requires O-QPSK (uses DSSS at the PHY layer).
         if framings.contains(&Framing::Ieee802154) {
@@ -665,11 +671,20 @@ fn parse_ptt(channel_children: &KdlDocument) -> Result<PttConfig> {
     }
 }
 
+/// Whether `framings` holds IL2P both with and without the trailing CRC,
+/// which one IL2P decoder cannot read.
+fn mixes_il2p_crc(framings: &[Framing]) -> bool {
+    [TrailingCrc::Absent, TrailingCrc::Present]
+        .iter()
+        .all(|&crc| framings.contains(&Framing::Il2p(crc)))
+}
+
 fn parse_framing(s: &str) -> Result<Framing> {
     match s {
         "hdlc" => Ok(Framing::Hdlc),
         "fx25" => Ok(Framing::Fx25),
         "il2p" => Ok(Framing::Il2p(TrailingCrc::Absent)),
+        "il2pc" => Ok(Framing::Il2p(TrailingCrc::Present)),
         "802.15.4" => Ok(Framing::Ieee802154),
         other => bail!("unknown framing: '{}'", other),
     }
@@ -900,7 +915,6 @@ channel "test" {
     }
 
     #[test]
-    #[ignore]
     fn il2pc_selects_il2p_with_the_trailing_crc() {
         let input = r#"
 server {
@@ -923,7 +937,6 @@ channel "test" {
     }
 
     #[test]
-    #[ignore]
     fn il2p_and_il2pc_exclude_each_other() {
         let input = r#"
 server {

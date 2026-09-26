@@ -54,11 +54,14 @@ at `/home/cross/reference/direwolf`.
 v0.6 adds an optional CRC-16 after the packet: the AX.25 FCS of the
 reconstructed packet, sent as four Hamming(7,4) codewords, high nibble
 first. It is outside the payload byte count, so both stations must agree
-on it; `TrailingCrc` selects it for the encoder and decoder. As in
-il2p-test (`il2p.c:553`), the CRC decides only packets whose RS decoding
-corrected at least one symbol: a packet RS decoded without correction is
-emitted even if its CRC bytes arrived damaged. A corrected packet whose CRC
-disagrees is rejected as a miscorrection.
+on it; `TrailingCrc` selects it for the encoder and decoder. A channel
+selects it with the framing `il2pc` in its configuration, and a client
+with `FRAMING_IL2PC`; `il2p` and `FRAMING_IL2P` leave it out, and a
+channel may not list both. As in il2p-test (`il2p.c:553`), the CRC
+decides only packets whose RS decoding corrected at least one symbol: a
+packet RS decoded without correction is emitted even if its CRC bytes
+arrived damaged. A corrected packet whose CRC disagrees is rejected as a
+miscorrection.
 
 ## Differential test against il2p-test
 

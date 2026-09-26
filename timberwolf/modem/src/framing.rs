@@ -19,7 +19,8 @@ impl From<Framing> for modem_api::Framing {
         match f {
             Framing::Hdlc => Self::Hdlc,
             Framing::Fx25 => Self::Fx25,
-            Framing::Il2p(_) => Self::Il2p,
+            Framing::Il2p(TrailingCrc::Absent) => Self::Il2p,
+            Framing::Il2p(TrailingCrc::Present) => Self::Il2pc,
             Framing::Ieee802154 => Self::Ieee802154,
         }
     }
@@ -50,9 +51,7 @@ pub fn encode(payload: &[u8], framing: Framing) -> Result<Vec<u8>, String> {
                 .map_err(|e| format!("HDLC encode for FX.25: {}", e))?;
             fx25_encode(&hdlc_buf[..hdlc_len]).map_err(|e| format!("FX.25 encode: {}", e))
         }
-        Framing::Il2p(_) => {
-            il2p_encode(payload, TrailingCrc::Absent).map_err(|e| format!("IL2P encode: {}", e))
-        }
+        Framing::Il2p(crc) => il2p_encode(payload, crc).map_err(|e| format!("IL2P encode: {}", e)),
         Framing::Ieee802154 => {
             let mut buf = [0u8; 256];
             Ieee802154Encoder::encode(payload, &mut buf)
@@ -132,6 +131,15 @@ fn flags_for(lead: Option<std::time::Duration>, bit_rate: f64, whole_flags: usiz
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn il2p_with_the_crc_sends_it() {
+        let payload = b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0";
+        assert_eq!(
+            encode(payload, Framing::Il2p(TrailingCrc::Present)),
+            Ok(il2p_encode(payload, TrailingCrc::Present).unwrap())
+        );
+    }
 
     #[test]
     fn a_channel_that_says_nothing_keys_up_for_as_long_as_it_always_did() {
