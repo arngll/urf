@@ -756,7 +756,7 @@ impl Transmit {
 
 /// Telnet server configuration.
 ///
-/// Present on [`station::Config`] as `Option<TelnetConfig>` — `None` means
+/// Present on [`services::ServicesConfig`] as `Option<TelnetConfig>` — `None` means
 /// the telnet service is not configured.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TelnetConfig {
