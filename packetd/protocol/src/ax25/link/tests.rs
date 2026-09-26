@@ -1657,7 +1657,7 @@ fn awaiting_release_unhandled_frame_is_noop() {
     let mut ctx = test_ctx();
     let link = awaiting_release_link(&mut ctx);
 
-    // An I-frame in AwaitingRelease is not handled → stays, empty effects.
+    // An I-frame that does not poll gets no answer → stays, empty effects.
     let i_frame = Frame::command_i(
         station::Id::try_from("NJ7P").unwrap(),
         station::Id::try_from("N7LEM").unwrap(),
@@ -1670,6 +1670,40 @@ fn awaiting_release_unhandled_frame_is_noop() {
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(i_frame));
     assert!(matches!(link, Link::AwaitingRelease(_)));
     assert_eq!(effects, Effects::EMPTY);
+}
+
+#[test]
+fn a_link_being_released_answers_the_peers_commands_and_stays() {
+    let polled_i = Frame::command_i(
+        local_id(),
+        remote_id(),
+        Seq::zero(Modulus::Mod8),
+        Seq::zero(Modulus::Mod8),
+        Poll::Poll,
+        super::super::Pid::NoLayer3,
+        Bytes::from_static(b"late"),
+    );
+    for (frame, answer) in [
+        (disc_command(), ua_answer()),
+        (sabm_command(), dm_refusing()),
+        (sabme_command(), dm_refusing()),
+        (stray_s(SupervisoryKind::Rr, Poll::Poll), dm_refusing()),
+        (stray_s(SupervisoryKind::Rnr, Poll::Poll), dm_refusing()),
+        (stray_s(SupervisoryKind::Rej, Poll::Poll), dm_refusing()),
+        (polled_i, dm_refusing()),
+    ] {
+        let mut ctx = test_ctx();
+        let link = awaiting_release_link(&mut ctx);
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frame));
+        let expected = Effects {
+            transmit: vec![answer],
+            ..Effects::EMPTY
+        };
+        assert_eq!(
+            (link.to_string(), effects),
+            ("AwaitingRelease".to_string(), expected)
+        );
+    }
 }
 
 // --- Arm 9: AwaitingRelease + T1 → GiveUp ---

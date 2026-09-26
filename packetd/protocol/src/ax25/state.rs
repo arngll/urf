@@ -2722,6 +2722,31 @@ impl AwaitingRelease {
         (Disconnected, effects)
     }
 
+    /// The peer's SABM(E), or an I, RR, RNR or REJ command that polls,
+    /// while our DISC is out (C4.3): answered DM, F copying P.  The link
+    /// waits on for the answer to its own DISC.
+    pub(crate) fn answer(&self, ctx: &LinkContext, frame: &Frame) -> Effects {
+        let answered = match frame.control {
+            ControlField::U {
+                kind: UnnumberedKind::Sabm | UnnumberedKind::Sabme,
+                ..
+            } => true,
+            ControlField::I { .. }
+            | ControlField::S {
+                kind: SupervisoryKind::Rr | SupervisoryKind::Rnr | SupervisoryKind::Rej,
+                ..
+            } => frame.is_poll(),
+            _ => false,
+        };
+        if !answered {
+            return Effects::EMPTY;
+        }
+        Effects {
+            transmit: vec![response_u_echoing(ctx, UnnumberedKind::Dm, frame)],
+            ..Effects::EMPTY
+        }
+    }
+
     /// T1 expired — retry DISC or give up.
     pub(crate) fn on_t1_expired(self, ctx: &LinkContext) -> Retry<Self> {
         if self.retry_count >= ctx.params.max_retries {

@@ -671,7 +671,10 @@ impl AwaitingRelease {
                     let (next, out) = s.on_disc(ctx, &frame);
                     (Link::AwaitingRelease(next), out)
                 }
-                _ => (Link::AwaitingRelease(s), Effects::EMPTY),
+                _ => {
+                    let out = s.answer(ctx, &frame);
+                    (Link::AwaitingRelease(s), out)
+                }
             },
             Event::T1Expired => retried(s.on_t1_expired(ctx), Link::AwaitingRelease),
             event => unanswered(Link::AwaitingRelease(s), event),

@@ -734,6 +734,20 @@ thought up was ignored, so the link polled a station that had none
 with us.  Both bring the link down now (`on_disconnect_request` from
 recovery too, `Connected::on_peer_dm`, the SDL's error E).
 
+A link whose DISC is out still answers the peer, as C4.3 has it: the
+peer's DISC with UA (`AwaitingRelease::on_disc`, ukza-831.97), and
+its SABM or SABME, or an I, RR, RNR or REJ command that polls, with
+DM (`AwaitingRelease::answer`, ukza-831.96.21), F copying P each
+time, and it waits on for the answer to its own DISC.  A SABM(E) or
+poll was ignored, which left a peer asking to connect, or asking
+whether we are there, to wait out its own N2 T1 expiries.  JNOS2's
+`LAPB_DISCPENDING` answers as the SDL does.  Linux answers the DISC
+with UA but takes it as the end of the link (`ax25_std_in.c`, state
+2), and LinBPQ answers any DISC with UA and drops the link; either
+leaves the peer's UA to our DISC arriving at a station with no link.
+The model has the transitions as `PeerCommandWhileRelease` and
+`ReleaseT1Expired`.
+
 Both ends calling at once: the peer's SABM(E) while ours is out is
 answered with UA at the modulus we asked for, and that request is
 the link.  Ours is abandoned rather than retransmitted

@@ -29,6 +29,10 @@
 \* A SABME the link will not take is a transition to Disconnected
 \* (PeerSabmeRefused), never a change of modulus.
 \*
+\* AwaitingRelease answers what the peer sends and waits for the
+\* answer to its own DISC, which T1 asks for again up to N2
+\* (PeerCommandWhileRelease, ReleaseT1Expired, ukza-831.96.21).
+\*
 \* A frame is acknowledged when it arrives, not when the session
 \* reads it (4.2.2.4: V(R) is updated on the reception of an
 \* error-free I frame; 6.4.2.1: a TNC that is not busy accepts the
@@ -957,6 +961,43 @@ PeerResponseWhileRelease ==
                     delivered, last_consumed>>
     /\ UNCHANGED rejects
 
+\* AwaitingRelease: the peer's DISC is answered UA, its SABM(E) DM, and
+\* an I or supervisory command that polls DM F=1, and the link waits on
+\* for the answer to its own DISC (C4.3).  Two ends that DISC at once
+\* each answer the other's, and each answer ends the other's wait.
+PeerCommandWhileRelease ==
+    /\ link_state = "AwaitingRelease"
+    /\ total_events < MaxFrames
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
+                    outbox_i, outbox_rr, outbox_other,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
+                    window_size, flow_state, reject_vars,
+                    link_state, retry_count,
+                    peer_vs, peer_va,
+                    decompress_buf, compression_resets, peer_in_batch,
+                    delivered, last_consumed>>
+    /\ UNCHANGED rejects
+
+\* AwaitingRelease: T1 expires -> DISC again, or give up at N2 (error H).
+ReleaseT1Expired ==
+    /\ link_state = "AwaitingRelease"
+    /\ total_events < MaxFrames
+    /\ IF retry_count >= MaxRetries
+       THEN /\ link_state' = "Disconnected"
+            /\ UNCHANGED retry_count
+       ELSE /\ retry_count' = retry_count + 1
+            /\ UNCHANGED link_state
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
+                    outbox_i, outbox_rr, outbox_other,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
+                    window_size, flow_state, reject_vars,
+                    peer_vs, peer_va,
+                    decompress_buf, compression_resets, peer_in_batch,
+                    delivered, last_consumed>>
+    /\ UNCHANGED rejects
+
 \* ================================================================
 \* Next
 \* ================================================================
@@ -994,6 +1035,8 @@ NextFor(wb) ==
     \/ PeerSabmWhileConnected
     \/ PeerSabmeRefused
     \/ PeerResponseWhileRelease
+    \/ PeerCommandWhileRelease
+    \/ ReleaseT1Expired
 
 Next == NextFor(FALSE)
 
