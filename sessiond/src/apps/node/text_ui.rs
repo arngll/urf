@@ -81,7 +81,7 @@ impl crate::apps::command::eval::Bound for UiCommands {
 /// call to [`process_line`](Self::process_line) parses one line through
 /// the stack and returns `Vec<Response>` for the mode to send to IO.
 ///
-/// PASSWORD is handled directly (it modifies `UiState`).  All other
+/// PASSWORD is handled directly (it modifies `collect`).  All other
 /// commands dispatch through the stack.
 pub(crate) struct TextUi {
     auth: crate::apps::auth::AuthService,
@@ -206,8 +206,6 @@ impl TextUi {
 
     // ── Sysop password ──────────────────────────────────────────
 
-    /// Verify a sysop password response.
-    ///
     /// On success, creates the sysop's definitions parser
     /// and pushes it to the front of the command stack — this is the
     /// structural guarantee that sysop commands are only available

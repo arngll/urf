@@ -65,8 +65,8 @@ pub(crate) fn calling_as(
 ///
 /// Around a [`Tty`], this struct implements the mode-switching loop.
 /// It owns the TTY, per-session state, a [`Maker`](mode::Maker) for
-/// machinery modes, an [`AppModes`](mode::AppModes) registry for
-/// application modes, and a mode cache.  Individual modes (Node, BBS,
+/// machinery modes, and an [`AppModes`](mode::AppModes) registry for
+/// application modes.  Individual modes (Node, BBS,
 /// Chat, Gateway) own their own command loops, parsing, and state.
 ///
 /// Transports provide a [`Tty`] and call [`Session::run`] to

@@ -2,10 +2,8 @@
 
 //! Command implementations for the node shell.
 //!
-//! Each `cmd_*` function returns a structured data type from
-//! [`crate::apps::command`] rather than a pre-formatted string.  Callers
-//! invoke these directly; the transport layer handles presentation
-//! (text formatting, HTML rendering).
+//! Callers invoke these directly; the transport layer handles
+//! presentation (text formatting, HTML rendering).
 
 use crate::types::station;
 use jiff::SignedDuration;
@@ -19,8 +17,6 @@ use crate::core::sessions::{Origin, Placed, SessionRecord, SessionsView};
 use crate::core::transport::Address;
 
 use crate::store::mheard as mheard_store;
-
-// Store traits must be in scope for method dispatch on concrete Handle types.
 
 /// Build structured user entries for the `USERS` command.
 pub(crate) fn build_user_entries(sessions: &SessionsView) -> Vec<crate::apps::command::UserEntry> {

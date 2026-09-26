@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Placeholder router for incoming engine sessions.
+//! Router for incoming engine sessions.
 //!
 //! Design: [session-daemon](/docs/design/session-daemon.md)
 //!

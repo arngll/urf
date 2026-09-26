@@ -4,9 +4,8 @@
 //!
 //! - Shared auth/session layer used by all interactive servers
 //! - HTTP web UI: Status pages via axum
-//! - Telnet server: Async TCP access with login/auth and command processing
+//! - Telnet server: Async TCP access
 //! - SSH server: Secure shell access via russh
-//! - AGW API: (future)
 //!
 //! The application-side store/service groupings and the
 //! [`app_modes`] registry assembly live here at the application

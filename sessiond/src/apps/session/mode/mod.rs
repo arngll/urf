@@ -141,7 +141,7 @@ impl From<&Next> for crate::core::sessions::Doing {
 /// Cache key for resumable modes.
 ///
 /// Derived from [`Next`] by discarding parameters.  Only resumable
-/// modes (Node, BBS, Chat) have a `Kind`; ephemeral modes
+/// modes have a `Kind`; ephemeral modes
 /// (Gateway, FBB) are never cached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display)]
 pub(crate) enum Kind {
@@ -345,7 +345,7 @@ pub struct EngineHandles {
 /// Design: [maker-decomposition](/docs/design/maker-decomposition.md)
 ///
 /// Holds the daemon-side sub-structs only: station identity and the
-/// protocol-engine handles.  Application modes (Node, BBS, Chat) are
+/// protocol-engine handles.  Application modes are
 /// constructed through [`AppModes`], never the `Maker`.  Factory
 /// methods construct mode controllers and spawn bridge tasks as
 /// needed.  `Clone` is cheap (all fields are `Arc`-wrapped or
@@ -484,7 +484,6 @@ impl Maker {
         Box::new(GatewayMode::new(established.circuit, placed))
     }
 
-    /// Construct an FBB mail relay mode.
     /// Construct an FBB relay mode for a station offering us mail.
     ///
     /// Reached when the BBS sees a SID in the first line a caller
@@ -540,7 +539,7 @@ impl Maker {
 
 /// Cache of resumable mode objects.
 ///
-/// Resumable modes (Node, BBS, Chat) are created on first entry and
+/// Resumable modes are created on first entry and
 /// cached — re-entering a mode resumes the existing object with all
 /// state intact.  Ephemeral modes (Gateway, FBB) are created fresh
 /// each time, stored in a separate slot, and overwritten on the next
