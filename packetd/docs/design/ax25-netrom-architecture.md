@@ -971,9 +971,17 @@ Two non-standard XID parameter identifiers gate compression:
 - PI 0x10 (length 0): "I can compress" — sent in XID command
 - PI 0x11 (length 0): "compression accepted" — sent in XID response
 
-When both sides agree, compression is enabled for the link.
-`NegotiatedParams` gains a `compression: bool` field, set by
-`XidParams::negotiate`.
+A port offers it only when its `ax25` settings say `compression
+#true` (default `#false`, as LinBPQ's `L2Compress` is): the offer goes
+out as PI 0x10 in every XID command the port's links send, and a
+response accepts with PI 0x11, which is the only thing LinBPQ reads in
+one (`L2Code.c`, its XID response's case 17).  When both sides agree,
+compression is enabled for the link.  `NegotiatedParams::compression`
+is `Off`, `Offered` or `Agreed`, set by `XidParams::negotiate`: a link
+compresses only once it is `Agreed`, so a port that offers it never
+compresses to a station that took a SABM(E) without negotiating
+(ukza-831.96.51).  Before this nothing in the configuration set it,
+and the compression path could not run outside the tests.
 
 Compressed data uses two PID values:
 - PID 0xF1: last or only fragment of a compressed batch
@@ -1898,6 +1906,7 @@ port "vhf" {
     digipeat-aliases "RELAY" "WIDE1-1"
     digipeat "on"           // every frame; "ui-only" as LinBPQ's DIGIFLAG -1, or "off"
     dama-slave #false       // a DAMA master coordinates this channel
+    compression #false      // offer LinBPQ's compression when negotiating
     hamaddr "VK3XX-1"        // optional: the port's own HAM-64 address
     arngll {
         ack-timeout 3000     // ms to wait for a MAC-level acknowledgment

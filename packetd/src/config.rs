@@ -1574,6 +1574,9 @@ fn parse_ax25_params(doc: &kdl::KdlDocument, parent: &str) -> Result<Ax25Params,
     if let Some(d) = opt_duration(doc, parent, "frame-lifetime", Bare::Milliseconds)? {
         params.frame_lifetime = Some(d);
     }
+    if let Some(compression) = opt_bool(doc, parent, "compression")? {
+        params.link.compression = compression;
+    }
     if let Some(dama_slave) = opt_bool(doc, parent, "dama-slave")? {
         params.dama_slave = dama_slave;
     }

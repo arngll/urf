@@ -18,7 +18,7 @@ use winnow::prelude::*;
 use winnow::{binary, token};
 
 use super::Modulus;
-use super::state::{NegotiatedParams, RejectMode, WindowSize};
+use super::state::{Compression, NegotiatedParams, RejectMode, WindowSize};
 use crate::wire::Input;
 
 // Wire format constants.
@@ -235,7 +235,7 @@ impl XidParams {
             window_size_rx: params.window_size.get(),
             ack_timer_ms: u32::try_from(params.ack_timeout.as_millis()).unwrap_or(u32::MAX),
             retries: params.max_retries,
-            can_compress: params.compression,
+            can_compress: params.compression != Compression::Off,
         }
     }
 
@@ -359,10 +359,16 @@ impl XidParams {
         (self.i_field_length_rx < LEAST_RECEIVE_LIMIT).then_some(self.i_field_length_rx)
     }
 
-    /// Encode to XID info field bytes, the bit fields in the figure's
-    /// order.
+    /// Encode as an XID command: the bit fields in the figure's order,
+    /// and compression, where offered, as PI 0x10.
     pub(crate) fn encode(&self) -> Vec<u8> {
-        self.encode_in(Order::Figure)
+        self.encode_in(Order::Figure, PI_CAN_COMPRESS)
+    }
+
+    /// Encode as an XID response: compression, where agreed, as PI
+    /// 0x11, which is what LinBPQ reads in a response (L2Code.c).
+    pub(crate) fn encode_answer(&self) -> Vec<u8> {
+        self.encode_in(Order::Figure, PI_COMPRESS_OK)
     }
 
     /// The XID command that asks a peer what it can do, in `order`.
@@ -371,17 +377,18 @@ impl XidParams {
     pub(crate) fn command(params: &NegotiatedParams, v22: bool, order: Order) -> Vec<u8> {
         let ours = Self::capabilities(params, v22);
         match order {
-            Order::Figure => ours.encode_in(order),
+            Order::Figure => ours.encode(),
             Order::Reversed => Self {
                 hdlc_options: ours.hdlc_options | HdlcOptions::MOD8 | HdlcOptions::SREJ_MULTIFRAME,
                 ..ours
             }
-            .encode_in(order),
+            .encode_in(order, PI_CAN_COMPRESS),
         }
     }
 
-    /// Encode to XID info field bytes, the bit fields in `order`.
-    fn encode_in(&self, order: Order) -> Vec<u8> {
+    /// Encode to XID info field bytes, the bit fields in `order`, and
+    /// compression, where the station would compress, as `compression`.
+    fn encode_in(&self, order: Order, compression: u8) -> Vec<u8> {
         let mut params_buf = Vec::new();
 
         // PI 0x02: Classes of Procedures.
@@ -407,9 +414,9 @@ impl XidParams {
         // PI 0x0A: Retries.
         params_buf.extend_from_slice(&[PI_RETRIES, 1, self.retries]);
 
-        // PI 0x10: Compression capability.
+        // PI 0x10 or 0x11: compression offered or accepted.
         if self.can_compress {
-            params_buf.extend_from_slice(&[PI_CAN_COMPRESS, 0x00]);
+            params_buf.extend_from_slice(&[compression, 0x00]);
         }
 
         // Build complete info field.
@@ -456,7 +463,7 @@ impl XidParams {
             max_retries: self.retries.max(peer.retries),
             xid_max_retries: NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             reject_mode,
-            compression: self.supports_compress() && peer.supports_compress(),
+            compression: Compression::agreed(self.supports_compress() && peer.supports_compress()),
         }
     }
 }

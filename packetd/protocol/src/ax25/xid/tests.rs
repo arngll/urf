@@ -12,7 +12,7 @@ fn v22_negotiated() -> NegotiatedParams {
         max_retries: 10,
         xid_max_retries: NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
         reject_mode: RejectMode::Rej,
-        compression: false,
+        compression: Compression::Off,
     }
 }
 
@@ -288,15 +288,15 @@ fn negotiate_compression_requires_both() {
     assert!(!without.can_compress);
 
     // One side only — no compression.
-    assert!(!with.negotiate(&without).compression);
-    assert!(!without.negotiate(&with).compression);
+    assert_eq!(with.negotiate(&without).compression, Compression::Off);
+    assert_eq!(without.negotiate(&with).compression, Compression::Off);
 
     // Both sides — compression enabled.
     let both = XidParams {
         can_compress: true,
         ..v22_params()
     };
-    assert!(with.negotiate(&both).compression);
+    assert_eq!(with.negotiate(&both).compression, Compression::Agreed);
 }
 
 #[test]
@@ -391,7 +391,7 @@ fn negotiating_with_jnos2_keeps_our_i_field() {
             max_retries: 10,
             xid_max_retries: NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             reject_mode: RejectMode::Rej,
-            compression: false,
+            compression: Compression::Off,
         }
     );
 }

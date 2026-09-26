@@ -1472,6 +1472,16 @@ fn a_port_says_whether_it_is_a_dama_slave() {
     );
 }
 
+/// A port offers LinBPQ's compression in its XIDs only when it says so
+/// (ukza-831.96.51).
+#[test]
+fn a_port_says_whether_it_offers_compression() {
+    let cfg = Config::parse(&config_with_ax25("compression #true")).unwrap();
+    assert!(cfg.ports["vhf"].ax25.link.compression);
+    let cfg = Config::parse(&config_with_ax25("")).unwrap();
+    assert!(!cfg.ports["vhf"].ax25.link.compression, "none by default");
+}
+
 #[test]
 fn a_port_says_how_long_its_medium_may_hold_a_copy_of_a_frame() {
     let cfg = Config::parse(&config_with_ax25("frame-lifetime 250")).unwrap();

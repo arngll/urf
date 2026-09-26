@@ -3000,3 +3000,44 @@ fn a_link_recovering_when_a_master_first_speaks_leaves_recovery() {
     assert_eq!(effects.transmit, vec![]);
     assert!(link.holding());
 }
+
+/// A port that offers compression asks with PI 0x10 and, answering a
+/// peer's XID that offers it, accepts with PI 0x11, which is what
+/// LinBPQ reads in a response (L2Code.c, its XID response's case 17);
+/// the link then compresses (ukza-831.96.51).
+#[test]
+fn a_port_that_offers_compression_asks_for_it_and_accepts_it() {
+    let compressing = || {
+        LinkContext::new(
+            local_id(),
+            remote_id(),
+            NegotiatedParams::from(super::super::state::Configured {
+                compression: true,
+                ..Default::default()
+            }),
+            NonZeroU32::new(1200).unwrap(),
+        )
+    };
+    let mut ctx = compressing();
+    let (_, asked) = Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest);
+    assert!(
+        asked.transmit[0].info.ends_with(&[0x10, 0x00]),
+        "{:02X?}",
+        asked.transmit[0].info
+    );
+
+    let mut ctx = compressing();
+    let mut xid = inbound_command(UnnumberedKind::Xid);
+    let mut offer = LINBPQ_XID.to_vec();
+    offer[3] += 2;
+    offer.extend_from_slice(&[0x10, 0x00]);
+    xid.info = Bytes::from(offer);
+    let (_, answered) =
+        Link::Disconnected(Disconnected).handle(&mut ctx, Event::FrameReceived(xid));
+    assert!(
+        answered.transmit[0].info.ends_with(&[0x11, 0x00]),
+        "{:02X?}",
+        answered.transmit[0].info
+    );
+    assert!(ctx.compression());
+}

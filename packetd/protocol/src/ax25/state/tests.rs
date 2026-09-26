@@ -249,6 +249,7 @@ fn configured_parameters_start_a_link_at_modulo_8_with_rej_and_no_compression() 
         t3: Duration::from_secs(60),
         n2: NonZeroU8::new(3).unwrap(),
         xid_retries: 2,
+        compression: false,
     };
     assert_eq!(
         NegotiatedParams::from(configured),
@@ -261,7 +262,7 @@ fn configured_parameters_start_a_link_at_modulo_8_with_rej_and_no_compression() 
             max_retries: 3,
             xid_max_retries: 2,
             reject_mode: RejectMode::Rej,
-            compression: false,
+            compression: Compression::Off,
         }
     );
     assert_eq!(
@@ -3702,7 +3703,7 @@ fn an_xid_command_asking_for_another_modulus_gets_the_defaults_at_the_links_own(
             max_retries: 10,
             xid_max_retries: 1,
             reject_mode: RejectMode::Rej,
-            compression: false,
+            compression: Compression::Off,
         }
     );
     let frames = conn.take_frames();

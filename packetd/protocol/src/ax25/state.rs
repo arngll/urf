@@ -533,6 +533,9 @@ pub struct Configured {
     /// How many times an unanswered XID command goes again before the
     /// station is taken for v2.0 and the connection made with SABM.
     pub xid_retries: u8,
+    /// Whether the port offers LinBPQ's compression (PI 0x10) when it
+    /// negotiates, which a link uses where the peer agrees.
+    pub compression: bool,
 }
 
 impl Default for Configured {
@@ -545,13 +548,15 @@ impl Default for Configured {
             t3: Duration::from_secs(180),
             n2: NonZeroU8::new(10).expect("ten"),
             xid_retries: NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
+            compression: false,
         }
     }
 }
 
 impl From<Configured> for NegotiatedParams {
-    /// A link starts at modulo 8 with REJ recovery and no compression;
-    /// version negotiation and XID move it from there.
+    /// A link starts at modulo 8 with REJ recovery, offering
+    /// compression where the port does; version negotiation and XID
+    /// move it from there.
     fn from(configured: Configured) -> Self {
         Self {
             window_size: WindowSize::Mod8(configured.window_size),
@@ -562,8 +567,33 @@ impl From<Configured> for NegotiatedParams {
             max_retries: configured.n2.get(),
             xid_max_retries: configured.xid_retries,
             reject_mode: RejectMode::Rej,
-            compression: false,
+            compression: Compression::offered(configured.compression),
         }
+    }
+}
+
+/// LinBPQ's compression (PI 0x10 offers it and PI 0x11 accepts it): a
+/// link compresses only once both have agreed, and a port that offers
+/// it says so in every XID it sends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Compression {
+    /// Neither offered nor agreed.
+    Off,
+    /// Offered, and not agreed: nothing is compressed.
+    Offered,
+    /// Agreed by both: the link compresses.
+    Agreed,
+}
+
+impl Compression {
+    /// Offered where `offered`, and off where not.
+    pub(crate) fn offered(offered: bool) -> Self {
+        if offered { Self::Offered } else { Self::Off }
+    }
+
+    /// Agreed where `agreed`, and off where not.
+    pub(crate) fn agreed(agreed: bool) -> Self {
+        if agreed { Self::Agreed } else { Self::Off }
     }
 }
 
@@ -593,8 +623,8 @@ pub struct NegotiatedParams {
     pub(crate) xid_max_retries: u8,
     /// Reject recovery mode.
     pub(crate) reject_mode: RejectMode,
-    /// Whether both sides agreed to use data compression.
-    pub(crate) compression: bool,
+    /// Whether the link compresses, and whether it offers to.
+    pub(crate) compression: Compression,
 }
 
 impl NegotiatedParams {
@@ -678,7 +708,7 @@ impl NegotiatedParams {
     /// would leave them; for tests of what sits above the link.
     #[must_use]
     pub fn with_compression(mut self, compression: bool) -> Self {
-        self.compression = compression;
+        self.compression = Compression::agreed(compression);
         self
     }
 }
@@ -1666,7 +1696,7 @@ impl Connected {
             self.apply_negotiated_params(ctx);
         }
         let mut answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame);
-        answer.info = Bytes::from(super::xid::XidParams::from_params(&ctx.params).encode());
+        answer.info = Bytes::from(super::xid::XidParams::from_params(&ctx.params).encode_answer());
         self.windows.tx.push(answer);
         WindowEffects {
             indications: peer.as_ref().map_or_else(Vec::new, doubted),
@@ -1942,7 +1972,7 @@ impl LinkContext {
     }
     /// Whether both sides agreed to compress.
     pub fn compression(&self) -> bool {
-        self.params.compression
+        self.params.compression == Compression::Agreed
     }
 
     /// A link on a port that is a DAMA slave: standard AX.25 until a
@@ -2177,10 +2207,14 @@ impl Disconnected {
                 ctx.settle(ours.negotiate(peer));
                 super::xid::XidParams::from_params(&ctx.params)
             }
-            None => ours,
+            // Nothing was offered, so no compression is accepted.
+            None => super::xid::XidParams {
+                can_compress: false,
+                ..ours
+            },
         };
         let mut answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame);
-        answer.info = Bytes::from(said.encode());
+        answer.info = Bytes::from(said.encode_answer());
         (
             XidAnswered,
             Effects {
@@ -2456,10 +2490,13 @@ impl XidSent {
         let ours = super::xid::XidParams::capabilities(&ctx.params, ctx.version.speaks_v22());
         let said = match super::xid::XidParams::parse(&frame.info) {
             Ok(peer) => super::xid::XidParams::from_params(&ours.negotiate(&peer)),
-            Err(_) => ours,
+            Err(_) => super::xid::XidParams {
+                can_compress: false,
+                ..ours
+            },
         };
         let mut answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame);
-        answer.info = Bytes::from(said.encode());
+        answer.info = Bytes::from(said.encode_answer());
         Effects {
             transmit: vec![answer],
             ..Effects::EMPTY
