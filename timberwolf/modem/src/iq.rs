@@ -80,7 +80,7 @@ mod tests {
         let mut acc = iq(1.0, 0.0);
         let step = Iq::from_polar(1.0, PI / 4.0);
         for _ in 0..4 {
-            acc = acc * step;
+            acc *= step;
         }
         // After 4 steps of π/4, should be at π (i.e., -1 + 0j).
         assert!((acc.re - (-1.0)).abs() < 1e-4, "re={}", acc.re);

@@ -60,15 +60,10 @@ fn main() {
     let mut tx = G3ruh9600Tx::new(SAMPLE_RATE as f32);
 
     // Build the full data: preamble + HDLC bits + postamble.
-    let mut data_bits: Vec<bool> = Vec::new();
     // Preamble (zeros that scrambler turns into PN sequence).
-    for _ in 0..200 {
-        data_bits.push(false);
-    }
+    let mut data_bits = vec![false; 200];
     data_bits.extend(&hdlc_bits);
-    for _ in 0..100 {
-        data_bits.push(false);
-    }
+    data_bits.extend([false; 100]);
 
     let samples = tx.encode_bits(&data_bits);
 

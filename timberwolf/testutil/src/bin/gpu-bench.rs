@@ -161,7 +161,7 @@ fn bench_gpu(samples: &[f32], sample_rate: f32) -> (f64, usize) {
     let mut offset = CHUNK_SIZE;
     while offset < samples.len() {
         let chunk_end = (offset + CHUNK_SIZE).min(samples.len());
-        let start_with_prefix = if offset >= prefix { offset - prefix } else { 0 };
+        let start_with_prefix = offset.saturating_sub(prefix);
         let chunk = &samples[start_with_prefix..chunk_end];
         if chunk.len() > prefix {
             let out = gpu.process(chunk);

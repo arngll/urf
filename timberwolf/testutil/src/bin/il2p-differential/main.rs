@@ -136,7 +136,7 @@ fn step(
         let theirs = reference.decode(&wire)?;
         let ours = receive(&wire);
         let their_success = theirs.as_deref() == Ok(&packet[..]);
-        let our_success = ours.iter().any(|decoded| *decoded == packet);
+        let our_success = ours.contains(&packet);
         step.il2p_test += usize::from(their_success);
         step.timberwolf += usize::from(our_success);
         step.il2p_test_only += usize::from(their_success && !our_success);

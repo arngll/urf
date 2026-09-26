@@ -103,10 +103,9 @@ mod tests {
         descramble_block(&block255[pad..255 - HEADER_NROOTS], &mut header);
 
         // Extract byte count from bit 7 of bytes 2-11.
-        let mut count = 0usize;
-        for i in 2..12 {
-            count = (count << 1) | ((header[i] >> 7) as usize & 1);
-        }
+        let count = header[2..12]
+            .iter()
+            .fold(0usize, |count, &byte| (count << 1) | usize::from(byte >> 7));
         assert_eq!(count, 100);
     }
 

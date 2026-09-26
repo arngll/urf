@@ -186,7 +186,7 @@ impl GpuCorrelator {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &bind_group, &[]);
-            let workgroups = (num_output + 63) / 64;
+            let workgroups = num_output.div_ceil(64);
             pass.dispatch_workgroups(workgroups, 1, 1);
         }
 

@@ -134,7 +134,7 @@ impl GpuViterbi {
             mapped_at_creation: false,
         });
 
-        let num_words = ((num_steps + 31) / 32) as u64;
+        let num_words = num_steps.div_ceil(32) as u64;
         let decoded_size = num_words * 4;
         let decoded_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("viterbi_decoded"),
@@ -273,7 +273,7 @@ mod tests {
             let reg = state << 1;
             let out1 = (reg & g1).count_ones() & 1 != 0;
             let out2 = (reg & g2).count_ones() & 1 != 0;
-            state = state >> 1;
+            state >>= 1;
 
             let l0 = if out1 { -1.0f32 } else { 1.0 };
             let l1 = if out2 { -1.0f32 } else { 1.0 };

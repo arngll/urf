@@ -42,8 +42,8 @@ fn framing(profile: Profile) -> framing::Framing {
 
 enum Receiver {
     Afsk(receive::Afsk),
-    G3ruh(receive::G3ruh),
-    Psk(receive::Psk),
+    G3ruh(Box<receive::G3ruh>),
+    Psk(Box<receive::Psk>),
 }
 
 impl Receiver {
@@ -55,20 +55,20 @@ impl Receiver {
                 48000.0,
                 &framings,
             )),
-            Modulation::G3ruh9600 => Self::G3ruh(receive::G3ruh::new(48000.0, &framings)),
+            Modulation::G3ruh9600 => Self::G3ruh(Box::new(receive::G3ruh::new(48000.0, &framings))),
             Modulation::Psk {
                 mode,
                 symbol_rate,
                 rrc_alpha,
                 coding,
-            } => Self::Psk(receive::Psk::new(
+            } => Self::Psk(Box::new(receive::Psk::new(
                 mode,
                 symbol_rate,
                 48000.0,
                 rrc_alpha,
                 coding,
                 &framings,
-            )),
+            ))),
         }
     }
 

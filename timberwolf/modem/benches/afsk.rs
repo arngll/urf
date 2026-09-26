@@ -23,7 +23,11 @@ fn afsk_chunk(n: usize) -> Vec<f32> {
     let spb = (SR / BAUD) as usize;
     (0..n)
         .map(|i| {
-            let freq = if (i / spb) % 2 == 0 { 1200.0 } else { 2200.0 };
+            let freq = if (i / spb).is_multiple_of(2) {
+                1200.0
+            } else {
+                2200.0
+            };
             (2.0 * PI * freq * i as f32 / SR).sin() * 0.5
         })
         .collect()

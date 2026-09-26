@@ -70,6 +70,9 @@ fn decode_with_positions(
     frames
 }
 
+/// Builds a demodulator for a sample rate.
+type BuildDemod = fn(f32) -> G3ruh9600Demod;
+
 fn main() {
     let path_str = env::args()
         .nth(1)
@@ -77,7 +80,7 @@ fn main() {
     let (samples, sr) = read_wav_mono(Path::new(&path_str));
 
     // Decode with all our configs.
-    let configs: Vec<(&str, fn(f32) -> G3ruh9600Demod)> = vec![
+    let configs: Vec<(&str, BuildDemod)> = vec![
         ("dpll-default", |sr| G3ruh9600DemodBuilder::new(sr).build()),
         ("dpll-slow", |sr| {
             G3ruh9600DemodBuilder::new(sr).dpll_correction(0.03).build()

@@ -116,7 +116,7 @@ mod tests {
         }
 
         // Should recover approximately the right number of bits.
-        let count_diff = (recovered_bits.len() as i32 - num_bits as i32).unsigned_abs();
+        let count_diff = (recovered_bits.len() as i32 - num_bits).unsigned_abs();
         assert!(
             count_diff <= 3,
             "Expected ~{num_bits} bits, got {}",
@@ -215,7 +215,7 @@ mod tests {
             }
         }
 
-        let count_diff = (recovered_bits.len() as i32 - num_bits as i32).unsigned_abs();
+        let count_diff = (recovered_bits.len() as i32 - num_bits).unsigned_abs();
         assert!(
             count_diff <= 3,
             "Expected ~{num_bits} bits, got {}",
@@ -245,7 +245,7 @@ mod tests {
             }
         }
 
-        let count_diff = (recovered_bits.len() as i32 - num_bits as i32).unsigned_abs();
+        let count_diff = (recovered_bits.len() as i32 - num_bits).unsigned_abs();
         assert!(
             count_diff <= 4,
             "Expected ~{num_bits} bits at 44100, got {}",

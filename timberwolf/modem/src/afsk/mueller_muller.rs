@@ -167,7 +167,7 @@ mod tests {
             }
         }
 
-        let diff = (bits.len() as i32 - num_bits as i32).unsigned_abs();
+        let diff = (bits.len() as i32 - num_bits).unsigned_abs();
         assert!(diff <= 3, "Expected ~{num_bits} bits, got {}", bits.len());
 
         // After lock, should be mostly alternating.
@@ -206,7 +206,7 @@ mod tests {
             }
         }
 
-        let diff = (bits.len() as i32 - num_bits as i32).unsigned_abs();
+        let diff = (bits.len() as i32 - num_bits).unsigned_abs();
         assert!(diff <= 5, "Expected ~{num_bits} bits, got {}", bits.len());
     }
 }

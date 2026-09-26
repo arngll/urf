@@ -97,7 +97,7 @@ mod tests {
         // Allow +-2 due to clock startup.
         let expected = num_bits;
         assert!(
-            (recovered_bits.len() as i32 - expected as i32).unsigned_abs() <= 2,
+            (recovered_bits.len() as i32 - expected).unsigned_abs() <= 2,
             "Expected ~{expected} bits, got {}",
             recovered_bits.len()
         );
@@ -167,7 +167,7 @@ mod tests {
         }
 
         assert!(
-            (recovered_bits.len() as i32 - num_bits as i32).unsigned_abs() <= 2,
+            (recovered_bits.len() as i32 - num_bits).unsigned_abs() <= 2,
             "Expected ~{num_bits} bits, got {}",
             recovered_bits.len()
         );

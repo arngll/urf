@@ -143,16 +143,13 @@ fn pad6(s: &str) -> String {
     out
 }
 
-fn ax25_encode(
-    src: &str,
-    src_ssid: u8,
-    dst: &str,
-    dst_ssid: u8,
-    control: u8,
-    pid: u8,
-    payload: &[u8],
-    cmd: bool,
-) -> Vec<u8> {
+/// AX.25 control field of a UI frame with the poll/final bit clear.
+const UI: u8 = 0x03;
+/// AX.25 PID for no layer 3 protocol.
+const NO_LAYER3: u8 = 0xF0;
+
+/// Encodes an AX.25 UI command frame with no layer 3 protocol.
+fn ax25_ui_command(src: &str, src_ssid: u8, dst: &str, dst_ssid: u8, payload: &[u8]) -> Vec<u8> {
     let src = pad6(src);
     let dst = pad6(dst);
     let mut frame = Vec::new();
@@ -161,28 +158,21 @@ fn ax25_encode(
     for ch in dst.bytes() {
         frame.push(ch << 1);
     }
-    // Destination SSID.
-    let mut dst_ssid_byte = 0x60 + ((dst_ssid & 0x0F) << 1);
-    if cmd {
-        dst_ssid_byte |= 0x80;
-    }
-    frame.push(dst_ssid_byte);
+    // Destination SSID, with the command bit set.
+    let dst_ssid_byte = 0x60 + ((dst_ssid & 0x0F) << 1);
+    frame.push(dst_ssid_byte | 0x80);
 
     // Source address.
     for ch in src.bytes() {
         frame.push(ch << 1);
     }
     // Source SSID.
-    let mut src_ssid_byte = 0x60 + ((src_ssid & 0x0F) << 1);
-    if !cmd {
-        src_ssid_byte |= 0x80;
-    }
+    let src_ssid_byte = 0x60 + ((src_ssid & 0x0F) << 1);
     // Last address byte: set LSB.
-    src_ssid_byte |= 0x01;
-    frame.push(src_ssid_byte);
+    frame.push(src_ssid_byte | 0x01);
 
-    frame.push(control);
-    frame.push(pid);
+    frame.push(UI);
+    frame.push(NO_LAYER3);
     frame.extend_from_slice(payload);
     frame
 }
@@ -195,7 +185,7 @@ fn make_vector(
     dst_ssid: u8,
     payload: &[u8],
 ) -> TestVector {
-    let ax25 = ax25_encode(src, src_ssid, dst, dst_ssid, 0x03, 0xF0, payload, true);
+    let ax25 = ax25_ui_command(src, src_ssid, dst, dst_ssid, payload);
     let hdlc = hdlc_encode(&ax25);
 
     // Represent payload as a string for JSON (matching JS output).

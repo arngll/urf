@@ -372,12 +372,9 @@ mod tests {
         // Feed 8 consecutive ones (abort).
         let mut got_abort = false;
         for _ in 0..8 {
-            match decoder.push_bit(true, &mut buf) {
-                Err(HdlcError::Abort) => {
-                    got_abort = true;
-                    break;
-                }
-                _ => {}
+            if let Err(HdlcError::Abort) = decoder.push_bit(true, &mut buf) {
+                got_abort = true;
+                break;
             }
         }
         assert!(got_abort, "expected abort error after 7+ ones");
@@ -400,12 +397,9 @@ mod tests {
         let mut got_overflow = false;
         for _ in 0..24 {
             // Feed zeros (no bit stuffing).
-            match decoder.push_bit(false, &mut buf) {
-                Err(HdlcError::Overflow { .. }) => {
-                    got_overflow = true;
-                    break;
-                }
-                _ => {}
+            if let Err(HdlcError::Overflow { .. }) = decoder.push_bit(false, &mut buf) {
+                got_overflow = true;
+                break;
             }
         }
         assert!(got_overflow, "expected overflow error");

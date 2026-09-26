@@ -184,7 +184,7 @@ impl GpuLdpcDecoder {
             mapped_at_creation: false,
         });
 
-        let num_words = ((self.num_vars + 31) / 32) as u64;
+        let num_words = self.num_vars.div_ceil(32) as u64;
         let decoded_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("decoded"),
             size: num_words * 4,
@@ -214,9 +214,9 @@ impl GpuLdpcDecoder {
             ],
         });
 
-        let check_wg = (self.num_checks + 63) / 64;
-        let var_wg = (self.num_vars + 63) / 64;
-        let decision_wg = (num_words as u32 + 63) / 64;
+        let check_wg = self.num_checks.div_ceil(64);
+        let var_wg = self.num_vars.div_ceil(64);
+        let decision_wg = (num_words as u32).div_ceil(64);
 
         let mut encoder = self
             .device

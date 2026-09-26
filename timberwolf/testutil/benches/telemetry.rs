@@ -229,7 +229,7 @@ fn bench_batched_lock(c: &mut Criterion) {
 
     // Batch every 4 chunks (recommended: ~85ms between locks at 48kHz/1024).
     for &batch_size in &[1, 4, 8, 16] {
-        group.bench_function(&format!("batch_{batch_size}_1reader"), |b| {
+        group.bench_function(format!("batch_{batch_size}_1reader"), |b| {
             let state = Arc::new(Mutex::new(TelemetryState::new()));
             let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let readers = spawn_readers(&state, 1, &stop);
@@ -247,7 +247,7 @@ fn bench_batched_lock(c: &mut Criterion) {
                 chunk_count += 1;
 
                 // Flush to shared state every batch_size chunks.
-                if chunk_count % batch_size == 0 {
+                if chunk_count.is_multiple_of(batch_size) {
                     let mut t = state.lock().unwrap();
                     local.flush(&mut t);
                     black_box(t.snr_db());

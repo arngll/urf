@@ -77,7 +77,7 @@ fn main() {
             for &pre_emph in &[false, true] {
                 let count = decode_count(&samples, sr, corr, pre_emph, wf);
                 if !first {
-                    print!(",\n");
+                    println!(",");
                 }
                 first = false;
                 print!(

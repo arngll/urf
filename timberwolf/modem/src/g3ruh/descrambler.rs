@@ -86,6 +86,18 @@ impl G3ruhScrambler {
     }
 }
 
+impl Default for G3ruhDescrambler {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Default for G3ruhScrambler {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,15 +300,5 @@ mod tests {
             .collect();
 
         assert_eq!(data, recovered);
-    }
-}
-impl Default for G3ruhDescrambler {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-impl Default for G3ruhScrambler {
-    fn default() -> Self {
-        Self::new()
     }
 }

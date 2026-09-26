@@ -146,9 +146,9 @@ mod tests {
     #[test]
     fn sequences_are_distinct() {
         // Each pair of sequences should have low cross-correlation.
-        for i in 0..16 {
-            for j in (i + 1)..16 {
-                let matching = 32 - (CHIP_SEQUENCES[i] ^ CHIP_SEQUENCES[j]).count_ones();
+        for (i, a) in CHIP_SEQUENCES.iter().enumerate() {
+            for (j, b) in CHIP_SEQUENCES.iter().enumerate().skip(i + 1) {
+                let matching = 32 - (a ^ b).count_ones();
                 // 802.15.4 sequences should have cross-correlation ≤ 24/32.
                 assert!(
                     matching <= 24,
