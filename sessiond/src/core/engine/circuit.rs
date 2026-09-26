@@ -24,8 +24,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tonic::Streaming;
 use usession::{
-    Close, CloseReason, Disconnect, Established, FromEngine, Inbound, Outbound, from_engine,
-    inbound, outbound,
+    Close, Disconnect, Established, FromEngine, Inbound, Outbound, from_engine, inbound, outbound,
 };
 
 use crate::core::transport::EngineError;
@@ -191,20 +190,13 @@ impl Reader for Stream {
 
 /// What a `Close` means to the session that was reading.
 fn ended(close: &Close) -> Received {
-    let reason = CloseReason::try_from(close.reason).unwrap_or(CloseReason::Unspecified);
-    if close.detail.is_empty() {
-        log::info!("the engine closed a circuit: {}", reason.as_str_name());
-    } else {
-        log::info!("the engine closed a circuit: {} ({})", reason.as_str_name(), close.detail);
+    match transport::Close::try_from(close) {
+        Ok(close) => {
+            log::info!("the engine closed a circuit: {close}");
+            Received::Closed(close)
+        }
+        Err(why) => engine_failed(why.to_string()),
     }
-    let reason = match reason {
-        CloseReason::Normal | CloseReason::Unspecified => transport::Reason::Normal,
-        CloseReason::RemoteBusy => transport::Reason::RemoteBusy,
-        CloseReason::Timeout => transport::Reason::Timeout,
-        CloseReason::LinkFailure => transport::Reason::LinkFailure,
-        CloseReason::EngineShutdown => transport::Reason::EngineShutdown,
-    };
-    Received::Closed(transport::Close { reason, detail: close.detail.clone() })
 }
 
 fn engine_failed(detail: String) -> Received {
@@ -241,7 +233,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.191"]
     fn a_close_with_no_reason_is_the_engine_failing() {
         let close = Close { reason: 0, detail: "gone".to_owned() };
         assert_eq!(
@@ -254,7 +245,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.191"]
     fn a_close_with_an_unknown_reason_is_the_engine_failing() {
         let close = Close { reason: 99, detail: "gone".to_owned() };
         assert_eq!(

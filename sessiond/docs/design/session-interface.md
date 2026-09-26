@@ -327,7 +327,8 @@ Reading a circuit yields what happened, not only bytes:
 `protocol::transport::Received` is `Data`, `Reset`, `Lost` or `Closed`,
 each with what the engine said.  `Closed` names the reason — a
 `Normal` close is the far end hanging up, and an engine stream that
-fails or ends without a `Close` is `EngineFailure` with the detail
+fails, ends without a `Close`, or closes with no reason or one usrv
+does not know is `EngineFailure` with the detail
 — and an operator who dialled out reads it at the node prompt when
 the far end drops.  `recv` errs only when usrv itself has
 disconnected.

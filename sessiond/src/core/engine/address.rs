@@ -56,6 +56,8 @@ pub enum Error {
     Direction(i32),
     #[error("the engine named reset reason {0}, which is not one")]
     ResetReason(i32),
+    #[error("the engine named close reason {0}, which is not one")]
+    CloseReason(i32),
     #[error("the engine named loss reason {0}, which is not one")]
     LossReason(i32),
     /// The engine did not say which protocol the circuit is on.
@@ -233,6 +235,24 @@ impl TryFrom<&usession::Loss> for crate::protocol::transport::Loss {
             Err(_) => return Err(Error::LossReason(loss.reason)),
         };
         Ok(Self { reason, detail: loss.detail.clone() })
+    }
+}
+
+impl TryFrom<&usession::Close> for crate::protocol::transport::Close {
+    type Error = Error;
+
+    fn try_from(close: &usession::Close) -> Result<Self, Error> {
+        use crate::protocol::transport::Reason;
+        let reason = match usession::CloseReason::try_from(close.reason) {
+            Ok(usession::CloseReason::Normal) => Reason::Normal,
+            Ok(usession::CloseReason::RemoteBusy) => Reason::RemoteBusy,
+            Ok(usession::CloseReason::Timeout) => Reason::Timeout,
+            Ok(usession::CloseReason::LinkFailure) => Reason::LinkFailure,
+            Ok(usession::CloseReason::EngineShutdown) => Reason::EngineShutdown,
+            Ok(usession::CloseReason::Unspecified) => return Err(Error::Absent("close reason")),
+            Err(_) => return Err(Error::CloseReason(close.reason)),
+        };
+        Ok(Self { reason, detail: close.detail.clone() })
     }
 }
 
