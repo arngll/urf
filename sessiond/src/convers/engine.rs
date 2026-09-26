@@ -867,6 +867,141 @@ mod tests {
         );
     }
 
+    const FAR: Id = Id(8);
+
+    fn user(user: &str, host: &str, change: Change) -> Host {
+        Host::User { user: Name::new(user), host: Name::new(host), timestamp: 0, change }
+    }
+
+    fn user_now(user: &str, host: &str, change: Change) -> Host {
+        Host::User {
+            user: Name::new(user),
+            host: Name::new(host),
+            timestamp: 1_700_000_000,
+            change,
+        }
+    }
+
+    fn between() -> Conference {
+        let mut c = conference();
+        c.arrived_on(LINK, b"/\xff\x80HOST vk2dot 1.0\r");
+        c.arrived_on(FAR, b"/\xff\x80HOST w1aw 1.0\r");
+        c
+    }
+
+    #[test]
+    #[ignore = "usrv-6so.207"]
+    fn a_member_one_host_announces_is_told_to_the_others() {
+        let mut c = between();
+        assert_eq!(
+            c.arrived_on(LINK, b"/\xff\x80USER VK2DOT vk2dot 0 -1 0\r"),
+            vec![
+                Say::Channel(Channel(0), None, "*** VK2DOT has joined channel 0.\n".to_owned()),
+                Say::Hosts(user("VK2DOT", "vk2dot", Change::Joined(Channel(0)))),
+            ]
+        );
+        assert_eq!(
+            c.arrived_on(LINK, b"/\xff\x80USER VK2DOT vk2dot 0 -1 0\r"),
+            Vec::new(),
+            "what is no news here goes no further"
+        );
+        assert_eq!(
+            c.arrived_on(LINK, b"/\xff\x80USER VK2DOT vk2dot 0 0 -1\r"),
+            vec![
+                Say::Channel(Channel(0), None, "*** VK2DOT has left channel 0.\n".to_owned()),
+                Say::Hosts(user("VK2DOT", "vk2dot", Change::Left(Channel(0)))),
+            ]
+        );
+    }
+
+    #[test]
+    #[ignore = "usrv-6so.207"]
+    fn what_one_host_says_is_told_to_the_others() {
+        let mut c = between();
+        c.arrived_on(LINK, b"/\xff\x80USER VK2DOT vk2dot 0 -1 0\r");
+        c.arrived_on(FAR, b"/\xff\x80USER W1AW w1aw 0 -1 0\r");
+        assert_eq!(
+            c.arrived_on(LINK, b"/\xff\x80CMSG VK2DOT 0 hello from afar\r"),
+            vec![
+                Say::Channel(Channel(0), None, "<VK2DOT> hello from afar\n".to_owned()),
+                Say::Hosts(Host::Channel {
+                    user: Name::new("VK2DOT"),
+                    channel: Channel(0),
+                    text: "hello from afar".to_owned()
+                }),
+            ]
+        );
+        assert_eq!(
+            c.arrived_on(LINK, b"/\xff\x80UMSG VK2DOT W1AW just you\r"),
+            vec![Say::Hosts(Host::Personal {
+                from: Name::new("VK2DOT"),
+                to: Name::new("W1AW"),
+                text: "just you".to_owned()
+            })]
+        );
+        assert_eq!(
+            c.arrived_on(LINK, b"/\xff\x80INVI VK2DOT W1AW 3\r"),
+            vec![Say::Hosts(Host::Invite {
+                from: Name::new("VK2DOT"),
+                to: Name::new("W1AW"),
+                channel: Channel(3)
+            })]
+        );
+        assert_eq!(
+            c.arrived_on(LINK, b"/\xff\x80UDAT VK2DOT vk2dot Sydney\r"),
+            vec![Say::Hosts(Host::Data {
+                user: Name::new("VK2DOT"),
+                host: Name::new("vk2dot"),
+                text: "Sydney".to_owned()
+            })]
+        );
+    }
+
+    #[test]
+    #[ignore = "usrv-6so.207"]
+    fn a_link_going_down_takes_everyone_heard_through_it_and_the_others_are_told() {
+        let mut c = between();
+        c.arrived_on(LINK, b"/\xff\x80USER VK2DOT vk2dot 0 -1 0\r");
+        c.arrived_on(LINK, b"/\xff\x80USER N0CALL k0far 0 -1 3\r");
+        c.arrived_on(FAR, b"/\xff\x80USER W1AW w1aw 0 -1 0\r");
+        assert_eq!(
+            c.unlinked(LINK),
+            vec![
+                Say::Channel(
+                    Channel(3),
+                    None,
+                    "*** N0CALL has left channel 3 (k0far is unreachable).\n".to_owned()
+                ),
+                Say::Hosts(user_now("N0CALL", "k0far", Change::Left(Channel(3)))),
+                Say::Channel(
+                    Channel(0),
+                    None,
+                    "*** VK2DOT has left channel 0 (vk2dot is unreachable).\n".to_owned()
+                ),
+                Say::Hosts(user_now("VK2DOT", "vk2dot", Change::Left(Channel(0)))),
+            ]
+        );
+    }
+
+    #[test]
+    #[ignore = "usrv-6so.207"]
+    fn a_host_is_not_told_of_members_heard_through_it() {
+        let mut c = conference();
+        c.linked(LINK);
+        c.arrived_on(LINK, b"/\xff\x80HOST vk2dot 1.0\r");
+        c.arrived_on(LINK, b"/\xff\x80USER N0CALL k0far 0 -1 3\r");
+        c.linked(FAR);
+        let said = c.arrived_on(FAR, b"/\xff\x80HOST w1aw 1.0\r");
+        assert_eq!(
+            to_host(&said, FAR),
+            vec![b"/\xff\x80USER N0CALL k0far 1700000000 -1 3\r".to_vec()]
+        );
+        c.unlinked(LINK);
+        c.linked(LINK);
+        let said = c.arrived_on(LINK, b"/\xff\x80HOST vk2dot 1.0\r");
+        assert_eq!(to_host(&said, LINK), Vec::<Vec<u8>>::new(), "N0CALL went with the link");
+    }
+
     #[test]
     fn a_link_going_down_leaves_our_own_callers_alone() {
         let mut c = conference();
