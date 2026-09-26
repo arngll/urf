@@ -9,8 +9,9 @@
 \* slots, head, low=V(A), high=V(S)) plus an outbox with S-frame
 \* suppression (modeled as counts: outbox_i, outbox_rr, outbox_other).
 \*
-\* Flow control uses a four-state enum matching the Rust FlowState:
-\* Ready, RxBusy, TxBusy, BothBusy.
+\* Flow control is a four-state enum, Ready, RxBusy, TxBusy and
+\* BothBusy: the two independent flags of the Rust Busy, ours and the
+\* peer's, taken together.
 \*
 \* WindowSize is a variable, not a constant — XID negotiation can
 \* change it at connection start.  MaxWindowSize bounds the state
@@ -41,6 +42,33 @@
 \* nothing.  TLC says so out loud -- "the variable peer_va was changed
 \* while it is specified as UNCHANGED" -- and that warning is worth
 \* more than the state count under it (ukza-7fy.20).
+\*
+\* What the model leaves out (ukza-831.96.28):
+\*
+\*   - SREJ.  The receiver is in REJ mode throughout.
+\*   - The ambiguous band.  Both connected configs keep MaxWindowSize
+\*     at or under Modulus \div 2, where the band of N(S) state.rs
+\*     treats as out of sequence is empty, so that branch is never
+\*     reached.
+\*   - DAMA: Link::under_dama, its held window and its polls, and
+\*     gone(), the master falling silent, which ends the link without
+\*     a DM.
+\*   - Segmentation, and the frame lifetime, which
+\*     ax25_frame_lifetime.tla models on its own.
+\*   - Frame contents and what the code only reports: error O, an
+\*     I-frame past N1; error C, a UA on a link that is up; error J,
+\*     an N(R) outside the window, which changes nothing held here.
+\*   - The RR that reaffirms V(R) to an N(S) below the window, and the
+\*     UA or DM answering a DISC, a SABM or a refused SABME.  The
+\*     outbox holds the enquiries, the REJs and the give-up's DM.
+\*   - The peer sending a frame again.  Its N(S) is always peer_vs,
+\*     so a frame it lost leaves a gap nothing fills and nothing past
+\*     it is taken; and nothing bounds the peer by our window.
+\*   - The session.  SessionConsumes has no session channel and no
+\*     guard on its room, the RR and RNR the link thread's drain
+\*     pushes are not modeled, and neither is the bound of UP_CAPACITY
+\*     plus the window that holds before RNR (docs/audit-2026-09.md,
+\*     ukza-831.9).
 \*
 \* To check: tlc -deadlock -config ax25_connected.cfg ax25_connected
 
