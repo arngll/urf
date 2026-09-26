@@ -758,7 +758,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn the_reader_does_not_hear_its_own_transmission() {
         let sr = 48000.0;
         let mut samples = vec![0.0; (sr * 2.0) as usize];

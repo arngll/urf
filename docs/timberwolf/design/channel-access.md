@@ -81,7 +81,10 @@ each other.
 Assumptions:
 
 * A keyed station's receiver is muted: it never hears its own carrier.
-  timberwolf-z1r.47 makes the code honor this before CSMA lands.
+  The reader thread mutes `DcdTracker` while the channel's PTT is
+  keyed, as Dire Wolf mutes its demodulator input (demod.c
+  `demod_mute_input`); a carrier heard before key-up still runs out
+  its hold.
 * The persistence draw is not a probability.  A station that loses the
   draw does not key in that slot, and strong fairness on Key says every
   draw may win.  KISS's P = p * 256 - 1 makes p at least 1/256, so every

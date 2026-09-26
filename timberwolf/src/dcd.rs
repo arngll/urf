@@ -13,6 +13,7 @@ pub(crate) struct DcdTracker {
     active: bool,
     hold_remaining: usize,
     hold_samples: usize,
+    muted: bool,
 }
 
 impl DcdTracker {
@@ -26,6 +27,7 @@ impl DcdTracker {
             active: false,
             hold_remaining: 0,
             hold_samples,
+            muted: false,
         }
     }
 
@@ -33,7 +35,8 @@ impl DcdTracker {
     ///
     /// Returns `Some(true)` on assert edge, `Some(false)` on deassert
     /// edge, `None` if state unchanged.
-    pub fn update(&mut self, signal_present: bool) -> Option<bool> {
+    pub fn update(&mut self, heard: bool) -> Option<bool> {
+        let signal_present = heard && !self.muted;
         if signal_present {
             self.hold_remaining = self.hold_samples;
             if !self.active {
@@ -51,7 +54,9 @@ impl DcdTracker {
     }
 
     /// Mute the receiver while the channel's own transmitter is keyed.
-    pub fn mute(&mut self, _muted: bool) {}
+    pub fn mute(&mut self, muted: bool) {
+        self.muted = muted;
+    }
 
     /// Current DCD state.
     #[cfg(test)]
@@ -207,7 +212,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_muted_receiver_does_not_hear_its_own_carrier() {
         let mut t = tracker();
         t.mute(true);
@@ -220,7 +224,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_carrier_heard_before_keying_holds_only_its_own_time() {
         let mut t = tracker();
         assert_eq!(t.update(true), Some(true));
