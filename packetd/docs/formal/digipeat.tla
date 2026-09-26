@@ -27,7 +27,8 @@ CONSTANTS
 
 Faults == {"None", "ClearsH", "RepeatsAnyHop", "RepeatsPastAHop",
            "RewritesTheHop", "ConsumesAfterDeciding", "StopsEarly",
-           "DeliversIncomplete", "SendsWhenForUs", "FirstHopPort"}
+           "DeliversIncomplete", "SendsWhenForUs", "FirstHopPort",
+           "IgnoresTheSetting"}
 
 ASSUME NumPorts >= 1
 ASSUME PathLen >= 0
@@ -42,6 +43,9 @@ NoHop == 0
 
 Hop == [id: Ids, h: BOOLEAN]
 
+\* A port's digipeat setting: which frames it repeats.
+Settings == {"off", "ui-only", "on"}
+
 \* ================================================================
 \* Variables
 \* ================================================================
@@ -54,13 +58,19 @@ VARIABLES
     our_ids,        \* Set of IDs we own (domain of id_to_port)
     input_port,     \* Port the frame arrived on
     digipeat_to,    \* The input port's digipeat-to, or NoPort
+    digipeat,       \* The input port's digipeat setting
+    ui,             \* The frame is a UI frame
+    answered,       \* A listener or a held link answers at dst
     last_hop,       \* The last hop consumed, or NoHop
     done,           \* Routing decision complete
     delivered,      \* Frame delivered to local link
     sent_on         \* The port the frame was retransmitted on, or NoPort
 
-vars == <<heard, path, dst, id_to_port, our_ids, input_port, digipeat_to,
-          last_hop, done, delivered, sent_on>>
+\* The frame as heard and the station hearing it: no action changes them.
+given == <<heard, dst, id_to_port, our_ids, input_port, digipeat_to,
+           digipeat, ui, answered>>
+
+vars == <<given, path, last_hop, done, delivered, sent_on>>
 
 \* ================================================================
 \* Helpers
@@ -74,11 +84,16 @@ FirstUnrepeated ==
 \* All hops have H-bit set.
 PathComplete == \A i \in 1..Len(path) : path[i].h
 
-\* Destination is one of our station IDs.
-DstIsOurs == dst \in our_ids
+\* The switch answers at dst: one of our station IDs, or, as route_ax25
+\* also asks, an address a listener answers at or one a link this
+\* station holds from the source answers as.
+Answers == dst \in our_ids \/ answered
 
 \* The frame is ours to take here.
-ForUs == DstIsOurs /\ PathComplete
+ForUs == Answers /\ PathComplete
+
+\* The input port repeats a frame of this kind.
+Repeats == digipeat = "on" \/ (digipeat = "ui-only" /\ ui)
 
 \* The hops this station repeated: set now, clear as heard.
 Repeated == {i \in 1..Len(path) : path[i].h /\ ~heard[i].h}
@@ -108,6 +123,9 @@ Init ==
     /\ our_ids # {}
     /\ input_port \in Ports
     /\ digipeat_to \in Ports \cup {NoPort}
+    /\ digipeat \in Settings
+    /\ ui \in BOOLEAN
+    /\ answered \in BOOLEAN
     /\ last_hop = NoHop
     /\ done = FALSE
     /\ delivered = FALSE
@@ -117,11 +135,14 @@ Init ==
 \* Actions
 \* ================================================================
 
-\* The hops ConsumeHop may take next: the first unrepeated one.
+\* The hops ConsumeHop may take next: the first unrepeated one, when
+\* the input port repeats the frame.
 NextHops ==
-    IF Fault = "RepeatsPastAHop"
-    THEN {i \in 1..Len(path) : ~path[i].h /\ path[i].id \in our_ids}
-    ELSE IF FirstUnrepeated = 0 THEN {} ELSE {FirstUnrepeated}
+    CASE Fault = "RepeatsPastAHop" ->
+           {i \in 1..Len(path) : ~path[i].h /\ path[i].id \in our_ids}
+      [] FirstUnrepeated = 0 -> {}
+      [] Repeats \/ Fault = "IgnoresTheSetting" -> {FirstUnrepeated}
+      [] OTHER -> {}
 
 \* Consume the next unrepeated hop if it's ours.
 \* This is one iteration of the `while digipeat()` loop.
@@ -137,12 +158,13 @@ ConsumeHop ==
           /\ last_hop' = IF Fault = "FirstHopPort" /\ last_hop # NoHop
                          THEN last_hop
                          ELSE path[i].id
-    /\ UNCHANGED <<heard, dst, id_to_port, our_ids, input_port,
-                    digipeat_to, done, delivered, sent_on>>
+    /\ UNCHANGED <<given, done, delivered, sent_on>>
 
-\* The next unrepeated hop is NOT ours (or no unrepeated hops).
+\* The next unrepeated hop is NOT ours (or no unrepeated hops), or
+\* the input port does not repeat the frame.
 \* Finalize: decide retransmit vs deliver.
 CannotConsumeMore ==
+    \/ ~Repeats
     \/ FirstUnrepeated = 0
     \/ FirstUnrepeated > 0 /\ path[FirstUnrepeated].id \notin our_ids
 
@@ -150,12 +172,11 @@ Finalize ==
     /\ ~done
     /\ CannotConsumeMore \/ Fault \in {"StopsEarly", "ConsumesAfterDeciding"}
     /\ done' = TRUE
-    /\ delivered' = IF Fault = "DeliversIncomplete" THEN DstIsOurs ELSE ForUs
+    /\ delivered' = IF Fault = "DeliversIncomplete" THEN Answers ELSE ForUs
     /\ sent_on' = IF last_hop # NoHop /\ (~ForUs \/ Fault = "SendsWhenForUs")
                   THEN RepeatsTo(last_hop)
                   ELSE NoPort
-    /\ UNCHANGED <<heard, path, dst, id_to_port, our_ids, input_port,
-                    digipeat_to, last_hop>>
+    /\ UNCHANGED <<given, path, last_hop>>
 
 Next == ConsumeHop \/ Finalize
 
@@ -163,10 +184,16 @@ Next == ConsumeHop \/ Finalize
 \* Safety invariants
 \* ================================================================
 
-\* Once decided, every hop of ours next in line was repeated: a frame
-\* is not sent on, or taken, with one of our hops still ahead of it.
+\* Once decided, every hop of ours next in line was repeated when the
+\* input port repeats the frame: a frame is not sent on, or taken,
+\* with one of our hops still ahead of it.
 ConsumesTheWholeRun ==
     done => CannotConsumeMore
+
+\* A hop is repeated only when the input port's setting repeats a
+\* frame of this kind.
+RepeatedAsThePortAllows ==
+    Repeated # {} => Repeats
 
 \* A frame is delivered exactly when it is for us and every hop has
 \* repeated it.
@@ -186,6 +213,7 @@ SentByTheLastHop ==
 
 SafetyInvariant ==
     /\ ConsumesTheWholeRun
+    /\ RepeatedAsThePortAllows
     /\ DeliveredExactly
     /\ RetransmittedExactly
     /\ SentByTheLastHop

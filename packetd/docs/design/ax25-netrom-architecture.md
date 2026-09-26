@@ -1835,6 +1835,7 @@ port "vhf" {
     max-frame-size 256
     window-size 7
     digipeat-aliases "RELAY" "WIDE1-1"
+    digipeat "on"           // every frame; "ui-only" as LinBPQ's DIGIFLAG -1, or "off"
     dama-slave #false       // a DAMA master coordinates this channel
     hamaddr "VK3XX-1"        // optional: the port's own HAM-64 address
     arngll {
@@ -2857,7 +2858,11 @@ forwards them to the modem.
       all consecutive hops that belong to any of our ports without
       intermediate RF transmission, and remembers the last hop it
       marked.  Cross-port digipeating falls out naturally from the
-      precomputed `id_to_port` map.
+      precomputed `id_to_port` map.  The port that heard the frame
+      says whether it is repeated at all (`digipeat`, LinBPQ's
+      DIGIFLAG, and AX.25 2.2 C3.2's user parameter): every frame,
+      UI frames only, or none, in which case no hop is marked and a
+      frame through us is neither repeated nor taken.
    b. If digipeated and the frame is not for us: retransmit on the
       port `repeats_to` names.
    c. If `dst_id` is one of our identities, or `(src, dst)` is a link

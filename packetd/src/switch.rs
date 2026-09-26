@@ -844,17 +844,11 @@ impl Handle {
 
     /// Route a classified AX.25 frame: digipeat, then deliver if for us.
     ///
-    /// Checks all ports' identities for digipeat matches (cross-port
-    /// digipeating).  Consecutive hops that belong to us are consumed
-    /// without intermediate RF transmission.
-    ///
-    /// Where the frame goes next is [`Handle::repeats_to`].
+    /// Which hops of ours it repeats is [`Handle::repeat`], across
+    /// ports, and where the frame goes next [`Handle::repeats_to`].
     fn route_ax25(&self, port_id: port::Id, mut frame: protocol::ax25::Addressed) {
-        // Consume all consecutive hops that belong to any of our ports.
-        let mut last_hop = None;
-        while let Some(matched_id) = frame.digipeat(&self.shared.all_ids) {
-            last_hop = Some(matched_id);
-        }
+        let ui = matches!(frame.unnumbered(), Some(UnnumberedKind::Ui));
+        let last_hop = self.repeat(port_id, &mut frame, ui);
 
         let path_done = frame.path_complete();
         // For us on the port that heard it, when that port answers to
@@ -876,7 +870,7 @@ impl Handle {
 
         // A UI frame is a datagram, whoever it is for: what is heard
         // on the air goes to whoever asked to hear it.
-        if matches!(frame.unnumbered(), Some(UnnumberedKind::Ui)) {
+        if ui {
             self.publish_ui(port_id, &frame);
         }
 
@@ -895,6 +889,24 @@ impl Handle {
             let link = link.or_else(|| self.lookup_link(&key));
             self.dispatch_to_link(dp, mac, key, link, frame);
         }
+    }
+
+    /// Mark repeated every hop of ours next in line in a frame heard on
+    /// `hearing`, when that port repeats a frame of its kind, and say
+    /// which hop was last: consecutive hops that belong to any of our
+    /// ports are consumed without intermediate RF transmission.
+    fn repeat(
+        &self,
+        hearing: port::Id,
+        frame: &mut protocol::ax25::Addressed,
+        ui: bool,
+    ) -> Option<station::Id> {
+        let ours: &[station::Id] = if self.shared.ports[&hearing].digipeat().repeats(ui) {
+            &self.shared.all_ids
+        } else {
+            &[]
+        };
+        std::iter::from_fn(|| frame.digipeat(ours)).last()
     }
 
     /// The port a frame heard on `hearing`, whose last hop repeated

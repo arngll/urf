@@ -2023,6 +2023,49 @@ fn a_frame_repeated_through_hops_on_two_ports_leaves_by_the_last_hops_port() {
 }
 
 #[test]
+fn a_port_repeats_only_the_frames_its_digipeat_setting_allows() {
+    use crate::config::Digipeat;
+    use protocol::ax25::frame::UnnumberedKind::{Sabm, Ui};
+
+    let via_relay = |kind, poll| {
+        Frame::command_u(test_id("VK3XX"), test_id("N7LEM"), kind, poll)
+            .with_digipeaters(&[test_id("RELAY")])
+            .encode()
+    };
+    let ui = via_relay(Ui, protocol::ax25::Poll::NoPoll);
+    let sabm = via_relay(Sabm, protocol::ax25::Poll::Poll);
+    for (digipeat, kind, raw, repeated) in [
+        (Digipeat::Off, "UI", &ui, false),
+        (Digipeat::UiOnly, "UI", &ui, true),
+        (Digipeat::UiOnly, "SABM", &sabm, false),
+        (Digipeat::On, "SABM", &sabm, true),
+    ] {
+        let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
+        let (port_tx, port_rx) = crossbeam_channel::unbounded();
+        let mac = port::Mac::for_tests("vhf", test_id("NJ7P"), port_tx)
+            .with_digipeat(vec![test_id("RELAY")], None)
+            .with_digipeating(digipeat);
+        let ports = BTreeMap::from([(VHF, Arc::new(mac))]);
+        let handle = Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
+
+        handle.route_frame(VHF, raw);
+
+        let mut expected = raw.to_vec();
+        expected[20] |= 0x80;
+        let want = if repeated {
+            Ok(expected)
+        } else {
+            Err(crossbeam_channel::TryRecvError::Empty)
+        };
+        assert_eq!(
+            port_rx.try_recv().map(|b| b.to_vec()),
+            want,
+            "{kind} on a port set to {digipeat}"
+        );
+    }
+}
+
+#[test]
 fn an_owner_is_named_in_lowercase_for_logs_and_metrics() {
     assert_eq!(Owner::Netrom.name(), "netrom");
     assert_eq!(Owner::Rose.to_string(), "rose");

@@ -22,7 +22,7 @@ use protocol::ax25::state::NegotiatedParams;
 use protocol::hamaddr::HamAddr;
 use protocol::station;
 
-use crate::config::{Framing, Medium, Modulation, PortArngll, PortConfig};
+use crate::config::{Digipeat, Framing, Medium, Modulation, PortArngll, PortConfig};
 use crate::modem_adapter::{PortHandle, TransmitRequest};
 use crate::switch;
 
@@ -183,6 +183,8 @@ pub(crate) struct Mac {
     /// The port a frame this one digipeats leaves by, when the
     /// operator said it is another.
     digipeat_to: Option<Id>,
+    /// Which frames the port repeats.
+    digipeat: Digipeat,
     /// Default negotiated params for new links.
     default_params: NegotiatedParams,
     /// Physical link baud rate.
@@ -233,6 +235,7 @@ impl Mac {
             hamaddrs: vec![config.hamaddr.unwrap_or(node_hamaddr)],
             digipeat_ids: config.digipeat_aliases.clone(),
             digipeat_to: config.digipeat_to,
+            digipeat: config.digipeat,
             default_params: NegotiatedParams::from(config.ax25.link),
             baud_rate: config.medium.rate(),
             kill_timeout: config.ax25.kill_timeout,
@@ -365,6 +368,11 @@ impl Mac {
     /// repeats from one to the other.
     pub(crate) fn digipeat_to(&self) -> Option<Id> {
         self.digipeat_to
+    }
+
+    /// Which frames the port repeats.
+    pub(crate) fn digipeat(&self) -> Digipeat {
+        self.digipeat
     }
 
     /// Default negotiated params for new links.

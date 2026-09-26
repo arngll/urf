@@ -117,6 +117,33 @@ pub(crate) enum Framing {
 }
 
 // ---------------------------------------------------------------------------
+// Digipeat
+// ---------------------------------------------------------------------------
+
+/// Which frames a port repeats.  AX.25 2.2 digipeats when the function
+/// is enabled, a user parameter (C3.2), and LinBPQ's DIGIFLAG repeats
+/// every frame, UI frames only, or none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, strum::EnumString, strum::Display)]
+#[strum(serialize_all = "kebab-case")]
+pub(crate) enum Digipeat {
+    Off,
+    UiOnly,
+    #[default]
+    On,
+}
+
+impl Digipeat {
+    /// Whether a port set this way repeats a frame, a UI frame or not.
+    pub(crate) fn repeats(self, ui: bool) -> bool {
+        match self {
+            Self::Off => false,
+            Self::UiOnly => ui,
+            Self::On => true,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Ax25Params
 // ---------------------------------------------------------------------------
 
@@ -284,10 +311,11 @@ pub(crate) struct PortConfig {
     /// The port a frame this port digipeats leaves by, when that is
     /// not this one: BPQ's cross-port digipeating, where a station
     /// repeats between two radios rather than back out the one it
-    /// heard.  Unset means the frame goes out the way it came, or by
-    /// the port that answers to the callsign it was addressed
-    /// through, if that is another.
+    /// heard.  Unset means the frame goes out by the port that answers
+    /// to the last hop repeated, the station that transmits it.
     pub(crate) digipeat_to: Option<port::Id>,
+    /// Which frames the port repeats; every one when unset.
+    pub(crate) digipeat: Digipeat,
     /// How the port does NET/ROM.
     pub(crate) netrom: PortNetrom,
     /// How the port acknowledges ARNGLL.
@@ -812,9 +840,30 @@ fn one_enum<T: std::str::FromStr>(
                 .into(),
         });
     };
-    let text = entry
-        .value()
-        .as_string()
+    enum_value(Some(entry.value()), parent, field)
+}
+
+/// The enum value a `field` node of `parent` names as its first
+/// argument, when there is the node.
+fn opt_enum<T: std::str::FromStr>(
+    doc: &kdl::KdlDocument,
+    parent: &str,
+    field: &'static str,
+) -> Result<Option<T>, ConfigError> {
+    doc.get(field)
+        .map(|node| enum_value(node.get(0), parent, field))
+        .transpose()
+}
+
+/// `value`, the argument of a `field` node of `parent`, as the enum
+/// value it names.
+fn enum_value<T: std::str::FromStr>(
+    value: Option<&kdl::KdlValue>,
+    parent: &str,
+    field: &'static str,
+) -> Result<T, ConfigError> {
+    let text = value
+        .and_then(kdl::KdlValue::as_string)
         .ok_or_else(|| ConfigError::WrongType {
             node: parent.to_owned(),
             field,
@@ -1273,18 +1322,9 @@ fn parse_port(node: &kdl::KdlNode, number: port::Id) -> Result<PortConfig, Confi
     let ax25 = parse_ax25_params(children, &port_label)?;
 
     let digipeat_aliases = parse_digipeat_aliases(children, &port_label)?;
-    let digipeat_to = match opt_int(children, "digipeat-to") {
-        Some(n) => Some(u16::try_from(n).ok().and_then(port::Id::new).ok_or(
-            ConfigError::OutOfRange {
-                node: port_label.clone(),
-                field: "digipeat-to",
-                value: n,
-                range: "1..=65535",
-            },
-        )?),
-        None => None,
-    };
+    let digipeat_to = parse_digipeat_to(children, &port_label)?;
 
+    let digipeat = opt_enum(children, &port_label, "digipeat")?.unwrap_or_default();
     let netrom = parse_port_netrom(children, &port_label)?;
     let arngll = parse_port_arngll(children, &port_label)?;
 
@@ -1299,6 +1339,7 @@ fn parse_port(node: &kdl::KdlNode, number: port::Id) -> Result<PortConfig, Confi
         ax25,
         digipeat_aliases,
         digipeat_to,
+        digipeat,
         netrom,
         arngll,
     })
@@ -1578,6 +1619,26 @@ fn validate_ax25_params(params: &Ax25Params, parent: &str) -> Result<(), ConfigE
     }
 
     Ok(())
+}
+
+/// The port a port's digipeated frames leave by, when it names one.
+fn parse_digipeat_to(
+    doc: &kdl::KdlDocument,
+    parent: &str,
+) -> Result<Option<port::Id>, ConfigError> {
+    opt_int(doc, "digipeat-to")
+        .map(|n| {
+            u16::try_from(n)
+                .ok()
+                .and_then(port::Id::new)
+                .ok_or(ConfigError::OutOfRange {
+                    node: parent.to_owned(),
+                    field: "digipeat-to",
+                    value: n,
+                    range: "1..=65535",
+                })
+        })
+        .transpose()
 }
 
 fn parse_digipeat_aliases(

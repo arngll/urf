@@ -22,6 +22,7 @@
   "digipeat_consumes_after_deciding.cfg": {"spec":"digipeat","expect":"violates","invariant":"DecisionIsFinal"},
   "digipeat_delivers_incomplete.cfg": {"spec":"digipeat","expect":"violates","invariant":"DeliveredExactly"},
   "digipeat_first_hop_port.cfg": {"spec":"digipeat","expect":"violates","invariant":"SentByTheLastHop"},
+  "digipeat_ignores_the_setting.cfg": {"spec":"digipeat","expect":"violates","invariant":"RepeatedAsThePortAllows"},
   "digipeat_repeats_any_hop.cfg": {"spec":"digipeat","expect":"violates","invariant":"OnlyOurHopsAreRepeated"},
   "digipeat_repeats_past_a_hop.cfg": {"spec":"digipeat","expect":"violates","invariant":"HopsAreRepeatedInOrder"},
   "digipeat_rewrites_the_hop.cfg": {"spec":"digipeat","expect":"violates","invariant":"OnlyHBitsChange"},

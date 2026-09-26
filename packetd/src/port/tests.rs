@@ -28,6 +28,7 @@ impl Mac {
             hamaddrs: Vec::new(),
             digipeat_ids: Vec::new(),
             digipeat_to: None,
+            digipeat: Digipeat::On,
             default_params: NegotiatedParams::v2_0_defaults(),
             baud_rate: NonZeroU32::new(1200).unwrap(),
             kill_timeout: Some(Duration::from_secs(600)),
@@ -55,6 +56,11 @@ impl Mac {
     pub(crate) fn with_digipeat(mut self, ids: Vec<station::Id>, to: Option<Id>) -> Self {
         self.digipeat_ids = ids;
         self.digipeat_to = to;
+        self
+    }
+
+    pub(crate) fn with_digipeating(mut self, digipeat: Digipeat) -> Self {
+        self.digipeat = digipeat;
         self
     }
 
@@ -313,6 +319,7 @@ fn a_port_with_its_own_hamaddr_answers_on_it_and_one_without_on_the_nodes() {
 fn test_port_config(name: &str, callsign: Option<&str>) -> PortConfig {
     PortConfig {
         digipeat_to: None,
+        digipeat: Digipeat::On,
         name: name.into(),
         number: Id::num(1),
         modem: "tw".into(),
@@ -440,6 +447,7 @@ fn test_port_channels() -> (Port, TestChannels) {
 
     let config = PortConfig {
         digipeat_to: None,
+        digipeat: Digipeat::On,
         name: "test".into(),
         number: Id::num(1),
         modem: "tw".into(),
@@ -666,6 +674,7 @@ fn port_new_falls_back_to_node_id() {
 
     let config = PortConfig {
         digipeat_to: None,
+        digipeat: Digipeat::On,
         name: "fallback".into(),
         number: Id::num(1),
         modem: "tw".into(),
@@ -720,6 +729,7 @@ fn run_loop_processes_frame_from_channel() {
 
     let config = PortConfig {
         digipeat_to: None,
+        digipeat: Digipeat::On,
         name: "run-test".into(),
         number: Id::num(1),
         modem: "tw".into(),

@@ -1974,6 +1974,24 @@ fn a_port_names_the_port_it_digipeats_to() {
 }
 
 #[test]
+fn a_port_repeats_every_frame_ui_frames_only_or_none() {
+    let digipeat =
+        |line: &str| Config::parse(&config_with_ax25(line)).unwrap().ports["vhf"].digipeat;
+    assert_eq!(digipeat(""), Digipeat::On);
+    assert_eq!(digipeat("digipeat \"on\""), Digipeat::On);
+    assert_eq!(digipeat("digipeat \"ui-only\""), Digipeat::UiOnly);
+    assert_eq!(digipeat("digipeat \"off\""), Digipeat::Off);
+    assert_eq!(
+        refusal(&config_with_ax25("digipeat \"sometimes\"")),
+        "invalid value \"sometimes\" for 'digipeat' in node 'port \"vhf\"': unknown value"
+    );
+    assert_eq!(
+        refusal(&config_with_ax25("digipeat #false")),
+        "field 'digipeat' in node 'port \"vhf\"' must be a string"
+    );
+}
+
+#[test]
 fn a_port_sets_its_xid_retries() {
     let cfg = Config::parse(&config_with_ax25("xid-retries 4")).unwrap();
     assert_eq!(cfg.ports["vhf"].ax25.link.xid_retries, 4);
