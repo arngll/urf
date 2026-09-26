@@ -214,8 +214,12 @@ fn the_connect_requests_retries_are_forgotten_once_connected() {
     let ack = hdr(LOCAL, REMOTE.index, REMOTE.id, Opcode::ConnectAck);
     let _ = c.on_frame(t0(), &ack, Bytes::from_static(&[4]));
     let effects = c.send(t0(), Bytes::from_static(b"a"));
-    assert_eq!(effects.timers.t1, Some(TimerChange::Start(RTO)));
-    for after in [6, 12, 24] {
+    assert_eq!(
+        effects.timers.t1,
+        Some(TimerChange::Start(RTO * 4)),
+        "no round trip measured since the two expiries"
+    );
+    for after in [24, 48, 48] {
         let effects = c.t1_expired(t0());
         assert_eq!(sent(&effects), vec![(0, 0, Opcode::Information, &b"a"[..])]);
         assert_eq!(
@@ -509,19 +513,50 @@ fn t1_sends_everything_unacknowledged_again_with_backoff_and_gives_up_at_n2() {
 }
 
 #[test]
-fn backoff_is_capped_at_max_rto_and_progress_resets_it() {
+fn backoff_is_capped_at_max_rto_and_kept_until_a_round_trip_is_measured() {
     let mut c = connected(Params {
         n2: 10,
         max_rto: Duration::from_secs(10),
         ..params()
     });
-    let _ = c.send(t0(), Bytes::from_static(b"a"));
-    let starts: Vec<_> = (0..6).map(|_| c.t1_expired(t0()).timers.t1).collect();
+    let start = t0();
+    let _ = c.send(start, Bytes::from_static(b"a"));
+    let starts: Vec<_> = (0..6).map(|_| c.t1_expired(start).timers.t1).collect();
     let s = |n| Some(TimerChange::Start(Duration::from_secs(n)));
     assert_eq!(starts, vec![s(6), s(10), s(10), s(10), s(10), s(10)]);
-    let _ = c.on_frame(t0(), &iack(1), Bytes::new());
-    let effects = c.send(t0(), Bytes::from_static(b"b"));
-    assert_eq!(effects.timers.t1, s(3), "retries forgotten on progress");
+    let _ = c.on_frame(start, &iack(1), Bytes::new());
+    let effects = c.send(start, Bytes::from_static(b"b"));
+    assert_eq!(
+        effects.timers.t1,
+        s(10),
+        "an acknowledgment of a frame sent again measures nothing"
+    );
+    let _ = c.on_frame(start + Duration::from_secs(2), &iack(2), Bytes::new());
+    let effects = c.send(start, Bytes::from_static(b"c"));
+    assert_eq!(effects.timers.t1, s(6), "measured: SRTT 2 s, RTTVAR 1 s");
+}
+
+/// N2 counts T1 expiries with nothing acknowledged in between; the
+/// backoff counts them since the last round trip measured (Karn).
+#[test]
+fn retries_are_forgotten_on_progress_and_the_backoff_is_not() {
+    let mut c = connected(params());
+    let start = t0();
+    for d in [b"a", b"b"] {
+        let _ = c.send(start, Bytes::from_static(d));
+    }
+    let s = |n| Some(TimerChange::Start(Duration::from_secs(n)));
+    let starts: Vec<_> = (0..3).map(|_| c.t1_expired(start).timers.t1).collect();
+    assert_eq!(starts, vec![s(6), s(12), s(24)]);
+    let effects = c.on_frame(start, &iack(1), Bytes::new());
+    assert_eq!(effects.timers.t1, s(24));
+    let starts: Vec<_> = (0..3).map(|_| c.t1_expired(start).timers.t1).collect();
+    assert_eq!(starts, vec![s(48), s(48), s(48)]);
+    let effects = c.t1_expired(start);
+    assert_eq!(
+        effects.indications,
+        vec![Indication::Closed(Closed::Timeout)]
+    );
 }
 
 #[test]
@@ -539,13 +574,14 @@ fn a_round_trip_is_measured_on_the_first_frame_and_not_after_a_retransmit() {
         Some(TimerChange::Start(Duration::from_secs(6)))
     );
     // Sent again on T1: Karn says the round trip of that frame is
-    // not to be trusted, so an answer an hour later changes nothing.
+    // not to be trusted, so an answer an hour later measures nothing,
+    // and T1 stays doubled until a round trip is measured.
     let _ = c.t1_expired(start);
     let _ = c.on_frame(start + Duration::from_secs(3600), &iack(3), Bytes::new());
     let effects = c.send(start, Bytes::from_static(b"d"));
     assert_eq!(
         effects.timers.t1,
-        Some(TimerChange::Start(Duration::from_secs(6)))
+        Some(TimerChange::Start(Duration::from_secs(12)))
     );
 }
 

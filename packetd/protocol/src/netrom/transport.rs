@@ -22,10 +22,12 @@
 //! withdrawn the same way.
 //!
 //! T1 is the retransmission timer, from a Jacobson/Karels estimate of
-//! the round trip; each expiry doubles it up to 2^4 and 600 s, sends
-//! everything unacknowledged again, and after N2 expiries the circuit
-//! is closed with a disconnect request as courtesy.  A retransmitted
-//! frame's round trip is not measured (Karn).
+//! the round trip; each expiry sends everything unacknowledged again,
+//! and after N2 expiries with nothing acknowledged the circuit is
+//! closed with a disconnect request as courtesy.  A retransmitted
+//! frame's round trip is not measured, and each expiry doubles T1, up
+//! to 2^4 and 600 s, until a round trip is measured again (Karn, as
+//! RFC 6298 and JNOS2's backoff level have it).
 //!
 //! The machine is sans-IO: it is told the time and returns
 //! [`Effects`]: frames for the network layer, at most one change per
@@ -292,7 +294,11 @@ pub struct Circuit {
     /// The frame whose round trip is being measured, and since when.
     measuring: Option<(Seq<Mod256>, Instant)>,
     rtt: JacobsonKarels,
+    /// T1 expiries in a row with nothing acknowledged, against N2.
     retries: u8,
+    /// T1 expiries since a round trip was last measured: T1 doubles
+    /// for each (Karn), whatever was acknowledged meanwhile.
+    backoff: u8,
     /// NAK-driven resends in a row with nothing acknowledged since,
     /// bounded by N2 as T1 expiries are.
     naks: u8,
@@ -336,6 +342,7 @@ impl Circuit {
             measuring: None,
             rtt,
             retries: 0,
+            backoff: 0,
             naks: 0,
             t1_running: false,
             last_acked: Seq::zero(Mod256),
@@ -664,8 +671,7 @@ impl Circuit {
         self.t1_running = false;
         match self.state {
             State::AwaitingAck { request, .. } => {
-                self.retries += 1;
-                if self.retries > self.params.n2 {
+                if self.given_up() {
                     self.close(&mut effects, Closed::Timeout);
                     return effects;
                 }
@@ -673,8 +679,7 @@ impl Circuit {
                 self.start_t1(&mut effects);
             }
             State::AwaitingDisconnectAck { remote } => {
-                self.retries += 1;
-                if self.retries > self.params.n2 {
+                if self.given_up() {
                     self.close(&mut effects, Closed::Timeout);
                     return effects;
                 }
@@ -682,11 +687,10 @@ impl Circuit {
                 self.start_t1(&mut effects);
             }
             State::Connected { remote, .. } => {
-                self.retries += 1;
                 // A choke that was never withdrawn is not waited on
                 // for ever.
                 self.peer_choked = false;
-                if self.retries > self.params.n2 {
+                if self.given_up() {
                     Self::send_disconnect_request(&mut effects, remote);
                     self.close(&mut effects, Closed::Timeout);
                     return effects;
@@ -740,7 +744,7 @@ impl Circuit {
         self.retries = 0;
         self.stop_t2(effects);
         Self::send_disconnect_request(effects, remote);
-        self.restart_t1(effects, self.rto());
+        self.start_t1(effects);
     }
 
     /// Send what the window and the far end's choke allow.
@@ -780,7 +784,7 @@ impl Circuit {
     fn time_sending(&mut self, effects: &mut Effects, was_idle: bool) {
         let choked_with_a_queue = self.peer_choked && !self.outbox.is_empty();
         if (was_idle && !self.unacked.is_empty()) || (choked_with_a_queue && !self.t1_running) {
-            self.restart_t1(effects, self.rto());
+            self.start_t1(effects);
         }
     }
 
@@ -879,6 +883,7 @@ impl Circuit {
                 && seq.distance_from(va) < count
             {
                 self.rtt.update(now.duration_since(since));
+                self.backoff = 0;
                 self.measuring = None;
             }
             self.retries = 0;
@@ -886,7 +891,7 @@ impl Circuit {
             if self.unacked.is_empty() {
                 self.stop_t1(effects);
             } else {
-                self.restart_t1(effects, self.rto());
+                self.start_t1(effects);
             }
         }
         self.peer_choked = choke;
@@ -943,25 +948,25 @@ impl Circuit {
 
     // --- timers and closing ---
 
-    /// T1 from the round trip, never under the floor.
-    fn rto(&self) -> Duration {
-        self.rtt.rto().max(self.params.min_rto)
-    }
-
-    /// T1 after `retries` expiries: doubled each time up to 2^4, and
+    /// T1: the round trip's, never under the floor, doubled for each
+    /// expiry since a round trip was last measured, up to 2^4, and
     /// never over the cap.
-    fn rto_backoff(&self) -> Duration {
-        let doubled = self.rto() * (1u32 << self.retries.min(4));
+    fn rto(&self) -> Duration {
+        let doubled = self.rtt.rto().max(self.params.min_rto) * (1u32 << self.backoff.min(4));
         doubled.min(self.params.max_rto)
     }
 
-    fn start_t1(&mut self, effects: &mut Effects) {
-        self.restart_t1(effects, self.rto_backoff());
+    /// T1 has run out again: one more expiry against N2 and in the
+    /// backoff.  Whether N2 is spent.
+    fn given_up(&mut self) -> bool {
+        self.retries += 1;
+        self.backoff = self.backoff.saturating_add(1);
+        self.retries > self.params.n2
     }
 
-    fn restart_t1(&mut self, effects: &mut Effects, after: Duration) {
+    fn start_t1(&mut self, effects: &mut Effects) {
         self.t1_running = true;
-        effects.timers.t1 = Some(TimerChange::Start(after));
+        effects.timers.t1 = Some(TimerChange::Start(self.rto()));
     }
 
     fn stop_t1(&mut self, effects: &mut Effects) {

@@ -1282,9 +1282,14 @@ that withdraws the RNR with an RR at the same N(R).
 **Layer 4 (NET/ROM transport):**
 
 NET/ROM circuit sessions use Jacobson/Karels (RFC 6298) adaptive T1
-with RTTVAR tracking.  Binary exponential backoff: `2^min(retries, 4)`,
-capped at 600 seconds.  New sessions seed their initial SRTT from the
-destination node's known SRTT in the routing table.
+with RTTVAR tracking.  Binary exponential backoff: T1 doubles for each
+expiry since a round trip was last measured, up to 2^4 and capped at
+600 seconds.  An acknowledgment of a frame sent again measures nothing
+and leaves the backoff where it is (Karn; JNOS2 resets its backoff
+level only on such a measurement, nr4.c); N2 counts expiries with
+nothing acknowledged in between, as LinBPQ and Linux count them.  New
+sessions seed their initial SRTT from the destination node's known
+SRTT in the routing table.
 
 #### `ax25::Addressed::digipeat`
 
