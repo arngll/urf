@@ -53,8 +53,9 @@ async fn main() -> anyhow::Result<()> {
 
     let serving = answer(config).await?;
     tokio::select! {
-        served = serving => return served,
+        biased;
         () = signals.received() => log::info!("Shutdown signal received"),
+        served = serving => return served,
     }
     log::info!("Shutdown complete.");
     Ok(())
