@@ -272,6 +272,16 @@ pub(crate) fn numbered(ports: &BTreeMap<port::Num, Port>, name: &port::Name) -> 
     ports.values().find(|port| &port.name == name).map(|port| port.num)
 }
 
+pub(crate) fn sending_ports(
+    offered: &BTreeMap<port::Num, Port>,
+    wanted: &[port::Name],
+) -> Vec<port::Name> {
+    if wanted.is_empty() {
+        return offered.values().map(|port| port.name.clone()).collect();
+    }
+    wanted.iter().filter(|name| numbered(offered, name).is_some()).cloned().collect()
+}
+
 pub(crate) fn named(ports: &BTreeMap<port::Num, Port>, num: port::Num) -> Option<&port::Name> {
     ports.get(&num).map(|port| &port.name)
 }

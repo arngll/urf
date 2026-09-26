@@ -9,17 +9,16 @@
 //! - **Mail-for beacons** (destination `MAIL`): Lists callsigns that have
 //!   unread personal mail waiting.
 
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
 use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
-use crate::core::transport::{Connector, Port, numbered};
+use crate::core::transport::Connector;
 use crate::store::message as message_store;
 use crate::types::config::MailBeaconConfig;
-use crate::types::{message, port, station};
+use crate::types::{message, station};
 
 /// Format a header beacon payload from recent message headers.
 ///
@@ -89,39 +88,15 @@ pub fn spawn(
     config: &MailBeaconConfig,
     connector: Arc<dyn Connector>,
     station: station::Id,
-    offered: &BTreeMap<port::Num, Port>,
     messages: message_store::Handle,
     cancel: CancellationToken,
-) -> bool {
-    let on: Vec<port::Name> = if config.ports.is_empty() {
-        offered.values().map(|port| port.name.clone()).collect()
-    } else {
-        config
-            .ports
-            .iter()
-            .filter(|name| {
-                if numbered(offered, name).is_some() {
-                    true
-                } else {
-                    log::warn!("mail beacon: this engine offers no port named {name:?}");
-                    false
-                }
-            })
-            .cloned()
-            .collect()
-    };
-    if on.is_empty() {
-        log::warn!("mail beacon: no port to send on");
-        return false;
-    }
-    tokio::spawn(run(config.clone(), station, on, connector, messages, cancel));
-    true
+) {
+    tokio::spawn(run(config.clone(), station, connector, messages, cancel));
 }
 
 async fn run(
     config: MailBeaconConfig,
     src: station::Id,
-    ports: Vec<port::Name>,
     connector: Arc<dyn Connector>,
     messages: message_store::Handle,
     cancel: CancellationToken,
@@ -159,6 +134,10 @@ async fn run(
                 Err(e) => log::warn!("mail beacon: reading who has mail: {e}"),
             }
         }
+        let ports = crate::core::transport::sending_ports(&connector.ports(), &config.ports);
+        if ports.is_empty() {
+            log::debug!("mail beacon: no port to send on");
+        }
         for (dst, payload) in beacons {
             for port in &ports {
                 let sent = connector
@@ -176,8 +155,11 @@ async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::transport::Port;
     use crate::types::message::{Header, Type};
+    use crate::types::port;
     use jiff::Timestamp;
+    use std::collections::BTreeMap;
 
     fn make_header(id: u32, msg_type: Type, from: &str, to: &str, subject: &str) -> Header {
         // 2024-03-04 16:00:00 UTC
@@ -324,17 +306,6 @@ mod tests {
             .create_message(make_header(0, Type::Personal, "N7LEM", "K1ABC", "Hi"), "hello")
             .unwrap();
         let (sent, mut heard) = tokio::sync::mpsc::unbounded_channel();
-        let num = port::Num::new(1).unwrap();
-        let offered = BTreeMap::from([(
-            num,
-            Port {
-                num,
-                name: "2m".into(),
-                station: None,
-                modem: "tw".to_owned(),
-                channel: "2m".to_owned(),
-            },
-        )]);
         let config = MailBeaconConfig {
             every: std::time::Duration::from_secs(600),
             ports: vec!["2m".into()],
@@ -342,14 +313,13 @@ mod tests {
             mail_for: true,
         };
         let cancel = CancellationToken::new();
-        assert!(spawn(
+        spawn(
             &config,
-            Arc::new(Recording(sent, BTreeMap::new())),
+            Arc::new(Recording(sent, two_meters())),
             station::Id::parse("N7LEM").unwrap(),
-            &offered,
             store,
-            cancel.clone()
-        ));
+            cancel.clone(),
+        );
 
         let fbb = station::Id::parse("FBB").unwrap();
         let mail = station::Id::parse("MAIL").unwrap();
@@ -368,7 +338,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[ignore]
     async fn a_beacon_goes_out_on_a_port_the_engine_names_after_it_starts() {
         let store = message_store::Handle::open(
             std::path::Path::new(":memory:"),
@@ -390,7 +359,6 @@ mod tests {
             &config,
             Arc::new(Recording(sent, two_meters())),
             station::Id::parse("N7LEM").unwrap(),
-            &BTreeMap::new(),
             store,
             cancel.clone(),
         );

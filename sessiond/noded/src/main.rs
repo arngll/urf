@@ -407,7 +407,6 @@ fn spawn_beacons(
     stores: &usrv::apps::StoreHandles,
     cancel: &CancellationToken,
 ) {
-    let offered = connector.ports();
     let trimming =
         sc.services.as_ref().and_then(|svc| svc.heard.as_ref()).cloned().unwrap_or_default();
     usrv::core::services::heard::spawn(&trimming, stores.mheard.clone(), cancel.child_token());
@@ -415,25 +414,18 @@ fn spawn_beacons(
     if let Some(beacons) = sc.services.as_ref().map(|svc| svc.beacons.as_slice())
         && !beacons.is_empty()
     {
-        let running = usrv::core::services::beacon::spawn(
-            beacons,
-            connector,
-            my_id,
-            &offered,
-            &cancel.child_token(),
-        );
+        let running =
+            usrv::core::services::beacon::spawn(beacons, connector, my_id, &cancel.child_token());
         log::info!("{running} beacon(s) running");
     }
-    if let Some(beacon) = sc.mail().and_then(|mail| mail.beacon.as_ref())
-        && usrv::mail::ui_beacon::spawn(
+    if let Some(beacon) = sc.mail().and_then(|mail| mail.beacon.as_ref()) {
+        usrv::mail::ui_beacon::spawn(
             beacon,
             connector.clone(),
             my_id.clone(),
-            &offered,
             stores.messages.clone(),
             cancel.child_token(),
-        )
-    {
+        );
         log::info!("mail beacons every {}", usrv::types::duration::friendly(beacon.every));
     }
 }
