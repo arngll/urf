@@ -96,10 +96,15 @@ expiries, dials, and user moves (joins, leaves and topic changes).
 - `Answer(n, c)`: the callee reads `*RTL`. It refuses a known node;
   otherwise it links, answers `OK`, sends its state, and tells its
   other links of the new node.
-- `Replace(n, c)`: with `Race`, an end that is calling or linked hears
-  `*RTL` on the other end's circuit. The newer circuit wins: the end
-  closes its own, becomes `Lost` if it was linked (so `link_drop` runs
-  before it answers) or `Idle` if it was calling, and answers next.
+- `Replace(n, c)`: with `Race`, an end that is linked, or calling and
+  ordered after the caller (`Order`), hears `*RTL` on the other end's
+  circuit. The newer circuit wins: the end closes its own, becomes
+  `Lost` if it was linked (so `link_drop` runs before it answers) or
+  `Idle` if it was calling, and answers next.
+- `Decline(n, c)`: with `Race`, an end that is calling and ordered
+  before the caller refuses the caller's circuit and keeps its own,
+  which the caller, calling too, gives up for it. When both ends call
+  at once, one link comes up (see below).
 - `ReadOk(n, c)`, `ReadDisc(n, c)`: the caller reads `OK`, and drops
   the link if the node became known meanwhile, or links and sends its
   state; or it reads the refusal.
@@ -229,6 +234,30 @@ the window before either end hears of the other's node, and then:
 Neither shows a message twice or keeps a frame circulating. How usrv
 should break cycles is a design question, usrv-6so.189.52.
 
+## Where usrv does not follow LinBPQ
+
+When both ends of a link call each other at once, each hears the
+other's `*RTL` while its own call waits for `OK`. LinBPQ's newer-wins
+(`rtloginl`, 2616-2640) has each close its own call and answer the
+other's, so both circuits die; its two-minute `makelinks` delay and
+the time its connect scripts take make that rare, and there is no
+tie-break. usrv redials in seconds, so two usrv nodes that started
+together called each other in step for good. usrv breaks the tie by
+chat callsign: of two ends that are both calling, the one whose
+callsign orders first keeps its call and declines the other's, and the
+other yields (`Decline`, and `Replace` from calling only for the end
+that orders after). A linked end still yields to a newer call, as
+LinBPQ does, since its circuit may be dead at the far end.
+
+Against LinBPQ the tie-break does not help: LinBPQ yields to usrv's
+call while usrv, if it orders first, declines LinBPQ's, and the link
+comes up; but if usrv orders after, both yield and both circuits die.
+So usrv also spreads its redials: the delay grows from 5 seconds up to
+5 minutes until a link comes up, reset only by a link that is linked,
+not by a circuit that connects and dies before `OK`, and each delay is
+drawn from a range, so two ends that failed together do not call
+together again.
+
 ## Out of scope
 
 Keepalives and polls (a dead link is `LoseLink` or `LoseEnd`);
@@ -244,7 +273,7 @@ corrupt-frame check; CONVERS.
 | Model | usrv |
 |---|---|
 | `Dial` | `LinkTask::dial` asks `Engine::may_dial` (`Command::MayDial`), which refuses while the link's node is known, then `connect_link`, and `Engine::link_connected` sends `*RTL` |
-| `Answer`, `Replace` | `ServiceRouter::answer_chat_link` and `Handle::answer` hand a circuit from a configured link's node to its link task, which replaces any circuit it had; `Engine::link_answered` runs `link_disconnected` (`link_drop`) on a link that was not idle, then `handle_rtl` refuses a known node (`close_link`) or answers `OK`, `linked` and a keepalive |
+| `Answer`, `Replace`, `Decline` | `ServiceRouter::answer_chat_link` and `Handle::answer` hand a circuit from a configured link's node to its link task; while the task's own call waits for `OK`, `Engine::may_replace` (`Command::MayReplace`) says whether it yields, and the task declines the new circuit if not; otherwise it replaces its circuit, and `Engine::link_answered` runs `link_disconnected` (`link_drop`) on a link that was not idle, then `handle_rtl` refuses a known node (`close_link`) or answers `OK`, `linked` and a keepalive |
 | `ReadOk` | `handle_ok`: `hang_up` if the node became known, else `linked` and `state_tell` |
 | `ReadFrame` | `process_control_frame` (the drop of a frame from our own node or one not known), `handle_data_frame`, `handle_join_frame`, `handle_leave_frame`, `handle_topic_frame`, `handle_node_link_frame`, `handle_node_unlink_frame`, `relay` (to every other linked link on which the frame's node is not known); `cn` is `Node::refs` and a user's circuit is `User::via` |
 | `UserJoin`, `UserLeave` | `user_login`, `user_logout`, `publish_message` |

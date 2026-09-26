@@ -251,16 +251,28 @@ Answer(n, c) ==
                /\ Commit(LinkUp(n, c, "OK"), Called(n, c), o)
     /\ UNCHANGED <<users, dups, ghost, counters>>
 
+Order == <<n1, n2, n3, n4>>
+Rank(x) == CHOOSE i \in 1..Len(Order) : Order[i] = x
+
 Replace(n, c) ==
     LET k == on[<<n, c>>]
     IN /\ Heard(Called(n, c), "RTL")
        /\ k \notin {"none", c}
-       /\ side[<<n, c>>] \in {"Calling", "Linked"}
+       /\ \/ side[<<n, c>>] = "Linked"
+          \/ side[<<n, c>>] = "Calling" /\ Rank(c) < Rank(n)
        /\ side' = [side EXCEPT ![<<n, c>>] =
                        IF @ = "Linked" /\ ~ReplaceKeepsState THEN "Lost" ELSE "Idle"]
        /\ on' = [on EXCEPT ![<<n, c>>] = "none"]
        /\ chan' = [chan EXCEPT ![Out(c, n, k)] = <<>>, ![Out(n, c, k)] = <<>>]
        /\ UNCHANGED <<know, ghost, counters>>
+
+Decline(n, c) ==
+    /\ Heard(Called(n, c), "RTL")
+    /\ on[<<n, c>>] \notin {"none", c}
+    /\ side[<<n, c>>] = "Calling"
+    /\ Rank(n) < Rank(c)
+    /\ chan' = [chan EXCEPT ![Called(n, c)] = <<>>, ![Out(n, c, c)] = <<Disc>>]
+    /\ UNCHANGED <<side, on, know, ghost, counters>>
 
 ReadDisc(n, c) ==
     /\ OnCircuit(n, c)
@@ -458,6 +470,7 @@ Protocol(d) ==
         c == d[1]
     IN \/ Answer(n, c)
        \/ Replace(n, c)
+       \/ Decline(n, c)
        \/ ReadClose(n, c)
        \/ \E k \in {n, c} : Discard(n, c, k)
        \/ ReadDisc(n, c)
