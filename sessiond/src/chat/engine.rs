@@ -1409,6 +1409,45 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn a_lost_link_forgets_and_tells_the_others_of_everyone_learned_on_it() {
+        let Linked2 { mut engine, links: [_, mut rx1], mut local, .. } = linked_to_two();
+        heard(&mut engine, 0, protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, ""));
+        heard(&mut engine, 0, protocol::frame_join(&id("KB1XYZ"), &id("K1ABC"), "Al", "IL"));
+        drain(&mut rx1);
+        drain(&mut local);
+
+        engine.link_disconnected(LinkId(0));
+
+        assert_eq!(
+            drain(&mut rx1),
+            vec![
+                LinkMessage::Frame(protocol::frame_leave(&id("KB1XYZ"), &id("K1ABC"), "Al", "IL")),
+                LinkMessage::Frame(protocol::frame_leave(
+                    &id("VK2DOT"),
+                    &id("W1AW"),
+                    "Hiram",
+                    "CT"
+                )),
+                LinkMessage::Frame(protocol::frame_node_unlink(&id("N7LEM"), &id("KB1XYZ"))),
+                LinkMessage::Frame(protocol::frame_node_unlink(&id("N7LEM"), &id("VK2DOT"))),
+            ]
+        );
+        assert_eq!(
+            drain(&mut local),
+            vec![
+                "*** K1ABC has left (link lost)\n".to_string(),
+                "*** W1AW has left (link lost)\n".to_string()
+            ]
+        );
+        assert_eq!(
+            engine.users.keys().cloned().collect::<Vec<_>>(),
+            vec![at("G4ABC", "VK2RZA"), at("K1LOC", "N7LEM")]
+        );
+        assert_eq!(engine.nodes.keys().cloned().collect::<Vec<_>>(), vec![id("VK2RZA")]);
+    }
+
+    #[test]
     fn user_login_success() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
