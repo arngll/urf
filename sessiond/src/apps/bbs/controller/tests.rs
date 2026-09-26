@@ -52,8 +52,7 @@ async fn a_held_message_is_noticed_to_sysop_or_to_the_station_callsign() {
         let held = bbs
             .store(Outgoing::text(
                 message::Type::Personal,
-                "VK2DOT".into(),
-                None,
+                crate::test_util::station("VK2DOT", ""),
                 "Offer",
                 "cheap spam",
             ))
@@ -62,7 +61,7 @@ async fn a_held_message_is_noticed_to_sysop_or_to_the_station_callsign() {
         assert!(matches!(held, SendResult::Held(message::Id(1))), "{held:?}");
         let notice = t.messages.get_header(message::Id(2)).unwrap().expect("a notice");
         assert_eq!(
-            (notice.from.as_str(), notice.to.as_str(), notice.subject.as_str()),
+            (notice.from.as_str(), notice.dst.to_string().as_str(), notice.subject.as_str()),
             ("SYSTEM", noticed, "Held message 1")
         );
         assert_eq!(
@@ -108,8 +107,7 @@ fn seed_message(
         id: message::Id(0),
         msg_type,
         from: from.into(),
-        to: to.into(),
-        at: crate::types::message::At::new(at),
+        dst: crate::test_util::station(to, at),
         bid: None,
         subject: subject.to_string(),
         body_length: body.len(),
@@ -335,7 +333,12 @@ async fn traffic_is_delivered_by_its_addressee_and_nothing_else_is() {
 async fn send_personal_accepted() {
     let (bbs, _) = test_bbs("N7LEM");
     let result = bbs
-        .store(Outgoing::text(message::Type::Personal, "W1AW".into(), None, "Hello", "body text"))
+        .store(Outgoing::text(
+            message::Type::Personal,
+            crate::test_util::station("W1AW", ""),
+            "Hello",
+            "body text",
+        ))
         .unwrap();
     assert!(matches!(result, SendResult::Saved(_)));
 }
@@ -347,7 +350,12 @@ async fn send_rejected_by_filter() {
     let bbs = tests_support::bbs("N7LEM", false, config).bbs;
 
     let result = bbs
-        .store(Outgoing::text(message::Type::Personal, "BANNED".into(), None, "Hello", "body"))
+        .store(Outgoing::text(
+            message::Type::Personal,
+            crate::test_util::station("BANNED", ""),
+            "Hello",
+            "body",
+        ))
         .unwrap();
     assert!(matches!(result, SendResult::Rejected));
 }
@@ -359,7 +367,12 @@ async fn send_held_by_filter() {
     let bbs = tests_support::bbs("N7LEM", false, config).bbs;
 
     let result = bbs
-        .store(Outgoing::text(message::Type::Personal, "SUSPECT".into(), None, "Hello", "body"))
+        .store(Outgoing::text(
+            message::Type::Personal,
+            crate::test_util::station("SUSPECT", ""),
+            "Hello",
+            "body",
+        ))
         .unwrap();
     assert!(matches!(result, SendResult::Held(_)));
 }
@@ -380,7 +393,12 @@ async fn a_message_sent_here_is_queued_for_its_partner() {
     );
 
     let result = bbs
-        .store(Outgoing::text(message::Type::Personal, "W1AW".into(), None, "Hello", "body text"))
+        .store(Outgoing::text(
+            message::Type::Personal,
+            crate::test_util::station("W1AW", ""),
+            "Hello",
+            "body text",
+        ))
         .unwrap();
     let SendResult::Saved(id) = result else {
         panic!("expected the message to be saved, got {result:?}");
@@ -441,7 +459,12 @@ async fn a_message_for_a_local_user_is_queued_for_no_one() {
     let partner = crate::types::station::Id::try_from("W1AW").unwrap();
 
     let result = bbs
-        .store(Outgoing::text(message::Type::Personal, "N7LEM".into(), None, "To myself", "body"))
+        .store(Outgoing::text(
+            message::Type::Personal,
+            crate::test_util::station("N7LEM", ""),
+            "To myself",
+            "body",
+        ))
         .unwrap();
     assert!(matches!(result, SendResult::Saved(_)));
     assert!(
@@ -571,11 +594,21 @@ async fn the_bbs_names_each_bulletin_category_and_how_much_is_in_it() {
     for (to, subject) in
         [("ALL", "a notice"), ("ALL", "another notice"), ("SALE", "a radio"), ("NOAM", "a net")]
     {
-        bbs.store(Outgoing::text(message::Type::Bulletin, to.into(), None, subject, "body"))
-            .unwrap();
-    }
-    bbs.store(Outgoing::text(message::Type::Personal, "K1ABC".into(), None, "hello", "body"))
+        bbs.store(Outgoing::text(
+            message::Type::Bulletin,
+            crate::test_util::station(to, ""),
+            subject,
+            "body",
+        ))
         .unwrap();
+    }
+    bbs.store(Outgoing::text(
+        message::Type::Personal,
+        crate::test_util::station("K1ABC", ""),
+        "hello",
+        "body",
+    ))
+    .unwrap();
 
     assert_eq!(
         bbs.categories().unwrap(),
@@ -588,8 +621,13 @@ async fn the_bbs_names_each_bulletin_category_and_how_much_is_in_it() {
 async fn a_reversed_listing_shows_the_newest_first() {
     let (mut bbs, _messages) = test_bbs("K1ABC");
     for subject in ["first", "second", "third"] {
-        bbs.store(Outgoing::text(message::Type::Personal, "K1ABC".into(), None, subject, "body"))
-            .unwrap();
+        bbs.store(Outgoing::text(
+            message::Type::Personal,
+            crate::test_util::station("K1ABC", ""),
+            subject,
+            "body",
+        ))
+        .unwrap();
     }
     let forwards: Vec<String> =
         bbs.list(&message::Selection::All).unwrap().into_iter().map(|h| h.subject).collect();
@@ -607,8 +645,13 @@ async fn a_reversed_listing_shows_the_newest_first() {
 #[tokio::test]
 async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
     let (mut bbs, _messages) = test_bbs("K1ABC");
-    bbs.store(Outgoing::text(message::Type::Personal, "K1ABC".into(), None, "a question", "body"))
-        .unwrap();
+    bbs.store(Outgoing::text(
+        message::Type::Personal,
+        crate::test_util::station("K1ABC", ""),
+        "a question",
+        "body",
+    ))
+    .unwrap();
     let sent = bbs.select(&message::Selection::All).unwrap();
     let id = sent[0].id;
 
@@ -617,16 +660,14 @@ async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
         composing,
         Composition {
             kind: message::Type::Personal,
-            to: "K1ABC".into(),
-            at: None,
+            dst: crate::test_util::station("K1ABC", ""),
             subject: Some("Re: a question".to_owned()),
         }
     );
 
     bbs.store(Outgoing::text(
         message::Type::Personal,
-        "K1ABC".into(),
-        None,
+        crate::test_util::station("K1ABC", ""),
         "Re: a question",
         "body",
     ))
@@ -645,8 +686,7 @@ async fn a_copy_goes_to_another_station_word_for_word() {
     let (mut bbs, _messages) = test_bbs("K1ABC");
     bbs.store(Outgoing::text(
         message::Type::Personal,
-        "K1ABC".into(),
-        None,
+        crate::test_util::station("K1ABC", ""),
         "a notice",
         "the body\nof it",
     ))
@@ -657,7 +697,7 @@ async fn a_copy_goes_to_another_station_word_for_word() {
 
     let all = bbs.select(&message::Selection::All).unwrap();
     assert_eq!(all.len(), 2);
-    assert_eq!(all[1].to, "VK2DOT");
+    assert_eq!(all[1].dst, crate::test_util::station("VK2DOT", ""));
     assert_eq!(all[1].subject, "a notice");
     assert_eq!(all[1].from, "K1ABC", "a copy is sent by whoever copied it");
     let Read::Message(read) = bbs.read(all[1].id).unwrap() else { panic!("a copy is a message") };
@@ -774,7 +814,7 @@ async fn the_bbs_stamps_and_ages_messages_by_the_clock_it_is_given() {
             message::Header {
                 msg_type: message::Type::Personal,
                 from: "W1AW".into(),
-                to: "K1ABC".into(),
+                dst: crate::test_util::station("K1ABC", ""),
                 subject: "long ago".into(),
                 created: tests_support::NOW - jiff::SignedDuration::from_hours(24 * 40),
                 ..Default::default()
@@ -782,8 +822,13 @@ async fn the_bbs_stamps_and_ages_messages_by_the_clock_it_is_given() {
             "old",
         )
         .unwrap();
-    bbs.store(Outgoing::text(message::Type::Personal, "K1ABC".into(), None, "today", "new"))
-        .unwrap();
+    bbs.store(Outgoing::text(
+        message::Type::Personal,
+        crate::test_util::station("K1ABC", ""),
+        "today",
+        "new",
+    ))
+    .unwrap();
 
     let all = bbs.select(&message::Selection::All).unwrap();
     assert_eq!(all[1].created, tests_support::NOW, "stored at the clock's moment");

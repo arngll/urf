@@ -22,7 +22,7 @@ fn make_partner(call: &str, interval_secs: u64) -> ForwardRemoteConfig {
 
 fn make_header(id: message::Id, to: &str, at: &str, mt: message::Type) -> message::Header {
     let mut header = crate::test_util::header(id.0, mt, "N7LEM", to, "Test", Timestamp::UNIX_EPOCH);
-    header.at = crate::types::message::At::new(at);
+    header.dst = crate::test_util::station(to, at);
     header.body_length = 5;
     header
 }
@@ -325,7 +325,7 @@ fn a_forwarded_message_held_is_noticed_to_the_station_callsign_when_configured()
 
     let notice = store.get_header(message::Id(id.0 + 1)).unwrap().expect("a notice");
     assert_eq!(
-        (notice.from.as_str(), notice.to.as_str(), notice.subject.as_str()),
+        (notice.from.as_str(), notice.dst.to_string().as_str(), notice.subject.as_str()),
         ("SYSTEM", "N7LEM", "Held message 1")
     );
     assert_eq!(store.read_body(notice.id).unwrap(), "Held message 1\nFrom VK2DOT to KZ2X: Offer\n");
@@ -356,7 +356,7 @@ fn receive_message_creates_in_store() {
 
     let hdr = store.get_header(id).unwrap().unwrap();
     assert_eq!(hdr.from, "VK2DOT");
-    assert_eq!(hdr.to, "N7LEM");
+    assert_eq!(hdr.dst, crate::test_util::station("N7LEM", "NOAM"));
     assert_eq!(hdr.bid.as_deref(), Some("BID123"));
     assert!(store.has_bid(&message::Bid::new("BID123").unwrap()).unwrap());
 }
@@ -718,9 +718,9 @@ fn run_housekeeping_mixed_types() {
     assert_eq!(result.expired, 2); // bulletin + traffic
     assert_eq!(result.purged, 2);
     let left = store.all_headers().unwrap();
-    assert!(left.iter().any(|h| h.msg_type == message::Type::Personal && h.to == "VK2DOT"));
+    assert!(left.iter().any(|h| h.msg_type == message::Type::Personal && h.dst.names("VK2DOT")));
     assert!(
-        left.iter().any(|h| h.to == "SYSOP" && h.subject == "Housekeeping"),
+        left.iter().any(|h| h.dst.names("SYSOP") && h.subject == "Housekeeping"),
         "a run says what it did"
     );
 }
@@ -733,8 +733,7 @@ fn auto_generate_bid() {
         id: message::Id(0),
         msg_type: message::Type::Personal,
         from: "N7LEM".into(),
-        to: "VK2DOT".into(),
-        at: None,
+        dst: crate::test_util::station("VK2DOT", ""),
         bid: None,
         subject: "Test".into(),
         body_length: 5,
@@ -837,7 +836,7 @@ fn a_housekeeping_run_reports_to_the_sysop_and_to_whoever_was_not_delivered_to()
     assert_eq!((result.expired, result.non_delivery_reports), (1, 1));
     let all = store.all_headers().unwrap();
     let ndr =
-        all.iter().find(|h| h.to == "K1ABC").expect("its sender is told it was not delivered");
+        all.iter().find(|h| h.dst.names("K1ABC")).expect("its sender is told it was not delivered");
     assert_eq!(ndr.from, "SYSTEM");
     assert_eq!(ndr.subject, "NDR: Message 1 to VK2DOT undelivered");
     assert_eq!(
@@ -848,7 +847,7 @@ fn a_housekeeping_run_reports_to_the_sysop_and_to_whoever_was_not_delivered_to()
 
     let report = all
         .iter()
-        .filter(|h| h.to == "SYSOP")
+        .filter(|h| h.dst.names("SYSOP"))
         .max_by_key(|h| h.id.0)
         .expect("the sysop is told what the run did");
     assert_eq!(report.subject, "Housekeeping");

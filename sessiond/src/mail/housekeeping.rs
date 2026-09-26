@@ -161,9 +161,10 @@ fn named(overrides: &[LifetimeOverride], call: &str) -> Option<SignedDuration> {
 
 impl HousekeepingConfig {
     fn bulletin_life(&self, header: &message::Header) -> SignedDuration {
+        let columns = header.dst.columns();
         named(&self.lifetime_from, &header.from)
-            .or_else(|| named(&self.lifetime_to, &header.to))
-            .or_else(|| named(&self.lifetime_at, header.at.as_deref().unwrap_or("")))
+            .or_else(|| named(&self.lifetime_to, &columns.to))
+            .or_else(|| named(&self.lifetime_at, &columns.at))
             .unwrap_or(self.bulletin)
     }
 
@@ -238,11 +239,11 @@ fn non_delivery_report(h: &message::Header, now: Timestamp) -> (message::Header,
          Subject: {}\n\
          Date: {}\n\
          The message has expired.\n",
-        h.id, h.to, h.subject, h.created,
+        h.id, h.dst, h.subject, h.created,
     );
     sysop::from_system(
         (&h.from).into(),
-        format!("NDR: Message {} to {} undelivered", h.id, h.to),
+        format!("NDR: Message {} to {} undelivered", h.id, h.dst),
         body,
         now,
     )
@@ -564,11 +565,11 @@ mod tests {
 
         // Bulletin to WX, 45 days old — within 60-day override
         let mut h1 = make_header(message::Id(1), message::Type::Bulletin, now - days(45));
-        h1.to = "WX".into();
+        h1.dst = crate::test_util::station("WX", "");
 
         // Bulletin to ALLUSA, 45 days old — exceeds default 30 days
         let mut h2 = make_header(message::Id(2), message::Type::Bulletin, now - days(45));
-        h2.to = "ALLUSA".into();
+        h2.dst = crate::test_util::station("ALLUSA", "");
 
         let expired = expire(&[h1, h2], &queued(&[]), &config, now).ids;
         assert_eq!(expired, vec![message::Id(2)], "WX message should be kept (60-day override)");
@@ -589,11 +590,11 @@ mod tests {
 
         // Bulletin at ARRL, 100 days old — within 120-day override
         let mut h1 = make_header(message::Id(1), message::Type::Bulletin, now - days(100));
-        h1.at = crate::types::message::At::new("ARRL");
+        h1.dst = crate::test_util::station("VK2DOT", "ARRL");
 
         // Bulletin at WW, 100 days old — exceeds default 30 days
         let mut h2 = make_header(message::Id(2), message::Type::Bulletin, now - days(100));
-        h2.at = crate::types::message::At::new("WW");
+        h2.dst = crate::test_util::station("VK2DOT", "WW");
 
         let expired = expire(&[h1, h2], &queued(&[]), &config, now).ids;
         assert_eq!(expired, vec![message::Id(2)], "ARRL message should be kept (120-day override)");
@@ -618,7 +619,7 @@ mod tests {
         // lifetime_from (10 days) should take priority over lifetime_to (90 days)
         let mut h = make_header(message::Id(1), message::Type::Bulletin, now - days(15));
         h.from = "N7LEM".into();
-        h.to = "WX".into();
+        h.dst = crate::test_util::station("WX", "");
 
         let expired = expire(&[h], &queued(&[]), &config, now).ids;
         assert_eq!(
@@ -687,7 +688,7 @@ mod tests {
 
         // Unforwarded bulletin to WX, 45 days old
         let mut h = make_header(message::Id(1), message::Type::Bulletin, now - days(45));
-        h.to = "WX".into();
+        h.dst = crate::test_util::station("WX", "");
         // Default state is already unforwarded (no forwarded_at) = BNF
 
         let expired = expire(&[h], &queued(&[]), &config, now).ids;

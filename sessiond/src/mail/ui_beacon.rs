@@ -40,6 +40,7 @@ pub(crate) fn format_header_beacon(headers: &[message::Header]) -> Vec<u8> {
     for hdr in headers {
         let status_char = hdr.status().as_char();
         let ts = crate::types::time::utc(hdr.created, "%d%m%y");
+        let columns = hdr.dst.columns();
 
         let _ = write!(
             out,
@@ -47,8 +48,8 @@ pub(crate) fn format_header_beacon(headers: &[message::Header]) -> Vec<u8> {
             hdr.id.0,
             status_char,
             hdr.body_length,
-            hdr.to,
-            hdr.at.as_deref().unwrap_or(""),
+            columns.to,
+            columns.at,
             hdr.from,
             ts,
             hdr.subject,

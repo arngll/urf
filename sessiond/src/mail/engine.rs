@@ -196,14 +196,15 @@ impl ForwardEngine {
                 continue;
             }
 
+            let message::Destination::Station { to, at } = &header.dst else { continue };
             let body = store.read_body(msg_id)?.into_bytes();
 
             let proposal = proposal::Message {
                 format: Kind::Binary,
                 msg_type: header.msg_type,
                 from: header.from.clone(),
-                to: header.to.clone(),
-                at_bbs: header.at.clone().or_else(|| message::At::new(&remote.to_string())),
+                to: to.clone(),
+                at_bbs: at.clone().or_else(|| message::At::new(&remote.to_string())),
                 bid: header.bid.clone().unwrap_or_else(|| message::Bid::assigned(msg_id, local)),
                 size: body.len(),
             };
@@ -236,8 +237,8 @@ impl ForwardEngine {
                         self.filters.what_to_do(&filters::Message {
                             kind: m.msg_type,
                             from: &m.from,
-                            to: &m.to,
-                            at: m.at_bbs.as_ref(),
+                            to: m.to.as_str(),
+                            at: m.at_bbs.as_ref().map_or("", message::At::as_str),
                             bid: Some(&m.bid),
                             subject: "",
                             body: "",
@@ -275,8 +276,8 @@ impl ForwardEngine {
         let filter_result = self.filters.what_to_do(&filters::Message {
             kind: msg_type,
             from: &from,
-            to: &to,
-            at: at_bbs.as_ref(),
+            to: to.as_str(),
+            at: at_bbs.as_ref().map_or("", message::At::as_str),
             bid: bid.as_ref(),
             subject: &subject,
             body: &body_text,
@@ -299,8 +300,7 @@ impl ForwardEngine {
             id: message::Id(0),
             msg_type,
             from,
-            to,
-            at: at_bbs,
+            dst: message::Destination::Station { to, at: at_bbs },
             bid,
             subject,
             body_length: body.len(),

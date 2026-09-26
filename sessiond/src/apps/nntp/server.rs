@@ -171,7 +171,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             .current_group()
             .map_or_else(|| "bbs.misc".to_owned(), |category| groups::category_to_group(category));
         let found = self.messages.get_header(id).and_then(|header| match header {
-            Some(h) if groups::is_article(&h) => Ok(Some((h, self.messages.read_body(id)?))),
+            Some(h) if groups::category(&h).is_some() => {
+                Ok(Some((h, self.messages.read_body(id)?)))
+            }
             _ => Ok(None),
         });
         let (hdr, body) = match self.loaded(found).await? {
@@ -266,8 +268,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         let all = self.messages.all_headers();
         let Some(headers) = self.loaded(all).await? else { return Ok(()) };
         self.line("230 List of new articles follows").await?;
-        for hdr in headers.into_iter().filter(groups::is_article) {
-            let group = groups::category_to_group(&hdr.to);
+        for hdr in headers {
+            let Some(category) = groups::category(&hdr) else { continue };
+            let group = groups::category_to_group(category);
             if hdr.created >= since && wildmat_matches(wildmat, &group) {
                 self.line(&crate::mail::rfc822::message_id(hdr.id, self.node_id)).await?;
             }

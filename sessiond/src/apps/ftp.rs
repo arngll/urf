@@ -230,8 +230,7 @@ pub(crate) fn header_at(
     let hdr = messages.get_header(id)?.ok_or(NotServed::NoSuchFile)?;
     let served = match filed {
         Filed::Bulletin { category, .. } => {
-            hdr.msg_type == crate::types::message::Type::Bulletin
-                && hdr.to.eq_ignore_ascii_case(category)
+            hdr.msg_type == crate::types::message::Type::Bulletin && hdr.dst.names(category)
         }
         Filed::Personal { .. } => {
             hdr.msg_type == crate::types::message::Type::Personal
@@ -322,12 +321,12 @@ pub(crate) fn classify_path(path: &Path) -> VPath<'_> {
 
 /// Extract unique bulletin categories from message headers.
 pub(crate) fn bulletin_categories(headers: &[crate::types::message::Header]) -> Vec<String> {
-    let mut cats: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    for hdr in headers {
-        if hdr.msg_type == crate::types::message::Type::Bulletin && !hdr.to.is_empty() {
-            cats.insert(hdr.to.to_string());
-        }
-    }
+    let cats: std::collections::BTreeSet<String> = headers
+        .iter()
+        .filter_map(crate::types::message::Header::category)
+        .filter(|category| !category.is_empty())
+        .map(ToString::to_string)
+        .collect();
     cats.into_iter().collect()
 }
 
@@ -581,8 +580,7 @@ mod tests {
             id: Id(0),
             msg_type,
             from: from.into(),
-            to: to.into(),
-            at: None,
+            dst: crate::test_util::station(to, ""),
             bid: None,
             subject: "x".into(),
             body_length: 0,

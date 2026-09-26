@@ -30,8 +30,7 @@ pub(crate) enum BbsCommands {
     Operator,
     Send {
         kind: message::Type,
-        to: message::Recipient,
-        at: Option<message::At>,
+        dst: message::Destination,
     },
     Read {
         which: Selection,
@@ -481,8 +480,8 @@ impl BbsCommands {
             Self::SetPassword(_) => Ok(Evaluated::text("Password updated.\n".to_owned())),
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
             Self::Operator => ask_operator(bbs, state),
-            Self::Send { kind, to, at } => {
-                bbs.compose(kind, to, at);
+            Self::Send { kind, dst } => {
+                bbs.compose(kind, dst);
                 Ok(Evaluated::nothing())
             }
             Self::Read { which } => each_chosen(bbs, &which, |bbs, id| {
@@ -530,7 +529,7 @@ impl BbsCommands {
                 match bbs.reply_to(id).map_err(|e| store_error(&e))? {
                     Taken::Got(composing) => Ok(Evaluated::text(format!(
                         "Reply to {} -- Subject: {}\n",
-                        composing.to,
+                        composing.dst,
                         composing.subject.unwrap_or_default()
                     ))),
                     Taken::NotFound => Ok(Evaluated::text("No such message.\n".to_owned())),
@@ -640,8 +639,10 @@ impl Bound for BbsCommands {
                 } else {
                     message::Type::Personal
                 },
-                to: bound.word("to")?.into(),
-                at: route(bound)?,
+                dst: message::Destination::Station {
+                    to: bound.word("to")?.into(),
+                    at: route(bound)?,
+                },
             },
             "read" => Self::Read { which: selection(bound, "which")? },
             "kill" => Self::Kill { which: selection(bound, "which")? },
@@ -854,13 +855,15 @@ mod tests {
             bound("SB wx @ noam"),
             BbsCommands::Send {
                 kind: message::Type::Bulletin,
-                to: "WX".into(),
-                at: message::At::new("NOAM")
+                dst: crate::test_util::station("WX", "NOAM"),
             }
         );
         assert_eq!(
             bound("s vk2dot"),
-            BbsCommands::Send { kind: message::Type::Personal, to: "VK2DOT".into(), at: None }
+            BbsCommands::Send {
+                kind: message::Type::Personal,
+                dst: crate::test_util::station("VK2DOT", "")
+            }
         );
         assert_eq!(bound("na John Smith"), BbsCommands::Name(Some("John Smith".into())));
         assert_eq!(bound("dd notes.txt"), BbsCommands::Download { file: "notes.txt".into() });

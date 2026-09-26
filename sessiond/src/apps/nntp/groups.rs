@@ -18,8 +18,8 @@ pub(crate) struct GroupInfo {
     pub high: message::Id,
 }
 
-pub(crate) fn is_article(hdr: &message::Header) -> bool {
-    hdr.msg_type == message::Type::Bulletin && !hdr.killed
+pub(crate) fn category(hdr: &message::Header) -> Option<&message::Recipient> {
+    hdr.category().filter(|_| !hdr.killed)
 }
 
 /// Convert a BBS bulletin category to an NNTP newsgroup name.
@@ -46,8 +46,8 @@ pub(crate) fn list_active_groups(headers: &[message::Header]) -> Vec<GroupInfo> 
 
     let mut groups: HashMap<String, (message::Id, message::Id)> = HashMap::new();
 
-    for hdr in headers.iter().filter(|hdr| is_article(hdr)) {
-        let category = hdr.to.to_string();
+    for (hdr, category) in headers.iter().filter_map(|hdr| Some((hdr, category(hdr)?))) {
+        let category = category.to_string();
         let entry = groups.entry(category).or_insert((hdr.id, hdr.id));
         if hdr.id < entry.0 {
             entry.0 = hdr.id;
@@ -76,8 +76,7 @@ mod tests {
             id: message::Id(1),
             msg_type,
             from: "W1AW".into(),
-            to: "WX".into(),
-            at: None,
+            dst: crate::test_util::station("WX", ""),
             bid: None,
             subject: String::new(),
             body_length: 0,
@@ -89,18 +88,17 @@ mod tests {
             held: false,
             delivered: false,
         };
-        assert!(is_article(&header(message::Type::Bulletin, false)));
-        assert!(!is_article(&header(message::Type::Bulletin, true)));
-        assert!(!is_article(&header(message::Type::Personal, false)));
-        assert!(!is_article(&header(message::Type::Traffic, false)));
+        assert_eq!(category(&header(message::Type::Bulletin, false)), Some(&"WX".into()));
+        assert_eq!(category(&header(message::Type::Bulletin, true)), None);
+        assert_eq!(category(&header(message::Type::Personal, false)), None);
+        assert_eq!(category(&header(message::Type::Traffic, false)), None);
     }
     fn make_bulletin(id: message::Id, category: &str) -> message::Header {
         message::Header {
             id,
             msg_type: message::Type::Bulletin,
             from: "N7LEM".into(),
-            to: category.into(),
-            at: None,
+            dst: crate::test_util::station(category, ""),
             bid: None,
             subject: "Test".into(),
             body_length: 0,
@@ -114,8 +112,7 @@ mod tests {
             id,
             msg_type: message::Type::Personal,
             from: "N7LEM".into(),
-            to: "VK2DOT".into(),
-            at: None,
+            dst: crate::test_util::station("VK2DOT", ""),
             bid: None,
             subject: "Test".into(),
             body_length: 0,

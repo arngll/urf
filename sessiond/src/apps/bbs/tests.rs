@@ -192,8 +192,8 @@ async fn send_settles_the_header_and_leaves_the_message_to_collect() {
     assert!(say(&mut ui, "S VK2DOT").await.is_empty());
     let composition = left_to_compose(&mut ui);
     assert_eq!(
-        (composition.kind, composition.to.as_str(), composition.at.as_deref()),
-        (message::Type::Personal, "VK2DOT", None)
+        (composition.kind, &composition.dst),
+        (message::Type::Personal, &crate::test_util::station("VK2DOT", ""))
     );
     assert_eq!(composition.subject, None, "SEND knows no subject; it is asked for");
 
@@ -203,17 +203,17 @@ async fn send_settles_the_header_and_leaves_the_message_to_collect() {
 
 #[tokio::test]
 async fn the_send_abbreviations_choose_the_kind_and_the_route_follows_at() {
-    let header = |c: &Composition| (c.kind, c.to.to_string(), c.at.as_deref().map(str::to_owned));
+    let header = |c: &Composition| (c.kind, c.dst.clone());
     let mut ui = make_text_ui();
     say(&mut ui, "SB WX @ NOAM").await;
     assert_eq!(
         header(&left_to_compose(&mut ui)),
-        (message::Type::Bulletin, "WX".to_owned(), Some("NOAM".to_owned()))
+        (message::Type::Bulletin, crate::test_util::station("WX", "NOAM"))
     );
     say(&mut ui, "st w1aw @noam").await;
     assert_eq!(
         header(&left_to_compose(&mut ui)),
-        (message::Type::Traffic, "W1AW".to_owned(), Some("NOAM".to_owned()))
+        (message::Type::Traffic, crate::test_util::station("W1AW", "NOAM"))
     );
     say(&mut ui, "SP VK2DOT").await;
     assert_eq!(left_to_compose(&mut ui).kind, message::Type::Personal);
@@ -457,8 +457,7 @@ async fn reading_someone_elses_message_is_refused_in_words() {
         id: message::Id(0),
         msg_type: message::Type::Personal,
         from: "W1AW".into(),
-        to: "K1ABC".into(),
-        at: None,
+        dst: crate::test_util::station("K1ABC", ""),
         bid: None,
         subject: "Theirs".into(),
         body_length: 6,

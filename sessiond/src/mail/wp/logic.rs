@@ -157,8 +157,7 @@ pub(crate) fn broadcast_message(
     let header = message::Header {
         msg_type: message::Type::Bulletin,
         from: from.into(),
-        to: to.to.clone(),
-        at: to.at.clone(),
+        dst: message::Destination::Station { to: to.to.clone(), at: to.at.clone() },
         subject: "WP Update".into(),
         body_length: body.len(),
         created: now,
@@ -424,8 +423,7 @@ mod tests {
             message::Header {
                 msg_type: message::Type::Bulletin,
                 from: "N7LEM".into(),
-                to: "WP".into(),
-                at: message::At::new("W1AW"),
+                dst: crate::test_util::station("WP", "W1AW"),
                 subject: "WP Update".into(),
                 body_length: body.len(),
                 created: ts(1000),

@@ -102,6 +102,15 @@ pub(crate) fn from(call: &str, node_id: &station::Id) -> String {
     mailbox("From", call, node_id)
 }
 
+fn to(dst: &message::Destination, node_id: &station::Id) -> String {
+    match dst {
+        message::Destination::Station { to, .. } => mailbox("To", to, node_id),
+        message::Destination::Email(address) => {
+            field("To", &Address::new_address(None::<&str>, address.to_string()))
+        }
+    }
+}
+
 pub(crate) fn date(at: Timestamp) -> String {
     Date::new(at.as_second()).to_rfc822()
 }
@@ -109,7 +118,7 @@ pub(crate) fn date(at: Timestamp) -> String {
 pub(crate) fn headers(header: &message::Header, node_id: &station::Id) -> String {
     [
         from(&header.from, node_id),
-        mailbox("To", &header.to, node_id),
+        to(&header.dst, node_id),
         subject(&header.subject),
         field("Date", &Date::new(header.created.as_second())),
         field("Message-ID", &MessageId::new(message_id_atom(header.id, node_id))),

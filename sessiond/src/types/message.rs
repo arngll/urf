@@ -14,6 +14,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+use crate::types::email;
 use crate::types::station;
 
 /// Unique identifier for a message in the store.
@@ -229,6 +230,66 @@ pub(crate) fn parse_to_at(to: &str) -> (Recipient, Option<At>) {
     (call.into(), At::new(at))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Columns", into = "Columns")]
+pub(crate) enum Destination {
+    Station { to: Recipient, at: Option<At> },
+    Email(email::Address),
+}
+
+impl Default for Destination {
+    fn default() -> Self {
+        Self::Station { to: Recipient::default(), at: None }
+    }
+}
+
+impl Destination {
+    pub(crate) fn names(&self, station: &str) -> bool {
+        matches!(self, Self::Station { to, .. } if to.is(station))
+    }
+
+    pub(crate) fn columns(&self) -> Columns {
+        match self {
+            Self::Station { to, at } => Columns {
+                to: to.to_string(),
+                at: at.as_ref().map_or_else(String::new, ToString::to_string),
+            },
+            Self::Email(address) => Columns { to: String::new(), at: address.to_string() },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Columns {
+    pub to: String,
+    pub at: String,
+}
+
+impl From<Columns> for Destination {
+    fn from(Columns { to, at }: Columns) -> Self {
+        let address = |text: &str| text.parse::<email::Address>().ok();
+        match address(&at).or_else(|| address(&to)) {
+            Some(address) => Self::Email(address),
+            None => Self::Station { to: to.into(), at: At::new(&at) },
+        }
+    }
+}
+
+impl fmt::Display for Destination {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Station { to, .. } => fmt::Display::fmt(to, f),
+            Self::Email(address) => write!(f, "SMTP:{address}"),
+        }
+    }
+}
+
+impl From<Destination> for Columns {
+    fn from(dst: Destination) -> Self {
+        dst.columns()
+    }
+}
+
 pub trait Word: Sized {
     fn new(text: &str) -> Option<Self>;
     fn as_str(&self) -> &str;
@@ -401,11 +462,8 @@ pub(crate) struct Header {
     pub msg_type: Type,
     /// Sender callsign.
     pub from: Sender,
-    /// Recipient callsign or bulletin category.
-    pub to: Recipient,
-    /// Destination BBS (hierarchical, e.g. "NOAM").
-    #[serde(with = "blank_or")]
-    pub at: Option<At>,
+    #[serde(flatten)]
+    pub dst: Destination,
     /// Bulletin ID for dup detection; a message has one once it is
     /// proposed to a partner.
     #[serde(with = "blank_or")]
@@ -435,6 +493,13 @@ pub(crate) struct Header {
 }
 
 impl Header {
+    pub(crate) fn category(&self) -> Option<&Recipient> {
+        match &self.dst {
+            Destination::Station { to, .. } if self.msg_type == Type::Bulletin => Some(to),
+            _ => None,
+        }
+    }
+
     pub(crate) fn read(&self) -> bool {
         self.read_at.is_some()
     }
@@ -443,7 +508,7 @@ impl Header {
         sysop
             || self.msg_type == Type::Bulletin
             || self.from.eq_ignore_ascii_case(operator.as_str())
-            || self.to.eq_ignore_ascii_case(operator.as_str())
+            || self.dst.names(operator.as_str())
     }
 
     /// Compute the display status from the independent boolean attributes.
@@ -594,8 +659,7 @@ mod tests {
             id: Id(1),
             msg_type: Type::Personal,
             from: from.into(),
-            to: to.into(),
-            at: None,
+            dst: Destination::Station { to: to.into(), at: None },
             bid: None,
             subject: String::new(),
             body_length: 0,
@@ -725,8 +789,7 @@ mod tests {
             id: Id(42),
             msg_type: Type::Personal,
             from: "N7LEM".into(),
-            to: "VK2DOT".into(),
-            at: None,
+            dst: Destination::Station { to: "VK2DOT".into(), at: None },
             bid: None,
             subject: "Hello".into(),
             body_length: 12,
@@ -743,8 +806,7 @@ mod tests {
             id: Id(1),
             msg_type: Type::Personal,
             from: "A".into(),
-            to: "B".into(),
-            at: None,
+            dst: Destination::Station { to: "B".into(), at: None },
             bid: None,
             subject: String::new(),
             body_length: 0,
@@ -778,8 +840,7 @@ mod tests {
             id: Id(10),
             msg_type: Type::Personal,
             from: "N7LEM".into(),
-            to: "VK2DOT".into(),
-            at: None,
+            dst: Destination::Station { to: "VK2DOT".into(), at: None },
             bid: None,
             subject: "With files".into(),
             body_length: 50,
@@ -804,8 +865,7 @@ mod tests {
             id: Id(1),
             msg_type: Type::Personal,
             from: "A".into(),
-            to: "B".into(),
-            at: None,
+            dst: Destination::Station { to: "B".into(), at: None },
             bid: None,
             subject: String::new(),
             body_length: 0,
@@ -841,8 +901,7 @@ mod tests {
             id: Id(1),
             msg_type: Type::Personal,
             from: "A".into(),
-            to: "B".into(),
-            at: None,
+            dst: Destination::Station { to: "B".into(), at: None },
             bid: None,
             subject: String::new(),
             body_length: 0,

@@ -136,23 +136,24 @@ impl Routes {
         profiles: Option<&profile::Handle>,
         history: Option<&dyn History>,
     ) -> Vec<station::Id> {
-        let area =
-            msg.at.as_deref().and_then(|at| Address::of_message(at, self.four_char_continents));
-        let taken = self.decide(msg, area.as_ref(), history);
-        if !taken.is_empty() || msg.at.is_some() || msg.msg_type == message::Type::Bulletin {
+        let message::Destination::Station { to, at } = &msg.dst else { return Vec::new() };
+        let area = at.as_deref().and_then(|at| Address::of_message(at, self.four_char_continents));
+        let taken = self.decide(msg.msg_type, to, area.as_ref(), history);
+        if !taken.is_empty() || at.is_some() || msg.msg_type == message::Type::Bulletin {
             return taken;
         }
-        let to = station::Callsign::of(&msg.to).ok();
+        let to_call = station::Callsign::of(to).ok();
         [
-            to.as_ref().and_then(|to| profiles.and_then(|p| p.lookup_homebbs(to).ok().flatten())),
-            to.as_ref().and_then(|to| wp.and_then(|w| w.lookup_homebbs(to).ok().flatten())),
+            to_call
+                .as_ref()
+                .and_then(|to| profiles.and_then(|p| p.lookup_homebbs(to).ok().flatten())),
+            to_call.as_ref().and_then(|to| wp.and_then(|w| w.lookup_homebbs(to).ok().flatten())),
         ]
         .into_iter()
         .flatten()
         .find_map(|home| {
             let area = Address::of_message(&home, self.four_char_continents);
-            let said = message::Header { at: Some(home), ..msg.clone() };
-            let taken = self.decide(&said, area.as_ref(), history);
+            let taken = self.decide(msg.msg_type, to, area.as_ref(), history);
             (!taken.is_empty()).then_some(taken)
         })
         .unwrap_or_default()
@@ -160,15 +161,16 @@ impl Routes {
 
     fn decide(
         &self,
-        msg: &message::Header,
+        msg_type: message::Type,
+        to: &message::Recipient,
         area: Option<&Address>,
         history: Option<&dyn History>,
     ) -> Vec<station::Id> {
         let message = Addressed {
-            to: &msg.to,
+            to,
             area,
             bbs: area.map_or("", Address::at_bbs),
-            personal: msg.msg_type != message::Type::Bulletin,
+            personal: msg_type != message::Type::Bulletin,
         };
         if self.floods(&message) {
             self.everyone_in_the_area(&message)
@@ -297,8 +299,7 @@ mod tests {
             id: message::Id(1),
             msg_type,
             from: from.into(),
-            to: to.into(),
-            at: crate::types::message::At::new(at),
+            dst: crate::test_util::station(to, at),
             bid: None,
             subject: "Test".into(),
             body_length: 10,
@@ -325,6 +326,24 @@ mod tests {
             self.asked.borrow_mut().push(dst.to_owned());
             Some(self.partner.clone())
         }
+    }
+
+    #[test]
+    fn an_email_destination_goes_to_no_partner() {
+        let partner = ForwardRemoteConfig {
+            to_calls: vec!["USER".into()],
+            at_calls: vec!["EXAMPLE.COM".parse().unwrap()],
+            ..make_partner("N1AA")
+        };
+        let routes = Routes::new(&[partner], &Settings::default());
+        let packet = make_header(message::Type::Personal, "N7LEM", "user", "example.com");
+        let email = message::Header {
+            dst: message::Destination::Email("user@example.com".parse().unwrap()),
+            ..packet.clone()
+        };
+
+        assert_eq!(routes.for_message(&packet, None, None, None), vec![id("N1AA")]);
+        assert_eq!(routes.for_message(&email, None, None, None), Vec::<station::Id>::new());
     }
 
     #[test]

@@ -424,7 +424,7 @@ mod tests {
             id: Id(0),
             msg_type,
             from: from.into(),
-            to: to.into(),
+            dst: crate::test_util::station(to, ""),
             subject: "x".into(),
             created: jiff::Timestamp::UNIX_EPOCH,
             ..Default::default()

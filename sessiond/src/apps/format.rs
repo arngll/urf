@@ -28,7 +28,7 @@ pub(crate) fn message_list(headers: &[crate::types::message::Header]) -> String 
             h.msg_type,
             h.status(),
             cut(&h.from, 10),
-            cut(&h.to, 10),
+            cut(&h.dst.to_string(), 10),
             cut(&h.subject, 40),
         ));
     }

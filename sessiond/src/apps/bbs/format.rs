@@ -23,14 +23,15 @@ pub(crate) fn format_message(read: &Read) -> String {
         return format!("Message {} has been killed.\n", header.id);
     }
 
+    let columns = header.dst.columns();
     let mut out = format!(
         "Message #{} {} {}\nFrom: {}\nTo: {} {}\nSubject: {}\n\n{}\n",
         header.id,
         header.msg_type,
         header.status(),
         header.from,
-        header.to,
-        header.at.as_ref().map_or_else(String::new, |at| format!("@ {at}")),
+        columns.to,
+        if columns.at.is_empty() { String::new() } else { format!("@ {}", columns.at) },
         header.subject,
         content.body,
     );

@@ -472,3 +472,48 @@ fn the_body_length_is_the_length_of_the_body_the_store_was_given() {
         store.list_for_user(&crate::test_util::who("VK2DOT"), message::Id(0), 100).unwrap();
     assert_eq!(listed[0].body_length, 5);
 }
+
+#[test]
+fn an_email_destination_is_stored_with_no_to_and_the_address_at() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("messages.db");
+    let store = Handle::open(&path).unwrap();
+    let mut header = make_header("", message::Type::Personal);
+    header.dst = message::Destination::Email("John.Doe@Example.com".parse().unwrap());
+    let id = store.create_message(header.clone(), "hi").unwrap();
+
+    let db = Connection::open(&path).unwrap();
+    let columns: (String, String) = db
+        .query_row("SELECT to_call, at_bbs FROM message_headers", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(columns, (String::new(), "John.Doe@Example.com".to_owned()));
+    assert_eq!(store.get_header(id).unwrap().unwrap().dst, header.dst);
+}
+
+#[test]
+fn a_row_with_an_address_in_to_or_at_reads_as_an_email_destination() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("messages.db");
+    let store = Handle::open(&path).unwrap();
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO message_headers (id, msg_type, from_call, to_call, at_bbs, created) VALUES \
+                 (1, 'P', 'W1AW', 'USER@EXAMPLE.COM', '', '2023-11-14T22:13:20Z'), \
+                 (2, 'P', 'W1AW', 'N7LEM', 'OPERATOR@EXAMPLE.NET', '2023-11-14T22:13:20Z'), \
+                 (3, 'P', 'W1AW', 'N7LEM', 'NOAM', '2023-11-14T22:13:20Z');",
+        )
+        .unwrap();
+
+    let dst = |id| store.get_header(message::Id(id)).unwrap().unwrap().dst.to_string();
+    assert_eq!(
+        [dst(1), dst(2), dst(3)],
+        ["SMTP:USER@EXAMPLE.COM", "SMTP:OPERATOR@EXAMPLE.NET", "N7LEM"]
+    );
+    assert_eq!(
+        store.get_header(message::Id(3)).unwrap().unwrap().dst,
+        crate::test_util::station("N7LEM", "NOAM")
+    );
+}

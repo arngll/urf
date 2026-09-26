@@ -108,13 +108,8 @@ impl Bbs {
 
     /// Begin composing a message: SEND has said whom to and of what
     /// kind, and the subject and body follow line by line.
-    pub(crate) fn compose(
-        &mut self,
-        kind: message::Type,
-        to: message::Recipient,
-        at: Option<message::At>,
-    ) {
-        self.composing = Some(Composition { kind, to, at, subject: None });
+    pub(crate) fn compose(&mut self, kind: message::Type, dst: message::Destination) {
+        self.composing = Some(Composition { kind, dst, subject: None });
     }
 
     pub(crate) fn reply_to(&mut self, id: message::Id) -> Result<Taken<Composition>, StoreError> {
@@ -126,8 +121,10 @@ impl Bbs {
         let subject = super::format::prefixed(&content.header.subject, "Re:");
         let composition = Composition {
             kind: message::Type::Personal,
-            to: content.header.from.as_str().into(),
-            at: None,
+            dst: message::Destination::Station {
+                to: content.header.from.as_str().into(),
+                at: None,
+            },
             subject: Some(subject),
         };
         self.composing = Some(composition.clone());
@@ -146,8 +143,7 @@ impl Bbs {
         };
         let sent = self.store(Outgoing::text(
             message::Type::Personal,
-            to.into(),
-            None,
+            message::Destination::Station { to: to.into(), at: None },
             &content.header.subject,
             &content.body,
         ))?;
@@ -211,16 +207,18 @@ impl Bbs {
         match which {
             Selection::All => all.to_vec(),
             Selection::New => keep(&|h| h.id > self.last_listed),
-            Selection::Mine => keep(&|h| h.to.eq_ignore_ascii_case(self.operator.as_str())),
+            Selection::Mine => keep(&|h| h.dst.names(self.operator.as_str())),
             Selection::Ids(ids) => keep(&|h| ids.contains(&h.id)),
             Selection::From(call) => keep(&|h| h.from == *call),
-            Selection::To(call) => keep(&|h| h.to == *call),
-            Selection::At(bbs) => keep(&|h| h.at.as_ref().is_some_and(|at| at.is_named(bbs))),
+            Selection::To(call) => keep(&|h| h.dst.names(call)),
+            Selection::At(bbs) => keep(
+                &|h| matches!(&h.dst, message::Destination::Station { at: Some(at), .. } if at.is_named(bbs)),
+            ),
             Selection::Kind(kind) => keep(&|h| h.msg_type == *kind),
             Selection::Status(status) => keep(&|h| h.status() == *status),
             Selection::Bulletins(category) => keep(&|h| {
                 h.msg_type == message::Type::Bulletin
-                    && category.as_ref().is_none_or(|category| h.to == *category)
+                    && category.as_ref().is_none_or(|category| h.dst.names(category))
             }),
             Selection::OlderThan(days) => {
                 let before = now - jiff::SignedDuration::from_hours(24 * i64::from(*days));
@@ -296,9 +294,7 @@ impl Bbs {
         self.last_read = id;
 
         // Mark personal messages as read.
-        if header.msg_type == message::Type::Personal
-            && header.to.eq_ignore_ascii_case(self.operator.as_str())
-        {
+        if header.msg_type == message::Type::Personal && header.dst.names(self.operator.as_str()) {
             let _ = self.messages.mark_read(id, self.clock.now());
         }
 
@@ -324,7 +320,7 @@ impl Bbs {
     pub(crate) fn kill(&self, id: message::Id) -> Result<KillResult, StoreError> {
         let header = self.messages.get_header(id)?.ok_or(StoreError::NotFound(id))?;
         let own = header.from.eq_ignore_ascii_case(self.operator.as_str())
-            || header.to.eq_ignore_ascii_case(self.operator.as_str());
+            || header.dst.names(self.operator.as_str());
         if !(self.is_sysop || own) {
             return Ok(KillResult::NotYours);
         }
@@ -335,7 +331,7 @@ impl Bbs {
     pub(crate) fn unkill(&self, id: message::Id) -> Result<UnkillResult, StoreError> {
         let header = self.messages.get_header(id)?.ok_or(StoreError::NotFound(id))?;
         let own = header.from.eq_ignore_ascii_case(self.operator.as_str())
-            || header.to.eq_ignore_ascii_case(self.operator.as_str());
+            || header.dst.names(self.operator.as_str());
         if !(self.is_sysop || own) {
             return Ok(UnkillResult::NotYours);
         }
@@ -348,7 +344,7 @@ impl Bbs {
         if header.msg_type != message::Type::Traffic {
             return Ok(DeliverResult::NotTraffic);
         }
-        if !(self.is_sysop || header.to.eq_ignore_ascii_case(self.operator.as_str())) {
+        if !(self.is_sysop || header.dst.names(self.operator.as_str())) {
             return Ok(DeliverResult::NotYours);
         }
         self.messages.mark_delivered(id)?;
@@ -392,8 +388,12 @@ impl Bbs {
     pub(crate) fn categories(&self) -> Result<Vec<(String, usize)>, StoreError> {
         let mut counts: std::collections::BTreeMap<String, usize> =
             std::collections::BTreeMap::new();
-        for header in self.select(&message::Selection::Bulletins(None))? {
-            *counts.entry(header.to.to_ascii_uppercase()).or_default() += 1;
+        for category in self
+            .select(&message::Selection::Bulletins(None))?
+            .iter()
+            .filter_map(message::Header::category)
+        {
+            *counts.entry(category.to_ascii_uppercase()).or_default() += 1;
         }
         Ok(counts.into_iter().collect())
     }
@@ -408,12 +408,13 @@ impl Bbs {
     /// that never happens the task's own timer finds the message
     /// anyway (usrv-3gx).
     pub(crate) fn store(&self, outgoing: Outgoing) -> Result<SendResult, SendError> {
-        let Outgoing { kind: msg_type, to, at, bid, subject, body, attachments } = outgoing;
+        let Outgoing { kind: msg_type, dst, bid, subject, body, attachments } = outgoing;
+        let columns = dst.columns();
         let filter_result = self.config.filters.what_to_do(&filters::Message {
             kind: msg_type,
             from: &self.operator.as_str().into(),
-            to: &to,
-            at: at.as_ref(),
+            to: &columns.to,
+            at: &columns.at,
             bid: bid.as_ref(),
             subject: &subject,
             body: &body,
@@ -431,8 +432,7 @@ impl Bbs {
             id: message::Id(0),
             msg_type,
             from: self.operator.as_str().into(),
-            to,
-            at,
+            dst,
             bid,
             subject,
             body_length: body.len(),
@@ -579,8 +579,7 @@ impl From<wp::Record> for Known {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Composition {
     pub kind: message::Type,
-    pub to: message::Recipient,
-    pub at: Option<message::At>,
+    pub dst: message::Destination,
     pub subject: Option<String>,
 }
 
@@ -616,8 +615,7 @@ pub(crate) enum Attached {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Outgoing {
     pub kind: message::Type,
-    pub to: message::Recipient,
-    pub at: Option<message::At>,
+    pub dst: message::Destination,
     pub bid: Option<message::Bid>,
     pub subject: String,
     pub body: String,
@@ -627,15 +625,13 @@ pub(crate) struct Outgoing {
 impl Outgoing {
     pub(crate) fn text(
         kind: message::Type,
-        to: message::Recipient,
-        at: Option<message::At>,
+        dst: message::Destination,
         subject: &str,
         body: &str,
     ) -> Self {
         Self {
             kind,
-            to,
-            at,
+            dst,
             bid: None,
             subject: subject.to_owned(),
             body: body.to_owned(),

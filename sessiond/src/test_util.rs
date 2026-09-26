@@ -49,6 +49,13 @@ pub(crate) fn test_config_with_bbs() -> station::Config {
     config
 }
 
+pub(crate) fn station(to: &str, at: &str) -> crate::types::message::Destination {
+    crate::types::message::Destination::Station {
+        to: to.into(),
+        at: crate::types::message::At::new(at),
+    }
+}
+
 pub(crate) fn header(
     id: u32,
     msg_type: crate::types::message::Type,
@@ -61,7 +68,7 @@ pub(crate) fn header(
         id: crate::types::message::Id(id),
         msg_type,
         from: from.into(),
-        to: to.into(),
+        dst: station(to, ""),
         subject: subject.into(),
         created,
         ..Default::default()

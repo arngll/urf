@@ -14,8 +14,8 @@ use crate::types::station;
 pub(crate) struct Message<'a> {
     pub kind: message::Type,
     pub from: &'a message::Sender,
-    pub to: &'a message::Recipient,
-    pub at: Option<&'a message::At>,
+    pub to: &'a str,
+    pub at: &'a str,
     pub bid: Option<&'a message::Bid>,
     pub subject: &'a str,
     pub body: &'a str,
@@ -30,7 +30,7 @@ impl FbbFilterConfig {
         self.msg_type.is_none_or(|kind| kind == message.kind)
             && named(&self.from, message.from)
             && named(&self.to, message.to)
-            && named(&self.at, message.at.map_or("", message::At::as_str))
+            && named(&self.at, message.at)
             && self
                 .bid
                 .as_ref()
@@ -51,14 +51,14 @@ impl MailFilterConfig {
     fn rejects(&self, message: &Message<'_>) -> bool {
         any(&self.rej_from, message.from)
             || any(&self.rej_to, message.to)
-            || any(&self.rej_at, message.at.map_or("", message::At::as_str))
+            || any(&self.rej_at, message.at)
             || message.bid.is_some_and(|bid| any(&self.rej_bid, bid))
     }
 
     fn holds(&self, message: &Message<'_>) -> bool {
         any(&self.hold_from, message.from)
             || any(&self.hold_to, message.to)
-            || any(&self.hold_at, message.at.map_or("", message::At::as_str))
+            || any(&self.hold_at, message.at)
             || message.bid.is_some_and(|bid| any(&self.hold_bid, bid))
     }
 
@@ -69,7 +69,7 @@ impl MailFilterConfig {
 
     fn refuses(&self, message: &Message<'_>) -> bool {
         (self.refuse_bulls && message.kind == message::Type::Bulletin)
-            || (self.filter_wp_bulls && message.to.is("WP"))
+            || (self.filter_wp_bulls && message.to.eq_ignore_ascii_case("WP"))
             || (!self.dont_check_from_call && station::Callsign::new(message.from).is_err())
     }
 
@@ -104,17 +104,14 @@ mod tests {
     use std::sync::LazyLock;
 
     static N7LEM: LazyLock<message::Sender> = LazyLock::new(|| "N7LEM".into());
-    static W1AW: LazyLock<message::Recipient> = LazyLock::new(|| "W1AW".into());
-    static AT: LazyLock<message::At> =
-        LazyLock::new(|| message::At::new("W1AW.CT.USA.NA").unwrap());
     static BID: LazyLock<message::Bid> = LazyLock::new(|| message::Bid::new("1234_N7LEM").unwrap());
 
     fn message() -> Message<'static> {
         Message {
             kind: Personal,
             from: &N7LEM,
-            to: &W1AW,
-            at: Some(&AT),
+            to: "W1AW",
+            at: "W1AW.CT.USA.NA",
             bid: Some(&BID),
             subject: "Hello",
             body: "Nothing to see",
@@ -268,7 +265,7 @@ mod tests {
         assert_eq!(bulletins.what_to_do(&traffic), FilterResult::Accept);
 
         let wp = MailFilterConfig { filter_wp_bulls: true, ..MailFilterConfig::default() };
-        let to_wp = Message { to: &"WP".into(), ..message() };
+        let to_wp = Message { to: "WP", ..message() };
         assert_eq!(wp.what_to_do(&to_wp), FilterResult::Reject);
         assert_eq!(wp.what_to_do(&message()), FilterResult::Accept);
 

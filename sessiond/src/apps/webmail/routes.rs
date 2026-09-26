@@ -309,7 +309,7 @@ async fn handle_list(
                     true
                 } else {
                     let f = filter.to_ascii_uppercase();
-                    h.from.contains(&f) || h.to.contains(&f)
+                    h.from.contains(&f) || h.dst.to_string().to_ascii_uppercase().contains(&f)
                 }
             })
             .collect();
@@ -581,8 +581,7 @@ async fn handle_compose_submit(
     let call = &state.node_id;
     let outgoing = Outgoing {
         kind: msg_type,
-        to,
-        at: at_bbs,
+        dst: message::Destination::Station { to, at: at_bbs },
         bid,
         subject,
         body,
@@ -620,7 +619,7 @@ async fn handle_reply(
         content.body.lines().map(|line| format!("> {line}")).collect::<Vec<_>>().join("\n");
 
     let reply_to = if header.from.eq_ignore_ascii_case(&caller) {
-        header.to.to_string()
+        header.dst.to_string()
     } else {
         header.from.to_string()
     };
@@ -677,7 +676,7 @@ async fn handle_display_text(
     let text = format!(
         "From: {}\r\nTo: {}\r\nSubject: {}\r\nType: {}\r\nDate: {}\r\n\r\n{}",
         header.from,
-        header.to,
+        header.dst,
         header.subject,
         header.msg_type,
         pages::date(header.created),

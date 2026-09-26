@@ -144,7 +144,7 @@ async fn handle_msg_list(
         .filter(|h| {
             wanted.is_empty()
                 || h.from.contains(&wanted)
-                || h.to.contains(&wanted)
+                || h.dst.to_string().to_uppercase().contains(&wanted)
                 || h.bid.as_ref().is_some_and(|bid| bid.to_uppercase().contains(&wanted))
                 || h.subject.to_uppercase().contains(&wanted)
         })
@@ -218,7 +218,7 @@ async fn handle_msg_download(
     let text = format!(
         "From: {}\nTo: {}\nSubject: {}\nDate: {}\nType: {}\nStatus: {}\n\n{}",
         header.from,
-        header.to,
+        header.dst,
         header.subject,
         crate::types::time::shown(header.created),
         header.msg_type,

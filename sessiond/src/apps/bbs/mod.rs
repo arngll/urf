@@ -239,13 +239,7 @@ impl TextUi {
         let (stored, forward) = {
             let bbs = self.bbs();
             (
-                bbs.store(Outgoing::text(
-                    composition.kind,
-                    composition.to.clone(),
-                    composition.at.clone(),
-                    subject,
-                    body,
-                )),
+                bbs.store(Outgoing::text(composition.kind, composition.dst.clone(), subject, body)),
                 bbs.forward(),
             )
         };

@@ -777,8 +777,7 @@ mod tests {
             id: message::Id(0),
             msg_type: message::Type::Bulletin,
             from: "N7LEM".into(),
-            to: "WX".into(),
-            at: crate::types::message::At::new("WW"),
+            dst: crate::test_util::station("WX", "WW"),
             bid: None,
             subject: "Test".into(),
             body_length: 4,
@@ -908,16 +907,29 @@ mod tests {
         let headers = messages.all_headers().unwrap();
         let sent: Vec<_> = headers
             .iter()
-            .map(|h| {
-                (h.msg_type, h.from.as_str(), h.to.as_str(), h.at.as_deref(), h.subject.as_str())
-            })
+            .map(|h| (h.msg_type, h.from.as_str(), h.dst.clone(), h.subject.as_str()))
             .collect();
         assert_eq!(
             sent,
             [
-                (message::Type::Personal, "SYSTEM", "SYSOP", None, "Housekeeping"),
-                (message::Type::Bulletin, "N7LEM", "WP", Some("W1AW"), "WP Update"),
-                (message::Type::Bulletin, "N7LEM", "WP", Some("VK2DOT"), "WP Update"),
+                (
+                    message::Type::Personal,
+                    "SYSTEM",
+                    crate::test_util::station("SYSOP", ""),
+                    "Housekeeping"
+                ),
+                (
+                    message::Type::Bulletin,
+                    "N7LEM",
+                    crate::test_util::station("WP", "W1AW"),
+                    "WP Update"
+                ),
+                (
+                    message::Type::Bulletin,
+                    "N7LEM",
+                    crate::test_util::station("WP", "VK2DOT"),
+                    "WP Update"
+                ),
             ],
             "the report to the sysop, then one bulletin per address"
         );

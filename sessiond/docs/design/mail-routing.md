@@ -99,6 +99,9 @@ personal message with no `@BBS` is looked up first in the user profiles
 and then in the White Pages, and routed again with the home BBS found
 there.
 
+**An email destination** (`SMTP:user@domain`) goes to no partner: the
+ISP gateway takes it.  See [email-address](email-address.md).
+
 ## Examples
 
 We are `GB7XXX.GBR.EU`.  The partners are `G8BPQ` at `G8BPQ.GBR.EU`

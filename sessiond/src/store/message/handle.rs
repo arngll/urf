@@ -439,8 +439,7 @@ fn row_to_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Header> {
         id: message::Id(id),
         msg_type,
         from: row.get::<_, String>("from_call")?.into(),
-        to: row.get::<_, String>("to_call")?.into(),
-        at: message::At::new(&row.get::<_, String>("at_bbs")?),
+        dst: message::Columns { to: row.get("to_call")?, at: row.get("at_bbs")? }.into(),
         bid: message::Bid::new(&row.get::<_, String>("bid")?),
         subject: row.get("subject")?,
         body_length,
@@ -523,6 +522,7 @@ fn do_create_message(
 
     let id_val = i64::from(id.0);
     let msg_type = header.msg_type.as_char().to_string();
+    let dst = header.dst.columns();
 
     tx.execute(
         "INSERT INTO message_headers \
@@ -535,8 +535,8 @@ fn do_create_message(
             id_val,
             msg_type,
             header.from.as_str(),
-            header.to.as_str(),
-            header.at.as_ref().map_or("", message::At::as_str),
+            dst.to,
+            dst.at,
             header.bid.as_ref().map_or("", message::Bid::as_str),
             header.subject,
             param_usize(body.len()),

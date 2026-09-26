@@ -10,6 +10,7 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
 use crate::mail::rfc822;
+use crate::types::message;
 use crate::types::station;
 use imap_next::imap_types::IntoStatic;
 use imap_next::imap_types::command::CommandBody;
@@ -602,7 +603,7 @@ fn current_flags(msg: &MailboxMessage) -> Vec<FlagFetch<'static>> {
 
 fn build_envelope(msg: &MailboxMessage, node_id: &station::Id) -> MessageDataItem<'static> {
     let from_addr = make_address(&msg.header.from, node_id);
-    let to_addr = make_address(&msg.header.to, node_id);
+    let to_addr = envelope_to(&msg.header.dst, node_id);
     let date = string_to_nstring(&rfc822::date(msg.header.created));
     let subject = string_to_nstring(&msg.header.subject);
     let message_id = string_to_nstring(&rfc822::message_id(msg.header.id, node_id));
@@ -632,12 +633,23 @@ fn build_internal_date(msg: &MailboxMessage) -> MessageDataItem<'static> {
     )
 }
 
+fn envelope_to(dst: &message::Destination, node_id: &station::Id) -> Address<'static> {
+    match dst {
+        message::Destination::Station { to, .. } => make_address(to, node_id),
+        message::Destination::Email(address) => mailbox(address.local(), address.domain()),
+    }
+}
+
 fn make_address(name: &str, node_id: &station::Id) -> Address<'static> {
+    mailbox(&name.to_ascii_lowercase(), &node_id.to_string().to_ascii_lowercase())
+}
+
+fn mailbox(local: &str, host: &str) -> Address<'static> {
     Address {
         name: NString(None),
         adl: NString(None),
-        mailbox: string_to_nstring(&name.to_ascii_lowercase()),
-        host: string_to_nstring(&node_id.to_string().to_ascii_lowercase()),
+        mailbox: string_to_nstring(local),
+        host: string_to_nstring(host),
     }
 }
 

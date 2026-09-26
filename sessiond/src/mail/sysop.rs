@@ -46,8 +46,7 @@ pub(crate) fn from_system(
         id: message::Id(0),
         msg_type: message::Type::Personal,
         from: SYSTEM.into(),
-        to,
-        at: None,
+        dst: message::Destination::Station { to, at: None },
         bid: None,
         subject,
         body_length: body.len(),
@@ -65,7 +64,7 @@ impl Address {
         now: Timestamp,
     ) -> (message::Header, String) {
         let body =
-            format!("Held message {id}\nFrom {} to {}: {}\n", held.from, held.to, held.subject);
+            format!("Held message {id}\nFrom {} to {}: {}\n", held.from, held.dst, held.subject);
         self.notice(format!("Held message {id}"), body, now)
     }
 }

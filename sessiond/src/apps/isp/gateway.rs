@@ -4,6 +4,8 @@
 //!
 //! Drives the POP3/SMTP state machines over real TCP connections, bridging
 //! between internet email and the BBS message store.
+//!
+//! Design: [email-address](/docs/design/email-address.md)
 
 use std::sync::Arc;
 use winnow::ascii::Caseless;
@@ -300,12 +302,7 @@ fn enqueue_isp_messages(
         if header.forwarded_at.is_some() || header.killed || header.held {
             continue;
         }
-        let dst = resolve_outbound_email(
-            &header.to,
-            header.at.as_ref(),
-            &config.my_domain,
-            config.remote_email.as_deref(),
-        );
+        let dst = resolve_outbound_email(&header.dst, config.remote_email.as_deref());
         if dst.is_some() {
             to_enqueue.push(header.id);
         }
@@ -341,12 +338,9 @@ fn collect_queued_outbound(
                 }
             };
 
-            let Some(dst_email) = resolve_outbound_email(
-                &header.to,
-                header.at.as_ref(),
-                &config.my_domain,
-                config.remote_email.as_deref(),
-            ) else {
+            let Some(dst_email) =
+                resolve_outbound_email(&header.dst, config.remote_email.as_deref())
+            else {
                 continue;
             };
 
@@ -482,27 +476,16 @@ struct IspOutbound {
 /// Messages addressed to the `remote_email` domain or with an `@` in the AT field
 /// are candidates for ISP forwarding.
 fn resolve_outbound_email(
-    to: &message::Recipient,
-    at: Option<&message::At>,
-    my_domain: &str,
+    dst: &message::Destination,
     remote_email: Option<&str>,
 ) -> Option<String> {
-    let Some(at) = at else {
-        return to.contains('@').then(|| to.to_string());
-    };
-    // If the AT field contains '@', it's already an email address
-    if at.contains('@') {
-        return Some(at.to_string());
+    match dst {
+        message::Destination::Email(address) => Some(address.to_string()),
+        message::Destination::Station { to, at: Some(at) } => remote_email
+            .filter(|remote| at.is_named(remote))
+            .map(|remote| format!("{}@{remote}", to.to_ascii_lowercase())),
+        message::Destination::Station { at: None, .. } => None,
     }
-    // If configured remote_email matches the AT destination, build email
-    if let Some(remote) = remote_email
-        && at.is_named(remote)
-    {
-        return Some(format!("{}@{remote}", to.to_ascii_lowercase()));
-    }
-    // If AT is my_domain, it's local — no ISP forwarding needed
-    // If the TO itself contains '@', it's an email address
-    (!at.is_named(my_domain) && to.contains('@')).then(|| to.to_string())
 }
 
 /// Generate a BID for an ISP-received message.
@@ -577,7 +560,7 @@ mod tests {
             "Clock",
             jiff::Timestamp::UNIX_EPOCH,
         );
-        header.at = message::At::new("operator@example.net");
+        header.dst = message::Destination::Email("operator@example.net".parse().unwrap());
         let id = messages.create_message(header, "text").unwrap();
         let config = IspConfig {
             smtp: None,
@@ -858,17 +841,13 @@ mod tests {
     }
 
     fn resolve(to: &str, at: &str, remote_email: Option<&str>) -> Option<String> {
-        resolve_outbound_email(
-            &message::Recipient::from(to),
-            message::At::new(at).as_ref(),
-            "noded.local",
-            remote_email,
-        )
+        let dst = message::Columns { to: to.into(), at: at.into() }.into();
+        resolve_outbound_email(&dst, remote_email)
     }
 
     #[test]
     fn resolve_outbound_at_has_email() {
-        assert_eq!(resolve("N7LEM", "user@example.com", None).as_deref(), Some("USER@EXAMPLE.COM"));
+        assert_eq!(resolve("N7LEM", "user@example.com", None).as_deref(), Some("user@example.com"));
     }
 
     #[test]
@@ -886,7 +865,7 @@ mod tests {
 
     #[test]
     fn resolve_outbound_to_contains_at() {
-        assert_eq!(resolve("user@example.com", "", None).as_deref(), Some("USER@EXAMPLE.COM"));
+        assert_eq!(resolve("user@example.com", "", None).as_deref(), Some("user@example.com"));
     }
 
     #[test]

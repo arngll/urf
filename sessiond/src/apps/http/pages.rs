@@ -194,7 +194,7 @@ pub(crate) fn page_mail(node_id: &station::Id, messages: &[&message::Header]) ->
                         td { (m.id) }
                         td { (m.msg_type) }
                         td { (m.from) }
-                        td { (m.to) }
+                        td { (m.dst) }
                         td { (m.subject) }
                         td { (m.status()) }
                     }

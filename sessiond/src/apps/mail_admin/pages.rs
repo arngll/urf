@@ -175,7 +175,7 @@ pub(crate) fn page_msg_list(
                         td { (m.msg_type) }
                         td { (m.status()) }
                         td { (m.from) }
-                        td { (m.to) }
+                        td { (m.dst) }
                         td { (m.subject) }
                         td { (m.body_length) }
                         td { (crate::types::time::shown(m.created)) }
@@ -197,8 +197,9 @@ pub(crate) fn page_msg_detail(bbs_id: &station::Id, msg: &message::Header, body:
             tr { td { "Type" } td { (msg.msg_type) } }
             tr { td { "Status" } td { (msg.status()) } }
             tr { td { "From" } td { (msg.from) } }
-            tr { td { "To" } td { (msg.to) } }
-            tr { td { "@" } td { @if let Some(at) = &msg.at { (at) } } }
+            @let columns = msg.dst.columns();
+            tr { td { "To" } td { (columns.to) } }
+            tr { td { "@" } td { (columns.at) } }
             tr { td { "BID" } td { @if let Some(bid) = &msg.bid { (bid) } } }
             tr { td { "Subject" } td { (msg.subject) } }
             tr { td { "Size" } td { (msg.body_length) } }
@@ -599,7 +600,7 @@ mod tests {
     #[test]
     fn msg_detail_page_has_actions() {
         let mut msg = header(42, message::Type::Personal, "N7LEM", "W1AW", "Hello", AT);
-        msg.at = message::At::new("NOAM");
+        msg.dst = crate::test_util::station("W1AW", "NOAM");
         msg.body_length = 100;
         let html = page_msg_detail(&test_call(), &msg, "Message body here").into_string();
         for action in ["kill", "hold", "unhold"] {

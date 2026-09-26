@@ -58,8 +58,8 @@ impl ListFilter {
             Self::B => h.msg_type == message::Type::Bulletin,
             Self::P => h.msg_type == message::Type::Personal,
             Self::T => h.msg_type == message::Type::Traffic,
-            Self::Mine => h.from.eq_ignore_ascii_case(caller) || h.to.eq_ignore_ascii_case(caller),
-            Self::ToMe => h.to.eq_ignore_ascii_case(caller),
+            Self::Mine => h.from.eq_ignore_ascii_case(caller) || h.dst.names(caller),
+            Self::ToMe => h.dst.names(caller),
             Self::FromMe => h.from.eq_ignore_ascii_case(caller),
         }
     }
@@ -259,7 +259,7 @@ pub(crate) fn list_content(
                         td { (h.msg_type) }
                         td { (h.status()) }
                         td { (h.from) }
-                        td { (h.to) }
+                        td { (h.dst) }
                         td { a href=(format!("/webmail/read/{}", h.id)) { (h.subject) } }
                         td { (date(h.created)) }
                         td {
@@ -312,7 +312,7 @@ pub(crate) fn page_read(
         h2 { "Message #" (header.id) }
         table {
             tr { td { strong { "From" } } td { (header.from) } }
-            tr { td { strong { "To" } } td { (header.to) } }
+            tr { td { strong { "To" } } td { (header.dst) } }
             tr { td { strong { "Subject" } } td { (header.subject) } }
             tr { td { strong { "Type" } } td { (header.msg_type) } }
             tr { td { strong { "Status" } } td { (header.status()) } }
