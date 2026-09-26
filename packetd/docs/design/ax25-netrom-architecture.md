@@ -3158,12 +3158,27 @@ LinBPQ does not count it: it sets `SESSACTIVE` only on an I frame
 (L2Code.c, `SDIFRM`, line 2547) and repeats the UA to a SABM while
 that is clear (lines 1283-1287), so a LinBPQ far end keeps its
 numbers when we ask for the link again before sending any I frame,
-and what it had sent us is delivered twice (ukza-831.96.78).
-`ax25_collision.tla` checks the rule as
-`NoStaleReset`, which fails without it
+and what it had sent us is delivered twice (ukza-831.96.78).  That
+stays a known limitation: no answer to it works without a
+LinBPQ-only trick or a hang-up.  `ax25_collision.tla` checks the rule
+as `NoStaleReset`, which fails without it
 (`ax25_collision_copies_reset.cfg`).  What a later reset does to
 copies from before it is not covered: the counts start again with the
 windows.
+
+In its own FRMR state LinBPQ is worse: it checks a SABM on an up link
+(line 1249) before its FRMR
+state (line 1995): it answers UA, stays in that state and FRMRs our
+next I frame, and a link that asked for itself again on every FRMR
+would loop.  So a link asked for again after an FRMR remembers it
+(`Asking::after_frmr`, `Connected::reestablished`) until the peer
+acknowledges an I frame of ours on it, and an FRMR before then gives
+it up, as N2 expiries would: DISC goes, the session hears error K and
+then that the link failed (`Indication::Failed`, closed as a link
+failure), and nothing asks for it again.  A peer that is simply
+refusing a frame it cannot read takes the next one, and never sees
+the bound.  `ax25_connected.tla` has it as `ReestablishBounded`, which
+`ax25_connected_frmr_loops.cfg`, without the bound, violates.
 
 #### Session consumption
 

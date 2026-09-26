@@ -3951,3 +3951,64 @@ fn a_link_being_released_takes_only_a_final_ua_or_dm_for_the_answer() {
         );
     }
 }
+
+// --- A peer that FRMRs whatever we send is given up on, not asked for again and again (ukza-831.96.78) ---
+
+/// A v2.0 link up by our call, as a peer that FRMRs our I frames sees it.
+fn called_v20(ctx: &mut LinkContext) -> Link {
+    let (link, _) = Link::Disconnected(Disconnected).handle(ctx, Event::ConnectRequest);
+    let (link, _) = link.handle(ctx, Event::FrameReceived(ua_response()));
+    assert!(matches!(link, Link::Connected(_)), "{link}");
+    link
+}
+
+/// `link` sends `text`, and the peer answers the I frame with FRMR.
+fn frmred(link: Link, ctx: &mut LinkContext, text: &'static [u8]) -> (Link, Effects) {
+    let (link, _) = link.handle(
+        ctx,
+        Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(text)),
+    );
+    link.handle(ctx, Event::FrameReceived(frmr_response()))
+}
+
+#[test]
+fn a_peer_that_frmrs_again_before_taking_anything_is_given_up_on() {
+    let mut ctx = test_ctx().with_version(Version::V20);
+    let link = called_v20(&mut ctx);
+    let (link, _) = frmred(link, &mut ctx, b"one");
+    assert_eq!(link.to_string(), "SabmSent", "asked for once");
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
+    let (link, effects) = frmred(link, &mut ctx, b"two");
+    assert_eq!(
+        (link.to_string(), effects),
+        (
+            "Disconnected".to_string(),
+            Effects {
+                transmit: vec![disc_out()],
+                timers: Timers::stop(TimerId::T1).and_stop(TimerId::T3),
+                indications: vec![
+                    Indication::Error {
+                        code: super::super::state::ErrorCode::K,
+                    },
+                    Indication::Failed,
+                ],
+                ..Effects::EMPTY
+            }
+        )
+    );
+}
+
+#[test]
+fn a_peer_that_took_a_frame_on_the_new_link_is_asked_for_again_on_its_next_frmr() {
+    let mut ctx = test_ctx().with_version(Version::V20);
+    let link = called_v20(&mut ctx);
+    let (link, _) = frmred(link, &mut ctx, b"one");
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
+    let (link, _) = link.handle(
+        &mut ctx,
+        Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"two")),
+    );
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(rr(1)));
+    let (link, _) = frmred(link, &mut ctx, b"three");
+    assert_eq!(link.to_string(), "SabmSent");
+}

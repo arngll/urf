@@ -19,6 +19,7 @@
   "ax25_compress_well_behaved.cfg": {"spec":"ax25_connected","expect":"holds"},
   "ax25_connected.cfg": {"spec":"ax25_connected","expect":"holds"},
   "ax25_connected_disc_ignored.cfg": {"spec":"ax25_connected","expect":"violates","invariant":"CrossingDiscAnswered"},
+  "ax25_connected_frmr_loops.cfg": {"spec":"ax25_connected","expect":"violates","invariant":"ReestablishBounded"},
   "ax25_connected_mod128.cfg": {"spec":"ax25_connected","expect":"holds"},
   "ax25_frame_lifetime.cfg": {"spec":"ax25_frame_lifetime","expect":"holds"},
   "ax25_frame_lifetime_unguarded.cfg": {"spec":"ax25_frame_lifetime","expect":"violates","invariant":"DeliveredInOrder"},

@@ -234,6 +234,11 @@ pub enum Indication {
     /// answered DM.  Where the link was up it is down: the peer
     /// asked to continue in a version this link does not speak.
     ConnectRefused,
+    /// The link is gone, given up after an error it met again at once:
+    /// the peer FRMRed a link asked for again before it had taken
+    /// anything on it (ukza-831.96.78).  DISC went, and the link is not
+    /// asked for again.
+    Failed,
     /// The peer's XID named a receive limit below AX.25 v2.0's 256
     /// octets, which is not credible, and the link keeps 256.
     ReceiveLimitIgnored {
@@ -245,11 +250,14 @@ pub enum Indication {
 impl Indication {
     /// True if this indication signals the link has been torn down.
     ///
-    /// Terminal indications: Disconnect, DisconnectConfirm, and errors
-    /// with terminal codes (G, H, I).
+    /// Terminal indications: Disconnect, DisconnectConfirm,
+    /// ConnectRefused, Failed, and errors with terminal codes.
     pub fn is_terminal(&self) -> bool {
         match self {
-            Self::Disconnect { .. } | Self::DisconnectConfirm | Self::ConnectRefused => true,
+            Self::Disconnect { .. }
+            | Self::DisconnectConfirm
+            | Self::ConnectRefused
+            | Self::Failed => true,
             Self::Error { code } => code.is_terminal(),
             _ => false,
         }
@@ -885,6 +893,11 @@ pub struct Asking<M: Asked> {
     /// request rather than drop it, so the UA that answers is answered
     /// with DISC.
     pub(crate) disconnect_requested: bool,
+    /// This asks for a link again after the peer's FRMR on it (C4.4b's
+    /// establish data link).  The link it brings up is given up on, not
+    /// asked for again, if the peer FRMRs it before taking anything of
+    /// ours (ukza-831.96.78).
+    pub(crate) after_frmr: bool,
 }
 
 impl<M: Asked> Asking<M> {
@@ -894,6 +907,7 @@ impl<M: Asked> Asking<M> {
             retry_count: 0,
             asked: PhantomData,
             disconnect_requested: false,
+            after_frmr: false,
         }
     }
 }
@@ -1025,6 +1039,13 @@ pub struct Connected {
     pub(crate) flow: Busy,
     /// Its flags and counts, all clear when it comes up.
     pub(crate) conditions: Conditions,
+    /// This link was asked for again after the peer's FRMR, and the
+    /// peer has acknowledged no I frame of ours on it since: a second
+    /// FRMR now gives the link up rather than asking for it again, the
+    /// one thing that bounds a peer that FRMRs whatever we send
+    /// (ukza-831.96.78).  Unlike the conditions, it is set by how the
+    /// link came up.
+    pub(crate) reestablished: bool,
 }
 
 /// A connected link's flags and counts, as AX.25's SDL keeps them
@@ -1076,6 +1097,7 @@ impl Connected {
             reject_mode,
             flow: Busy::empty(),
             conditions: Conditions::default(),
+            reestablished: false,
         }
     }
 
@@ -1176,8 +1198,10 @@ impl Connected {
     fn acknowledge_up_to(&mut self, nr: Seq) -> RoundTrip {
         let advanced = nr != self.va();
         if advanced {
-            // A frame got through in sequence: not a REJ storm.
+            // A frame got through in sequence: not a REJ storm, and
+            // the peer has taken something on this link.
             self.conditions.rejects = 0;
+            self.reestablished = false;
         }
         self.windows.tx.acknowledge_up_to(nr);
         if advanced && self.conditions.timed == Some(Timed::Frame) {
@@ -1763,6 +1787,9 @@ impl Connected {
     pub(crate) fn on_frmr(mut self, ctx: &LinkContext) -> ConnectRequestResult {
         let mut indications = self.undelivered();
         indications.push(Indication::Error { code: ErrorCode::K });
+        if self.reestablished {
+            return self.given_up(ctx, indications);
+        }
         let rr = response_s(ctx, SupervisoryKind::Rr, self.windows.rx.vr());
         let asked = |kind| {
             let mut effects = ask(ctx, kind);
@@ -1772,13 +1799,36 @@ impl Connected {
             effects
         };
         match self.modulus() {
-            Modulus::Mod8 => {
-                ConnectRequestResult::Sabm(SabmSent::new(), asked(UnnumberedKind::Sabm))
-            }
-            Modulus::Mod128 => {
-                ConnectRequestResult::Sabme(SabmeSent::new(), asked(UnnumberedKind::Sabme))
-            }
+            Modulus::Mod8 => ConnectRequestResult::Sabm(
+                SabmSent {
+                    after_frmr: true,
+                    ..SabmSent::new()
+                },
+                asked(UnnumberedKind::Sabm),
+            ),
+            Modulus::Mod128 => ConnectRequestResult::Sabme(
+                SabmeSent {
+                    after_frmr: true,
+                    ..SabmeSent::new()
+                },
+                asked(UnnumberedKind::Sabme),
+            ),
         }
+    }
+
+    /// A link the peer has FRMRed again before taking anything on it,
+    /// asked for again once already: it would only be FRMRed again, so
+    /// DISC goes, the session is told the link failed, and nothing asks
+    /// for it again (ukza-831.96.78).
+    fn given_up(self, ctx: &LinkContext, mut indications: Vec<Indication>) -> ConnectRequestResult {
+        indications.push(Indication::Failed);
+        let effects = Effects {
+            transmit: vec![command_u(ctx, UnnumberedKind::Disc)],
+            timers: Timers::stop(TimerId::T1).and_stop(TimerId::T3),
+            indications,
+            round_trip: RoundTrip::None,
+        };
+        ConnectRequestResult::Refused(Disconnected, effects)
     }
 
     /// Whether a SABM(E) of `kind` repeats the one that made this link:
@@ -2855,7 +2905,8 @@ impl<M: Asked> Asking<M> {
                 ask(ctx, UnnumberedKind::Disc),
             );
         }
-        let (up, out) = came_up(ctx, M::MODULUS, None);
+        let (mut up, out) = came_up(ctx, M::MODULUS, None);
+        up.reestablished = self.after_frmr;
         Reply::Up(up, out)
     }
 
@@ -2920,6 +2971,7 @@ impl<M: Asked> Asking<M> {
             retry_count: self.retry_count,
             asked: PhantomData,
             disconnect_requested: self.disconnect_requested,
+            after_frmr: self.after_frmr,
         }
     }
 

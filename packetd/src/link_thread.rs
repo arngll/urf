@@ -1387,6 +1387,13 @@ impl LinkThread {
                 );
                 self.close_session(session::Closed::LinkFailure);
             }
+            Indication::Failed => {
+                info!(
+                    port = %self.port_name, %remote, %local,
+                    "peer refused the link again before taking anything on it — given up"
+                );
+                self.close_after_reading(session::Closed::LinkFailure);
+            }
             Indication::DisconnectConfirm => {
                 info!(port = %self.port_name, %remote, %local, "disconnect confirmed");
                 self.close_session(session::Closed::Normal);
