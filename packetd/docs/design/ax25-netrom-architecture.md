@@ -934,6 +934,17 @@ two (`L2Code.c`, `L2SENDXID`).  A PL of zero is the default.  The
 classes are read either way round, as the HDLC field is, balanced ABM
 deciding: LinBPQ sends them 0x00 0x21.
 
+A parameter the XID does not name, a group length of zero included,
+is 6.3.2's default for version 2.2: selective reject and modulo 128
+when PI 3 is absent, a window of 32 at modulo 128 and 4 at modulo 8
+when PI 8 is, 256 octets, 3000 ms and ten retries (ukza-831.96.42).
+4.3.3.7 also says an omitted field "assumes the currently negotiated
+value", and the reading here is that before a connection the value
+negotiated is the default set, since an XID answer is what says the
+station is v2.2 at all.  Negotiation takes the lesser, so an XID
+that names nothing still settles REJ with a station that offers only
+REJ.
+
 A peer's receive limit (PI 6) below AX.25 v2.0's 256 octets is not
 credible: the link keeps 256, and the link thread logs the peer's call
 and the value it named at warn (`Indication::ReceiveLimitIgnored`,

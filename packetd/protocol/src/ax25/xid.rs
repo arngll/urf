@@ -270,8 +270,7 @@ impl XidParams {
     }
 
     /// The format and group identifiers, the group's length, then
-    /// its items while they fit: one that runs past the group ends
-    /// the reading, and an unknown one is skipped.
+    /// its items.
     fn parser(input: &mut Input<'_>) -> Result<Self, Error> {
         let (fi, gi, group_len) = (binary::u8, binary::u8, binary::be_u16).parse_next(input)?;
         if fi != FORMAT_IDENTIFIER {
@@ -280,22 +279,44 @@ impl XidParams {
         if gi != GROUP_IDENTIFIER {
             return Err(Error::BadGroupIdentifier(gi));
         }
-        let mut group = token::take(usize::from(group_len))
+        let group = token::take(usize::from(group_len))
             .parse_next(input)
             .map_err(|_: Error| Error::Truncated)?;
+        Ok(Self::from_items(group))
+    }
+
+    /// A group's items while they fit: one that runs past the group
+    /// ends the reading, and an unknown one is skipped.
+    ///
+    /// What an item does not name is 6.3.2's default for AX.25 2.2,
+    /// which an XID says the station speaks: selective reject, modulo
+    /// 128, and the window the named modulus has by default, 32 at 128
+    /// and 4 at 8.  Before a connection there is nothing negotiated for
+    /// an omitted field to keep (4.3.3.7), so the default set is it.
+    fn from_items(mut group: &[u8]) -> Self {
         let mut params = Self {
-            classes: Classes::ABM | Classes::HALF_DUPLEX,
-            hdlc_options: HdlcOptions::ALWAYS | HdlcOptions::REJ | HdlcOptions::MOD8,
-            i_field_length_rx: 256,
-            window_size_rx: 4,
-            ack_timer_ms: 3000,
-            retries: 10,
-            can_compress: false,
+            hdlc_options: HdlcOptions::ALWAYS | HdlcOptions::SREJ | HdlcOptions::MOD128,
+            ..Self::from_params(&NegotiatedParams::defaults_at(Modulus::Mod128))
         };
+        let mut window = None;
         while let Ok((pi, pv)) = item(&mut group) {
-            params.set(pi, pv);
+            match (pi, pv) {
+                (PI_WINDOW_SIZE_RX, &[named, ..]) => window = Some(named),
+                _ => params.set(pi, pv),
+            }
         }
-        Ok(params)
+        params.window_size_rx = window.unwrap_or_else(|| params.default_window());
+        params
+    }
+
+    /// The window 4.3.3.7 gives the modulus this XID names.
+    fn default_window(&self) -> u8 {
+        let modulus = if self.supports_mod128() {
+            Modulus::Mod128
+        } else {
+            Modulus::Mod8
+        };
+        NegotiatedParams::defaults_at(modulus).window_size.get()
     }
 
     /// One item's parameter, by its identifier and the shape of its
@@ -304,7 +325,6 @@ impl XidParams {
         match (pi, pv) {
             (PI_CLASSES, &[a, b, ..]) => self.classes = octets_to_classes([a, b]),
             (PI_HDLC_OPTIONS, &[a, b, c, ..]) => self.hdlc_options = octets_to_bits([a, b, c]),
-            (PI_WINDOW_SIZE_RX, &[window, ..]) => self.window_size_rx = window,
             (PI_CAN_COMPRESS | PI_COMPRESS_OK, _) => self.can_compress = true,
             _ => self.set_number(pi, pv),
         }

@@ -312,21 +312,31 @@ fn parse_linbpq_compression_pi() {
     assert!(parsed.can_compress);
 }
 
-/// An XID that names no parameter leaves 6.3.2's default set standing.
+/// An XID that names no parameter leaves 6.3.2's v2.2 default set
+/// standing: its answer says the station is v2.2, so selective reject,
+/// modulo 128 and its window of 32 (ukza-831.96.42).
 #[test]
-fn an_empty_group_leaves_the_default_set() {
+fn an_empty_group_leaves_the_v2_2_default_set() {
     assert_eq!(
         XidParams::parse(&[0x82, 0x80, 0x00, 0x00]),
         Ok(XidParams {
-            classes: Classes::from_bits_retain(0x0021),
-            hdlc_options: HdlcOptions::from_bits_retain(0x0002_A482),
+            classes: Classes::ABM | Classes::HALF_DUPLEX,
+            hdlc_options: HdlcOptions::ALWAYS | HdlcOptions::SREJ | HdlcOptions::MOD128,
             i_field_length_rx: 256,
-            window_size_rx: 4,
+            window_size_rx: 32,
             ack_timer_ms: 3000,
             retries: 10,
             can_compress: false,
         })
     );
+}
+
+/// With no window named, the window is the default at the modulus the
+/// XID does name: 4 at modulo 8.
+#[test]
+fn a_modulo_8_xid_that_names_no_window_has_the_window_of_4() {
+    let mod8 = [0x82, 0x80, 0x00, 0x05, PI_HDLC_OPTIONS, 3, 0x82, 0xA4, 0x02];
+    assert_eq!(XidParams::parse(&mod8).unwrap().window_size_rx, 4);
 }
 
 /// What JNOS2's `sendxid` (lapb.c) puts in an XID at its defaults:
