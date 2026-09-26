@@ -20560,9 +20560,9 @@
     },
     {
       "code_lines": 20,
-      "cognitive_complexity": 0,
+      "cognitive_complexity": 1,
       "containing_type": "impl Engine",
-      "cyclomatic_complexity": 1,
+      "cyclomatic_complexity": 2,
       "file": "chat/engine.rs",
       "name": "handle_join_frame",
       "root": "src"
@@ -20778,7 +20778,7 @@
       "code_lines": 20,
       "cognitive_complexity": 2,
       "containing_type": "impl Engine",
-      "cyclomatic_complexity": 12,
+      "cyclomatic_complexity": 13,
       "file": "chat/engine.rs",
       "name": "process_control_frame",
       "root": "src"
@@ -20857,9 +20857,9 @@
     },
     {
       "code_lines": 23,
-      "cognitive_complexity": 4,
+      "cognitive_complexity": 8,
       "containing_type": "impl Engine",
-      "cyclomatic_complexity": 4,
+      "cyclomatic_complexity": 5,
       "file": "chat/engine.rs",
       "name": "state_tell",
       "root": "src"
@@ -20911,7 +20911,7 @@
     },
     {
       "code_lines": 40,
-      "cognitive_complexity": 5,
+      "cognitive_complexity": 6,
       "containing_type": "impl Engine",
       "cyclomatic_complexity": 8,
       "file": "chat/engine.rs",
