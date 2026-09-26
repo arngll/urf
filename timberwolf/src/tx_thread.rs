@@ -179,11 +179,10 @@ impl Transmitter {
     fn send(&mut self, samples: &[f32], channel_id: &str) -> TxResult {
         self.wait_for_clear_channel();
 
-        self.ptt_active.store(true, Ordering::Relaxed);
         if let Err(e) = self.ptt.key() {
-            self.ptt_active.store(false, Ordering::Relaxed);
             return TxResult::Error(format!("PTT key: {}", e));
         }
+        self.ptt_active.store(true, Ordering::Relaxed);
         let _guard = PttGuard {
             ptt: self.ptt.as_mut(),
             ptt_active: &self.ptt_active,

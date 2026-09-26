@@ -208,7 +208,6 @@ impl crate::ptt::Ptt for Observed {
 }
 
 #[test]
-#[ignore]
 fn ptt_active_reports_keyed_only_once_ptt_has_keyed() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let (output, _input) = twaudio::backend::loopback_pair(16);
