@@ -54,10 +54,7 @@ prop_compose! {
 }
 
 fn packet() -> impl Strategy<Value = Vec<u8>> {
-    prop_oneof![
-        translatable(),
-        prop::collection::vec(any::<u8>(), 1..=1023),
-    ]
+    prop_oneof![translatable(), prop::collection::vec(any::<u8>(), 1..=1023),]
 }
 
 fn crc() -> impl Strategy<Value = TrailingCrc> {
@@ -68,7 +65,6 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
-    #[ignore = "timberwolf-z1r.36: Type 1 headers and trailing CRC"]
     fn every_encodable_packet_decodes_to_itself(packet in packet(), crc in crc()) {
         let wire = il2p_encode(&packet, crc).unwrap();
         prop_assert_eq!(receive(&wire, crc), vec![packet]);

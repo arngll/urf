@@ -1,26 +1,30 @@
-#![allow(clippy::needless_range_loop)]
 //! IL2P (Improved Layer 2 Protocol) decoder.
 //!
 //! IL2P wraps AX.25 frames in a scrambled, Reed-Solomon coded envelope:
 //!
 //! ```text
-//! [Sync Word (3 bytes)] [Header (15 bytes)] [Payload blocks with RS parity]
+//! [Sync Word (3 bytes)] [Header (15 bytes)] [Payload blocks with RS parity] [CRC (4 bytes)]
 //! ```
 //!
 //! The 24-bit sync word (0xF15E48) triggers reception. The header (13 data
 //! + 2 RS parity bytes) identifies the payload format and byte count. The
 //!   payload is segmented into near-equal blocks, each independently scrambled
-//!   and RS-protected with 16 parity symbols.
+//!   and RS-protected with 16 parity symbols.  The Hamming-coded CRC is
+//!   optional; both stations must agree on it.
 //!
 //! Detection: a 24-bit shift register watches the bit stream for the sync
 //! word within 1-bit Hamming distance. The header RS code uses fcr=0,
 //! prim=1, nroots=2; payload blocks use fcr=0, prim=1, nroots=16.
+//!
+//! Design: [IL2P wire decoding](../../docs/design/il2p-wire.md)
 
-mod header;
+pub(crate) mod hamming;
+pub(crate) mod header;
 
 use bytes::Bytes;
 use header::HeaderInfo;
 
+use crate::fcs::crc16_hdlc;
 use crate::rs::RsCodec;
 
 /// IL2P sync word: 0xF15E48, transmitted MSB first (24 bits).
@@ -56,10 +60,8 @@ pub enum Il2pError {
     HeaderRsFailed,
     #[error("payload RS decode failed on block {block}")]
     PayloadRsFailed { block: usize },
-    #[error("invalid header: unsupported type {hdr_type}")]
-    UnsupportedHeaderType { hdr_type: u8 },
-    #[error("payload byte count {0} exceeds maximum {MAX_PAYLOAD_BYTES}")]
-    PayloadTooLarge(usize),
+    #[error("trailing CRC does not match the corrected packet")]
+    CrcMismatch,
 }
 
 /// Whether IL2P packets end with the Hamming-coded CRC-16 that v0.6 makes
@@ -87,7 +89,6 @@ impl crate::DecodedFrame for Il2pFrame {
         self.rs_corrections
     }
 }
-
 /// IL2P TX scrambler: LFSR x^9 + x^4 + 1, Galois configuration.
 ///
 /// Ported from Direwolf's `scramble_bit`. The TX scrambler has a 5-bit
@@ -206,6 +207,15 @@ impl BlockLayout {
         self.small_block_size + 1
     }
 
+    /// Data bytes in each block, in wire order: large blocks first.
+    pub(crate) fn sizes(&self) -> impl Iterator<Item = usize> + use<> {
+        let large = std::iter::repeat_n(self.large_block_size(), self.large_block_count);
+        large.chain(std::iter::repeat_n(
+            self.small_block_size,
+            self.small_block_count,
+        ))
+    }
+
     /// Total wire bytes for all payload blocks (data + parity).
     pub(crate) fn total_wire_bytes(&self) -> usize {
         let large_wire = self.large_block_count * (self.large_block_size() + PAYLOAD_NROOTS);
@@ -222,232 +232,183 @@ impl BlockLayout {
 pub struct Il2pDecoder {
     /// 24-bit shift register for sync word detection.
     shift_reg: u32,
-    /// Current decoder state.
-    state: DecoderState,
     /// True if the sync word was detected with inverted polarity.
     inverted: bool,
+    crc: TrailingCrc,
+    /// The bytes following a sync word being collected, and which part of
+    /// the packet they are; `None` while hunting for the sync word.
+    collecting: Option<(Octets, Section)>,
 }
 
-enum DecoderState {
-    /// Watching for sync word.
-    Hunting,
-    /// Collecting header bytes (15 = 13 data + 2 parity).
-    CollectHeader {
-        buf: Vec<u8>,
-        current_byte: u8,
-        bit_pos: u8,
-    },
-    /// Collecting payload blocks.
-    CollectPayload {
-        header_info: HeaderInfo,
+/// A part of an IL2P packet the decoder collects whole before decoding it.
+enum Section {
+    Header,
+    Payload {
+        header: HeaderInfo,
         layout: BlockLayout,
-        /// All payload wire bytes (data + parity for all blocks).
-        buf: Vec<u8>,
-        /// Total expected wire bytes.
-        total_wire_bytes: usize,
-        current_byte: u8,
-        bit_pos: u8,
-        /// RS corrections from the header decode.
         header_rs_corrections: usize,
     },
+    Crc(Il2pFrame),
+}
+
+/// Bytes assembled MSB first until a known count has arrived.
+struct Octets {
+    bytes: Vec<u8>,
+    count: usize,
+    current: u8,
+    bits: u8,
+}
+
+impl Octets {
+    fn new(count: usize) -> Self {
+        Self {
+            bytes: Vec::with_capacity(count),
+            count,
+            current: 0,
+            bits: 0,
+        }
+    }
+
+    /// Add one bit, returning the bytes once the last has arrived.
+    fn push(&mut self, bit: bool) -> Option<Vec<u8>> {
+        self.current = (self.current << 1) | u8::from(bit);
+        self.bits += 1;
+        if self.bits < 8 {
+            return None;
+        }
+        self.bits = 0;
+        self.bytes.push(self.current);
+        (self.bytes.len() == self.count).then(|| std::mem::take(&mut self.bytes))
+    }
+}
+
+/// RS-correct one shortened block and descramble its data into `data`,
+/// returning the symbols corrected.  A correction of the implicit leading
+/// zeros fails the block.
+fn correct(rs: &RsCodec, block: &[u8], data: &mut [u8]) -> Option<usize> {
+    let mut codeword = [0u8; 255];
+    let pad = codeword.len() - block.len();
+    codeword[pad..].copy_from_slice(block);
+    let corrections = rs.decode(&mut codeword).ok()?;
+    let (padding, corrected) = codeword.split_at(pad);
+    if padding.iter().any(|&byte| byte != 0) {
+        return None;
+    }
+    descramble_block(&corrected[..data.len()], data);
+    Some(corrections)
+}
+
+/// Reassemble the packet from its header and RS-corrected payload blocks.
+fn reassemble(
+    header: HeaderInfo,
+    layout: BlockLayout,
+    wire: &[u8],
+    header_rs_corrections: usize,
+) -> Result<Il2pFrame, Il2pError> {
+    let rs = RsCodec::new(PAYLOAD_NROOTS, 0, 1);
+    let mut packet = header.prefix();
+    let mut rs_corrections = header_rs_corrections;
+    let mut blocks = wire;
+    for (block, size) in layout.sizes().enumerate() {
+        let (encoded, rest) = blocks.split_at(size + PAYLOAD_NROOTS);
+        blocks = rest;
+        let start = packet.len();
+        packet.resize(start + size, 0);
+        rs_corrections += correct(&rs, encoded, &mut packet[start..])
+            .ok_or(Il2pError::PayloadRsFailed { block })?;
+    }
+    Ok(Il2pFrame {
+        data: Bytes::from(packet),
+        rs_corrections,
+    })
+}
+
+/// The frame, if its trailing CRC confirms it.  Frames RS decoded without
+/// correction need no confirmation, as in il2p-test.
+fn confirm(frame: Il2pFrame, wire: &[u8]) -> Result<Option<Il2pFrame>, Il2pError> {
+    if frame.rs_corrections == 0 || hamming::decode(wire) == crc16_hdlc(&frame.data) {
+        Ok(Some(frame))
+    } else {
+        Err(Il2pError::CrcMismatch)
+    }
 }
 
 impl Il2pDecoder {
     pub fn new(crc: TrailingCrc) -> Self {
-        let _ = crc;
         Self {
             shift_reg: 0,
-            state: DecoderState::Hunting,
             inverted: false,
+            crc,
+            collecting: None,
         }
     }
 
     /// Feed one bit (MSB first). Returns a decoded frame when a complete
     /// IL2P packet is received and all RS blocks decode successfully.
     pub fn push_bit(&mut self, raw_bit: bool) -> Result<Option<Il2pFrame>, Il2pError> {
-        // Apply polarity inversion after sync word detection.
-        let bit = if self.inverted && !matches!(self.state, DecoderState::Hunting) {
-            !raw_bit
-        } else {
-            raw_bit
+        let Some((mut octets, section)) = self.collecting.take() else {
+            self.hunt(raw_bit);
+            return Ok(None);
         };
-
-        match &mut self.state {
-            DecoderState::Hunting => {
-                // Shift left, insert new bit at LSB (MSB-first bit order).
-                self.shift_reg = ((self.shift_reg << 1) | u32::from(raw_bit)) & 0xFF_FFFF;
-
-                // Check both normal and inverted polarity (some FM radios
-                // invert the audio signal).
-                let normal_match =
-                    (self.shift_reg ^ SYNC_WORD).count_ones() <= MAX_SYNC_HAMMING_DISTANCE;
-                let inverted_match = ((!self.shift_reg & 0xFF_FFFF) ^ SYNC_WORD).count_ones()
-                    <= MAX_SYNC_HAMMING_DISTANCE;
-
-                if normal_match || inverted_match {
-                    self.inverted = inverted_match && !normal_match;
-                    self.state = DecoderState::CollectHeader {
-                        buf: Vec::with_capacity(HEADER_WIRE_BYTES),
-                        current_byte: 0,
-                        bit_pos: 0,
-                    };
-                }
-
-                Ok(None)
-            }
-
-            DecoderState::CollectHeader {
-                buf,
-                current_byte,
-                bit_pos,
-            } => {
-                // Bits arrive MSB first: shift left and insert at LSB.
-                *current_byte = (*current_byte << 1) | u8::from(bit);
-                *bit_pos += 1;
-
-                if *bit_pos == 8 {
-                    buf.push(*current_byte);
-                    *current_byte = 0;
-                    *bit_pos = 0;
-
-                    if buf.len() == HEADER_WIRE_BYTES {
-                        let buf = std::mem::take(buf);
-                        return self.process_header(&buf);
-                    }
-                }
-
-                Ok(None)
-            }
-
-            DecoderState::CollectPayload {
-                header_info,
+        let Some(wire) = octets.push(raw_bit ^ self.inverted) else {
+            self.collecting = Some((octets, section));
+            return Ok(None);
+        };
+        match section {
+            Section::Header => self.process_header(&wire),
+            Section::Payload {
+                header,
                 layout,
-                buf,
-                total_wire_bytes,
-                current_byte,
-                bit_pos,
                 header_rs_corrections,
-            } => {
-                *current_byte = (*current_byte << 1) | u8::from(bit);
-                *bit_pos += 1;
-
-                if *bit_pos == 8 {
-                    buf.push(*current_byte);
-                    *current_byte = 0;
-                    *bit_pos = 0;
-
-                    if buf.len() == *total_wire_bytes {
-                        let buf = std::mem::take(buf);
-                        let info = *header_info;
-                        let lay = *layout;
-                        let hdr_corr = *header_rs_corrections;
-                        self.state = DecoderState::Hunting;
-                        return self.process_payload(&info, &lay, &buf, hdr_corr);
-                    }
-                }
-
-                Ok(None)
-            }
+            } => self.finish(reassemble(header, layout, &wire, header_rs_corrections)?),
+            Section::Crc(frame) => confirm(frame, &wire),
         }
     }
 
-    /// RS-decode the header, extract payload info, and transition state.
+    /// Watch for the sync word, in either polarity (some FM radios invert
+    /// the audio signal).
+    fn hunt(&mut self, bit: bool) {
+        self.shift_reg = ((self.shift_reg << 1) | u32::from(bit)) & 0xFF_FFFF;
+        let normal = (self.shift_reg ^ SYNC_WORD).count_ones() <= MAX_SYNC_HAMMING_DISTANCE;
+        let inverted =
+            ((!self.shift_reg & 0xFF_FFFF) ^ SYNC_WORD).count_ones() <= MAX_SYNC_HAMMING_DISTANCE;
+        if normal || inverted {
+            self.inverted = inverted && !normal;
+            self.collecting = Some((Octets::new(HEADER_WIRE_BYTES), Section::Header));
+        }
+    }
+
+    /// RS-decode the header, extract payload info, and collect what follows.
     fn process_header(&mut self, wire: &[u8]) -> Result<Option<Il2pFrame>, Il2pError> {
-        self.state = DecoderState::Hunting;
         let rs = RsCodec::new(HEADER_NROOTS, 0, 1);
-        let mut codeword = [0u8; 255];
-        let k = 255 - HEADER_NROOTS;
-        let pad = k - HEADER_DATA_BYTES;
-        codeword[pad..].copy_from_slice(wire);
-
-        let header_corrections = rs
-            .decode(&mut codeword)
-            .map_err(|_| Il2pError::HeaderRsFailed)?;
-
-        let mut header_data = [0u8; HEADER_DATA_BYTES];
-        if codeword[..pad].iter().any(|&byte| byte != 0) {
-            return Err(Il2pError::HeaderRsFailed);
-        }
-        descramble_block(&codeword[pad..k], &mut header_data);
-        let info = header::parse(&header_data)?;
-
-        if info.payload_byte_count == 0 {
-            // Header-only frame (no payload).
-            self.state = DecoderState::Hunting;
-            return Ok(Some(Il2pFrame {
-                data: Bytes::from(info.prefix()),
-                rs_corrections: header_corrections,
-            }));
-        }
-
-        let layout = BlockLayout::compute(info.payload_byte_count)
-            .expect("non-zero payload must produce a layout");
-        let total_wire = layout.total_wire_bytes();
-
-        self.state = DecoderState::CollectPayload {
-            header_info: info,
-            layout,
-            buf: Vec::with_capacity(total_wire),
-            total_wire_bytes: total_wire,
-            current_byte: 0,
-            bit_pos: 0,
-            header_rs_corrections: header_corrections,
+        let mut data = [0u8; HEADER_DATA_BYTES];
+        let header_rs_corrections =
+            correct(&rs, wire, &mut data).ok_or(Il2pError::HeaderRsFailed)?;
+        let header = header::parse(&data)?;
+        let Some(layout) = BlockLayout::compute(header.payload_byte_count) else {
+            return self.finish(Il2pFrame {
+                data: Bytes::from(header.prefix()),
+                rs_corrections: header_rs_corrections,
+            });
         };
-
+        let section = Section::Payload {
+            header,
+            layout,
+            header_rs_corrections,
+        };
+        self.collecting = Some((Octets::new(layout.total_wire_bytes()), section));
         Ok(None)
     }
 
-    /// Descramble and RS-decode all payload blocks, reassemble the frame.
-    fn process_payload(
-        &mut self,
-        info: &HeaderInfo,
-        layout: &BlockLayout,
-        wire: &[u8],
-        header_rs_corrections: usize,
-    ) -> Result<Option<Il2pFrame>, Il2pError> {
-        let rs = RsCodec::new(PAYLOAD_NROOTS, 0, 1);
-        let k_full = 255 - PAYLOAD_NROOTS; // 239
-
-        let mut payload = info.prefix();
-        payload.reserve(info.payload_byte_count);
-        let mut total_corrections: usize = header_rs_corrections;
-        let mut offset = 0;
-
-        // Process large blocks first, then small blocks.
-        let block_sizes = (0..layout.large_block_count)
-            .map(|_| layout.large_block_size())
-            .chain((0..layout.small_block_count).map(|_| layout.small_block_size));
-
-        for (block_idx, data_size) in block_sizes.enumerate() {
-            let wire_size = data_size + PAYLOAD_NROOTS;
-            let block_wire = &wire[offset..offset + wire_size];
-            offset += wire_size;
-
-            // RS decode FIRST (parity was computed over scrambled data).
-            // Build 255-byte codeword: [zero_fill] [scrambled_data] [parity].
-            let pad = k_full - data_size;
-            let mut codeword = [0u8; 255];
-            codeword[pad..k_full].copy_from_slice(&block_wire[..data_size]);
-            codeword[k_full..].copy_from_slice(&block_wire[data_size..]);
-
-            let block_corrections = rs
-                .decode(&mut codeword)
-                .map_err(|_| Il2pError::PayloadRsFailed { block: block_idx })?;
-            if codeword[..pad].iter().any(|&byte| byte != 0) {
-                return Err(Il2pError::PayloadRsFailed { block: block_idx });
+    /// Emit a reassembled frame, or first collect its trailing CRC.
+    fn finish(&mut self, frame: Il2pFrame) -> Result<Option<Il2pFrame>, Il2pError> {
+        match self.crc {
+            TrailingCrc::Absent => Ok(Some(frame)),
+            TrailingCrc::Present => {
+                self.collecting = Some((Octets::new(hamming::WIRE_BYTES), Section::Crc(frame)));
+                Ok(None)
             }
-            total_corrections += block_corrections;
-
-            // THEN descramble the corrected data.
-            let mut descrambled = vec![0u8; data_size];
-            descramble_block(&codeword[pad..k_full], &mut descrambled);
-            payload.extend_from_slice(&descrambled);
         }
-
-        Ok(Some(Il2pFrame {
-            data: Bytes::from(payload),
-            rs_corrections: total_corrections,
-        }))
     }
 }
 
@@ -476,7 +437,7 @@ mod tests {
         // After feeding 24 bits, the decoder should have transitioned
         // to CollectHeader state.
         assert!(
-            matches!(decoder.state, DecoderState::CollectHeader { .. }),
+            matches!(decoder.collecting, Some((_, Section::Header))),
             "expected CollectHeader state after sync word"
         );
     }
@@ -498,7 +459,7 @@ mod tests {
             }
 
             assert!(
-                matches!(decoder.state, DecoderState::CollectHeader { .. }),
+                matches!(decoder.collecting, Some((_, Section::Header))),
                 "failed to detect sync word with bit {flip_pos} flipped"
             );
         }
@@ -520,7 +481,7 @@ mod tests {
         }
 
         assert!(
-            matches!(decoder.state, DecoderState::Hunting),
+            decoder.collecting.is_none(),
             "should reject sync word with 2-bit error"
         );
     }

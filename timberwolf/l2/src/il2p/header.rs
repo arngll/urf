@@ -2,6 +2,37 @@
 
 use super::{HEADER_DATA_BYTES, Il2pError};
 
+/// AX.25 U-frame control bytes, P/F clear, indexed by IL2P opcode.
+const OPCODES: [u8; 8] = [0x2f, 0x43, 0x0f, 0x63, 0x87, 0x03, 0xaf, 0xe3];
+
+/// The IL2P opcode of the UI frame, which alone among U-frames has a PID.
+const UI_OPCODE: u8 = 5;
+
+/// AX.25 PIDs indexed by IL2P PID, as il2p-test decodes them.  Codes 0 and
+/// 1 mark S- and U-frames, which have no PID byte.
+const PIDS: [Option<u8>; 16] = [
+    None,
+    None,
+    Some(0x10),
+    Some(0x01),
+    Some(0x06),
+    Some(0x07),
+    Some(0x08),
+    Some(0xc3),
+    Some(0xc4),
+    Some(0xca),
+    Some(0xcb),
+    Some(0xcc),
+    Some(0xcd),
+    Some(0xce),
+    Some(0xcf),
+    Some(0xf0),
+];
+
+/// IL2P PIDs the encoder sends: those il2p-test and Dire Wolf decode to
+/// the same AX.25 PID.
+const SENT_PIDS: [u8; 9] = [3, 4, 5, 6, 11, 12, 13, 14, 15];
+
 #[derive(Debug, Clone, Copy)]
 pub(super) struct HeaderInfo {
     pub(super) payload_byte_count: usize,
@@ -33,26 +64,18 @@ fn field(bytes: &[u8], bit: u8) -> u8 {
         .fold(0, |value, byte| (value << 1) | ((byte >> bit) & 1))
 }
 
-fn address(encoded: &[u8], ssid: u8) -> Result<[u8; 7], Il2pError> {
-    let mut result = [0; 7];
-    let mut padding = false;
-    let mut characters = 0;
+fn set_field(bytes: &mut [u8], bit: u8, value: usize) {
+    for (shift, byte) in bytes.iter_mut().rev().enumerate() {
+        *byte |= u8::from((value >> shift) & 1 == 1) << bit;
+    }
+}
+
+fn address(encoded: &[u8], ssid: u8) -> [u8; 7] {
+    let mut result = [0x60 | (ssid << 1); 7];
     for (target, byte) in result.iter_mut().zip(encoded) {
-        let ch = (byte & 0x3f) + 0x20;
-        if ch == b' ' {
-            padding = true;
-        } else if padding || !(ch.is_ascii_uppercase() || ch.is_ascii_digit()) {
-            return Err(Il2pError::InvalidHeader);
-        } else {
-            characters += 1;
-        }
-        *target = ch << 1;
+        *target = ((byte & 0x3f) + 0x20) << 1;
     }
-    if characters == 0 {
-        return Err(Il2pError::InvalidHeader);
-    }
-    result[6] = 0x60 | (ssid << 1);
-    Ok(result)
+    result
 }
 
 fn control(pid: u8, ui: bool, code: u8) -> Result<(u8, bool, Option<u8>), Il2pError> {
@@ -66,28 +89,15 @@ fn control(pid: u8, ui: bool, code: u8) -> Result<(u8, bool, Option<u8>), Il2pEr
         ));
     }
     if pid == 1 && !ui && code & 3 == 0 {
-        let opcodes = [0x2f, 0x43, 0x0f, 0x63, 0x87, 0x03, 0xaf, 0xe3];
-        let opcode = opcodes[usize::from((code >> 3) & 7)];
-        if opcode == 0x03 {
+        let opcode = (code >> 3) & 7;
+        if opcode == UI_OPCODE {
             return Err(Il2pError::InvalidHeader);
         }
-        return Ok((opcode | pf, command, None));
+        return Ok((OPCODES[usize::from(opcode)] | pf, command, None));
     }
-    let protocol = match pid {
-        2 => 0x20,
-        3 => 0x01,
-        4 => 0x06,
-        5 => 0x07,
-        6 => 0x08,
-        11 => 0xcc,
-        12 => 0xcd,
-        13 => 0xce,
-        14 => 0xcf,
-        15 => 0xf0,
-        _ => return Err(Il2pError::InvalidHeader),
-    };
+    let protocol = PIDS[usize::from(pid)].ok_or(Il2pError::InvalidHeader)?;
     if ui {
-        if code & 0x3b != 0x28 {
+        if code & 0x3b != UI_OPCODE << 3 {
             return Err(Il2pError::InvalidHeader);
         }
         Ok((0x03 | pf, command, Some(protocol)))
@@ -106,8 +116,8 @@ fn translated(header: &[u8; HEADER_DATA_BYTES]) -> Result<Translated, Il2pError>
         header[0] & 0x40 != 0,
         field(&header[5..12], 6),
     )?;
-    let mut destination = address(&header[..6], header[12] >> 4)?;
-    let mut source = address(&header[6..12], header[12] & 15)?;
+    let mut destination = address(&header[..6], header[12] >> 4);
+    let mut source = address(&header[6..12], header[12] & 15);
     destination[6] |= u8::from(command) << 7;
     source[6] |= (u8::from(!command) << 7) | 1;
     let mut addresses = [0; 14];
@@ -139,4 +149,119 @@ pub(super) fn parse(header: &[u8; HEADER_DATA_BYTES]) -> Result<HeaderInfo, Il2p
         payload_byte_count,
         translated,
     })
+}
+
+/// The Type 1 fields that encode an AX.25 control byte and PID.
+struct Control {
+    ui: bool,
+    pid: u8,
+    code: u8,
+    /// AX.25 header bytes the fields replace: addresses, control and PID.
+    length: usize,
+}
+
+fn pid_code(pid: Option<u8>) -> Option<u8> {
+    let pid = pid?;
+    SENT_PIDS
+        .into_iter()
+        .find(|&code| PIDS[usize::from(code)] == Some(pid))
+}
+
+fn translate_control(control: u8, command: bool, pid: Option<u8>) -> Option<Control> {
+    let pf = (control & 0x10) << 2;
+    let nr = (control >> 5) << 3;
+    let c = u8::from(command) << 2;
+    if control & 1 == 0 {
+        let pid = pid_code(pid).filter(|_| command)?;
+        let code = pf | nr | ((control >> 1) & 7);
+        return Some(Control {
+            ui: false,
+            pid,
+            code,
+            length: 16,
+        });
+    }
+    if control & 3 == 1 {
+        let code = pf | nr | c | ((control >> 2) & 3);
+        return Some(Control {
+            ui: false,
+            pid: 0,
+            code,
+            length: 15,
+        });
+    }
+    let opcode = OPCODES
+        .iter()
+        .position(|&opcode| opcode == control & 0xef)? as u8;
+    let code = pf | (opcode << 3) | c;
+    if opcode == UI_OPCODE {
+        Some(Control {
+            ui: true,
+            pid: pid_code(pid)?,
+            code,
+            length: 16,
+        })
+    } else {
+        Some(Control {
+            ui: false,
+            pid: 1,
+            code,
+            length: 15,
+        })
+    }
+}
+
+/// SIXBIT for a callsign that every known decoder reads back unchanged:
+/// uppercase letters and digits, then padding spaces.
+fn callsign(shifted: &[u8]) -> Option<[u8; 6]> {
+    let characters = shifted.iter().map(|byte| byte >> 1);
+    let length = characters
+        .clone()
+        .take_while(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit())
+        .count();
+    let padded = characters.skip(length).all(|ch| ch == b' ');
+    (length > 0 && padded).then(|| std::array::from_fn(|index| (shifted[index] >> 1) - 0x20))
+}
+
+/// The callsign and SSID bytes of a Type 1 header, and the C bit, for a
+/// two-address AX.25 header the decoder reconstructs unchanged.
+fn translate_addresses(addresses: &[u8; 14]) -> Option<([u8; HEADER_DATA_BYTES], bool)> {
+    let (destination, source) = (addresses[6], addresses[13]);
+    let command = destination & 0x80 != 0;
+    let well_formed = addresses[..13].iter().all(|byte| byte & 1 == 0)
+        && source & 0x61 == 0x61
+        && destination & 0x60 == 0x60
+        && command == (source & 0x80 == 0);
+    if !well_formed {
+        return None;
+    }
+    let mut header = [0; HEADER_DATA_BYTES];
+    header[..6].copy_from_slice(&callsign(&addresses[..6])?);
+    header[6..12].copy_from_slice(&callsign(&addresses[7..13])?);
+    header[12] = (((destination >> 1) & 15) << 4) | ((source >> 1) & 15);
+    Some((header, command))
+}
+
+fn translate(packet: &[u8]) -> Option<([u8; HEADER_DATA_BYTES], usize)> {
+    let (addresses, rest) = packet.split_first_chunk::<14>()?;
+    let (&control, rest) = rest.split_first()?;
+    let (mut header, command) = translate_addresses(addresses)?;
+    let control = translate_control(control, command, rest.first().copied())?;
+    header[0] |= u8::from(control.ui) << 6;
+    header[1] |= 0x80;
+    set_field(&mut header[1..5], 6, control.pid.into());
+    set_field(&mut header[5..12], 6, control.code.into());
+    Some((header, control.length))
+}
+
+/// The header data bytes for `packet` and the bytes its payload blocks
+/// hold.  The header is Type 1 when every known decoder reconstructs the
+/// translation unchanged, and Type 0 otherwise.
+pub(crate) fn encode(packet: &[u8]) -> ([u8; HEADER_DATA_BYTES], &[u8]) {
+    let (mut header, payload) = translate(packet)
+        .map_or(([0; HEADER_DATA_BYTES], packet), |(header, length)| {
+            (header, &packet[length..])
+        });
+    set_field(&mut header[2..12], 7, payload.len());
+    (header, payload)
 }

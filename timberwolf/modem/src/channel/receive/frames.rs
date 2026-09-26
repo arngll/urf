@@ -2,7 +2,11 @@
 
 use super::Event;
 use crate::framing::Framing;
-use twl2::{fx25::Fx25Decoder, hdlc::HdlcDecoder, il2p::{Il2pDecoder, TrailingCrc}};
+use twl2::{
+    fx25::Fx25Decoder,
+    hdlc::HdlcDecoder,
+    il2p::{Il2pDecoder, TrailingCrc},
+};
 
 pub(super) struct Frames {
     hdlc: Option<HdlcDecoder>,
@@ -16,7 +20,9 @@ impl Frames {
         Self {
             hdlc: framings.contains(&Framing::Hdlc).then(HdlcDecoder::new),
             fx25: framings.contains(&Framing::Fx25).then(Fx25Decoder::new),
-            il2p: framings.contains(&Framing::Il2p).then(|| Il2pDecoder::new(TrailingCrc::Absent)),
+            il2p: framings
+                .contains(&Framing::Il2p)
+                .then_some(Il2pDecoder::new(TrailingCrc::Absent)),
             buffer: [0; 4096],
         }
     }

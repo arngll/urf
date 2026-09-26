@@ -12,19 +12,52 @@ implicit bytes is invalid. Payload blocks use the same order with 16 parity
 bytes. Header errors return the decoder to sync hunting immediately.
 
 Type 0 encapsulates the entire packet in the payload. Its address/control
-fields must be zero and its byte count must be nonzero. The encoder emits
-this transparent representation and rejects an empty packet. The high bit
-of header byte zero is accepted for compatibility with legacy maximum-FEC
-transmitters. Payload blocks use the v0.6 fixed 16-symbol parity format;
-legacy adaptive FEC is not represented by this decoder.
+fields must be zero and its byte count must be nonzero. The encoder rejects
+an empty packet. The high bit of header byte zero is accepted for
+compatibility with legacy maximum-FEC transmitters. Payload blocks use the
+v0.6 fixed 16-symbol parity format; legacy adaptive FEC is not represented
+by this decoder.
 
 Type 1 reconstructs two AX.25 addresses from SIXBIT callsigns and SSIDs,
-then translates the frame-specific control and PID fields. Callsigns contain
-uppercase letters or digits followed only by padding spaces. Reserved PID
-codes and contradictory UI/control encodings reject. Information frames are
-commands; other frame types derive command/response from the translated
-control. Source and destination C bits are complementary. Valid zero-length
-information fields still yield the complete reconstructed AX.25 packet.
+then translates the frame-specific control and PID fields. The decoder
+accepts any SIXBIT callsign character, as the specification and il2p-test
+do. Reserved PID codes and contradictory UI/control encodings reject.
+Information frames are commands; other frame types derive command/response
+from the translated control. Source and destination C bits are
+complementary. Valid zero-length information fields still yield the
+complete reconstructed AX.25 packet.
+
+## What the encoder translates
+
+Following Postel, the decoder accepts what the reference coder sends, and
+the encoder sends only what every known decoder reads the same way. The
+encoder uses a Type 1 header only when il2p-test and Dire Wolf both
+reconstruct the original packet from it; every other packet goes as Type 0.
+The three implementations disagree in these places:
+
+| Field | v0.6 spec | il2p-test | Dire Wolf | timberwolf decodes | timberwolf sends |
+|-------|-----------|-----------|-----------|--------------------|------------------|
+| IL2P PID 0x2 | AX.25 layer 3, yy10yyyy or yy01yyyy | 0x10 only (`il2p.c:117`, `il2p.c:328`) | any yy01/yy10 sent as 0x2, decoded as 0x20 (`il2p_header.c:133-134`, `:155`) | 0x10 | never; PIDs 0x10 and 0x20 go Type 0 |
+| IL2P PIDs 0x7-0xA | Future | 0xC3, 0xC4, 0xCA, 0xCB (`il2p.c:132-141`, `il2p.c:328`) | never sent; decoded as 0xF0 (`il2p_header.c:160-163`) | 0xC3, 0xC4, 0xCA, 0xCB | never; those PIDs go Type 0 |
+| Callsign characters | DEC SIXBIT | any of 0x20-0x5F (`kiss-frame-handlers.c:154`) | decodes uppercase and digits before trailing spaces only (`il2p_header.c:463`, `:481`) | any SIXBIT | uppercase and digits, then spaces |
+| I-frame C bit | omitted; I-frames are commands | translated either way | translated either way | command | response I-frames go Type 0 |
+
+il2p-test is <https://github.com/ninocarrillo/il2p-test> at commit 87145b8;
+Dire Wolf line numbers refer to `src/il2p_header.c` in the reference tree
+at `/home/cross/reference/direwolf`.
+
+## Trailing CRC
+
+v0.6 adds an optional CRC-16 after the packet: the AX.25 FCS of the
+reconstructed packet, sent as four Hamming(7,4) codewords, high nibble
+first. It is outside the payload byte count, so both stations must agree
+on it; `TrailingCrc` selects it for the encoder and decoder. As in
+il2p-test (`il2p.c:553`), the CRC decides only packets whose RS decoding
+corrected at least one symbol: a packet RS decoded without correction is
+emitted even if its CRC bytes arrived damaged. A corrected packet whose CRC
+disagrees is rejected as a miscorrection.
+
+## Fixtures
 
 The specification PDF in `docs/il2p/` is Nino Carrillo's (KK4HEJ), copied
 from il2p-test commit 87145b8; it is distributed under the BSD-3-Clause
@@ -32,9 +65,9 @@ license in `docs/il2p/LICENSE`.
 
 The [v0.6 specification](../il2p/il2p-specification_draft_v0-6.pdf)
 defines the processing order on pages 3–4 and 9. Published S, UI and I
-examples on pages 14–15 are literal decoder fixtures. Their optional
-trailing CRC bytes are omitted because this codec has no negotiated trailing
-CRC mode. Tests also corrupt each of the 15 header symbols independently,
+examples on pages 14–15 are literal fixtures: the encoder produces them byte
+for byte with the trailing CRC, and the decoder reconstructs them with and
+without it. Tests also corrupt each of the 15 header symbols independently,
 require one reported correction and the exact original packet, and require
 recovery of the next packet after malformed headers.
 
@@ -43,7 +76,8 @@ the specified LFSR and polynomial division over GF(256), modulus 0x11d,
 by (x + 1)(x + 2). For a 16-byte payload its scrambled header is
 0f70b36f43984826747de0ff87 and parity is 71f6. These literal answers prevent
 an encoder and decoder with matching mistakes from passing by round-trip
-alone.
+alone. Fixtures for the table above are il2p-test's own encodings, produced
+by `tools/il2p-reference.c`.
 
 IL2P without its optional trailing CRC relies on RS and header structure.
 This is not a promise to detect every possible corruption. The deterministic
