@@ -132,10 +132,21 @@ impl TransmitWindow {
 
 ## Correctness Criteria
 
-Same TLA+ invariants, now checked on TransmitWindow:
+`ax25_tx_window.tla` checks, over V(A), V(S) and the queue as counts:
 - `SendWindowBounded`: `outstanding() <= capacity`
-- `PendingCountMatchesWindow`: `outstanding() == unacked.held().count()`
-- `NoAliasing`: distinct sequence numbers name distinct held pieces, which a deque numbered from V(A) gives by construction
+- `AcknowledgmentQueued`: an acknowledgment owed stays queued, as an
+  RR, an I frame or a REJ, until the queue is sent; an SREJ with F
+  clear acknowledges nothing (4.3.2.4) and removes no RR, and the
+  configuration in which it does (`ax25_tx_window_srej.cfg`) fails.
+- `PollAnswered`: an RR with F set, once queued, goes out.  The rule
+  before ukza-831.96.40, a later RR or REJ removing any RR, fails it
+  (`ax25_tx_window_answer_suppressed.cfg`).
+
+That distinct sequence numbers name distinct held pieces is the
+deque's by construction: `Unacknowledged` numbers what it holds from
+V(A).  The model's ring, and the two invariants it had about the ring
+(`PendingMatchesOutstanding`, `NoSlotAliasing`), checked a structure
+the code no longer has and are gone (ukza-831.96.52).
 
 And over a channel that duplicates, reorders and holds copies up to a
 lifetime, `ax25_frame_lifetime.tla` checks `DeliveredInOrder` with the

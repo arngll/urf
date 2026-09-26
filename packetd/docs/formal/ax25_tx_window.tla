@@ -1,45 +1,65 @@
 ---- MODULE ax25_tx_window ----
-\* Unified TransmitWindow model — symmetric dual of ReceiveWindow.
+\* The transmit window: what is sent and not yet acknowledged, and the
+\* output queue with its supervisory-frame suppression.
 \*
-\* Models the transmit window as a ring buffer of pending I-frame data
-\* plus an abstracted outbox.  The outbox is modeled as counts + latest
-\* RR N(R), not a full sequence — this avoids the combinatorial
-\* explosion from sequence manipulation operators.
+\* Matches protocol/src/ax25/tx_window.rs: send, acknowledge_up_to,
+\* retransmit_from, retransmit_one, push and its push_iframe, push_rr,
+\* push_rej, push_srej and push_rnr, and take_frames.  The pieces
+\* outstanding are seq::Unacknowledged in the code, a deque from V(A)
+\* with V(S) beside it, which numbers what it holds from V(A) and so
+\* cannot alias; here they are V(A) and V(S) alone.
 \*
-\* The code keeps the pending pieces as seq::Unacknowledged, a deque
-\* from low with V(S) beside it (ukza-ctw.4.1): the ring's pending
-\* and head below are the same set in the form the model was written
-\* in, and pending[i] is TRUE exactly for i in [low, high).
+\* The output queue is counts: I frames, plain RRs, answers to a poll,
+\* REJs, and every other frame.  6.2: "The next response frame returned
+\* to an I frame with the P bit set to 1 ... is an RR, RNR or REJ
+\* response with the F bit set to 1", and likewise to a supervisory
+\* command.  So an RR with F set is never suppressed: a later RR, a REJ
+\* or an I frame acknowledges as much but answers nothing
+\* (is_plain_rr, is_rr_subsumed_by, ukza-831.96.40).  A plain RR is
+\* removed by any of the three.
 \*
-\* Actions:
-\*   Send       — insert at high, advance V(S), I-frame to outbox
-\*   PeerAcks   — advance V(A), clear acknowledged slots
-\*   Retransmit — re-queue pending (REJ), clears queued RR
-\*   RetransmitOne — re-queue one pending (SREJ)
-\*   PushRR/REJ/SREJ/RNR — supervisory frames to outbox
-\*   DrainOutbox — link thread takes output frames
+\* What the queue must do:
+\*   AcknowledgmentQueued: an acknowledgment owed stays in the queue,
+\*     as an RR, an I frame or a REJ, until the queue is sent.  An SREJ
+\*     with the F bit clear is not one: its N(R) "does not indicate
+\*     acknowledgement of I frames" (4.3.2.4), which is why it
+\*     suppresses no RR.  SrejSuppresses is that rule broken, and
+\*     ax25_tx_window_srej.cfg violates this.
+\*   PollAnswered: an answer to a poll, once queued, goes out.
+\*     AnswerSuppressed is the rule before ukza-831.96.40, a later RR or
+\*     REJ removing any RR, and ax25_tx_window_answer_suppressed.cfg
+\*     violates this.
+\*   SendWindowBounded: no more than k pieces are outstanding.
 \*
 \* Not modeled here, and why (ukza-48x):
+\*   the N(R) each frame carries -- whether an I frame's N(R) is at
+\*     least a queued RR's.  That needs the queue as a sequence, which
+\*     is ax25_outbox, and so does AtMostOneRR, which counts cannot
+\*     break.
 \*   a DAMA turn -- it sends every unacknowledged frame in N(S)
 \*     order in place of any copy already in the outbox, after the
 \*     outbox's answers: an order, and which frames are queued, which
 \*     counts cannot express.  Modeled in ax25_outbox.
 \*   the frame lifetime guard -- is_full has a second bound under it
-\*     (guard_lifetime, tx_window.rs).  It only ever makes the window
-\*     smaller, so SendWindowBounded holds either way; the guard is
-\*     modeled on its own in ax25_frame_lifetime.
+\*     (guard_lifetime).  It only ever makes the window smaller, so
+\*     SendWindowBounded holds either way; the guard is modeled on its
+\*     own in ax25_frame_lifetime.
 \*
 \* To check: tlc -deadlock -config ax25_tx_window.cfg ax25_tx_window
 
-EXTENDS Integers, FiniteSets
+EXTENDS Integers
 
 CONSTANTS
-    Modulus,        \* 8 or 128
-    WindowSize,     \* k: max outstanding frames
-    MaxFrames       \* Bound on total events
+    Modulus,            \* 8 or 128
+    WindowSize,         \* k: max outstanding frames
+    MaxFrames,          \* Bound on total events
+    SrejSuppresses,     \* whether an SREJ removes a queued RR, which it must not
+    AnswerSuppressed    \* whether a later RR or REJ removes an answer to a poll
 
 ASSUME Modulus \in {8, 128}
 ASSUME WindowSize \in 1..(Modulus - 1)
+ASSUME SrejSuppresses \in BOOLEAN
+ASSUME AnswerSuppressed \in BOOLEAN
 
 \* ================================================================
 \* Modular arithmetic
@@ -59,150 +79,147 @@ NrInWindow(nr, lo, hi) ==
 \* ================================================================
 
 VARIABLES
-    \* Ring buffer.
-    pending,        \* [0..WindowSize-1 -> BOOLEAN]
-    head,           \* Physical index of low in ring
     low,            \* V(A): oldest unacknowledged
     high,           \* V(S): next to assign
-    \* Abstracted outbox: counts + latest RR.
-    outbox_i,       \* Count of I-frames in outbox
-    outbox_rr,      \* 0 or 1 RR in outbox (AtMostOneRR by construction)
-    outbox_other,   \* Count of non-I, non-RR frames (REJ, RNR, SREJ, U)
-    \* Counters.
-    transmitted,
+    outbox_i,       \* I frames queued
+    outbox_rr,      \* plain RRs queued, F clear: 0 or 1
+    outbox_answers, \* RRs queued with F set, answering a poll
+    outbox_rej,     \* REJs queued
+    outbox_other,   \* SREJs, RNRs and U frames queued
+    owed,           \* an acknowledgment was queued and has not gone out
+    answers_lost,   \* answers to a poll taken from the queue unsent
     total_events
 
-vars == <<pending, head, low, high,
-          outbox_i, outbox_rr, outbox_other,
-          transmitted, total_events>>
-
-\* ================================================================
-\* Helpers
-\* ================================================================
-
-SlotIndex(ns) ==
-    (head + ModSub(ns, low)) % WindowSize
+vars == <<low, high, outbox_i, outbox_rr, outbox_answers, outbox_rej,
+          outbox_other, owed, answers_lost, total_events>>
 
 Outstanding == ModSub(high, low)
 WindowFull == Outstanding = WindowSize
-SlotCount == Cardinality({i \in 0..(WindowSize - 1) : pending[i]})
+OutboxLen == outbox_i + outbox_rr + outbox_answers + outbox_rej + outbox_other
 
-OutboxLen == outbox_i + outbox_rr + outbox_other
+\* A later RR or a REJ: the plain RR goes, and under AnswerSuppressed
+\* the answers to a poll with it.
+RRsRemoved ==
+    /\ outbox_rr' = 0
+    /\ IF AnswerSuppressed
+       THEN /\ outbox_answers' = 0
+            /\ answers_lost' = answers_lost + outbox_answers
+       ELSE UNCHANGED <<outbox_answers, answers_lost>>
+
+Tick == total_events < MaxFrames /\ total_events' = total_events + 1
 
 \* ================================================================
 \* Init
 \* ================================================================
 
 Init ==
-    /\ pending = [i \in 0..(WindowSize - 1) |-> FALSE]
-    /\ head = 0
     /\ low = 0
     /\ high = 0
     /\ outbox_i = 0
     /\ outbox_rr = 0
+    /\ outbox_answers = 0
+    /\ outbox_rej = 0
     /\ outbox_other = 0
-    /\ transmitted = 0
+    /\ owed = FALSE
+    /\ answers_lost = 0
     /\ total_events = 0
 
 \* ================================================================
 \* Actions
 \* ================================================================
 
-\* Send data: insert at high, advance V(S), push I-frame.
-\* I-frame suppresses queued RR (simplified: always clears outbox_rr).
-Send ==
-    /\ total_events < MaxFrames
-    /\ ~WindowFull
-    /\ pending' = [pending EXCEPT ![SlotIndex(high)] = TRUE]
-    /\ high' = ModNext(high)
-    /\ outbox_i' = outbox_i + 1
-    /\ outbox_rr' = 0   \* I-frame suppresses queued RR
-    /\ total_events' = total_events + 1
-    /\ UNCHANGED <<head, low, outbox_other, transmitted>>
+\* push_iframe: I frames queued; each acknowledges what a plain RR does
+\* and more, and answers no poll.
+IFramesQueued(n) ==
+    /\ outbox_i' = outbox_i + n
+    /\ outbox_rr' = 0
 
-\* Peer acknowledges: advance V(A), clear slots.
+\* send: a new piece at V(S), and its I frame queued.
+Send ==
+    /\ Tick
+    /\ ~WindowFull
+    /\ high' = ModNext(high)
+    /\ IFramesQueued(1)
+    /\ UNCHANGED <<low, outbox_answers, outbox_rej, outbox_other, owed, answers_lost>>
+
+\* acknowledge_up_to: V(A) moves to an N(R) in (V(A), V(S)].
 PeerAcks ==
-    /\ total_events < MaxFrames
+    /\ Tick
     /\ Outstanding > 0
     /\ \E nr \in 0..(Modulus - 1) :
         /\ NrInWindow(nr, low, high)
         /\ nr # low
-        /\ LET count == ModSub(nr, low) IN
-           /\ pending' = [i \in 0..(WindowSize - 1) |->
-                IF \E k \in 0..(count - 1) :
-                    i = (head + k) % WindowSize
-                THEN FALSE
-                ELSE pending[i]]
-           /\ head' = (head + count) % WindowSize
-           /\ low' = nr
-    /\ total_events' = total_events + 1
-    /\ UNCHANGED <<high, outbox_i, outbox_rr, outbox_other, transmitted>>
+        /\ low' = nr
+    /\ UNCHANGED <<high, outbox_i, outbox_rr, outbox_answers, outbox_rej,
+                   outbox_other, owed, answers_lost>>
 
-\* REJ retransmit: re-queue pending, clears RR.
+\* retransmit_from: REJ recovery, every piece from N(R) queued again.
 Retransmit ==
-    /\ total_events < MaxFrames
+    /\ Tick
     /\ Outstanding > 0
     /\ \E nr \in 0..(Modulus - 1) :
         /\ NrInWindow(nr, low, high)
         /\ nr # high
-        /\ LET count == ModSub(high, nr) IN
-           /\ outbox_i' = outbox_i + count
-    /\ outbox_rr' = 0   \* Retransmitted I-frames suppress RR
-    /\ total_events' = total_events + 1
-    /\ UNCHANGED <<pending, head, low, high, outbox_other, transmitted>>
+        /\ IFramesQueued(ModSub(high, nr))
+    /\ UNCHANGED <<low, high, outbox_answers, outbox_rej, outbox_other, owed,
+                   answers_lost>>
 
-\* SREJ retransmit: re-queue one.
+\* retransmit_one: SREJ recovery, one piece queued again.
 RetransmitOne ==
-    /\ total_events < MaxFrames
+    /\ Tick
     /\ Outstanding > 0
-    /\ \E ns \in 0..(Modulus - 1) :
-        /\ NrInWindow(ns, low, high)
-        /\ ns # high
-        /\ pending[SlotIndex(ns)]
-    \* SREJ retransmit produces an I-frame that suppresses RR.
-    /\ outbox_i' = outbox_i + 1
-    /\ outbox_rr' = 0
-    /\ total_events' = total_events + 1
-    /\ UNCHANGED <<pending, head, low, high, outbox_other, transmitted>>
+    /\ IFramesQueued(1)
+    /\ UNCHANGED <<low, high, outbox_answers, outbox_rej, outbox_other, owed,
+                   answers_lost>>
 
-\* Push RR: replaces any existing RR.
+\* push_rr: an RR, F clear or, answering a poll, set, replaces the
+\* plain RR; an answer to a poll already queued stays.
 PushRR ==
-    /\ total_events < MaxFrames
-    /\ outbox_rr' = 1
-    /\ total_events' = total_events + 1
-    /\ UNCHANGED <<pending, head, low, high, outbox_i, outbox_other, transmitted>>
+    /\ Tick
+    /\ \E answer \in BOOLEAN :
+        /\ outbox_rr' = IF answer THEN 0 ELSE 1
+        /\ LET kept == IF AnswerSuppressed THEN 0 ELSE outbox_answers
+           IN /\ outbox_answers' = kept + (IF answer THEN 1 ELSE 0)
+              /\ answers_lost' = answers_lost + (outbox_answers - kept)
+    /\ owed' = TRUE
+    /\ UNCHANGED <<low, high, outbox_i, outbox_rej, outbox_other>>
 
-\* Push REJ: clears RR.
+\* push_rej: a REJ, which acknowledges up to its N(R), removes the
+\* plain RR.
 PushREJ ==
-    /\ total_events < MaxFrames
-    /\ outbox_rr' = 0
-    /\ outbox_other' = outbox_other + 1
-    /\ total_events' = total_events + 1
-    /\ UNCHANGED <<pending, head, low, high, outbox_i, transmitted>>
+    /\ Tick
+    /\ RRsRemoved
+    /\ outbox_rej' = outbox_rej + 1
+    /\ UNCHANGED <<low, high, outbox_i, outbox_other, owed>>
 
-\* Push SREJ: does not suppress RR.
+\* push_srej: an SREJ, which removes no RR.
 PushSREJ ==
-    /\ total_events < MaxFrames
+    /\ Tick
     /\ outbox_other' = outbox_other + 1
-    /\ total_events' = total_events + 1
-    /\ UNCHANGED <<pending, head, low, high, outbox_i, outbox_rr, transmitted>>
+    /\ IF SrejSuppresses
+       THEN outbox_rr' = 0
+       ELSE UNCHANGED outbox_rr
+    /\ UNCHANGED <<low, high, outbox_i, outbox_answers, outbox_rej, owed,
+                   answers_lost>>
 
-\* Push RNR: does not suppress RR.
+\* push_rnr: an RNR, never suppressed and suppressing nothing.
 PushRNR ==
-    /\ total_events < MaxFrames
+    /\ Tick
     /\ outbox_other' = outbox_other + 1
-    /\ total_events' = total_events + 1
-    /\ UNCHANGED <<pending, head, low, high, outbox_i, outbox_rr, transmitted>>
+    /\ UNCHANGED <<low, high, outbox_i, outbox_rr, outbox_answers, outbox_rej,
+                   owed, answers_lost>>
 
-\* Drain outbox.
+\* take_frames: the link thread sends the queue.
 DrainOutbox ==
+    /\ Tick
     /\ OutboxLen > 0
-    /\ transmitted' = transmitted + OutboxLen
     /\ outbox_i' = 0
     /\ outbox_rr' = 0
+    /\ outbox_answers' = 0
+    /\ outbox_rej' = 0
     /\ outbox_other' = 0
-    /\ total_events' = total_events + 1
-    /\ UNCHANGED <<pending, head, low, high>>
+    /\ owed' = FALSE
+    /\ UNCHANGED <<low, high, answers_lost>>
 
 \* ================================================================
 \* Next
@@ -226,40 +243,29 @@ Next ==
 TypeOK ==
     /\ low \in 0..(Modulus - 1)
     /\ high \in 0..(Modulus - 1)
-    /\ head \in 0..(WindowSize - 1)
-    /\ Outstanding \in 0..WindowSize
-    /\ outbox_i >= 0
+    /\ outbox_i \in Nat
     /\ outbox_rr \in {0, 1}
-    /\ outbox_other >= 0
+    /\ outbox_answers \in Nat
+    /\ outbox_rej \in Nat
+    /\ outbox_other \in Nat
+    /\ owed \in BOOLEAN
+    /\ answers_lost \in Nat
 
-\* Send window bounded.
-SendWindowBounded ==
-    Outstanding <= WindowSize
+\* No more than k pieces are ever outstanding (6.7.2.3, k).
+SendWindowBounded == Outstanding <= WindowSize
 
-\* Ring buffer slot count matches outstanding.
-PendingMatchesOutstanding ==
-    SlotCount = Outstanding
+\* An acknowledgment owed is in the queue until the queue is sent.
+AcknowledgmentQueued ==
+    owed => (outbox_rr + outbox_answers + outbox_i + outbox_rej > 0)
 
-\* At most one RR (by construction: outbox_rr \in {0, 1}).
-AtMostOneRR ==
-    outbox_rr <= 1
-
-\* No slot aliasing.
-NoSlotAliasing ==
-    \A ns1, ns2 \in 0..(Modulus - 1) :
-        /\ NrInWindow(ns1, low, high) /\ ns1 # high
-        /\ NrInWindow(ns2, low, high) /\ ns2 # high
-        /\ ns1 # ns2
-        /\ pending[SlotIndex(ns1)]
-        /\ pending[SlotIndex(ns2)]
-        => SlotIndex(ns1) # SlotIndex(ns2)
+\* An answer to a poll is sent, not suppressed.
+PollAnswered == answers_lost = 0
 
 SafetyInvariant ==
     /\ TypeOK
     /\ SendWindowBounded
-    /\ PendingMatchesOutstanding
-    /\ AtMostOneRR
-    /\ NoSlotAliasing
+    /\ AcknowledgmentQueued
+    /\ PollAnswered
 
 \* ================================================================
 \* Spec

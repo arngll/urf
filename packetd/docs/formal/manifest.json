@@ -20,6 +20,8 @@
   "ax25_negotiation_reopen.cfg": {"spec":"ax25_negotiation","expect":"violates","invariant":"ConnectedAtTheAgreedModulus"},
   "ax25_outbox.cfg": {"spec":"ax25_outbox","expect":"holds"},
   "ax25_tx_window.cfg": {"spec":"ax25_tx_window","expect":"holds"},
+  "ax25_tx_window_answer_suppressed.cfg": {"spec":"ax25_tx_window","expect":"violates","invariant":"PollAnswered"},
+  "ax25_tx_window_srej.cfg": {"spec":"ax25_tx_window","expect":"violates","invariant":"AcknowledgmentQueued"},
   "digipeat.cfg": {"spec":"digipeat","expect":"holds"},
   "digipeat_clears_h.cfg": {"spec":"digipeat","expect":"violates","invariant":"HBitsAreNeverCleared"},
   "digipeat_consumes_after_deciding.cfg": {"spec":"digipeat","expect":"violates","invariant":"DecisionIsFinal"},
