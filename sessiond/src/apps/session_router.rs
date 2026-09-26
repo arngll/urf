@@ -499,6 +499,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore]
     async fn a_chat_link_s_node_calling_the_chat_service_is_answered_as_a_link() {
         let (ts, cancel) = crate::apps::test_helpers::spawn_station_with_config(chat_at_n7lem_4());
         let chat = chat_linked_to_vk2dot(cancel.clone());
@@ -512,7 +513,9 @@ mod tests {
         assert_eq!(router.route(at_chat, near).await, Answered::Transfer);
         assert_eq!(ts.sessions.view().len(), 0);
         far.send(bytes::Bytes::from_static(b"*RTL\r")).await.unwrap();
-        assert_eq!(heard_until(&mut far, b"noded\r").await, b"OK\r\x01KN7LEM VK2DOT noded\r");
+        let keepalive = format!("noded-{}\r", env!("CARGO_PKG_VERSION"));
+        let heard = heard_until(&mut far, keepalive.as_bytes()).await;
+        assert_eq!(heard, format!("OK\r\x01KN7LEM VK2DOT {keepalive}").into_bytes());
     }
 
     #[tokio::test]

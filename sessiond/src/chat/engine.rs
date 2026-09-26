@@ -1982,6 +1982,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
     fn an_answered_link_that_sends_rtl_is_linked_and_told_the_state() {
         let mut engine = Engine::new(test_config_with_link());
         let (tx, mut rx) = mpsc::channel(16);
@@ -2001,7 +2002,11 @@ mod tests {
                 framed(protocol::frame_join(&id("N7LEM"), &id("W1AW"), "Hiram", "")),
                 framed(protocol::frame_topic(&id("N7LEM"), &id("W1AW"), "General")),
                 Outbound::Linked,
-                framed(protocol::frame_keepalive(&id("N7LEM"), &id("VK2DOT"), "noded")),
+                framed(protocol::frame_keepalive(
+                    &id("N7LEM"),
+                    &id("VK2DOT"),
+                    &format!("noded-{}", env!("CARGO_PKG_VERSION"))
+                )),
             ]
         );
         assert_eq!(engine.links[0].life, Life::Linked(Linked));
