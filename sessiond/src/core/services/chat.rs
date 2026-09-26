@@ -202,8 +202,9 @@ pub(crate) enum ChatError {
 
 /// Spawn the chat task.
 ///
-/// The task owns all link connection logic — it calls the circuit mux
-/// handle directly when the engine requests a link connection.
+/// The task owns all link connection logic — it calls
+/// [`Connector::connect`] directly when the engine requests a link
+/// connection.
 /// No external event loop is needed.
 pub fn spawn_chat_task(
     config: Config,
@@ -762,7 +763,7 @@ mod tests {
         cancel.cancel();
     }
 
-    /// Link task spawns at startup and immediately connects via mux.
+    /// Link task spawns at startup and immediately connects via `Connector::connect`.
     #[tokio::test(start_paused = true)]
     async fn link_task_connects_at_startup() {
         let cancel = tokio_util::sync::CancellationToken::new();
