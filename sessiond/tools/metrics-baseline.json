@@ -9526,7 +9526,7 @@
     },
     {
       "code_lines": 22,
-      "cognitive_complexity": 4,
+      "cognitive_complexity": 6,
       "containing_type": "",
       "cyclomatic_complexity": 4,
       "file": "apps/mod.rs",
@@ -15126,7 +15126,7 @@
       "code_lines": 30,
       "cognitive_complexity": 5,
       "containing_type": "impl Cache",
-      "cyclomatic_complexity": 11,
+      "cyclomatic_complexity": 12,
       "file": "apps/session/mode/mod.rs",
       "name": "get_or_create",
       "root": "src"
@@ -26907,7 +26907,7 @@
       "code_lines": 76,
       "cognitive_complexity": 12,
       "containing_type": "",
-      "cyclomatic_complexity": 21,
+      "cyclomatic_complexity": 22,
       "file": "core/services/chat.rs",
       "name": "handle_command",
       "root": "src"
