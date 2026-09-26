@@ -343,7 +343,13 @@ impl ForwardEngine {
         }
         let ours = self.local.callsign();
         let passed = r_line::read(body).iter().filter(|hop| hop.callsign() == ours).count();
-        (passed > 1).then_some(Hold::Looping)
+        if passed > 1 {
+            return Some(Hold::Looping);
+        }
+        match r_line::origin(body) {
+            Some(Err(r_line::Unreadable)) => Some(Hold::Undated),
+            Some(Ok(_)) | None => None,
+        }
     }
 
     /// Run housekeeping: expire old messages, purge killed, clean BIDs.

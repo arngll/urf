@@ -78,4 +78,6 @@ pub(crate) enum Hold {
     Filter,
     #[strum(to_string = "it may be looping")]
     Looping,
+    #[strum(to_string = "the date on its R: lines cannot be read")]
+    Undated,
 }

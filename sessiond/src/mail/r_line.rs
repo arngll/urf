@@ -61,6 +61,13 @@ pub(crate) fn read(body: &[u8]) -> Vec<Hop> {
     lines.into_iter().filter_map(hop).collect()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Unreadable;
+
+pub(crate) fn origin(_body: &[u8]) -> Option<Result<Hop, Unreadable>> {
+    None
+}
+
 fn hop(mut line: &[u8]) -> Option<Hop> {
     let (date, hhmm) = (
         terminated(digit1::<_, ContextError>, b'/'),
@@ -182,6 +189,20 @@ mod tests {
         );
         assert_eq!(read(b"Hello\nR:260925/0900Z 3@AB8PC\n"), [], "only the top of the body");
         assert_eq!(read(b""), []);
+    }
+
+    #[ignore = "usrv-6so.202"]
+    #[test]
+    fn the_last_line_says_where_the_message_began_or_that_it_cannot_be_read() {
+        assert_eq!(origin(b"Hello\n"), None);
+        assert_eq!(
+            origin(b"R:260925/0900Z 3@AB8PB\r\nR:260924/2210Z 1@AB8PA.MI.USA.NA\r\n\r\nHi"),
+            Some(Ok(hop("2026-09-24T22:10:00Z", "AB8PA.MI.USA.NA")))
+        );
+        assert_eq!(
+            origin(b"R:260925/0900Z 3@AB8PB\r\nR:2609/2210Z 1@AB8PA\r\n\r\nHi"),
+            Some(Err(Unreadable))
+        );
     }
 
     #[test]

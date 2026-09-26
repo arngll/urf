@@ -314,7 +314,7 @@ fn received_at_ab8pa(body: &[u8]) -> (message::Header, Option<(message::Header, 
                 body,
             ),
             &store,
-            ts(100_000),
+            "2026-09-26T21:05:00Z".parse().unwrap(),
         )
         .unwrap();
     let notice = store
@@ -351,6 +351,75 @@ fn a_message_whose_r_lines_name_us_once_is_taken() {
     assert_eq!(notice, None);
 }
 
+fn held_at_ab8pa(r_line: &str) -> Option<String> {
+    let (header, notice) = received_at_ab8pa(format!("{r_line}\r\n\r\nHi\n").as_bytes());
+    assert_eq!(header.held, notice.is_some());
+    notice.map(|(_, text)| text)
+}
+
+#[ignore = "usrv-6so.202"]
+#[test]
+fn a_message_its_r_lines_date_more_than_a_week_ahead_is_held() {
+    assert_eq!(
+        held_at_ab8pa("R:261004/2106Z 1@AB8PB noded0.1.0").as_deref(),
+        Some(
+            "Held message 1: its R: lines date it more than a week ahead\nFrom KD8XYZ to KD8QQQ: Round\n"
+        )
+    );
+    assert_eq!(held_at_ab8pa("R:261004/2104Z 1@AB8PB noded0.1.0"), None, "seven days ahead is not");
+}
+
+#[ignore = "usrv-6so.202"]
+#[test]
+fn a_message_its_r_lines_date_older_than_the_bid_lifetime_or_max_age_is_held() {
+    assert_eq!(
+        held_at_ab8pa("R:260826/2105Z 1@AB8PB noded0.1.0").as_deref(),
+        Some("Held message 1: its R: lines date it too long ago\nFrom KD8XYZ to KD8QQQ: Round\n")
+    );
+    assert_eq!(held_at_ab8pa("R:260826/2106Z 1@AB8PB noded0.1.0"), None, "thirty days is not");
+}
+
+#[ignore = "usrv-6so.202"]
+#[test]
+fn a_message_whose_first_r_line_date_cannot_be_read_is_held() {
+    assert_eq!(
+        held_at_ab8pa("R:260926/2100Z 2@AB8PB noded0.1.0\r\nR:2609/2059Z 1@AB8PC").as_deref(),
+        Some(
+            "Held message 1: the date on its R: lines cannot be read\nFrom KD8XYZ to KD8QQQ: Round\n"
+        )
+    );
+}
+
+#[ignore = "usrv-6so.202"]
+#[test]
+fn the_oldest_r_line_date_taken_is_the_shorter_of_the_bid_lifetime_and_max_age() {
+    let dir = TempDir::new().unwrap();
+    let mut config = crate::test_util::test_config_with_bbs();
+    config.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap().lifetimes.max_age = 10;
+    let engine = ForwardEngine::from_station_config(&config, id("AB8PA"));
+    let store = message_store::Handle::open(&dir.path().join("test.db"), &id("AB8PA")).unwrap();
+    let received = |r_line: &str, bid: &str| {
+        let id = engine
+            .receive_message(
+                delivery(
+                    message::Type::Personal,
+                    "KD8XYZ",
+                    "KD8QQQ",
+                    "AB8PC",
+                    bid,
+                    "Round",
+                    format!("{r_line}\r\n\r\nHi\n").as_bytes(),
+                ),
+                &store,
+                "2026-09-26T21:05:00Z".parse().unwrap(),
+            )
+            .unwrap();
+        store.get_header(id).unwrap().unwrap().held
+    };
+    assert!(received("R:260915/2105Z 1@AB8PB", "1_AB8PB"), "eleven days");
+    assert!(!received("R:260916/2106Z 2@AB8PB", "2_AB8PB"), "under ten days");
+}
+
 #[test]
 fn a_forwarded_message_the_mail_filters_hold_is_held() {
     let dir = TempDir::new().unwrap();
@@ -372,7 +441,7 @@ fn a_forwarded_message_the_mail_filters_hold_is_held() {
                 b"cheap spam here",
             ),
             &store,
-            ts(100_000),
+            "2026-09-26T21:05:00Z".parse().unwrap(),
         )
         .unwrap();
 

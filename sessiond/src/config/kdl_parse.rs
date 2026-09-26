@@ -478,6 +478,7 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
             bulletin: kdl_u32(doc, "bulletin_lifetime_days")?.unwrap_or(30),
             traffic: kdl_u32(doc, "traffic_lifetime_days")?.unwrap_or(30),
             bid: kdl_u32(doc, "bid_lifetime_days")?.unwrap_or(60),
+            max_age: 30,
             from: parse_lifetime_override_list(doc, "lifetime_from")?,
             to: parse_lifetime_override_list(doc, "lifetime_to")?,
             at: parse_lifetime_override_list(doc, "lifetime_at")?,

@@ -1710,3 +1710,11 @@ fn an_at_call_is_a_bbs_by_name_or_the_start_of_one() {
     assert_eq!(at("vk2*").unwrap().to_string(), "VK2*");
     assert_eq!(at("two words"), Err(config::NotAnAtCall("two words".into())));
 }
+
+#[ignore = "usrv-6so.202"]
+#[test]
+fn the_oldest_r_line_date_taken_is_max_age_days_thirty_unless_said() {
+    let lifetimes = |kdl: &str| parse(kdl).unwrap().mail().unwrap().lifetimes.max_age;
+    assert_eq!(lifetimes("services { bbs { max_age_days 10 } }"), 10);
+    assert_eq!(lifetimes("services { bbs { } }"), 30);
+}

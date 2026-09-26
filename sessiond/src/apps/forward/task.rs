@@ -957,6 +957,33 @@ mod tests {
         cancel.cancel();
     }
 
+    #[ignore = "usrv-6so.202"]
+    #[tokio::test]
+    async fn the_white_pages_learn_nothing_from_r_lines_dated_too_long_ago() {
+        let (forward, _messages, wp, cancel) = forwarding_to_ab8pa();
+        forward
+            .receive_message(delivery(
+                message::Type::Personal,
+                "KD8QQQ",
+                "AB8PB",
+                "1_AB8PA",
+                "Old news",
+                b"R:230816/2213Z 1@AB8PA.MI.USA.NA noded0.1.0\r\n\r\nHello\n",
+            ))
+            .await
+            .unwrap();
+
+        let home = |call: &str| {
+            wp.lookup(&station::Callsign::new(call).unwrap())
+                .unwrap()
+                .map(|record| (record.first_homebbs, record.second_homebbs))
+        };
+        assert_eq!(home("VK2DOT"), Some((None, None)), "seen, and nothing more");
+        assert_eq!(home("AB8PA"), None);
+
+        cancel.cancel();
+    }
+
     #[tokio::test]
     async fn a_reply_goes_to_the_bbs_the_r_lines_say_the_sender_is_at() {
         let (forward, messages, wp, cancel) = forwarding_to_ab8pa();
