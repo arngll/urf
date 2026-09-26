@@ -682,6 +682,19 @@ async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
 }
 
 #[tokio::test]
+#[ignore = "usrv-6so.187.124"]
+async fn a_reply_to_an_email_sender_goes_to_the_address_as_written() {
+    let (mut bbs, messages) = test_bbs("K1ABC");
+    let from = "SMTP:john.wiseman@ntlworld.com";
+    let header =
+        crate::test_util::header(0, message::Type::Personal, from, "K1ABC", "hello", tests_support::NOW);
+    let id = messages.create_message(header, "body").unwrap();
+
+    let Taken::Got(composing) = bbs.reply_to(id).unwrap() else { panic!("the message is there") };
+    assert_eq!(composing.dst.to_string(), from);
+}
+
+#[tokio::test]
 async fn a_copy_goes_to_another_station_word_for_word() {
     let (mut bbs, _messages) = test_bbs("K1ABC");
     bbs.store(Outgoing::text(

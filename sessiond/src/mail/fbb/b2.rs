@@ -427,6 +427,15 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "usrv-6so.187.124"]
+    fn an_smtp_sender_keeps_the_address_as_written_both_ways() {
+        let c_output = b"MID: XR88I1J160EB\r\nDate: 2009/07/25 18:17\r\nType: Private\r\nFrom: SMTP:john.wiseman@ntlworld.com\r\nTo: G8BPQ\r\nSubject: RE: RMS Test Message\r\nMbo: SMTP\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: 8bit\r\nBody: 13\r\n\r\nHello, World!";
+        let em = Em::parse(c_output).unwrap();
+        assert_eq!(em.from.to_string(), "SMTP:john.wiseman@ntlworld.com");
+        assert_eq!(String::from_utf8_lossy(&em.encode()), String::from_utf8_lossy(c_output));
+    }
+
+    #[test]
     fn c_wire_format_interop() {
         // Verify round-trip encoding against a known B2 EM container
         let c_output = b"MID: XR88I1J160EB\r\nDate: 2009/07/25 18:17\r\nType: Private\r\nFrom: SMTP:john.wiseman@ntlworld.com\r\nTo: G8BPQ\r\nSubject: RE: RMS Test Message\r\nMbo: SMTP\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: 8bit\r\nBody: 13\r\n\r\nHello, World!";
