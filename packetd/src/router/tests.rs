@@ -452,3 +452,81 @@ fn a_frame_for_no_circuit_is_answered_with_a_reset() {
         }]
     );
 }
+
+/// Hang up the link `via` was adopted on, from the far end, and give
+/// the router a turn to hear of it.
+fn lose_link(router: &mut Router, via: Via<port::Id>) {
+    let (attachment, session) = session::attach();
+    router.links.adopt(via, session, || None);
+    attachment.send_closed(session::Closed::Timeout);
+    let now = router.now;
+    assert!(router.step(Picked::Nothing, now));
+}
+
+/// Our quality to the neighbor at `via`, and to `node` through it.
+fn qualities(router: &Router, via: Via<port::Id>, node: &str) -> (Quality, Quality) {
+    let neighbor = router
+        .table
+        .neighbors()
+        .find(|n| n.via == via)
+        .expect("a neighbor")
+        .quality;
+    let route = router
+        .table
+        .find(node)
+        .expect("a destination")
+        .routes()
+        .iter()
+        .find(|r| r.via == via)
+        .expect("a route through the neighbor")
+        .quality;
+    (neighbor, route)
+}
+
+/// A neighbor learned on a port whose link goes is worth two thirds of
+/// what it was, 192 to 128, and so is the route through it, so that
+/// another way is preferred until NODES restores this one; and the
+/// link is forgotten, so there is none to queue for.
+#[test]
+fn a_lost_link_derates_a_learned_neighbor_and_the_routes_through_it() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via {
+        id: station::Id::try_from("VK2EEE").expect("a station"),
+        port: small,
+    };
+    let policy = router.policy(small).expect("NET/ROM on the port");
+    router.table.learn(
+        station::Id::try_from("VK2FFF").expect("a station"),
+        via,
+        policy,
+    );
+    let quality = |q| Quality::new(q).expect("a quality");
+    assert_eq!(
+        qualities(&router, via, "VK2FFF"),
+        (quality(192), quality(192))
+    );
+
+    lose_link(&mut router, via);
+    assert_eq!(
+        qualities(&router, via, "VK2FFF"),
+        (quality(128), quality(128))
+    );
+    assert!(!router.links.queue(via, Bytes::from_static(b"x")));
+}
+
+/// A configured neighbor's link going derates nothing: it and its
+/// route stay at the quality configured.
+#[test]
+fn a_lost_link_leaves_a_configured_neighbor_as_configured() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via {
+        id: station::Id::try_from("VK2AAA").expect("a station"),
+        port: small,
+    };
+    let quality = Quality::new(200).expect("a quality");
+    assert_eq!(qualities(&router, via, "VK2AAA"), (quality, quality));
+
+    lose_link(&mut router, via);
+    assert_eq!(qualities(&router, via, "VK2AAA"), (quality, quality));
+    assert!(!router.links.queue(via, Bytes::from_static(b"x")));
+}
