@@ -1898,10 +1898,9 @@ fn test_two_port_handle(
     )
 }
 
-/// For every combination of dst and 1-hop path, verify:
-/// - MutualExclusion: not both delivered and retransmitted
-/// - NoLostDelivery: dst=us + path_complete => delivered
-/// - NoSpuriousRetransmit: delivered => not retransmitted
+/// For every combination of dst and 1-hop path, verify
+/// RetransmittedExactly: a frame is retransmitted exactly when a hop
+/// of ours was repeated and the frame is not for us.
 #[test]
 fn routing_properties_one_hop() {
     use protocol::ax25::frame::UnnumberedKind;
@@ -1943,7 +1942,7 @@ fn routing_properties_one_hop() {
             if digi_is_ours {
                 // We consumed the hop.  Path is now complete (1 hop, marked).
                 if dst_is_ours {
-                    // NoSpuriousRetransmit: dst=us + path_complete => no retransmit.
+                    // RetransmittedExactly: dst=us + path_complete => no retransmit.
                     assert!(
                         !transmitted,
                         "dst={dst_name} digi={digi_name}: should not retransmit \

@@ -9,6 +9,12 @@
 \* The routing decision: consume consecutive hops that match our IDs
 \* (setting H-bits), then either deliver locally or retransmit.
 \*
+\* The properties are AX.25 2.2's repeater rules (3.12.4, 3.12.5) and
+\* the switch's routing decision, each stated against the frame as it
+\* was heard rather than against the actions.  Fault seeds one bug
+\* for each; the digipeat_*.cfg configurations are held to TLC
+\* finding it.
+\*
 \* To check: tlc -deadlock -config digipeat.cfg digipeat
 
 EXTENDS Integers, Sequences, FiniteSets
@@ -16,34 +22,45 @@ EXTENDS Integers, Sequences, FiniteSets
 CONSTANTS
     NumPorts,       \* Number of ports (each has its own IDs)
     PathLen,        \* Length of the digipeater path
-    NumIds          \* Total station IDs across all ports
+    NumIds,         \* Total station IDs across all ports
+    Fault           \* The seeded bug, or "None"
+
+Faults == {"None", "ClearsH", "RepeatsAnyHop", "RepeatsPastAHop",
+           "RewritesTheHop", "ConsumesAfterDeciding", "StopsEarly",
+           "DeliversIncomplete", "SendsWhenForUs", "FirstHopPort"}
 
 ASSUME NumPorts >= 1
 ASSUME PathLen >= 0
 ASSUME NumIds >= 1
+ASSUME Fault \in Faults
 
-\* Port IDs: 1..NumPorts.  Station IDs: 1..NumIds.
+\* Port IDs: 1..NumPorts.  Station IDs: 1..NumIds.  0 is neither.
 Ports == 1..NumPorts
 Ids == 1..NumIds
+NoPort == 0
+NoHop == 0
+
+Hop == [id: Ids, h: BOOLEAN]
 
 \* ================================================================
 \* Variables
 \* ================================================================
 
 VARIABLES
-    path,           \* Sequence of records: [id: Ids, h: BOOLEAN]
+    heard,          \* The path as the frame arrived: never changes
+    path,           \* The path as it stands: a sequence of Hop
     dst,            \* Destination station ID
-    id_to_port,     \* Function: Ids -> Ports (partial — only "our" IDs)
+    id_to_port,     \* Function: Ids -> Ports (only "our" IDs matter)
     our_ids,        \* Set of IDs we own (domain of id_to_port)
     input_port,     \* Port the frame arrived on
-    output_port,    \* Tracks last consumed hop's port (for retransmit)
-    digipeated,     \* TRUE if we consumed at least one hop
+    digipeat_to,    \* The input port's digipeat-to, or NoPort
+    last_hop,       \* The last hop consumed, or NoHop
     done,           \* Routing decision complete
     delivered,      \* Frame delivered to local link
-    retransmitted   \* Frame retransmitted on output_port
+    sent_on         \* The port the frame was retransmitted on, or NoPort
 
-vars == <<path, dst, id_to_port, our_ids, input_port, output_port,
-          digipeated, done, delivered, retransmitted>>
+vars == <<heard, path, dst, id_to_port, our_ids, input_port, digipeat_to,
+          last_hop, done, delivered, sent_on>>
 
 \* ================================================================
 \* Helpers
@@ -60,6 +77,22 @@ PathComplete == \A i \in 1..Len(path) : path[i].h
 \* Destination is one of our station IDs.
 DstIsOurs == dst \in our_ids
 
+\* The frame is ours to take here.
+ForUs == DstIsOurs /\ PathComplete
+
+\* The hops this station repeated: set now, clear as heard.
+Repeated == {i \in 1..Len(path) : path[i].h /\ ~heard[i].h}
+
+\* The station that transmits the frame: the last hop repeated.
+LastRepeated == CHOOSE i \in Repeated : \A j \in Repeated : j <= i
+
+\* The port a frame repeated through `hop` leaves by.
+RepeatsTo(hop) ==
+    IF digipeat_to # NoPort THEN digipeat_to ELSE id_to_port[hop]
+
+\* Hop i is set in this step.
+NewlySet(i) == ~path[i].h /\ path'[i].h
+
 \* ================================================================
 \* Init
 \* ================================================================
@@ -67,35 +100,45 @@ DstIsOurs == dst \in our_ids
 \* Non-deterministic: any path, any dst, any port mapping.
 \* The model checker explores all combinations.
 Init ==
-    /\ path \in [1..PathLen -> [id: Ids, h: BOOLEAN]]
+    /\ heard \in [1..PathLen -> Hop]
+    /\ path = heard
     /\ dst \in Ids
     /\ id_to_port \in [Ids -> Ports]
     /\ our_ids \in SUBSET Ids
     /\ our_ids # {}
     /\ input_port \in Ports
-    /\ output_port = input_port
-    /\ digipeated = FALSE
+    /\ digipeat_to \in Ports \cup {NoPort}
+    /\ last_hop = NoHop
     /\ done = FALSE
     /\ delivered = FALSE
-    /\ retransmitted = FALSE
+    /\ sent_on = NoPort
 
 \* ================================================================
 \* Actions
 \* ================================================================
 
+\* The hops ConsumeHop may take next: the first unrepeated one.
+NextHops ==
+    IF Fault = "RepeatsPastAHop"
+    THEN {i \in 1..Len(path) : ~path[i].h /\ path[i].id \in our_ids}
+    ELSE IF FirstUnrepeated = 0 THEN {} ELSE {FirstUnrepeated}
+
 \* Consume the next unrepeated hop if it's ours.
 \* This is one iteration of the `while digipeat()` loop.
 ConsumeHop ==
-    /\ ~done
-    /\ FirstUnrepeated # 0
-    /\ LET i == FirstUnrepeated
-       IN
-       /\ path[i].id \in our_ids
-       /\ path' = [path EXCEPT ![i].h = TRUE]
-       /\ output_port' = id_to_port[path[i].id]
-       /\ digipeated' = TRUE
-       /\ UNCHANGED <<dst, id_to_port, our_ids, input_port,
-                       done, delivered, retransmitted>>
+    /\ ~done \/ Fault = "ConsumesAfterDeciding"
+    /\ \E i \in NextHops :
+          /\ path[i].id \in our_ids \/ Fault = "RepeatsAnyHop"
+          /\ path' = CASE Fault = "ClearsH" /\ i > 1 ->
+                            [path EXCEPT ![i].h = TRUE, ![1].h = FALSE]
+                       [] Fault = "RewritesTheHop" ->
+                            [path EXCEPT ![i] = [id |-> dst, h |-> TRUE]]
+                       [] OTHER -> [path EXCEPT ![i].h = TRUE]
+          /\ last_hop' = IF Fault = "FirstHopPort" /\ last_hop # NoHop
+                         THEN last_hop
+                         ELSE path[i].id
+    /\ UNCHANGED <<heard, dst, id_to_port, our_ids, input_port,
+                    digipeat_to, done, delivered, sent_on>>
 
 \* The next unrepeated hop is NOT ours (or no unrepeated hops).
 \* Finalize: decide retransmit vs deliver.
@@ -105,12 +148,14 @@ CannotConsumeMore ==
 
 Finalize ==
     /\ ~done
-    /\ CannotConsumeMore
+    /\ CannotConsumeMore \/ Fault \in {"StopsEarly", "ConsumesAfterDeciding"}
     /\ done' = TRUE
-    /\ delivered' = (DstIsOurs /\ PathComplete)
-    /\ retransmitted' = (digipeated /\ ~(DstIsOurs /\ PathComplete))
-    /\ UNCHANGED <<path, dst, id_to_port, our_ids, input_port,
-                    output_port, digipeated>>
+    /\ delivered' = IF Fault = "DeliversIncomplete" THEN DstIsOurs ELSE ForUs
+    /\ sent_on' = IF last_hop # NoHop /\ (~ForUs \/ Fault = "SendsWhenForUs")
+                  THEN RepeatsTo(last_hop)
+                  ELSE NoPort
+    /\ UNCHANGED <<heard, path, dst, id_to_port, our_ids, input_port,
+                    digipeat_to, last_hop>>
 
 Next == ConsumeHop \/ Finalize
 
@@ -118,41 +163,57 @@ Next == ConsumeHop \/ Finalize
 \* Safety invariants
 \* ================================================================
 
-\* H-bits are monotonic: once set, never cleared.
-HBitMonotonic ==
-    \A i \in 1..Len(path) :
-        path[i].h => path'[i].h
+\* Once decided, every hop of ours next in line was repeated: a frame
+\* is not sent on, or taken, with one of our hops still ahead of it.
+ConsumesTheWholeRun ==
+    done => CannotConsumeMore
 
-\* No frame is both delivered and retransmitted.
-MutualExclusion ==
-    ~(delivered /\ retransmitted)
+\* A frame is delivered exactly when it is for us and every hop has
+\* repeated it.
+DeliveredExactly ==
+    done => (delivered <=> ForUs)
 
-\* If dst is ours and path is complete, frame must be delivered.
-NoLostDelivery ==
-    done => (DstIsOurs /\ PathComplete => delivered)
+\* A frame is retransmitted exactly when this station repeated a hop of
+\* it, so it goes out with more H bits than it arrived with, and it is
+\* not for us here.
+RetransmittedExactly ==
+    done => ((sent_on # NoPort) <=> (Repeated # {} /\ ~ForUs))
 
-\* If delivered, no retransmission occurred.
-NoSpuriousRetransmit ==
-    delivered => ~retransmitted
-
-\* If retransmitted, we must have digipeated at least one hop.
-RetransmitImpliesDigipeat ==
-    retransmitted => digipeated
-
-\* Output port is always a valid port.
-OutputPortValid ==
-    output_port \in Ports
-
-\* Once done, the decision is final.
-DoneIsTerminal ==
-    done => done'
+\* A retransmission leaves by the input port's digipeat-to, else by the
+\* port of the last hop repeated, the station that transmits it.
+SentByTheLastHop ==
+    sent_on # NoPort => sent_on = RepeatsTo(path[LastRepeated].id)
 
 SafetyInvariant ==
-    /\ MutualExclusion
-    /\ NoLostDelivery
-    /\ NoSpuriousRetransmit
-    /\ RetransmitImpliesDigipeat
-    /\ OutputPortValid
+    /\ ConsumesTheWholeRun
+    /\ DeliveredExactly
+    /\ RetransmittedExactly
+    /\ SentByTheLastHop
+
+\* ================================================================
+\* Action properties
+\* ================================================================
+
+\* H-bits are monotonic: once set, never cleared.
+HBitsAreNeverCleared ==
+    [][\A i \in 1..Len(path) : path[i].h => path'[i].h]_vars
+
+\* 3.12.4: a station repeats only a hop addressed to it.
+OnlyOurHopsAreRepeated ==
+    [][\A i \in 1..Len(path) : NewlySet(i) => path[i].id \in our_ids]_vars
+
+\* 3.12.4: a hop is repeated only when every hop before it has been.
+HopsAreRepeatedInOrder ==
+    [][\A i \in 1..Len(path) : NewlySet(i) => \A j \in 1..i - 1 : path[j].h]_vars
+
+\* 3.12.5: a repeater changes nothing in the addresses but H bits.
+OnlyHBitsChange ==
+    [][/\ Len(path') = Len(path)
+       /\ \A i \in 1..Len(path) : path'[i].id = path[i].id]_vars
+
+\* Once done, the decision is final.
+DecisionIsFinal ==
+    [][done => UNCHANGED vars]_vars
 
 \* ================================================================
 \* Spec
