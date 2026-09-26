@@ -4,9 +4,10 @@
 # it found in docs/formal/results.json, keyed by configuration, with
 # the SHA-256 of the specification and configuration it checked.  The
 # gate reads that record against docs/formal/manifest.json, which says
-# what each configuration is meant to show: that its invariants hold,
-# or that TLC finds a named one violated.  A configuration that exists
-# to catch a seeded bug is held to catching it.
+# what each configuration is meant to show: that its invariants and
+# properties hold, or that TLC finds a named invariant or action
+# property violated.  A configuration that exists to catch a seeded
+# bug is held to catching it.
 
 # The first capture of $pattern matched against a whole line of the
 # input, or null.
@@ -18,7 +19,7 @@ def has_line($pattern): any(split("\n")[]; test("^" + $pattern + "$"));
 # TLC's output and exit status, read as a result.
 def parse($status):
   has_line("Error: Temporal properties were violated\\.") as $temporal
-  | capture_line("Error: Invariant (\\S+) is violated\\.") as $invariant
+  | capture_line("Error: (?:Invariant|Action property) (\\S+) is violated\\.") as $invariant
   | { tlc: capture_line("TLC2 Version (\\S+) .*"),
       outcome: (if $status == 0
                    and has_line("Model checking completed\\. No error has been found\\.")

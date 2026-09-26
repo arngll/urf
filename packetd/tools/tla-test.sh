@@ -33,6 +33,16 @@ report=$(jq -nc -L tools '
      want: {tlc: "2.19", outcome: "violates", invariant: "DeliveredInOrder",
             generated: 499841, distinct: 139830, depth: 13}},
 
+    {name: "an action property violation names the property",
+     got: ["TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)",
+           "Error: Action property HBitsAreNeverCleared is violated.",
+           "Error: The behavior up to this point is:",
+           "30 states generated, 12 distinct states found, 4 states left on queue.",
+           "The depth of the complete state graph search is 2."]
+          | lines | parse(12),
+     want: {tlc: "2.19", outcome: "violates", invariant: "HBitsAreNeverCleared",
+            generated: 30, distinct: 12, depth: 2}},
+
     {name: "a violated temporal property is a violation",
      got: ["TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)",
            "Error: Temporal properties were violated.",
