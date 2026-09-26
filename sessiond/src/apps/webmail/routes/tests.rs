@@ -454,3 +454,33 @@ fn each_refusal_answers_with_its_status() {
         StatusCode::INTERNAL_SERVER_ERROR
     );
 }
+
+#[tokio::test]
+#[ignore = "usrv-6so.187.121"]
+async fn webmail_refuses_an_email_address_without_an_isp_gateway() {
+    let (ts, router, cookie) = webmail_station("N7LEM", false);
+    let (content_type, body) = build_multipart_body(&[
+        ("to", None, b"SMTP:John.Doe@Example.com"),
+        ("subject", None, b"Hi"),
+        ("body", None, b"text"),
+        ("msg_type", None, b"P"),
+    ]);
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/compose")
+        .header("cookie", cookie)
+        .header("content-type", content_type)
+        .body(Body::from(body))
+        .unwrap();
+    let response = router.oneshot(request).await.unwrap();
+    let status = response.status();
+    let page = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    let page = String::from_utf8_lossy(&page);
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        page.contains("<p class=\"error\">Internet mail is not configured on this BBS</p>"),
+        "{page}"
+    );
+    assert_eq!(ts.messages.message_count().unwrap(), 2, "nothing is stored");
+}
