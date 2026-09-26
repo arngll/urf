@@ -436,38 +436,35 @@ impl Engine {
         }
 
         // Change topic
-        let old_topic;
-        let id;
-        let new_topic = Topic::new(args);
-        if let Some(user) = self.find_local_user_mut(user_id) {
-            old_topic = user.topic.clone();
-            id = user.id.clone();
-            user.topic = new_topic.clone();
-        } else {
+        let new_topic = self.topic_named(Topic::new(args));
+        let Some(user) = self.find_local_user_mut(user_id) else {
             return "Not connected to chat\n".to_string();
-        }
-
-        let node_id = self.config.node_id.clone();
-        let msg = Message {
-            origin: id.clone(),
-            node: node_id,
-            topic: old_topic.clone(),
-            body: MessageBody::TopicChange { new_topic: new_topic.clone() },
         };
-        let display = msg.format_display();
+        let id = user.id.clone();
+        let old_topic = std::mem::replace(&mut user.topic, new_topic.clone());
 
-        // Notify old topic users
-        self.text_tell_topic(&old_topic, &id, &display);
+        if old_topic != new_topic {
+            let msg = Message {
+                origin: id.clone(),
+                node: self.config.node_id.clone(),
+                topic: old_topic.clone(),
+                body: MessageBody::TopicChange { new_topic: new_topic.clone() },
+            };
+            let display = msg.format_display();
 
-        // Notify new topic users
-        self.text_tell_topic(&new_topic, &id, &display);
+            // Notify old topic users
+            self.text_tell_topic(&old_topic, &id, &display);
 
-        // Relay to links
-        self.send_to_all_links(&Frame::from(&msg));
+            // Notify new topic users
+            self.text_tell_topic(&new_topic, &id, &display);
+
+            // Relay to links
+            self.send_to_all_links(&Frame::from(&msg));
+        }
 
         // Show users in new topic
         let user_list = self.list_users_in_topic(&new_topic);
-        format!("Topic changed to: {args}\n{user_list}")
+        format!("Topic changed to: {new_topic}\n{user_list}")
     }
 
     fn cmd_users(&self, user_id: UserId) -> String {
@@ -899,10 +896,11 @@ impl Engine {
     fn handle_topic_frame(&mut self, origin_link: LinkId, frame: &Frame) {
         let Some(msg) = Message::parse(frame) else { return };
         let MessageBody::TopicChange { ref new_topic } = msg.body else { return };
+        let new_topic = self.topic_named(new_topic.clone());
         let Some(user) = self.users.get_mut(&(msg.origin.clone(), msg.node.clone())) else {
             return;
         };
-        if user.topic == *new_topic {
+        if user.topic == new_topic {
             return;
         }
 
@@ -912,7 +910,16 @@ impl Engine {
         let display = msg.format_display();
         // Notify both old and new topics.
         self.text_tell_topic(&old_topic, &msg.origin, &display);
-        self.text_tell_topic(new_topic, &msg.origin, &display);
+        self.text_tell_topic(&new_topic, &msg.origin, &display);
+    }
+
+    fn topic_named(&self, named: Topic) -> Topic {
+        self.users
+            .values()
+            .map(|user| &user.topic)
+            .find(|topic| **topic == named)
+            .cloned()
+            .unwrap_or(named)
     }
 
     fn handle_send_frame(&mut self, origin_link: LinkId, frame: &Frame) {
@@ -2090,7 +2097,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_topic_named_in_another_case_is_the_same_topic() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, user } = linked_to_two();
 

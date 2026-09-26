@@ -14,7 +14,7 @@ use crate::types::station;
 ///
 /// Topics partition the chat namespace — users subscribe to a topic and
 /// see only messages in that topic.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone)]
 pub(crate) struct Topic(String);
 
 impl Topic {
@@ -26,6 +26,33 @@ impl Topic {
     /// The topic as a string slice.
     pub(crate) fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl PartialEq for Topic {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.eq_ignore_ascii_case(&other.0)
+    }
+}
+
+impl Eq for Topic {}
+
+impl std::hash::Hash for Topic {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.to_ascii_lowercase().hash(state);
+    }
+}
+
+impl Ord for Topic {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        let (ours, theirs) = (self.0.bytes(), other.0.bytes());
+        ours.map(|b| b.to_ascii_lowercase()).cmp(theirs.map(|b| b.to_ascii_lowercase()))
+    }
+}
+
+impl PartialOrd for Topic {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
     }
 }
 
@@ -49,13 +76,13 @@ impl<S: Into<String>> From<S> for Topic {
 
 impl PartialEq<str> for Topic {
     fn eq(&self, other: &str) -> bool {
-        self.0 == other
+        self.0.eq_ignore_ascii_case(other)
     }
 }
 
 impl PartialEq<&str> for Topic {
     fn eq(&self, other: &&str) -> bool {
-        self.0 == *other
+        self.0.eq_ignore_ascii_case(other)
     }
 }
 
