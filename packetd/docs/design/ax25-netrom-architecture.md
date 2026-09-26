@@ -1848,7 +1848,16 @@ side: a refusal crossing the caller's own clear is not tried again.
 A call this node places tries its alternatives the same way, with
 the session told only how it ends (`place_next`, `Call::redirect`,
 which asks again on the new channel with what the session wrote
-still waiting).  A neighbor is marked out of order, as W2VY's switch
+still waiting).  A neighbor whose link goes, or which restarts its
+interface, before it accepts a call has not established network-level
+communications with this node, which W2VY's switch takes as the
+neighbor out of order, and the call goes to the next alternative the
+same way, switched or placed here, with nothing said to that neighbor
+(`transit_lost`, `call_lost`); Linux clears it back as out of order
+(`rose_link_failed`, `rose_del_route_by_neigh`,
+`net/rose/rose_route.c`), leaving the trying to the switch before it.
+Whether the neighbor is also marked out of order follows the link, as
+below.  A neighbor is marked out of order, as W2VY's switch
 marks one it cannot establish network-level communications with and
 Linux starts a neighbor's `ftimer`, when a link to it cannot be placed
 or comes to nothing, never coming up, and when it answers a call out
@@ -1868,7 +1877,8 @@ there is a loop, refused not obtainable with the pairing kept, as
 Linux checks `rose_same_call` first, and any other drops the old
 pairing first, as F6FBB's kernel patch does; a neighbor's link going
 down, or the neighbor restarting its interface, clears the other side
-of every pairing on it as out of order, saying the call failed here.
+of every pairing on it as out of order, saying the call failed here,
+but for a call not yet accepted with an alternative left.
 A channel this node has sent a CLEAR REQUEST on is not free until the
 neighbor confirms it, or the confirmation would end whatever call
 was placed on the channel since: a paired channel a clear has gone
@@ -1897,14 +1907,17 @@ name neither end; every CLEAR REQUEST not yet answered is on a
 channel clearing or held, so none is paired again before its
 confirmation, and no channel has two out; a neighbor whose calls are
 lost, its link gone or its interface restarted, is left no pairing,
-and the partner of each has a clear out by the end of the step; a
-pairing ends only when a CLEAR CONFIRMATION crosses it or is sent on
-it, a CALL REQUEST lands on it, or its calls are lost; a network-level
-refusal reaches the caller only when no alternative is left that
-could take the call, where with the retry taken out
-(`rose_transit_unretried.cfg`) TLC finds one that does; and once a
-CLEAR REQUEST is out on a paired channel the pairing ends, and a
-held channel is freed, given that the neighbor answers the clear.
+and the partner of each has a clear out by the end of the step or its
+call sent to an alternative; a pairing ends only when a CLEAR
+CONFIRMATION crosses it or is sent on it, a CALL REQUEST lands on it,
+or its calls are lost; a network-level refusal reaches the caller only
+when no alternative is left that could take the call, where with the
+retry taken out (`rose_transit_unretried.cfg`) TLC finds one that
+does; a loss before CALL ACCEPTED reaches it only then too, where with
+that retry taken out (`rose_transit_lost_unretried.cfg`) TLC finds one
+that does; and once a CLEAR REQUEST is out on a paired channel the
+pairing ends, and a held channel is freed, given that the neighbor
+answers the clear.
 
 The virtual call is modeled in `docs/formal/rose_call.tla`, checked
 with TLC: the window holds; a piece waits only when the window is
@@ -2353,7 +2366,8 @@ way from the other side: a frame the tap has no room for is held by
 the link thread, what is behind it fills that link's receive window,
 and the neighbor hears RNR (`link_thread`, `pending_tap`), so no
 ROSE frame is lost between the air and this thread.  A link that closes
-ends every call on it as a link failure.
+ends every call on it as a link failure, but one not yet accepted
+with an alternative left, which is asked of that alternative.
 
 **Calls.**  A call is `(Via, Lci)` to a `rose::state::Call` and the
 session it serves.  A CALL REQUEST on a free channel for this node's

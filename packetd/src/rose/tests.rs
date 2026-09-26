@@ -882,6 +882,79 @@ fn a_call_placed_here_goes_to_the_next_alternative_when_refused() {
     );
 }
 
+/// A switched call whose next switch's link goes before it accepts the
+/// call goes to the next alternative, as a refusal out of order does:
+/// that switch has not established network-level communications
+/// (W2VY, "The ROSE X.25 Packet Switch", 1989, Routing).
+#[test]
+fn a_switched_call_whose_link_goes_before_acceptance_goes_to_the_next_alternative() {
+    let (mut rose, l, r, m) = switching_three();
+    let call = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &call);
+    assert_eq!(r.heard(), vec![switched(&call, lci(1))]);
+
+    rose.link_lost(r.via);
+    assert_eq!(m.heard(), vec![switched(&call, lci(1))]);
+    assert_eq!(l.heard(), vec![], "the caller hears nothing of it");
+
+    m.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    assert_eq!(l.heard(), vec![on(lci(7), PacketBody::CallAccepted)]);
+}
+
+/// A neighbor that restarts its interface before accepting a switched
+/// call sends the call to the next alternative as a lost link does,
+/// and hears nothing of it but the restart's confirmation.
+#[test]
+fn a_switched_call_whose_neighbor_restarts_before_acceptance_goes_to_the_next_alternative() {
+    let (mut rose, l, r, m) = switching_three();
+    let call = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &call);
+    assert_eq!(r.heard(), vec![switched(&call, lci(1))]);
+
+    r.sends(&mut rose, &restart_request());
+    assert_eq!(r.heard(), vec![restart_confirmation()]);
+    assert_eq!(m.heard(), vec![switched(&call, lci(1))]);
+    assert_eq!(l.heard(), vec![]);
+}
+
+/// A switched call already accepted is not tried elsewhere when its
+/// link goes: the caller is told it is out of order.
+#[test]
+fn a_switched_call_accepted_is_cleared_when_its_link_goes() {
+    let (mut rose, l, r, m) = switching_three();
+    let call = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &call);
+    let _ = r.heard();
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    assert_eq!(l.heard(), vec![on(lci(7), PacketBody::CallAccepted)]);
+
+    rose.link_lost(r.via);
+    assert_eq!(
+        l.heard(),
+        vec![refused_here(lci(7), Cause::OutOfOrder, &here())]
+    );
+    assert_eq!(m.heard(), vec![]);
+}
+
+/// A call placed here whose neighbor's link goes before it accepts the
+/// call goes to the next alternative, and its session hears only that
+/// it is up there.
+#[test]
+fn a_call_placed_here_goes_to_the_next_alternative_when_its_link_goes() {
+    let (mut rose, _l, r, m) = switching_three();
+    let (mut reader, _writer) = place_call(&mut rose);
+    let [request] = &r.heard()[..] else {
+        panic!("one CALL REQUEST");
+    };
+
+    rose.link_lost(r.via);
+    assert_eq!(m.heard(), vec![switched(request, lci(1))]);
+    assert_eq!(told(&mut reader), vec![]);
+
+    m.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    assert_eq!(told(&mut reader), vec![crate::session::Received::Connected]);
+}
+
 /// A refusal that crosses the caller's own clear is not tried
 /// elsewhere: the call is going anyway.
 #[test]

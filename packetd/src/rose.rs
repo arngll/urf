@@ -15,9 +15,9 @@
 //! two channels paired in the transit table, and every packet on
 //! either rewritten to the other's channel until a CLEAR CONFIRMATION
 //! crosses, a link goes or a neighbor restarts.  A network-level
-//! refusal before CALL ACCEPTED sends the call to the next neighbor
-//! the routes name, as W2VY's switch does, for a call this node
-//! places as for one it switches.
+//! refusal before CALL ACCEPTED, or the neighbor's link lost under it,
+//! sends the call to the next neighbor the routes name, as W2VY's
+//! switch does, for a call this node places as for one it switches.
 //! The session server places calls through `Handle::connect`.  Calls
 //! are session pairs as circuits are: data goes to the session while
 //! it has room, and the far end is told RNR while it has none.
@@ -465,18 +465,33 @@ impl Rose {
     }
 
     /// The neighbor a switched call was sent on to, `key`, refused it
-    /// for a network-level cause before accepting it: while neither
-    /// side has a clear out, the refusal is confirmed there and the
-    /// call sent on to the next alternative that can take it, the
-    /// caller's pairing moved to that channel.  Whether one could.  A
-    /// neighbor that answers out of order is marked so.
+    /// for a network-level cause before accepting it: the refusal is
+    /// confirmed there when the call goes to the next alternative that
+    /// can take it (`move_to_next`).  Whether one could.  A neighbor
+    /// that answers out of order is marked so.
     fn switch_to_next(&mut self, key: CallKey, cause: Cause) -> bool {
-        let Some(mut transit) = self.transits.remove(&key) else {
-            return false;
-        };
-        if cause == Cause::OutOfOrder && transit.attempt.is_some() {
+        let asking = self
+            .transits
+            .get(&key)
+            .is_some_and(|transit| transit.attempt.is_some());
+        if asking && cause == Cause::OutOfOrder {
             self.mark_out_of_order(key.0);
         }
+        let Some(next) = self.move_to_next(key) else {
+            return false;
+        };
+        info!(neighbor = %key.0.id, lci = %key.1, next = %next.0.id, next_lci = %next.1,
+            "ROSE: switched call refused; trying the next alternative");
+        self.send_on(key.0, confirmation(key.1));
+        true
+    }
+
+    /// A switched call not yet accepted on `key`, while neither side
+    /// has a clear out, sent on to the next alternative that can take
+    /// it, the caller's pairing moved to that channel: the channel, if
+    /// one could.
+    fn move_to_next(&mut self, key: CallKey) -> Option<CallKey> {
+        let mut transit = self.transits.remove(&key)?;
         let src = transit.calling_address;
         let caller_clearing = self
             .transits
@@ -497,11 +512,8 @@ impl Rose {
         };
         let Some((next, request)) = asked else {
             self.transits.insert(key, transit);
-            return false;
+            return None;
         };
-        info!(neighbor = %key.0.id, lci = %key.1, next = %next.0.id, next_lci = %next.1,
-            "ROSE: switched call refused; trying the next alternative");
-        self.send_on(key.0, confirmation(key.1));
         if let Some(caller) = self.transits.get_mut(&transit.other) {
             caller.other = next;
         }
@@ -513,7 +525,7 @@ impl Rose {
             },
         );
         self.transits.insert(next, transit);
-        true
+        Some(next)
     }
 
     /// A CALL REQUEST on a switched channel: dropped while a clear is
@@ -613,34 +625,45 @@ impl Rose {
 
     /// The neighbor a call this node placed was sent to, `key`, refused
     /// it for a network-level cause before accepting it: the refusal
-    /// is confirmed there and the call asked again of the next
-    /// alternative that can take it, its session and what it wrote
-    /// going with it.  Whether one could.  A neighbor that answers out
-    /// of order is marked so.
+    /// is confirmed there when the call is asked again of the next
+    /// alternative that can take it (`redirect_to_next`).  Whether one
+    /// could.  A neighbor that answers out of order is marked so.
     fn place_next(&mut self, key: CallKey, cause: Cause) -> bool {
-        let Some(mut served) = self.calls.remove(&key) else {
-            return false;
-        };
-        let asking = served.call.state() == state::State::AwaitingCallAccepted;
+        let asking = self
+            .calls
+            .get(&key)
+            .is_some_and(|served| served.call.state() == state::State::AwaitingCallAccepted);
         if asking && cause == Cause::OutOfOrder {
             self.mark_out_of_order(key.0);
         }
+        let Some(next) = self.redirect_to_next(key) else {
+            return false;
+        };
+        info!(neighbor = %key.0.id, lci = %key.1, next = %next.0.id, next_lci = %next.1,
+            "ROSE: call refused; trying the next alternative");
+        self.send_on(key.0, confirmation(key.1));
+        true
+    }
+
+    /// A call this node placed on `key`, not yet accepted, asked again
+    /// of the next alternative that can take it, its session and what
+    /// it wrote going with it: the channel, if one could.
+    fn redirect_to_next(&mut self, key: CallKey) -> Option<CallKey> {
+        let mut served = self.calls.remove(&key)?;
+        let asking = served.call.state() == state::State::AwaitingCallAccepted;
         let next = asking
             .then(|| self.next_leg(&mut served.alternatives).ok())
             .flatten();
         let Some(next) = next else {
             self.calls.insert(key, served);
-            return false;
+            return None;
         };
-        info!(neighbor = %key.0.id, lci = %key.1, next = %next.0.id, next_lci = %next.1,
-            "ROSE: call refused; trying the next alternative");
         self.timers.cancel(Timer::Call(key));
         self.timers.cancel(Timer::Idle(key));
-        self.send_on(key.0, confirmation(key.1));
         let effects = served.call.redirect(next.1);
         self.calls.insert(next, served);
         self.apply(next, effects);
-        true
+        Some(next)
     }
 
     /// A packet on a channel with no call: held for a clear
@@ -906,9 +929,18 @@ impl Rose {
         clearing
     }
 
-    /// The link under one side of a pairing, `key`, is gone: the other
-    /// side is held, and refused unless a clear is out on it already.
+    /// The link under one side of a pairing, `key`, is gone: a call
+    /// that side has not yet accepted goes to the next alternative that
+    /// can take it, as for a refusal out of order, since the neighbor
+    /// there never established network-level communications; else the
+    /// other side is held, and refused unless a clear is out on it
+    /// already.
     fn transit_lost(&mut self, key: CallKey) {
+        if let Some(next) = self.move_to_next(key) {
+            info!(neighbor = %key.0.id, lci = %key.1, next = %next.0.id, next_lci = %next.1,
+                "ROSE: switched call's link lost; trying the next alternative");
+            return;
+        }
         let Some(transit) = self.transits.remove(&key) else {
             return;
         };
@@ -1141,9 +1173,11 @@ impl Rose {
     }
 
     /// Every call on the neighbor `via` is over, its link gone or the
-    /// interface restarted: its calls end as a link failure, what was
-    /// held on it is freed, and the other side of each call switched
-    /// across it is held, refused unless a clear is out on it already.
+    /// interface restarted: what was held on it is freed, a call not
+    /// yet accepted goes to its next alternative, and otherwise a call
+    /// of ours ends as a link failure and the other side of a call
+    /// switched across it is held, refused unless a clear is out on it
+    /// already.
     fn calls_lost(&mut self, via: Via<port::Id>) {
         self.held.retain(|key| key.0 != via);
         let switched: Vec<CallKey> = self
@@ -1157,6 +1191,19 @@ impl Rose {
         }
         let keys: Vec<CallKey> = self.calls.keys().filter(|k| k.0 == via).copied().collect();
         for key in keys {
+            self.call_lost(key);
+        }
+    }
+
+    /// The link under a call of ours, `key`, is gone: a call this node
+    /// placed and not yet accepted is asked of the next alternative
+    /// that can take it, as for a refusal out of order; else it ends as
+    /// a link failure.
+    fn call_lost(&mut self, key: CallKey) {
+        if let Some(next) = self.redirect_to_next(key) {
+            info!(neighbor = %key.0.id, lci = %key.1, next = %next.0.id, next_lci = %next.1,
+                "ROSE: call's link lost; trying the next alternative");
+        } else {
             self.end_call(key, session::Closed::LinkFailure);
         }
     }

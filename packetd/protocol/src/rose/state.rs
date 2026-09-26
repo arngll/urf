@@ -217,10 +217,10 @@ impl Call {
     }
 
     /// Ask again on `lci`, a channel to the next alternative route,
-    /// the last having refused the call before accepting it: CALL
-    /// REQUEST goes there, T1 runs afresh, and what the session wrote
-    /// still waits for CALL ACCEPTED.  A call past Awaiting Call
-    /// Accepted stays where it is.
+    /// the last having refused the call, or lost its link, before
+    /// accepting it: CALL REQUEST goes there, T1 runs afresh, and what
+    /// the session wrote still waits for CALL ACCEPTED.  A call past
+    /// Awaiting Call Accepted stays where it is.
     pub fn redirect(&mut self, lci: Lci) -> Effects {
         let mut out = Effects::default();
         if self.state == State::AwaitingCallAccepted {
