@@ -10,6 +10,7 @@
 //! - Later RR supersedes earlier RR
 //! - SREJ does not suppress RR
 //! - RNR is never suppressed
+//! - An RR with F set answers a poll and is never suppressed
 //!
 //! Design: [`docs/design/transmit-window.md`], TLA+ model: `ax25_tx_window.tla`
 
@@ -17,7 +18,7 @@ use std::num::NonZeroU8;
 
 use bytes::Bytes;
 
-use super::frame::{Frame, Modulus, Pid, Poll, Seq, SupervisoryKind, UnnumberedKind};
+use super::frame::{Final, Frame, Modulus, Pid, Poll, Seq, SupervisoryKind, UnnumberedKind};
 use crate::seq::Unacknowledged;
 use crate::station;
 
@@ -351,12 +352,12 @@ impl TransmitWindow {
     }
 
     fn push_rr(&mut self, frame: Frame) {
-        self.outbox.retain(|f| !is_rr(f));
+        self.outbox.retain(|f| !is_plain_rr(f));
         self.outbox.push(frame);
     }
 
     fn push_rej(&mut self, frame: Frame) {
-        self.outbox.retain(|f| !is_rr(f));
+        self.outbox.retain(|f| !is_plain_rr(f));
         self.outbox.push(frame);
     }
 
@@ -384,13 +385,19 @@ impl TransmitWindow {
 // Frame classification helpers
 // ---------------------------------------------------------------
 
-fn is_rr(frame: &Frame) -> bool {
+/// An RR that answers no poll.  An RR response with F set answers
+/// one: a later RR, a REJ or an I-frame acknowledges as much, but says
+/// nothing of the poll, so the answer stands (ukza-aqi.23,
+/// ukza-831.96.40).
+fn is_plain_rr(frame: &Frame) -> bool {
+    use super::frame::{ControlField, PollFinal};
     matches!(
         frame.control,
-        super::frame::ControlField::S {
+        ControlField::S {
             kind: SupervisoryKind::Rr,
+            poll_final,
             ..
-        }
+        } if poll_final != PollFinal::Final(Final::Final)
     )
 }
 
@@ -410,11 +417,10 @@ fn iframe_nr(frame: &Frame) -> Option<Seq> {
 
 fn is_rr_subsumed_by(frame: &Frame, nr: Seq) -> bool {
     match frame.control {
-        // An RR response with F set answers a poll: an I-frame
-        // acknowledges as much, but says nothing of the poll, so the
-        // answer stands (ukza-aqi.23).
+        // An RR response with F set answers a poll, which the I-frame
+        // does not (see `is_plain_rr`).
         super::frame::ControlField::S {
-            poll_final: super::frame::PollFinal::Final(super::frame::Final::Final),
+            poll_final: super::frame::PollFinal::Final(Final::Final),
             ..
         } => false,
         super::frame::ControlField::S {

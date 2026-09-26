@@ -22,7 +22,7 @@ impl TransmitWindow {
     }
 
     fn rr_count(&self) -> usize {
-        self.outbox.iter().filter(|f| is_rr(f)).count()
+        self.outbox.iter().filter(|f| is_plain_rr(f)).count()
     }
 
     fn outbox_len(&self) -> usize {
@@ -52,6 +52,17 @@ fn make_rr(nr: u8) -> Frame {
         SupervisoryKind::Rr,
         seq(nr),
         Final::NotFinal,
+    )
+}
+
+/// An RR answering a poll: F set.
+fn make_rr_final(nr: u8) -> Frame {
+    Frame::response_s(
+        test_id("NJ7P"),
+        test_id("N7LEM"),
+        SupervisoryKind::Rr,
+        seq(nr),
+        Final::Final,
     )
 }
 
@@ -386,6 +397,22 @@ fn push_iframe_removes_subsumed_rr() {
     tw.push(make_iframe(0, 3));
     assert_eq!(tw.rr_count(), 0);
     assert_eq!(tw.outbox_len(), 1);
+}
+
+#[test]
+fn a_later_rr_leaves_a_poll_answer_queued() {
+    let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
+    tw.push(make_rr_final(1));
+    tw.push(make_rr(2));
+    assert_eq!(tw.take_frames(), vec![make_rr_final(1), make_rr(2)]);
+}
+
+#[test]
+fn a_rej_leaves_a_poll_answer_queued() {
+    let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
+    tw.push(make_rr_final(1));
+    tw.push(make_rej(1));
+    assert_eq!(tw.take_frames(), vec![make_rr_final(1), make_rej(1)]);
 }
 
 #[test]

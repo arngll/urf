@@ -88,6 +88,10 @@ called:
 3. Later RR supersedes earlier RR
 4. SREJ does not suppress RR (selective retransmit coexists with acks)
 5. RNR is never suppressed
+6. An RR with F set answers a poll and is never suppressed: a later
+   RR, a REJ or an I-frame acknowledges as much but answers nothing,
+   and under a DAMA master the outbox is held across events
+   (ukza-831.96.40)
 
 ## API
 
