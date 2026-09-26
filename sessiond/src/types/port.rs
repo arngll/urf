@@ -230,7 +230,7 @@ mod tests {
 
     #[test]
     fn try_from_u8_zero() {
-        assert!(matches!(Num::try_from(0u8), Err(NumError::Range(0))));
+        assert_eq!(Num::try_from(0u8), Err(NumError::Range(0)));
     }
 
     #[test]
@@ -247,7 +247,7 @@ mod tests {
 
     #[test]
     fn try_from_u32_too_large() {
-        assert!(Num::try_from(70000u32).is_err());
+        assert_eq!(Num::try_from(70000u32), Err(NumError::Range(70000)));
     }
 
     #[test]
@@ -267,22 +267,22 @@ mod tests {
 
     #[test]
     fn from_str_zero() {
-        assert!(matches!("0".parse::<Num>(), Err(NumError::Range(0))));
+        assert_eq!("0".parse::<Num>(), Err(NumError::Range(0)));
     }
 
     #[test]
     fn from_str_too_large() {
-        assert!(matches!("70000".parse::<Num>(), Err(NumError::Range(70000))));
+        assert_eq!("70000".parse::<Num>(), Err(NumError::Range(70000)));
     }
 
     #[test]
     fn from_str_not_a_number() {
-        assert!(matches!("abc".parse::<Num>(), Err(NumError::Parse(_))));
+        assert_eq!("abc".parse::<Num>(), Err(NumError::Parse("abc".into())));
     }
 
     #[test]
     fn from_str_negative() {
-        assert!(matches!("-1".parse::<Num>(), Err(NumError::Parse(_))));
+        assert_eq!("-1".parse::<Num>(), Err(NumError::Parse("-1".into())));
     }
 
     #[test]
@@ -296,7 +296,10 @@ mod tests {
 
     #[test]
     fn serde_deserialize_zero_fails() {
-        assert!(serde_json::from_str::<Num>("0").is_err());
+        assert_eq!(
+            serde_json::from_str::<Num>("0").map_err(|e| e.to_string()),
+            Err("port number 0 out of range 1..=65535".into())
+        );
     }
 
     #[test]

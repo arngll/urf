@@ -108,17 +108,18 @@ mod tests {
 
     #[test]
     fn parse_single_entry() {
-        let body = "On 260101 N7LEM/U @ W1AW zip 06001 John Connecticut\n";
-        let entries = parse_wp_message(body);
-        assert_eq!(entries.len(), 1);
-        let e = &entries[0];
-        assert_eq!(e.callsign.as_str(), "N7LEM");
-        assert_eq!(e.wp_type, wp::Type::User);
-        assert_eq!(e.homebbs, message::At::new("W1AW"));
-        assert_eq!(e.zip, "06001");
-        assert_eq!(e.name, "John");
-        assert_eq!(e.qth, "Connecticut");
-        assert_eq!(e.timestamp, parse_date_yymmdd("260101"));
+        assert_eq!(
+            parse_wp_message("On 260101 N7LEM/U @ W1AW zip 06001 John Connecticut\n"),
+            vec![WpUpdateEntry {
+                callsign: station::Callsign::new("N7LEM").unwrap(),
+                wp_type: wp::Type::User,
+                homebbs: message::At::new("W1AW"),
+                zip: "06001".into(),
+                name: "John".into(),
+                qth: "Connecticut".into(),
+                timestamp: Some(Timestamp::constant(1767225600, 0)),
+            }]
+        );
     }
 
     #[test]

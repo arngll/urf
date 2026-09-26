@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::types::{message, station};
 
 /// A user profile stored in the profile database.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Profile {
     /// Callsign of the user.
     pub call: station::Callsign,
@@ -75,16 +75,22 @@ mod tests {
 
     #[test]
     fn new_defaults() {
-        let now = ts(1000);
-        let p = Profile::new(&who("n7lem"), now);
-        assert_eq!(p.call.as_str(), "N7LEM");
-        assert_eq!(p.page_len, 20);
-        assert_eq!(p.last_listed, message::Id(0));
-        assert_eq!(p.created, now);
-        assert_eq!(p.last_connected, None);
-        assert!(p.name.is_empty());
-        assert!(p.homebbs.is_none());
-        assert!(!p.expert);
+        assert_eq!(
+            Profile::new(&who("n7lem"), ts(1000)),
+            Profile {
+                call: who("N7LEM"),
+                name: String::new(),
+                homebbs: None,
+                qth: String::new(),
+                zip: String::new(),
+                expert: false,
+                page_len: 20,
+                last_listed: message::Id(0),
+                last_connected: None,
+                created: ts(1000),
+                connects_in: 0,
+            }
+        );
     }
 
     #[test]
@@ -123,11 +129,6 @@ mod tests {
         p.expert = true;
 
         let json = serde_json::to_string(&p).unwrap();
-        let p2: Profile = serde_json::from_str(&json).unwrap();
-
-        assert_eq!(p2.call.as_str(), "N7LEM");
-        assert_eq!(p2.name, "Test User");
-        assert_eq!(p2.homebbs, message::At::new("VK2RZA.NSW.AUS.OC"));
-        assert!(p2.expert);
+        assert_eq!(serde_json::from_str::<Profile>(&json).unwrap(), p);
     }
 }

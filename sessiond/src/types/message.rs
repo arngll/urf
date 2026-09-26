@@ -730,16 +730,7 @@ mod tests {
             ..Default::default()
         };
         let json = serde_json::to_string(&hdr).unwrap();
-        let back: Header = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.id, Id(42));
-        assert_eq!(back.msg_type, Type::Personal);
-        assert_eq!(back.status(), Status::New);
-        assert_eq!(back.from, "N7LEM");
-        assert_eq!(back.to, "VK2DOT");
-        assert_eq!(back.subject, "Hello");
-        assert!(back.attachments.is_empty());
-        assert!(!back.read());
-        assert!(!back.killed);
+        assert_eq!(serde_json::from_str::<Header>(&json).unwrap(), hdr);
     }
 
     #[test]
@@ -774,10 +765,7 @@ mod tests {
         let att =
             Attachment { name: "photo.jpg".into(), content_type: "image/jpeg".into(), size: 1024 };
         let json = serde_json::to_string(&att).unwrap();
-        let back: Attachment = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.name, "photo.jpg");
-        assert_eq!(back.content_type, "image/jpeg");
-        assert_eq!(back.size, 1024);
+        assert_eq!(serde_json::from_str::<Attachment>(&json).unwrap(), att);
     }
 
     #[test]
@@ -803,10 +791,7 @@ mod tests {
             delivered: false,
         };
         let json = serde_json::to_string(&hdr).unwrap();
-        let back: Header = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.attachments.len(), 2);
-        assert_eq!(back.attachments[0].name, "doc.txt");
-        assert_eq!(back.attachments[1].size, 2048);
+        assert_eq!(serde_json::from_str::<Header>(&json).unwrap(), hdr);
     }
 
     #[test]

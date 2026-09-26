@@ -177,12 +177,15 @@ mod tests {
             "C W1AW".into(),
             "ELSE DELAY 300".into(),
         ];
-        let cmds = parse_script(&lines);
-        assert_eq!(cmds.len(), 5);
-        assert!(matches!(cmds[0], ScriptCommand::Times(_)));
-        assert!(matches!(cmds[1], ScriptCommand::Connect { .. }));
-        assert!(matches!(cmds[2], ScriptCommand::Pause { .. }));
-        assert!(matches!(cmds[3], ScriptCommand::Connect { .. }));
-        assert!(matches!(cmds[4], ScriptCommand::ElseDelay { .. }));
+        assert_eq!(
+            parse_script(&lines),
+            vec![
+                ScriptCommand::Times(TimeBand::parse("0800-2300").unwrap()),
+                ScriptCommand::Connect { call: "RELAY".into() },
+                ScriptCommand::Pause { delay: Duration::from_secs(2) },
+                ScriptCommand::Connect { call: "W1AW".into() },
+                ScriptCommand::ElseDelay { delay: Duration::from_secs(300) },
+            ]
+        );
     }
 }
