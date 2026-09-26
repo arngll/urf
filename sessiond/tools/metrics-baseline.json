@@ -9526,9 +9526,9 @@
     },
     {
       "code_lines": 22,
-      "cognitive_complexity": 6,
+      "cognitive_complexity": 8,
       "containing_type": "",
-      "cyclomatic_complexity": 4,
+      "cyclomatic_complexity": 5,
       "file": "apps/mod.rs",
       "name": "convers_mode_factory",
       "root": "src"
@@ -15126,7 +15126,7 @@
       "code_lines": 30,
       "cognitive_complexity": 5,
       "containing_type": "impl Cache",
-      "cyclomatic_complexity": 12,
+      "cyclomatic_complexity": 13,
       "file": "apps/session/mode/mod.rs",
       "name": "get_or_create",
       "root": "src"
@@ -15297,7 +15297,7 @@
       "code_lines": 13,
       "cognitive_complexity": 1,
       "containing_type": "impl Next",
-      "cyclomatic_complexity": 5,
+      "cyclomatic_complexity": 6,
       "file": "apps/session/mode/mod.rs",
       "name": "kind",
       "root": "src"
@@ -27346,9 +27346,9 @@
     },
     {
       "code_lines": 50,
-      "cognitive_complexity": 6,
+      "cognitive_complexity": 9,
       "containing_type": "",
-      "cyclomatic_complexity": 7,
+      "cyclomatic_complexity": 8,
       "file": "core/services/convers.rs",
       "name": "run",
       "root": "src"
