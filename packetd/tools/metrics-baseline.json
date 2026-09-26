@@ -867,7 +867,7 @@
   "src/config.rs::::parse_port_arngll": [24,40,46],
   "src/config.rs::::parse_port_netrom": [12,11,19],
   "src/config.rs::::parse_ports": [6,8,40],
-  "src/config.rs::::parse_rose": [8,6,38],
+  "src/config.rs::::parse_rose": [10,6,38],
   "src/config.rs::::parse_rose_params": [15,8,27],
   "src/config.rs::::parse_rose_route": [9,9,53],
   "src/config.rs::::parse_sessions": [11,5,42],
