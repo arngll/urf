@@ -77,6 +77,10 @@ vars == <<state, vs, va, outbox, peer_busy, own_busy, ack_pending, timer,
 
 Hold == vs - va
 
+
+\* Where a goodbye waits on what the session wrote.
+WaitingStates ==
+    {"AwaitingCallAccepted", "DataTransfer", "AwaitingResetConfirmation"}
 \* What the far end has yet to acknowledge, queued and sent alike.
 Owed == outbox + Hold
 
@@ -152,13 +156,14 @@ Clear ==
     /\ UNCHANGED rejects
     /\ idle' = FALSE
 
-\* The session's goodbye: the clear waits on what it wrote, and goes
-\* at once when the far end owes nothing.
+\* The session's goodbye: the clear waits on what it wrote, before the
+\* call is accepted as after, and goes at once when the far end owes
+\* nothing.  T1 bounds the wait for CALL ACCEPTED.
 Goodbye ==
     /\ ~goodbye
     /\ state \in {"AwaitingCallAccepted", "DataTransfer", "AwaitingResetConfirmation", "DeferredCallAcceptance"}
     /\ Tick
-    /\ IF state \in {"DataTransfer", "AwaitingResetConfirmation"} /\ Owed > 0
+    /\ IF state \in WaitingStates /\ Owed > 0
        THEN /\ goodbye' = TRUE
             /\ UNCHANGED <<state, vs, va, outbox, peer_busy, own_busy,
                            ack_pending, timer, vr, vl, idle>>
@@ -440,8 +445,8 @@ IdleFitsState == idle = (IdleTimeout /\ state = "DataTransfer")
 RejectsBounded == rejects <= MaxRejects
 
 \* A goodbye waits only where there is something to wait for.
-GoodbyeOnlyWhileACallIsUp ==
-    goodbye => state \in {"DataTransfer", "AwaitingResetConfirmation"}
+GoodbyeOnlyWhereItWaits ==
+    goodbye => state \in WaitingStates
 
 \* Nothing the session writes after its goodbye is taken, so what the
 \* clear waits on only shrinks and the CLEAR REQUEST is reached.
@@ -456,7 +461,7 @@ ResetLosesNothing ==
 SafetyInvariant ==
     /\ TypeOK
     /\ RejectsBounded
-    /\ GoodbyeOnlyWhileACallIsUp
+    /\ GoodbyeOnlyWhereItWaits
     /\ WindowHolds
     /\ DataOnlyInTransfer
     /\ QueueOnlyWhenBlocked

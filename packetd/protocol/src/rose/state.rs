@@ -302,7 +302,7 @@ impl Call {
     /// The session has said goodbye: the CLEAR REQUEST waits on what
     /// the session wrote, and goes when the far end has acknowledged
     /// it all, across a reset that is not yet confirmed as in Data
-    /// Transfer.
+    /// Transfer, and before the call is accepted as after.
     ///
     /// X.25 clears an SVC abruptly and says undelivered data may go
     /// with it, which is why the D bit exists; the session interface
@@ -310,12 +310,14 @@ impl Call {
     /// does on an AX.25 link and a NET/ROM circuit, and a client
     /// cannot see which of the three it is on.  What bounds the wait
     /// is what bounds the rest of the call, PLP not retransmitting
-    /// data itself: the idle timer where the operator set one, and the
-    /// restart when the link comes back.
+    /// data itself: T1 until the call is accepted, then the idle timer
+    /// where the operator set one, and the restart when the link comes
+    /// back.  A call refused while the goodbye waits tells the session
+    /// so, and nothing it wrote was delivered.
     pub fn goodbye(&mut self) -> Effects {
         if matches!(
             self.state,
-            State::DataTransfer | State::AwaitingResetConfirmation
+            State::AwaitingCallAccepted | State::DataTransfer | State::AwaitingResetConfirmation
         ) && self.owed() > 0
         {
             self.goodbye = true;

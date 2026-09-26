@@ -1760,8 +1760,9 @@ of ours as `Local`.  Defaults are Linux's: T1 200 s, T2 and T3
 The session's goodbye is `goodbye`, not `clear`, and it waits: the
 CLEAR REQUEST goes when the far end has acknowledged everything the
 session wrote, queued and sent alike, a reset awaiting confirmation
-no different from Data Transfer, and nothing the session writes
-after it is taken, or the clear would wait for ever.  X.25 clears an
+no different from Data Transfer, a call not yet accepted waiting
+first for CALL ACCEPTED, and nothing the session writes after it is
+taken, or the clear would wait for ever.  X.25 clears an
 SVC abruptly and says undelivered data may go with it, which is what
 the D bit is for and what Linux and FPAC do; the session interface
 promises the other thing, that a goodbye follows what was written, as
@@ -1771,9 +1772,11 @@ the three protocols is under its session.  The interface's promise
 wins.  Every other reason to clear -- a refused call, an invalid
 N(R), a timer, the idle timeout -- is `clear` and is abrupt, as X.25
 has it.  What bounds the wait is what bounds the rest of an X.25
-call, PLP not retransmitting data itself: the idle timer where the
-operator set one, and the neighbor's restart when the link comes
-back.
+call, PLP not retransmitting data itself: T1 until the call is
+accepted, then the idle timer where the operator set one, and the
+neighbor's restart when the link comes back.  A call refused while
+a goodbye waits tells the session it was refused, and nothing it
+wrote was delivered.
 
 ##### `rose::neighbor`
 
@@ -1864,7 +1867,7 @@ when one is set; data goes only in Data Transfer; a closed
 call has no timer and nothing queued; a reset loses nothing the
 session wrote, where with the requeue taken out
 (`rose_call_unrequeued.cfg`) TLC finds a reset that does; and a
-goodbye waits only while a call is up, taking nothing further from
+goodbye waits only while a call is placed or up, taking nothing further from
 the session, so what it waits on only shrinks and the CLEAR REQUEST
 is reached.
 

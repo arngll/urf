@@ -386,6 +386,105 @@ fn a_goodbye_during_a_reset_waits_for_what_the_session_wrote() {
     );
     assert_eq!(a.state(), State::AwaitingClearConfirmation);
 }
+
+/// A goodbye before the call is accepted waits for CALL ACCEPTED and
+/// then for what the session wrote to be acknowledged, as in Data
+/// Transfer.
+#[test]
+fn a_goodbye_before_the_call_is_accepted_waits_for_what_the_session_wrote() {
+    let (mut a, _) = Call::request(lci(1), facilities(), Params::default());
+    let written = a.send(Bytes::from_static(b"73"), false);
+    assert_eq!(written, Effects::default(), "queued until the call is up");
+    let goodbye = a.goodbye();
+    assert_eq!(goodbye, Effects::default(), "the CLEAR REQUEST waits");
+    assert_eq!(a.state(), State::AwaitingCallAccepted);
+
+    let accepted = a.on_packet(&Packet {
+        lci: lci(1),
+        body: PacketBody::CallAccepted,
+    });
+    assert_eq!(
+        accepted.transmit,
+        vec![Packet {
+            lci: lci(1),
+            body: PacketBody::Data {
+                ns: seq(0),
+                nr: seq(0),
+                q: false,
+                more: false,
+                data: Bytes::from_static(b"73")
+            }
+        }]
+    );
+    assert_eq!(accepted.indications, vec![Indication::Connected]);
+
+    let acknowledged = a.on_packet(&Packet {
+        lci: lci(1),
+        body: PacketBody::Rr { nr: seq(1) },
+    });
+    assert_eq!(
+        acknowledged.transmit,
+        vec![Packet {
+            lci: lci(1),
+            body: PacketBody::ClearRequest {
+                cause: Cause::DteOriginated,
+                diagnostic: 0,
+                facilities: Bytes::new(),
+            }
+        }]
+    );
+    assert_eq!(a.state(), State::AwaitingClearConfirmation);
+}
+
+/// A goodbye waiting for CALL ACCEPTED is bounded by T1, and a call
+/// refused while it waits tells the session it was refused.
+#[test]
+fn a_goodbye_waiting_for_call_accepted_ends_on_t1_or_a_refusal() {
+    let (mut a, _) = Call::request(lci(1), facilities(), Params::default());
+    let _ = a.send(Bytes::from_static(b"73"), false);
+    let _ = a.goodbye();
+    let expired = a.timer_expired();
+    assert_eq!(
+        expired.transmit,
+        vec![Packet {
+            lci: lci(1),
+            body: PacketBody::ClearRequest {
+                cause: Cause::DteOriginated,
+                diagnostic: 0,
+                facilities: Bytes::new(),
+            }
+        }]
+    );
+    assert_eq!(a.state(), State::AwaitingClearConfirmation);
+
+    let (mut b, _) = Call::request(lci(2), facilities(), Params::default());
+    let _ = b.send(Bytes::from_static(b"73"), false);
+    let _ = b.goodbye();
+    let refused = b.on_packet(&Packet {
+        lci: lci(2),
+        body: PacketBody::ClearRequest {
+            cause: Cause::NumberBusy,
+            diagnostic: 0,
+            facilities: Bytes::new(),
+        },
+    });
+    assert_eq!(
+        refused.transmit,
+        vec![Packet {
+            lci: lci(2),
+            body: PacketBody::ClearConfirmation
+        }]
+    );
+    assert_eq!(
+        refused.indications,
+        vec![Indication::Closed(Closed::Refused {
+            cause: Cause::NumberBusy,
+            diagnostic: 0
+        })]
+    );
+    assert!(b.is_closed());
+}
+
 #[test]
 fn a_goodbye_with_nothing_owed_clears_at_once() {
     let (mut a, _b) = connected();
