@@ -6,6 +6,15 @@ use protocol::rose::facility::{Facilities, Failed, Party};
 
 use super::{Cause, Lci, Packet, PacketBody, RoseAddress, refused_here, station};
 
+impl super::Rose {
+    /// What is ready now, without waiting.
+    pub(crate) fn poll(
+        &self,
+    ) -> crate::served::Picked<crate::switch::Tapped, super::Command, super::CallKey> {
+        self.pick(Duration::ZERO)
+    }
+}
+
 /// What a ROSE thread for this node at `address`, with no neighbors,
 /// is given, the switch it is on, and where its links send it ROSE.
 fn setup_at(

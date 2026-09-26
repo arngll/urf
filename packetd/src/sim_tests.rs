@@ -4,11 +4,13 @@
 //! ports joined by air that loses, delays and repeats frames, and so
 //! reorders them, and that now and then takes a station's modem away
 //! and gives it back: every choice drawn from a seed.  The links the
-//! switches start, and the nodes' routers, are stepped here, on one
-//! thread, at the times the simulation chooses, so a seed runs the same way every time.
+//! switches start, and the nodes' routers and ROSE, are stepped here, on
+//! one thread, at the times the simulation chooses, so a seed runs the
+//! same way every time.
 //!
-//! N7LEM calls NJ7P, as a station over an AX.25 link or as a node over
-//! a NET/ROM circuit, and both write numbered pieces; what each hears
+//! N7LEM calls NJ7P, as a station over an AX.25 link, as a node over a
+//! NET/ROM circuit, or as a ROSE switch over a ROSE call to NJ7P's
+//! address, and both write numbered pieces; what each hears
 //! is checked against what the other wrote.  Then N7LEM hangs up, and
 //! both stations are left to run until nothing is left to do.
 //!
@@ -22,12 +24,15 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use protocol::ax25::{Addressed, Frame, Modulus, Pid};
 use protocol::hamaddr::HamAddr;
+use protocol::netrom::routing::Via;
+use protocol::rose::address::RoseAddress;
 use protocol::station;
 use ukza::fault::{Impairments, draw};
 
 use crate::config::{NetromConfig, PortNetrom, StaticRoute};
 use crate::link_thread::{LinkThread, Woke};
 use crate::listener::{Address, Calls, Incoming, Kind, Ports};
+use crate::rose::{self, Rose};
 use crate::router::{self, Router};
 use crate::served::Picked;
 use crate::session::{self, Received};
@@ -128,16 +133,14 @@ impl Stepped {
     }
 }
 
-/// One station: its switch, its router when it is a NET/ROM node,
-/// management and the commands for it, what its port transmits, its
-/// links, and the calls a listener for it takes.  Its port is set up as an operator sets up one on a medium
-/// that holds copies of frames: with the longest a copy is held as its
-/// frame lifetime.
+/// One station: its switch, the layer it runs over its links for the
+/// call, management and the commands for it, what its port transmits,
+/// its links, and the calls a listener for it takes.  Its port is set
+/// up as an operator sets up one on a medium that holds copies of
+/// frames: with the longest a copy is held as its frame lifetime.
 struct Station {
     switch: switch::Handle,
-    /// The node's NET/ROM router, stepped here, while it runs.
-    router: Option<Router>,
-    netrom: Option<router::Handle>,
+    layer: Layer,
     management: Management,
     commands: crossbeam_channel::Receiver<Command>,
     wire: crossbeam_channel::Receiver<Bytes>,
@@ -158,37 +161,32 @@ impl Station {
         }
         let (mgmt_tx, commands) = crossbeam_channel::unbounded();
         let (tap_tx, tap) = crossbeam_channel::unbounded();
+        let rose_neighbor = Via {
+            id: station::Id::try_from(neighbor).expect("a callsign"),
+            port: PORT,
+        };
         let switch = switch::Handle::new(
             Arc::new(BTreeMap::from([(PORT, Arc::new(mac))])),
             id,
             mgmt_tx,
         )
         .with_taps(Taps {
-            netrom: (plan.protocol == Protocol::Netrom).then_some(tap_tx),
-            rose: None,
-        });
-        let (netrom, router) = match plan.protocol {
-            Protocol::Ax25 => (None, None),
-            Protocol::Netrom => {
-                let (handle, router) = router::build(netrom_setup(&switch, id, neighbor, tap), now);
-                (Some(handle), Some(router))
-            }
-        };
-        let kind = match plan.protocol {
-            Protocol::Ax25 => Kind::Ax25,
-            Protocol::Netrom => Kind::Netrom,
-        };
+            netrom: (plan.protocol == Protocol::Netrom).then_some(tap_tx.clone()),
+            rose: (plan.protocol == Protocol::Rose).then_some(tap_tx),
+        })
+        .with_rose_neighbors((plan.protocol == Protocol::Rose).then_some(rose_neighbor));
+        let layer = Layer::new(plan.protocol, &switch, call, neighbor, tap, now);
+        let (kind, at) = plan.protocol.listener(call);
         let (_listener, calls) = switch.listeners().register(
             kind,
-            Address::Station(id),
+            at,
             Ports::Every,
             std::num::NonZeroUsize::new(4).expect("four"),
         );
         Self {
             management: Management::new(switch.clone()),
             switch,
-            router,
-            netrom,
+            layer,
             commands,
             wire,
             links: Stepped {
@@ -201,29 +199,9 @@ impl Station {
 
     /// Start the router, if the station has one.
     fn begin(&mut self) {
-        if let Some(router) = &mut self.router {
+        if let Layer::Netrom(_, Some(router)) = &mut self.layer {
             router.begin();
         }
-    }
-
-    /// Step the router at `now` until nothing is ready for it, once
-    /// even so, for its timers; a router that has stopped is gone.
-    /// True if anything was ready.
-    fn route(&mut self, now: Instant) -> bool {
-        let mut routed = false;
-        while let Some(router) = &mut self.router {
-            let picked = router.poll();
-            let nothing = matches!(picked, Picked::Nothing);
-            if !router.step(picked, now) {
-                self.router = None;
-                return true;
-            }
-            if nothing {
-                break;
-            }
-            routed = true;
-        }
-        routed
     }
 
     /// Act on what management has been told.  True if it was told
@@ -238,12 +216,207 @@ impl Station {
     }
 }
 
-/// What the call is: an AX.25 link between the stations, or a NET/ROM
-/// circuit between their nodes over one.
+/// What a station runs over its links for the call: nothing more, for
+/// an AX.25 link; its NET/ROM router; or ROSE.  Each is the way to it
+/// and the component itself, stepped here while it runs.
+enum Layer {
+    Links,
+    Netrom(router::Handle, Option<Box<Router>>),
+    Rose(rose::Handle, Option<Box<Rose>>),
+}
+
+impl Layer {
+    /// What `call`, whose one neighbor is `neighbor`, runs for
+    /// `protocol`, built at `now`, its links sending it what they tap.
+    fn new(
+        protocol: Protocol,
+        switch: &switch::Handle,
+        call: &str,
+        neighbor: &str,
+        tap: crossbeam_channel::Receiver<switch::Tapped>,
+        now: Instant,
+    ) -> Self {
+        let id = station::Id::try_from(call).expect("a callsign");
+        match protocol {
+            Protocol::Ax25 => Self::Links,
+            Protocol::Netrom => {
+                let (handle, router) = router::build(netrom_setup(switch, id, neighbor, tap), now);
+                Self::Netrom(handle, Some(Box::new(router)))
+            }
+            Protocol::Rose => {
+                let (handle, rose) = rose::build(rose_setup(switch, call, neighbor, tap), now);
+                Self::Rose(handle, Some(Box::new(rose)))
+            }
+        }
+    }
+
+    /// Step the component at `now`; true if anything was ready.
+    fn step(&mut self, now: Instant) -> bool {
+        match self {
+            Self::Links => false,
+            Self::Netrom(_, router) => step_until_idle(router, now),
+            Self::Rose(_, rose) => step_until_idle(rose, now),
+        }
+    }
+
+    /// When the component next has something to do unwoken.
+    fn deadline(&self) -> Option<Instant> {
+        match self {
+            Self::Links => None,
+            Self::Netrom(_, router) => router.as_deref().and_then(Stepping::deadline),
+            Self::Rose(_, rose) => rose.as_deref().and_then(Stepping::deadline),
+        }
+    }
+
+    /// Whether the component still runs.
+    fn runs(&self) -> bool {
+        matches!(self, Self::Netrom(_, Some(_)) | Self::Rose(_, Some(_)))
+    }
+
+    /// Tell the component to stop, which lets its links go.
+    fn shut_down(&self) {
+        match self {
+            Self::Links => {}
+            Self::Netrom(netrom, _) => netrom.shutdown(),
+            Self::Rose(rose, _) => rose.shutdown(),
+        }
+    }
+}
+
+/// A component the simulation steps rather than runs on a thread: the
+/// router, or ROSE.
+trait Stepping {
+    type Command;
+    type Key;
+    fn poll(&self) -> Picked<switch::Tapped, Self::Command, Self::Key>;
+    fn step(
+        &mut self,
+        picked: Picked<switch::Tapped, Self::Command, Self::Key>,
+        now: Instant,
+    ) -> bool;
+    fn deadline(&self) -> Option<Instant>;
+}
+
+impl Stepping for Router {
+    type Command = router::Command;
+    type Key = protocol::netrom::transport::CircuitId;
+    fn poll(&self) -> Picked<switch::Tapped, Self::Command, Self::Key> {
+        Router::poll(self)
+    }
+    fn step(
+        &mut self,
+        picked: Picked<switch::Tapped, Self::Command, Self::Key>,
+        now: Instant,
+    ) -> bool {
+        Router::step(self, picked, now)
+    }
+    fn deadline(&self) -> Option<Instant> {
+        Router::deadline(self)
+    }
+}
+
+impl Stepping for Rose {
+    type Command = rose::Command;
+    type Key = rose::CallKey;
+    fn poll(&self) -> Picked<switch::Tapped, Self::Command, Self::Key> {
+        Rose::poll(self)
+    }
+    fn step(
+        &mut self,
+        picked: Picked<switch::Tapped, Self::Command, Self::Key>,
+        now: Instant,
+    ) -> bool {
+        Rose::step(self, picked, now)
+    }
+    fn deadline(&self) -> Option<Instant> {
+        Rose::deadline(self)
+    }
+}
+
+/// Step `running` at `now` until nothing is ready for it, once even
+/// so, for its timers; one that has stopped is gone.  True if anything
+/// was ready.
+fn step_until_idle<S: Stepping>(running: &mut Option<Box<S>>, now: Instant) -> bool {
+    let mut stepped = false;
+    while let Some(component) = running {
+        let picked = component.poll();
+        let nothing = matches!(picked, Picked::Nothing);
+        if !component.step(picked, now) {
+            *running = None;
+            return true;
+        }
+        if nothing {
+            break;
+        }
+        stepped = true;
+    }
+    stepped
+}
+
+/// What the call is: an AX.25 link between the stations, a NET/ROM
+/// circuit between their nodes over one, or a ROSE call between their
+/// switches over one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Protocol {
     Ax25,
     Netrom,
+    Rose,
+}
+
+impl Protocol {
+    /// The kind of call a listener for `call` takes, and where it
+    /// listens: its callsign, or its ROSE address.
+    fn listener(self, call: &str) -> (Kind, Address) {
+        let id = station::Id::try_from(call).expect("a callsign");
+        match self {
+            Self::Ax25 => (Kind::Ax25, Address::Station(id)),
+            Self::Netrom => (Kind::Netrom, Address::Station(id)),
+            Self::Rose => (Kind::Rose, Address::X121(x121(call))),
+        }
+    }
+}
+
+/// Each station's ROSE address.
+const X121: [(&str, &str); 2] = [("N7LEM", "3100555001"), ("NJ7P", "3100555002")];
+
+/// The ROSE address of `call`, one of the run's two stations.
+fn x121(call: &str) -> RoseAddress {
+    let (_, digits) = X121
+        .iter()
+        .find(|(station, _)| *station == call)
+        .expect("a station of the run");
+    RoseAddress::parse_str(digits).expect("an address")
+}
+
+/// A ROSE switch at `call`'s address whose one route is `neighbor`'s
+/// address, through `neighbor` on the one port.  Its call ids are
+/// fixed, so a seed runs the same way every time.
+fn rose_setup(
+    switch: &switch::Handle,
+    call: &str,
+    neighbor: &str,
+    tap: crossbeam_channel::Receiver<switch::Tapped>,
+) -> rose::Setup {
+    let mut routes = protocol::rose::route::Routes::default();
+    routes.add(
+        x121(neighbor),
+        protocol::rose::route::Mask::new(10).expect("a mask"),
+        Via {
+            id: station::Id::try_from(neighbor).expect("a callsign"),
+            port: PORT,
+        },
+    );
+    rose::Setup {
+        switch: switch.clone(),
+        address: x121(call),
+        node: station::Id::try_from(call).expect("a callsign"),
+        routes,
+        params: protocol::rose::state::Params::default(),
+        max_calls: protocol::rose::neighbor::MaxCalls::LINUX,
+        out_of_order: rose::OUT_OF_ORDER,
+        random: || 0,
+        tap,
+    }
 }
 
 /// A node whose one neighbor is `neighbor`, on the one port, locked,
@@ -535,34 +708,21 @@ impl Run {
         self.outcome()
     }
 
-    /// N7LEM calls NJ7P: its station, or its node.
+    /// N7LEM calls NJ7P: its station, its node, or its ROSE address.
     fn call(&mut self) {
-        if let Some(netrom) = &self.stations[0].netrom {
-            let (session, _routed) = netrom
-                .connect(
-                    station::Id::try_from("NJ7P").expect("a callsign"),
-                    station::Id::try_from("N7LEM").expect("a callsign"),
-                )
-                .expect("the router runs");
-            let (reader, writer) = session.split();
-            self.ends[0].reader = Some(reader);
-            self.ends[0].writer = Some(writer);
-            return;
-        }
-        let caller = &self.stations[0].switch;
-        let me = caller
-            .identity(
-                station::Id::try_from("N7LEM").expect("a callsign"),
-                Some(PORT),
-            )
-            .expect("N7LEM is on its port");
-        let session = caller
-            .call(
-                station::Id::try_from("NJ7P").expect("a callsign"),
-                me,
-                vec![],
-            )
-            .expect("a call is placed");
+        let n7lem = station::Id::try_from("N7LEM").expect("a callsign");
+        let nj7p = station::Id::try_from("NJ7P").expect("a callsign");
+        let session = match &self.stations[0].layer {
+            Layer::Netrom(netrom, _) => netrom.connect(nj7p, n7lem).expect("the router runs").0,
+            Layer::Rose(rose, _) => rose.connect(x121("NJ7P"), n7lem, nj7p).expect("ROSE runs"),
+            Layer::Links => {
+                let caller = &self.stations[0].switch;
+                let me = caller
+                    .identity(n7lem, Some(PORT))
+                    .expect("N7LEM is on its port");
+                caller.call(nj7p, me, vec![]).expect("a call is placed")
+            }
+        };
         let (reader, writer) = session.split();
         self.ends[0].reader = Some(reader);
         self.ends[0].writer = Some(writer);
@@ -610,27 +770,26 @@ impl Run {
         a.closed.is_some() && (b.closed.is_some() || b.reader.is_none())
     }
 
-    /// The nodes stop: their routers let their links go.
+    /// The nodes stop: their routers and ROSE let their links go.
     fn shut_down(&mut self) {
         for station in &self.stations {
-            if let Some(netrom) = &station.netrom {
-                netrom.shutdown();
-            }
+            station.layer.shut_down();
         }
     }
 
-    /// Nothing left to do: no frame on the air, and no router or link
-    /// left.
+    /// Nothing left to do: no frame on the air, and no router, ROSE or
+    /// link left.
     fn quiet(&self) -> bool {
         self.air.arriving.is_empty()
             && self
                 .stations
                 .iter()
-                .all(|s| s.router.is_none() && s.links.links.is_empty())
+                .all(|s| !s.layer.runs() && s.links.links.is_empty())
     }
 
     /// One round: what the air delivers, what each station's
-    /// management, router and links do, what they transmit, and what the ends
+    /// management, router or ROSE, and links do, what they transmit,
+    /// and what the ends
     /// write and read.  True if anything happened.
     fn round(&mut self) -> bool {
         let mut busy = self.deliver();
@@ -638,7 +797,7 @@ impl Run {
         for station in &mut self.stations {
             station.links.now = self.now;
             busy |= station.manage();
-            busy |= station.route(self.now);
+            busy |= station.layer.step(self.now);
             busy |= station.links.step(self.now);
             busy |= station.manage();
         }
@@ -674,14 +833,17 @@ impl Run {
         sent
     }
 
-    /// NJ7P takes the call it was offered, once: its link, or its
-    /// node's circuit.
+    /// NJ7P takes the call it was offered, once: its link, its node's
+    /// circuit, or its ROSE call.
     fn answer(&mut self) -> bool {
         if self.ends[1].reader.is_some() {
             return false;
         }
-        let Some(Incoming::Link { session, .. } | Incoming::Circuit { session, .. }) =
-            self.stations[1].calls.try_take()
+        let Some(
+            Incoming::Link { session, .. }
+            | Incoming::Circuit { session, .. }
+            | Incoming::Rose { session, .. },
+        ) = self.stations[1].calls.try_take()
         else {
             return false;
         };
@@ -709,21 +871,18 @@ impl Run {
         reset
     }
 
-    /// When something is next due: a frame, a router's or a link's
+    /// When something is next due: a frame, a router's, ROSE's or a link's
     /// deadline, a modem's reset, or an end's pause ending.
     fn next(&self) -> Option<Instant> {
         let links = self.stations.iter().filter_map(|s| s.links.deadline());
-        let routers = self
-            .stations
-            .iter()
-            .filter_map(|s| s.router.as_ref().and_then(Router::deadline));
+        let layers = self.stations.iter().filter_map(|s| s.layer.deadline());
         let pauses = self.ends.iter().filter_map(|end| end.paused_until);
         let resets = self.resets.iter().flatten().copied();
         self.air
             .next()
             .into_iter()
             .chain(links)
-            .chain(routers)
+            .chain(layers)
             .chain(pauses)
             .chain(resets)
             .filter(|at| *at > self.now)

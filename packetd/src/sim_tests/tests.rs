@@ -124,8 +124,9 @@ fn the_first_seeds_hold() {
 }
 
 /// The seeds tools/sim.sh asks for: SIM_FIRST (default 0) and the
-/// SIM_SEEDS after it (default 500), each run as an AX.25 link and as
-/// a NET/ROM circuit.  A failure names its seed and the protocol.
+/// SIM_SEEDS after it (default 500), each run as an AX.25 link, as a
+/// NET/ROM circuit and as a ROSE call.  A failure names its seed and
+/// the protocol.
 #[test]
 #[ignore = "tools/sim.sh runs the seeds"]
 fn seeds() {
@@ -142,6 +143,9 @@ fn seeds() {
         }
         if let Err(failure) = check(seed, &run(seed, faulty_netrom(40))) {
             panic!("{failure} (NET/ROM)");
+        }
+        if let Err(failure) = check(seed, &run(seed, faulty_rose(40))) {
+            panic!("{failure} (ROSE)");
         }
     }
 }
@@ -194,7 +198,7 @@ fn the_first_circuit_seeds_hold() {
 #[test]
 fn without_a_modem_reset_every_call_ends_as_its_caller_ends_it() {
     for seed in 0..16 {
-        for plan in [faulty(40), faulty_netrom(40)] {
+        for plan in [faulty(40), faulty_netrom(40), faulty_rose(40)] {
             let outcome = run(
                 seed,
                 Plan {
@@ -220,6 +224,46 @@ fn without_a_modem_reset_every_call_ends_as_its_caller_ends_it() {
     }
 }
 
+/// [`clean`], the call a ROSE call between the stations' switches.
+fn clean_rose(pieces: u32) -> Plan {
+    Plan {
+        protocol: Protocol::Rose,
+        ..clean(pieces)
+    }
+}
+
+/// [`faulty`], the call a ROSE call between the stations' switches.
+fn faulty_rose(pieces: u32) -> Plan {
+    Plan {
+        protocol: Protocol::Rose,
+        ..faulty(pieces)
+    }
+}
+
+#[test]
+fn a_clean_channel_carries_a_rose_call_everything_both_ways_and_leaves_nothing_behind() {
+    let outcome = run(7, clean_rose(50));
+    assert_eq!(outcome.heard[1], (0..50).collect::<Vec<u32>>());
+    assert_eq!(
+        outcome.heard[0],
+        (1_000_000..1_000_050).collect::<Vec<u32>>()
+    );
+    assert_eq!(
+        outcome.closed,
+        [Some(session::Closed::Normal), Some(session::Closed::Normal)]
+    );
+    assert_eq!(outcome.left, [(0, 0), (0, 0)]);
+    assert_eq!(check(7, &outcome), Ok(()));
+}
+
+/// A few ROSE seeds on every build; tools/sim.sh runs hundreds.
+#[test]
+fn the_first_rose_seeds_hold() {
+    for seed in 0..16 {
+        let outcome = run(seed, faulty_rose(40));
+        assert_eq!(check(seed, &outcome), Ok(()));
+    }
+}
 /// An I-frame from N7LEM to NJ7P at modulo 128: N(S) 5, N(R) 3, no
 /// poll, no layer 3, and the piece 1.
 const MOD128_I: [u8; 21] = [
