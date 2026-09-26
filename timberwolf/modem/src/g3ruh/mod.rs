@@ -67,11 +67,9 @@ impl ZeroCrossing {
             self.last_sample = filtered;
 
             if crossed {
-                if self.phase < 0.5 {
-                    self.phase += self.phase * self.dpll_correction;
-                } else {
-                    self.phase -= (1.0 - self.phase) * self.dpll_correction;
-                }
+                // A transition belongs at mid-bit, phase 0.5: pull toward it
+                // by a fraction of the distance, as the AFSK DPLL does.
+                self.phase += (0.5 - self.phase) * self.dpll_correction;
             }
 
             self.phase += self.phase_inc;
@@ -428,10 +426,34 @@ mod properties {
     /// The roll-off of the G3RUH pulse, its transmit and receive RRC
     /// filters together.
     const ROLLOFF: f64 = 0.5;
-    /// Bits the loop takes to lock.
     /// The 1010 preamble ahead of the data, in symbols.
     const PREAMBLE: usize = 64;
+    /// Bits the loop takes to lock.
     const LOCK: usize = PREAMBLE;
+
+    /// The demodulator, handed `bits` starting `phase` of a bit before its
+    /// sampling instant and `rate_error` fast.
+    fn recover(bits: &[bool], phase: f64, rate_error: f64) -> Vec<bool> {
+        let clock = Clock {
+            samples_per_symbol: 48000.0 / f64::from(BAUD_RATE_9600),
+            phase,
+            rate_error,
+        };
+        let levels: Vec<f32> = bits
+            .iter()
+            .map(|&bit| if bit { 1.0 } else { -1.0 })
+            .collect();
+        G3ruh9600Demod::new(48000.0).process(&clock.raised_cosine(&levels, ROLLOFF))
+    }
+
+    #[test]
+    fn a_stream_starting_late_in_the_bit_and_running_slow_locks() {
+        let bits: Vec<bool> = (0..PREAMBLE)
+            .map(|i| i % 2 == 0)
+            .chain((0..300).map(|i| (i * 7 + 3) % 11 < 5))
+            .collect();
+        assert_eq!(locked(&recover(&bits, 0.926, -0.002), &bits, LOCK), Ok(()));
+    }
 
     proptest! {
         #![proptest_config(strategy::config())]
@@ -442,13 +464,7 @@ mod properties {
             rate_error in -RATE_ERROR..=RATE_ERROR,
             bits in clocked_bits(PREAMBLE, 6, 300),
         ) {
-            let clock = Clock {
-                samples_per_symbol: 48000.0 / f64::from(BAUD_RATE_9600),
-                phase,
-                rate_error,
-            };
-            let levels: Vec<f32> = bits.iter().map(|&bit| if bit { 1.0 } else { -1.0 }).collect();
-            let recovered = G3ruh9600Demod::new(48000.0).process(&clock.raised_cosine(&levels, ROLLOFF));
+            let recovered = recover(&bits, phase, rate_error);
             prop_assert_eq!(locked(&recovered, &bits, LOCK), Ok(()));
         }
     }
