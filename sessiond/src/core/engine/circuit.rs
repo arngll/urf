@@ -239,4 +239,30 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    #[ignore = "usrv-6so.191"]
+    fn a_close_with_no_reason_is_the_engine_failing() {
+        let close = Close { reason: 0, detail: "gone".to_owned() };
+        assert_eq!(
+            ended(&close),
+            Received::Closed(transport::Close {
+                reason: transport::Reason::EngineFailure,
+                detail: "the engine named no close reason".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    #[ignore = "usrv-6so.191"]
+    fn a_close_with_an_unknown_reason_is_the_engine_failing() {
+        let close = Close { reason: 99, detail: "gone".to_owned() };
+        assert_eq!(
+            ended(&close),
+            Received::Closed(transport::Close {
+                reason: transport::Reason::EngineFailure,
+                detail: "the engine named close reason 99, which is not one".to_owned(),
+            })
+        );
+    }
 }
