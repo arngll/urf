@@ -649,3 +649,90 @@ async fn session_survives_gateway_abort_then_commands() {
         "the refused connect, then PORTS, then BYE"
     );
 }
+
+fn talking_session(io: &mut MockIo, initial: mode::Next) -> Session {
+    use crate::core::services::{chat as chat_service, convers as convers_service};
+    let (ts, cancel) = spawn_station();
+    let connector: std::sync::Arc<dyn crate::core::transport::Connector> =
+        std::sync::Arc::new(crate::core::transport::Unattached);
+    let chat = chat_service::spawn_chat_task(
+        crate::chat::Config {
+            enabled: true,
+            node_id: id("N7LEM"),
+            node_alias: None,
+            welcome_msg: String::new(),
+            links: Vec::new(),
+        },
+        connector.clone(),
+        cancel.clone(),
+    );
+    let convers = convers_service::spawn(
+        &crate::types::config::ConversConfig::default(),
+        &id("N7LEM"),
+        &connector,
+        cancel,
+    );
+    let services = crate::apps::ServiceHandles {
+        chat: Some(chat),
+        convers: Some(convers),
+        ..Default::default()
+    };
+    let modes = std::sync::Arc::new(crate::apps::app_modes(
+        &ts.station_view(),
+        &ts.engine_handles(),
+        &ts.store_handles(),
+        &services,
+        &ts.auth,
+    ));
+    let state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
+    Session::new(io.take_tty(), state, ts.maker(), modes, initial)
+}
+
+#[tokio::test]
+async fn a_caller_who_came_from_the_node_leaves_chat_for_the_node() {
+    let mut io = MockIo::with_input(vec!["CHAT", "/B", "BYE"]);
+    let mut session = talking_session(&mut io, mode::Next::Node);
+    session.run().await;
+    assert_eq!(
+        io.take_output().await,
+        [
+            "N7LEM > ",
+            "Hello W1AW, welcome to N7LEM chat\nType /H for help\nUsers:\n  W1AW\n",
+            "N7LEM > ",
+            "73 de noded\n"
+        ]
+    );
+}
+
+async fn dialed(initial: mode::Next, lines: &[&str]) -> Vec<String> {
+    let mut io = MockIo::new();
+    for line in lines {
+        io.push_input(line);
+    }
+    let mut session = talking_session(&mut io, initial);
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(30), session.run()).await;
+    let said = io.take_output().await;
+    assert_eq!(ended, Ok(()), "the session hangs up: {said:?}");
+    said
+}
+
+#[tokio::test]
+#[ignore]
+async fn a_caller_who_dialed_chat_and_leaves_is_hung_up() {
+    assert_eq!(
+        dialed(mode::Next::Chat, &["/B"]).await,
+        ["Hello W1AW, welcome to N7LEM chat\nType /H for help\nUsers:\n  W1AW\n"]
+    );
+}
+
+#[tokio::test]
+#[ignore]
+async fn a_caller_who_dialed_convers_and_quits_is_hung_up() {
+    assert_eq!(
+        dialed(mode::Next::ConversAddress, &["/name W1AW", "/quit"]).await,
+        [
+            "CONVERS.  Type /name <yours> before you speak, /? for help.\r\n",
+            "*** You are W1AW on channel 0.\r\n"
+        ]
+    );
+}
