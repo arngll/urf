@@ -100,6 +100,16 @@ instead of fixing it, so the gate never edits the tree it measures.
 `tools/lint-test.sh` runs the check on a fixture crate with one unformatted
 file holding a needless `return`, and requires the file unchanged, a blocked
 report and exactly the `clippy::needless_return` and `rustfmt` diagnostics.
+`tools/lint.sh` finds the tree from its own path, not from git, so it runs
+in a jj workspace, which has a `.jj` directory and no `.git`.  `cargo clippy
+--fix` refuses a tree with no version control, so there lint.sh passes
+`--allow-no-vcs`: jj snapshots the working copy, so the fix can be undone.
+Anywhere else cargo decides.  `tools/lint-test.sh` also runs the fix on
+three copies of a fixture crate whose one function compares a length with
+zero: in a jj workspace and in a git repository the fix makes it
+`v.is_empty()` and nothing remains; in a tree with neither the fix is
+refused, the source is unchanged, and lint.sh reports `clippy::len_zero`
+and exits 2 (usrv-6so.189.63, as timberwolf-z1r.51).
 `tools/verify-build.sh` runs it as a blocking section.
 
 ## TLA+ specifications

@@ -2,14 +2,17 @@
 # lint.sh — clippy with auto-fix, rustdoc and cargo machete, then
 # report remaining diagnostics as JSON.
 # Lighter than verify-build.sh (no tests). Use for lint-only iteration.
-cd "$(git rev-parse --show-toplevel)" || exit 1
+cd "$(dirname "$0")/.." || exit 1
+
+vcs=
+if [ -d .jj ] && [ ! -e .git ]; then vcs=--allow-no-vcs; fi
 
 if [ "$1" = --check ]; then
   unformatted=$(cargo fmt --all --check --message-format short 2>&1)
   fmt_status=$?
 else
   cargo fmt --all
-  cargo clippy --fix --allow-dirty --workspace --all-targets >/dev/null 2>&1
+  cargo clippy --fix --allow-dirty $vcs --workspace --all-targets >/dev/null 2>&1
   unformatted=
   fmt_status=0
 fi
