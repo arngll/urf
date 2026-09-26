@@ -458,6 +458,7 @@ impl LinkTask {
                 outgoing = self.msg_rx.recv() => {
                     match outgoing {
                         Some(Outbound::Close) => return Ended::Dropped,
+                        Some(Outbound::Linked) => todo!(),
                         Some(Outbound::Message(msg)) => {
                             let encoded = Bytes::from(msg.encode());
                             if circuit.send(encoded).await.is_err() {
@@ -508,6 +509,7 @@ impl LinkTask {
                 msg = self.msg_rx.recv() => {
                     match msg {
                         Some(Outbound::Close) => {}
+                        Some(Outbound::Linked) => todo!(),
                         Some(Outbound::Message(m)) => {
                             if self.outbox.len() >= LINK_OUTBOX_CAPACITY {
                                 self.outbox.pop_front();
@@ -995,6 +997,30 @@ mod tests {
         force: &Arc<Notify>,
     ) -> LinkTask {
         link_task(test_connector().0, mpsc::channel(1).0, cancel, msg_rx, force)
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[ignore]
+    async fn the_outbox_waits_until_the_link_is_linked() {
+        let (connector, mut accept_rx) = test_connector();
+        let (msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
+        let (cmd_tx, _cmd_rx) = mpsc::channel::<Command>(64);
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let force = Arc::new(Notify::new());
+        let mut task = link_task(connector, cmd_tx, &cancel, msg_rx, &force);
+        task.outbox.push_back((Instant::now(), test_frame("stale")));
+        tokio::spawn(task.run());
+        let (_, mut far) = accept_rx.recv().await.unwrap();
+
+        msg_tx.send(Outbound::Message(LinkMessage::from("*RTL"))).await.unwrap();
+        assert_eq!(far.recv().await, Ok(Received::Data(Bytes::from_static(b"*RTL\r"))));
+
+        msg_tx.send(Outbound::Linked).await.unwrap();
+        assert_eq!(
+            far.recv().await,
+            Ok(Received::Data(Bytes::from_static(b"\x01DW1AW VK2DOT stale\r")))
+        );
+        cancel.cancel();
     }
 
     #[tokio::test(start_paused = true)]

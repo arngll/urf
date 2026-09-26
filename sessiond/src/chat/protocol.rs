@@ -129,6 +129,7 @@ impl From<&str> for LinkMessage {
 pub(crate) enum Outbound {
     Message(LinkMessage),
     Close,
+    Linked,
 }
 
 impl LinkMessage {
