@@ -38,17 +38,11 @@ impl ClockRecovery {
         self.last_sample = sample;
 
         if crossed {
-            // Nudge phase toward the ideal transition point (0.0 / 1.0 boundary).
-            // The phase error is the distance from the nearest boundary.
-            // If phase < 0.5, we are early — transition happened before mid-bit,
-            //   error = phase, push forward.
-            // If phase >= 0.5, we are late — transition happened after mid-bit,
-            //   error = 1.0 - phase, pull back.
-            if self.phase < 0.5 {
-                self.phase += self.phase * self.phase_correction;
-            } else {
-                self.phase -= (1.0 - self.phase) * self.phase_correction;
-            }
+            // The loop samples as the phase wraps, so a transition belongs
+            // at mid-bit, phase 0.5.  Pull the phase toward it by a fraction
+            // of its distance, as Dire Wolf's DPLL does: a transition at the
+            // sampling instant is the furthest off and moves the most.
+            self.phase += (0.5 - self.phase) * self.phase_correction;
         }
 
         self.phase += self.phase_inc;
@@ -183,16 +177,51 @@ mod properties {
     use crate::strategy::{self, Clock, clocked_bits, locked};
 
     /// The largest rate error the loop holds, as a fraction of the baud rate.
-    const RATE_ERROR: f64 = 0.002;
+    const RATE_ERROR: f64 = 0.01;
     /// The roll-off of the pulses the loop is handed.
     const ROLLOFF: f64 = 1.0;
-    /// Bits the loop takes to lock.
-    /// How far, as a fraction of a bit, the first transitions fall from
-    /// the instant the loop samples at.
-    const CLEAR_OF_SAMPLING: f64 = 0.05;
     /// The 1010 preamble ahead of the data, in symbols.
     const PREAMBLE: usize = 64;
+    /// Bits the loop takes to lock.
     const LOCK: usize = PREAMBLE;
+
+    /// The loop at `sample_rate` and `correction`, handed `bits` starting
+    /// `phase` of a bit before its sampling instant and `rate_error` fast.
+    fn recover(
+        sample_rate: f32,
+        correction: f32,
+        bits: &[bool],
+        phase: f64,
+        rate_error: f64,
+    ) -> Vec<bool> {
+        let clock = Clock {
+            samples_per_symbol: f64::from(sample_rate / BAUD_RATE),
+            phase,
+            rate_error,
+        };
+        let levels: Vec<f32> = bits
+            .iter()
+            .map(|&bit| if bit { 1.0 } else { -1.0 })
+            .collect();
+        let mut recovery = ClockRecovery::new(sample_rate, BAUD_RATE, correction);
+        clock
+            .raised_cosine(&levels, ROLLOFF)
+            .into_iter()
+            .filter_map(|sample| recovery.push_sample(sample))
+            .collect()
+    }
+
+    #[test]
+    fn a_transition_at_the_sampling_instant_is_corrected() {
+        let bits: Vec<bool> = (0..PREAMBLE)
+            .map(|i| i % 2 == 0)
+            .chain((0..300).map(|i| (i * 7 + 3) % 11 < 5))
+            .collect();
+        assert_eq!(
+            locked(&recover(48000.0, 0.05, &bits, 0.006, 36e-6), &bits, LOCK),
+            Ok(())
+        );
+    }
 
     proptest! {
         #![proptest_config(strategy::config())]
@@ -201,22 +230,11 @@ mod properties {
         fn the_loop_locks_to_any_phase_within_its_rate_error(
             sample_rate in prop::sample::select(vec![22050.0f32, 44100.0, 48000.0]),
             correction in 0.05f32..=0.1,
-            phase in CLEAR_OF_SAMPLING..=1.0 - CLEAR_OF_SAMPLING,
+            phase in 0.0f64..1.0,
             rate_error in -RATE_ERROR..=RATE_ERROR,
             bits in clocked_bits(PREAMBLE, 6, 300),
         ) {
-            let clock = Clock {
-                samples_per_symbol: f64::from(sample_rate / BAUD_RATE),
-                phase,
-                rate_error,
-            };
-            let levels: Vec<f32> = bits.iter().map(|&bit| if bit { 1.0 } else { -1.0 }).collect();
-            let mut recovery = ClockRecovery::new(sample_rate, BAUD_RATE, correction);
-            let recovered: Vec<bool> = clock
-                .raised_cosine(&levels, ROLLOFF)
-                .into_iter()
-                .filter_map(|sample| recovery.push_sample(sample))
-                .collect();
+            let recovered = recover(sample_rate, correction, &bits, phase, rate_error);
             prop_assert_eq!(locked(&recovered, &bits, LOCK), Ok(()));
         }
     }
