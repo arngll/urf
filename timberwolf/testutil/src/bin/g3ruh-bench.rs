@@ -9,7 +9,7 @@ use hound::WavReader;
 use std::collections::HashSet;
 use twl2::hdlc::HdlcDecoder;
 use twmodem::g3ruh::descrambler::G3ruhDescrambler;
-use twmodem::g3ruh::{G3ruh9600Demod, G3ruh9600DemodBuilder, TimingRecovery};
+use twmodem::g3ruh::{G3ruh9600Demod, G3ruh9600DemodBuilder};
 use twmodem::nrzi::NrziDecoder;
 
 const MAX_FRAME: usize = 4096;
@@ -66,33 +66,6 @@ fn configs() -> Vec<DemodConfig> {
                 G3ruh9600DemodBuilder::new(sr)
                     .matched_rrc(true)
                     .dpll_correction(0.03)
-                    .build()
-            },
-        },
-        // Mueller & Müller timing recovery variants.
-        DemodConfig {
-            name: "mm",
-            build: |sr| {
-                G3ruh9600DemodBuilder::new(sr)
-                    .timing(TimingRecovery::MuellerMuller)
-                    .build()
-            },
-        },
-        DemodConfig {
-            name: "mm-slow",
-            build: |sr| {
-                G3ruh9600DemodBuilder::new(sr)
-                    .timing(TimingRecovery::MuellerMuller)
-                    .mm_gains(0.05, 0.0001)
-                    .build()
-            },
-        },
-        DemodConfig {
-            name: "mm-fast",
-            build: |sr| {
-                G3ruh9600DemodBuilder::new(sr)
-                    .timing(TimingRecovery::MuellerMuller)
-                    .mm_gains(0.15, 0.0003)
                     .build()
             },
         },

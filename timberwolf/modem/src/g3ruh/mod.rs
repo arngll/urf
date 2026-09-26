@@ -16,13 +16,11 @@
 //!   data bits -> scramble -> NRZ baseband -> RRC pulse shaping -> audio samples.
 
 pub mod descrambler;
-mod mueller_muller;
 mod polyphase;
 pub mod rrc_filter;
 pub mod tx;
 
 use crate::dc_block::DcBlocker;
-use mueller_muller::MuellerMuller;
 use polyphase::PolyphaseInterpolator;
 use rrc_filter::RrcFilter;
 
@@ -44,27 +42,46 @@ pub(crate) const BAUD_RATE_9600: f32 = 9600.0;
 /// Default DPLL phase correction factor.
 const DEFAULT_DPLL_CORRECTION: f32 = 0.08;
 
-/// Timing recovery algorithm selection.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum TimingRecovery {
-    /// Zero-crossing DPLL with polyphase 3x upsampling (default).
-    ZeroCrossing,
-    /// Mueller & Müller symbol-rate timing recovery.
-    MuellerMuller,
+/// Zero-crossing DPLL at 3x the sample rate, after a single-pole lowpass.
+struct ZeroCrossing {
+    interp: PolyphaseInterpolator,
+    phase: f32,
+    phase_inc: f32,
+    last_sample: f32,
+    lpf_state: f32,
+    lpf_alpha: f32,
+    dpll_correction: f32,
 }
 
-/// Internal timing recovery implementation.
-enum TimingImpl {
-    ZeroCrossing {
-        interp: PolyphaseInterpolator,
-        phase: f32,
-        phase_inc: f32,
-        last_sample: f32,
-        lpf_state: f32,
-        lpf_alpha: f32,
-        dpll_correction: f32,
-    },
-    MuellerMuller(MuellerMuller),
+impl ZeroCrossing {
+    /// Feed one sample, pushing each symbol the clock fires on.
+    fn push(&mut self, sample: f32, symbols: &mut Vec<(bool, f32)>) {
+        let mut interp_out = [0.0f32; UPSAMPLE];
+        self.interp.interpolate(sample, &mut interp_out);
+
+        for &s in &interp_out {
+            self.lpf_state += self.lpf_alpha * (s - self.lpf_state);
+            let filtered = self.lpf_state;
+
+            let crossed = (self.last_sample >= 0.0) != (filtered >= 0.0);
+            self.last_sample = filtered;
+
+            if crossed {
+                if self.phase < 0.5 {
+                    self.phase += self.phase * self.dpll_correction;
+                } else {
+                    self.phase -= (1.0 - self.phase) * self.dpll_correction;
+                }
+            }
+
+            self.phase += self.phase_inc;
+
+            if self.phase >= 1.0 {
+                self.phase -= 1.0;
+                symbols.push((filtered >= 0.0, filtered.abs()));
+            }
+        }
+    }
 }
 
 /// Default lowpass filter coefficient (tuned empirically, optimal 0.20-0.26).
@@ -76,8 +93,6 @@ pub struct G3ruh9600DemodBuilder {
     dpll_correction: f32,
     lpf_alpha: f32,
     start_phase: f32,
-    timing: TimingRecovery,
-    mm_kp_ki: Option<(f32, f32)>,
     matched_rrc: bool,
 }
 
@@ -89,8 +104,6 @@ impl G3ruh9600DemodBuilder {
             dpll_correction: DEFAULT_DPLL_CORRECTION,
             lpf_alpha: DEFAULT_LPF_ALPHA,
             start_phase: 0.0,
-            timing: TimingRecovery::ZeroCrossing,
-            mm_kp_ki: None,
             matched_rrc: false,
         }
     }
@@ -119,44 +132,17 @@ impl G3ruh9600DemodBuilder {
         self
     }
 
-    /// Set the timing recovery algorithm.
-    pub fn timing(mut self, timing: TimingRecovery) -> Self {
-        self.timing = timing;
-        self
-    }
-
-    /// Override the Mueller & Muller PI loop gains.
-    ///
-    /// Only takes effect when `timing` is set to `MuellerMuller`.
-    pub fn mm_gains(mut self, kp: f32, ki: f32) -> Self {
-        self.mm_kp_ki = Some((kp, ki));
-        self
-    }
-
     /// Build the configured demodulator.
     pub fn build(self) -> G3ruh9600Demod {
-        let timing = match self.timing {
-            TimingRecovery::ZeroCrossing => {
-                let upsampled_rate = self.sample_rate * UPSAMPLE as f32;
-                TimingImpl::ZeroCrossing {
-                    interp: PolyphaseInterpolator::new(UPSAMPLE, INTERP_TAPS, self.sample_rate),
-                    phase: self.start_phase,
-                    phase_inc: BAUD_RATE_9600 / upsampled_rate,
-                    last_sample: 0.0,
-                    lpf_state: 0.0,
-                    lpf_alpha: self.lpf_alpha,
-                    dpll_correction: self.dpll_correction,
-                }
-            }
-            TimingRecovery::MuellerMuller => {
-                let mm = match self.mm_kp_ki {
-                    Some((kp, ki)) => {
-                        MuellerMuller::with_gains(self.sample_rate, BAUD_RATE_9600, kp, ki)
-                    }
-                    None => MuellerMuller::new(self.sample_rate, BAUD_RATE_9600),
-                };
-                TimingImpl::MuellerMuller(mm)
-            }
+        let upsampled_rate = self.sample_rate * UPSAMPLE as f32;
+        let timing = ZeroCrossing {
+            interp: PolyphaseInterpolator::new(UPSAMPLE, INTERP_TAPS, self.sample_rate),
+            phase: self.start_phase,
+            phase_inc: BAUD_RATE_9600 / upsampled_rate,
+            last_sample: 0.0,
+            lpf_state: 0.0,
+            lpf_alpha: self.lpf_alpha,
+            dpll_correction: self.dpll_correction,
         };
         let matched_rrc = if self.matched_rrc {
             Some(RrcFilter::new(
@@ -184,7 +170,7 @@ impl G3ruh9600DemodBuilder {
 pub struct G3ruh9600Demod {
     dc_block: DcBlocker,
     matched_rrc: Option<RrcFilter>,
-    timing: TimingImpl,
+    timing: ZeroCrossing,
 }
 
 impl G3ruh9600Demod {
@@ -220,48 +206,7 @@ impl G3ruh9600Demod {
                 Some(rrc) => rrc.process(dc_removed),
                 None => dc_removed,
             };
-            match &mut self.timing {
-                TimingImpl::ZeroCrossing {
-                    interp,
-                    phase,
-                    phase_inc,
-                    last_sample,
-                    lpf_state,
-                    lpf_alpha,
-                    dpll_correction,
-                } => {
-                    let mut interp_out = [0.0f32; UPSAMPLE];
-                    interp.interpolate(sample, &mut interp_out);
-
-                    for &s in &interp_out {
-                        *lpf_state += *lpf_alpha * (s - *lpf_state);
-                        let filtered = *lpf_state;
-
-                        let crossed = (*last_sample >= 0.0) != (filtered >= 0.0);
-                        *last_sample = filtered;
-
-                        if crossed {
-                            if *phase < 0.5 {
-                                *phase += *phase * *dpll_correction;
-                            } else {
-                                *phase -= (1.0 - *phase) * *dpll_correction;
-                            }
-                        }
-
-                        *phase += *phase_inc;
-
-                        if *phase >= 1.0 {
-                            *phase -= 1.0;
-                            symbols.push((filtered >= 0.0, filtered.abs()));
-                        }
-                    }
-                }
-                TimingImpl::MuellerMuller(mm) => {
-                    if let Some(symbol) = mm.push_sample(sample) {
-                        symbols.push((symbol, sample.abs()));
-                    }
-                }
-            }
+            self.timing.push(sample, &mut symbols);
         }
 
         symbols

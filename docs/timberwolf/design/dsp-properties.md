@@ -130,7 +130,7 @@ eight symbols before the end, which a demodulator's delay holds back.
 | Loop | Pulse roll-off | Rate error | Correct from |
 |------|----------------|------------|--------------|
 | AFSK DPLL (`afsk::clock_recovery`, the pipeline's), correction 0.05 to 0.1 at 22050, 44100 and 48000 Hz | 1 | ±1% | symbol 64 |
-| G3RUH zero-crossing loop (`G3ruh9600Demod` default) at 48 kHz | 0.5 | ±0.2% | symbol 64 |
+| G3RUH zero-crossing loop (`G3ruh9600Demod`) at 48 kHz | 0.5 | ±0.2% | symbol 64 |
 | PSK decision-directed loop (`psk::timing`), 3 to 30 samples a symbol, both rails | 0.25 | ±0.5% | symbol 96 |
 
 The AFSK DPLL pulls the phase at a transition toward mid-bit by its
@@ -138,6 +138,5 @@ correction times the distance, as Dire Wolf's DPLL does, so a
 transition at the sampling instant, the furthest off, moves the most.
 A worked example holds it at the case that once slipped: 48 kHz,
 correction 0.05, a stream starting 0.006 of a bit from the sampling
-instant and running 36 ppm fast. `psk::gardner` and the G3RUH
-Mueller-Muller loop have no production caller and no property
-(timberwolf-z1r.54).
+instant and running 36 ppm fast. `psk::gardner` has no production
+caller and no property (timberwolf-z1r.54).

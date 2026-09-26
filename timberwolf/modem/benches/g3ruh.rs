@@ -9,7 +9,7 @@
 use criterion::{Criterion, black_box, criterion_group, criterion_main};
 
 use twmodem::g3ruh::rrc_filter::RrcFilter;
-use twmodem::g3ruh::{G3ruh9600Demod, G3ruh9600DemodBuilder, TimingRecovery};
+use twmodem::g3ruh::{G3ruh9600Demod, G3ruh9600DemodBuilder};
 
 const SR: f32 = 48000.0;
 const BAUD: f32 = 9600.0;
@@ -55,33 +55,6 @@ fn bench_demod_zc_rrc(c: &mut Criterion) {
     // ZC + matched RRC.  Delta from demod_zc = RRC filter cost.
     c.bench_function("g3ruh/demod_zc_rrc_1024", |b| {
         let mut d = G3ruh9600DemodBuilder::new(SR).matched_rrc(true).build();
-        b.iter(|| black_box(d.process(&samples)));
-    });
-}
-
-fn bench_demod_mm(c: &mut Criterion) {
-    let samples = g3ruh_chunk(CHUNK);
-
-    // Mueller & Müller: DC block + M&M (no polyphase, no DPLL).
-    // Delta from demod_zc = polyphase + DPLL cost minus M&M cost.
-    c.bench_function("g3ruh/demod_mm_1024", |b| {
-        let mut d = G3ruh9600DemodBuilder::new(SR)
-            .timing(TimingRecovery::MuellerMuller)
-            .build();
-        b.iter(|| black_box(d.process(&samples)));
-    });
-}
-
-fn bench_demod_mm_rrc(c: &mut Criterion) {
-    let samples = g3ruh_chunk(CHUNK);
-
-    // M&M + RRC.  Compare to demod_mm for RRC cost, or to demod_zc_rrc
-    // for polyphase vs M&M timing recovery cost.
-    c.bench_function("g3ruh/demod_mm_rrc_1024", |b| {
-        let mut d = G3ruh9600DemodBuilder::new(SR)
-            .timing(TimingRecovery::MuellerMuller)
-            .matched_rrc(true)
-            .build();
         b.iter(|| black_box(d.process(&samples)));
     });
 }
@@ -141,8 +114,6 @@ criterion_group!(
     benches,
     bench_demod_zc,
     bench_demod_zc_rrc,
-    bench_demod_mm,
-    bench_demod_mm_rrc,
     bench_rrc_filter,
     bench_chunk_scaling,
     bench_dpll_correction,

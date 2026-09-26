@@ -11,7 +11,7 @@ use std::path::Path;
 use hound::WavReader;
 use twl2::hdlc::HdlcDecoder;
 use twmodem::g3ruh::descrambler::G3ruhDescrambler;
-use twmodem::g3ruh::{G3ruh9600Demod, G3ruh9600DemodBuilder, TimingRecovery};
+use twmodem::g3ruh::{G3ruh9600Demod, G3ruh9600DemodBuilder};
 use twmodem::nrzi::NrziDecoder;
 
 const MAX_FRAME: usize = 4096;
@@ -84,11 +84,6 @@ fn main() {
         ("dpll-default", |sr| G3ruh9600DemodBuilder::new(sr).build()),
         ("dpll-slow", |sr| {
             G3ruh9600DemodBuilder::new(sr).dpll_correction(0.03).build()
-        }),
-        ("mm", |sr| {
-            G3ruh9600DemodBuilder::new(sr)
-                .timing(TimingRecovery::MuellerMuller)
-                .build()
         }),
     ];
 
