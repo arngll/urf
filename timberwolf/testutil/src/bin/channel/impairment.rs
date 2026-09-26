@@ -65,7 +65,7 @@ pub(crate) fn deemphasis(samples: &[Iq], pole: f64) -> Vec<Iq> {
         .collect()
 }
 
-pub(crate) fn noise(samples: &[Iq], snr_db: f64, complex: bool) -> Vec<Iq> {
+pub(crate) fn noise(samples: &[Iq], snr_db: f64, complex: bool, _seed: u64) -> Vec<Iq> {
     if samples.is_empty() {
         return Vec::new();
     }

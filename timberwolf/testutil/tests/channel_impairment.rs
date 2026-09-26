@@ -85,8 +85,8 @@ fn deemphasis_has_the_exact_single_pole_impulse_response() {
 
 fn noise_power(complex: bool) -> (f64, f64, f64, f64) {
     let samples = vec![Iq::new(1.0, 0.0); 65536];
-    let first = impairment::noise(&samples, 10.0, complex);
-    assert_eq!(first, impairment::noise(&samples, 10.0, complex));
+    let first = impairment::noise(&samples, 10.0, complex, 42);
+    assert_eq!(first, impairment::noise(&samples, 10.0, complex, 42));
     let mut sum = [0.0; 4];
     for sample in first {
         let re = f64::from(sample.re) - 1.0;
@@ -119,4 +119,25 @@ fn complex_awgn_splits_the_requested_power_between_independent_components() {
     assert!(re.abs() < 0.004 && im.abs() < 0.004);
     assert!((rp - 0.05).abs() < 0.002, "{rp}");
     assert!((ip - 0.05).abs() < 0.002, "{ip}");
+}
+
+#[test]
+#[ignore]
+fn awgn_draws_from_the_seed_it_is_given() {
+    use rand_chacha::{ChaCha8Rng, rand_core::SeedableRng};
+    use rand_distr::{Distribution, StandardNormal};
+    let samples = vec![Iq::new(1.0, 0.0); 2];
+    let sigma = (1.0_f64 / (10.0_f64.powf(1.0) * 2.0)).sqrt() as f32;
+    for seed in [7, 42] {
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        let draws: Vec<f32> = (0..4).map(|_| StandardNormal.sample(&mut rng)).collect();
+        assert_eq!(
+            impairment::noise(&samples, 10.0, true, seed),
+            vec![
+                Iq::new(1.0 + draws[0] * sigma, draws[1] * sigma),
+                Iq::new(1.0 + draws[2] * sigma, draws[3] * sigma),
+            ],
+            "seed {seed}"
+        );
+    }
 }

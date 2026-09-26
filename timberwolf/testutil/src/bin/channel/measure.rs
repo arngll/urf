@@ -125,12 +125,12 @@ fn waveform(tx: &mut Tx, frames: &[Vec<u8>], profile: Profile) -> Result<Signal,
     Ok(signal)
 }
 
-pub(super) fn run(case: Case) -> Result<Value, String> {
+pub(super) fn run(case: Case, seed: u64) -> Result<Value, String> {
     let frames = frames();
     let sent: Vec<_> = frames.iter().map(|frame| hex(frame)).collect();
     let mut tx = Tx::new(modulation(case.profile), 48000.0);
     let mut rx = Receiver::new(case.profile);
-    let signal = super::medium::apply(waveform(&mut tx, &frames, case.profile)?, case);
+    let signal = super::medium::apply(waveform(&mut tx, &frames, case.profile)?, case, seed);
     let decoded: BTreeSet<_> = rx
         .process(&signal)?
         .into_iter()

@@ -142,3 +142,21 @@ fn full_impairment_measurements_cover_the_matrix_and_repeat_exactly() {
         }
     }
 }
+
+#[test]
+#[ignore]
+fn a_seed_argument_is_reported_and_leaves_clean_cases_alone() {
+    let channel = |args: &[&str]| -> Value {
+        let output = Command::new(env!("CARGO_BIN_EXE_channel"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let seeded = channel(&["--measure-clean", "--seed", "7"]);
+    let unseeded = channel(&["--measure-clean"]);
+    assert_eq!(seeded["seed"], 7);
+    assert_eq!(unseeded["seed"], 42);
+    assert_eq!(seeded["cases"], unseeded["cases"]);
+}

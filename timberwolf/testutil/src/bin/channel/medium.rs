@@ -3,7 +3,7 @@
 use super::{impairment, matrix::Case};
 use twmodem::{channel::Signal, iq::Iq};
 
-pub(super) fn apply(signal: Signal, case: Case) -> Signal {
+pub(super) fn apply(signal: Signal, case: Case, seed: u64) -> Signal {
     if case.snr_db.is_none() {
         return signal;
     }
@@ -25,7 +25,7 @@ pub(super) fn apply(signal: Signal, case: Case) -> Signal {
     }
     samples = impairment::drift(&samples, f64::from(case.drift_ppm));
     if let Some(snr) = case.snr_db {
-        samples = impairment::noise(&samples, f64::from(snr), complex);
+        samples = impairment::noise(&samples, f64::from(snr), complex, seed);
     }
     if complex {
         Signal::Iq(samples)
