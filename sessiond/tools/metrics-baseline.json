@@ -20713,7 +20713,7 @@
     },
     {
       "code_lines": 16,
-      "cognitive_complexity": 3,
+      "cognitive_complexity": 5,
       "containing_type": "impl Engine",
       "cyclomatic_complexity": 6,
       "file": "chat/engine.rs",
@@ -21876,7 +21876,7 @@
       "code_lines": 7,
       "cognitive_complexity": 1,
       "containing_type": "impl Life",
-      "cyclomatic_complexity": 3,
+      "cyclomatic_complexity": 4,
       "file": "chat/types.rs",
       "name": "answered",
       "root": "src"
@@ -21930,7 +21930,7 @@
       "code_lines": 8,
       "cognitive_complexity": 1,
       "containing_type": "impl Life",
-      "cyclomatic_complexity": 4,
+      "cyclomatic_complexity": 5,
       "file": "chat/types.rs",
       "name": "lost",
       "root": "src"
@@ -21939,7 +21939,7 @@
       "code_lines": 8,
       "cognitive_complexity": 1,
       "containing_type": "impl Life",
-      "cyclomatic_complexity": 4,
+      "cyclomatic_complexity": 5,
       "file": "chat/types.rs",
       "name": "name",
       "root": "src"
@@ -21948,7 +21948,7 @@
       "code_lines": 8,
       "cognitive_complexity": 1,
       "containing_type": "impl Life",
-      "cyclomatic_complexity": 4,
+      "cyclomatic_complexity": 5,
       "file": "chat/types.rs",
       "name": "session_up",
       "root": "src"
@@ -26907,7 +26907,7 @@
       "code_lines": 76,
       "cognitive_complexity": 12,
       "containing_type": "",
-      "cyclomatic_complexity": 18,
+      "cyclomatic_complexity": 19,
       "file": "core/services/chat.rs",
       "name": "handle_command",
       "root": "src"
@@ -26932,7 +26932,7 @@
     },
     {
       "code_lines": 7,
-      "cognitive_complexity": 0,
+      "cognitive_complexity": 1,
       "containing_type": "",
       "cyclomatic_complexity": 1,
       "file": "core/services/chat.rs",
