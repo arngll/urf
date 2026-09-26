@@ -7,7 +7,6 @@
 //! Uses the `^A` + type byte wire format.
 
 use crate::types::{netrom, station};
-use winnow::ascii::multispace0;
 use winnow::binary::u8 as byte;
 use winnow::combinator::{opt, preceded};
 use winnow::error::ContextError;
@@ -67,7 +66,7 @@ pub(crate) struct Frame {
 impl Frame {
     /// Parse a raw frame from wire data.
     ///
-    /// Expected format: `\x01` + type byte + ` NODE FIELD1 FIELD2...`
+    /// Expected format: `\x01` + type byte + `NODE FIELD1 FIELD2...`
     /// The trailing `\r` should already be stripped.
     pub(crate) fn parse(data: &[u8]) -> Option<Self> {
         let mut input = data;
@@ -76,12 +75,10 @@ impl Frame {
             .ok()?;
         let text = std::str::from_utf8(input).ok()?.trim_end_matches('\r');
         let mut input = text;
-        let (node, fields): (&str, Option<&str>) = preceded(
-            multispace0,
-            (take_till::<_, _, ContextError>(1.., ' '), opt(preceded(' ', rest))),
-        )
-        .parse_next(&mut input)
-        .ok()?;
+        let (node, fields): (&str, Option<&str>) =
+            (take_till::<_, _, ContextError>(1.., ' '), opt(preceded(' ', rest)))
+                .parse_next(&mut input)
+                .ok()?;
         let fields = fields.map(|fields| frame_type.parse_fields(fields));
         let node = station::Id::parse(node).ok()?;
         Some(Self { frame_type, node, fields: fields.unwrap_or_default() })
@@ -92,7 +89,6 @@ impl Frame {
         let mut out = Vec::new();
         out.push(FORMAT);
         out.push(u8::from(self.frame_type));
-        out.push(b' ');
         out.extend_from_slice(self.node.to_string().as_bytes());
         for field in &self.fields {
             out.push(b' ');
@@ -271,7 +267,7 @@ mod tests {
 
     #[test]
     fn parse_join_frame() {
-        let data = b"\x01J MYNODE USER1 John Sydney";
+        let data = b"\x01JMYNODE USER1 John Sydney";
         let frame = Frame::parse(data).unwrap();
         assert_eq!(frame.frame_type, FrameType::Join);
         assert_eq!(frame.node.to_string(), "MYNODE");
@@ -280,7 +276,7 @@ mod tests {
 
     #[test]
     fn parse_leave_frame() {
-        let data = b"\x01L MYNODE USER1 John Sydney";
+        let data = b"\x01LMYNODE USER1 John Sydney";
         let frame = Frame::parse(data).unwrap();
         assert_eq!(frame.frame_type, FrameType::Leave);
         assert_eq!(frame.node.to_string(), "MYNODE");
@@ -288,7 +284,7 @@ mod tests {
 
     #[test]
     fn parse_data_frame() {
-        let data = b"\x01D MYNODE USER1 Hello world!";
+        let data = b"\x01DMYNODE USER1 Hello world!";
         let frame = Frame::parse(data).unwrap();
         assert_eq!(frame.frame_type, FrameType::Data);
         assert_eq!(frame.node.to_string(), "MYNODE");
@@ -297,7 +293,7 @@ mod tests {
 
     #[test]
     fn parse_send_frame() {
-        let data = b"\x01S MYNODE FROM TO message text";
+        let data = b"\x01SMYNODE FROM TO message text";
         let frame = Frame::parse(data).unwrap();
         assert_eq!(frame.frame_type, FrameType::Send);
         assert_eq!(frame.fields[0], "FROM");
@@ -306,7 +302,7 @@ mod tests {
 
     #[test]
     fn parse_topic_frame() {
-        let data = b"\x01T MYNODE USER1 General";
+        let data = b"\x01TMYNODE USER1 General";
         let frame = Frame::parse(data).unwrap();
         assert_eq!(frame.frame_type, FrameType::Topic);
         assert_eq!(frame.fields, vec!["USER1", "General"]);
@@ -314,7 +310,7 @@ mod tests {
 
     #[test]
     fn parse_node_link_frame() {
-        let data = b"\x01N MYNODE REMOTE ALIAS v1.0";
+        let data = b"\x01NMYNODE REMOTE ALIAS v1.0";
         let frame = Frame::parse(data).unwrap();
         assert_eq!(frame.frame_type, FrameType::NodeLink);
         assert_eq!(frame.fields, vec!["REMOTE", "ALIAS", "v1.0"]);
@@ -322,7 +318,7 @@ mod tests {
 
     #[test]
     fn parse_node_unlink_frame() {
-        let data = b"\x01Q MYNODE REMOTE";
+        let data = b"\x01QMYNODE REMOTE";
         let frame = Frame::parse(data).unwrap();
         assert_eq!(frame.frame_type, FrameType::NodeUnlink);
         assert_eq!(frame.fields, vec!["REMOTE"]);
@@ -330,28 +326,28 @@ mod tests {
 
     #[test]
     fn parse_keepalive_frame() {
-        let data = b"\x01K MYNODE REMOTE v1.0";
+        let data = b"\x01KMYNODE REMOTE v1.0";
         let frame = Frame::parse(data).unwrap();
         assert_eq!(frame.frame_type, FrameType::Keepalive);
     }
 
     #[test]
     fn parse_poll_frame() {
-        let data = b"\x01P MYNODE REMOTE";
+        let data = b"\x01PMYNODE REMOTE";
         let frame = Frame::parse(data).unwrap();
         assert_eq!(frame.frame_type, FrameType::Poll);
     }
 
     #[test]
     fn parse_poll_resp_frame() {
-        let data = b"\x01R MYNODE REMOTE";
+        let data = b"\x01RMYNODE REMOTE";
         let frame = Frame::parse(data).unwrap();
         assert_eq!(frame.frame_type, FrameType::PollResp);
     }
 
     #[test]
     fn parse_user_info_frame() {
-        let data = b"\x01I MYNODE USER1 John Sydney";
+        let data = b"\x01IMYNODE USER1 John Sydney";
         let frame = Frame::parse(data).unwrap();
         assert_eq!(frame.frame_type, FrameType::UserInfo);
     }
@@ -395,16 +391,15 @@ mod tests {
 
     #[test]
     fn reject_bad_format_byte() {
-        assert!(Frame::parse(b"\x02J NODE").is_none());
+        assert!(Frame::parse(b"\x02JNODE").is_none());
     }
 
     #[test]
     fn reject_unknown_type() {
-        assert!(Frame::parse(b"\x01Z NODE").is_none());
+        assert!(Frame::parse(b"\x01ZNODE").is_none());
     }
 
     #[test]
-    #[ignore]
     fn a_frame_is_written_as_linbpq_writes_it() {
         assert_eq!(
             frame_join(&id("N7LEM"), &id("W1AW"), "Hiram", "CT").encode(),
@@ -413,7 +408,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_frame_is_read_only_as_linbpq_writes_it() {
         assert_eq!(
             Frame::parse(b"\x01DN7LEM W1AW Hello there"),

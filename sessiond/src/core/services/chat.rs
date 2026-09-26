@@ -983,7 +983,7 @@ mod tests {
         else {
             panic!("data should arrive at the far end");
         };
-        assert_eq!(&data[..], b"\x01D W1AW VK2DOT hello bridge\r");
+        assert_eq!(&data[..], b"\x01DW1AW VK2DOT hello bridge\r");
 
         cancel.cancel();
         let disconnected = bridge.await.unwrap();
