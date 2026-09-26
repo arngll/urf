@@ -53,6 +53,18 @@ in each file, inside one test module or outside all of them, and none of
 the six is a test module's attribute or `mod` line. A duplicated block
 of test code counts; a match that only reaches across a header does not.
 
+Nor does a match that is mostly closing delimiters.  The analyzer
+matches any six lines that agree, and a line that is only `}`, `)` or
+`]`, with at most a `;` or `,` after it, agrees with every other at the
+same indentation, so two unrelated functions that close the same depth
+of nesting at once count as a clone (usrv-6so.189.64).  The wrapper
+lists each file's closing lines in the analyzer's numbering and counts
+a pair only when at least half of its lines are something else.
+`tools/metrics-test.sh` holds a fixture of two functions, one of nested
+`if`s and one of `for`, `while`, `loop` and `match`, whose only shared
+lines are a run of six closing braces: it counts no clone, and a
+duplicated six-line function, the last line its `}`, still counts one.
+
 An ordinary check never writes the baseline. `tools/metrics.sh --rebaseline`
 creates the initial snapshot, or, after a passing comparison, records
 improvements, removes deleted functions and includes new functions within

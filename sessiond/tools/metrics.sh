@@ -68,11 +68,19 @@ while IFS= read -r file; do
         >>"$metrics_tmp/blank-lines" 2>"$metrics_tmp/error" ||
         [ $? -eq 1 ] || fail "cannot find blank lines in $file: $(cat "$metrics_tmp/error")"
 done <"$metrics_tmp/test-files"
+: >"$metrics_tmp/closing-lines"
+while IFS= read -r file; do
+    (cd "$metrics_tmp/sources" && rg -v '^\s*(//.*)?$' "$file" |
+        rg -n --no-heading '^\s*[\])}]+[;,]?\s*$') >"$metrics_tmp/closing" 2>"$metrics_tmp/error" ||
+        [ $? -eq 1 ] || fail "cannot find closing lines in $file: $(cat "$metrics_tmp/error")"
+    awk -v file="$file" '{print file ":" $0}' "$metrics_tmp/closing" >>"$metrics_tmp/closing-lines"
+done <"$metrics_tmp/files"
 if ! jq -s -S -L tools --arg analyzer "$version" \
     --slurpfile scopes "$metrics_tmp/scopes.json" \
     --slurpfile modules "$metrics_tmp/test-modules.json" \
     --rawfile blank "$metrics_tmp/blank-lines" \
-    'include "metrics"; if length != 1 then error("expected one report") else .[0] | snapshot($analyzer; $scopes[0]; test_modules($modules[0]; $blank)) end' \
+    --rawfile closing "$metrics_tmp/closing-lines" \
+    'include "metrics"; if length != 1 then error("expected one report") else .[0] | snapshot($analyzer; $scopes[0]; test_modules($modules[0]; $blank); closing_lines($closing)) end' \
     "$metrics_tmp/report.json" >"$metrics_tmp/current.json" 2>"$metrics_tmp/error"; then
     fail "invalid analysis: $(cat "$metrics_tmp/error")"
 fi

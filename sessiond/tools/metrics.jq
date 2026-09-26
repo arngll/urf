@@ -113,15 +113,26 @@ def clone_lines($modules):
       .longest = ([.longest, .run] | max)) |
   .longest;
 
-def exact_clone_blocks($modules):
-  [.duplication.clone_pairs[] | select(.clone_type == 1 and clone_lines($modules) >= 6)] | length;
+def closing_lines($raw):
+  $raw | split("\n") | map(select(length > 0) | split(":") |
+    {file: .[0], line: (.[1] | tonumber)}) |
+  group_by(.file) | map({key: .[0].file, value: map(.line)}) | from_entries;
 
-def snapshot($analyzer; $scopes; $modules):
+def mostly_code($closing):
+  (($closing[.file1] // []) as $lines |
+    [range(.line1; .line1 + .similar_lines) | select(. as $line | $lines | index($line) | not)] |
+    length) * 2 >= .similar_lines;
+
+def exact_clone_blocks($modules; $closing):
+  [.duplication.clone_pairs[] |
+    select(.clone_type == 1 and clone_lines($modules) >= 6 and mostly_code($closing))] | length;
+
+def snapshot($analyzer; $scopes; $modules; $closing):
   if .file_count != (.files | length) or (.functions | type != "array")
     then error("incomplete analyzer report") else . end |
   qualify($scopes) |
   {schema:1, analyzer:$analyzer, roots:["src", "noded", "ttylinkd"],
-   exact_clone_blocks:exact_clone_blocks($modules),
+   exact_clone_blocks:exact_clone_blocks($modules; $closing),
    functions:[.functions[] |
      (.file | split("/")) as $path |
      {root:$path[0], file:($path[1:] | join("/")), containing_type, name,
