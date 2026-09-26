@@ -23,7 +23,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::convers::protocol::Channel;
+use crate::convers::protocol::{Channel, Host};
 use crate::convers::{Conference, Id, Say};
 use crate::core::transport::{Connector, Endpoint, EngineError};
 use crate::protocol::transport::{Received, lines};
@@ -276,6 +276,11 @@ async fn deliver(
                 }
             }
             Say::ToHost(id, message) => {
+                if let Host::Loop { looped, via, .. } = &message {
+                    log::warn!(
+                        "the conference closed a link that loops: {looped} was already heard through {via}"
+                    );
+                }
                 say(reach, id, Bytes::from(message.encode())).await;
             }
             Say::Close(id) => {
