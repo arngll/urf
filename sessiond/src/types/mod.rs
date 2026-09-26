@@ -7,6 +7,7 @@ pub(crate) mod arngll;
 pub mod config;
 pub mod crypto;
 pub mod duration;
+pub(crate) mod email;
 pub mod fwd_history;
 pub(crate) mod keys;
 pub mod message;
