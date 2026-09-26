@@ -13,7 +13,7 @@
 //! and receives `Frame` or `Handshake` variants.  The bridge task at
 //! the IO boundary handles wire encoding (`\r`-delimited) and reassembly.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::num::NonZeroUsize;
 use tokio::time::Instant;
@@ -194,9 +194,9 @@ pub(crate) struct Engine {
     config: Config,
 
     /// All known users, keyed by (id, node).
-    users: HashMap<(station::Id, station::Id), User>,
+    users: BTreeMap<(station::Id, station::Id), User>,
     /// All known remote nodes, keyed by node id.
-    nodes: HashMap<station::Id, Node>,
+    nodes: BTreeMap<station::Id, Node>,
     /// Chat links (parallel to config.links).
     links: Vec<Link>,
     /// Whether /F asked for the link tasks to be woken.
@@ -233,8 +233,8 @@ impl Engine {
 
         Self {
             config,
-            users: HashMap::new(),
-            nodes: HashMap::new(),
+            users: BTreeMap::new(),
+            nodes: BTreeMap::new(),
             links,
             wake_links: false,
             local_users: HashMap::new(),
@@ -667,22 +667,46 @@ impl Engine {
 
     /// Link's L4 session disconnected. Clean up remote users/nodes from this link.
     pub(crate) fn link_disconnected(&mut self, link_id: LinkId) {
-        let link_cfg_id =
-            self.find_link(link_id).map(|l| self.config.links[l.config_index].id.clone());
-
-        if let Some(cfg_id) = link_cfg_id {
-            self.forget_node_users(&cfg_id, "link lost");
-            self.nodes.remove(&cfg_id);
-
-            // Broadcast unlink to other links
-            let frame = protocol::frame_node_unlink(&self.config.node_id, &cfg_id);
-            self.send_to_links_where(&frame, |link| link != link_id);
-        }
-
         if let Some(link) = self.find_link_mut(link_id) {
             link.life = link.life.lost();
         }
         self.link_txs.remove(&link_id);
+
+        self.link_drop(link_id);
+    }
+
+    fn link_drop(&mut self, lost: LinkId) {
+        let (gone, kept): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut self.users)
+            .into_iter()
+            .partition(|(_, user)| user.via == Via::Link(lost));
+        self.users = kept;
+        let heard: Vec<station::Id> = self
+            .nodes
+            .values()
+            .filter(|node| node.known_on(lost))
+            .map(|node| node.id.clone())
+            .collect();
+        self.tell_link_drop(gone.values(), &heard);
+        self.nodes.retain(|_, node| {
+            node.refs.remove(&lost);
+            !node.refs.is_empty()
+        });
+        for user in gone.values() {
+            let msg = format!("*** {} has left (link lost)\n", user.id);
+            self.text_tell_topic(&user.topic, &user.id, &msg);
+        }
+    }
+
+    fn tell_link_drop<'a>(&self, gone: impl Iterator<Item = &'a User>, heard: &[station::Id]) {
+        for user in gone {
+            let frame = protocol::frame_leave(&user.node, &user.id, &user.name, &user.qth);
+            self.send_to_links_where(&frame, |link| !self.known_on(&user.node, link));
+        }
+        // Broadcast unlink to other links
+        for node in heard {
+            let frame = protocol::frame_node_unlink(&self.config.node_id, node);
+            self.send_to_links_where(&frame, |link| !self.known_on(node, link));
+        }
     }
 
     /// Process incoming *RTL handshake from a link.
@@ -724,17 +748,6 @@ impl Engine {
         self.send_to_links_where(&frame, |link| link != link_id && !self.known_on(&cfg_id, link));
 
         log::info!("Chat: linked to {cfg_id}");
-    }
-
-    fn forget_node_users(&mut self, node: &station::Id, why: &str) {
-        let gone: Vec<(station::Id, station::Id)> =
-            self.users.keys().filter(|(_, at)| at == node).cloned().collect();
-        for key in gone {
-            if let Some(user) = self.users.remove(&key) {
-                let msg = format!("*** {} has left ({why})\n", user.id);
-                self.text_tell_topic(&user.topic, &user.id, &msg);
-            }
-        }
     }
 
     // ========================================================================
@@ -1409,7 +1422,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_lost_link_forgets_and_tells_the_others_of_everyone_learned_on_it() {
         let Linked2 { mut engine, links: [_, mut rx1], mut local, .. } = linked_to_two();
         heard(&mut engine, 0, protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, ""));
