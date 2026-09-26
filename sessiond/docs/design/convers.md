@@ -53,6 +53,14 @@ prefix: `?`, `bye`, `channel`, `exit`, `help`, `invite`, `links`,
 `name` is the only one a caller may use before they have given one:
 the conference asks who you are before it will let you speak.
 
+A caller who enters from the node prompt is already known by
+callsign, and is signed on under it, lower case and without the SSID,
+on channel 0, as JNOS signs on a mailbox user (`mbox_converse`).
+`name` changes it; a callsign someone here already goes by leaves the
+caller to choose one.  A circuit that reaches the conference at its
+own address is asked instead, since another host arrives that way and
+is a person to the conference until it sends the mark.
+
 ### Channels
 
 A channel is a number.  `/channel` with no argument says which one

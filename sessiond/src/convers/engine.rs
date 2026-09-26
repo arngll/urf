@@ -69,6 +69,21 @@ impl Conference {
 
     /// A caller arrived, with no name yet.
     pub(crate) fn arrived(&mut self, id: Id) -> Vec<Say> {
+        self.seat(id);
+        vec![Say::To(
+            id,
+            "CONVERS.  Type /name <yours> before you speak, /? for help.\n".to_owned(),
+        )]
+    }
+
+    pub(crate) fn signed_on(&mut self, id: Id, name: &str) -> Vec<Say> {
+        self.seat(id);
+        let mut said = vec![Say::To(id, "CONVERS.  /? for help.\n".to_owned())];
+        said.extend(self.name(id, name));
+        said
+    }
+
+    fn seat(&mut self, id: Id) {
         self.local.insert(
             id,
             Member {
@@ -78,14 +93,6 @@ impl Conference {
                 personal: String::new(),
             },
         );
-        vec![Say::To(
-            id,
-            "CONVERS.  Type /name <yours> before you speak, /? for help.\n".to_owned(),
-        )]
-    }
-
-    pub(crate) fn signed_on(&mut self, id: Id, _name: &str) -> Vec<Say> {
-        self.arrived(id)
     }
 
     /// A caller went away.
@@ -809,7 +816,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.198"]
     fn a_caller_from_the_node_is_signed_on_under_their_callsign() {
         let mut c = conference();
         assert_eq!(
@@ -845,7 +851,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.198"]
     fn a_caller_whose_callsign_is_taken_is_asked_for_a_name() {
         let mut c = conference();
         named_caller(&mut c, Id(1), "kd8qqq");
