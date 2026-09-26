@@ -15,6 +15,15 @@
 \* for each; the digipeat_*.cfg configurations are held to TLC
 \* finding it.
 \*
+\* A ROSE switch also takes a user's link by digipeater path (W2VY,
+\* "The ROSE X.25 Packet Switch", Addressing and applications): when
+\* the next unrepeated hop is one of its own and the field after it is
+\* all digits, an optional four-digit DNIC and then a network address,
+\* it answers the link as the destination and places a ROSE call to
+\* that address, rather than repeating the frame toward a field that
+\* names no station.  The code does not do this yet (ukza-831.96.75.2
+\* to .5).
+\*
 \* To check: tlc -deadlock -config digipeat.cfg digipeat
 
 EXTENDS Integers, Sequences, FiniteSets
@@ -23,16 +32,18 @@ CONSTANTS
     NumPorts,       \* Number of ports (each has its own IDs)
     PathLen,        \* Length of the digipeater path
     NumIds,         \* Total station IDs across all ports
+    Digits,         \* The IDs whose address fields are all digits
     Fault           \* The seeded bug, or "None"
 
 Faults == {"None", "ClearsH", "RepeatsAnyHop", "RepeatsPastAHop",
            "RewritesTheHop", "ConsumesAfterDeciding", "StopsEarly",
            "DeliversIncomplete", "SendsWhenForUs", "FirstHopPort",
-           "IgnoresTheSetting"}
+           "IgnoresTheSetting", "NoUserAccess"}
 
 ASSUME NumPorts >= 1
 ASSUME PathLen >= 0
 ASSUME NumIds >= 1
+ASSUME Digits \subseteq 1..NumIds
 ASSUME Fault \in Faults
 
 \* Port IDs: 1..NumPorts.  Station IDs: 1..NumIds.  0 is neither.
@@ -61,16 +72,18 @@ VARIABLES
     digipeat,       \* The input port's digipeat setting
     ui,             \* The frame is a UI frame
     answered,       \* A listener or a held link answers at dst
+    rose,           \* This station is a ROSE switch
     last_hop,       \* The last hop consumed, or NoHop
     done,           \* Routing decision complete
     delivered,      \* Frame delivered to local link
-    sent_on         \* The port the frame was retransmitted on, or NoPort
+    sent_on,        \* The port the frame was retransmitted on, or NoPort
+    taken           \* The frame was taken as a ROSE user's link
 
 \* The frame as heard and the station hearing it: no action changes them.
 given == <<heard, dst, id_to_port, our_ids, input_port, digipeat_to,
-           digipeat, ui, answered>>
+           digipeat, ui, answered, rose>>
 
-vars == <<given, path, last_hop, done, delivered, sent_on>>
+vars == <<given, path, last_hop, done, delivered, sent_on, taken>>
 
 \* ================================================================
 \* Helpers
@@ -94,6 +107,17 @@ ForUs == Answers /\ PathComplete
 
 \* The input port repeats a frame of this kind.
 Repeats == digipeat = "on" \/ (digipeat = "ui-only" /\ ui)
+
+\* The field after hop i is a network address.
+AddressFollows(i) == i < Len(path) /\ path[i + 1].id \in Digits
+
+\* A ROSE switch whose own hop is next, with an address after it: the
+\* frame is a user's call into the network.
+UserAccess ==
+    /\ rose
+    /\ FirstUnrepeated # 0
+    /\ path[FirstUnrepeated].id \in our_ids
+    /\ AddressFollows(FirstUnrepeated)
 
 \* The hops this station repeated: set now, clear as heard.
 Repeated == {i \in 1..Len(path) : path[i].h /\ ~heard[i].h}
@@ -126,10 +150,12 @@ Init ==
     /\ digipeat \in Settings
     /\ ui \in BOOLEAN
     /\ answered \in BOOLEAN
+    /\ rose \in BOOLEAN
     /\ last_hop = NoHop
     /\ done = FALSE
     /\ delivered = FALSE
     /\ sent_on = NoPort
+    /\ taken = FALSE
 
 \* ================================================================
 \* Actions
@@ -144,10 +170,15 @@ NextHops ==
       [] Repeats \/ Fault = "IgnoresTheSetting" -> {FirstUnrepeated}
       [] OTHER -> {}
 
+\* The switch takes the frame as a ROSE user's link, when it keeps the
+\* rule.
+Answering == UserAccess /\ Fault # "NoUserAccess"
+
 \* Consume the next unrepeated hop if it's ours.
 \* This is one Addressed::digipeat call of Handle::repeat's.
 ConsumeHop ==
     /\ ~done \/ Fault = "ConsumesAfterDeciding"
+    /\ ~Answering
     /\ \E i \in NextHops :
           /\ path[i].id \in our_ids \/ Fault = "RepeatsAnyHop"
           /\ path' = CASE Fault = "ClearsH" /\ i > 1 ->
@@ -158,24 +189,28 @@ ConsumeHop ==
           /\ last_hop' = IF Fault = "FirstHopPort" /\ last_hop # NoHop
                          THEN last_hop
                          ELSE path[i].id
-    /\ UNCHANGED <<given, done, delivered, sent_on>>
+    /\ UNCHANGED <<given, done, delivered, sent_on, taken>>
 
 \* The next unrepeated hop is NOT ours (or no unrepeated hops), or
-\* the input port does not repeat the frame.
+\* the input port does not repeat the frame, or the switch answers it.
 \* Finalize: decide retransmit vs deliver.
 CannotConsumeMore ==
     \/ ~Repeats
     \/ FirstUnrepeated = 0
     \/ FirstUnrepeated > 0 /\ path[FirstUnrepeated].id \notin our_ids
+    \/ Answering
 
 Finalize ==
     /\ ~done
     /\ CannotConsumeMore \/ Fault \in {"StopsEarly", "ConsumesAfterDeciding"}
     /\ done' = TRUE
     /\ delivered' = IF Fault = "DeliversIncomplete" THEN Answers ELSE ForUs
-    /\ sent_on' = IF last_hop # NoHop /\ (~ForUs \/ Fault = "SendsWhenForUs")
+    /\ sent_on' = IF /\ last_hop # NoHop
+                     /\ ~ForUs \/ Fault = "SendsWhenForUs"
+                     /\ ~Answering
                   THEN RepeatsTo(last_hop)
                   ELSE NoPort
+    /\ taken' = Answering
     /\ UNCHANGED <<given, path, last_hop>>
 
 Next == ConsumeHop \/ Finalize
@@ -202,9 +237,15 @@ DeliveredExactly ==
 
 \* A frame is retransmitted exactly when this station repeated a hop of
 \* it, so it goes out with more H bits than it arrived with, and it is
-\* not for us here.
+\* neither for us here nor taken as a user's link.
 RetransmittedExactly ==
-    done => ((sent_on # NoPort) <=> (Repeated # {} /\ ~ForUs))
+    done => ((sent_on # NoPort) <=> (Repeated # {} /\ ~ForUs /\ ~taken))
+
+\* A ROSE switch takes a frame as a user's link exactly when its own hop
+\* is next with an address after it, whatever the input port's digipeat
+\* setting.
+TakenExactly ==
+    done => (taken <=> UserAccess)
 
 \* A retransmission leaves by the input port's digipeat-to, else by the
 \* port of the last hop repeated, the station that transmits it.
@@ -217,6 +258,7 @@ SafetyInvariant ==
     /\ DeliveredExactly
     /\ RetransmittedExactly
     /\ SentByTheLastHop
+    /\ TakenExactly
 
 \* ================================================================
 \* Action properties
@@ -242,6 +284,11 @@ OnlyHBitsChange ==
 \* Once done, the decision is final.
 DecisionIsFinal ==
     [][done => UNCHANGED vars]_vars
+
+\* W2VY: a ROSE switch never repeats its own hop toward an address; it
+\* answers the link instead.
+HopsBeforeAnAddressAreNotRepeated ==
+    [][\A i \in 1..Len(path) : NewlySet(i) => ~(rose /\ AddressFollows(i))]_vars
 
 \* ================================================================
 \* Spec

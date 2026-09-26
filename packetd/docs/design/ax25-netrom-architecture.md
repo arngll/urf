@@ -2423,6 +2423,40 @@ calling party of the call, beside this node's address (`connect_rose`,
 `--from`).  NET/ROM's `callsign` is not the same case, since that one
 is advertised to the network rather than only used at the link.
 
+**User access.**  A user with a plain TNC reaches the network as W2VY's
+switch lets one (`docs/specs/rose-cnc1989-w2vy.pdf`, Addressing and
+applications): `C VE7APU V N2DSY-3,3020,617385` names the switch as a
+digipeater and the called address after it, a four-digit DNIC field,
+when there is one, merged with the address field that follows.  When
+the next unrepeated digipeater of a frame is one of this node's
+callsigns and the field after it is all digits, the node does not
+repeat the frame, whatever the port's digipeat setting: it answers the
+link as its destination, places a ROSE call to that address for the
+called callsign, and puts the call through to the user's link.  A call
+for this node's address or coverage that no listener takes goes the
+other way, to the user on the user port.  Linux does neither in the
+kernel: `rose_route_frame` (`net/rose/rose_route.c`) takes only PID
+0x01 frames from neighbors, and `ax25_listen_register(&rose_callsign)`
+(`af_rose.c`) lets only the ROSE callsign accept links, so its user
+access is in userspace.  Both directions are ukza's, applications
+first, then the user port.
+
+`docs/formal/digipeat.tla` models the decision, checked with TLC: a
+ROSE switch takes a frame as a user's link exactly when its own hop is
+next with an address after it (`TakenExactly`), such a frame is neither
+delivered nor retransmitted, and no hop of its own is repeated toward an
+address (`HopsBeforeAnAddressAreNotRepeated`), where the switch as the
+code is now (`digipeat_no_user_access.cfg`) repeats it.  The code
+follows the model in these steps:
+
+| Step | Bead | State |
+|------|------|-------|
+| The decision, modeled | ukza-831.96.75.1 | `digipeat.tla` |
+| Uplink: answer a user's link whose path names a ROSE address | ukza-831.96.75.2 | not built |
+| Splice the user's AX.25 link to its ROSE call | ukza-831.96.75.3 | not built |
+| Downlink: put a call for our address or coverage through to the user port | ukza-831.96.75.4 | not built |
+| Insert the caller's DNIC as a digipeater field for a call from another DNIC | ukza-831.96.75.5 | not built |
+
 ```kdl
 rose {
     address "2080931214"
