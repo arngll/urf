@@ -323,6 +323,7 @@ pub struct XidSent {
 pub struct Asking<M: Asked> {  // a SABM or a SABME out; which is the
     retry_count: u8,           // type, not a field
     asked: PhantomData<M>,
+    disconnect_requested: bool, // the session hung up meanwhile
 }
 pub type SabmSent = Asking<Sabm>;    // modulo 8 when it comes up
 pub type SabmeSent = Asking<Sabme>;  // modulo 128
@@ -747,6 +748,30 @@ with UA but takes it as the end of the link (`ax25_std_in.c`, state
 leaves the peer's UA to our DISC arriving at a station with no link.
 The model has the transitions as `PeerCommandWhileRelease` and
 `ReleaseT1Expired`.
+
+A link that is asking answers the peer's DISC with DM, F copying P,
+and asks on: the peer has no link with us to release (C4.2 state 1,
+C4.6b state 5, and the disconnected state's answer while the XID is
+out).  A session that hangs up while the SABM(E) is out is not
+dropped, as it was, leaving the link to call on and come up under
+nobody (ukza-831.96.33).  C4.2 requeues the request, so the link keeps
+it (`Asking::disconnect_requested`) and keeps asking: a UA then brings
+the link up only to send DISC and wait in `AwaitingRelease`, and a DM
+or N2 expiries end the call as they would have.  While it waits the
+peer's own SABM(E) is answered UA and ours stays out, as C4.2 has it,
+rather than taken as the link.  Linux sends one DISC at once and
+forgets the link (`ax25_release`, state 1).  That is not followed
+here: if the DISC is lost, or crosses on the air a UA to the SABM(E),
+the far end the SABM(E) brought up is left holding a link nobody
+releases, and a station that waited for the answer to the DISC instead
+could take the UA to the SABM(E) for it, AX.25 giving a U frame no
+identifier.  Waiting for the answer to the request that is out, and
+releasing what it brings, has neither hazard.  JNOS2 ignores the hang-up
+in `LAPB_SETUP` and connects anyway.  With only the XID out nothing
+has been asked that could make a link, so the hang-up ends the call at
+once: T1 stops and the session is told `DisconnectConfirm`.  The model
+has these as `HangUpWhileAwaiting`, `PeerUaWhileHungUp` and
+`PeerCommandWhileAwaiting`.
 
 Both ends calling at once: the peer's SABM(E) while ours is out is
 answered with UA at the modulus we asked for, and that request is

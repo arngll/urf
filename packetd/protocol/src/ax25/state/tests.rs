@@ -23,6 +23,14 @@ impl Connected {
     }
 }
 
+/// The link an asking state's answer brought up.
+fn up<M: Asked>(reply: Reply<M>) -> (Connected, WindowEffects) {
+    let Reply::Up(connected, effects) = reply else {
+        panic!("the link did not come up");
+    };
+    (connected, effects)
+}
+
 fn default_connected() -> Connected {
     Connected::initial(RejectMode::Rej, WindowSize::new(4, Modulus::Mod8).unwrap())
 }
@@ -595,13 +603,7 @@ fn connect_request_v20_sends_sabm() {
         panic!("v20 opens with SABM");
     };
 
-    assert_eq!(
-        state,
-        SabmSent {
-            retry_count: 0,
-            asked: PhantomData,
-        }
-    );
+    assert_eq!(state, SabmSent::new());
     let [ref frame] = effects.transmit[..] else {
         panic!("expected Send");
     };
@@ -623,13 +625,7 @@ fn connect_request_v20_plus_sends_sabme() {
         panic!("v20+ opens with SABME");
     };
 
-    assert_eq!(
-        state,
-        SabmeSent {
-            retry_count: 0,
-            asked: PhantomData,
-        }
-    );
+    assert_eq!(state, SabmeSent::new());
     let [ref frame] = effects.transmit[..] else {
         panic!("expected Send");
     };
@@ -669,7 +665,7 @@ fn v20_plus_asks_a_station_that_answers_no_xid_nothing() {
         UnnumberedKind::Ua,
         Final::Final,
     );
-    let (mut connected, effects) = state.on_ua(&mut ctx, &ua);
+    let (mut connected, effects) = up(state.on_ua(&mut ctx, &ua));
     assert_eq!(connected.modulus(), Modulus::Mod128);
     assert_eq!(
         connected.windows.tx.take_frames(),
@@ -835,11 +831,8 @@ fn dm_frame() -> Frame {
 #[test]
 fn awaiting_mod128_on_ua_connects() {
     let mut ctx = test_ctx();
-    let state = SabmeSent {
-        retry_count: 0,
-        asked: PhantomData,
-    };
-    let (mut connected, effects) = state.on_ua(&mut ctx, &ua_frame());
+    let state = SabmeSent::new();
+    let (mut connected, effects) = up(state.on_ua(&mut ctx, &ua_frame()));
 
     assert_eq!(connected.modulus(), Modulus::Mod128);
     assert_eq!(connected.vs().value(), 0);
@@ -859,9 +852,9 @@ fn awaiting_mod8_on_ua_connects() {
     let mut ctx = test_ctx();
     let state = SabmSent {
         retry_count: 2,
-        asked: PhantomData,
+        ..SabmSent::new()
     };
-    let (connected, effects) = state.on_ua(&mut ctx, &ua_frame());
+    let (connected, effects) = up(state.on_ua(&mut ctx, &ua_frame()));
 
     assert_eq!(connected.modulus(), Modulus::Mod8);
     assert_eq!(connected.reject_mode, RejectMode::Rej);
@@ -876,11 +869,7 @@ fn a_dm_or_frmr_to_our_sabme_is_the_peer_refusing_the_call() {
     // Nothing falls back here.  Either the XID response said this
     // station takes a SABME, so a DM to one refuses the call rather
     // than the version, or the operator said v20+ and was wrong.
-    let (next, effects) = SabmeSent {
-        retry_count: 0,
-        asked: PhantomData,
-    }
-    .on_dm(&ctx, &dm_frame());
+    let (next, effects) = SabmeSent::new().on_dm(&ctx, &dm_frame());
     assert_eq!(next, Disconnected);
     assert_eq!(
         effects,
@@ -902,30 +891,19 @@ fn a_dm_or_frmr_to_our_sabme_is_the_peer_refusing_the_call() {
         UnnumberedKind::Frmr,
         Final::Final,
     );
-    let (next, from_frmr) = SabmeSent {
-        retry_count: 0,
-        asked: PhantomData,
-    }
-    .on_frmr(&ctx, &frmr);
+    let (next, from_frmr) = SabmeSent::new().on_frmr(&ctx, &frmr);
     assert_eq!(next, Disconnected);
     assert_eq!(from_frmr, effects, "the same answer, said another way");
 
     // And a peer that will not take a SABM has refused it too.
-    let (next, _) = SabmSent {
-        retry_count: 0,
-        asked: PhantomData,
-    }
-    .on_frmr(&ctx, &frmr);
+    let (next, _) = SabmSent::new().on_frmr(&ctx, &frmr);
     assert_eq!(next, Disconnected);
 }
 
 #[test]
 fn a_dm_to_our_sabm_is_the_peer_refusing() {
     let ctx = test_ctx();
-    let state = SabmSent {
-        retry_count: 0,
-        asked: PhantomData,
-    };
+    let state = SabmSent::new();
     let result = state.on_dm(&ctx, &dm_frame());
 
     // The peer said no.  That is a disconnect the peer began, not
@@ -949,10 +927,7 @@ fn a_dm_to_our_sabm_is_the_peer_refusing() {
 fn awaiting_t1_retries_when_under_n2() {
     let ctx = test_ctx();
     let t1 = ctx.timing.t1();
-    let state = SabmeSent {
-        retry_count: 0,
-        asked: PhantomData,
-    };
+    let state = SabmeSent::new();
     let result = state.on_t1_expired(&ctx);
 
     let Retry::Again(next, effects) = result else {
@@ -1005,13 +980,7 @@ fn a_silent_peer_costs_xid_commands_and_then_a_sabm() {
     else {
         panic!("expected the SABM");
     };
-    assert_eq!(
-        next,
-        SabmSent {
-            retry_count: 0,
-            asked: PhantomData,
-        }
-    );
+    assert_eq!(next, SabmSent::new());
     assert_eq!(
         ctx.params.modulus(),
         Modulus::Mod8,
@@ -1074,13 +1043,7 @@ fn assert_sabm_follows(result: ConnectRequestResult, ctx: &LinkContext) {
     let ConnectRequestResult::Sabm(next, effects) = result else {
         panic!("expected the SABM");
     };
-    assert_eq!(
-        next,
-        SabmSent {
-            retry_count: 0,
-            asked: PhantomData,
-        }
-    );
+    assert_eq!(next, SabmSent::new());
     assert_eq!(ctx.params.modulus(), Modulus::Mod8);
     let [ref frame] = effects.transmit[..] else {
         panic!("expected one frame");
@@ -1183,13 +1146,7 @@ fn an_xid_response_that_agrees_to_mod_128_makes_the_v2_2_connection() {
     .on_xid_response(&mut ctx, &answer) else {
         panic!("both said modulo 128, so the connection is made with SABME");
     };
-    assert_eq!(
-        next,
-        SabmeSent {
-            retry_count: 0,
-            asked: PhantomData,
-        }
-    );
+    assert_eq!(next, SabmeSent::new());
     assert_eq!(ctx.params.modulus(), Modulus::Mod128);
     let [ref frame] = effects.transmit[..] else {
         panic!("expected Send");
@@ -1224,13 +1181,7 @@ fn an_xid_response_that_asks_for_mod_8_makes_the_v2_0_connection() {
     .on_xid_response(&mut ctx, &answer) else {
         panic!("modulo 8 is what they agreed to");
     };
-    assert_eq!(
-        next,
-        SabmSent {
-            retry_count: 0,
-            asked: PhantomData,
-        }
-    );
+    assert_eq!(next, SabmSent::new());
     assert_eq!(ctx.params.modulus(), Modulus::Mod8);
 }
 
@@ -1239,7 +1190,7 @@ fn awaiting_t1_gives_up_at_n2() {
     let ctx = test_ctx();
     let state = SabmeSent {
         retry_count: ctx.params.max_retries,
-        asked: PhantomData,
+        ..SabmeSent::new()
     };
     let result = state.on_t1_expired(&ctx);
 
@@ -2921,10 +2872,7 @@ fn a_peers_sabm_at_our_modulus_is_the_link_and_another_modulus_is_refused() {
         NegotiatedParams::defaults_at(Modulus::Mod128),
         std::num::NonZeroU32::new(1200).unwrap(),
     );
-    let awaiting = SabmeSent {
-        retry_count: 0,
-        asked: PhantomData,
-    };
+    let awaiting = SabmeSent::new();
     let sabme = Frame::command_u(
         station::Id::try_from("NJ7P").unwrap(),
         station::Id::try_from("N7LEM").unwrap(),
@@ -2935,7 +2883,7 @@ fn a_peers_sabm_at_our_modulus_is_the_link_and_another_modulus_is_refused() {
     // Both called at once, at the same modulus: the request we
     // answer is the link, so our own is abandoned rather than
     // retransmitted into a station that is already up.
-    let (mut connected, effects) = awaiting.on_peer_same(&mut ctx, &sabme);
+    let (mut connected, effects) = up(awaiting.on_peer_same(&mut ctx, &sabme));
     assert_eq!(
         effects.indications,
         vec![Indication::ConnectConfirm],
@@ -2957,10 +2905,7 @@ fn a_peers_sabm_at_our_modulus_is_the_link_and_another_modulus_is_refused() {
     // At another modulus the two asked each other for different
     // things: section 6.3.6.2 has both ends enter the disconnected
     // state and send DM, so our own request goes with it.
-    let awaiting = SabmeSent {
-        retry_count: 0,
-        asked: PhantomData,
-    };
+    let awaiting = SabmeSent::new();
     let sabm = Frame::command_u(
         station::Id::try_from("NJ7P").unwrap(),
         station::Id::try_from("N7LEM").unwrap(),
@@ -3002,7 +2947,7 @@ fn a_v20_link_that_takes_the_peers_sabm_is_up_at_once() {
     );
     let awaiting = SabmSent {
         retry_count: 1,
-        asked: PhantomData,
+        ..SabmSent::new()
     };
     let sabm = Frame::command_u(
         station::Id::try_from("NJ7P").unwrap(),
@@ -3011,7 +2956,7 @@ fn a_v20_link_that_takes_the_peers_sabm_is_up_at_once() {
         Poll::Poll,
     );
 
-    let (mut connected, effects) = awaiting.on_peer_same(&mut ctx, &sabm);
+    let (mut connected, effects) = up(awaiting.on_peer_same(&mut ctx, &sabm));
     assert_eq!(
         effects.indications,
         vec![Indication::ConnectConfirm],

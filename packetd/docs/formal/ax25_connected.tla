@@ -33,6 +33,10 @@
 \* answer to its own DISC, which T1 asks for again up to N2
 \* (PeerCommandWhileRelease, ReleaseT1Expired, ukza-831.96.21).
 \*
+\* AwaitingConnection answers the peer's DISC with DM and asks on, and
+\* a session that hangs up while it asks is released once the answer
+\* comes (HangUpWhileAwaiting, PeerUaWhileHungUp, ukza-831.96.33).
+\*
 \* A frame is acknowledged when it arrives, not when the session
 \* reads it (4.2.2.4: V(R) is updated on the reception of an
 \* error-free I frame; 6.4.2.1: a TNC that is not busy accepts the
@@ -160,6 +164,7 @@ VARIABLES
     link_state,             \* "Connected", "TimerRecovery", or "Disconnected"
     retry_count,            \* Retransmission attempts (reset on recovery)
     rejects,                \* REJ-driven retransmits in a row with nothing acknowledged since
+    disconnect_requested,   \* The session hung up while AwaitingConnection: its request waits for the answer
     peer_vs, peer_va,       \* Peer environment
     \* Compression state
     decompress_buf,         \* Count of accumulated CompressedMore fragments
@@ -177,7 +182,7 @@ vars == <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
           recv_read, recv_buf, recv_head, recv_high, recv_pid,
           window_size,
           flow_state, reject_exception, rejected_at,
-          link_state, retry_count, rejects,
+          link_state, retry_count, rejects, disconnect_requested,
           peer_vs, peer_va,
           decompress_buf, compression_resets, peer_in_batch,
           delivered, total_events, last_consumed>>
@@ -304,6 +309,7 @@ Init ==
     /\ link_state = "Disconnected"
     /\ retry_count = 0
     /\ rejects = 0
+    /\ disconnect_requested = FALSE
     /\ peer_vs = 0  /\ peer_va = 0
     /\ decompress_buf = 0
     /\ compression_resets = 0
@@ -336,7 +342,7 @@ SendData ==
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
                     delivered, last_consumed>>
-    /\ UNCHANGED rejects
+    /\ UNCHANGED <<rejects, disconnect_requested>>
 
 \* Peer sends RR(nr): exit_tx_busy + acknowledge_up_to.  An RR that
 \* acknowledges nothing new still withdraws the peer's RNR.
@@ -357,6 +363,7 @@ PeerAcks ==
                         peer_vs, peer_va,
                         decompress_buf, compression_resets, peer_in_batch,
                         delivered, last_consumed>>
+    /\ UNCHANGED disconnect_requested
 
 \* on_s_kind(Rej): acknowledge up to N(R), TxBusy cleared, and what is
 \* still unacknowledged goes again from N(R) at once, into the outbox
@@ -387,6 +394,7 @@ PeerRej ==
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
                     delivered, last_consumed>>
+    /\ UNCHANGED disconnect_requested
 
 \* Peer sends RNR: enter_tx_busy.
 PeerSendsRnr ==
@@ -402,7 +410,7 @@ PeerSendsRnr ==
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
                     delivered, last_consumed>>
-    /\ UNCHANGED rejects
+    /\ UNCHANGED <<rejects, disconnect_requested>>
 
 \* Peer polls: an RR or I command with P=1.  Answered at once with
 \* an RR (or RNR) response, F=1, at V(R): the outbox RR slot is
@@ -422,7 +430,7 @@ PeerPolls ==
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
                     delivered, last_consumed>>
-    /\ UNCHANGED rejects
+    /\ UNCHANGED <<rejects, disconnect_requested>>
 
 \* What the peer may send next: any PID, or, for a well-behaved peer
 \* (wb), no Normal frame inside a batch.
@@ -458,6 +466,7 @@ PeerSendsIFrame(wb) ==
                        link_state, retry_count,
                        decompress_buf, compression_resets,
                        delivered, last_consumed>>
+    /\ UNCHANGED disconnect_requested
 
 \* Peer loses a frame (skips a sequence number), which may have been
 \* any the peer may send.  The peer never sends a frame again, so
@@ -477,7 +486,7 @@ PeerLosesFrame(wb) ==
                     link_state, retry_count,
                     peer_va, decompress_buf, compression_resets,
                     delivered, last_consumed>>
-    /\ UNCHANGED rejects
+    /\ UNCHANGED <<rejects, disconnect_requested>>
 
 \* take_data: consume from the read cursor.  V(R) does not move
 \* with it: the frame was acknowledged when it arrived, and what
@@ -562,7 +571,7 @@ SessionConsumes(wb) ==
                     outbox_i, outbox_rr, outbox_other,
                     recv_high, window_size, retry_count,
                     peer_vs, peer_in_batch>>
-    /\ UNCHANGED rejects
+    /\ UNCHANGED <<rejects, disconnect_requested>>
 
 \* ================================================================
 \* Outbox actions
@@ -582,7 +591,7 @@ PushRR ==
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
                     delivered, last_consumed>>
-    /\ UNCHANGED rejects
+    /\ UNCHANGED <<rejects, disconnect_requested>>
 
 \* Push REJ: clears RR.
 PushREJ ==
@@ -599,7 +608,7 @@ PushREJ ==
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
                     delivered, last_consumed>>
-    /\ UNCHANGED rejects
+    /\ UNCHANGED <<rejects, disconnect_requested>>
 
 \* Drain outbox: link thread takes output frames.
 DrainOutbox ==
@@ -615,7 +624,7 @@ DrainOutbox ==
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
                     delivered, last_consumed>>
-    /\ UNCHANGED rejects
+    /\ UNCHANGED <<rejects, disconnect_requested>>
 
 \* ================================================================
 \* Timer recovery actions
@@ -636,7 +645,7 @@ Enquire ==
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
                     delivered, last_consumed>>
-    /\ UNCHANGED rejects
+    /\ UNCHANGED <<rejects, disconnect_requested>>
 
 \* T3 expires: the link has been idle.
 T3Expired ==
@@ -680,7 +689,7 @@ T1Expired ==
                     peer_vs, peer_va,
                     compression_resets, peer_in_batch,
                     delivered, last_consumed>>
-    /\ UNCHANGED rejects
+    /\ UNCHANGED <<rejects, disconnect_requested>>
 
 \* Final response (RR/RNR with F=1): its N(R) is taken, and RNR sets
 \* TxBusy.  Nothing left unacknowledged ends recovery and the retry
@@ -713,6 +722,7 @@ FinalResponse ==
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
                     delivered, last_consumed>>
+    /\ UNCHANGED disconnect_requested
 
 \* ================================================================
 \* XID parameter negotiation
@@ -752,7 +762,7 @@ XidNegotiate ==
                     peer_vs, peer_va,
                     compression_resets, peer_in_batch,
                     delivered, outbox_i, outbox_rr, outbox_other, last_consumed>>
-    /\ UNCHANGED rejects
+    /\ UNCHANGED <<rejects, disconnect_requested>>
 
 \* ================================================================
 \* Connection lifecycle
@@ -790,7 +800,7 @@ ConnectRequest ==
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
                     delivered, last_consumed>>
-    /\ UNCHANGED rejects
+    /\ UNCHANGED <<rejects, disconnect_requested>>
 
 \* Disconnected: peer sends SABM -> accept, enter Connected.
 PeerSabmWhileDisconnected ==
@@ -803,11 +813,13 @@ PeerSabmWhileDisconnected ==
     /\ peer_in_batch' = FALSE
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<compression_resets, delivered>>
-    /\ UNCHANGED rejects
+    /\ UNCHANGED <<rejects, disconnect_requested>>
 
-\* AwaitingConnection: peer responds UA -> enter Connected.
+\* AwaitingConnection: peer responds UA -> enter Connected, unless the
+\* session hung up while it asked (PeerUaWhileHungUp).
 PeerUaWhileAwaiting ==
     /\ link_state = "AwaitingConnection"
+    /\ ~disconnect_requested
     /\ total_events < MaxFrames
     /\ \E ws \in 1..MaxWindowSize :
         ResetConnectedState(ws)
@@ -816,7 +828,7 @@ PeerUaWhileAwaiting ==
     /\ peer_in_batch' = FALSE
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<compression_resets, delivered>>
-    /\ UNCHANGED rejects
+    /\ UNCHANGED <<rejects, disconnect_requested>>
 
 \* AwaitingConnection: peer responds DM -> back to Disconnected.
 PeerDmWhileAwaiting ==
@@ -833,6 +845,7 @@ PeerDmWhileAwaiting ==
                     decompress_buf, compression_resets, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED rejects
+    /\ disconnect_requested' = FALSE
 
 \* AwaitingConnection: T1 expires -> retry or give up.
 AwaitingT1Expired ==
@@ -840,9 +853,10 @@ AwaitingT1Expired ==
     /\ total_events < MaxFrames
     /\ IF retry_count >= MaxRetries
        THEN /\ link_state' = "Disconnected"
+            /\ disconnect_requested' = FALSE
             /\ UNCHANGED retry_count
        ELSE /\ retry_count' = retry_count + 1
-            /\ UNCHANGED link_state
+            /\ UNCHANGED <<link_state, disconnect_requested>>
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
@@ -852,6 +866,61 @@ AwaitingT1Expired ==
                     decompress_buf, compression_resets, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED rejects
+
+\* AwaitingConnection: the session hangs up.  The request waits for
+\* the answer to ours (C4.2's requeue): a UA brings the link up only
+\* to release it, and a DM or N2 expiries end it as they would have.
+HangUpWhileAwaiting ==
+    /\ link_state = "AwaitingConnection"
+    /\ ~disconnect_requested
+    /\ total_events < MaxFrames
+    /\ disconnect_requested' = TRUE
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
+                    outbox_i, outbox_rr, outbox_other,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
+                    window_size, flow_state, reject_vars,
+                    link_state, retry_count,
+                    peer_vs, peer_va,
+                    decompress_buf, compression_resets, peer_in_batch,
+                    delivered, last_consumed>>
+    /\ UNCHANGED rejects
+
+\* AwaitingConnection: the UA to a request the session hung up on is
+\* answered with DISC -> AwaitingRelease.
+PeerUaWhileHungUp ==
+    /\ link_state = "AwaitingConnection"
+    /\ disconnect_requested
+    /\ total_events < MaxFrames
+    /\ link_state' = "AwaitingRelease"
+    /\ retry_count' = 0
+    /\ disconnect_requested' = FALSE
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
+                    outbox_i, outbox_rr, outbox_other,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
+                    window_size, flow_state, reject_vars,
+                    peer_vs, peer_va,
+                    decompress_buf, compression_resets, peer_in_batch,
+                    delivered, last_consumed>>
+    /\ UNCHANGED rejects
+
+\* AwaitingConnection: the peer's DISC is answered DM, and the peer's
+\* own request while the session is hung up is answered UA; either
+\* way the link asks on (C4.2, C4.6).
+PeerCommandWhileAwaiting ==
+    /\ link_state = "AwaitingConnection"
+    /\ total_events < MaxFrames
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
+                    outbox_i, outbox_rr, outbox_other,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
+                    window_size, flow_state, reject_vars,
+                    link_state, retry_count,
+                    peer_vs, peer_va,
+                    decompress_buf, compression_resets, peer_in_batch,
+                    delivered, last_consumed>>
+    /\ UNCHANGED <<rejects, disconnect_requested>>
 
 \* Connected: user requests disconnect -> AwaitingRelease.
 \* Clears decompress_buf — any partial batch is lost.
@@ -869,7 +938,7 @@ DisconnectRequest ==
                     peer_vs, peer_va,
                     compression_resets, peer_in_batch,
                     delivered, last_consumed>>
-    /\ UNCHANGED rejects
+    /\ UNCHANGED <<rejects, disconnect_requested>>
 
 \* Connected or TimerRecovery: peer sends DISC -> disconnect (SDL C4.5b
 \* answers it in recovery as in Connected).
@@ -888,7 +957,7 @@ PeerDiscWhileConnected ==
                     peer_vs, peer_va,
                     compression_resets, peer_in_batch,
                     delivered, last_consumed>>
-    /\ UNCHANGED rejects
+    /\ UNCHANGED <<rejects, disconnect_requested>>
 
 \* Connected or TimerRecovery: the peer's DM says it has no link with
 \* us, so ours is down (error E), with nothing sent back.
@@ -906,7 +975,7 @@ PeerDmWhileConnected ==
                     peer_vs, peer_va,
                     compression_resets, peer_in_batch,
                     delivered, last_consumed>>
-    /\ UNCHANGED rejects
+    /\ UNCHANGED <<rejects, disconnect_requested>>
 
 \* Connected or TimerRecovery: peer sends a SABME this link does not
 \* speak -> DM, link down (Indication::ConnectRefused).  What the link
@@ -925,7 +994,7 @@ PeerSabmeRefused ==
                     peer_vs, peer_va,
                     compression_resets, peer_in_batch,
                     delivered, last_consumed>>
-    /\ UNCHANGED rejects
+    /\ UNCHANGED <<rejects, disconnect_requested>>
 
 \* Connected or TimerRecovery: peer sends SABM — link reset (Error F),
 \* which SDL C4.5b has in recovery as in Connected.  A copy within the
@@ -943,7 +1012,7 @@ PeerSabmWhileConnected ==
     /\ peer_in_batch' = FALSE
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<compression_resets, delivered>>
-    /\ UNCHANGED rejects
+    /\ UNCHANGED <<rejects, disconnect_requested>>
 
 \* AwaitingRelease: peer responds UA or DM -> Disconnected.
 PeerResponseWhileRelease ==
@@ -959,7 +1028,7 @@ PeerResponseWhileRelease ==
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
                     delivered, last_consumed>>
-    /\ UNCHANGED rejects
+    /\ UNCHANGED <<rejects, disconnect_requested>>
 
 \* AwaitingRelease: the peer's DISC is answered UA, its SABM(E) DM, and
 \* an I or supervisory command that polls DM F=1, and the link waits on
@@ -977,7 +1046,7 @@ PeerCommandWhileRelease ==
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
                     delivered, last_consumed>>
-    /\ UNCHANGED rejects
+    /\ UNCHANGED <<rejects, disconnect_requested>>
 
 \* AwaitingRelease: T1 expires -> DISC again, or give up at N2 (error H).
 ReleaseT1Expired ==
@@ -996,7 +1065,7 @@ ReleaseT1Expired ==
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
                     delivered, last_consumed>>
-    /\ UNCHANGED rejects
+    /\ UNCHANGED <<rejects, disconnect_requested>>
 
 \* ================================================================
 \* Next
@@ -1029,6 +1098,9 @@ NextFor(wb) ==
     \/ PeerUaWhileAwaiting
     \/ PeerDmWhileAwaiting
     \/ AwaitingT1Expired
+    \/ HangUpWhileAwaiting
+    \/ PeerUaWhileHungUp
+    \/ PeerCommandWhileAwaiting
     \/ DisconnectRequest
     \/ PeerDiscWhileConnected
     \/ PeerDmWhileConnected
@@ -1067,6 +1139,7 @@ TypeOK ==
     /\ link_state \in LinkStates
     /\ retry_count \in Nat
     /\ rejects \in Nat
+    /\ disconnect_requested \in BOOLEAN
     /\ peer_vs \in 0..(Modulus - 1)
     /\ peer_va \in 0..(Modulus - 1)
     /\ decompress_buf \in Nat
@@ -1143,6 +1216,11 @@ RetryBounded == retry_count <= MaxRetries
 \* A REJ is answered at once only MaxRetries times in a row.
 RejectsBounded == rejects <= MaxRetries
 
+\* A hang-up waits only while the link asks: every way out of
+\* AwaitingConnection acts on it or drops it with the call.
+RequeuedOnlyWhileAsking ==
+    disconnect_requested => link_state = "AwaitingConnection"
+
 \* ================================================================
 \* Compression safety invariants, numbered as the design doc's
 \* ================================================================
@@ -1192,6 +1270,7 @@ SafetyInvariant ==
     /\ RejectAsksForVr
     /\ RetryBounded
     /\ RejectsBounded
+    /\ RequeuedOnlyWhileAsking
     \* Compression invariants
     /\ DecompressBufBounded
     /\ DecompressBufClearWhenInactive

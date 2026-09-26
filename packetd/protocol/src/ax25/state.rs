@@ -801,6 +801,21 @@ pub struct Asking<M: Asked> {
     /// Connection attempts so far.
     pub(crate) retry_count: u8,
     pub(crate) asked: PhantomData<M>,
+    /// The session hung up while this was asked.  C4.2 requeues the
+    /// request rather than drop it, so the UA that answers is answered
+    /// with DISC.
+    pub(crate) disconnect_requested: bool,
+}
+
+impl<M: Asked> Asking<M> {
+    /// The first request, with nothing asked of it yet.
+    pub(crate) fn new() -> Self {
+        Self {
+            retry_count: 0,
+            asked: PhantomData,
+            disconnect_requested: false,
+        }
+    }
 }
 
 /// SABM sent, awaiting UA or DM: modulo 8 when it comes up.
@@ -2132,6 +2147,15 @@ fn response_u_echoing(ctx: &LinkContext, kind: UnnumberedKind, frame: &Frame) ->
     )
 }
 
+/// DM in answer to `frame`, F copying P: there is no link here for it
+/// to act on.
+fn answer_dm(ctx: &LinkContext, frame: &Frame) -> Effects {
+    Effects {
+        transmit: vec![response_u_echoing(ctx, UnnumberedKind::Dm, frame)],
+        ..Effects::EMPTY
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Disconnected transitions (spec Appendix C4, state 0)
 // ---------------------------------------------------------------------------
@@ -2155,20 +2179,12 @@ impl Disconnected {
             ),
             // The operator has already said what this station speaks,
             // so there is nothing to ask it.
-            Version::V20 => ConnectRequestResult::Sabm(
-                SabmSent {
-                    retry_count: 0,
-                    asked: PhantomData,
-                },
-                ask(ctx, UnnumberedKind::Sabm),
-            ),
-            Version::V20Plus => ConnectRequestResult::Sabme(
-                SabmeSent {
-                    retry_count: 0,
-                    asked: PhantomData,
-                },
-                ask(ctx, UnnumberedKind::Sabme),
-            ),
+            Version::V20 => {
+                ConnectRequestResult::Sabm(SabmSent::new(), ask(ctx, UnnumberedKind::Sabm))
+            }
+            Version::V20Plus => {
+                ConnectRequestResult::Sabme(SabmeSent::new(), ask(ctx, UnnumberedKind::Sabme))
+            }
         }
     }
 
@@ -2217,14 +2233,7 @@ impl Disconnected {
     /// REJ command — is answered with DM, F copied from P: the SDL's
     /// state 0 for "all other commands".
     pub fn answer_command(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
-        let dm = response_u_echoing(ctx, UnnumberedKind::Dm, frame);
-        (
-            Disconnected,
-            Effects {
-                transmit: vec![dm],
-                ..Effects::EMPTY
-            },
-        )
+        (Disconnected, answer_dm(ctx, frame))
     }
 
     /// An XID command with no link: the peer is asking what this
@@ -2466,13 +2475,7 @@ fn no_negotiation(ctx: &mut LinkContext) -> ConnectRequestResult {
         return ConnectRequestResult::Refused(Disconnected, effects);
     }
     ctx.settle(NegotiatedParams::v2_0_defaults());
-    ConnectRequestResult::Sabm(
-        SabmSent {
-            retry_count: 0,
-            asked: PhantomData,
-        },
-        ask(ctx, UnnumberedKind::Sabm),
-    )
+    ConnectRequestResult::Sabm(SabmSent::new(), ask(ctx, UnnumberedKind::Sabm))
 }
 
 impl XidSent {
@@ -2496,20 +2499,12 @@ impl XidSent {
             ..effects
         };
         match ctx.params.modulus() {
-            Modulus::Mod128 => ConnectRequestResult::Sabme(
-                SabmeSent {
-                    retry_count: 0,
-                    asked: PhantomData,
-                },
-                told(ask(ctx, UnnumberedKind::Sabme)),
-            ),
-            Modulus::Mod8 => ConnectRequestResult::Sabm(
-                SabmSent {
-                    retry_count: 0,
-                    asked: PhantomData,
-                },
-                told(ask(ctx, UnnumberedKind::Sabm)),
-            ),
+            Modulus::Mod128 => {
+                ConnectRequestResult::Sabme(SabmeSent::new(), told(ask(ctx, UnnumberedKind::Sabme)))
+            }
+            Modulus::Mod8 => {
+                ConnectRequestResult::Sabm(SabmSent::new(), told(ask(ctx, UnnumberedKind::Sabm)))
+            }
         }
     }
 
@@ -2537,6 +2532,24 @@ impl XidSent {
     /// no XID code at all.  The same conclusion as a FRMR.
     pub(crate) fn on_dm(self, ctx: &mut LinkContext, _frame: &Frame) -> ConnectRequestResult {
         no_negotiation(ctx)
+    }
+
+    /// The peer's DISC: it has no link with us to release, and is told
+    /// so with DM, F copying P, as the disconnected state tells it.
+    pub(crate) fn on_disc(&self, ctx: &LinkContext, frame: &Frame) -> Effects {
+        answer_dm(ctx, frame)
+    }
+
+    /// The session hangs up with only the XID out.  Nothing has been
+    /// asked that could make a link, so the call ends here: T1 stops
+    /// and the hang-up is confirmed.
+    pub(crate) fn on_disconnect_request(self) -> (Disconnected, Effects) {
+        let effects = Effects {
+            timers: Timers::stop(TimerId::T1),
+            indications: vec![Indication::DisconnectConfirm],
+            ..Effects::EMPTY
+        };
+        (Disconnected, effects)
     }
 
     /// The peer's own XID command, both having asked at once.  The
@@ -2625,15 +2638,33 @@ fn gave_up() -> (Disconnected, Effects) {
     )
 }
 
+/// What an asking link makes of a UA, or of the peer's request for
+/// the same thing.
+pub(crate) enum Reply<M: Asked> {
+    /// The link is up.
+    Up(Connected, WindowEffects),
+    /// The same request is still out.
+    Asking(Asking<M>, Effects),
+    /// The session hung up while this was asked, and the link the UA
+    /// brought up is released: our DISC is out.
+    Released(AwaitingRelease, Effects),
+}
+
 impl<M: Asked> Asking<M> {
     /// The peer's same command while ours is out: both come up at the
-    /// modulus it asks for, the UA answering its frame.
-    pub(crate) fn on_peer_same(
-        self,
-        ctx: &mut LinkContext,
-        frame: &Frame,
-    ) -> (Connected, WindowEffects) {
-        collided_alike(ctx, frame, M::MODULUS)
+    /// modulus it asks for, the UA answering its frame.  Where the
+    /// session has hung up the UA is all it gets and ours stays out, as
+    /// C4.2 has it, there being no link wanted.
+    pub(crate) fn on_peer_same(self, ctx: &mut LinkContext, frame: &Frame) -> Reply<M> {
+        if self.disconnect_requested {
+            let out = Effects {
+                transmit: vec![response_u_echoing(ctx, UnnumberedKind::Ua, frame)],
+                ..Effects::EMPTY
+            };
+            return Reply::Asking(self, out);
+        }
+        let (up, out) = collided_alike(ctx, frame, M::MODULUS);
+        Reply::Up(up, out)
     }
 
     /// The peer's other command while ours is out: different commands.
@@ -2642,9 +2673,35 @@ impl<M: Asked> Asking<M> {
     }
 
     /// UA received -- the link is up at the modulus asked for, 4.3.3.2
-    /// making the UA to a SABME acceptance of it.
-    pub(crate) fn on_ua(self, ctx: &mut LinkContext, _frame: &Frame) -> (Connected, WindowEffects) {
-        came_up(ctx, M::MODULUS, None)
+    /// making the UA to a SABME acceptance of it.  Where the session
+    /// hung up meanwhile, the request it left is taken up now and the
+    /// link is released at once.
+    pub(crate) fn on_ua(self, ctx: &mut LinkContext, _frame: &Frame) -> Reply<M> {
+        if self.disconnect_requested {
+            return Reply::Released(
+                AwaitingRelease { retry_count: 0 },
+                ask(ctx, UnnumberedKind::Disc),
+            );
+        }
+        let (up, out) = came_up(ctx, M::MODULUS, None);
+        Reply::Up(up, out)
+    }
+
+    /// The session hangs up while this is asked.  C4.2 requeues the
+    /// request: the call goes on, and what answers it decides what the
+    /// request comes to.  Sending DISC now would leave a UA to the
+    /// SABM(E), if one follows, to be taken for the UA to the DISC.
+    pub(crate) fn on_disconnect_request(self) -> Self {
+        Self {
+            disconnect_requested: true,
+            ..self
+        }
+    }
+
+    /// The peer's DISC: it has no link with us to release, and is told
+    /// so with DM, F copying P (C4.2, C4.6b).  Ours stays out.
+    pub(crate) fn on_disc(&self, ctx: &LinkContext, frame: &Frame) -> Effects {
+        answer_dm(ctx, frame)
     }
 
     /// DM received -- the peer refuses the connection.
@@ -2682,7 +2739,7 @@ impl<M: Asked> Asking<M> {
         }
         let next = Self {
             retry_count: self.retry_count + 1,
-            asked: PhantomData,
+            ..self
         };
         Retry::Again(next, ask(ctx, M::KIND))
     }

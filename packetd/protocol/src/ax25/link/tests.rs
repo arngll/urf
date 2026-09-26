@@ -3267,3 +3267,101 @@ fn an_answered_xid_waits_for_its_sabm_and_nothing_else() {
         )
     );
 }
+
+// --- A DISC or a hang-up while the link asks (ukza-831.96.33) ---
+
+/// What drives a new link to one of the states asking the peer.
+type Ask = fn(&mut LinkContext) -> Link;
+
+/// A link asking with SABM, with SABME, or with XID, and its state's name.
+fn asking() -> [(Ask, &'static str); 3] {
+    [
+        (asking_with_sabm, "SabmSent"),
+        (asking_with_sabme, "SabmeSent"),
+        (negotiating, "XidSent"),
+    ]
+}
+
+#[test]
+fn a_link_asking_answers_the_peers_disc_with_dm_and_keeps_asking() {
+    for (ask, state) in asking() {
+        let mut ctx = test_ctx();
+        let link = ask(&mut ctx);
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(disc_command()));
+        let expected = Effects {
+            transmit: vec![dm_refusing()],
+            ..Effects::EMPTY
+        };
+        assert_eq!((link.to_string(), effects), (state.to_string(), expected));
+    }
+}
+
+#[test]
+fn a_session_that_hangs_up_while_the_xid_is_out_is_released_at_once() {
+    let mut ctx = test_ctx();
+    let link = negotiating(&mut ctx);
+    let (link, effects) = link.handle(&mut ctx, Event::DisconnectRequest);
+    let expected = Effects {
+        timers: Timers::stop(TimerId::T1),
+        indications: vec![Indication::DisconnectConfirm],
+        ..Effects::EMPTY
+    };
+    assert_eq!(
+        (link.to_string(), effects),
+        ("Disconnected".to_string(), expected)
+    );
+}
+
+/// Our DISC, P set.
+fn disc_out() -> Frame {
+    Frame::command_u(remote_id(), local_id(), UnnumberedKind::Disc, Poll::Poll)
+}
+
+#[test]
+fn a_session_that_hangs_up_while_the_sabm_is_out_is_released_when_the_link_comes_up() {
+    for (ask, state) in &asking()[..2] {
+        for expiries in 0..2 {
+            let mut ctx = test_ctx();
+            let mut link = ask(&mut ctx);
+            let (next, effects) = link.handle(&mut ctx, Event::DisconnectRequest);
+            assert_eq!(
+                (next.to_string(), effects),
+                (state.to_string(), Effects::EMPTY)
+            );
+            link = next;
+            for _ in 0..expiries {
+                let (next, _) = link.handle(&mut ctx, Event::T1Expired);
+                link = next;
+            }
+            let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
+            let expected = Effects {
+                transmit: vec![disc_out()],
+                timers: Timers::start(TimerId::T1, ctx.t1()),
+                ..Effects::EMPTY
+            };
+            assert_eq!(
+                (link.to_string(), effects),
+                ("AwaitingRelease".to_string(), expected),
+                "{state} after {expiries} T1 expiries"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_link_asked_to_hang_up_answers_the_peers_same_request_and_keeps_asking() {
+    for (ask, state, same) in [
+        (asking_with_sabm as Ask, "SabmSent", sabm_command()),
+        (asking_with_sabme, "SabmeSent", sabme_command()),
+    ] {
+        let mut ctx = test_ctx();
+        let link = ask(&mut ctx);
+        let (link, _) = link.handle(&mut ctx, Event::DisconnectRequest);
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(same));
+        let expected = Effects {
+            transmit: vec![ua_answer()],
+            ..Effects::EMPTY
+        };
+        assert_eq!((link.to_string(), effects), (state.to_string(), expected));
+    }
+}

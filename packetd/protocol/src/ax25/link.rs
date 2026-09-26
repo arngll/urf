@@ -7,9 +7,9 @@
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
 use super::state::{
-    Answered, AwaitingRelease, Busy, ConnectRequestResult, Connected, Dama, Disconnected, Effects,
-    ErrorCode, Indication, LinkContext, Retry, RoundTrip, SabmSent, SabmeSent, TimerId,
-    TimerRecovery, Timers, Windows, XidAnswered, XidSent, XidSentT1Result,
+    Answered, Asked, Asking, AwaitingRelease, Busy, ConnectRequestResult, Connected, Dama,
+    Disconnected, Effects, ErrorCode, Indication, LinkContext, Reply, Retry, RoundTrip, SabmSent,
+    SabmeSent, TimerId, TimerRecovery, Timers, Windows, XidAnswered, XidSent, XidSentT1Result,
 };
 use super::{CommandResponse, ControlField, Frame, SupervisoryKind, UnnumberedKind};
 use bytes::Bytes;
@@ -381,8 +381,8 @@ impl Link {
     fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
         match self {
             Link::Disconnected(s) => s.dispatch(ctx, event),
-            Link::SabmSent(s) => s.dispatch(ctx, event),
-            Link::SabmeSent(s) => s.dispatch(ctx, event),
+            Link::SabmSent(s) => s.dispatch(ctx, event, Link::SabmSent),
+            Link::SabmeSent(s) => s.dispatch(ctx, event, Link::SabmeSent),
             Link::XidAnswered(s) => s.dispatch(ctx, event),
             Link::XidSent(s) => s.dispatch(ctx, event),
             Link::AwaitingRelease(s) => s.dispatch(ctx, event),
@@ -488,104 +488,68 @@ impl XidAnswered {
     }
 }
 
-impl SabmSent {
-    fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
-        let s = self;
+impl<M: Asked> Asking<M> {
+    /// Asking with a SABM or a SABME, which `stay` makes the link.
+    fn dispatch(
+        self,
+        ctx: &mut LinkContext,
+        event: Event,
+        stay: fn(Self) -> Link,
+    ) -> (Link, Effects) {
         match event {
-            Event::FrameReceived(frame) => match frame.control {
-                ControlField::U {
-                    kind: UnnumberedKind::Ua,
-                    ..
-                } => {
-                    let (next, out) = s.on_ua(ctx, &frame);
-                    (Link::Connected(next), out.into())
-                }
-                // Both called at once, and asked for the same thing:
-                // the request we answer is the link (6.3.6.2).
-                ControlField::U {
-                    kind: UnnumberedKind::Sabm,
-                    ..
-                } => {
-                    let (next, out) = s.on_peer_same(ctx, &frame);
-                    (Link::Connected(next), out.into())
-                }
-                // Different things: both ends start over (6.3.6.2).
-                ControlField::U {
-                    kind: UnnumberedKind::Sabme,
-                    ..
-                } => {
-                    let (next, out) = s.on_peer_other(ctx, &frame);
-                    (Link::Disconnected(next), out)
-                }
-                ControlField::U {
-                    kind: UnnumberedKind::Dm,
-                    ..
-                } => {
-                    let (next, out) = s.on_dm(ctx, &frame);
-                    (Link::Disconnected(next), out)
-                }
-                // A peer refusing what it cannot read: the same answer
-                // as DM, from an implementation that says it that way.
-                ControlField::U {
-                    kind: UnnumberedKind::Frmr,
-                    ..
-                } => {
-                    let (next, out) = s.on_frmr(ctx, &frame);
-                    (Link::Disconnected(next), out)
-                }
-                _ => (Link::SabmSent(s), Effects::EMPTY),
-            },
-            Event::T1Expired => retried(s.on_t1_expired(ctx), Link::SabmSent),
-            event => unanswered(Link::SabmSent(s), event),
+            Event::FrameReceived(frame) => self.heard(ctx, &frame, stay),
+            Event::T1Expired => retried(self.on_t1_expired(ctx), stay),
+            Event::DisconnectRequest => (stay(self.on_disconnect_request()), Effects::EMPTY),
+            event => unanswered(stay(self), event),
+        }
+    }
+
+    /// What the peer sent while ours is out.
+    fn heard(
+        self,
+        ctx: &mut LinkContext,
+        frame: &Frame,
+        stay: fn(Self) -> Link,
+    ) -> (Link, Effects) {
+        let ControlField::U { kind, .. } = frame.control else {
+            return (stay(self), Effects::EMPTY);
+        };
+        match kind {
+            UnnumberedKind::Ua => replied(self.on_ua(ctx, frame), stay),
+            // Both called at once, and asked for the same thing: the
+            // request we answer is the link (6.3.6.2).
+            kind if kind == M::KIND => replied(self.on_peer_same(ctx, frame), stay),
+            // Different things: both ends start over (6.3.6.2).
+            UnnumberedKind::Sabm | UnnumberedKind::Sabme => {
+                let (next, out) = self.on_peer_other(ctx, frame);
+                (Link::Disconnected(next), out)
+            }
+            UnnumberedKind::Dm => {
+                let (next, out) = self.on_dm(ctx, frame);
+                (Link::Disconnected(next), out)
+            }
+            // A peer refusing what it cannot read: the same answer
+            // as DM, from an implementation that says it that way.
+            UnnumberedKind::Frmr => {
+                let (next, out) = self.on_frmr(ctx, frame);
+                (Link::Disconnected(next), out)
+            }
+            UnnumberedKind::Disc => {
+                let out = self.on_disc(ctx, frame);
+                (stay(self), out)
+            }
+            _ => (stay(self), Effects::EMPTY),
         }
     }
 }
 
-impl SabmeSent {
-    fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
-        let s = self;
-        match event {
-            Event::FrameReceived(frame) => match frame.control {
-                ControlField::U {
-                    kind: UnnumberedKind::Ua,
-                    ..
-                } => {
-                    let (next, out) = s.on_ua(ctx, &frame);
-                    (Link::Connected(next), out.into())
-                }
-                ControlField::U {
-                    kind: UnnumberedKind::Sabme,
-                    ..
-                } => {
-                    let (next, out) = s.on_peer_same(ctx, &frame);
-                    (Link::Connected(next), out.into())
-                }
-                ControlField::U {
-                    kind: UnnumberedKind::Sabm,
-                    ..
-                } => {
-                    let (next, out) = s.on_peer_other(ctx, &frame);
-                    (Link::Disconnected(next), out)
-                }
-                ControlField::U {
-                    kind: UnnumberedKind::Dm,
-                    ..
-                } => {
-                    let (next, out) = s.on_dm(ctx, &frame);
-                    (Link::Disconnected(next), out)
-                }
-                ControlField::U {
-                    kind: UnnumberedKind::Frmr,
-                    ..
-                } => {
-                    let (next, out) = s.on_frmr(ctx, &frame);
-                    (Link::Disconnected(next), out)
-                }
-                _ => (Link::SabmeSent(s), Effects::EMPTY),
-            },
-            Event::T1Expired => retried(s.on_t1_expired(ctx), Link::SabmeSent),
-            event => unanswered(Link::SabmeSent(s), event),
-        }
+/// An asking link's reply as the link, `stay` making it where the
+/// same request is still out.
+fn replied<M: Asked>(reply: Reply<M>, stay: fn(Asking<M>) -> Link) -> (Link, Effects) {
+    match reply {
+        Reply::Up(next, out) => (Link::Connected(next), out.into()),
+        Reply::Asking(next, out) => (stay(next), out),
+        Reply::Released(next, out) => (Link::AwaitingRelease(next), out),
     }
 }
 
@@ -633,6 +597,13 @@ impl XidSent {
                     let (next, out) = s.on_peer_sabme(ctx, &frame);
                     (Link::Connected(next), out.into())
                 }
+                ControlField::U {
+                    kind: UnnumberedKind::Disc,
+                    ..
+                } => {
+                    let out = s.on_disc(ctx, &frame);
+                    (Link::XidSent(s), out)
+                }
                 _ => (Link::XidSent(s), Effects::EMPTY),
             },
             Event::T1Expired => match s.on_t1_expired(ctx) {
@@ -640,6 +611,10 @@ impl XidSent {
                 XidSentT1Result::Asked(result) => asked(result),
                 XidSentT1Result::GiveUp(next, out) => (Link::Disconnected(next), out),
             },
+            Event::DisconnectRequest => {
+                let (next, out) = s.on_disconnect_request();
+                (Link::Disconnected(next), out)
+            }
             event => unanswered(Link::XidSent(s), event),
         }
     }
