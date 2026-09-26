@@ -94,6 +94,10 @@ decode:
 | 3.162e-2 | 2 | 2 | 0 |
 | 1.000e-1 | 0 | 0 | 0 |
 
+`tools/verify-build.sh` runs `il2p.sh` and blocks on its verdict, which
+`tools/il2p.jq` computes from the report. `il2p.sh --compare` applies that
+verdict to a report on stdin; `testutil/tests/il2p_gate.rs` specifies it.
+
 ## Fixtures
 
 The specification PDF in `docs/il2p/` is Nino Carrillo's (KK4HEJ), copied

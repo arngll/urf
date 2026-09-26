@@ -8,6 +8,7 @@
            fix: ([.children[] | (.spans // [])[]
                   | .suggested_replacement // empty] | .[0] // null)}]
       | unique),
+    il2p: ([.[] | select(.reason == "il2p")] | first | del(.reason)),
     metrics: ([.[] | select(.reason == "metrics")] | first | del(.reason)),
     test_tests: ([.[] | select(.reason == "test_tests")] | first | del(.reason)),
     coverage_tests: ([.[] | select(.reason == "coverage_tests")] | first | del(.reason)),
@@ -20,6 +21,7 @@
       failures: [.[] | select(.type == "test" and .event == "failed")
                       | {name, exec_time, stdout}]}
   } | .blocked = ((.clippy | length) > 0 or .tests.failed > 0
+      or .il2p.status != 0 or .il2p.report.blocked != false
       or .metrics.status != 0 or .metrics.report.blocked != false
       or .test_tests.status != 0 or .test_tests.report.blocked != false
       or .coverage_tests.status != 0 or .coverage_tests.report.blocked != false

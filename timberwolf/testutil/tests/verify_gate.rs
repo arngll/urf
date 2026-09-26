@@ -9,6 +9,7 @@ fn records() -> Value {
         {"reason":"metrics","status":0,"report":{"blocked":false}},
         {"reason":"test_tests","status":0,"report":{"blocked":false}},
         {"reason":"coverage_tests","status":0,"report":{"blocked":false}},
+        {"reason":"il2p","status":0,"report":{"blocked":false}},
         {"reason":"clippy_status","status":0},
         {"reason":"nextest","status":0},
         {"type":"test","event":"ok"}
@@ -47,7 +48,7 @@ fn check(input: Value, blocked: bool) {
 #[test]
 fn verification_requires_successful_gates_and_build_processes() {
     check(records(), false);
-    for index in 0..3 {
+    for index in 0..4 {
         for (status, report) in [
             (2, json!({"blocked":true})),
             (2, json!({"blocked":false})),
@@ -60,12 +61,12 @@ fn verification_requires_successful_gates_and_build_processes() {
             check(input, true);
         }
     }
-    for index in 0..5 {
+    for index in 0..6 {
         let mut input = records();
         input.as_array_mut().unwrap().remove(index);
         check(input, true);
     }
-    for index in 3..5 {
+    for index in 4..6 {
         let mut input = records();
         input[index]["status"] = json!(2);
         check(input, true);
@@ -73,17 +74,4 @@ fn verification_requires_successful_gates_and_build_processes() {
     let mut input = records();
     input.as_array_mut().unwrap().pop();
     check(input, true);
-}
-
-#[test]
-#[ignore = "timberwolf-z1r.36: verify-build runs il2p.sh"]
-fn verification_requires_the_il2p_gate() {
-    let record = json!({"reason":"il2p","status":0,"report":{"blocked":false}});
-    let mut input = records();
-    input.as_array_mut().unwrap().insert(0, record);
-    check(input.clone(), false);
-    input[0]["status"] = json!(2);
-    input[0]["report"] = json!({"blocked":true});
-    check(input, true);
-    check(records(), true);
 }

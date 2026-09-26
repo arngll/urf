@@ -39,13 +39,11 @@ fn compare(data: Value, status: i32, violations: Value) {
 }
 
 #[test]
-#[ignore = "timberwolf-z1r.36: il2p.sh --compare"]
 fn agreeing_coders_pass() {
     compare(report(), 0, json!([]));
 }
 
 #[test]
-#[ignore = "timberwolf-z1r.36: il2p.sh --compare"]
 fn an_encoding_mismatch_blocks() {
     let mut data = report();
     data["differential"]["mismatches"] = json!([
@@ -55,7 +53,6 @@ fn an_encoding_mismatch_blocks() {
 }
 
 #[test]
-#[ignore = "timberwolf-z1r.36: il2p.sh --compare"]
 fn a_trial_only_il2p_test_decodes_blocks() {
     let mut data = report();
     data["sweep"]["steps"][0]["il2p_test_only"] = json!(1);
@@ -63,7 +60,6 @@ fn a_trial_only_il2p_test_decodes_blocks() {
 }
 
 #[test]
-#[ignore = "timberwolf-z1r.36: il2p.sh --compare"]
 fn a_malformed_report_blocks() {
     compare(json!({}), 2, json!(["invalid il2p report"]));
 }

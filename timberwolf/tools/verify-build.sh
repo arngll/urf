@@ -19,6 +19,9 @@ trap 'rm -f "$build_log"' EXIT HUP INT TERM
   tools/coverage-test.sh >"$build_log" 2>&1
   jq -n --argjson status "$?" --rawfile output "$build_log" \
     '{reason:"coverage_tests",status:$status,report:($output | fromjson? // {error:$output})}'
+  tools/il2p.sh >"$build_log" 2>&1
+  jq -n --argjson status "$?" --rawfile output "$build_log" \
+    '{reason:"il2p",status:$status,report:($output | fromjson? // {error:$output})}'
   tools/metrics.sh >"$build_log" 2>&1
   jq -n --argjson status "$?" --rawfile output "$build_log" \
     '{reason:"metrics",status:$status,report:($output | fromjson? // {error:$output})}'
