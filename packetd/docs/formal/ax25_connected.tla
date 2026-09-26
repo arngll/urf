@@ -599,17 +599,19 @@ T1Expired ==
     /\ IF retry_count >= MaxRetries
        THEN
            \* Give up — disconnect: error I with frames unacknowledged,
-           \* else U with the peer busy or T.  Clear decompress_buf.
+           \* else U with the peer busy or T.  A DM response with F
+           \* clear goes out (6.3.5, SDL C4.5c).  Clear decompress_buf.
            /\ link_state' = "Disconnected"
+           /\ outbox_other' = outbox_other + 1
            /\ decompress_buf' = 0
            /\ UNCHANGED retry_count
        ELSE
            \* Retry — send RR P=1 enquiry, increment retry_count.
            /\ retry_count' = retry_count + 1
-           /\ UNCHANGED <<link_state, decompress_buf>>
+           /\ UNCHANGED <<link_state, outbox_other, decompress_buf>>
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
-                    outbox_i, outbox_rr, outbox_other,
+                    outbox_i, outbox_rr,
                     recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_vars,
                     peer_vs, peer_va,

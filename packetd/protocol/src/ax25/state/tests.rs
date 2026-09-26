@@ -2712,6 +2712,29 @@ fn giving_up_with_frames_unacknowledged_is_error_i_busy_peer_or_not() {
 }
 
 #[test]
+fn giving_up_at_n2_sends_dm_with_f_clear() {
+    let ctx = test_ctx();
+    let tr = recovering_with_three_out(&ctx, ctx.params.max_retries);
+    let Retry::GiveUp(next, effects) = tr.on_t1_expired(&ctx) else {
+        panic!("N2 reached");
+    };
+    assert_eq!(next, Disconnected);
+    assert_eq!(
+        effects,
+        Effects {
+            transmit: vec![Frame::response_u(
+                ctx.remote_id,
+                ctx.local_id,
+                UnnumberedKind::Dm,
+                Final::NotFinal,
+            )],
+            indications: vec![Indication::Error { code: ErrorCode::I }],
+            ..Effects::EMPTY
+        }
+    );
+}
+
+#[test]
 fn timer_recovery_final_response_recovers() {
     let ctx = test_ctx();
     let mut conn = default_connected();

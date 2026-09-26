@@ -719,6 +719,10 @@ retransmission", with T1 running on them, and recovery goes on
 (`TimerRecovery::on_final_response`), so a peer that answers every
 enquiry and acknowledges nothing is given up on at N2; one whose
 N(R) names a frame never sent is error J, and recovery goes on.
+Giving up at N2 is error I with frames unacknowledged, U with the
+peer busy and T with it silent, and sends a DM with F clear, so a
+peer that can still hear us knows the link is gone (6.3.5, SDL
+C4.5c).
 Without the retransmission an I-frame lost on the air was never sent
 again, and the link polled for good, which the lossy ether found.
 It found two more: a session

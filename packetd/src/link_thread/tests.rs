@@ -2084,8 +2084,8 @@ fn a_peer_that_never_answers_ends_the_link_as_a_timeout() {
 
     // T1 expires and the link polls; nobody answers.  N2 (10)
     // polls go unanswered, and the expiry after the last is the
-    // end: the link gives up without another word, and the
-    // session hears a timeout.
+    // end: the link gives up, says so with DM, F clear (6.3.5, SDL
+    // C4.5c), and the session hears a timeout.
     let poll = ControlField::S {
         kind: SupervisoryKind::Rr,
         nr: Seq::zero(Modulus::Mod8),
@@ -2103,7 +2103,11 @@ fn a_peer_that_never_answers_ends_the_link_as_a_timeout() {
     }
     let now = lt.deadline().expect("T1 runs") + Duration::from_millis(1);
     lt.fire_expired_timers_at(now);
-    assert_eq!(controls(&port_rx), vec![], "nothing more is sent");
+    let dm = ControlField::U {
+        kind: UnnumberedKind::Dm,
+        poll_final: PollFinal::Final(Final::NotFinal),
+    };
+    assert_eq!(controls(&port_rx), vec![dm], "the give-up's DM");
     assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Timeout)));
     assert!(lt.timing.timers.is_empty(), "and no timer is left running");
 }

@@ -1733,7 +1733,17 @@ impl TimerRecovery {
     /// T1 expired — send enquiry (RR P=1) or give up.
     pub(crate) fn on_t1_expired(mut self, ctx: &LinkContext) -> Retry<Self, WindowEffects> {
         if self.inner.conditions.retry_count >= ctx.params.max_retries {
+            // A station that leaves a link after an error says so with
+            // DM (6.3.5, SDL C4.5c), so a peer that can hear us does
+            // not go on as though the link were up.
+            let dm = Frame::response_u(
+                ctx.remote_id,
+                ctx.local_id,
+                UnnumberedKind::Dm,
+                Final::NotFinal,
+            );
             let effects = Effects {
+                transmit: vec![dm],
                 indications: vec![Indication::Error {
                     code: self.exhausted(),
                 }],
