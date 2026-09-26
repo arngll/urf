@@ -688,6 +688,52 @@ mod tests {
         assert_eq!(partner.await.unwrap(), b"FF\rFQ\r");
         assert_eq!(stored.await.unwrap().0, ["BID456"]);
     }
+    async fn a_body_in_two_pieces() -> Vec<String> {
+        let (mut ours, mut partner) = pair(8);
+        let (fwd, stored) = recording_forward();
+        let remote = station::Id::parse("VK2DOT").unwrap();
+        let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
+        let session = tokio::spawn(async move {
+            answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs, None).await
+        });
+        partner
+            .send(Bytes::from_static(b"FB P VK2DOT NOAM N7LEM BID456 4 0\rF> 21\r"))
+            .await
+            .unwrap();
+        let mut got = Vec::new();
+        while !got.ends_with(b"FS +\r") {
+            match partner.recv().await {
+                Ok(Received::Data(d)) => got.extend_from_slice(&d),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        let body = transfer::encode(
+            "Fifth try",
+            &lzhuf::compress(b"body", lzhuf::Framing::B0).unwrap(),
+            0,
+        )
+        .unwrap();
+        let (first, rest) = body.split_at(body.len() / 2);
+        partner.send(Bytes::copy_from_slice(first)).await.unwrap();
+        tokio::task::yield_now().await;
+        partner.send(Bytes::copy_from_slice(rest)).await.unwrap();
+        partner.send(Bytes::from_static(b"FQ\r")).await.unwrap();
+        session.await.unwrap().unwrap();
+        stored.await.unwrap().0
+    }
+
+    #[test]
+    #[ignore = "usrv-6so.200"]
+    fn a_body_split_across_two_reads_is_stored_rather_than_spun_on() {
+        let (done_tx, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            let _ = done_tx.send(runtime.block_on(a_body_in_two_pieces()));
+        });
+        let stored = done.recv_timeout(std::time::Duration::from_secs(20));
+        assert_eq!(stored, Ok(vec!["BID456".to_owned()]));
+    }
+
 
     async fn after_one_body(
         store: impl Fn() -> Result<message::Id, Rejection> + Send + 'static,
