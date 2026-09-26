@@ -224,3 +224,8 @@ detailed usage references.
     per-file line, function and region coverage, least covered first.
     It blocks only when a test fails, never on the numbers.  The
     quality sweeps read it: [quality-sweeps](/docs/design/quality-sweeps.md).
+  - `tla.sh`: the TLA+ gate.  It reads `docs/formal/results.json`
+    against `docs/formal/manifest.json` and the specs on disk, and
+    blocks on a missing, stale or unexpected result; `tla.sh --run
+    [config.cfg ...]` runs TLC (TLA_WORKERS threads, default 8) and
+    records each result.  Run it detached; some take hours.
