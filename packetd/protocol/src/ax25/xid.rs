@@ -107,13 +107,21 @@ pub(crate) enum Order {
     Reversed,
 }
 
+impl Order {
+    /// The three octets of a bit field, lowest-numbered bits first,
+    /// put in this order.
+    fn arrange(self, [a, b, c]: [u8; 3]) -> [u8; 3] {
+        match self {
+            Self::Figure => [a, b, c],
+            Self::Reversed => [c, b, a],
+        }
+    }
+}
+
 /// A bit field's three octets, in `order`.
 fn bits_to_octets(value: u32, order: Order) -> [u8; 3] {
     let [a, b, c, _] = value.to_le_bytes();
-    match order {
-        Order::Figure => [a, b, c],
-        Order::Reversed => [c, b, a],
-    }
+    order.arrange([a, b, c])
 }
 
 /// A bit field's bits from its three octets, in either order.
