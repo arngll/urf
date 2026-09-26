@@ -34,6 +34,7 @@ use std::sync::Arc;
 use tokio::time::Instant;
 
 use bytes::Bytes;
+use rand::SeedableRng;
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::chat::message::Topic;
@@ -351,6 +352,7 @@ async fn run_chat_task(
             answered,
             force_reconnect: force,
             backoff: Backoff::new(RETRY_BASE, RETRY_CAP),
+            rng: rand::rngs::StdRng::from_entropy(),
             outbox: VecDeque::new(),
         };
         tokio::spawn(task.run());
@@ -393,6 +395,7 @@ struct LinkTask {
     answered: mpsc::Receiver<Circuit>,
     force_reconnect: Arc<Notify>,
     backoff: Backoff,
+    rng: rand::rngs::StdRng,
     outbox: VecDeque<(Instant, LinkMessage)>,
 }
 
@@ -1300,6 +1303,7 @@ mod tests {
             answered: mpsc::channel(1).1,
             force_reconnect: Arc::clone(force),
             backoff: Backoff::new(RETRY_BASE, RETRY_CAP),
+            rng: rand::rngs::StdRng::seed_from_u64(7),
             outbox: VecDeque::new(),
         }
     }
@@ -1349,6 +1353,35 @@ mod tests {
         assert_eq!(
             far.recv().await,
             Ok(Received::Data(Bytes::from_static(b"\x01DW1AW VK2DOT stale\r")))
+        );
+        cancel.cancel();
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[ignore]
+    async fn a_link_that_connects_and_dies_before_it_links_waits_longer_each_time_by_a_seeded_amount()
+     {
+        let (connector, mut accept_rx) = test_connector();
+        let (_msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
+        let (cmd_tx, _cmd_rx) = dials_allowed();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let force = Arc::new(Notify::new());
+        tokio::spawn(link_task(connector, cmd_tx, &cancel, msg_rx, &force).run());
+
+        let mut dialed_at = Vec::new();
+        for _ in 0..3 {
+            let (_, far) = accept_rx.recv().await.unwrap();
+            dialed_at.push(Instant::now());
+            far.disconnect();
+        }
+
+        let waits: Vec<_> = dialed_at.windows(2).map(|w| w[1] - w[0]).collect();
+        assert_eq!(
+            waits,
+            vec![
+                std::time::Duration::from_nanos(5_075_793_402),
+                std::time::Duration::from_nanos(11_535_431_417)
+            ]
         );
         cancel.cancel();
     }
