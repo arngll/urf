@@ -67,8 +67,7 @@ fn timer_countdown() {
 
     // After another 60s (total 120s), both fire (VK2DOT again, W1AW first time)
     let ready = engine.timer_tick(Duration::from_secs(60), ts(0));
-    assert!(ready.contains(&id("W1AW")));
-    assert!(ready.contains(&id("VK2DOT")));
+    assert_eq!(ready, vec![id("W1AW"), id("VK2DOT")]);
 }
 
 #[test]
@@ -135,8 +134,8 @@ fn route_new_message_sets_needed() {
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
     engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
 
-    assert!(store.pending_for_remote(&id("W1AW")).unwrap().contains(&msg_id));
-    assert!(store.pending_for_remote(&id("VK2DOT")).unwrap().contains(&msg_id));
+    assert_eq!(store.pending_for_remote(&id("W1AW")).unwrap(), vec![msg_id]);
+    assert_eq!(store.pending_for_remote(&id("VK2DOT")).unwrap(), vec![msg_id]);
 }
 
 #[test]
@@ -530,7 +529,7 @@ fn route_new_message_with_wp_fallback() {
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
 
     engine.route_new_message_with_profiles(&msg, Some(&wp), None, None, &store, ts(0)).unwrap();
-    assert!(store.pending_for_remote(&id("W1AW")).unwrap().contains(&msg_id));
+    assert_eq!(store.pending_for_remote(&id("W1AW")).unwrap(), vec![msg_id]);
 }
 
 #[test]
@@ -550,7 +549,7 @@ fn route_new_message_without_wp_no_match() {
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
 
     engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
-    assert!(!store.pending_for_remote(&id("W1AW")).unwrap().contains(&msg_id));
+    assert_eq!(store.pending_for_remote(&id("W1AW")).unwrap(), vec![]);
 }
 
 #[test]
@@ -872,12 +871,11 @@ fn a_housekeeping_run_reports_to_the_sysop_and_to_whoever_was_not_delivered_to()
         .max_by_key(|h| h.id.0)
         .expect("the sysop is told what the run did");
     assert_eq!(report.subject, "Housekeeping");
-    let body = store.read_body(report.id).unwrap();
-    assert!(
-        body.starts_with("expired=1, purged=1, bids_removed=0, logs_deleted=0, ndr=1\n"),
-        "{body}"
+    assert_eq!(
+        store.read_body(report.id).unwrap(),
+        "expired=1, purged=1, bids_removed=0, logs_deleted=0, ndr=1\n\n\
+         Traffic Report:\n  Personal: 2\n  Bulletins: 0\n  Traffic: 0\n  Held: 0\n  Killed: 0\n  Total: 2\n"
     );
-    assert!(body.contains("Traffic Report:"), "{body}");
 
     let result = engine.run_housekeeping(&store, &config, ts(100_000 + 32 * 3600));
     assert_eq!((result.expired, result.non_delivery_reports), (0, 0));
