@@ -25,8 +25,8 @@ fn gone(code: ErrorCode) -> (Link, Effects) {
     (Link::Disconnected(Disconnected), effects)
 }
 
-/// What a connect request, or a negotiation that ended one way or
-/// another, put on the air.
+/// What a connect request, a negotiation that ended one way or
+/// another, or an FRMR on a link that was up, put on the air.
 fn asked(result: ConnectRequestResult) -> (Link, Effects) {
     match result {
         ConnectRequestResult::Xid(next, out) => (Link::XidSent(next), out),
@@ -812,6 +812,7 @@ fn unnumbered_on(
             let (next, out) = connected.on_disc(ctx, frame);
             (Link::Disconnected(next), out)
         }
+        UnnumberedKind::Frmr => asked(connected.on_frmr(ctx)),
         UnnumberedKind::Dm => {
             let (next, out) = connected.on_peer_dm(ctx);
             (Link::Disconnected(next), out)

@@ -947,6 +947,21 @@ a station that will not take a SABME never gets one.  A SABM(E) to a
 link that was up reports the reset (error F) and stops T1, nothing
 being outstanding on the new link.
 
+An FRMR on a link that is up, connected or recovering, is error K,
+and the link is asked for again from the top (C4.4b and C4.5b's
+establish data link, `Connected::on_frmr`): SABM at modulo 8 or
+SABME at 128, T3 stopped and T1 started, the new request's retry
+count at zero.  What the receive window held that the session had not
+taken is handed out first, as a DISC hands it out.  The UA that
+answers is the link confirmed a second time, which the link thread
+turns into a reset below.  It was ignored (ukza-831.96.24).  LinBPQ
+re-establishes the same way (`SDUFRM`), and Linux too
+(`ax25_std_in.c`, states 3 and 4).  JNOS2 does not, having folded the
+FRMR into the duplicate UA whose re-establishment it switched off to
+stop the firestorm its `lapb.c` describes; a duplicate UA here is
+error C and nothing else, so the two are not the same case.  The model
+has the transition as `PeerFrmrWhileConnected`.
+
 The link thread turns either reset -- error F, or the link
 confirmed a second time under a session -- into
 `Received::Reset(Reset::Remote)` for the session (`reset_session`),

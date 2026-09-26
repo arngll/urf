@@ -3415,3 +3415,66 @@ fn a_ua_with_no_link_is_reported_as_errors_c_and_d() {
         assert_eq!(stray(ua), expected, "{f:?}");
     }
 }
+
+// --- An FRMR on a link that is up (ukza-831.96.24) ---
+
+/// A link up at modulo 128, from our SABME.
+fn connected_v22_link(ctx: &mut LinkContext) -> Link {
+    let link = asking_with_sabme(ctx);
+    let (link, _) = link.handle(ctx, Event::FrameReceived(ua_response()));
+    assert!(matches!(link, Link::Connected(_)), "{link}");
+    link
+}
+
+#[test]
+fn an_frmr_on_a_link_that_is_up_reports_k_and_asks_for_it_again() {
+    for (up, state, kind) in [
+        (connected_link as Ask, "SabmSent", UnnumberedKind::Sabm),
+        (timer_recovery_link, "SabmSent", UnnumberedKind::Sabm),
+        (connected_v22_link, "SabmeSent", UnnumberedKind::Sabme),
+    ] {
+        let mut ctx = test_ctx();
+        let link = up(&mut ctx);
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frmr_response()));
+        let expected = Effects {
+            transmit: vec![Frame::command_u(remote_id(), local_id(), kind, Poll::Poll)],
+            timers: Timers::stop(TimerId::T3).and_start(TimerId::T1, ctx.t1()),
+            indications: vec![Indication::Error {
+                code: super::super::state::ErrorCode::K,
+            }],
+            ..Effects::EMPTY
+        };
+        assert_eq!((link.to_string(), effects), (state.to_string(), expected));
+    }
+}
+
+#[test]
+fn an_frmr_hands_out_what_the_peer_sent_before_the_link_is_asked_for_again() {
+    let mut ctx = test_ctx();
+    let link = connected_link(&mut ctx);
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(first_i_frame()));
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frmr_response()));
+    assert!(matches!(link, Link::SabmSent(_)), "{link}");
+    assert_eq!(
+        effects.indications,
+        vec![
+            Indication::Data {
+                pid: super::super::Pid::NoLayer3,
+                data: Bytes::from_static(b"data"),
+            },
+            Indication::Error {
+                code: super::super::state::ErrorCode::K,
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_link_asked_for_again_after_an_frmr_is_up_on_the_ua() {
+    let mut ctx = test_ctx();
+    let link = connected_link(&mut ctx);
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(frmr_response()));
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
+    assert!(matches!(link, Link::Connected(_)), "{link}");
+    assert_eq!(effects.indications, vec![Indication::ConnectConfirm]);
+}

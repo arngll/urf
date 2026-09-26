@@ -1652,6 +1652,30 @@ impl Connected {
         (Disconnected, effects)
     }
 
+    /// The peer's FRMR: error K, and the link asked for again from the
+    /// top at the modulus it ran (C4.4b, C4.5b's establish data link).
+    /// T3 stops and T1 starts on the SABM(E).  What the receive window
+    /// held that the session had not taken goes to it first, the window
+    /// going with this state.
+    pub(crate) fn on_frmr(mut self, ctx: &LinkContext) -> ConnectRequestResult {
+        let mut indications = self.undelivered();
+        indications.push(Indication::Error { code: ErrorCode::K });
+        let asked = |kind| {
+            let mut effects = ask(ctx, kind);
+            effects.timers = effects.timers.and_stop(TimerId::T3);
+            effects.indications = indications;
+            effects
+        };
+        match self.modulus() {
+            Modulus::Mod8 => {
+                ConnectRequestResult::Sabm(SabmSent::new(), asked(UnnumberedKind::Sabm))
+            }
+            Modulus::Mod128 => {
+                ConnectRequestResult::Sabme(SabmeSent::new(), asked(UnnumberedKind::Sabme))
+            }
+        }
+    }
+
     /// Whether a SABM(E) of `kind` repeats the one that made this link:
     /// a copy of the one it answered, which the medium can still
     /// deliver (ukza-831.49), or, before the peer's first I frame, one
@@ -2310,7 +2334,7 @@ impl Disconnected {
     }
 }
 
-/// What a connect request put on the air.
+/// What a connect request, or an FRMR on a link that was up, put on the air.
 ///
 /// Which of the two it is decides what a UA back from the peer means,
 /// so the caller holds one or the other and never a modulus it could

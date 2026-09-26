@@ -42,6 +42,9 @@
 \* F is set on them.  One with F clear is error D or nothing in the
 \* code and moves no state (ukza-831.96.32).
 \*
+\* An FRMR on a link that is up is error K and asks for the link again
+\* (PeerFrmrWhileConnected, ukza-831.96.24).
+\*
 \* A frame is acknowledged when it arrives, not when the session
 \* reads it (4.2.2.4: V(R) is updated on the reception of an
 \* error-free I frame; 6.4.2.1: a TNC that is not busy accepts the
@@ -1001,6 +1004,25 @@ PeerSabmeRefused ==
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested>>
 
+\* Connected or TimerRecovery: the peer's FRMR is error K, and the link
+\* is asked for again from the top (C4.4b, C4.5b's establish data
+\* link): SABM(E) at the modulus it ran, what it held gone with it.
+PeerFrmrWhileConnected ==
+    /\ link_state \in {"Connected", "TimerRecovery"}
+    /\ total_events < MaxFrames
+    /\ link_state' = "AwaitingConnection"
+    /\ retry_count' = 0
+    /\ decompress_buf' = 0
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
+                    outbox_i, outbox_rr, outbox_other,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
+                    window_size, flow_state, reject_vars,
+                    peer_vs, peer_va,
+                    compression_resets, peer_in_batch,
+                    delivered, last_consumed>>
+    /\ UNCHANGED <<rejects, disconnect_requested>>
+
 \* Connected or TimerRecovery: peer sends SABM — link reset (Error F),
 \* which SDL C4.5b has in recovery as in Connected.  A copy within the
 \* frame lifetime, or a repeat before the peer's first I frame, is
@@ -1111,6 +1133,7 @@ NextFor(wb) ==
     \/ PeerDmWhileConnected
     \/ PeerSabmWhileConnected
     \/ PeerSabmeRefused
+    \/ PeerFrmrWhileConnected
     \/ PeerResponseWhileRelease
     \/ PeerCommandWhileRelease
     \/ ReleaseT1Expired
