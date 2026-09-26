@@ -266,7 +266,8 @@ impl Conference {
         if name.is_empty() {
             return vec![Say::To(id, "*** /name <yours>.\n".to_owned())];
         }
-        if self.member(&name).is_some() {
+        let theirs = self.local.get(&id).is_some_and(|member| member.name == name);
+        if !theirs && self.member(&name).is_some() {
             return vec![Say::To(id, format!("*** {name} is taken here.  Choose another.\n"))];
         }
         let Some(member) = self.local.get_mut(&id) else {
@@ -274,6 +275,9 @@ impl Conference {
         };
         let was = std::mem::replace(&mut member.name, name.clone());
         let channel = member.channel;
+        if theirs {
+            return vec![Say::To(id, format!("*** You are {name} on channel {channel}.\n"))];
+        }
 
         let mut said = vec![Say::To(id, format!("*** You are {name} on channel {channel}.\n"))];
         if !was.is_empty() {
@@ -920,7 +924,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.222"]
     fn a_caller_who_names_themselves_as_they_are_is_only_told_so() {
         let mut c = conference();
         c.signed_on(Id(1), "kd8eee");
