@@ -624,6 +624,20 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "usrv-6so.226"]
+    fn a_name_sent_with_auth_login_is_taken_and_the_password_asked_for() {
+        let mut session = connected();
+        assert_eq!(
+            session.process_line(&format!("AUTH LOGIN {}", b64(b"sysop"))),
+            reply("334 UGFzc3dvcmQ6")
+        );
+        assert_eq!(
+            session.process_line(&b64(b"secret")),
+            vec![Response::VerifyAuth { operator: sysop(), password: "secret".into() }]
+        );
+    }
+
+    #[test]
     fn an_invalid_callsign_fails_before_credentials_are_verified() {
         for name in ["", "TOOLONG", "N7LEM-1", "N7 LEM", "é", "a@b"] {
             let mut session = connected();
