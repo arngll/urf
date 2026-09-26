@@ -164,8 +164,12 @@ impl TextUi {
         match self.own.resolve(trimmed) {
             Ok(bound) => match UiCommands::bind(&bound.verb.bind, &bound) {
                 Ok(UiCommands::Password) => return self.handle_password(session).await,
-                Ok(UiCommands::Help(_)) => return self.format_help(),
-                Ok(UiCommands::Names(_)) => return self.format_names(),
+                Ok(UiCommands::Help(None)) => return self.format_help(),
+                Ok(UiCommands::Names(None)) => return self.format_names(),
+                Ok(UiCommands::Help(Some(word)) | UiCommands::Names(Some(word))) => {
+                    let said = super::command::help_on(&word, &self.own, &self.stack);
+                    return vec![Response::Output(said)];
+                }
                 Err(shown) => {
                     return vec![Response::Output(format!("{shown}\n"))];
                 }

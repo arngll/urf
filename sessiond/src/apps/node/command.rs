@@ -483,6 +483,16 @@ pub(crate) fn format_help(entries: &[HelpEntry]) -> String {
     output
 }
 
+pub(crate) fn help_on(word: &str, own: &dyn Defined, stack: &dyn Defined) -> String {
+    match own.named(word).or_else(|| stack.named(word)) {
+        Some(Named::Command(command)) => format!("{}\n  {}\n", command.usage(), command.help),
+        Some(Named::Abbrev(stands_for)) => {
+            format!("{} stands for {stands_for}\n", word.to_ascii_uppercase())
+        }
+        None => format!("*** Unknown command: {word}\n"),
+    }
+}
+
 pub(crate) fn format_names(mut names: Vec<String>) -> String {
     names.sort();
     names.dedup();

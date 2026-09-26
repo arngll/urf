@@ -761,11 +761,10 @@ async fn a_sysop_reroutes_the_messages_not_yet_sent_as_linbpq_answers() {
     assert_eq!(say(&mut user, "REROUTEMSGS").await, said("*** Unknown command: REROUTEMSGS\n"));
 }
 
-#[ignore = "usrv-6so.220"]
 #[tokio::test]
 async fn help_with_a_command_says_its_usage_and_help() {
     let mut ui = make_text_ui();
-    assert_eq!(say(&mut ui, "? READ").await, said("R[EAD] which\n  Read messages\n"));
+    assert_eq!(say(&mut ui, "? READ").await, said("R[EAD] which...\n  Read messages\n"));
     assert_eq!(say(&mut ui, "HELP SP").await, said("SP stands for send /personal\n"));
     assert_eq!(say(&mut ui, "HELP XYZZY").await, said("*** Unknown command: XYZZY\n"));
 }

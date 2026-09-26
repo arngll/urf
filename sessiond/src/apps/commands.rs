@@ -83,10 +83,6 @@ fn store_to_mheard_entry(entry: crate::types::mheard::Entry) -> MheardEntry {
     }
 }
 
-pub(crate) fn cmd_mheard(mheard: &mheard_store::Handle) -> Vec<MheardEntry> {
-    mheard.all_entries().unwrap_or_default().into_iter().map(store_to_mheard_entry).collect()
-}
-
 pub(crate) fn cmd_mheard_ext(
     mheard: &mheard_store::Handle,
     port_filter: Option<&crate::types::port::Name>,

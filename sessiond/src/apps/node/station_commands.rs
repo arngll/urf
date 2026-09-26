@@ -122,6 +122,21 @@ fn port_of(bound: &Invocation<'_>) -> Result<Option<port::Num>, Diagnostic> {
     Ok(bound.int_opt("port")?.and_then(|n| port::Num::new(u16::try_from(n).ok()?)))
 }
 
+fn heard_on(
+    context: &StationHandles,
+    port: Option<port::Num>,
+) -> Result<Vec<command::MheardEntry>, String> {
+    let ports = context.connector.ports();
+    let named = match port {
+        None => None,
+        Some(num) => Some(
+            crate::core::transport::named(&ports, num)
+                .ok_or_else(|| format!("*** there is no port {num}\n"))?,
+        ),
+    };
+    Ok(commands::cmd_mheard_ext(&context.mheard, named))
+}
+
 fn heard(
     clock: Clock,
     verbose: bool,
@@ -165,25 +180,17 @@ impl Commands for StationCommands {
     ) -> Result<Evaluated, Diagnostic> {
         match self {
             Self::Ports => Ok(Evaluated::text(ports_listing(&context.connector.ports()))),
-            Self::Heard { port: _ } => Ok(Evaluated::text(
-                command::MheardDisplay {
-                    entries: commands::cmd_mheard(&context.mheard),
-                    now: context.clock.now(),
+            Self::Heard { port } => Ok(Evaluated::text(match heard_on(context, port) {
+                Ok(entries) => {
+                    command::MheardDisplay { entries, now: context.clock.now() }.format()
                 }
-                .format(),
-            )),
+                Err(said) => said,
+            })),
             Self::HeardSince { clock, verbose, port } => {
-                let ports = context.connector.ports();
-                let named = match port {
-                    None => None,
-                    Some(num) => match crate::core::transport::named(&ports, num) {
-                        Some(name) => Some(name),
-                        None => {
-                            return Ok(Evaluated::text(format!("*** there is no port {num}\n")));
-                        }
-                    },
+                let entries = match heard_on(context, port) {
+                    Ok(entries) => entries,
+                    Err(said) => return Ok(Evaluated::text(said)),
                 };
-                let entries = commands::cmd_mheard_ext(&context.mheard, named);
                 let tz = match clock {
                     Clock::Utc => jiff::tz::TimeZone::UTC,
                     Clock::Local => context.timezone.clone(),
@@ -480,7 +487,6 @@ mod tests {
         assert_eq!(commands::cmd_links(&Status::default(), now).format(), "Links:\n  (none)\n");
     }
 
-    #[ignore = "usrv-6so.220"]
     #[tokio::test]
     async fn mheard_takes_a_port_by_number_as_linbpq_does() {
         let mheard = crate::apps::test_helpers::make_mheard();

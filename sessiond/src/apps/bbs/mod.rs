@@ -220,7 +220,10 @@ impl TextUi {
         }
         match self.own.resolve(line) {
             Ok(bound) => match BbsUiCommands::bind(&bound.verb.bind, &bound) {
-                Ok(BbsUiCommands::Help(_)) => self.help(),
+                Ok(BbsUiCommands::Help(None)) => self.help(),
+                Ok(BbsUiCommands::Help(Some(word))) => vec![Response::Output(
+                    crate::apps::node::command::help_on(&word, &self.own, &self.stack),
+                )],
                 Err(shown) => vec![Response::Output(format!("{shown}\n"))],
             },
             Err(Diagnostic::Unknown(_)) => {

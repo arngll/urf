@@ -173,7 +173,6 @@ async fn help_returns_categorized_output() {
     assert_eq!(responses, vec![Response::Output(NODE_HELP.into())]);
 }
 
-#[ignore = "usrv-6so.220"]
 #[tokio::test]
 async fn the_ui_defines_help_its_question_mark_and_password() {
     assert_eq!(
@@ -195,7 +194,6 @@ async fn the_ui_defines_help_its_question_mark_and_password() {
         vec![Response::Output("*** Unknown command: me\n".into())]
     );
 }
-#[ignore = "usrv-6so.220"]
 #[tokio::test]
 async fn help_or_a_question_mark_with_a_command_says_its_usage_and_help() {
     let mut ui = make_ui();
