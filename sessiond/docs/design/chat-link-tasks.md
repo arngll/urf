@@ -51,9 +51,13 @@ The task owns:
   during that drain.  This is task-local state — no shared
   data structures, no coordination.
 
-- **Backoff state** (`retry_count: u8`): exponential backoff computed
-  as `min(5s * 2^(n-1), 300s)`.  Reset to 0 on successful
-  connection.
+- **Backoff state** (`Backoff`, and the task's `rng`): exponential
+  backoff computed as `min(5s * 2^(n-1), 300s)`, plus a delay drawn
+  from zero to half that, so two ends that failed together do not call
+  together again.  Reset when the engine says the link is linked
+  (`Outbound::Linked`), not when a circuit connects: one that dies
+  before `OK` counts as a failure.  See
+  [chat-link-model.md](chat-link-model.md) on a simultaneous call.
 
 - **Inbound channel** (`mpsc::Receiver<Outbound>`): receives
   outbound messages from the engine via the chat task.  The engine

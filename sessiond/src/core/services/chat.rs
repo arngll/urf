@@ -34,7 +34,7 @@ use std::sync::Arc;
 use tokio::time::Instant;
 
 use bytes::Bytes;
-use rand::SeedableRng;
+use rand::{Rng, SeedableRng};
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::chat::message::Topic;
@@ -480,7 +480,6 @@ impl LinkTask {
 
     async fn session(&mut self, mut circuit: Circuit, up: Command) -> Ended {
         // -- Connected --
-        self.backoff.reset();
         let _ = self.cmd_tx.send(up).await;
 
         // -- Bridge loop --
@@ -529,6 +528,7 @@ impl LinkTask {
                     match outgoing {
                         Some(Outbound::Close) => return Ended::Dropped,
                         Some(Outbound::Linked) => {
+                            self.backoff.reset();
                             if !self.drain_outbox(circuit).await {
                                 return Ended::Dropped;
                             }
@@ -572,6 +572,7 @@ impl LinkTask {
     /// Sleep for backoff duration, buffering incoming messages.
     async fn back_off(&mut self) -> Option<Circuit> {
         let delay = self.backoff.next();
+        let delay = delay + self.rng.gen_range(std::time::Duration::ZERO..=delay / 2);
         let deadline = Instant::now() + delay;
 
         loop {
@@ -1358,7 +1359,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[ignore]
     async fn a_link_that_connects_and_dies_before_it_links_waits_longer_each_time_by_a_seeded_amount()
      {
         let (connector, mut accept_rx) = test_connector();
@@ -1378,10 +1378,7 @@ mod tests {
         let waits: Vec<_> = dialed_at.windows(2).map(|w| w[1] - w[0]).collect();
         assert_eq!(
             waits,
-            vec![
-                std::time::Duration::from_nanos(5_075_793_402),
-                std::time::Duration::from_nanos(11_535_431_417)
-            ]
+            vec![std::time::Duration::from_millis(5_076), std::time::Duration::from_millis(11_536)]
         );
         cancel.cancel();
     }
