@@ -66,6 +66,7 @@ impl ConversMode {
 
                 () = tokio::time::sleep_until(idle_deadline), if !self.host => {
                     tty.timed_out().await;
+                    state.touch();
                     return Some(Next::Node);
                 }
             }
@@ -108,7 +109,6 @@ mod tests {
         (ConversMode::new(said_rx, typed_tx), said_tx, typed_rx)
     }
     #[tokio::test]
-    #[ignore]
     async fn an_idle_conference_returns_to_the_node_with_a_fresh_idle_time() {
         let (mut mode, _said_tx, _typed_rx) = relay();
         let mut io = MockIo::new();

@@ -99,6 +99,7 @@ impl ChatMode {
 
                 () = tokio::time::sleep_until(idle_deadline) => {
                     tty.timed_out().await;
+                    state.touch();
                     return Some(Next::Node);
                 }
             }
@@ -161,7 +162,6 @@ mod tests {
     // ── First-entry tests ───────────────────────────────────────
 
     #[tokio::test]
-    #[ignore]
     async fn an_idle_chat_returns_to_the_node_with_a_fresh_idle_time() {
         let (mut mode, _chat_tx, _input_rx) = make_chat_mode("");
         let mut io = MockIo::new();
