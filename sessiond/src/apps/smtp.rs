@@ -487,6 +487,26 @@ mod tests {
     use base64::Engine;
 
     #[tokio::test]
+    #[ignore = "usrv-6so.194"]
+    async fn quit_is_answered_and_the_connection_closed() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
+        let (server, mut client) = tokio::io::duplex(4096);
+        let node_id = station::Id::parse("N7LEM").unwrap();
+        let served = tokio::spawn(async move {
+            handle_smtp_connection(server, &ts.auth, &node_id, None, false).await.is_ok()
+        });
+        client.write_all(b"QUIT\r\n").await.unwrap();
+        let mut said = String::new();
+        tokio::time::timeout(std::time::Duration::from_secs(10), client.read_to_string(&mut said))
+            .await
+            .expect("the server closes the connection after QUIT")
+            .unwrap();
+        assert_eq!(said, "220 N7LEM noded SMTP Service Ready\r\n221 N7LEM closing connection\r\n");
+        assert!(served.await.unwrap());
+    }
+
+    #[tokio::test]
     async fn smtp_stores_the_bid_at_the_connection_time() {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
         let forward = crate::apps::bbs::controller::tests_support::forward_for(
