@@ -670,8 +670,6 @@ impl Engine {
         if let Some(link) = self.find_link_mut(link_id) {
             link.life = link.life.lost();
         }
-        self.link_txs.remove(&link_id);
-
         self.link_drop(link_id);
     }
 
@@ -1174,7 +1172,6 @@ impl Engine {
         if let Some(link) = self.find_link_mut(link_id) {
             link.life = link.life.lost();
         }
-        self.link_txs.remove(&link_id);
     }
 
     // -- Status accessors for web UI --
@@ -1834,7 +1831,6 @@ mod tests {
     // ====================================================================
 
     #[test]
-    #[ignore]
     fn a_link_that_drops_and_comes_back_is_linked_again() {
         // link_connected on an Idle link stayed Idle, so a link that
         // had ever dropped relayed nothing outbound after reconnecting.
@@ -1864,7 +1860,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_link_whose_first_connect_failed_greets_when_it_connects() {
         let mut engine = Engine::new(test_config_with_link());
         let (tx, mut rx) = mpsc::channel(16);
