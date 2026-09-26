@@ -122,7 +122,25 @@ impl Handle {
     }
 
     pub(crate) fn unroute_unsent(&self) -> Result<Vec<message::Id>, StoreError> {
-        Ok(Vec::new())
+        self.db.call(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            let ids = {
+                let mut stmt = tx.prepare(
+                    "SELECT id FROM message_headers WHERE routed_at IS NOT NULL \
+                     AND forwarded_at IS NULL AND killed = 0 AND delivered = 0 ORDER BY id",
+                )?;
+                stmt.query_map([], |row| row.get::<_, u32>(0))?.collect::<Result<Vec<u32>, _>>()?
+            };
+            for &id in &ids {
+                tx.execute("DELETE FROM send_queue WHERE msg_id = ?1", params![i64::from(id)])?;
+                tx.execute(
+                    "UPDATE message_headers SET routed_at = NULL WHERE id = ?1",
+                    params![i64::from(id)],
+                )?;
+            }
+            tx.commit()?;
+            Ok::<_, rusqlite::Error>(ids.into_iter().map(message::Id).collect())
+        })
     }
 
     /// Messages the forward engine has not yet considered, oldest first.

@@ -918,7 +918,6 @@ mod tests {
         cancel.cancel();
     }
 
-    #[ignore = "usrv-6so.218.4"]
     #[tokio::test]
     async fn a_reroute_sends_what_waited_for_an_old_route_by_the_routes_as_they_are() {
         use crate::types::config::ForwardRemoteConfig;

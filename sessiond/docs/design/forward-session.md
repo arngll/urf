@@ -68,6 +68,8 @@ The forward task responds to `ForwardCommand` variants:
   (usrv-6so.218.2).
 - `QueueFor` — queue messages for a partner by hand, the sysop's `FWD
   <partner> SEND <msglist>` (usrv-6so.218.3)
+- `Reroute` — route again every message routed and not yet sent, the
+  sysop's `REROUTEMSGS` (usrv-6so.218.4)
 - `Reached`, `SessionEnded` — what a session reports back
 - `Offer`, `IsPartner`, `Partners`, `Partner` — what the BBS and the
   admin pages ask about partners

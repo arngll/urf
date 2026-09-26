@@ -752,7 +752,6 @@ async fn a_sysop_queues_messages_for_a_partner_by_hand() {
     );
 }
 
-#[ignore = "usrv-6so.218.4"]
 #[tokio::test]
 async fn a_sysop_reroutes_the_messages_not_yet_sent_as_linbpq_answers() {
     let mut ui = make_sysop_ui();

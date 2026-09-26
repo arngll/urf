@@ -60,6 +60,12 @@ Where LinBPQ's BBS has the command its name and replies are LinBPQ's
   whatever routing decided, and says `Message #N queued for P` or
   `not found` for each; LinBPQ does this by setting a message's
   forward bits in its web editor (usrv-6so.218.3).
+- `REROUTEMSGS` (`REROUTE`) takes back the routing of every message
+  routed but not yet sent, and neither killed nor delivered, empties its
+  queue, and routes it again by the routes as they are now, then says
+  `Ok`, as LinBPQ's `REROUTEMSGS` does (usrv-6so.218.4).  A bulletin
+  some partners already had is offered to them again and refused by its
+  BID.
 
 ## Code Locations
 
