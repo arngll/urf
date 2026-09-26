@@ -323,15 +323,23 @@ mod tests {
     #[test]
     fn digis_stored_and_loaded() {
         let store = open_memory();
-        let digis = vec![call("W1AW"), call("K1ABC")];
         let mut h = heard("vhf0", "N7LEM", mheard::Mode::Packet, ts(1000));
-        h.digis = digis;
+        h.digis = vec![call("W1AW"), call("K1ABC")];
         store.update(&h).unwrap();
 
-        let entries = store.entries_for_port(&"vhf0".into()).unwrap();
-        assert_eq!(entries[0].digis.len(), 2);
-        assert_eq!(entries[0].digis[0], call("W1AW"));
-        assert_eq!(entries[0].digis[1], call("K1ABC"));
+        assert_eq!(
+            store.entries_for_port(&"vhf0".into()).unwrap(),
+            vec![mheard::Entry {
+                id: call("N7LEM"),
+                port: Some("vhf0".into()),
+                count: 1,
+                last_heard: ts(1000),
+                mode: mheard::Mode::Packet,
+                digis: vec![call("W1AW"), call("K1ABC")],
+                frequency: None,
+                locator: None,
+            }]
+        );
     }
 
     #[test]

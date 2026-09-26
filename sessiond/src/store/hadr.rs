@@ -394,6 +394,21 @@ mod tests {
         station::Id::parse(call).unwrap()
     }
 
+    fn delivered_once(dst: &str, via: &str, rtt_ms: u64, bytes: u64) -> DestinationHistory {
+        DestinationHistory {
+            dst: dst.into(),
+            partners: vec![PartnerStats {
+                id: partner(via),
+                avg_rtt: Duration::from_millis(rtt_ms),
+                success_count: 1,
+                fail_count: 0,
+                total_bytes: bytes,
+                hops: 0,
+            }],
+            selected_partner: None,
+        }
+    }
+
     // ── basic operations ─────────────────────────────────────
 
     #[test]
@@ -444,7 +459,7 @@ mod tests {
     #[test]
     fn empty_store() {
         let store = open_store();
-        assert_eq!(store.destinations().unwrap().len(), 0);
+        assert_eq!(store.destinations().unwrap(), vec![]);
         assert!(store.select_partner("N7LEM", ts(1000), RESELECT).unwrap().is_none());
     }
 
@@ -459,7 +474,7 @@ mod tests {
                 ts(1000),
             )
             .unwrap();
-        assert_eq!(store.destinations().unwrap().len(), 1);
+        assert_eq!(store.destinations().unwrap(), vec![delivered_once("N7LEM", "W1AW", 500, 1024)]);
     }
 
     #[test]
@@ -481,7 +496,13 @@ mod tests {
                 ts(1001),
             )
             .unwrap();
-        assert_eq!(store.destinations().unwrap().len(), 2);
+        assert_eq!(
+            store.destinations().unwrap(),
+            vec![
+                delivered_once("N7LEM", "W1AW", 100, 100),
+                delivered_once("VK2DOT", "W1AW", 200, 200),
+            ]
+        );
     }
 
     // ── EWMA calculation ─────────────────────────────────────
@@ -863,9 +884,7 @@ mod tests {
 
         store.discard_stale(ts(100_000), SignedDuration::from_secs(10_000)).unwrap();
 
-        assert_eq!(store.destinations().unwrap().len(), 1);
-        let dests = store.destinations().unwrap();
-        assert_eq!(dests[0].dst, "FRESH");
+        assert_eq!(store.destinations().unwrap(), vec![delivered_once("FRESH", "W1AW", 100, 100)]);
     }
 
     #[test]
@@ -885,9 +904,7 @@ mod tests {
         store.discard_stale(ts(200_000), SignedDuration::from_secs(1_000)).unwrap();
 
         // No destinations remain.
-        assert_eq!(store.destinations().unwrap().len(), 0);
-        let dests = store.destinations().unwrap();
-        assert!(dests.is_empty());
+        assert_eq!(store.destinations().unwrap(), vec![]);
     }
 
     // ── destinations ─────────────────────────────────────────

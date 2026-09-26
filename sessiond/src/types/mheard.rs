@@ -86,7 +86,7 @@ pub(crate) struct Heard {
 }
 
 /// A heard-station entry, suitable for display and persistence.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     /// Source station identifier.
     pub id: station::Id,

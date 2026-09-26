@@ -25,7 +25,7 @@ impl Outcome {
 }
 
 /// Per-partner statistics for forwarding to a specific destination.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PartnerStats {
     /// Station identifier of the forward partner.
     pub id: station::Id,
@@ -51,7 +51,7 @@ impl PartnerStats {
 }
 
 /// Per-destination forwarding history.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DestinationHistory {
     /// Destination identifier (callsign or hierarchical address).
     pub dst: String,
