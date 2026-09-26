@@ -267,3 +267,177 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use std::f64::consts::PI;
+
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::strategy::{self, convolve, convolve_magnitude, gamma, samples};
+
+    const SAMPLE_RATE: f32 = 48000.0;
+
+    #[derive(Debug, Clone, Copy)]
+    struct Design {
+        alpha: f32,
+        baud_rate: f32,
+        taps: usize,
+    }
+
+    impl Design {
+        fn filter(self) -> RrcFilter {
+            RrcFilter::new(self.alpha, self.baud_rate, SAMPLE_RATE, self.taps)
+        }
+    }
+
+    fn design() -> impl Strategy<Value = Design> {
+        (0.1f32..=1.0, 1000.0f32..=16000.0, 5usize..=64).prop_map(|(alpha, baud_rate, half)| {
+            Design {
+                alpha,
+                baud_rate,
+                taps: 2 * half + 1,
+            }
+        })
+    }
+
+    /// The RRC impulse response at t symbol periods, in f64.
+    fn rrc(t: f64, alpha: f64) -> f64 {
+        let critical = 1.0 / (4.0 * alpha);
+        if t == 0.0 {
+            1.0 - alpha + 4.0 * alpha / PI
+        } else if (t.abs() - critical).abs() < 1e-9 {
+            alpha / 2f64.sqrt()
+                * ((1.0 + 2.0 / PI) * (PI / (4.0 * alpha)).sin()
+                    + (1.0 - 2.0 / PI) * (PI / (4.0 * alpha)).cos())
+        } else {
+            ((PI * t * (1.0 - alpha)).sin() + 4.0 * alpha * t * (PI * t * (1.0 + alpha)).cos())
+                / (PI * t * (1.0 - (4.0 * alpha * t).powi(2)))
+        }
+    }
+
+    /// Unit-energy RRC taps, in f64.
+    fn reference_taps(design: Design) -> Vec<f64> {
+        let sps = f64::from(SAMPLE_RATE) / f64::from(design.baud_rate);
+        let center = (design.taps - 1) as f64 / 2.0;
+        let taps: Vec<f64> = (0..design.taps)
+            .map(|i| rrc((i as f64 - center) / sps, f64::from(design.alpha)))
+            .collect();
+        let norm = taps.iter().map(|tap| tap * tap).sum::<f64>().sqrt();
+        taps.iter().map(|tap| tap / norm).collect()
+    }
+
+    /// The filter's own taps as the h of y[n] = Σ h[k]·x[n-k].
+    fn impulse_response(filter: &RrcFilter) -> Vec<f64> {
+        filter.coeffs.iter().rev().map(|&c| f64::from(c)).collect()
+    }
+
+    fn run(filter: &mut RrcFilter, x: &[f32]) -> Vec<f32> {
+        x.iter().map(|&sample| filter.process(sample)).collect()
+    }
+
+    #[test]
+    fn the_taps_are_the_rrc_pulse_where_it_is_zero_over_zero() {
+        for (alpha, baud_rate) in [(0.25, 9600.0), (1.0 / 3.0, 12000.0), (0.5, 12000.0)] {
+            let design = Design {
+                alpha,
+                baud_rate,
+                taps: 63,
+            };
+            let filter = design.filter();
+            for (tap, reference) in filter.coeffs.iter().zip(reference_taps(design)) {
+                assert!(
+                    (f64::from(*tap) - reference).abs() <= 1e-5,
+                    "tap {tap} against {reference} at roll-off {alpha}"
+                );
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(strategy::config())]
+
+        #[test]
+        fn the_impulse_response_is_the_taps_exactly(design in design()) {
+            let mut filter = design.filter();
+            let mut impulse = vec![0.0f32; 2 * design.taps];
+            impulse[0] = 1.0;
+            let response = run(&mut filter, &impulse);
+            let mut expected: Vec<f32> = filter.coeffs.iter().rev().copied().collect();
+            expected.resize(2 * design.taps, 0.0);
+            prop_assert_eq!(response, expected);
+        }
+
+        #[test]
+        fn the_taps_are_the_unit_energy_rrc_pulse_within_1e_5(design in design()) {
+            let filter = design.filter();
+            for (tap, reference) in filter.coeffs.iter().zip(reference_taps(design)) {
+                prop_assert!((f64::from(*tap) - reference).abs() <= 1e-5,
+                    "tap {tap} against {reference}");
+            }
+            let n = design.taps;
+            for i in 0..n / 2 {
+                prop_assert!((filter.coeffs[i] - filter.coeffs[n - 1 - i]).abs() <= 1e-6);
+            }
+            let energy: f64 = filter.coeffs.iter().map(|&c| f64::from(c).powi(2)).sum();
+            prop_assert!((energy - 1.0).abs() <= 1e-5, "energy {energy}");
+        }
+
+        #[test]
+        fn the_output_is_the_convolution_within_gamma_n(design in design(), x in samples(0..=512)) {
+            let mut filter = design.filter();
+            let h = impulse_response(&filter);
+            let y = run(&mut filter, &x);
+            let bound = gamma(design.taps);
+            for ((output, exact), magnitude) in
+                y.iter().zip(convolve(&h, &x)).zip(convolve_magnitude(&h, &x))
+            {
+                prop_assert!((f64::from(*output) - exact).abs() <= bound * magnitude,
+                    "output {output} against {exact}");
+            }
+        }
+
+        #[test]
+        fn the_filter_is_linear(
+            design in design(),
+            (x, z) in (0usize..=256).prop_flat_map(|n| (samples(n), samples(n))),
+            a in -2.0f32..=2.0,
+            b in -2.0f32..=2.0,
+        ) {
+            let combined: Vec<f32> = x.iter().zip(&z).map(|(&x, &z)| a * x + b * z).collect();
+            let y = run(&mut design.filter(), &combined);
+            let yx = run(&mut design.filter(), &x);
+            let yz = run(&mut design.filter(), &z);
+            let h = impulse_response(&design.filter());
+            let bound = 4.0 * gamma(design.taps + 2);
+            for (n, (mx, mz)) in convolve_magnitude(&h, &x)
+                .into_iter()
+                .zip(convolve_magnitude(&h, &z))
+                .enumerate()
+            {
+                let superposed = f64::from(a) * f64::from(yx[n]) + f64::from(b) * f64::from(yz[n]);
+                let tolerance = bound * (f64::from(a.abs()) * mx + f64::from(b.abs()) * mz);
+                prop_assert!((f64::from(y[n]) - superposed).abs() <= tolerance,
+                    "sample {n}: {} against {superposed}", y[n]);
+            }
+        }
+
+        #[test]
+        fn the_filter_is_time_invariant(design in design(), x in samples(0..=256), d in 0usize..=64) {
+            let mut delayed = vec![0.0f32; d];
+            delayed.extend_from_slice(&x);
+            let y = run(&mut design.filter(), &delayed);
+            let reference = run(&mut design.filter(), &x);
+            prop_assert!(y[..d].iter().all(|&output| output == 0.0));
+            let h = impulse_response(&design.filter());
+            let bound = 2.0 * gamma(design.taps);
+            for ((shifted, output), magnitude) in
+                y[d..].iter().zip(&reference).zip(convolve_magnitude(&h, &x))
+            {
+                prop_assert!((f64::from(*shifted) - f64::from(*output)).abs() <= bound * magnitude,
+                    "{shifted} against {output}");
+            }
+        }
+    }
+}

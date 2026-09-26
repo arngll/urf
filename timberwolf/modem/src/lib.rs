@@ -9,3 +9,5 @@ pub mod nrzi;
 pub mod pipeline;
 pub mod psk;
 pub(crate) mod simd;
+#[cfg(test)]
+mod strategy;

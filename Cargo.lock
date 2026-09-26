@@ -6682,6 +6682,7 @@ dependencies = [
  "labrador-ldpc",
  "modem",
  "num-complex",
+ "proptest",
  "pulp",
  "thiserror 2.0.21",
  "twl2",
