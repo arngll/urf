@@ -33,7 +33,7 @@ pub(crate) fn page_index(
     let engine = engine_summary(engine);
     let body = html! {
         h1 { (crate::apps::format::station_label(id, alias)) }
-        p { "usrv Station" }
+        p { (crate::apps::commands::SOFTWARE) }
         table {
             tr { td { "Sessions" } td { (session_count) } }
             tr { td { "Protocol engine" } td { (engine) } }
@@ -128,7 +128,7 @@ pub(crate) fn page_stats(
         h2 { "Statistics" }
         table {
             tr { td { "Station" } td { (crate::apps::format::station_label(id, alias)) } }
-            tr { td { "Version" } td { (concat!("usrv ", env!("CARGO_PKG_VERSION"))) } }
+            tr { td { "Version" } td { (crate::apps::commands::SOFTWARE) } }
             tr { td { "Uptime" } td { (uptime) } }
             tr { td { "Sessions" } td { (session_count) } }
             tr { td { "Protocol engine" } td { (engine_summary(engine)) } }
@@ -561,7 +561,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn index_page_renders_all_counters() {
         let body = page_index(&n7lem(), Some(&test_alias()), 7, Err(&EngineError::NoBackend))
             .into_string();
@@ -575,7 +574,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn stats_page_names_the_version_uptime_sessions_and_engine() {
         let body = page_stats(
             &n7lem(),

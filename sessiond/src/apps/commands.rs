@@ -166,8 +166,10 @@ pub(crate) fn cmd_dump(
     }
 }
 
+pub(crate) const SOFTWARE: &str = concat!("noded ", env!("CARGO_PKG_VERSION"));
+
 pub(crate) fn cmd_version() -> String {
-    format!("noded {}\n", env!("CARGO_PKG_VERSION"))
+    format!("{SOFTWARE}\n")
 }
 
 /// DATE command -- returns the current UTC date and time as a formatted string.
