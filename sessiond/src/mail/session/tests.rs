@@ -1454,6 +1454,159 @@ fn didadit_end_to_end_send_receive() {
     assert_eq!(stored[0].1, body);
 }
 
+enum Side {
+    Line(LinePhase),
+    Binary(BinaryPhase),
+    Done(End),
+}
+
+impl From<Transition> for Side {
+    fn from(transition: Transition) -> Self {
+        match transition {
+            Transition::Line(lp) => Self::Line(lp),
+            Transition::Binary(bp) => Self::Binary(bp),
+            Transition::Decide(_) => Side::from(accept_all(transition)),
+            Transition::Done(end) => Self::Done(end),
+        }
+    }
+}
+
+fn hear(mut side: Side, chunk: &[u8], unheard: &mut Vec<u8>) -> (Vec<FwdAction>, Side) {
+    let mut buf = chunk.to_vec();
+    let mut actions = Vec::new();
+    loop {
+        let (mut more, next) = match side {
+            Side::Done(end) => {
+                unheard.append(&mut buf);
+                return (actions, Side::Done(end));
+            }
+            Side::Line(lp) => match crate::mail::fbb::take_line(&mut buf) {
+                Some(line) => lp.process_line(&line),
+                None => return (actions, Side::Line(lp)),
+            },
+            Side::Binary(bp) if buf.is_empty() => return (actions, Side::Binary(bp)),
+            Side::Binary(bp) => bp.process_data(&mut buf),
+        };
+        actions.append(&mut more);
+        side = next.into();
+    }
+}
+
+fn chunks(actions: &[FwdAction], together: bool) -> Vec<Vec<u8>> {
+    let sends = actions.iter().filter_map(|action| match action {
+        FwdAction::Send(bytes) => Some(bytes.clone()),
+        _ => None,
+    });
+    if together {
+        let all: Vec<u8> = sends.flatten().collect();
+        return if all.is_empty() { Vec::new() } else { vec![all] };
+    }
+    sends.collect()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Exchange {
+    marked: Vec<message::Id>,
+    stored: Vec<String>,
+    sender: Option<End>,
+    receiver: Option<End>,
+    unheard: Vec<u8>,
+}
+
+struct Peer {
+    side: Side,
+    inbox: VecDeque<Vec<u8>>,
+}
+
+impl Peer {
+    fn hear_next(&mut self, unheard: &mut Vec<u8>) -> Option<Vec<FwdAction>> {
+        let chunk = self.inbox.pop_front()?;
+        let side = std::mem::replace(&mut self.side, Side::Done(End::Disconnect));
+        let (actions, side) = hear(side, &chunk, unheard);
+        self.side = side;
+        Some(actions)
+    }
+
+    fn end(&self) -> Option<End> {
+        match self.side {
+            Side::Done(end) => Some(end),
+            Side::Line(_) | Side::Binary(_) => None,
+        }
+    }
+}
+
+fn didadit_sender(together: bool) -> (Peer, VecDeque<Vec<u8>>) {
+    let entry = make_tx_entry(message::Id(99), "VK2DOT", "E2E_BID", b"End to end DIDADIT");
+    let (_, next) = step_line(
+        LinePhase::AwaitingSid(AwaitingSid::new_outgoing(&partner(), vec![entry])),
+        DIDADIT_SID,
+    );
+    let (actions, next) = step_line(expect_line(next), "FS +");
+    (Peer { side: next.into(), inbox: VecDeque::new() }, chunks(&actions, together).into())
+}
+
+fn didadit_receiver(inbox: VecDeque<Vec<u8>>) -> Peer {
+    let (_, next) = step_line(
+        LinePhase::AwaitingSid(AwaitingSid::new_outgoing(&partner(), vec![])),
+        DIDADIT_SID,
+    );
+    let (_, next) = step_line(expect_line(next), "FB P N7LEM VK2DOT NOAM E2E_BID 100 0");
+    Peer { side: step_line(expect_line(next), "F>").1.into(), inbox }
+}
+
+fn stored_bids(actions: &[FwdAction]) -> impl Iterator<Item = String> + '_ {
+    actions.iter().filter_map(|action| match action {
+        FwdAction::StoreMessage(delivery) => delivery.bid.as_ref().map(ToString::to_string),
+        _ => None,
+    })
+}
+
+fn marked_ids(actions: &[FwdAction]) -> impl Iterator<Item = message::Id> + '_ {
+    actions.iter().filter_map(|action| match action {
+        FwdAction::MarkForwarded { msg_id } => Some(*msg_id),
+        _ => None,
+    })
+}
+
+fn didadit_exchange(together: bool) -> Exchange {
+    let (mut sender, first) = didadit_sender(together);
+    let mut receiver = didadit_receiver(first);
+    let (mut marked, mut stored, mut unheard) = (Vec::new(), Vec::new(), Vec::new());
+    loop {
+        if let Some(actions) = receiver.hear_next(&mut unheard) {
+            stored.extend(stored_bids(&actions));
+            sender.inbox.extend(chunks(&actions, together));
+        } else if let Some(actions) = sender.hear_next(&mut unheard) {
+            marked.extend(marked_ids(&actions));
+            receiver.inbox.extend(chunks(&actions, together));
+        } else {
+            break;
+        }
+    }
+    Exchange { marked, stored, sender: sender.end(), receiver: receiver.end(), unheard }
+}
+
+fn one_didadit_message_taken() -> Exchange {
+    Exchange {
+        marked: vec![message::Id(99)],
+        stored: vec!["E2E_BID".to_owned()],
+        sender: Some(End::PartnerDisconnects),
+        receiver: Some(End::Disconnect),
+        unheard: vec![],
+    }
+}
+
+#[ignore = "usrv-6so.189.33"]
+#[test]
+fn after_the_didadit_bodies_only_the_receiver_takes_the_turn_and_that_is_the_receipt() {
+    assert_eq!(didadit_exchange(false), one_didadit_message_taken());
+}
+
+#[test]
+fn the_receivers_turn_in_the_same_chunk_as_its_last_didadit_block_is_heard() {
+    assert_eq!(didadit_exchange(true), one_didadit_message_taken());
+}
+
 #[test]
 fn didadit_fallback_no_flag() {
     let entry = make_tx_entry(message::Id(1), "VK2DOT", "STD_BID", b"Standard body");
