@@ -111,7 +111,10 @@ fn send(
         ptt: Box::new(Radio(air.clone())),
         ptt_active: Arc::new(AtomicBool::new(false)),
     };
-    let result = transmitter.send(&[0.0; 4], "keying-test");
+    let result = {
+        transmitter.wait_for_clear_channel();
+        transmitter.play(&[0.0; 4], "keying-test")
+    };
     drop(transmitter);
     let log = Arc::try_unwrap(air).ok().unwrap().into_inner().unwrap().log;
     (result, log)
@@ -217,7 +220,10 @@ fn ptt_active_reports_keyed_only_once_ptt_has_keyed() {
         seen: seen.clone(),
     });
     assert_eq!(
-        transmitter.send(&[0.0; 4], "keying-test"),
+        {
+            transmitter.wait_for_clear_channel();
+            transmitter.play(&[0.0; 4], "keying-test")
+        },
         TxResult::Accepted
     );
     assert_eq!(*seen.lock().unwrap(), vec![false, true]);

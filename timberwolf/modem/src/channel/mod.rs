@@ -20,8 +20,11 @@ pub enum Modulation {
 impl Modulation {
     /// How long `bits` data bits take on the air, FEC included.
     pub fn airtime(self, bits: usize) -> std::time::Duration {
-        let _ = bits;
-        std::time::Duration::ZERO
+        let channel_bits = match self {
+            Self::Psk { coding, .. } => coding.coded_len(bits),
+            _ => bits,
+        };
+        std::time::Duration::from_secs_f64(channel_bits as f64 / self.bit_rate())
     }
 
     pub fn bit_rate(self) -> f64 {
@@ -39,7 +42,6 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    #[ignore]
     fn airtime_counts_the_bits_the_modulation_sends() {
         use crate::psk::coding::Code;
         assert_eq!(Modulation::Afsk1200.airtime(1200), Duration::from_secs(1));

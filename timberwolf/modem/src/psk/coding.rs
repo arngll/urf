@@ -30,6 +30,15 @@ impl Code {
         }
     }
 
+    /// How many channel bits `encode` makes of `bits` data bits.
+    pub(crate) fn coded_len(self, bits: usize) -> usize {
+        match self {
+            Self::None => bits,
+            Self::ViterbiK7 => 2 * (bits + 6),
+            Self::LdpcTc512 => stream::coded_len(bits),
+        }
+    }
+
     pub fn decoder(self) -> Decoder {
         match self {
             Self::None => Decoder::None,

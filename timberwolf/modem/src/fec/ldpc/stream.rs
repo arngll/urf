@@ -4,6 +4,15 @@ use super::{LDPCCode, decode, encode};
 
 const MARKER: u64 = 0x0347_76c7_2728_95b0;
 
+/// Wire bits `encode_bits` makes of `bits`: a marker and a codeword for
+/// each 256 bits begun, then 8 zero octets.
+pub fn coded_len(bits: usize) -> usize {
+    if bits == 0 {
+        return 0;
+    }
+    bits.div_ceil(256) * (8 + 64) * 8 + 64
+}
+
 pub fn encode_bits(bits: &[bool]) -> Vec<bool> {
     let mut wire = Vec::new();
     for chunk in bits.chunks(256) {
@@ -74,6 +83,17 @@ impl Receiver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coded_len_is_what_encode_bits_makes() {
+        for bits in [0, 1, 256, 257, 700] {
+            assert_eq!(
+                coded_len(bits),
+                encode_bits(&vec![true; bits]).len(),
+                "{bits}"
+            );
+        }
+    }
 
     fn bits(bytes: &[u8]) -> Vec<bool> {
         bytes

@@ -154,10 +154,10 @@ arbitrates nothing.
 | Tick (DCD latch and hold) | `dcd.rs` `DcdTracker::update`, `signal_meter.rs` `process_with_dcd`, `processing.rs` reader thread | Yes; hold_samples is DcdHold |
 | Defer, Key | `channel_access.rs` `contend`; `tx_thread.rs` `Transmitter::wait_for_clear_channel` senses DCD once a slot, KISS order; `persist`, `slot-time` and `full-duplex` channel config | Yes, as `channel_access.cfg`; `channel_access_ignores_dcd.cfg` shows the code before timberwolf-z1r.40 |
 | StartFrame | `tx_thread.rs` audio write loop; TXDELAY as idle octets in `modem/src/framing.rs`: HDLC and FX.25 flags, IL2P 0x55, IEEE 802.15.4 zero octets, its preamble symbol (IEEE Std 802.15.4-2003 6.3.1.1: the preamble field "shall be composed of 32 binary zeros") | Yes, as `channel_access.cfg`; `channel_access_no_tx_delay.cfg` shows 802.15.4 before timberwolf-z1r.43 |
-| EnterTail | TXTAIL as trailing flags in `modem/src/framing.rs` | One frame per keying: timberwolf-z1r.42, as `channel_access_one_frame_per_key.cfg` |
+| EnterTail | `tx_thread.rs` `Burst::gather`: once the channel clears, every queued frame in the first one's modulation and framing joins the keying while the burst's airtime stays within `ANTI_HOGGING_LIMIT` (MaxBurst); TXTAIL follows the last frame (`modem/src/framing.rs` `burst`).  A frame queued once the burst is modulated waits for the next keying. | Yes, as `channel_access.cfg`; `channel_access_one_frame_per_key.cfg` shows the code before timberwolf-z1r.42 |
 | Unkey | `PttGuard` drop in `tx_thread.rs` `Transmitter::send`, after `wait_until_played` finds `AudioOutput::unplayed` zero; the cpal output counts its queue and the device's playback latency | Yes, as `channel_access.cfg`; `channel_access_unkeys_on_handoff.cfg` shows the code before timberwolf-z1r.41 |
-| LimitReached | `ANTI_HOGGING_LIMIT` (T107), 5 s from key-up, bounds the audio write and the wait for it to play in `tx_thread.rs`; a frame it cuts off is refused | Yes |
-| Queue order | one `std::sync::mpsc` channel per TX thread | Yes |
+| LimitReached | `ANTI_HOGGING_LIMIT` (T107), 5 s from key-up, bounds the audio write and the wait for it to play in `tx_thread.rs`; a frame it cuts off is refused.  A frame whose preamble, frame and tail alone need more air than the limit is refused unsent, as the model assumes every frame fits: TxDelay + MaxBurst * FrameSlots + TxTail <= KeyLimit | Yes |
+| Queue order | one `std::sync::mpsc` channel per TX thread; a request that ends a burst is held and begins the next | Yes |
 
 Carrier detect in timberwolf is an energy squelch; AX.25 2.2 and Dire
 Wolf define busy as HDLC or modem synchronization.  The model abstracts

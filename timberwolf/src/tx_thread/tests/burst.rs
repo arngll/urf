@@ -85,7 +85,6 @@ fn afsk() -> TxEncoder {
 }
 
 #[test]
-#[ignore]
 fn frames_queued_together_go_out_in_one_keying() {
     let framing = config::Framing::Hdlc;
     let sent = transmit(&[(FIRST, framing), (SECOND, framing)]);
@@ -99,11 +98,10 @@ fn frames_queued_together_go_out_in_one_keying() {
         ],
         &twmodem::framing::tail(framing, 1200.0, None),
     );
-    assert_eq!(sent.audio, afsk().encode_frame(&bits, framing));
+    assert_eq!(sent.audio, afsk().burst(&bits, framing));
 }
 
 #[test]
-#[ignore]
 fn a_frame_in_another_framing_ends_the_keying_and_keeps_its_place() {
     let hdlc = config::Framing::Hdlc;
     let il2p = config::Framing::Il2p(twl2::il2p::TrailingCrc::Absent);
@@ -131,14 +129,13 @@ fn a_frame_in_another_framing_ends_the_keying_and_keeps_its_place() {
         )
     };
     let mut encoder = afsk();
-    let mut expected = encoder.encode_frame(&keying(&[FIRST], hdlc), hdlc);
-    expected.extend(encoder.encode_frame(&keying(&[SECOND, FIRST], il2p), il2p));
-    expected.extend(encoder.encode_frame(&keying(&[SECOND], hdlc), hdlc));
+    let mut expected = encoder.burst(&keying(&[FIRST], hdlc), hdlc);
+    expected.extend(encoder.burst(&keying(&[SECOND, FIRST], il2p), il2p));
+    expected.extend(encoder.burst(&keying(&[SECOND], hdlc), hdlc));
     assert_eq!(sent.audio, expected);
 }
 
 #[test]
-#[ignore]
 fn frames_past_the_transmission_limit_wait_for_the_next_keying() {
     let long = [0u8; 590];
     let sent = transmit(&[
@@ -153,7 +150,6 @@ fn frames_past_the_transmission_limit_wait_for_the_next_keying() {
 }
 
 #[test]
-#[ignore]
 fn a_frame_longer_than_the_transmission_limit_is_refused_unsent() {
     let sent = transmit(&[(&[0u8; 800], config::Framing::Hdlc)]);
     assert_eq!(sent.ptt, vec![]);

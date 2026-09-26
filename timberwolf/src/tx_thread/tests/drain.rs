@@ -87,7 +87,7 @@ fn complete_psk_pulse_includes_filter_and_stagger_tail() {
         let mut encoder = build_encoders(&[modulation], 48000.0)
             .remove(&kind)
             .unwrap();
-        let actual = encoder.encode_frame(&[false, false], config::Framing::Hdlc);
+        let actual = encoder.burst(&[false, false], config::Framing::Hdlc);
         let length = if oqpsk { 69 } else { 67 };
         let at = |index: Option<usize>| index.and_then(|n| pulse.get(n)).copied().unwrap_or(0.0);
         let expected: Vec<f32> = (0..length)
@@ -109,7 +109,7 @@ fn complete_psk_pulse_includes_filter_and_stagger_tail() {
             );
         }
         assert_eq!(
-            encoder.encode_frame(&[false, false], config::Framing::Hdlc),
+            encoder.burst(&[false, false], config::Framing::Hdlc),
             actual
         );
     }

@@ -25,7 +25,7 @@ fn ieee802154_request_spreads_every_byte_before_modulation() {
     let expected = build_encoders(std::slice::from_ref(&modulation), 48000.0)
         .remove(&Modulation::Oqpsk)
         .unwrap()
-        .encode_frame(&chips, config::Framing::Ieee802154);
+        .burst(&chips, config::Framing::Ieee802154);
     let (output, mut input) = loopback_pair(4096);
     let (requests, receiver) = std::sync::mpsc::channel();
     let (reply, mut response) = tokio::sync::oneshot::channel();
