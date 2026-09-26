@@ -1,6 +1,6 @@
 {
   "analyzer": "rust-stats-generator 0.1.0",
-  "exact_clone_blocks": 59,
+  "exact_clone_blocks": 61,
   "functions": [
     {
       "code_lines": 9,
@@ -26922,15 +26922,6 @@
       "root": "src"
     },
     {
-      "code_lines": 52,
-      "cognitive_complexity": 17,
-      "containing_type": "",
-      "cyclomatic_complexity": 10,
-      "file": "core/services/chat.rs",
-      "name": "run_link_task",
-      "root": "src"
-    },
-    {
       "code_lines": 7,
       "cognitive_complexity": 1,
       "containing_type": "",
@@ -27009,6 +27000,15 @@
       "cyclomatic_complexity": 1,
       "file": "core/services/chat.rs",
       "name": "user_logout",
+      "root": "src"
+    },
+    {
+      "code_lines": 39,
+      "cognitive_complexity": 17,
+      "containing_type": "impl LinkTask",
+      "cyclomatic_complexity": 8,
+      "file": "core/services/chat.rs",
+      "name": "run",
       "root": "src"
     },
     {
