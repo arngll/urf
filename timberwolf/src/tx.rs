@@ -22,7 +22,7 @@ pub struct TxRequest {
 }
 
 /// Result of a TX request.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum TxResult {
     Accepted,
     Error(String),

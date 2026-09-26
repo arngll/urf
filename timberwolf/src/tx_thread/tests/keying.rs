@@ -19,6 +19,7 @@ struct Air {
     elapsed: Duration,
     busy_slots: usize,
     sounding_until: Duration,
+    stalled_at: Option<Duration>,
 }
 
 type Shared = Arc<Mutex<Air>>;
@@ -57,7 +58,8 @@ impl AudioOutput for Output {
 
     fn unplayed(&self) -> Duration {
         let air = self.0.lock().unwrap();
-        air.sounding_until.saturating_sub(air.elapsed)
+        let played_to = air.stalled_at.map_or(air.elapsed, |at| at.min(air.elapsed));
+        air.sounding_until.saturating_sub(played_to)
     }
 }
 
@@ -76,11 +78,23 @@ impl crate::ptt::Ptt for Radio {
 }
 
 fn transmit(access: Access, busy_slots: usize, draws: Vec<u8>) -> Vec<Event> {
+    let (result, log) = send(access, busy_slots, draws, None);
+    assert_eq!(result, TxResult::Accepted);
+    log
+}
+
+fn send(
+    access: Access,
+    busy_slots: usize,
+    draws: Vec<u8>,
+    stalled_at: Option<Duration>,
+) -> (TxResult, Vec<Event>) {
     let air = Arc::new(Mutex::new(Air {
         log: Vec::new(),
         elapsed: Duration::ZERO,
         busy_slots,
         sounding_until: Duration::ZERO,
+        stalled_at,
     }));
     let dcd = Arc::new(AtomicBool::new(busy_slots > 0));
     let mut draws = draws.into_iter();
@@ -97,12 +111,10 @@ fn transmit(access: Access, busy_slots: usize, draws: Vec<u8>) -> Vec<Event> {
         ptt: Box::new(Radio(air.clone())),
         ptt_active: Arc::new(AtomicBool::new(false)),
     };
-    assert!(matches!(
-        transmitter.send(&[0.0; 4], "keying-test"),
-        TxResult::Accepted
-    ));
+    let result = transmitter.send(&[0.0; 4], "keying-test");
     drop(transmitter);
-    Arc::try_unwrap(air).ok().unwrap().into_inner().unwrap().log
+    let log = Arc::try_unwrap(air).ok().unwrap().into_inner().unwrap().log;
+    (result, log)
 }
 
 const SLOT: Duration = Duration::from_millis(100);
@@ -157,4 +169,22 @@ fn a_persistence_of_255_keys_on_the_first_clear_slot() {
             Event::Unkeyed
         ]
     );
+}
+
+#[test]
+#[ignore]
+fn a_frame_the_output_stalls_on_is_cut_off_at_the_limit_and_refused() {
+    let access = Access {
+        persistence: Persistence(255),
+        ..Access::default()
+    };
+    let (result, log) = send(access, 0, vec![0], Some(Duration::ZERO));
+    assert_eq!(
+        result,
+        TxResult::Error("transmission limit of 5s reached before the frame had played".into())
+    );
+    let mut expected = vec![Event::Keyed, Event::Wrote(4)];
+    expected.extend((0..1250).map(|_| Event::Slept(4 * SAMPLE)));
+    expected.push(Event::Unkeyed);
+    assert_eq!(log, expected);
 }
