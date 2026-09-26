@@ -1075,7 +1075,6 @@ impl Connected {
             self.conditions.rejects = 0;
         }
         self.windows.tx.acknowledge_up_to(nr);
-        self.conditions.retry_count = 0;
         if advanced && self.conditions.timed == Some(Timed::Frame) {
             self.conditions.timed = None;
             return RoundTrip::End {
@@ -1808,11 +1807,14 @@ impl TimerRecovery {
             }
         }
 
-        // Everything sent is acknowledged: T1 stops and T3 watches
-        // the idle link.  Something is not: it goes again from V(A),
-        // as the SDL's "invoke retransmission", and T1 runs on it.
+        // Everything sent is acknowledged: T1 stops, T3 watches the
+        // idle link and the retry count starts over, which nothing
+        // short of this does (SDL C4.5b).  Something is not: it goes
+        // again from V(A), as the SDL's "invoke retransmission", and
+        // T1 runs on it.
         let all_acknowledged = self.inner.va() == self.inner.vs();
         if all_acknowledged {
+            self.inner.conditions.retry_count = 0;
             return (
                 self.inner,
                 WindowEffects {

@@ -2579,6 +2579,35 @@ fn rr_response_final(ctx: &LinkContext, nr: u8) -> Frame {
     )
 }
 
+/// A link in timer recovery with "one", "two" and "three" sent and
+/// none acknowledged, `retries` enquiries into it.
+fn recovering_with_three_out(ctx: &LinkContext, retries: u8) -> TimerRecovery {
+    let mut conn = default_connected();
+    for text in [&b"one"[..], b"two", b"three"] {
+        let _ = conn
+            .on_data_request(
+                ctx,
+                super::super::Pid::NoLayer3,
+                Bytes::copy_from_slice(text),
+            )
+            .expect("room");
+    }
+    conn.windows.tx.take_frames();
+    conn.conditions.retry_count = retries;
+    TimerRecovery { inner: conn }
+}
+
+#[test]
+fn frames_that_do_not_end_recovery_leave_the_retry_count() {
+    let ctx = test_ctx();
+    let mut tr = recovering_with_three_out(&ctx, 2);
+
+    let _ = tr.on_s_frame(&ctx, &rr_response(&ctx, 1));
+    let _ = tr.on_i_frame(&ctx, &inbound_i_frame(0, 2, b"a"));
+    assert_eq!(tr.inner.va().value(), 2);
+    assert_eq!(tr.inner.conditions.retry_count, 2);
+}
+
 #[test]
 fn timer_recovery_t1_sends_enquiry() {
     let ctx = test_ctx();
