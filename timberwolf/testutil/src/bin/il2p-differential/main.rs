@@ -22,8 +22,9 @@ use std::error::Error;
 use packets::{CLASSES, Class, Packets};
 use rand_chacha::ChaCha8Rng;
 use rand_distr::{Bernoulli, Distribution};
-use reference::{Reference, hex};
+use reference::Reference;
 use serde_json::{Value, json};
+use testutil::coder::hex;
 use twl2::il2p::{Il2pDecoder, TrailingCrc};
 use twl2::il2p_encode::il2p_encode;
 
