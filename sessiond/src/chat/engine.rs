@@ -2012,6 +2012,18 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn a_local_user_who_says_the_same_line_twice_is_heard_twice() {
+        let Linked2 { mut engine, links: [mut rx0, _], user, .. } = linked_to_two();
+        let said = framed(protocol::frame_data(&id("N7LEM"), &id("K1LOC"), "hi"));
+
+        engine.user_input(user, "hi");
+        engine.user_input(user, "hi");
+
+        assert_eq!(drain(&mut rx0), vec![said.clone(), said]);
+    }
+
+    #[test]
     fn a_link_whose_node_is_known_is_not_dialed() {
         let Linked2 { mut engine, links: [mut rx0, _], .. } = linked_to_two();
         engine.link_disconnected(LinkId(0));
