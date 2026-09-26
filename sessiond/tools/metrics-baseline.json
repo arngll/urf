@@ -4558,9 +4558,9 @@
     },
     {
       "code_lines": 58,
-      "cognitive_complexity": 30,
+      "cognitive_complexity": 33,
       "containing_type": "",
-      "cyclomatic_complexity": 19,
+      "cyclomatic_complexity": 21,
       "file": "apps/forward/session.rs",
       "name": "run_phases",
       "root": "src"
