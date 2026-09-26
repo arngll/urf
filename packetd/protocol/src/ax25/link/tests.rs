@@ -3041,3 +3041,78 @@ fn a_port_that_offers_compression_asks_for_it_and_accepts_it() {
     );
     assert!(ctx.compression());
 }
+
+/// A link whose peer's XID was answered and whose SABM(E) has not come.
+fn answered_xid(ctx: &mut LinkContext) -> Link {
+    let (link, _) = Link::Disconnected(Disconnected).handle(
+        ctx,
+        Event::FrameReceived(inbound_command(UnnumberedKind::Xid)),
+    );
+    assert!(matches!(link, Link::XidAnswered(_)), "{link}");
+    link
+}
+
+/// While the SABM(E) is awaited, a UI frame is delivered, its poll
+/// answered as with no link, and the agreement kept; a disconnect
+/// request, the kill timer's, ends it with
+/// nothing sent; data is handed back, there being no link; and any
+/// other command is the Disconnected state's, DM and no link
+/// (ukza-831.96.41).
+#[test]
+fn an_answered_xid_waits_for_its_sabm_and_nothing_else() {
+    let mut ctx = test_ctx();
+    let mut ui = inbound_command(UnnumberedKind::Ui);
+    ui.info = Bytes::from_static(b"beacon");
+    let (link, effects) = answered_xid(&mut ctx).handle(&mut ctx, Event::FrameReceived(ui));
+    assert!(matches!(link, Link::XidAnswered(_)), "{link}");
+    assert_eq!(
+        effects,
+        Effects {
+            transmit: vec![Frame::response_u(
+                remote_id(),
+                local_id(),
+                UnnumberedKind::Dm,
+                Final::Final,
+            )],
+            indications: vec![Indication::UnitData {
+                data: Bytes::from_static(b"beacon"),
+            }],
+            ..Effects::EMPTY
+        }
+    );
+
+    let (link, effects) = answered_xid(&mut ctx).handle(&mut ctx, Event::DisconnectRequest);
+    assert!(matches!(link, Link::Disconnected(_)), "{link}");
+    assert_eq!(effects, Effects::EMPTY);
+
+    let (link, effects) = answered_xid(&mut ctx).handle(
+        &mut ctx,
+        Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"x")),
+    );
+    assert!(matches!(link, Link::XidAnswered(_)), "{link}");
+    assert_eq!(
+        effects.indications,
+        vec![Indication::DataRequestRejected {
+            pid: super::super::Pid::NoLayer3,
+            data: Bytes::from_static(b"x"),
+        }]
+    );
+
+    let link = answered_xid(&mut ctx);
+    assert_eq!(
+        answered(link, &mut ctx, inbound_command(UnnumberedKind::Disc)),
+        (
+            "Disconnected".to_string(),
+            Modulus::Mod8,
+            Effects {
+                transmit: vec![Frame::response_u(
+                    remote_id(),
+                    local_id(),
+                    UnnumberedKind::Dm,
+                    Final::Final,
+                )],
+                ..Effects::EMPTY
+            }
+        )
+    );
+}
