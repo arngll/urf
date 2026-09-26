@@ -10,6 +10,8 @@
       | unique),
     il2p: ([.[] | select(.reason == "il2p")] | first | del(.reason)),
     metrics: ([.[] | select(.reason == "metrics")] | first | del(.reason)),
+    tla_tests: ([.[] | select(.reason == "tla_tests")] | first | del(.reason)),
+    tla: ([.[] | select(.reason == "tla")] | first | del(.reason)),
     test_tests: ([.[] | select(.reason == "test_tests")] | first | del(.reason)),
     coverage_tests: ([.[] | select(.reason == "coverage_tests")] | first | del(.reason)),
     clippy_process: ([.[] | select(.reason == "clippy_status")] | first | del(.reason)),
@@ -23,6 +25,8 @@
   } | .blocked = ((.clippy | length) > 0 or .tests.failed > 0
       or .il2p.status != 0 or .il2p.report.blocked != false
       or .metrics.status != 0 or .metrics.report.blocked != false
+      or .tla_tests.status != 0 or .tla_tests.report.blocked != false
+      or .tla.status != 0 or .tla.report.blocked != false
       or .test_tests.status != 0 or .test_tests.report.blocked != false
       or .coverage_tests.status != 0 or .coverage_tests.report.blocked != false
       or .clippy_process.status != 0 or .nextest.status != 0

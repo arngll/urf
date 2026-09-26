@@ -1,5 +1,6 @@
 /target
 /testdata/audio
+docs/formal/results.json.lock
 
 # Dolt database files (added by bd init)
 .dolt/

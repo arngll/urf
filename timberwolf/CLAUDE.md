@@ -257,6 +257,7 @@ decision, rationale, target architecture, examples.
 | Test | `tools/test.sh [-p crate]` |
 | Full validation | `tools/verify-build.sh` |
 | Test coverage | `tools/coverage.sh [-p crate]` |
+| TLA+ specifications | `tools/tla.sh [--run [config.cfg ...]]` |
 
 `coverage.sh` runs the tests under `cargo llvm-cov` and reports totals
 and per-file line, function and region coverage, least covered first;
