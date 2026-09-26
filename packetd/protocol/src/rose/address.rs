@@ -69,6 +69,20 @@ impl RoseAddress {
         Self(bytes)
     }
 
+    /// The address at DNIC `dnic` with national number `national`.
+    pub(crate) fn from_parts(dnic: [Digit; 4], national: [Digit; 6]) -> Self {
+        let mut digits = [Digit(0); 10];
+        digits[..4].copy_from_slice(&dnic);
+        digits[4..].copy_from_slice(&national);
+        Self::from_nibbles(digits)
+    }
+
+    /// The DNIC's four digits.
+    pub(crate) fn dnic_digits(&self) -> [Digit; 4] {
+        let nibbles = self.nibbles();
+        [0, 1, 2, 3].map(|i| Digit(nibbles[i]))
+    }
+
     /// The ten digits, high nibble first.
     pub(crate) fn nibbles(&self) -> [u8; 10] {
         let mut digits = [0u8; 10];
@@ -124,6 +138,11 @@ impl<'a> ParserError<&'a str> for ParseError {
 }
 
 impl Digit {
+    /// The digit an ASCII character is, if it is one.
+    pub(crate) fn of_ascii(c: u8) -> Option<Self> {
+        c.is_ascii_digit().then(|| Self(c - b'0'))
+    }
+
     /// One decimal digit character.
     fn parser(input: &mut &str) -> Result<Self, ParseError> {
         one_of('0'..='9')

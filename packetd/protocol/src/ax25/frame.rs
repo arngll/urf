@@ -703,6 +703,18 @@ impl Path {
         self.digipeaters = via.iter().map(|id| WireId::new(*id, false)).collect();
     }
 
+    /// Go by way of `hops`, each marked as having repeated the frame
+    /// already or not, as [`Path::hops`] gives them: the frame as it
+    /// would be heard had it come through the hops marked from its
+    /// source.  A ROSE switch answers a user's link as its far end
+    /// this way.
+    pub fn along(&mut self, hops: &[(station::Id, bool)]) {
+        self.digipeaters = hops
+            .iter()
+            .map(|&(id, repeated)| WireId::new(id, repeated))
+            .collect();
+    }
+
     /// Whether every digipeater has repeated the frame, or there are
     /// none.
     pub fn complete(&self) -> bool {
@@ -765,6 +777,11 @@ impl Frame {
     /// The address field.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Address this frame along `hops`, as [`Path::along`] does.
+    pub fn along(&mut self, hops: &[(station::Id, bool)]) {
+        self.path.along(hops);
     }
 
     /// Address this frame through `via`, as [`Path::through`] does.

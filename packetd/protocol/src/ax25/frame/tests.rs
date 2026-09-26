@@ -1552,6 +1552,26 @@ fn a_ui_frame_goes_by_way_of_its_digipeaters_none_yet_repeated() {
     assert_eq!(frame.pid(), Some(Pid::NoLayer3));
 }
 
+/// A frame a station sends as though some hops had repeated it already
+/// names those first, H set, and then the hops still ahead of it: how
+/// a ROSE switch answers a user's link as its far end.
+#[test]
+fn a_frame_goes_along_hops_repeated_already_and_then_those_ahead() {
+    let mut frame = Frame::ui(id("NJ7P"), id("N7LEM"), &[], Pid::NoLayer3, b"hi");
+    frame.along(&[(id("N7OO-1"), true), (id("RELAY"), false)]);
+    assert_eq!(
+        frame.encode(),
+        &[
+            0x9C, 0x94, 0x6E, 0xA0, 0x40, 0x40, 0xE0, // dest NJ7P-0, C=1, ext=0
+            0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x60, // src  N7LEM-0, C=0, ext=0
+            0x9C, 0x6E, 0x9E, 0x9E, 0x40, 0x40, 0xE2, // digi N7OO-1, H=1, ext=0
+            0xA4, 0x8A, 0x98, 0x82, 0xB2, 0x40, 0x61, // digi RELAY-0, H=0, ext=1
+            0x03, // control: UI, P=0
+            0xF0, // PID: No Layer 3
+            0x68, 0x69, // info: "hi"
+        ][..]
+    );
+}
 /// A frame repeated by its first digipeater and not yet its second.
 #[test]
 fn a_path_says_which_hops_have_repeated_the_frame() {

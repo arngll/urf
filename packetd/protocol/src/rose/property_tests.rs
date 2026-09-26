@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 
-//! Round-trip and never-panic properties of the ROSE codecs.
+//! Round-trip and never-panic properties of the ROSE codecs, the
+//! digipeater fields a user names an address in among them.
 
 use proptest::prelude::*;
 
+use super::access::{self, Access};
 use super::address::RoseAddress;
 use super::facility::{Facilities, Failed};
 use super::packet::Packet;
@@ -11,6 +13,35 @@ use crate::tests::strategy;
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
+
+    #[test]
+    fn an_address_written_after_a_switch_reads_back(
+        address in strategy::rose_address(),
+        home in strategy::rose_address(),
+    ) {
+        let written = access::fields(address, home);
+        prop_assert_eq!(
+            Access::parse(&written).map(|access| access.address(home)),
+            Ok(address)
+        );
+    }
+
+    #[test]
+    fn any_fields_after_a_switch_are_read_or_refused(
+        fields in prop::collection::vec(
+            prop_oneof![
+                strategy::id(),
+                "[0-9]{1,6}".prop_map(|digits| crate::station::Id::try_from(digits.as_str())
+                    .expect("digits are a callsign")),
+            ],
+            0..6,
+        ),
+        home in strategy::rose_address(),
+    ) {
+        if let Ok(access) = Access::parse(&fields) {
+            let _ = format!("{} {:?}", access.address(home), access.digis);
+        }
+    }
 
     #[test]
     fn an_address_reads_back_as_it_displays(address in strategy::rose_address()) {
