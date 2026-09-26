@@ -320,6 +320,28 @@ impl Bbs {
         Ok(Attached::Data { descriptor, bytes })
     }
 
+    pub(crate) fn hold(&self, id: message::Id) -> Result<Holding, StoreError> {
+        Ok(match self.messages.get_header(id)? {
+            None => Holding::NotFound(id),
+            Some(header) if header.held => Holding::AlreadyHeld(id),
+            Some(_) => {
+                self.messages.hold_message(id)?;
+                Holding::Held(id)
+            }
+        })
+    }
+
+    pub(crate) fn unhold(&self, id: message::Id) -> Result<Holding, StoreError> {
+        Ok(match self.messages.get_header(id)? {
+            None => Holding::NotFound(id),
+            Some(header) if !header.held => Holding::NotHeld(id),
+            Some(_) => {
+                self.messages.unhold_message(id)?;
+                Holding::Released(id)
+            }
+        })
+    }
+
     /// Kill (delete) a message by ID: the sysop may kill any, an
     /// operator their own.
     pub(crate) fn kill(&self, id: message::Id) -> Result<KillResult, StoreError> {
@@ -638,6 +660,15 @@ impl Outgoing {
             attachments: Vec::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Holding {
+    Held(message::Id),
+    AlreadyHeld(message::Id),
+    Released(message::Id),
+    NotHeld(message::Id),
+    NotFound(message::Id),
 }
 
 /// Result of a kill operation.

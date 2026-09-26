@@ -20,7 +20,7 @@ pub(crate) mod format;
 pub(crate) mod mode;
 pub(crate) mod sysop;
 
-pub(crate) use controller::{Bbs, Composition, KillResult, Outgoing, Read, SendResult};
+pub(crate) use controller::{Bbs, Composition, Holding, KillResult, Outgoing, Read, SendResult};
 
 use std::sync::LazyLock;
 use std::sync::{Arc, Mutex, MutexGuard};

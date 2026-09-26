@@ -703,7 +703,6 @@ async fn send_to_an_email_address_composes_one_when_the_isp_gateway_runs() {
     );
 }
 
-#[ignore = "usrv-6so.218.1"]
 #[tokio::test]
 async fn a_sysop_holds_and_releases_messages_as_linbpq_answers() {
     let mut ui = make_sysop_ui();
@@ -720,7 +719,6 @@ async fn a_sysop_holds_and_releases_messages_as_linbpq_answers() {
     assert_eq!(say(&mut ui, "UH ALL").await, said("No messages.\n"));
 }
 
-#[ignore = "usrv-6so.218.1"]
 #[tokio::test]
 async fn a_user_who_is_not_the_sysop_has_no_hold_or_unhold() {
     let mut ui = make_text_ui();

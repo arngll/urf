@@ -8,7 +8,7 @@
 use crate::types::user;
 use std::fmt::Write as _;
 
-use super::{KillResult, Read, SendResult};
+use super::{Holding, KillResult, Read, SendResult};
 
 /// Format a read message (header + body) as text.
 pub(crate) fn format_message(read: &Read) -> String {
@@ -67,6 +67,16 @@ pub(crate) fn format_kill_result(result: &KillResult) -> String {
     match result {
         KillResult::Killed(id) => format!("Message {id} killed.\n"),
         KillResult::NotYours => "Not authorized to kill this message.\n".to_owned(),
+    }
+}
+
+pub(crate) fn format_holding(holding: Holding) -> String {
+    match holding {
+        Holding::Held(id) => format!("Message #{id} held\n"),
+        Holding::AlreadyHeld(id) => format!("Message #{id} was already held\n"),
+        Holding::Released(id) => format!("Message #{id} Unheld\n"),
+        Holding::NotHeld(id) => format!("Message #{id} was not held\n"),
+        Holding::NotFound(id) => format!("Message #{id} not found\n"),
     }
 }
 

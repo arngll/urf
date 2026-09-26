@@ -215,7 +215,7 @@ fn current(what: &str, value: &str) -> Result<Evaluated, Diagnostic> {
     }
 }
 
-fn store_error(e: &crate::store::StoreError) -> Diagnostic {
+pub(super) fn store_error(e: &crate::store::StoreError) -> Diagnostic {
     log::error!("BBS store error: {e}");
     Diagnostic::Malformed {
         verb: "BBS".to_owned(),
@@ -412,7 +412,7 @@ fn send(bbs: &mut Bbs, kind: message::Type, dst: message::Destination) -> Evalua
 /// The messages a selection means, as ids: numbers as given, so a
 /// message that is not there or not the user's is answered for by
 /// number; anything else as the store answers it.
-fn chosen(bbs: &Bbs, which: &Selection) -> Result<Vec<message::Id>, Diagnostic> {
+pub(super) fn chosen(bbs: &Bbs, which: &Selection) -> Result<Vec<message::Id>, Diagnostic> {
     match which {
         Selection::Ids(ids) => Ok(ids.clone()),
         other => {

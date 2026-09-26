@@ -10,9 +10,11 @@ use async_trait::async_trait;
 use crate::apps::command::definitions::{Binding, Diagnostic, Invocation, Value, ValueType};
 use crate::apps::command::eval::{Bound, Commands, Evaluated, Reads, Signature};
 use crate::apps::session::State;
-use crate::types::message::Selection;
+use crate::store::StoreError;
+use crate::types::message::{self, Selection};
 
-use super::Bbs;
+use super::commands::{chosen, store_error};
+use super::{Bbs, Holding, format};
 
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/sysop.kdl");
 
@@ -67,16 +69,39 @@ impl Bound for BbsSysopCommands {
     }
 }
 
+fn each(
+    bbs: &Bbs,
+    which: &[Selection],
+    one: impl Fn(&Bbs, message::Id) -> Result<Holding, StoreError>,
+) -> Result<Evaluated, Diagnostic> {
+    let mut ids = Vec::new();
+    for selection in which {
+        ids.extend(chosen(bbs, selection)?);
+    }
+    if ids.is_empty() {
+        return Ok(Evaluated::text("No messages.\n".to_owned()));
+    }
+    let mut out = String::new();
+    for id in ids {
+        out.push_str(&format::format_holding(one(bbs, id).map_err(|e| store_error(&e))?));
+    }
+    Ok(Evaluated::text(out))
+}
+
 #[async_trait]
 impl Commands for BbsSysopCommands {
     type Context = Arc<Mutex<Bbs>>;
 
     async fn run(
         self,
-        _context: &mut Self::Context,
+        context: &mut Self::Context,
         _state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
-        Ok(Evaluated::text(String::new()))
+        let bbs = context.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match self {
+            Self::Hold(which) => each(&bbs, &which, Bbs::hold),
+            Self::Unhold(which) => each(&bbs, &which, Bbs::unhold),
+        }
     }
 }
 

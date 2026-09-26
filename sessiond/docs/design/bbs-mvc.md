@@ -37,6 +37,21 @@
 - Parse errors handled by the Ui implementation in context.
 - The controller never sees invalid data.
 
+## The sysop's commands
+
+A sysop's BBS stack has `definitions/sysop.kdl`, bound to
+`BbsSysopCommands` in `apps::bbs::sysop`, pushed on top of the FBB set
+when the controller says the caller is the sysop, as the node pushes its
+sysop table after PASSWORD: the privilege is the stack's composition.
+Where LinBPQ's BBS has the command its name and replies are LinBPQ's
+(`BBSUtilities.c` 13012-13035, `MailCommands.c` 504-640).
+
+- `HOLD <msglist>` holds messages; LinBPQ has no command for it.
+- `UH <msglist>` (`UNHOLD`) releases them, `UH ALL` every held one, and
+  says `Message #N Unheld`, `was not held` or `not found` for each, as
+  LinBPQ's `UH` does.  Both take up to sixteen lists, so `UH 1 2 3`
+  reads as LinBPQ reads it (usrv-6so.218.1).
+
 ## Code Locations
 
 - Controller: `src/apps/bbs/controller.rs` for `bbs::Bbs`
