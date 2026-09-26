@@ -162,4 +162,37 @@ mod tests {
         assert_eq!(flags_for(Some(Duration::ZERO), 1200.0, 32), 0);
         assert_eq!(flags_for(Some(Duration::from_millis(1)), 1200.0, 32), 1);
     }
+
+    #[test]
+    #[ignore]
+    fn an_ieee802154_frame_keys_up_and_holds_with_zero_octets() {
+        let zero_octet: Vec<bool> = [0xd9c3522e_u32; 2]
+            .iter()
+            .flat_map(|word| (0..32).map(move |bit| word & (1 << bit) != 0))
+            .collect();
+        let frame = bits(b"123456789", Framing::Ieee802154, 32000.0, None, None).unwrap();
+        let octet = Some(Duration::from_millis(2));
+        let mut expected = zero_octet.clone();
+        expected.extend(&frame);
+        expected.extend(&zero_octet);
+        assert_eq!(
+            bits(b"123456789", Framing::Ieee802154, 32000.0, octet, octet).unwrap(),
+            expected
+        );
+
+        let two_octets = Some(Duration::from_millis(4));
+        let mut expected = zero_octet.repeat(2);
+        expected.extend(&frame);
+        assert_eq!(
+            bits(
+                b"123456789",
+                Framing::Ieee802154,
+                32000.0,
+                two_octets,
+                Some(Duration::ZERO)
+            )
+            .unwrap(),
+            expected
+        );
+    }
 }
