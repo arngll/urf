@@ -62,6 +62,14 @@ pub enum Il2pError {
     PayloadTooLarge(usize),
 }
 
+/// Whether IL2P packets end with the Hamming-coded CRC-16 that v0.6 makes
+/// optional.  Both stations must agree on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrailingCrc {
+    Absent,
+    Present,
+}
+
 /// A decoded IL2P frame.
 #[derive(Debug, Clone)]
 pub struct Il2pFrame {
@@ -245,7 +253,8 @@ enum DecoderState {
 }
 
 impl Il2pDecoder {
-    pub fn new() -> Self {
+    pub fn new(crc: TrailingCrc) -> Self {
+        let _ = crc;
         Self {
             shift_reg: 0,
             state: DecoderState::Hunting,
@@ -442,12 +451,6 @@ impl Il2pDecoder {
     }
 }
 
-impl Default for Il2pDecoder {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -456,7 +459,7 @@ mod tests {
 
     #[test]
     fn sync_word_exact_detection() {
-        let mut decoder = Il2pDecoder::new();
+        let mut decoder = Il2pDecoder::new(TrailingCrc::Absent);
 
         // Feed 24 bits of the sync word, MSB first.
         // SYNC_WORD = 0xF15E48 = 0b1111_0001_0101_1110_0100_1000
@@ -482,7 +485,7 @@ mod tests {
     fn sync_word_one_bit_error() {
         // Flip each bit position and verify detection still works.
         for flip_pos in 0..24 {
-            let mut decoder = Il2pDecoder::new();
+            let mut decoder = Il2pDecoder::new(TrailingCrc::Absent);
             let corrupted = SYNC_WORD ^ (1 << flip_pos);
 
             let bits = (0..24)
@@ -504,7 +507,7 @@ mod tests {
     #[test]
     fn sync_word_two_bit_error_rejected() {
         // Two-bit errors should NOT be detected (distance > 1).
-        let mut decoder = Il2pDecoder::new();
+        let mut decoder = Il2pDecoder::new(TrailingCrc::Absent);
         let corrupted = SYNC_WORD ^ 0x03; // flip bits 0 and 1
 
         let bits = (0..24)

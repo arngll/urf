@@ -3,6 +3,7 @@
 use twl2::fx25_encode::fx25_encode;
 use twl2::hdlc_encode::hdlc_encode;
 use twl2::ieee802154::Ieee802154Encoder;
+use twl2::il2p::TrailingCrc;
 use twl2::il2p_encode::il2p_encode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -27,7 +28,7 @@ pub fn encode(payload: &[u8], framing: Framing) -> Result<Vec<u8>, String> {
                 .map_err(|e| format!("HDLC encode for FX.25: {}", e))?;
             fx25_encode(&hdlc_buf[..hdlc_len]).map_err(|e| format!("FX.25 encode: {}", e))
         }
-        Framing::Il2p => il2p_encode(payload).map_err(|e| format!("IL2P encode: {}", e)),
+        Framing::Il2p => il2p_encode(payload, TrailingCrc::Absent).map_err(|e| format!("IL2P encode: {}", e)),
         Framing::Ieee802154 => {
             let mut buf = [0u8; 256];
             Ieee802154Encoder::encode(payload, &mut buf)

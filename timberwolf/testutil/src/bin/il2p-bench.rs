@@ -4,7 +4,7 @@ use std::env;
 use std::path::Path;
 
 use hound::WavReader;
-use twl2::il2p::Il2pDecoder;
+use twl2::il2p::{Il2pDecoder, TrailingCrc};
 use twmodem::afsk::Afsk1200Demod;
 
 const CHUNK_SIZE: usize = 1024;
@@ -36,7 +36,7 @@ fn main() {
             .collect();
 
         let mut demod = Afsk1200Demod::new(sr);
-        let mut il2p = Il2pDecoder::new();
+        let mut il2p = Il2pDecoder::new(TrailingCrc::Absent);
         let mut frames = 0u32;
         let mut errors = 0u32;
         let mut total_bits = 0u64;

@@ -9,7 +9,7 @@
 
 use crate::il2p::{
     BlockLayout, HEADER_DATA_BYTES, HEADER_NROOTS, MAX_PAYLOAD_BYTES, PAYLOAD_NROOTS, SYNC_WORD,
-    scramble_block,
+    TrailingCrc, scramble_block,
 };
 use crate::rs::RsCodec;
 
@@ -26,7 +26,8 @@ pub enum Il2pEncodeError {
 ///
 /// The output includes the 3-byte sync word, scrambled header, and
 /// scrambled payload blocks.  Ready to be converted to bits and modulated.
-pub fn il2p_encode(payload: &[u8]) -> Result<Vec<u8>, Il2pEncodeError> {
+pub fn il2p_encode(payload: &[u8], crc: TrailingCrc) -> Result<Vec<u8>, Il2pEncodeError> {
+    let _ = crc;
     if payload.is_empty() {
         return Err(Il2pEncodeError::EmptyPayload);
     }
@@ -107,7 +108,7 @@ mod tests {
     #[test]
     fn encode_small_payload() {
         let payload = b"Hello, IL2P!";
-        let encoded = il2p_encode(payload).unwrap();
+        let encoded = il2p_encode(payload, TrailingCrc::Absent).unwrap();
 
         // Should start with sync word.
         assert_eq!(encoded[0], 0xF1);
@@ -121,7 +122,7 @@ mod tests {
     #[test]
     fn header_contains_payload_length() {
         let payload = vec![0xAA; 100];
-        let encoded = il2p_encode(&payload).unwrap();
+        let encoded = il2p_encode(&payload, TrailingCrc::Absent).unwrap();
 
         let header_rs = RsCodec::new(HEADER_NROOTS, 0, 1);
         let mut block255 = [0u8; 255];
@@ -144,10 +145,10 @@ mod tests {
         use crate::il2p::Il2pDecoder;
 
         let payload = b"Test IL2P round-trip";
-        let encoded = il2p_encode(payload).unwrap();
+        let encoded = il2p_encode(payload, TrailingCrc::Absent).unwrap();
 
         // Feed the encoded bytes bit-by-bit to the IL2P decoder.
-        let mut decoder = Il2pDecoder::new();
+        let mut decoder = Il2pDecoder::new(TrailingCrc::Absent);
         let mut result = None;
         for &byte in &encoded {
             for bit_idx in (0..8).rev() {
@@ -168,12 +169,12 @@ mod tests {
 
     #[test]
     fn empty_payload() {
-        assert_eq!(format!("{:?}", il2p_encode(&[])), "Err(EmptyPayload)");
+        assert_eq!(format!("{:?}", il2p_encode(&[], TrailingCrc::Absent)), "Err(EmptyPayload)");
     }
 
     #[test]
     fn rejects_too_large() {
         let big = vec![0u8; MAX_PAYLOAD_BYTES + 1];
-        assert!(il2p_encode(&big).is_err());
+        assert!(il2p_encode(&big, TrailingCrc::Absent).is_err());
     }
 }
