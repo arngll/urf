@@ -192,6 +192,22 @@ impl Handle {
         self.cmd_tx.send(asked).await.is_ok() && heard.await == Ok(true)
     }
 
+    pub(crate) async fn post(
+        &self,
+        id: station::Id,
+        topic: &str,
+        text: String,
+    ) -> Result<(), ChatError> {
+        let (tx, _rx) = mpsc::channel(1);
+        let (user_id, _) = self.user_login(id.clone(), id.to_string(), tx).await?;
+        if !topic.is_empty() {
+            self.user_input(user_id, format!("/T {topic}")).await?;
+        }
+        self.user_input(user_id, text).await?;
+        self.user_logout(user_id).await;
+        Ok(())
+    }
+
     /// Log a user out of chat.
     pub(crate) async fn user_logout(&self, user_id: UserId) {
         let _ = self.cmd_tx.send(Command::UserLogout { user_id }).await;
@@ -875,6 +891,30 @@ mod tests {
         handle.user_input(user_id, "/N Test User".to_string()).await.unwrap();
         assert_eq!(rx.recv().await.as_deref(), Some("Name set to: Test User\n"));
 
+        cancel.cancel();
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[ignore]
+    async fn a_web_post_from_a_callsign_in_chat_is_that_session_s_line() {
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let (handle, _accept_rx) = spawn_test_chat(test_config(), cancel.clone());
+        let id = |s: &str| station::Id::parse(s).unwrap();
+        let (radio_tx, mut radio_rx) = mpsc::channel(16);
+        let _ = handle.user_login(id("N7LEM"), "Test".to_string(), radio_tx).await.unwrap();
+        let (other_tx, mut other_rx) = mpsc::channel(16);
+        let _ = handle.user_login(id("K1LOC"), "Loc".to_string(), other_tx).await.unwrap();
+        assert_eq!(
+            radio_rx.recv().await.as_deref(),
+            Some("*** K1LOC (W1AW) has joined the chat\n")
+        );
+
+        handle.post(id("N7LEM"), "", "hello".to_string()).await.unwrap();
+
+        assert_eq!(handle.query_local_user_count().await, 2);
+        assert_eq!(other_rx.try_recv().as_deref(), Ok("N7LEM: hello\n"));
+        assert_eq!(other_rx.try_recv(), Err(mpsc::error::TryRecvError::Empty));
+        assert_eq!(radio_rx.try_recv(), Err(mpsc::error::TryRecvError::Empty));
         cancel.cancel();
     }
 

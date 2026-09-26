@@ -243,16 +243,8 @@ async fn handle_chat_send(
 
     if !callsign.is_empty() && !text.is_empty() {
         let id = crate::types::station::Id::parse(callsign).map_err(|_| StatusCode::BAD_REQUEST)?;
-        let name = id.to_string();
         if let Some(ref chat) = state.services.chat {
-            let (chat_tx, _chat_rx) = tokio::sync::mpsc::channel(64);
-            if let Ok((user_id, _welcome)) = chat.user_login(id, name, chat_tx).await {
-                if !topic.is_empty() {
-                    let _ = chat.user_input(user_id, format!("/T {topic}")).await;
-                }
-                let _ = chat.user_input(user_id, text).await;
-                chat.user_logout(user_id).await;
-            }
+            let _ = chat.post(id, &topic, text).await;
         }
     }
 
