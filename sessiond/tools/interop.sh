@@ -16,10 +16,15 @@ src=${UKZA_SRC:-/home/cross/projects/ukza}
 }
 export UKZA_BIN="$src/target/debug"
 
+log=$(mktemp) || exit 2
+trap 'rm -f "$log"' EXIT HUP INT TERM
+
 live='binary(ukza) | binary(talk)'
 {
   cargo nextest run --workspace --run-ignored only --test-threads 1 -E "$live" \
-    --cargo-message-format json --message-format libtest-json-plus 2>/dev/null
+    --cargo-message-format json --message-format libtest-json-plus 2>"$log"
+  printf '{"reason":"nextest","status":%d,"stderr":%s}\n' "$?" \
+    "$(tail -n 30 "$log" | jq -Rs .)"
   cargo nextest list --workspace --run-ignored only -E "not ($live)" 2>/dev/null \
     | jq -R '{reason: "not_run", test: .}'
 } | jq -L tools -s '
@@ -31,7 +36,10 @@ live='binary(ukza) | binary(talk)'
       failed:   [.[] | select(.type == "test" and .event == "failed")]  | length,
       not_run:  [.[] | select(.reason == "not_run") | .test],
       failures: [.[] | select(.type == "test" and .event == "failed")
-                      | {name, exec_time, stdout}]}
+                      | {name, exec_time, stdout}]},
+    nextest: ([.[] | select(.reason == "nextest")] | first
+              | if .status == 0 then {status} else {status, stderr} end)
   } | .tests.ran = (.tests.passed + .tests.failed)
-    | .blocked = ((.errors | length) > 0 or .tests.failed > 0 or .tests.ran == 0)
+    | .blocked = ((.errors | length) > 0 or .tests.failed > 0 or .tests.ran == 0
+      or .nextest.status != 0)
     | ., if .blocked then "" | halt_error(2) else empty end'

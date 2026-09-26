@@ -81,10 +81,15 @@ error) and a nextest killed after one test passed (137, passed 1).
 `tools/test.sh` lists under `not_run` each test binary with tests it
 ignored, and how many; `tools/test-test.sh` requires the fixture's one
 ignored test there.
+`tools/interop.sh` records nextest's status the same way and blocks on it;
+`tools/interop-test.sh` runs it on a fixture crate whose `ukza` test binary
+holds a passing ignored test and one that kills nextest after it, and
+requires passed 1 and nextest status 137, then a config nextest rejects (96,
+with its reason).
 `tools/verify-build.sh` runs `tools/lint.sh --check` and
 `tools/test.sh --workspace` rather than repeating their steps, reports their
-output under `lint` and `tests`, and runs `tools/test-test.sh` as a blocking
-section.
+output under `lint` and `tests`, and runs `tools/test-test.sh` and
+`tools/interop-test.sh` as blocking sections.
 
 ## Lint runs
 

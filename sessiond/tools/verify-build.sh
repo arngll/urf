@@ -24,6 +24,7 @@ record() {
   record tests tools/test.sh --workspace
   record metrics_tests tools/metrics-test.sh
   record test_tests tools/test-test.sh
+  record interop_tests tools/interop-test.sh
   record lint_tests tools/lint-test.sh
   record metrics tools/metrics.sh
   record tla_tests tools/tla-test.sh
@@ -33,14 +34,14 @@ record() {
     "$(tail -n 30 "$build_log" | jq -Rs .)"
 } | jq -s '
   INDEX(.reason) | map_values(del(.reason))
-  | .blocked = ([.lint, .tests, .metrics_tests, .test_tests, .lint_tests, .metrics,
-                 .tla_tests, .tla, .doctest]
+  | .blocked = ([.lint, .tests, .metrics_tests, .test_tests, .interop_tests, .lint_tests,
+                 .metrics, .tla_tests, .tla, .doctest]
                 | any(. == null or .status != 0 or (.report | objects | has("error"))))
   | { lint: .lint.report,
       build: .tests.report.errors,
       tests: .tests.report.tests,
       nextest: .tests.report.nextest,
-      metrics, metrics_tests, test_tests, lint_tests, tla, tla_tests,
+      metrics, metrics_tests, test_tests, interop_tests, lint_tests, tla, tla_tests,
       doctest: (.doctest | if .status == 0 then {status} else . end),
       blocked }
   | ., if .blocked then "" | halt_error(2) else empty end'
