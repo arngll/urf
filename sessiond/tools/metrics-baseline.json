@@ -24385,9 +24385,9 @@
     },
     {
       "code_lines": 83,
-      "cognitive_complexity": 25,
+      "cognitive_complexity": 29,
       "containing_type": "impl Conference",
-      "cyclomatic_complexity": 27,
+      "cyclomatic_complexity": 31,
       "file": "convers/engine.rs",
       "name": "told",
       "root": "src"
