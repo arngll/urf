@@ -695,6 +695,51 @@ async fn a_link_the_peer_starts_over_is_a_reset_on_the_circuit() {
     read_hello(&mut circuit).await;
 }
 
+/// The caller's I-frame at `ns` on the mod-8 link, with `pid` and `info`.
+fn caller_i_frame(ns: u8, pid: Pid, info: &'static [u8]) -> Bytes {
+    protocol::ax25::Frame::command_i(
+        id("NJ7P"),
+        id("N7LEM"),
+        Seq::new(ns, Modulus::Mod8).unwrap(),
+        Seq::zero(Modulus::Mod8),
+        Poll::NoPoll,
+        pid,
+        Bytes::from_static(info),
+    )
+    .encode()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_link_cannot_read_is_a_loss_on_the_circuit() {
+    let engine = engine().await;
+    let mut client = client(&engine).await;
+    let (_to_engine, mut circuit) = accepted_circuit(&engine, &mut client).await;
+
+    // A continuation segment with no first: the unit is lost, the
+    // link stays up, and the circuit says so.
+    engine.switch.route_frame(
+        VHF,
+        &caller_i_frame(1, Pid::SegmentationFragment, &[0x00, b'z']),
+    );
+    let lost = tokio::time::timeout(Duration::from_secs(5), circuit.message())
+        .await
+        .expect("the loss should arrive")
+        .unwrap()
+        .expect("loss");
+    assert_eq!(
+        lost.message,
+        Some(usession::from_engine::Message::Loss(usession::Loss {
+            reason: usession::LossReason::Reassembly as i32,
+            detail: String::new(),
+        }))
+    );
+
+    engine
+        .switch
+        .route_frame(VHF, &caller_i_frame(2, Pid::NoLayer3, b"hello"));
+    read_hello(&mut circuit).await;
+}
+
 /// The pump reads a client's requests only as the link takes them.
 ///
 /// With the link taking nothing, it reads enough to fill the

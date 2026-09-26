@@ -1377,8 +1377,8 @@ fn i_frames(port_rx: &crossbeam_channel::Receiver<Bytes>, modulus: Modulus) -> V
     out
 }
 
-/// The peer's I-frames, numbered from `ns`, one per piece.
-fn peer_i_frames(pieces: &[(Pid, Bytes)], modulus: Modulus) -> Vec<Frame> {
+/// The peer's I-frames, numbered from `first`, one per piece.
+fn peer_i_frames(pieces: &[(Pid, Bytes)], first: usize, modulus: Modulus) -> Vec<Frame> {
     pieces
         .iter()
         .enumerate()
@@ -1386,7 +1386,7 @@ fn peer_i_frames(pieces: &[(Pid, Bytes)], modulus: Modulus) -> Vec<Frame> {
             Frame::command_i(
                 test_id("NJ7P"),
                 test_id("N7LEM"),
-                Seq::new((n % usize::from(modulus.value())) as u8, modulus).unwrap(),
+                Seq::new(((first + n) % usize::from(modulus.value())) as u8, modulus).unwrap(),
                 Seq::zero(modulus),
                 Poll::NoPoll,
                 *pid,
@@ -1434,7 +1434,7 @@ fn segments_off_the_wire_reach_the_session_whole() {
     let pieces = protocol::ax25::segment::SegmentSession::new()
         .segment_outbound(Pid::NoLayer3, &data, 256)
         .unwrap();
-    for frame in peer_i_frames(&pieces, Modulus::Mod128) {
+    for frame in peer_i_frames(&pieces, 0, Modulus::Mod128) {
         frame_tx.send(&frame).unwrap();
         assert!(lt.process_one());
     }
@@ -1476,7 +1476,7 @@ fn compressed_frames_off_the_wire_reach_the_session_decompressed() {
     let pieces = protocol::ax25::segment::SegmentSession::new()
         .segment_outbound(pid, &payload, 256)
         .unwrap();
-    for frame in peer_i_frames(&pieces, Modulus::Mod128) {
+    for frame in peer_i_frames(&pieces, 0, Modulus::Mod128) {
         frame_tx.send(&frame).unwrap();
         assert!(lt.process_one());
     }
@@ -1519,17 +1519,44 @@ fn compressed_batch(data: &[u8]) -> Vec<(Pid, Bytes)> {
         .collect()
 }
 
+/// A peer on a v2.2 link, sending I-frames numbered on from the last.
+struct Peer {
+    lt: LinkThread,
+    frame_tx: FrameTx,
+    port_rx: crossbeam_channel::Receiver<Bytes>,
+    session: session::Session,
+    ns: usize,
+}
+
+impl Peer {
+    fn connected(compression: bool) -> Self {
+        let (lt, frame_tx, port_rx, session) = connected_at(Modulus::Mod128, compression);
+        Self {
+            lt,
+            frame_tx,
+            port_rx,
+            session,
+            ns: 0,
+        }
+    }
+
+    /// What the session reads after the peer sends `pieces`.
+    fn sends(&mut self, pieces: &[(Pid, Bytes)]) -> Vec<Received> {
+        for frame in peer_i_frames(pieces, self.ns, Modulus::Mod128) {
+            self.frame_tx.send(&frame).unwrap();
+            assert!(self.lt.process_one());
+        }
+        self.ns += pieces.len();
+        std::iter::from_fn(|| self.session.try_recv()).collect()
+    }
+}
+
 /// What the session reads after the peer sends `data` as one
 /// compressed batch of `frames` I-frames.
 fn read_after_batch(data: &Bytes, frames: usize) -> Vec<Received> {
-    let (mut lt, frame_tx, _port_rx, mut session) = connected_at(Modulus::Mod128, true);
     let pieces = compressed_batch(data);
     assert_eq!(pieces.len(), frames);
-    for frame in peer_i_frames(&pieces, Modulus::Mod128) {
-        frame_tx.send(&frame).unwrap();
-        assert!(lt.process_one());
-    }
-    std::iter::from_fn(|| session.try_recv()).collect()
+    Peer::connected(true).sends(&pieces)
 }
 
 #[test]
@@ -1554,6 +1581,97 @@ fn a_batch_inflating_to_the_decompression_bound_reaches_the_session() {
             data
         }]
     );
+}
+
+#[test]
+fn a_batch_inflating_past_the_decompression_bound_is_lost_and_the_link_stays_up() {
+    let mut peer = Peer::connected(true);
+    let pieces = compressed_batch(&counted_lines(65_536));
+    assert_eq!(pieces.len(), 115);
+    assert_eq!(
+        peer.sends(&pieces),
+        vec![Received::Lost(session::Loss::BoundExceeded)]
+    );
+    assert_eq!(controls(&peer.port_rx), vec![]);
+    assert!(matches!(peer.lt.link, Link::Connected(_)));
+
+    let data = counted_lines(20_000);
+    assert_eq!(
+        peer.sends(&compressed_batch(&data)),
+        vec![Received::Data {
+            pid: Pid::NoLayer3,
+            data
+        }]
+    );
+}
+
+#[test]
+fn a_frame_outside_a_batch_is_read_after_the_lost_batch() {
+    let mut peer = Peer::connected(true);
+    let pieces = [
+        (Pid::CompressedMore, Bytes::from_static(b"frag")),
+        (Pid::NoLayer3, Bytes::from_static(b"text")),
+    ];
+    assert_eq!(
+        peer.sends(&pieces),
+        vec![
+            Received::Lost(session::Loss::Interleaved),
+            Received::Data {
+                pid: Pid::NoLayer3,
+                data: Bytes::from_static(b"text")
+            },
+        ]
+    );
+    assert!(matches!(peer.lt.link, Link::Connected(_)));
+}
+
+/// 257 bytes of `byte` as the peer's two segments at 256.
+fn segments_of(byte: u8) -> (Bytes, Vec<(Pid, Bytes)>) {
+    let data = Bytes::from(vec![byte; 257]);
+    let pieces = protocol::ax25::segment::SegmentSession::new()
+        .segment_outbound(Pid::NoLayer3, &data, 256)
+        .unwrap();
+    assert_eq!(pieces.len(), 2);
+    (data, pieces)
+}
+
+#[test]
+fn a_continuation_without_its_first_segment_is_lost_and_the_link_stays_up() {
+    let mut peer = Peer::connected(false);
+    let (data, pieces) = segments_of(b'z');
+    assert_eq!(
+        peer.sends(&pieces[1..]),
+        vec![Received::Lost(session::Loss::Reassembly)]
+    );
+    assert_eq!(controls(&peer.port_rx), vec![]);
+    assert!(matches!(peer.lt.link, Link::Connected(_)));
+
+    assert_eq!(
+        peer.sends(&pieces),
+        vec![Received::Data {
+            pid: Pid::NoLayer3,
+            data
+        }]
+    );
+}
+
+#[test]
+fn a_first_segment_while_reassembling_is_read_after_the_lost_unit() {
+    let mut peer = Peer::connected(false);
+    let (_, cut_off) = segments_of(b'y');
+    let (data, pieces) = segments_of(b'x');
+    assert_eq!(peer.sends(&cut_off[..1]), vec![]);
+    assert_eq!(
+        peer.sends(&pieces),
+        vec![
+            Received::Lost(session::Loss::Reassembly),
+            Received::Data {
+                pid: Pid::NoLayer3,
+                data
+            },
+        ]
+    );
+    assert!(matches!(peer.lt.link, Link::Connected(_)));
 }
 
 /// An I-frame from N7LEM with `pid` and `info` as sequence `ns`.

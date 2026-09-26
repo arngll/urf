@@ -139,19 +139,60 @@ fn reset_clears_partial_reassembly() {
 }
 
 #[test]
-fn non_segment_while_reassembling_is_error() {
+fn a_frame_that_is_not_a_segment_cuts_off_the_unit_and_is_delivered() {
     let mut ss = SegmentSession::new();
-    // Start reassembly.
     let first = Bytes::from(vec![0x81, Pid::NoLayer3.to_byte(), b'A']);
     assert_eq!(
         ss.reassemble_inbound(Pid::SegmentationFragment, first),
         ReassembleResult::Accumulating,
     );
-
-    // Non-segment frame interrupts — error.
     assert_eq!(
         ss.reassemble_inbound(Pid::NoLayer3, Bytes::from_static(b"oops")),
-        ReassembleResult::Error(Error::CountMismatch),
+        ReassembleResult::Abandoned {
+            lost: Error::CutOff,
+            then: Some((Pid::NoLayer3, Bytes::from_static(b"oops"))),
+        },
+    );
+    assert!(!ss.is_accumulating());
+}
+
+#[test]
+fn a_first_segment_while_reassembling_cuts_off_the_unit_and_starts_its_own() {
+    let mut ss = SegmentSession::new();
+    let first = Bytes::from(vec![0x81, Pid::NoLayer3.to_byte(), b'A']);
+    assert_eq!(
+        ss.reassemble_inbound(Pid::SegmentationFragment, first),
+        ReassembleResult::Accumulating,
+    );
+    let second_first = Bytes::from(vec![0x81, Pid::NetRom.to_byte(), b'B']);
+    assert_eq!(
+        ss.reassemble_inbound(Pid::SegmentationFragment, second_first),
+        ReassembleResult::Abandoned {
+            lost: Error::CutOff,
+            then: None,
+        },
+    );
+    assert_eq!(
+        ss.reassemble_inbound(Pid::SegmentationFragment, Bytes::from_static(&[0x00, b'C'])),
+        ReassembleResult::Reassembled(Pid::NetRom, Bytes::from_static(b"BC")),
+    );
+}
+
+#[test]
+fn a_whole_first_segment_while_reassembling_cuts_off_the_unit_and_is_delivered() {
+    let mut ss = SegmentSession::new();
+    let first = Bytes::from(vec![0x81, Pid::NoLayer3.to_byte(), b'A']);
+    assert_eq!(
+        ss.reassemble_inbound(Pid::SegmentationFragment, first),
+        ReassembleResult::Accumulating,
+    );
+    let whole = Bytes::from(vec![0x80, Pid::NoLayer3.to_byte(), b'D']);
+    assert_eq!(
+        ss.reassemble_inbound(Pid::SegmentationFragment, whole),
+        ReassembleResult::Abandoned {
+            lost: Error::CutOff,
+            then: Some((Pid::NoLayer3, Bytes::from_static(b"D"))),
+        },
     );
     assert!(!ss.is_accumulating());
 }

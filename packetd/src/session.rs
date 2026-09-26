@@ -71,6 +71,9 @@ pub(crate) enum Received {
     /// whatever was in flight in either direction is gone, and
     /// nothing says which bytes those were.
     Reset(Reset),
+    /// What the peer sent could not be read and is lost; the link
+    /// stays up, and nothing says how many bytes those were.
+    Lost(Loss),
     /// The link is down and nothing further will arrive.
     Closed(Closed),
 }
@@ -80,6 +83,19 @@ pub(crate) enum Received {
 pub(crate) enum Reset {
     /// The peer sent SABM(E) to a link that was up (AX.25 6.3.1).
     Remote,
+}
+
+/// Why what the peer sent could not be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Loss {
+    /// A compressed batch did not inflate.
+    Decompression,
+    /// A compressed batch inflated, or piled up, past the bound.
+    BoundExceeded,
+    /// A compressed batch was cut off by a frame outside it.
+    Interleaved,
+    /// Segments that do not make a whole (AX.25 2.2 error Z).
+    Reassembly,
 }
 
 /// Why a link went down.

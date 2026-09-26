@@ -3063,19 +3063,20 @@ fn tla_trace1b_single_frame_compressed() {
     );
 }
 
-/// TLA+ Trace 2: Interleaving triggers connection reset.
+/// TLA+ Trace 2: Interleaving loses the batch; the link stays up.
 ///
 /// Model trace (ws=1):
 ///   State 3: PeerSendsIFrame(N(S)=0, PID=CompressedMore)
 ///   State 4: SessionConsumes → decompress_buf=1
 ///   State 5: PeerSendsIFrame(N(S)=1, PID=Normal)
-///   State 6: SessionConsumes → compression_resets=1, link_state=Disconnected
+///   State 6: SessionConsumes → compression_resets=1, delivered=1,
+///            link_state=Connected
 ///
-/// Concrete: CompressedMore then Normal — interleaving detected,
-/// connection must reset.
+/// Concrete: CompressedMore then Normal — the batch is lost and the
+/// Normal frame is delivered.
 #[test]
 // Derived from TLA+ model trace.
-fn tla_trace2_interleaving_triggers_reset() {
+fn tla_trace2_interleaving_loses_the_batch() {
     use super::super::Pid;
     use super::super::compress::{CompressSession, DecompressResult, Error as CompressError};
 
@@ -3106,13 +3107,16 @@ fn tla_trace2_interleaving_triggers_reset() {
     let (pid1, data1) = conn.take_rx_data(&ctx).expect("slot 1 occupied");
     assert_eq!(
         cs.decompress_inbound(pid1, data1),
-        DecompressResult::Error(CompressError::Interleaving),
+        DecompressResult::Abandoned {
+            lost: CompressError::Interleaving,
+            then: Bytes::from_static(b"text"),
+        },
     );
     // CompressSession buf cleared by error.
     assert!(!cs.is_accumulating());
 }
 
-/// TLA+ Trace 3: Accumulation overflow triggers reset.
+/// TLA+ Trace 3: Accumulation overflow loses the batch.
 ///
 /// Model trace (ws=1, MaxDecompressBuf=2):
 ///   State 3: PeerSendsIFrame(N(S)=0, PID=CompressedMore) → buf=1
@@ -3120,13 +3124,13 @@ fn tla_trace2_interleaving_triggers_reset() {
 ///   State 5: PeerSendsIFrame(N(S)=1, PID=CompressedMore) → buf=2
 ///   State 6: SessionConsumes → decompress_buf=2
 ///   State 7: PeerSendsIFrame(N(S)=2, PID=CompressedMore) → buf=3 → OVERFLOW
-///   State 8: SessionConsumes → compression_resets=1, Disconnected
+///   State 8: SessionConsumes → compression_resets=1, Connected
 ///
 /// Concrete: too many CompressedMore without a terminating
-/// CompressedFinal — overflow bound hit, connection resets.
+/// CompressedFinal — overflow bound hit, the batch is lost.
 #[test]
 // Derived from TLA+ model trace.
-fn tla_trace3_accumulation_overflow_resets() {
+fn tla_trace3_accumulation_overflow_loses_the_batch() {
     use super::super::Pid;
     use super::super::compress::{CompressSession, DecompressResult, Error as CompressError};
 

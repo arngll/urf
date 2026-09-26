@@ -186,7 +186,7 @@ impl<T> Links<T> {
                     }
                     // Neither reaches an owner: data goes by the tap,
                     // and a reset is a session's.
-                    Ok(Some(Received::Data { .. } | Received::Reset(_))) => {}
+                    Ok(Some(Received::Data { .. } | Received::Reset(_) | Received::Lost(_))) => {}
                     Ok(Some(Received::Closed(_))) | Err(session::Gone) => {
                         polled.lost.push(*via);
                         break;

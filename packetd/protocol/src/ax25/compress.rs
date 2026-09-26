@@ -120,8 +120,17 @@ pub enum DecompressResult {
     Decompressed(Bytes),
     /// Intermediate compressed fragment accumulated — no data to deliver yet.
     Accumulating,
-    /// Unrecoverable compression error — caller must reset the connection.
+    /// What the peer sent could not be read and is lost; the link
+    /// stays up.
     Error(Error),
+    /// The batch being put together is lost, cut off by this frame,
+    /// which is delivered as `Data` would be.
+    Abandoned {
+        /// Why the batch is lost.
+        lost: Error,
+        /// The frame that cut it off.
+        then: Bytes,
+    },
 }
 
 impl CompressSession {
@@ -203,10 +212,14 @@ impl CompressSession {
                 }
             }
 
-            // Non-compressed PID while accumulating: interleaving.
+            // Non-compressed PID while accumulating: the batch is cut
+            // off and lost, and the frame is delivered.
             _ if !self.buf.is_empty() => {
                 self.buf.clear();
-                DecompressResult::Error(Error::Interleaving)
+                DecompressResult::Abandoned {
+                    lost: Error::Interleaving,
+                    then: data,
+                }
             }
 
             // Normal frame, no pending batch.

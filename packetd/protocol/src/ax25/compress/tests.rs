@@ -155,3 +155,22 @@ fn a_batch_of_exactly_the_accumulate_limit_is_decompressed() {
         DecompressResult::Decompressed(Bytes::from(std::vec![b'A'; 65524]))
     );
 }
+
+/// A frame outside the batch cuts it off: the batch is lost and the
+/// frame is delivered (AX.25 2.2 C6.3.2, as for segments).
+#[test]
+fn a_frame_outside_a_batch_cuts_it_off_and_is_delivered() {
+    let mut session = CompressSession::new(true, 256);
+    assert_eq!(
+        session.decompress_inbound(Pid::CompressedMore, Bytes::from_static(b"frag")),
+        DecompressResult::Accumulating
+    );
+    assert_eq!(
+        session.decompress_inbound(Pid::NoLayer3, Bytes::from_static(b"text")),
+        DecompressResult::Abandoned {
+            lost: Error::Interleaving,
+            then: Bytes::from_static(b"text"),
+        }
+    );
+    assert!(!session.is_accumulating());
+}

@@ -954,22 +954,28 @@ frames in order:
 3. Any other PID with empty `decompress_buf`: deliver normally
    (current behavior).
 
-**Error handling — connection reset on unrecoverable failures:**
+**Error handling — a batch that cannot be read is discarded and reported:**
 
 Because consuming compressed fragments advances V(R), those frames
 are acknowledged before the batch is known-complete.  If the batch
-cannot be completed, the byte stream has an unrecoverable gap.  A
-reliable data link with a gap has exactly one correct response:
-connection reset (SABM, Error F).
+cannot be completed, the byte stream has a gap that retransmission
+cannot fill.  AX.25 2.2's reassembler meets the same gap (C6.3.2,
+error Z) by discarding the unit and going on, and so does this: the
+batch is discarded, the session is told with `Received::Lost` and a
+reason, and the link stays up.  A reset would lose more, what was in
+flight in both directions, and a silent drop would leave neither end
+knowing.
 
-Cases that trigger reset:
+Cases that discard the batch:
 - **Interleaving**: non-compressed PID while `decompress_buf` is
   non-empty (no sequence number gap — the frames are contiguous but
-  the batch is interrupted).
+  the batch is interrupted).  The batch is lost and the frame that
+  cut it off is delivered after the loss.
 - **Decompression failure**: zlib inflate returns an error (corrupt
   compressed data).
 - **Accumulation overflow**: `decompress_buf` exceeds a configured
   maximum size (defense against adversarial peers).
+- **Output bound**: the batch inflates past `MAX_DECOMPRESS_OUTPUT`.
 
 Cases that are NOT errors:
 - **Sequence gap while accumulating**: a compressed fragment was
@@ -992,18 +998,20 @@ cannot rely on this.
 
 1. **No partial delivery.** A compressed batch is atomic: either the
    full decompressed result is delivered, or nothing from the batch
-   is delivered and the connection is reset.
+   is delivered and the loss is reported to the session.
 2. **PID contiguity.** Within a batch, every frame between the first
    0xF2 and the terminal 0xF1 has PID ∈ {0xF2, 0xF1}.
-3. **Interleaving → reset.** A non-compressed PID mid-batch (no gap)
-   triggers connection reset, never silent data loss.
+3. **Interleaving → discarded and reported.** A non-compressed PID
+   mid-batch (no gap) discards the batch and reports it lost, then
+   delivers the frame; never silent data loss.
 4. **Gap → wait.** A sequence gap mid-batch triggers SREJ/REJ
    recovery, not the interleaving error path.  `decompress_buf`
    persists.
 5. **Bounded accumulation.** `|decompress_buf|` ≤ configured max.
-   Exceeding the bound triggers reset.
+   Exceeding the bound discards the batch and reports it lost.
 6. **Bounded decompression.** Decompressed output ≤ configured max.
-   Prevents decompression bombs.
+   Prevents decompression bombs; a batch past it is discarded and
+   reported lost.
 7. **Clean state on reset.** `decompress_buf` is empty whenever the
    link is not in Connected or TimerRecovery.
 8. **Negotiation gate.** PID 0xF1/0xF2 are only emitted when
@@ -1012,7 +1020,7 @@ cannot rely on this.
    V(A), V(R) advancement, window bounds, flow control, or timer
    behavior.  Compressed frames are regular I-frames from the
    sequencing protocol's perspective.
-10. **Well-behaved peers never trigger reset.** Contiguous batches
+10. **Well-behaved peers never lose a batch.** Contiguous batches
     within window bounds, with valid zlib data, always decompress
     successfully.
 
@@ -1078,10 +1086,17 @@ Layering order (RX): `take_rx_data` → `SegmentSession` →
   segment count, extract original PID from first data byte)
 - PID 0x08 with F=0: append to buffer, decrement remaining
 - When remaining reaches 0: deliver `Reassembled(original_pid, data)`
-- Protocol violations (count mismatch, missing first segment):
+- A continuation with no first segment, or a truncated header:
   `Error`
+- A frame that is not a segment, or a first segment, while a unit
+  is being put together: `Abandoned`, the unit lost and the frame
+  then taken as it would have been (AX.25 2.2 C6.3.2, error Z)
 
 `reset()` clears partial reassembly on disconnect.
+
+A unit that cannot be put together is discarded and the session is
+told with `Received::Lost` (reason `Reassembly`); the link stays up,
+as for a compressed batch that cannot be read.
 
 **Invariants:**
 - Segment count in header matches actual segment count
@@ -3202,8 +3217,9 @@ take stays in the window and becomes RNR; NET/ROM (0xCF) and ROSE
 given to every link when it is built) with a `try_send` that never
 waits, since those protocols have flow control of their own; a PID
 nobody consumes is dropped and counted.  Text put together from
-segments or decompressed while the session had no room waits in one
-slot, and the drain stops there until it does.
+segments or decompressed, and word of what the peer sent that could
+not be read, wait in order while the session has no room, and the
+drain stops there until it does.
 
 The router's end of a link (`Tapped.session`, and the link thread's
 `netrom` attachment): the first NET/ROM frame tapped off a link the

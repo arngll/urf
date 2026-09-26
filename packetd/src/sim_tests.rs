@@ -397,6 +397,7 @@ impl End {
                 self.heard.push(u32::from_be_bytes(bytes));
             }
             Received::Reset(_) => self.reset = true,
+            Received::Lost(why) => panic!("the link lost what the peer sent: {why:?}"),
             Received::Closed(why) => {
                 self.closed = Some(why);
                 self.writer = None;

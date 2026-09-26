@@ -436,8 +436,11 @@ PeerLosesFrame ==
 \* taking it changes is that there is room for another.
 \* Compression-aware: PID determines whether data is delivered,
 \* accumulated (CompressedMore), or triggers batch completion
-\* (CompressedFinal).  Interleaving (Normal while decompress_buf > 0)
-\* triggers connection reset.
+\* (CompressedFinal).  A batch cut off by a Normal frame, piled up
+\* past MaxDecompressBuf, or that fails to inflate at its
+\* CompressedFinal is discarded and counted in compression_resets;
+\* the link stays up (AX.25 2.2 C6.3.2), and a Normal frame that cut
+\* one off is delivered.
 SessionConsumes ==
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ recv_buf[recv_head] = TRUE
@@ -467,16 +470,14 @@ SessionConsumes ==
                /\ UNCHANGED <<link_state, decompress_buf,
                                compression_resets, recv_pid>>
 
-           \* Normal frame while accumulating: INTERLEAVING → reset.
+           \* Normal frame while accumulating: the batch is cut off
+           \* and lost, and the frame is delivered.  The link stays.
         [] pid = "Normal" /\ decompress_buf > 0 ->
-               /\ recv_buf' = [recv_buf EXCEPT ![recv_head] = FALSE]
-               /\ recv_head' = next_head
-               /\ recv_read' = next_read
+               /\ AdvanceRecv
+               /\ delivered' = delivered + 1
                /\ compression_resets' = compression_resets + 1
                /\ decompress_buf' = 0
-               /\ link_state' = "Disconnected"
-               /\ UNCHANGED <<delivered, flow_state, reject_exception,
-                               peer_va, recv_pid>>
+               /\ UNCHANGED <<link_state, recv_pid>>
 
            \* CompressedMore: accumulate, don't deliver.
         [] pid = "CompressedMore" /\ decompress_buf < MaxDecompressBuf ->
@@ -485,23 +486,25 @@ SessionConsumes ==
                /\ UNCHANGED <<link_state, delivered,
                                compression_resets, recv_pid>>
 
-           \* CompressedMore but overflow: reset.
+           \* CompressedMore but overflow: the batch is lost.  The
+           \* link stays.
         [] pid = "CompressedMore" /\ decompress_buf >= MaxDecompressBuf ->
-               /\ recv_buf' = [recv_buf EXCEPT ![recv_head] = FALSE]
-               /\ recv_head' = next_head
-               /\ recv_read' = next_read
+               /\ AdvanceRecv
                /\ compression_resets' = compression_resets + 1
                /\ decompress_buf' = 0
-               /\ link_state' = "Disconnected"
-               /\ UNCHANGED <<delivered, flow_state, reject_exception,
-                               peer_va, recv_pid>>
+               /\ UNCHANGED <<link_state, delivered, recv_pid>>
 
-           \* CompressedFinal: complete batch, deliver.
+           \* CompressedFinal: the batch is complete and delivered, or
+           \* it does not inflate, or inflates past the bound, and is
+           \* lost.  The link stays either way.
         [] pid = "CompressedFinal" ->
                /\ AdvanceRecv
-               /\ delivered' = delivered + 1
                /\ decompress_buf' = 0
-               /\ UNCHANGED <<link_state, compression_resets, recv_pid>>
+               /\ \/ /\ delivered' = delivered + 1
+                     /\ UNCHANGED compression_resets
+                  \/ /\ compression_resets' = compression_resets + 1
+                     /\ UNCHANGED delivered
+               /\ UNCHANGED <<link_state, recv_pid>>
 
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
@@ -1068,11 +1071,13 @@ Trace1_NoBatchDelivery ==
 Trace2_NoInterleavingReset ==
     compression_resets = 0
 
-\* Trace 3: "Accumulation never hit the overflow bound."
-\* Counterexample: MaxDecompressBuf+1 CompressedMore frames → overflow reset.
+\* Trace 3: "A batch was never lost with the link still up."
+\* Counterexample: MaxDecompressBuf+1 CompressedMore frames, or a
+\* CompressedFinal that fails to inflate, loses the batch; the link
+\* stays Connected with nothing delivered.
 Trace3_NoOverflowReset ==
-    ~(compression_resets > 0 /\ link_state = "Disconnected"
-      /\ delivered = 0)
+    ~(compression_resets > 0 /\ link_state \in {"Connected", "TimerRecovery"}
+      /\ decompress_buf = 0 /\ delivered = 0)
 
 \* Trace 4: "Disconnect never happened while decompress_buf was populated."
 \* Counterexample: accumulate, then disconnect — buf must be cleared.

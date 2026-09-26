@@ -749,6 +749,12 @@ fn from_engine(received: Received) -> FromEngine {
                 detail: String::new(),
             })),
         },
+        Received::Lost(why) => FromEngine {
+            message: Some(usession::from_engine::Message::Loss(usession::Loss {
+                reason: loss_reason(why) as i32,
+                detail: String::new(),
+            })),
+        },
         Received::Closed(why) => FromEngine {
             message: Some(usession::from_engine::Message::Close(usession::Close {
                 reason: match why {
@@ -765,6 +771,16 @@ fn from_engine(received: Received) -> FromEngine {
                 detail: String::new(),
             })),
         },
+    }
+}
+
+/// A loss as the far end should see it.
+fn loss_reason(why: session::Loss) -> usession::LossReason {
+    match why {
+        session::Loss::Decompression => usession::LossReason::Decompression,
+        session::Loss::BoundExceeded => usession::LossReason::BoundExceeded,
+        session::Loss::Interleaved => usession::LossReason::Interleaved,
+        session::Loss::Reassembly => usession::LossReason::Reassembly,
     }
 }
 
@@ -1550,7 +1566,7 @@ impl Service {
             // word for that -- see ukza-7fy -- and guessing between
             // "refused" and "timed out" would tell the operator
             // something we do not know.
-            Some(Received::Data { .. } | Received::Reset(_)) | None => {
+            Some(Received::Data { .. } | Received::Reset(_) | Received::Lost(_)) | None => {
                 return Ok(refused(
                     FailureReason::Unspecified,
                     format!("the {} ended before it came up", what_ended(ends.protocol)),

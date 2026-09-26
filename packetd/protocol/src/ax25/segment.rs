@@ -46,9 +46,11 @@ pub enum Error {
     /// Continuation received without a preceding first segment.
     #[error("continuation segment without active reassembly")]
     NoActiveReassembly,
-    /// Segment count mismatch (received more segments than expected).
-    #[error("segment count mismatch")]
-    CountMismatch,
+    /// A frame ended a unit being put together before its last
+    /// segment: a frame that is not a segment, or another first
+    /// segment (AX.25 2.2 C6.3.2, error Z).
+    #[error("a unit cut off before its last segment")]
+    CutOff,
     /// A data unit whose own PID is the segment PID, which the
     /// receiver would take for a segment.
     #[error("a data unit cannot have the segment PID")]
@@ -69,6 +71,14 @@ pub enum ReassembleResult {
     Accumulating,
     /// Protocol error.
     Error(Error),
+    /// The unit being put together is lost, cut off by this frame;
+    /// `then` is what the frame itself gives, if anything yet.
+    Abandoned {
+        /// Why the unit is lost.
+        lost: Error,
+        /// What the frame that cut it off gives.
+        then: Option<(Pid, Bytes)>,
+    },
 }
 
 /// Segmentation/reassembly session for a single AX.25 data link.
@@ -188,14 +198,16 @@ impl SegmentSession {
     ///
     /// Non-0x08 PID frames pass through.  Segmented frames (PID 0x08)
     /// are accumulated until the final segment completes reassembly.
+    /// A frame that is not a segment, or a first segment, cuts off a
+    /// reassembly in progress: that unit is lost, and the frame is
+    /// then taken as it would have been (AX.25 2.2 C6.3.2).
     pub fn reassemble_inbound(&mut self, pid: Pid, data: Bytes) -> ReassembleResult {
         if pid != Pid::SegmentationFragment {
-            if self.is_accumulating() {
-                // Non-segment frame while reassembling — protocol error.
-                self.reset();
-                return ReassembleResult::Error(Error::CountMismatch);
-            }
-            return ReassembleResult::Data(pid, data);
+            let result = ReassembleResult::Data(pid, data);
+            return match self.reassembly.take() {
+                Some(_) => result.cutting_off(),
+                None => result,
+            };
         }
 
         // PID 0x08: the segment header, then the segment's bytes.
@@ -207,42 +219,64 @@ impl SegmentSession {
             self.reset();
             return ReassembleResult::Error(Error::HeaderTruncated);
         };
-        let first = control.first();
-        let remaining = control.remaining();
+        if control.first() {
+            let cut_off = self.reassembly.take().is_some();
+            let result = self.first(control.remaining(), &mut input);
+            return if cut_off {
+                result.cutting_off()
+            } else {
+                result
+            };
+        }
+        self.continuation(control.remaining(), &input)
+    }
 
-        if first {
-            // First segment: byte 1 is original PID, rest is data.
-            let Ok(pid) = binary::u8::<_, EmptyError>
-                .map(Pid::from_byte)
-                .parse_next(&mut input)
-            else {
-                self.reset();
-                return ReassembleResult::Error(Error::HeaderTruncated);
-            };
-            // Start fresh reassembly (discard any stale state).
-            let reassembly = Reassembly {
-                pid,
-                buf: input.to_vec(),
-            };
-            if remaining == 0 {
-                // Single-segment "segmented" frame (unusual but valid).
-                return ReassembleResult::Reassembled(reassembly.pid, Bytes::from(reassembly.buf));
-            }
+    /// A first segment: byte 1 is the original PID, the rest is data.
+    fn first(&mut self, remaining: u8, input: &mut Input<'_>) -> ReassembleResult {
+        let Ok(pid) = binary::u8::<_, EmptyError>
+            .map(Pid::from_byte)
+            .parse_next(input)
+        else {
+            return ReassembleResult::Error(Error::HeaderTruncated);
+        };
+        let reassembly = Reassembly {
+            pid,
+            buf: input.to_vec(),
+        };
+        if remaining == 0 {
+            // Single-segment "segmented" frame (unusual but valid).
+            return ReassembleResult::Reassembled(reassembly.pid, Bytes::from(reassembly.buf));
+        }
+        self.reassembly = Some(reassembly);
+        ReassembleResult::Accumulating
+    }
+
+    /// A continuation segment of the reassembly in progress.
+    fn continuation(&mut self, remaining: u8, input: &Input<'_>) -> ReassembleResult {
+        let Some(mut reassembly) = self.reassembly.take() else {
+            return ReassembleResult::Error(Error::NoActiveReassembly);
+        };
+        reassembly.buf.extend_from_slice(input);
+        if remaining == 0 {
+            ReassembleResult::Reassembled(reassembly.pid, Bytes::from(reassembly.buf))
+        } else {
             self.reassembly = Some(reassembly);
             ReassembleResult::Accumulating
-        } else {
-            // Continuation segment.
-            let Some(mut reassembly) = self.reassembly.take() else {
-                return ReassembleResult::Error(Error::NoActiveReassembly);
-            };
-            reassembly.buf.extend_from_slice(&input);
-            if remaining == 0 {
-                // Final segment.
-                ReassembleResult::Reassembled(reassembly.pid, Bytes::from(reassembly.buf))
-            } else {
-                self.reassembly = Some(reassembly);
-                ReassembleResult::Accumulating
-            }
+        }
+    }
+}
+
+impl ReassembleResult {
+    /// What this frame gives, after it cut off a unit in progress.
+    fn cutting_off(self) -> Self {
+        let then = match self {
+            Self::Data(pid, data) | Self::Reassembled(pid, data) => Some((pid, data)),
+            Self::Accumulating => None,
+            lost @ (Self::Error(_) | Self::Abandoned { .. }) => return lost,
+        };
+        Self::Abandoned {
+            lost: Error::CutOff,
+            then,
         }
     }
 }
