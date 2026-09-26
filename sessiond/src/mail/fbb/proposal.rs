@@ -34,14 +34,14 @@ use winnow::token::{one_of, take_while};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Proposal {
     Message(Message),
-    Encapsulated { bid: Option<Bid>, size: usize, compressed_size: usize },
+    Encapsulated { bid: Bid, size: usize, compressed_size: usize },
 }
 
 impl Proposal {
-    pub(crate) fn bid(&self) -> Option<&Bid> {
+    pub(crate) fn bid(&self) -> &Bid {
         match self {
-            Self::Message(message) => message.bid.as_ref(),
-            Self::Encapsulated { bid, .. } => bid.as_ref(),
+            Self::Message(message) => &message.bid,
+            Self::Encapsulated { bid, .. } => bid,
         }
     }
 }
@@ -59,7 +59,7 @@ pub struct Message {
     /// Destination BBS hierarchical address (e.g. `NOAM`).
     pub at_bbs: Option<message::At>,
     /// Bulletin ID for duplicate detection.
-    pub bid: Option<Bid>,
+    pub bid: Bid,
     /// Uncompressed message body size in bytes.
     pub size: usize,
 }
@@ -214,9 +214,10 @@ fn size(text: &str, what: &str) -> Result<usize, ProposalError> {
 }
 
 fn message_proposal(format: Kind, input: &mut &str) -> Result<Proposal, ProposalError> {
-    let (ty, from, at_bbs, to, bid, size_text) = (field, field, field, field, field, field)
-        .parse_next(input)
-        .map_err(|_| ProposalError::MissingField("expected 7 fields".into()))?;
+    let (ty, from, at_bbs, to, bid, size_text) =
+        (field, field, field, field, field.verify_map(Bid::new), field)
+            .parse_next(input)
+            .map_err(|_| ProposalError::MissingField("expected 7 fields".into()))?;
     let type_char =
         ty.chars().next().ok_or_else(|| ProposalError::MissingField("message type".into()))?;
     let msg_type =
@@ -231,22 +232,23 @@ fn message_proposal(format: Kind, input: &mut &str) -> Result<Proposal, Proposal
         from: from.into(),
         at_bbs: message::At::new(at_bbs),
         to: to.into(),
-        bid: Bid::new(bid),
+        bid,
         size,
     }))
 }
 
 fn encapsulated_proposal(input: &mut &str) -> Result<Proposal, ProposalError> {
-    let (em, bid, size_text, compressed_text, _zero) = (field, field, field, field, field)
-        .parse_next(input)
-        .map_err(|_| ProposalError::MissingField("FC proposal: expected 6 fields".into()))?;
+    let (em, bid, size_text, compressed_text, _zero) =
+        (field, field.verify_map(Bid::new), field, field, field)
+            .parse_next(input)
+            .map_err(|_| ProposalError::MissingField("FC proposal: expected 6 fields".into()))?;
     if em != "EM" {
         return Err(ProposalError::MissingField(format!(
             "FC proposal: expected 'EM' in field 2, got '{em}'"
         )));
     }
     Ok(Proposal::Encapsulated {
-        bid: Bid::new(bid),
+        bid,
         size: size(size_text, "uncompressed_size")?,
         compressed_size: size(compressed_text, "compressed_size")?,
     })
@@ -259,7 +261,7 @@ fn encapsulated_proposal(input: &mut &str) -> Result<Proposal, ProposalError> {
 pub(crate) fn encode_proposal_line(p: &Proposal) -> String {
     match p {
         Proposal::Encapsulated { bid, size, compressed_size } => {
-            encode_fc_proposal(bid.as_deref().unwrap_or(""), *size, *compressed_size)
+            encode_fc_proposal(bid, *size, *compressed_size)
         }
         Proposal::Message(m) => format!(
             "{} {} {} {} {} {} {}",
@@ -268,7 +270,7 @@ pub(crate) fn encode_proposal_line(p: &Proposal) -> String {
             m.from,
             m.at_bbs.as_deref().unwrap_or(""),
             m.to,
-            m.bid.as_ref().map_or("", Bid::as_str),
+            m.bid,
             m.size,
         ),
     }
@@ -353,7 +355,7 @@ mod tests {
             from: from.into(),
             to: to.into(),
             at_bbs: crate::types::message::At::new(at_bbs),
-            bid: crate::types::message::Bid::new(bid),
+            bid: crate::types::message::Bid::new(bid).unwrap(),
             size,
         })
     }
@@ -412,13 +414,13 @@ mod tests {
     #[test]
     fn an_fc_proposal_names_only_its_bid_and_sizes() {
         let p = Proposal::Encapsulated {
-            bid: crate::types::message::Bid::new("12345_N7LEM"),
+            bid: crate::types::message::Bid::new("12345_N7LEM").unwrap(),
             size: 5000,
             compressed_size: 1234,
         };
         assert_eq!(encode_proposal_line(&p), "FC EM 12345_N7LEM 5000 1234 0");
         assert_eq!(parse_proposal_line("FC EM 12345_N7LEM 5000 1234 0").unwrap(), p);
-        assert_eq!(p.bid().map(crate::types::message::Bid::as_str), Some("12345_N7LEM"));
+        assert_eq!(p.bid().as_str(), "12345_N7LEM");
         assert_eq!(encode_fc_proposal("BID_W1AW", 2000, 800), "FC EM BID_W1AW 2000 800 0");
     }
 
@@ -427,7 +429,7 @@ mod tests {
         let proposals = vec![
             named(Kind::Binary, message::Type::Personal, "F6FBB", "NOAM", "N7LEM", "BID1", 100),
             Proposal::Encapsulated {
-                bid: crate::types::message::Bid::new("BID2"),
+                bid: crate::types::message::Bid::new("BID2").unwrap(),
                 size: 2000,
                 compressed_size: 800,
             },

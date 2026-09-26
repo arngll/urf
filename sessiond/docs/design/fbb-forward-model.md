@@ -115,18 +115,20 @@ does the same with batches of one.
 
 ## A proposal with no BID
 
-`NoBidDeliveredTwice` needs every proposal checked by its BID, so a
-proposal without one is refused with `-`, not accepted unchecked
-(usrv-6so.189.35).  The BID is a mandatory field of an FBB proposal:
+`NoBidDeliveredTwice` needs every proposal checked by its BID, so every
+proposal has one (usrv-6so.189.35, usrv-6so.189.37).  The BID is a
+mandatory field of an FBB proposal:
 LinBPQ ends the session with "Proposal format error" when the field is
 missing (`FBBRoutines.c` 584-597) and checks every BID with
 `DoWeWantIt` (617, 2101-2179); JNOS2 reads the BID by position
 (`fbbfwd.c` 628) and checks every proposal with `msgidcheck` (1445).
 Neither derives a key from the other fields, and none would do: the
 sender, recipient, address and size of two different messages can
-agree.  usrv's parser refuses a proposal line short of its BID field,
-and `ForwardEngine::dispositions` answers `-` to a proposal that
-reaches it with none.
+agree.  `proposal::Message` and `Proposal::Encapsulated` hold a `Bid`,
+not an `Option`, and usrv's parser refuses a proposal line short of its
+BID field.  A message usrv proposes that was stored without a BID is
+given `<number>_<BBS call>`, the BID LinBPQ gives its own messages
+(`Housekeeping.c` 998).
 
 ## Out of scope
 

@@ -24,13 +24,13 @@ fn proposal() -> impl Strategy<Value = Proposal> {
                 from: from.as_str().into(),
                 at_bbs: message::At::new(&at),
                 to: to.as_str().into(),
-                bid: Bid::new(&bid),
+                bid: Bid::new(&bid).unwrap(),
                 size,
             })
         });
     let encapsulated = ("[A-Za-z0-9_]{1,12}", any::<usize>(), any::<usize>()).prop_map(
         |(bid, size, compressed_size)| Proposal::Encapsulated {
-            bid: Bid::new(&bid),
+            bid: Bid::new(&bid).unwrap(),
             size,
             compressed_size,
         },

@@ -181,6 +181,7 @@ impl ForwardEngine {
 
     /// Build the transmit queue for a remote. Reads bodies from the store.
     pub(crate) fn build_tx_queue(
+        local: &station::Id,
         remote: &station::Id,
         store: &message_store::Handle,
     ) -> Result<Vec<TxEntry>, StoreError> {
@@ -203,10 +204,7 @@ impl ForwardEngine {
                 from: header.from.clone(),
                 to: header.to.clone(),
                 at_bbs: header.at.clone().or_else(|| message::At::new(&remote.to_string())),
-                bid: header
-                    .bid
-                    .clone()
-                    .or_else(|| message::Bid::new(&format!("{}_{}", msg_id, header.from))),
+                bid: header.bid.clone().unwrap_or_else(|| message::Bid::assigned(msg_id, local)),
                 size: body.len(),
             };
 
@@ -222,7 +220,7 @@ impl ForwardEngine {
         Ok(queue)
     }
 
-    /// Decide a partner's proposals: one with no BID or a BID the store
+    /// Decide a partner's proposals: one with a BID the store
     /// knows is declined, one the filters would throw away is declined,
     /// and everything else accepted.
     pub(crate) fn dispositions(
@@ -240,7 +238,7 @@ impl ForwardEngine {
                             from: &m.from,
                             to: &m.to,
                             at: m.at_bbs.as_ref(),
-                            bid: m.bid.as_ref(),
+                            bid: Some(&m.bid),
                             subject: "",
                             body: "",
                             length: m.size,
@@ -251,9 +249,7 @@ impl ForwardEngine {
                 if would_throw_away {
                     return Disposition::Reject;
                 }
-                let Some(bid) = prop.bid() else {
-                    return Disposition::Reject;
-                };
+                let bid = prop.bid();
                 match store.has_bid(bid) {
                     Ok(true) => Disposition::Reject,
                     Ok(false) => Disposition::Accept,

@@ -21,7 +21,7 @@ fn their_proposal(bid: &str, size: usize) -> Vec<String> {
         from: "VK2DOT".into(),
         to: "N7LEM".into(),
         at_bbs: crate::types::message::At::new("NOAM"),
-        bid: crate::types::message::Bid::new(bid),
+        bid: crate::types::message::Bid::new(bid).unwrap(),
         size,
     });
     let (lines, trailer) = proposal::encode_proposals(&[proposal]);
@@ -94,7 +94,7 @@ fn make_tx_entry(msg_id: message::Id, to: &str, bid: &str, body: &[u8]) -> TxEnt
             from: "N7LEM".into(),
             to: to.into(),
             at_bbs: crate::types::message::At::new("NOAM"),
-            bid: crate::types::message::Bid::new(bid),
+            bid: crate::types::message::Bid::new(bid).unwrap(),
             size: body.len(),
         },
         msg_id,
@@ -423,7 +423,7 @@ fn b2_fc_proposal_has_compressed_size() {
             assert!(matches!(
                 &af.batch[0].proposal,
                 Proposal::Encapsulated { bid, compressed_size, .. }
-                    if bid.as_deref() == Some("BID1") && *compressed_size == af.batch[0].wire.len()
+                    if bid.as_str() == "BID1" && *compressed_size == af.batch[0].wire.len()
             ));
         }
         _ => panic!("expected AwaitingFs"),
@@ -462,7 +462,7 @@ fn b2_receive_fc_proposal() {
             assert_eq!(
                 rp.rx_proposals[0],
                 Proposal::Encapsulated {
-                    bid: crate::types::message::Bid::new("BID_REMOTE"),
+                    bid: crate::types::message::Bid::new("BID_REMOTE").unwrap(),
                     size: 5000,
                     compressed_size: 1234
                 }
@@ -635,12 +635,8 @@ fn the_partners_proposals_are_decided_by_the_shell() {
     assert!(actions.is_empty());
     let deciding = expect_decide(next);
     assert_eq!(
-        deciding
-            .proposals()
-            .iter()
-            .map(|p| p.bid().map(crate::types::message::Bid::as_str))
-            .collect::<Vec<_>>(),
-        [Some("BID1"), Some("BID2")]
+        deciding.proposals().iter().map(|p| p.bid().as_str()).collect::<Vec<_>>(),
+        ["BID1", "BID2"]
     );
 
     let (actions, next) = deciding.decide(vec![Disposition::Reject, Disposition::Accept]);

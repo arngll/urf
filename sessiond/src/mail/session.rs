@@ -95,7 +95,7 @@ impl TxEntry {
     /// when the message has none.
     fn title(&self) -> &str {
         if self.subject.is_empty() {
-            return self.proposal.bid.as_deref().unwrap_or("");
+            return &self.proposal.bid;
         }
         let mut end = self.subject.len().min(transfer::MAX_TITLE_LEN);
         while !self.subject.is_char_boundary(end) {
@@ -600,7 +600,7 @@ impl From<ReceivingProposals> for Transition {
 /// A DIDADIT sender for `entry`, handshake begun.
 fn sender_for(entry: &Proposed) -> Result<DidaditSession, TooLarge> {
     let info = InfoFields::for_body(
-        entry.proposal.bid().map_or_else(String::new, ToString::to_string),
+        entry.proposal.bid().to_string(),
         &entry.wire,
         u64::try_from(entry.created.as_second()).ok(),
     )?;
@@ -816,18 +816,13 @@ impl ReceivingDidadit {
                             from: prop.from.clone(),
                             to: prop.to.clone(),
                             at_bbs: prop.at_bbs.clone(),
-                            bid: prop.bid.clone(),
-                            subject: prop
-                                .bid
-                                .as_ref()
-                                .map_or_else(String::new, ToString::to_string),
+                            bid: Some(prop.bid.clone()),
+                            subject: prop.bid.to_string(),
                             body: bytes::Bytes::from(std::mem::take(body)),
                             attachments: Vec::new(),
                         }),
                         Proposal::Encapsulated { bid, .. } => {
-                            FwdAction::Error(Error::EncapsulatedOverDidadit(
-                                bid.as_ref().map_or_else(String::new, ToString::to_string),
-                            ))
+                            FwdAction::Error(Error::EncapsulatedOverDidadit(bid.to_string()))
                         }
                     });
                 }
@@ -910,7 +905,7 @@ const BATCH: usize = 5;
 fn propose(transfer: Transfer, mut tx_queue: Queue) -> (Vec<FwdAction>, Transition) {
     let mut batch = Vec::new();
     for entry in tx_queue.next_batch() {
-        let bid = entry.proposal.bid.as_ref().map_or_else(String::new, ToString::to_string);
+        let bid = entry.proposal.bid.to_string();
         match transfer.propose(entry) {
             Ok(proposed) => batch.push(proposed),
             Err(reason) => {

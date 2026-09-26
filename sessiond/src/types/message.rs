@@ -63,6 +63,10 @@ impl Bid {
         (!text.is_empty() && !text.contains(char::is_whitespace)).then(|| Self(text.to_owned()))
     }
 
+    pub(crate) fn assigned(id: Id, bbs: &station::Id) -> Self {
+        Self(format!("{id}_{bbs}"))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }

@@ -47,7 +47,7 @@ impl Bodies {
             Self::B2 => {
                 let proposal::Message { msg_type, from, to, bid, .. } = proposal;
                 let em = b2::Em {
-                    mid: bid.clone(),
+                    mid: Some(bid.clone()),
                     date: created,
                     msg_type,
                     from,
@@ -98,7 +98,7 @@ impl Bodies {
                     from: proposal.from.clone(),
                     to: proposal.to.clone(),
                     at_bbs: proposal.at_bbs.clone(),
-                    bid: proposal.bid.clone(),
+                    bid: Some(proposal.bid.clone()),
                     subject: title,
                     body: Bytes::from(body),
                     attachments: Vec::new(),

@@ -58,7 +58,7 @@ impl Envelope {
             from: entry.proposal.from.clone(),
             to: entry.proposal.to.clone(),
             at: entry.proposal.at_bbs.clone(),
-            bid: entry.proposal.bid.clone(),
+            bid: Some(entry.proposal.bid.clone()),
             subject: entry.subject.clone(),
             msg_type: entry.proposal.msg_type,
         }
@@ -150,7 +150,7 @@ pub(crate) mod outbound {
             let transfer = Transfer {
                 transfer_type: TransferType::Mail,
                 direction: Direction::Push,
-                filename: entry.proposal.bid.as_ref().map_or_else(String::new, ToString::to_string),
+                filename: entry.proposal.bid.to_string(),
                 total_size: payload.len() as u64,
                 crc32,
                 compressed: false,
@@ -346,7 +346,7 @@ mod tests {
                 from: "N7LEM".into(),
                 to: "VK2DOT".into(),
                 at_bbs: crate::types::message::At::new("NOAM"),
-                bid: crate::types::message::Bid::new(bid),
+                bid: crate::types::message::Bid::new(bid).unwrap(),
                 size: body.len(),
             },
             msg_id: message::Id(id),

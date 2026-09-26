@@ -177,13 +177,13 @@ fn a_message_with_no_home_bbs_is_proposed_at_the_partner() {
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
     engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
 
-    let queue = ForwardEngine::build_tx_queue(&id("W1AW"), &store).unwrap();
+    let queue = ForwardEngine::build_tx_queue(&id("KZ2X"), &id("W1AW"), &store).unwrap();
     assert_eq!(queue.len(), 1);
     assert_eq!(
         crate::mail::fbb::proposal::encode_proposal_line(&Proposal::Message(
             queue[0].proposal.clone()
         )),
-        "FB P N7LEM W1AW VK2DOT 1_N7LEM 4",
+        "FB P N7LEM W1AW VK2DOT 1_KZ2X 4",
         "an empty field would collapse the line"
     );
 }
@@ -205,7 +205,7 @@ fn build_tx_queue_reads_bodies() {
 
     // Build TX queue
     let w1aw = id("W1AW");
-    let queue = ForwardEngine::build_tx_queue(&w1aw, &store).unwrap();
+    let queue = ForwardEngine::build_tx_queue(&id("KZ2X"), &w1aw, &store).unwrap();
     assert_eq!(queue.len(), 1);
     assert_eq!(queue[0].msg_id, msg_id);
     assert_eq!(queue[0].body, b"wx data");
@@ -223,7 +223,7 @@ fn build_tx_queue_reports_a_message_whose_body_is_gone() {
     engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
     store.drop_body_for_tests(msg_id).unwrap();
     assert!(matches!(
-        ForwardEngine::build_tx_queue(&id("W1AW"), &store),
+        ForwardEngine::build_tx_queue(&id("KZ2X"), &id("W1AW"), &store),
         Err(StoreError::NotFound(id)) if id == msg_id
     ));
 }
@@ -245,7 +245,7 @@ fn build_tx_queue_skips_killed() {
     store.kill_message(msg_id).unwrap();
 
     let w1aw = id("W1AW");
-    let queue = ForwardEngine::build_tx_queue(&w1aw, &store).unwrap();
+    let queue = ForwardEngine::build_tx_queue(&id("KZ2X"), &w1aw, &store).unwrap();
     assert!(queue.is_empty());
 }
 
@@ -380,7 +380,7 @@ fn a_known_bid_is_declined_and_the_rest_accepted() {
             from: "VK2DOT".into(),
             to: "WX".into(),
             at_bbs: crate::types::message::At::new("WW"),
-            bid: crate::types::message::Bid::new(bid),
+            bid: crate::types::message::Bid::new(bid).unwrap(),
             size: 4,
         })
     };
@@ -388,28 +388,6 @@ fn a_known_bid_is_declined_and_the_rest_accepted() {
     let decided = engine.dispositions(&[proposal("KNOWN"), proposal("NEW")], &store);
 
     assert_eq!(decided, vec![Disposition::Reject, Disposition::Accept]);
-}
-
-#[test]
-fn a_proposal_with_no_bid_is_refused() {
-    let dir = TempDir::new().unwrap();
-    let engine = ForwardEngine::new(vec![], id("TEST"));
-    let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
-    let unnamed = Proposal::Message(proposal::Message {
-        format: Kind::Binary,
-        msg_type: message::Type::Personal,
-        from: "VK2DOT".into(),
-        to: "N7LEM".into(),
-        at_bbs: crate::types::message::At::new("NOAM"),
-        bid: None,
-        size: 4,
-    });
-    let encapsulated = Proposal::Encapsulated { bid: None, size: 4, compressed_size: 4 };
-
-    assert_eq!(
-        engine.dispositions(&[unnamed, encapsulated], &store),
-        vec![Disposition::Reject, Disposition::Reject]
-    );
 }
 
 #[test]
@@ -425,7 +403,7 @@ fn a_bid_the_store_cannot_check_is_deferred_not_taken() {
             from: "VK2DOT".into(),
             to: "WX".into(),
             at_bbs: crate::types::message::At::new("WW"),
-            bid: crate::types::message::Bid::new(bid),
+            bid: crate::types::message::Bid::new(bid).unwrap(),
             size: 4,
         })
     };
@@ -748,7 +726,6 @@ fn run_housekeeping_mixed_types() {
 }
 
 #[test]
-#[ignore = "usrv-6so.189.37"]
 fn auto_generate_bid() {
     let dir = TempDir::new().unwrap();
     let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
@@ -770,7 +747,7 @@ fn auto_generate_bid() {
     store.enqueue_for_remotes(msg_id, vec![id("W1AW")], ts(0)).unwrap();
 
     let w1aw = id("W1AW");
-    let queue = ForwardEngine::build_tx_queue(&w1aw, &store).unwrap();
+    let queue = ForwardEngine::build_tx_queue(&id("KZ2X"), &w1aw, &store).unwrap();
     assert_eq!(queue.len(), 1);
     assert_eq!(
         proposal::encode_proposal_line(&Proposal::Message(queue[0].proposal.clone())),
@@ -814,7 +791,7 @@ fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
             from: from.into(),
             to: "ALL".into(),
             at_bbs: crate::types::message::At::new("NOAM"),
-            bid: crate::types::message::Bid::new(&format!("{from}_{size}")),
+            bid: crate::types::message::Bid::new(&format!("{from}_{size}")).unwrap(),
             size,
         })
     };

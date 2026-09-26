@@ -763,7 +763,7 @@ mod tests {
                 from: "N7LEM".into(),
                 to: to.into(),
                 at_bbs: crate::types::message::At::new(at_bbs),
-                bid: crate::types::message::Bid::new(&format!("{msg_id}_N7LEM")),
+                bid: crate::types::message::Bid::new(&format!("{msg_id}_N7LEM")).unwrap(),
                 size,
             },
             msg_id: message::Id(msg_id),
