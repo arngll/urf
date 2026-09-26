@@ -441,9 +441,7 @@ impl Engine {
         let display = msg.format_display();
 
         // Notify old topic users
-        if !old_topic.is_default() {
-            self.text_tell_topic(&old_topic, &id, &display);
-        }
+        self.text_tell_topic(&old_topic, &id, &display);
 
         // Notify new topic users
         self.text_tell_topic(&new_topic, &id, &display);
@@ -1022,10 +1020,8 @@ impl Engine {
                 self.send_to_link(link_id, &frame);
             }
 
-            if !user.topic.is_default() {
-                let frame = protocol::frame_topic(&user.node, &user.id, user.topic.as_str());
-                self.send_to_link(link_id, &frame);
-            }
+            let frame = protocol::frame_topic(&user.node, &user.id, user.topic.as_str());
+            self.send_to_link(link_id, &frame);
         }
     }
 
@@ -1577,7 +1573,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn list_topics() {
         let mut engine = Engine::new(test_config());
         let (tx1, _rx1) = mpsc::channel(16);
@@ -1820,7 +1815,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn state_tell_sends_users() {
         let mut engine = Engine::new(test_config_with_link());
         let (user_tx, _user_rx) = mpsc::channel(16);
@@ -1936,6 +1930,7 @@ mod tests {
             vec![
                 line("OK"),
                 framed(protocol::frame_join(&id("N7LEM"), &id("W1AW"), "Hiram", "")),
+                framed(protocol::frame_topic(&id("N7LEM"), &id("W1AW"), "General")),
                 Outbound::Linked,
                 framed(protocol::frame_keepalive(&id("N7LEM"), &id("VK2DOT"), "noded")),
             ]

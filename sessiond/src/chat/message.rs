@@ -13,9 +13,8 @@ use crate::types::station;
 /// An opaque chat topic.
 ///
 /// Topics partition the chat namespace — users subscribe to a topic and
-/// see only messages in that topic.  The empty topic is the default
-/// ("lobby").
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
+/// see only messages in that topic.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct Topic(String);
 
 impl Topic {
@@ -24,20 +23,21 @@ impl Topic {
         Self(s.into())
     }
 
-    /// Whether this is the default (empty) topic.
-    pub(crate) fn is_default(&self) -> bool {
-        self.0.is_empty()
-    }
-
     /// The topic as a string slice.
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
 }
 
+impl Default for Topic {
+    fn default() -> Self {
+        Self::new("General")
+    }
+}
+
 impl std::fmt::Display for Topic {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.0.is_empty() { f.write_str("(none)") } else { f.write_str(&self.0) }
+        f.write_str(&self.0)
     }
 }
 
@@ -231,7 +231,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn the_default_topic_is_general() {
         let t = Topic::default();
         assert_eq!(t.as_str(), "General");
@@ -240,10 +239,9 @@ mod tests {
 
     #[test]
     fn topic_new() {
-        let t = Topic::new("General");
-        assert!(!t.is_default());
-        assert_eq!(t.as_str(), "General");
-        assert_eq!(t.to_string(), "General");
+        let t = Topic::new("DX");
+        assert_eq!(t.as_str(), "DX");
+        assert_eq!(t.to_string(), "DX");
     }
 
     #[test]

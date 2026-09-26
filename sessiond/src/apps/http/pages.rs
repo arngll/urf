@@ -735,7 +735,7 @@ mod tests {
         let topics = [(Topic::default(), 3), (Topic::new("DX"), 1)];
         let body = page_chat_topics(&test_call(), Some(&topics)).into_string();
         assert!(body.contains("4 users in 2 topics"), "summary");
-        assert!(body.contains("href=\"/chat/messages?topic=\">(none)<"), "the lobby");
+        assert!(body.contains("href=\"/chat/messages?topic=General\">General<"), "the lobby");
         assert!(body.contains(">3<"), "user count");
         assert!(body.contains("href=\"/chat/messages?topic=DX\">DX<"), "second topic");
     }
