@@ -462,7 +462,7 @@ struct Shared {
     /// Port Mac objects.  Frozen at startup -- no `RwLock` needed.
     ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
     /// All station identities → owning port.  Built at construction,
-    /// used by route_frame for multi-port digipeat and delivery.
+    /// used by route_ax25 for multi-port digipeat and delivery.
     id_to_port: Arc<BTreeMap<station::Id, port::Id>>,
     /// All station IDs across all ports (digipeat check list).
     all_ids: Arc<Vec<station::Id>>,

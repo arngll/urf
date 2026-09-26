@@ -59,7 +59,6 @@ ukza/
 │       │   ├── link.rs    # Link runtime dispatch envelope, answer_disconnected
 │       │   ├── tx_window.rs
 │       │   ├── xid.rs, compress.rs, segment.rs, timer.rs
-│       │   ├── digipeat.rs
 │       │   └── connected_tests.rs
 │       ├── arngll/
 │       │   ├── mod.rs
@@ -1201,20 +1200,21 @@ with RTTVAR tracking.  Binary exponential backoff: `2^min(retries, 4)`,
 capped at 600 seconds.  New sessions seed their initial SRTT from the
 destination node's known SRTT in the routing table.
 
-#### `ax25::digipeat`
+#### `ax25::Addressed::digipeat`
 
 ```rust
-pub fn digipeat(
-    frame: &mut Frame,
-    our_ids: &[station::Id],
-) -> Option<station::Id>
+impl Addressed {
+    pub fn digipeat(&mut self, our_ids: &[station::Id]) -> Option<station::Id>
+}
 ```
 
-Mutates the frame in place: if the next unrepeated digipeater address
-matches one of our station IDs (all preceding H-bits set), sets the
-H-bit on the matching entry and returns the matched ID.  Returns
-`None` if no digipeating is needed.  The matched ID tells the caller
-which port the hop belongs to (for cross-port digipeat tracking).
+A frame parsed to its addresses (`Addressed`) is all a digipeater
+needs, and `digipeat` is `Path::repeat` on its addresses.  It mutates
+the frame in place: if the next unrepeated digipeater address matches
+one of our station IDs (all preceding H-bits set), it sets the H-bit on
+the matching entry and returns the matched ID.  Returns `None` if no
+digipeating is needed.  The matched ID tells the caller which port the
+hop belongs to (for cross-port digipeat tracking).
 
 The digipeat function only modifies the frame — it does not decide
 where to transmit.  The switch determines the output:
@@ -2854,7 +2854,8 @@ forwards them to the modem.
 **Frame routing** (`handle.route_frame(port_id, raw)`):
 1. `classify(raw)` → AX.25, parsed to its addresses, or ARNGLL.
 2. AX.25 path:
-   a. **Digipeat**: `while digipeat(&mut frame, all_ids)` — marks
+   a. **Digipeat**: `route_ax25` has `Handle::repeat` call
+      `frame.digipeat(all_ids)` until it answers `None`, which marks
       all consecutive hops that belong to any of our ports without
       intermediate RF transmission, and remembers the last hop it
       marked.  Cross-port digipeating falls out naturally from the

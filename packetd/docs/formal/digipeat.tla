@@ -1,7 +1,7 @@
 ---- MODULE digipeat ----
 \* AX.25 digipeat routing decision model.
 \*
-\* Models the route_frame logic for a single AX.25 frame arriving
+\* Models route_ax25 (src/switch.rs) for a single AX.25 frame arriving
 \* at the switch.  The frame has a destination, a digipeater path
 \* (each entry has an ID and an H-bit), and arrives on an input port.
 \*
@@ -145,7 +145,7 @@ NextHops ==
       [] OTHER -> {}
 
 \* Consume the next unrepeated hop if it's ours.
-\* This is one iteration of the `while digipeat()` loop.
+\* This is one Addressed::digipeat call of Handle::repeat's.
 ConsumeHop ==
     /\ ~done \/ Fault = "ConsumesAfterDeciding"
     /\ \E i \in NextHops :
