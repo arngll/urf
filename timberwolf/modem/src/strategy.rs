@@ -107,3 +107,99 @@ pub(crate) fn largest_difference(
         .map(|(a, b)| (a - b).abs())
         .fold(0.0, f64::max)
 }
+
+/// A clocked symbol stream: `preamble` alternating symbols starting with
+/// a one, then data with no run longer than `longest_run`.
+pub(crate) fn clocked_bits(
+    preamble: usize,
+    longest_run: usize,
+    len: impl Into<SizeRange>,
+) -> impl Strategy<Value = Vec<bool>> {
+    prop::collection::vec(any::<bool>(), len).prop_map(move |data| {
+        let mut bits: Vec<bool> = (0..preamble).map(|i| i % 2 == 0).collect();
+        let mut run = 1;
+        for bit in data {
+            let last = bits.last().copied().unwrap_or(false);
+            let bit = if run == longest_run { !last } else { bit };
+            run = if bit == last { run + 1 } else { 1 };
+            bits.push(bit);
+        }
+        bits
+    })
+}
+
+/// When the symbols of a stream start and how long each lasts: a start
+/// offset of `phase` symbols and a rate error of `rate_error`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Clock {
+    pub(crate) samples_per_symbol: f64,
+    pub(crate) phase: f64,
+    pub(crate) rate_error: f64,
+}
+
+impl Clock {
+    /// The samples of `levels` shaped by raised-cosine pulses of roll-off
+    /// `rolloff`, each centered on its symbol and cut off eight symbols
+    /// either side: the signal a matched filter hands its timing loop.
+    pub(crate) fn raised_cosine(self, levels: &[f32], rolloff: f64) -> Vec<f32> {
+        let period = self.samples_per_symbol * (1.0 + self.rate_error);
+        (0..)
+            .map(|n| (n as f64 + self.phase * period) / period)
+            .take_while(|&t| t < levels.len() as f64)
+            .map(|t| {
+                let nearest = t as isize;
+                (nearest - 8..=nearest + 8)
+                    .filter_map(|k| {
+                        usize::try_from(k)
+                            .ok()
+                            .and_then(|k| levels.get(k).map(|&a| (k, a)))
+                    })
+                    .map(|(k, a)| f64::from(a) * raised_cosine_pulse(t - k as f64 - 0.5, rolloff))
+                    .sum::<f64>() as f32
+            })
+            .collect()
+    }
+}
+
+/// The raised-cosine pulse at t symbols from its center, in f64.
+fn raised_cosine_pulse(t: f64, rolloff: f64) -> f64 {
+    use std::f64::consts::PI;
+    let sinc = if t == 0.0 {
+        1.0
+    } else {
+        (PI * t).sin() / (PI * t)
+    };
+    let edge = 2.0 * rolloff * t;
+    if (edge.abs() - 1.0).abs() < 1e-9 {
+        PI / 4.0 * sinc
+    } else {
+        sinc * (PI * rolloff * t).cos() / (1.0 - edge * edge)
+    }
+}
+
+/// Whether `recovered` is `sent` from symbol `lock` on, under one
+/// alignment j: recovered[i] = sent[i + j] for every i from `lock` to
+/// `TAIL` symbols before the end of what was sent, the symbols a
+/// demodulator's delay holds back, j found in the 32 symbols from `lock`.
+pub(crate) fn locked<T: PartialEq>(recovered: &[T], sent: &[T], lock: usize) -> Result<(), String> {
+    const WINDOW: usize = 32;
+    const TAIL: isize = 8;
+    let agrees = |i: usize, j: isize| {
+        usize::try_from(i as isize + j)
+            .ok()
+            .and_then(|k| sent.get(k))
+            .is_some_and(|symbol| recovered.get(i) == Some(symbol))
+    };
+    let j = (0..=8isize)
+        .flat_map(|m| [m, -m])
+        .find(|&j| (lock..lock + WINDOW).all(|i| agrees(i, j)))
+        .ok_or_else(|| format!("no alignment of the {WINDOW} symbols from {lock}"))?;
+    let last = usize::try_from(sent.len() as isize - TAIL - j).unwrap_or(0);
+    match (lock..last).find(|&i| !agrees(i, j)) {
+        Some(i) if i >= recovered.len() => Err(format!("{i} symbols recovered of {last}")),
+        Some(i) => Err(format!(
+            "aligned at {j}, first disagreement at symbol {i} of {last}"
+        )),
+        None => Ok(()),
+    }
+}

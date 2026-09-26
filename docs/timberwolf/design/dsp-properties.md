@@ -118,3 +118,26 @@ turn for QPSK, a half turn for BPSK: the loop's phase ambiguity). After
 600 symbols the loop's frequency estimate is the offset within 1e-5
 radians a symbol, and its phase estimate is the carrier's within 0.01
 radians, up to that ambiguity.
+
+**Timing recovery.** Each production loop is handed a clean stream of
+raised-cosine pulses, the shape its matched filter delivers: a 64-symbol
+1010 preamble, then data with no run longer than six symbols, as NRZI
+HDLC sends. The stream starts at any fraction of a symbol and runs at a
+bounded rate error. From a stated symbol on, the recovered symbols are
+the sent ones under one alignment, with none dropped or repeated, to
+eight symbols before the end, which a demodulator's delay holds back.
+
+| Loop | Pulse roll-off | Rate error | Correct from |
+|------|----------------|------------|--------------|
+| AFSK DPLL (`afsk::clock_recovery`, the pipeline's), correction 0.05 to 0.1 at 22050, 44100 and 48000 Hz | 1 | ±0.2% | symbol 64 |
+| G3RUH zero-crossing loop (`G3ruh9600Demod` default) at 48 kHz | 0.5 | ±0.2% | symbol 64 |
+| PSK decision-directed loop (`psk::timing`), 3 to 30 samples a symbol, both rails | 0.25 | ±0.5% | symbol 96 |
+
+The AFSK DPLL's correction at a transition is proportional to the
+transition's distance from the sampling instant, so a stream whose
+first transitions fall at the sampling instant is barely corrected and
+can slip a bit under a small rate error; its property starts the stream
+at least 0.05 of a bit from that instant. timberwolf-z1r.55 tracks the
+correction. `psk::gardner`, `g3ruh::clock_recovery` and the two
+Mueller-Muller loops have no production caller and no property
+(timberwolf-z1r.54).

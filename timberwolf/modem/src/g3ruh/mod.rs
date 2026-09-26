@@ -470,3 +470,42 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::strategy::{self, Clock, clocked_bits, locked};
+
+    /// The largest rate error the zero-crossing loop holds, as a fraction
+    /// of the baud rate.
+    const RATE_ERROR: f64 = 0.002;
+    /// The roll-off of the G3RUH pulse, its transmit and receive RRC
+    /// filters together.
+    const ROLLOFF: f64 = 0.5;
+    /// Bits the loop takes to lock.
+    /// The 1010 preamble ahead of the data, in symbols.
+    const PREAMBLE: usize = 64;
+    const LOCK: usize = PREAMBLE;
+
+    proptest! {
+        #![proptest_config(strategy::config())]
+
+        #[test]
+        fn the_zero_crossing_loop_locks_to_any_phase_within_its_rate_error(
+            phase in 0.0f64..1.0,
+            rate_error in -RATE_ERROR..=RATE_ERROR,
+            bits in clocked_bits(PREAMBLE, 6, 300),
+        ) {
+            let clock = Clock {
+                samples_per_symbol: 48000.0 / f64::from(BAUD_RATE_9600),
+                phase,
+                rate_error,
+            };
+            let levels: Vec<f32> = bits.iter().map(|&bit| if bit { 1.0 } else { -1.0 }).collect();
+            let recovered = G3ruh9600Demod::new(48000.0).process(&clock.raised_cosine(&levels, ROLLOFF));
+            prop_assert_eq!(locked(&recovered, &bits, LOCK), Ok(()));
+        }
+    }
+}

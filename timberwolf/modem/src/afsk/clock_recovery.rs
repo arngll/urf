@@ -173,3 +173,51 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::afsk::BAUD_RATE;
+    use crate::strategy::{self, Clock, clocked_bits, locked};
+
+    /// The largest rate error the loop holds, as a fraction of the baud rate.
+    const RATE_ERROR: f64 = 0.002;
+    /// The roll-off of the pulses the loop is handed.
+    const ROLLOFF: f64 = 1.0;
+    /// Bits the loop takes to lock.
+    /// How far, as a fraction of a bit, the first transitions fall from
+    /// the instant the loop samples at.
+    const CLEAR_OF_SAMPLING: f64 = 0.05;
+    /// The 1010 preamble ahead of the data, in symbols.
+    const PREAMBLE: usize = 64;
+    const LOCK: usize = PREAMBLE;
+
+    proptest! {
+        #![proptest_config(strategy::config())]
+
+        #[test]
+        fn the_loop_locks_to_any_phase_within_its_rate_error(
+            sample_rate in prop::sample::select(vec![22050.0f32, 44100.0, 48000.0]),
+            correction in 0.05f32..=0.1,
+            phase in CLEAR_OF_SAMPLING..=1.0 - CLEAR_OF_SAMPLING,
+            rate_error in -RATE_ERROR..=RATE_ERROR,
+            bits in clocked_bits(PREAMBLE, 6, 300),
+        ) {
+            let clock = Clock {
+                samples_per_symbol: f64::from(sample_rate / BAUD_RATE),
+                phase,
+                rate_error,
+            };
+            let levels: Vec<f32> = bits.iter().map(|&bit| if bit { 1.0 } else { -1.0 }).collect();
+            let mut recovery = ClockRecovery::new(sample_rate, BAUD_RATE, correction);
+            let recovered: Vec<bool> = clock
+                .raised_cosine(&levels, ROLLOFF)
+                .into_iter()
+                .filter_map(|sample| recovery.push_sample(sample))
+                .collect();
+            prop_assert_eq!(locked(&recovered, &bits, LOCK), Ok(()));
+        }
+    }
+}
