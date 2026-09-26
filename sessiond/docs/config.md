@@ -357,7 +357,7 @@ and its listeners.  Present, the BBS runs.
 | `services.bbs.lifetime_from.days` | integer | `0` | The lifetime. |
 | `services.bbs.lifetime_to` | list of blocks | none | Lifetime overrides by recipient; the keys of `services.bbs.lifetime_from`. |
 | `services.bbs.lifetime_at` | list of blocks | none | Lifetime overrides by AT address; the keys of `services.bbs.lifetime_from`. |
-| `services.bbs.hierarchical_address` | string | `""` | This station's own hierarchical address, such as `GB7XXX.GBR.EU`: the area a bulletin has reached when its address holds ours.  One the routing tables cannot read is refused. |
+| `services.bbs.hierarchical_address` | string | `""` | This station's own hierarchical address, such as `GB7XXX.GBR.EU`: the area a bulletin has reached when its address holds ours, and the address in the R: line of every message forwarded from here.  One the routing tables cannot read is refused. |
 | `services.bbs.four_char_continents` | bool | `#false` | Match continents by four characters. |
 | `services.bbs.forward_personal_to_many` | bool | `#false` | Send a personal message to every matching route. |
 | `services.bbs.sys_messages_to_sysop` | bool | `#false` | Address the station's own notices to its sysop, such as a message the filters held, to the operator of `station.id` rather than to SYSOP, as LinBPQ's SendSYStoSYSOPCall does. |

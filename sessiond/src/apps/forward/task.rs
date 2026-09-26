@@ -23,6 +23,7 @@ use std::sync::Arc;
 use crate::core::services::forward::{FORWARD_CMD_CAPACITY, ForwardCommand, ForwardHandle};
 use crate::core::transport::{Connector, Endpoint};
 use crate::mail::fbb::sid::Offer;
+use crate::mail::r_line;
 use crate::mail::wp::logic;
 use crate::mail::{Delivery, ForwardEngine, HousekeepingConfig, HousekeepingResult, Rejection};
 use crate::store::{hadr, message as message_store, profile, wp};
@@ -237,11 +238,7 @@ impl ForwardTask {
             }
             ForwardCommand::TxQueue { remote, reply } => {
                 let remote = self.partner(remote);
-                let queue = crate::mail::ForwardEngine::build_tx_queue(
-                    &self.my_id,
-                    &remote,
-                    &self.messages,
-                );
+                let queue = self.engine.build_tx_queue(&remote, &self.messages);
                 let _ = reply.send(queue);
             }
             ForwardCommand::Reached { remote } => {
@@ -288,7 +285,7 @@ impl ForwardTask {
         else {
             return;
         };
-        update_wp_from_message(&self.wp, from, now);
+        update_wp_from_message(&self.wp, from, body, now);
         if self.wp_enabled && to.is("WP") {
             take_wp_updates(&self.wp, body, now);
         }
@@ -342,14 +339,13 @@ impl ForwardTask {
         let mut dst = remote.clone();
 
         // Build the TX queue for this remote.
-        let tx_queue =
-            match crate::mail::ForwardEngine::build_tx_queue(&self.my_id, remote, &self.messages) {
-                Ok(q) => q,
-                Err(e) => {
-                    log::error!("Forward[{remote}]: store error building TX queue: {e}");
-                    return;
-                }
-            };
+        let tx_queue = match self.engine.build_tx_queue(remote, &self.messages) {
+            Ok(q) => q,
+            Err(e) => {
+                log::error!("Forward[{remote}]: store error building TX queue: {e}");
+                return;
+            }
+        };
         if tx_queue.is_empty()
             && (config.abtp.is_some() || !self.engine.reverse_due(remote, self.clock.now()))
         {
@@ -485,16 +481,31 @@ fn endpoint(via: &ForwardVia, dst: station::Id, my_id: &station::Id) -> Endpoint
 }
 
 /// Update WhitePages from a received message's sender.
-fn update_wp_from_message(wp: &wp::Handle, from: &message::Sender, now: Timestamp) {
-    if let Some(sender) = crate::types::wp::callsign(from)
-        && let Err(e) = wp.update(
-            &sender,
-            crate::types::wp::Type::Guessed,
-            &crate::types::wp::UpdateInfo::default(),
-            now,
-        )
-    {
-        log::warn!("WP update for sender {sender}: {e}");
+fn update_wp_from_message(wp: &wp::Handle, from: &message::Sender, body: &[u8], now: Timestamp) {
+    let hops = r_line::read(body);
+    if let Some(sender) = crate::types::wp::callsign(from) {
+        let (homebbs, at) =
+            hops.last().map_or((None, now), |hop| (Some(hop.bbs.clone()), hop.at.min(now)));
+        update_home_bbs(wp, &sender, crate::types::wp::Type::Guessed, homebbs, at);
+    }
+    for hop in &hops {
+        if let Some(bbs) = crate::types::wp::callsign(hop.callsign()) {
+            let homebbs = Some(hop.bbs.clone());
+            update_home_bbs(wp, &bbs, crate::types::wp::Type::Inferred, homebbs, hop.at.min(now));
+        }
+    }
+}
+
+fn update_home_bbs(
+    wp: &wp::Handle,
+    call: &station::Callsign,
+    wp_type: crate::types::wp::Type,
+    homebbs: Option<message::At>,
+    at: Timestamp,
+) {
+    let info = crate::types::wp::UpdateInfo { homebbs, ..Default::default() };
+    if let Err(e) = wp.update(call, wp_type, &info, at) {
+        log::warn!("WP update for {call}: {e}");
     }
 }
 
@@ -926,6 +937,82 @@ mod tests {
             cancel.clone(),
         );
 
+        forward.route_pending().await.unwrap();
+        assert_eq!(messages.pending_for_remote(&partner).unwrap(), vec![reply]);
+
+        cancel.cancel();
+    }
+
+    #[ignore = "usrv-6so.199"]
+    #[tokio::test]
+    async fn a_reply_goes_to_the_bbs_the_r_lines_say_the_sender_is_at() {
+        use crate::types::config::{AtCall, ForwardRemoteConfig};
+
+        let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
+            crate::store::open_stores(&test_config()).expect("open test stores");
+        let partner = station::Id::parse("AB8PA-1").unwrap();
+        let engine = crate::mail::ForwardEngine::new(
+            vec![ForwardRemoteConfig {
+                at_calls: vec![AtCall::Named(message::At::new("AB8PA").unwrap())],
+                ..ForwardRemoteConfig::new(partner.clone())
+            }],
+            station::Id::parse("AB8PB").unwrap(),
+        );
+        let cancel = CancellationToken::new();
+        let forward = spawn_test_fwd(
+            engine,
+            HousekeepingConfig::default(),
+            messages.clone(),
+            profiles,
+            wp.clone(),
+            hadr,
+            cancel.clone(),
+        );
+        let body = format!(
+            "R:231114/2200Z 1@AB8PA.MI.USA.NA noded{}\r\n\r\nHello\n",
+            env!("CARGO_PKG_VERSION")
+        );
+        forward
+            .receive_message(delivery(
+                message::Type::Personal,
+                "KD8QQQ",
+                "AB8PB",
+                "1_AB8PA",
+                "Playground test two",
+                body.as_bytes(),
+            ))
+            .await
+            .unwrap();
+
+        let heard = Some(Timestamp::constant(1_699_999_200, 0));
+        let record = |call: &str| {
+            wp.lookup(&station::Callsign::new(call).unwrap()).unwrap().map(|record| {
+                (record.wp_type, record.first_homebbs, record.second_homebbs, record.last_modified)
+            })
+        };
+        let at = message::At::new("AB8PA.MI.USA.NA");
+        assert_eq!(
+            record("VK2DOT"),
+            Some((crate::types::wp::Type::Guessed, at.clone(), at.clone(), heard))
+        );
+        assert_eq!(
+            record("AB8PA"),
+            Some((crate::types::wp::Type::Inferred, at.clone(), at, heard))
+        );
+
+        let reply = messages
+            .create_message(
+                crate::test_util::header(
+                    0,
+                    message::Type::Personal,
+                    "KD8QQQ",
+                    "VK2DOT",
+                    "Re: Playground test two",
+                    Timestamp::constant(1_700_000_000, 0),
+                ),
+                "Thanks, got it.",
+            )
+            .unwrap();
         forward.route_pending().await.unwrap();
         assert_eq!(messages.pending_for_remote(&partner).unwrap(), vec![reply]);
 

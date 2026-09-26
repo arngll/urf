@@ -97,7 +97,9 @@ our own.
 partners a callsign names: `to_calls`, `at_calls` and the wildcards.  A
 personal message with no `@BBS` is looked up first in the user profiles
 and then in the White Pages, and routed again with the home BBS found
-there.
+there.  A reply is such a message: the White Pages know where its
+recipient is from the R: lines of the message it answers
+([r-lines](r-lines.md)).
 
 **An email destination** (`SMTP:user@domain`) goes to no partner: the
 ISP gateway takes it.  See [email-address](email-address.md).

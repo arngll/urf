@@ -95,7 +95,7 @@ queries pending messages and constructs `TxEntry` values containing:
 
 - **proposal** — FBB metadata (type, addresses, size, BID)
 - **msg_id** — local database ID for confirmation
-- **body** — full serialized message bytes
+- **body** — the stored body, headed by this BBS's R: line ([r-lines](r-lines.md))
 - **created** — timestamp
 - **subject** — for B2 EM container
 

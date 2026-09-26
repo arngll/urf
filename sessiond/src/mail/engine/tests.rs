@@ -168,7 +168,7 @@ fn a_message_with_no_home_bbs_is_proposed_at_the_partner() {
     let dir = TempDir::new().unwrap();
     let partners =
         vec![ForwardRemoteConfig { to_calls: vec!["VK2DOT".into()], ..make_partner("W1AW", 60) }];
-    let engine = ForwardEngine::new(partners, id("TEST"));
+    let engine = ForwardEngine::new(partners, id("KZ2X"));
 
     let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
     let hdr = make_header(message::Id(0), "VK2DOT", "", message::Type::Personal);
@@ -176,7 +176,7 @@ fn a_message_with_no_home_bbs_is_proposed_at_the_partner() {
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
     engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
 
-    let queue = ForwardEngine::build_tx_queue(&id("KZ2X"), &id("W1AW"), &store).unwrap();
+    let queue = engine.build_tx_queue(&id("W1AW"), &store).unwrap();
     assert_eq!(queue.len(), 1);
     assert_eq!(
         crate::mail::fbb::proposal::encode_proposal_line(&Proposal::Message(
@@ -191,7 +191,7 @@ fn a_message_with_no_home_bbs_is_proposed_at_the_partner() {
 fn build_tx_queue_reads_bodies() {
     let dir = TempDir::new().unwrap();
     let partners = vec![make_partner("W1AW", 60)];
-    let engine = ForwardEngine::new(partners, id("TEST"));
+    let engine = ForwardEngine::new(partners, id("KZ2X"));
 
     // Create a message in the store
     let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
@@ -204,17 +204,44 @@ fn build_tx_queue_reads_bodies() {
 
     // Build TX queue
     let w1aw = id("W1AW");
-    let queue = ForwardEngine::build_tx_queue(&id("KZ2X"), &w1aw, &store).unwrap();
+    let queue = engine.build_tx_queue(&w1aw, &store).unwrap();
     assert_eq!(queue.len(), 1);
     assert_eq!(queue[0].msg_id, msg_id);
     assert_eq!(queue[0].body, b"wx data");
     assert_eq!(queue[0].proposal.to, "WX");
 }
 
+#[ignore = "usrv-6so.199"]
+#[test]
+fn a_forwarded_body_starts_with_this_bbss_r_line_and_its_size_counts_it() {
+    let dir = TempDir::new().unwrap();
+    let engine = ForwardEngine::with_routing(
+        vec![make_partner("W1AW", 60)],
+        id("AB8PA"),
+        routing::Settings {
+            hierarchical_address: crate::mail::ha::Address::of_route("AB8PA.MI.USA.NA", false),
+            ..Default::default()
+        },
+    );
+    let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
+    let mut hdr = make_header(message::Id(0), "VK2DOT", "W1AW", message::Type::Personal);
+    hdr.created = "2026-09-26T14:32:59Z".parse().unwrap();
+    let msg_id = store.create_message(hdr, "Hello\n").unwrap();
+    store.enqueue_for_remotes(msg_id, vec![id("W1AW")], ts(0)).unwrap();
+
+    let queue = engine.build_tx_queue(&id("W1AW"), &store).unwrap();
+    let body = format!(
+        "R:260926/1432Z 1@AB8PA.MI.USA.NA noded{}\r\n\r\nHello\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    assert_eq!(String::from_utf8(queue[0].body.clone()).unwrap(), body);
+    assert_eq!(queue[0].proposal.size, body.len());
+}
+
 #[test]
 fn build_tx_queue_reports_a_message_whose_body_is_gone() {
     let dir = TempDir::new().unwrap();
-    let engine = ForwardEngine::new(vec![make_partner("W1AW", 60)], id("TEST"));
+    let engine = ForwardEngine::new(vec![make_partner("W1AW", 60)], id("KZ2X"));
     let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
     let hdr = make_header(message::Id(0), "WX", "WW", message::Type::Bulletin);
     let msg_id = store.create_message(hdr, "wx data").unwrap();
@@ -222,7 +249,7 @@ fn build_tx_queue_reports_a_message_whose_body_is_gone() {
     engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
     store.drop_body_for_tests(msg_id).unwrap();
     assert!(matches!(
-        ForwardEngine::build_tx_queue(&id("KZ2X"), &id("W1AW"), &store),
+        engine.build_tx_queue(&id("W1AW"), &store),
         Err(StoreError::NotFound(id)) if id == msg_id
     ));
 }
@@ -231,7 +258,7 @@ fn build_tx_queue_reports_a_message_whose_body_is_gone() {
 fn build_tx_queue_skips_killed() {
     let dir = TempDir::new().unwrap();
     let partners = vec![make_partner("W1AW", 60)];
-    let engine = ForwardEngine::new(partners, id("TEST"));
+    let engine = ForwardEngine::new(partners, id("KZ2X"));
 
     let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
     let hdr = make_header(message::Id(0), "WX", "WW", message::Type::Bulletin);
@@ -244,7 +271,7 @@ fn build_tx_queue_skips_killed() {
     store.kill_message(msg_id).unwrap();
 
     let w1aw = id("W1AW");
-    let queue = ForwardEngine::build_tx_queue(&id("KZ2X"), &w1aw, &store).unwrap();
+    let queue = engine.build_tx_queue(&w1aw, &store).unwrap();
     assert!(queue.is_empty());
 }
 
@@ -726,6 +753,7 @@ fn run_housekeeping_mixed_types() {
 
 #[test]
 fn auto_generate_bid() {
+    let engine = ForwardEngine::new(vec![], id("KZ2X"));
     let dir = TempDir::new().unwrap();
     let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
     let hdr = message::Header {
@@ -745,7 +773,7 @@ fn auto_generate_bid() {
     store.enqueue_for_remotes(msg_id, vec![id("W1AW")], ts(0)).unwrap();
 
     let w1aw = id("W1AW");
-    let queue = ForwardEngine::build_tx_queue(&id("KZ2X"), &w1aw, &store).unwrap();
+    let queue = engine.build_tx_queue(&w1aw, &store).unwrap();
     assert_eq!(queue.len(), 1);
     assert_eq!(
         proposal::encode_proposal_line(&Proposal::Message(queue[0].proposal.clone())),

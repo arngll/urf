@@ -14,6 +14,7 @@ pub mod fbb;
 pub(crate) mod filters;
 pub mod ha;
 pub(crate) mod housekeeping;
+pub(crate) mod r_line;
 pub(crate) mod rfc822;
 pub(crate) mod routing;
 pub(crate) mod script;

@@ -16,6 +16,7 @@ use jiff::Timestamp;
 use crate::mail::fbb::proposal::{self, Disposition, Kind, Proposal};
 use crate::mail::filters;
 use crate::mail::housekeeping::{self, HousekeepingConfig, HousekeepingResult};
+use crate::mail::r_line;
 use crate::mail::routing;
 use crate::mail::session::TxEntry;
 use crate::mail::{Attachment, Delivery};
@@ -57,6 +58,8 @@ struct Scheduled {
 
 /// The forwarding engine — manages scheduling and remote configuration.
 pub struct ForwardEngine {
+    local: station::Id,
+    bbs: r_line::Bbs,
     partners: Vec<Scheduled>,
     /// The routing table: which partner a message goes to.
     routes: routing::Routes,
@@ -67,17 +70,17 @@ pub struct ForwardEngine {
 
 impl ForwardEngine {
     pub(crate) fn new(partners: Vec<ForwardRemoteConfig>, local: station::Id) -> Self {
-        Self::with_routing(
-            partners,
-            &routing::Settings { local: Some(local), ..Default::default() },
-        )
+        Self::with_routing(partners, local, routing::Settings::default())
     }
 
     pub(crate) fn with_routing(
         partners: Vec<ForwardRemoteConfig>,
-        settings: &routing::Settings,
+        local: station::Id,
+        settings: routing::Settings,
     ) -> Self {
-        let routes = routing::Routes::new(&partners, settings);
+        let settings = routing::Settings { local: Some(local.clone()), ..settings };
+        let bbs = r_line::Bbs::of(local.operator(), settings.hierarchical_address.as_ref());
+        let routes = routing::Routes::new(&partners, &settings);
         let partners = partners
             .into_iter()
             .map(|config| Scheduled {
@@ -87,6 +90,8 @@ impl ForwardEngine {
             })
             .collect();
         Self {
+            local,
+            bbs,
             partners,
             routes,
             filters: MailFilterConfig::default(),
@@ -101,11 +106,12 @@ impl ForwardEngine {
                 sysop: crate::mail::sysop::Address::from_station_config(config),
                 ..Self::with_routing(
                     mail.forward_remotes.clone(),
-                    &routing::Settings {
-                        local: Some(local),
+                    local,
+                    routing::Settings {
                         hierarchical_address: mail.hierarchical_address.clone(),
                         four_char_continents: mail.four_char_continents,
                         forward_personal_to_many: mail.forward_personal_to_many,
+                        ..Default::default()
                     },
                 )
             },
@@ -181,7 +187,7 @@ impl ForwardEngine {
 
     /// Build the transmit queue for a remote. Reads bodies from the store.
     pub(crate) fn build_tx_queue(
-        local: &station::Id,
+        &self,
         remote: &station::Id,
         store: &message_store::Handle,
     ) -> Result<Vec<TxEntry>, StoreError> {
@@ -197,7 +203,12 @@ impl ForwardEngine {
             }
 
             let message::Destination::Station { to, at } = &header.dst else { continue };
-            let body = store.read_body(msg_id)?.into_bytes();
+            let body = r_line::stamp(
+                store.read_body(msg_id)?.as_bytes(),
+                header.created,
+                msg_id,
+                &self.bbs,
+            );
 
             let proposal = proposal::Message {
                 format: Kind::Binary,
@@ -205,7 +216,10 @@ impl ForwardEngine {
                 from: header.from.clone(),
                 to: to.clone(),
                 at_bbs: at.clone().or_else(|| message::At::new(&remote.to_string())),
-                bid: header.bid.clone().unwrap_or_else(|| message::Bid::assigned(msg_id, local)),
+                bid: header
+                    .bid
+                    .clone()
+                    .unwrap_or_else(|| message::Bid::assigned(msg_id, &self.local)),
                 size: body.len(),
             };
 

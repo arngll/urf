@@ -104,6 +104,12 @@ impl Address {
     }
 }
 
+impl std::fmt::Display for Address {
+    fn fmt(&self, _f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,6 +185,17 @@ mod tests {
 
         let list = Address::of_message("#DEUTSCH", false).unwrap();
         assert!(!europe.covers(&list), "a local list says nowhere it is, so no area holds it");
+    }
+
+    #[ignore = "usrv-6so.199"]
+    #[test]
+    fn an_address_is_written_most_specific_first_without_the_world() {
+        assert_eq!(route("AB8PA.MI.USA.NA").to_string(), "AB8PA.MI.USA.NA");
+        assert_eq!(
+            Address::of_route("AB8PA.MI.USA", true).unwrap().to_string(),
+            "AB8PA.MI.USA.NOAM"
+        );
+        assert_eq!(route("WW").to_string(), "");
     }
 
     #[test]

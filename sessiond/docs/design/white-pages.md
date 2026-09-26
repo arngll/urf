@@ -66,13 +66,15 @@ BBSs read, so its shape is fixed; everything above it is ours.
 ## Taking part
 
 The White Pages are kept whether or not the station takes part in
-them.  A received message's sender is seen, a user's own name, home
-BBS, QTH and postal code are recorded, housekeeping promotes what has
-been stable, routing looks up a home BBS, and the `WP` and `I`
-commands and the web page show the records, all regardless of
-`services.bbs.wp_enabled`.  That setting says whether the station
-takes part: whether it sends the broadcast `wp_broadcast_to` names,
-and whether it takes the updates other BBSs send to `WP`.
+them.  A received message's sender is seen, and its R: lines say where
+the sender and the BBSs it passed are ([r-lines](r-lines.md)); a
+user's own name, home BBS, QTH and postal code are recorded;
+housekeeping promotes what has been stable; routing
+looks up a home BBS; and the `WP` and `I` commands and the web page
+show the records; all regardless of `services.bbs.wp_enabled`.  That
+setting says whether the station takes part: whether it sends the
+broadcast `wp_broadcast_to` names, and whether it takes the updates
+other BBSs send to `WP`.
 
 LinBPQ draws the line in the same place for the broadcast: `SendWP`
 gates only `CreateWPMessage` (`Housekeeping.c` 323), while the `I`
