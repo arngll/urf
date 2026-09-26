@@ -176,7 +176,7 @@ fn convers_mode_factory(convers: convers_service::Handle) -> AppModeFactory {
 /// [`chat_service::Handle::user_input`] and performs
 /// [`user_logout`](chat_service::Handle::user_logout) when the input
 /// channel closes (the `ChatMode` was dropped).  Returns `None` when
-/// the engine rejects the login.
+/// the chat task is gone.
 fn chat_mode_factory(chat: chat_service::Handle) -> AppModeFactory {
     use session::mode::chat::ChatMode;
     use tokio::sync::mpsc;
@@ -187,7 +187,16 @@ fn chat_mode_factory(chat: chat_service::Handle) -> AppModeFactory {
         Box::pin(async move {
             let (chat_tx, chat_rx) = mpsc::channel(CHAT_MESSAGE_CHANNEL_CAPACITY);
             let (user_id, welcome) =
-                chat.user_login(id.clone(), id.to_string(), chat_tx).await.ok()?;
+                match chat.user_login(id.clone(), id.to_string(), chat_tx).await {
+                    Ok(joined) => joined,
+                    Err(chat_service::ChatError::Refused(why)) => {
+                        return Some(Box::new(session::mode::ErrorStub::new(
+                            why,
+                            Some(session::mode::Next::Node),
+                        )) as Box<dyn session::mode::Mode>);
+                    }
+                    Err(chat_service::ChatError::Gone) => return None,
+                };
 
             let (input_tx, mut input_rx) = mpsc::channel::<String>(CHAT_INPUT_CHANNEL_CAPACITY);
             tokio::spawn(async move {

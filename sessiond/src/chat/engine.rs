@@ -272,10 +272,11 @@ impl Engine {
         name: &str,
         tx: mpsc::Sender<String>,
     ) -> Result<(UserId, String), String> {
+        let replaced = self.make_room(id)?;
+        let node_id = self.config.node_id.clone();
+
         let user_id = UserId(self.next_user_id);
         self.next_user_id += 1;
-
-        let node_id = self.config.node_id.clone();
 
         let user = User {
             id: id.clone(),
@@ -300,13 +301,32 @@ impl Engine {
         };
         self.publish_message(&msg);
 
+        Ok((user_id, self.welcome(id, replaced)))
+    }
+
+    fn make_room(&mut self, id: &station::Id) -> Result<bool, String> {
+        let node_id = &self.config.node_id;
+        if let Some(elsewhere) = self.users.values().find(|u| u.id == *id && u.node != *node_id) {
+            return Err(format!("*** {id} is already in chat at {}.\n", elsewhere.node));
+        }
+        let older = self.users.get(&(id.clone(), node_id.clone())).and_then(User::local);
+        if let Some(older) = older {
+            self.user_logout(older);
+        }
+        Ok(older.is_some())
+    }
+
+    fn welcome(&self, id: &station::Id, replaced: bool) -> String {
         // Build welcome text
         let mut welcome = String::new();
+        if replaced {
+            welcome.push_str("*** Your other chat session here is closed.\n");
+        }
         if !self.config.welcome_msg.is_empty() {
             welcome.push_str(&self.config.welcome_msg);
             welcome.push('\n');
         }
-        let _ = writeln!(welcome, "Hello {id}, welcome to {node_id} chat");
+        let _ = writeln!(welcome, "Hello {id}, welcome to {} chat", self.config.node_id);
         welcome.push_str("Type /H for help\n");
 
         // Show users in current topic
@@ -315,8 +335,7 @@ impl Engine {
             welcome.push_str("Users:\n");
             welcome.push_str(&user_list);
         }
-
-        Ok((user_id, welcome))
+        welcome
     }
 
     /// Local user leaves chat. Broadcasts Leave to all links.
@@ -2026,7 +2045,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_callsign_in_chat_at_another_node_is_refused() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
         let (tx, _rx) = mpsc::channel(16);
@@ -2041,7 +2059,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_callsign_that_joins_again_here_closes_its_older_session() {
         let Linked2 { mut engine, links: [mut rx0, _], mut local, .. } = linked_to_two();
         let (tx, _rx) = mpsc::channel(16);
