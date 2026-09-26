@@ -121,6 +121,12 @@ pub(crate) enum Next {
     Didadit(didadit::Transfer),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Leave {
+    To(Next),
+    Back,
+}
+
 impl From<&Next> for crate::core::sessions::Doing {
     fn from(next: &Next) -> Self {
         match next {
@@ -194,8 +200,8 @@ impl Next {
 pub(crate) trait Mode: Send {
     /// Run this mode until it decides to transition.
     ///
-    /// Returns `Some(next)` to switch modes, or `None` to disconnect.
-    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next>;
+    /// Returns `Some(Leave)` to switch modes or go back, or `None` to disconnect.
+    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave>;
 
     /// Called by the session after `run` returns `Some`.
     ///
@@ -211,7 +217,7 @@ pub(crate) trait Mode: Send {
 
 // ── ErrorStub ────────────────────────────────────────────────────
 
-/// A trivial mode that emits an error message and returns a fallback.
+/// A trivial mode that emits an error message and goes back.
 ///
 /// Produced by [`Cache::get_or_create`] when no [`AppModes`] factory
 /// is registered for a kind, or the factory declines, or a machinery
@@ -219,24 +225,31 @@ pub(crate) trait Mode: Send {
 pub(crate) struct ErrorStub {
     /// The error message to send to the user.
     message: String,
-    /// The mode to transition to after emitting the message, or
-    /// `None` to disconnect.
-    fallback: Option<Next>,
 }
 
 impl ErrorStub {
-    /// Create an error stub that will emit `message` and return
-    /// `fallback`.
-    pub(crate) fn new(message: String, fallback: Option<Next>) -> Self {
-        Self { message, fallback }
+    /// Create an error stub that will emit `message` and go back.
+    pub(crate) fn new(message: String) -> Self {
+        Self { message }
     }
 }
 
 #[async_trait]
 impl Mode for ErrorStub {
-    async fn run(&mut self, tty: &mut Tty, _state: &mut State) -> Option<Next> {
+    async fn run(&mut self, tty: &mut Tty, _state: &mut State) -> Option<Leave> {
         let _ = tty.send(&self.message).await;
-        self.fallback.clone()
+        Some(Leave::Back)
+    }
+
+    fn suspend(&mut self, _tty: &mut Tty) {}
+}
+
+pub(crate) struct HangUp;
+
+#[async_trait]
+impl Mode for HangUp {
+    async fn run(&mut self, _tty: &mut Tty, _state: &mut State) -> Option<Leave> {
+        None
     }
 
     fn suspend(&mut self, _tty: &mut Tty) {}
@@ -464,21 +477,15 @@ impl Maker {
         tty.set_mode(crate::apps::tty::Mode::Cooked);
         tty.unread(&typed);
         let Some(answered) = answered else {
-            return Box::new(ErrorStub::new("Connect canceled\n".into(), Some(Next::Node)));
+            return Box::new(ErrorStub::new("Connect canceled\n".into()));
         };
         let established = match answered {
             Ok(established) => established,
             Err(EngineError::NoBackend) => {
-                return Box::new(ErrorStub::new(
-                    "No protocol engine attached\n".into(),
-                    Some(Next::Node),
-                ));
+                return Box::new(ErrorStub::new("No protocol engine attached\n".into()));
             }
             Err(EngineError::Failed(reason)) => {
-                return Box::new(ErrorStub::new(
-                    format!("Connect failed: {reason}\n"),
-                    Some(Next::Node),
-                ));
+                return Box::new(ErrorStub::new(format!("Connect failed: {reason}\n")));
             }
         };
 
@@ -501,9 +508,7 @@ impl Maker {
     pub(crate) fn fbb_relay(&self, ours: SidFlags, theirs: SidFlags) -> Box<dyn Mode> {
         match &self.mail {
             Some(mail) => Box::new(fbb_relay::FbbRelayMode::new(mail.clone(), ours, theirs)),
-            None => {
-                Box::new(ErrorStub::new("Mail is not configured here.\n".into(), Some(Next::Node)))
-            }
+            None => Box::new(ErrorStub::new("Mail is not configured here.\n".into())),
         }
     }
 
@@ -518,7 +523,7 @@ impl Maker {
     pub(crate) fn didadit(&self, transfer: didadit::Transfer, state: &State) -> Box<dyn Mode> {
         let Some(mail) = &self.mail else {
             log::warn!("DIDADIT from {}: mail is not configured here", state.id);
-            return Box::new(ErrorStub::new(String::new(), None));
+            return Box::new(HangUp);
         };
         Box::new(didadit::DidaditMode::new(mail.clone(), transfer))
     }
@@ -526,17 +531,17 @@ impl Maker {
     pub(crate) async fn abtp(&self, state: &State) -> Box<dyn Mode> {
         let Some(mail) = &self.mail else {
             log::warn!("ABTP from {}: mail is not configured here", state.id);
-            return Box::new(ErrorStub::new(String::new(), None));
+            return Box::new(HangUp);
         };
         match mail.forward.is_partner(&state.id).await {
             Ok(true) => Box::new(abtp::AbtpMode::new(mail.clone())),
             Ok(false) => {
                 log::warn!("ABTP from {}: no partner block names it", state.id);
-                Box::new(ErrorStub::new(String::new(), None))
+                Box::new(HangUp)
             }
             Err(e) => {
                 log::warn!("ABTP from {}: {e}", state.id);
-                Box::new(ErrorStub::new(String::new(), None))
+                Box::new(HangUp)
             }
         }
     }
@@ -576,8 +581,7 @@ impl Cache {
     ///
     /// Mode transitions are **infallible**: if no factory is
     /// registered or the factory returns `Err`, returns an
-    /// [`ErrorStub`] that emits an error message and transitions to
-    /// `fallback`.
+    /// [`ErrorStub`] that emits an error message and goes back.
     ///
     /// Async because some factories (chat, gateway) perform async
     /// setup (channel creation, L4 connect).
@@ -587,7 +591,6 @@ impl Cache {
         maker: &Maker,
         app_modes: &AppModes,
         state: &State,
-        fallback: Option<Next>,
         tty: &mut Tty,
     ) -> &mut dyn Mode {
         // Ephemeral modes are always created fresh, stored in the
@@ -618,7 +621,7 @@ impl Cache {
                     e.insert(mode);
                 }
                 Err(told) => {
-                    return &mut **self.ephemeral.insert(Box::new(ErrorStub::new(told, fallback)));
+                    return &mut **self.ephemeral.insert(Box::new(ErrorStub::new(told)));
                 }
             }
         }
@@ -630,7 +633,7 @@ impl Cache {
     }
 }
 
-/// Whether a line a caller typed asks to go back to the node: `/B` or
+/// Whether a line a caller typed asks to go back: `/B` or
 /// `/BYE`, in any case.
 pub(crate) fn is_bye(line: &str) -> bool {
     let line = line.trim();
@@ -697,9 +700,7 @@ mod tests {
 
         let mut cache = Cache::new();
         let mut io = MockIo::new();
-        cache
-            .get_or_create(&Next::Call(endpoint), &maker, &app_modes, &state, None, io.tty())
-            .await;
+        cache.get_or_create(&Next::Call(endpoint), &maker, &app_modes, &state, io.tty()).await;
         let (_, far) = far_rx.recv().await.expect("the call reaches the far end");
         let mut state = state;
         let users = || {
@@ -717,11 +718,10 @@ mod tests {
         );
 
         far.disconnect();
-        let mode =
-            cache.get_or_create(&Next::Node, &maker, &app_modes, &state, None, io.tty()).await;
+        let mode = cache.get_or_create(&Next::Node, &maker, &app_modes, &state, io.tty()).await;
         let _ = mode;
         let call = cache.ephemeral.as_mut().expect("the call is the ephemeral mode");
-        assert_eq!(call.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(call.run(io.tty(), &mut state).await, Some(Leave::Back));
         assert_eq!(
             users(),
             [("KZ2X (Telnet 127.0.0.1:42466)".to_owned(), None)],
@@ -732,27 +732,15 @@ mod tests {
     // ── ErrorStub tests ──────────────────────────────────────────
 
     #[tokio::test]
-    async fn error_stub_writes_message_and_returns_fallback() {
-        let mut stub = ErrorStub::new("BBS is not available.\n".into(), Some(Next::Node));
+    async fn error_stub_writes_message_and_goes_back() {
+        let mut stub = ErrorStub::new("BBS is not available.\n".into());
         let mut io = MockIo::new();
         let mut state = test_state();
 
         let result = stub.run(io.tty(), &mut state).await;
 
-        assert_eq!(result, Some(Next::Node));
+        assert_eq!(result, Some(Leave::Back));
         assert_eq!(io.take_output().await, vec!["BBS is not available.\n"]);
-    }
-
-    #[tokio::test]
-    async fn error_stub_returns_none_for_disconnect_fallback() {
-        let mut stub = ErrorStub::new("Cannot return to previous mode.\n".into(), None);
-        let mut io = MockIo::new();
-        let mut state = test_state();
-
-        let result = stub.run(io.tty(), &mut state).await;
-
-        assert_eq!(result, None);
-        assert_eq!(io.take_output().await, vec!["Cannot return to previous mode.\n"],);
     }
 
     // ── Next::kind tests ────────────────────────────────────────
@@ -831,9 +819,7 @@ mod tests {
         modes.register(
             Kind::Node,
             Box::new(|_state| {
-                Box::pin(async {
-                    Ok(Box::new(ErrorStub::new("stub\n".into(), None)) as Box<dyn Mode>)
-                })
+                Box::pin(async { Ok(Box::new(ErrorStub::new("stub\n".into())) as Box<dyn Mode>) })
             }),
         );
         let state = test_state();
@@ -865,7 +851,7 @@ mod tests {
         let mut state = test_state();
 
         let result = mode.run(io.tty(), &mut state).await;
-        assert_eq!(result, Some(Next::Node));
+        assert_eq!(result, Some(Leave::Back));
         let output = io.take_output().await;
         assert_eq!(output, vec!["Mail is not configured here.\n"]);
     }
@@ -913,15 +899,13 @@ mod tests {
         let mut state = test_state();
 
         // First access creates the mode.
-        let mode = cache
-            .get_or_create(&Next::Node, &maker, &modes, &state, None, MockIo::new().tty())
-            .await;
+        let mode =
+            cache.get_or_create(&Next::Node, &maker, &modes, &state, MockIo::new().tty()).await;
         mode.run(io.tty(), &mut state).await;
 
         // Second access returns the same cached object.
-        let mode = cache
-            .get_or_create(&Next::Node, &maker, &modes, &state, None, MockIo::new().tty())
-            .await;
+        let mode =
+            cache.get_or_create(&Next::Node, &maker, &modes, &state, MockIo::new().tty()).await;
         mode.run(io.tty(), &mut state).await;
 
         // The mode was created once — verify through cache size.
@@ -936,37 +920,14 @@ mod tests {
         let mut io = MockIo::new();
         let mut state = test_state();
 
-        let mode = cache
-            .get_or_create(
-                &Next::Bbs,
-                &maker,
-                &modes,
-                &state,
-                Some(Next::Node),
-                MockIo::new().tty(),
-            )
-            .await;
+        let mode =
+            cache.get_or_create(&Next::Bbs, &maker, &modes, &state, MockIo::new().tty()).await;
         let result = mode.run(io.tty(), &mut state).await;
 
-        // Error stub writes message and returns the fallback.
-        assert_eq!(result, Some(Next::Node));
+        // Error stub writes message and goes back.
+        assert_eq!(result, Some(Leave::Back));
         let output = io.take_output().await;
         assert_eq!(output, vec!["BBS is not available.\n"]);
-    }
-
-    #[tokio::test]
-    async fn cache_produces_error_stub_with_none_fallback() {
-        let mut cache = Cache::new();
-        let (maker, modes) = make_station();
-        let mut io = MockIo::new();
-        let mut state = test_state();
-
-        let mode = cache
-            .get_or_create(&Next::Chat, &maker, &modes, &state, None, MockIo::new().tty())
-            .await;
-        let result = mode.run(io.tty(), &mut state).await;
-
-        assert_eq!(result, None);
     }
 
     #[tokio::test]
@@ -981,7 +942,6 @@ mod tests {
                 &maker,
                 &modes,
                 &state,
-                None,
                 MockIo::new().tty(),
             )
             .await;
@@ -1005,11 +965,11 @@ mod tests {
             address: Vec::new(),
         });
         let mode = cache
-            .get_or_create(&Next::Spawn(cmd), &maker, &modes, &state, None, MockIo::new().tty())
+            .get_or_create(&Next::Spawn(cmd), &maker, &modes, &state, MockIo::new().tty())
             .await;
         let result = mode.run(io.tty(), &mut state).await;
 
-        assert_eq!(result, Some(Next::Node));
+        assert_eq!(result, Some(Leave::Back));
         let output = io.take_output().await;
         assert_eq!(output, vec!["hello\n"]);
         // Spawn is ephemeral — not in the cached map.
@@ -1023,28 +983,12 @@ mod tests {
         let (maker, modes) = make_station();
         let state = test_state();
 
-        let _mode = cache
-            .get_or_create(
-                &Next::Bbs,
-                &maker,
-                &modes,
-                &state,
-                Some(Next::Node),
-                MockIo::new().tty(),
-            )
-            .await;
+        let _mode =
+            cache.get_or_create(&Next::Bbs, &maker, &modes, &state, MockIo::new().tty()).await;
         assert_eq!(cache.cached.len(), 0);
 
-        let _mode = cache
-            .get_or_create(
-                &Next::Bbs,
-                &maker,
-                &modes,
-                &state,
-                Some(Next::Node),
-                MockIo::new().tty(),
-            )
-            .await;
+        let _mode =
+            cache.get_or_create(&Next::Bbs, &maker, &modes, &state, MockIo::new().tty()).await;
         assert_eq!(cache.cached.len(), 0);
     }
 
@@ -1068,9 +1012,8 @@ mod tests {
         let (maker, modes) = make_station();
         let state = test_state();
 
-        let _mode = cache
-            .get_or_create(&Next::Abtp, &maker, &modes, &state, None, MockIo::new().tty())
-            .await;
+        let _mode =
+            cache.get_or_create(&Next::Abtp, &maker, &modes, &state, MockIo::new().tty()).await;
 
         // ABTP is ephemeral — stored in ephemeral slot, not cached.
         assert!(cache.cached.is_empty());

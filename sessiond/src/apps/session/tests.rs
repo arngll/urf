@@ -717,7 +717,6 @@ async fn dialed(initial: mode::Next, lines: &[&str]) -> Vec<String> {
 }
 
 #[tokio::test]
-#[ignore]
 async fn a_caller_who_dialed_chat_and_leaves_is_hung_up() {
     assert_eq!(
         dialed(mode::Next::Chat, &["/B"]).await,
@@ -726,7 +725,6 @@ async fn a_caller_who_dialed_chat_and_leaves_is_hung_up() {
 }
 
 #[tokio::test]
-#[ignore]
 async fn a_caller_who_dialed_convers_and_quits_is_hung_up() {
     assert_eq!(
         dialed(mode::Next::ConversAddress, &["/name W1AW", "/quit"]).await,
@@ -735,4 +733,35 @@ async fn a_caller_who_dialed_convers_and_quits_is_hung_up() {
             "*** You are W1AW on channel 0.\r\n"
         ]
     );
+}
+
+#[test]
+fn going_back_retraces_the_modes_the_caller_came_through() {
+    let mut trail = Trail::default();
+    trail.went(&mode::Next::Node, &mode::Next::Bbs);
+    trail.went(&mode::Next::Bbs, &mode::Next::Chat);
+    assert_eq!(trail.back(), Some(mode::Next::Bbs));
+    assert_eq!(trail.back(), Some(mode::Next::Node));
+    assert_eq!(trail.back(), None);
+}
+
+#[test]
+fn going_to_a_mode_already_on_the_trail_is_going_back_to_it() {
+    let mut trail = Trail::default();
+    trail.went(&mode::Next::Node, &mode::Next::Bbs);
+    trail.went(&mode::Next::Bbs, &mode::Next::Node);
+    assert_eq!(trail.back(), None);
+}
+
+#[test]
+fn a_call_goes_back_to_the_mode_that_placed_it_and_is_not_itself_returned_to() {
+    let mut trail = Trail::default();
+    let call = mode::Next::Call(crate::core::transport::Endpoint::Netrom {
+        dst: id("VK2DOT"),
+        user: id("W1AW"),
+    });
+    trail.went(&mode::Next::Node, &call);
+    trail.went(&call, &mode::Next::Bbs);
+    assert_eq!(trail.back(), Some(mode::Next::Node));
+    assert_eq!(trail.back(), None);
 }

@@ -26,7 +26,7 @@ use crate::protocol::transport;
 use crate::types::abtp::Key;
 use crate::types::station;
 
-use super::{Bridge, MailHandles, Mode, Next};
+use super::{Bridge, Leave, MailHandles, Mode};
 use crate::apps::session::State;
 use crate::apps::tty::Tty;
 use async_trait::async_trait;
@@ -56,7 +56,7 @@ impl AbtpMode {
         Self { mail }
     }
 
-    async fn run_inner(&self, tty: &mut Tty, state: &State) -> Option<Next> {
+    async fn run_inner(&self, tty: &mut Tty, state: &State) -> Option<Leave> {
         let remote = state.id.clone();
         let idle = state.idle_timeout;
         let mut link = Bridge::new(tty);
@@ -177,7 +177,7 @@ fn framed(frame: &[u8]) -> Bytes {
 
 #[async_trait]
 impl Mode for AbtpMode {
-    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
+    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
         tty.set_mode(crate::apps::tty::Mode::Raw);
         let result = self.run_inner(tty, state).await;
         tty.set_mode(crate::apps::tty::Mode::Cooked);

@@ -16,7 +16,7 @@ use crate::types::keys::SessionKey;
 use crate::apps::session::State;
 use crate::apps::tty::Tty;
 
-use super::{Mode, Next};
+use super::{Leave, Mode};
 use async_trait::async_trait;
 
 pub(crate) struct PlacedCall {
@@ -59,7 +59,7 @@ impl GatewayMode {
     ///
     /// Multiplexes between user input, incoming data, and idle
     /// timeout.  Returns the mode transition when the relay ends.
-    async fn relay(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
+    async fn relay(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
         loop {
             let idle_deadline = state.idle_deadline();
             tokio::select! {
@@ -71,8 +71,8 @@ impl GatewayMode {
                             let trimmed = text.trim();
                             if super::is_bye(trimmed) {
                                 self.circuit.disconnect();
-                                log::debug!("gateway relay: user /B → Node");
-                                return Some(Next::Node);
+                                log::debug!("gateway relay: user /B → back");
+                                return Some(Leave::Back);
                             }
                             let mut data = line.to_vec();
                             data.push(b'\r');
@@ -85,8 +85,8 @@ impl GatewayMode {
                             }
                             if gone {
                                 let _ = tty.send("Station gone\n").await;
-                                log::debug!("gateway relay: the circuit is gone → Node");
-                                return Some(Next::Node);
+                                log::debug!("gateway relay: the circuit is gone → back");
+                                return Some(Leave::Back);
                             }
                         }
                         Err(e) => {
@@ -119,13 +119,13 @@ impl GatewayMode {
                         }
                         Ok(Received::Closed(close)) => {
                             let _ = tty.send(&disconnected(&close)).await;
-                            log::debug!("gateway relay: Disconnected → Node");
-                            return Some(Next::Node);
+                            log::debug!("gateway relay: Disconnected → back");
+                            return Some(Leave::Back);
                         }
                         Err(transport::Error::Disconnected) => {
                             let _ = tty.send("Station gone\n").await;
-                            log::debug!("gateway relay: the circuit is gone → Node");
-                            return Some(Next::Node);
+                            log::debug!("gateway relay: the circuit is gone → back");
+                            return Some(Leave::Back);
                         }
                     }
                 }
@@ -134,8 +134,8 @@ impl GatewayMode {
                     self.circuit.disconnect();
                     tty.timed_out().await;
                     state.touch();
-                    log::debug!("gateway relay: idle timeout → Node");
-                    return Some(Next::Node);
+                    log::debug!("gateway relay: idle timeout → back");
+                    return Some(Leave::Back);
                 }
             }
         }
@@ -159,7 +159,7 @@ fn was_lost(loss: &Loss) -> String {
 
 #[async_trait]
 impl Mode for GatewayMode {
-    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
+    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
         if tty.send("Connected\n").await.is_err() {
             self.circuit.disconnect();
             self.placed = None;
@@ -215,7 +215,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn slash_b_hangs_up_the_call_and_returns_to_the_node() {
+    async fn slash_b_hangs_up_the_call_and_goes_back() {
         for bye in ["/B\r", "/bye\r"] {
             let (mut mode, hung_up, _script, _collected) = scripted();
             let mut io = MockIo::new();
@@ -226,7 +226,7 @@ mod tests {
             });
             let mut state = test_state();
 
-            assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+            assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
             assert_eq!(io.take_output().await, ["Connected\n"]);
             assert!(hung_up.is_cancelled());
         }
@@ -246,7 +246,7 @@ mod tests {
         });
         let mut state = test_state();
 
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
         assert_eq!(io.take_output().await, ["Connected\n", "Hello from remote\n"]);
         assert_eq!(collected.recv().await.as_deref(), Some(&b"Hello from user\r"[..]));
     }
@@ -265,7 +265,7 @@ mod tests {
         let mut state = test_state();
         state.paclen.set(std::num::NonZeroU16::new(4).unwrap());
 
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
         let mut pieces = Vec::new();
         for _ in 0..4 {
             pieces.push(collected.recv().await.unwrap());
@@ -292,7 +292,7 @@ mod tests {
         });
         let mut state = test_state();
 
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
         assert_eq!(
             io.take_output().await,
             ["Connected\n", "hi back\n", "Disconnected by remote\n"]
@@ -309,7 +309,7 @@ mod tests {
         script.send(Ok(Received::Closed(close))).await.unwrap();
         let mut state = test_state();
 
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
         assert_eq!(
             io.take_output().await,
             ["Connected\n", "Disconnected: link failure: T1 retries exhausted\n"]
@@ -330,7 +330,7 @@ mod tests {
         });
         let mut state = test_state();
 
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
         assert_eq!(
             io.take_output().await,
             ["Connected\n", "Reset by remote\n", "still here\n", "Disconnected by remote\n"]
@@ -351,7 +351,7 @@ mod tests {
         });
         let mut state = test_state();
 
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
         assert_eq!(
             io.take_output().await,
             [
@@ -364,14 +364,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_circuit_that_is_gone_says_so_and_returns_to_the_node() {
+    async fn a_circuit_that_is_gone_says_so_and_goes_back() {
         let (mut mode, _far, script, _collected) = scripted();
         let mut io = MockIo::new();
         let _user = io.feed();
         drop(script);
         let mut state = test_state();
 
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
         assert_eq!(io.take_output().await, ["Connected\n", "Station gone\n"]);
     }
 
@@ -398,13 +398,13 @@ mod tests {
     /// they should see "Timeout" and get their node prompt back, not
     /// have their TCP connection closed.
     #[tokio::test]
-    async fn an_idle_timeout_hangs_up_the_call_and_returns_to_the_node() {
+    async fn an_idle_timeout_hangs_up_the_call_and_goes_back() {
         let (mut mode, hung_up, _script, _collected) = scripted();
         let mut io = MockIo::new();
         let _user = io.feed();
         let mut state = expired_state();
 
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
         assert_eq!(io.take_output().await, ["Connected\n", "Timeout\n"]);
         assert!(hung_up.is_cancelled());
         assert!(state.idle_deadline() > tokio::time::Instant::now());

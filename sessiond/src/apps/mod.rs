@@ -241,7 +241,7 @@ fn name_and_qth(
 mod tests {
     use super::*;
     use crate::apps::session::mock_io::MockIo;
-    use crate::apps::session::mode::{Cache, Next};
+    use crate::apps::session::mode::{Cache, Leave, Next};
     use crate::apps::session::{Proven, State};
     use crate::apps::test_helpers::{Double, spawn_station};
     use crate::protocol::transport::Received;
@@ -291,10 +291,8 @@ mod tests {
         let maker = ts.maker();
 
         let mut io = MockIo::with_input(vec!["/B"]);
-        let mode = cache
-            .get_or_create(&Next::Chat, &maker, &modes, &state, Some(Next::Node), io.tty())
-            .await;
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        let mode = cache.get_or_create(&Next::Chat, &maker, &modes, &state, io.tty()).await;
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
 
         assert_eq!(
             far.recv().await,
@@ -331,10 +329,8 @@ mod tests {
         let maker = ts.maker();
 
         let mut io = MockIo::new();
-        let mode = cache
-            .get_or_create(&Next::Chat, &maker, &modes, &state, Some(Next::Node), io.tty())
-            .await;
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        let mode = cache.get_or_create(&Next::Chat, &maker, &modes, &state, io.tty()).await;
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
         assert_eq!(io.take_output().await, vec!["*** W1AW is already in chat at VK2DOT.\n"]);
 
         far.send(bytes::Bytes::from_static(b"\x01LVK2DOT W1AW Hiram CT\r")).await.unwrap();
@@ -343,10 +339,8 @@ mod tests {
         }
 
         let mut io = MockIo::with_input(vec!["/B"]);
-        let mode = cache
-            .get_or_create(&Next::Chat, &maker, &modes, &state, Some(Next::Node), io.tty())
-            .await;
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        let mode = cache.get_or_create(&Next::Chat, &maker, &modes, &state, io.tty()).await;
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
         assert_eq!(
             io.take_output().await,
             vec!["Hello W1AW, welcome to N7LEM chat\nType /H for help\nUsers:\n  W1AW\n"]

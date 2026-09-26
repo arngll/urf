@@ -205,7 +205,7 @@ impl TextUi {
             return Vec::new();
         }
         if crate::apps::session::mode::is_bye(line) {
-            return vec![Response::Transition(Next::Node)];
+            return vec![Response::Back];
         }
         match self.own.resolve(line) {
             Ok(bound) => match BbsUiCommands::bind(&bound.verb.bind, &bound) {

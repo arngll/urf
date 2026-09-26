@@ -17,7 +17,7 @@ use tokio::sync::mpsc;
 use crate::apps::session::State;
 use crate::apps::tty::Tty;
 
-use super::{Mode, Next};
+use super::{Leave, Mode};
 use async_trait::async_trait;
 
 /// The conference, as one circuit sees it.
@@ -39,7 +39,7 @@ impl ConversMode {
         Self { said_rx, typed_tx, host: false }
     }
 
-    async fn relay(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
+    async fn relay(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
         loop {
             let idle_deadline = state.idle_deadline();
             tokio::select! {
@@ -48,7 +48,7 @@ impl ConversMode {
                     self.host |= crate::convers::protocol::marked(&line);
                     state.touch();
                     if self.typed_tx.send(line.to_vec()).await.is_err() {
-                        return Some(Next::Node);
+                        return Some(Leave::Back);
                     }
                 }
 
@@ -60,14 +60,14 @@ impl ConversMode {
                             }
                         }
                         // The conference let this caller go.
-                        None => return (!self.host).then_some(Next::Node),
+                        None => return (!self.host).then_some(Leave::Back),
                     }
                 }
 
                 () = tokio::time::sleep_until(idle_deadline), if !self.host => {
                     tty.timed_out().await;
                     state.touch();
-                    return Some(Next::Node);
+                    return Some(Leave::Back);
                 }
             }
         }
@@ -76,7 +76,7 @@ impl ConversMode {
 
 #[async_trait]
 impl Mode for ConversMode {
-    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
+    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
         self.relay(tty, state).await
     }
 
@@ -109,7 +109,7 @@ mod tests {
         (ConversMode::new(said_rx, typed_tx), said_tx, typed_rx)
     }
     #[tokio::test]
-    async fn an_idle_conference_returns_to_the_node_with_a_fresh_idle_time() {
+    async fn an_idle_conference_goes_back_with_a_fresh_idle_time() {
         let (mut mode, _said_tx, _typed_rx) = relay();
         let mut io = MockIo::new();
         let _user = io.feed();
@@ -117,7 +117,7 @@ mod tests {
         state.idle_timeout = std::time::Duration::from_secs(1);
         state.last_activity = tokio::time::Instant::now() - std::time::Duration::from_secs(2);
 
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
         assert_eq!(io.take_output().await, ["Timeout\n"]);
         assert!(state.idle_deadline() > tokio::time::Instant::now());
     }
@@ -148,19 +148,19 @@ mod tests {
             drop(said_tx);
         });
 
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
         assert_eq!(io.take_output().await, vec!["<VK2DOT> hello\r\n"]);
     }
 
     #[tokio::test]
-    async fn the_conference_letting_a_caller_go_returns_them_to_the_node() {
+    async fn the_conference_letting_a_caller_go_sends_them_back() {
         let (mut mode, said_tx, _typed_rx) = relay();
         let mut io = MockIo::new();
         let mut state = test_state();
 
         drop(said_tx);
 
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
     }
 
     #[tokio::test]
@@ -190,14 +190,14 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_caller_idle_past_the_timeout_returns_to_the_node() {
+    async fn a_caller_idle_past_the_timeout_goes_back() {
         let (mut mode, _said_tx, _typed_rx) = relay();
         let mut io = MockIo::new();
         let mut state = test_state();
         io.push_input("hello");
 
         let run = tokio::time::timeout(Duration::from_secs(3600), mode.run(io.tty(), &mut state));
-        assert_eq!(run.await, Ok(Some(Next::Node)));
+        assert_eq!(run.await, Ok(Some(Leave::Back)));
     }
 
     #[tokio::test]

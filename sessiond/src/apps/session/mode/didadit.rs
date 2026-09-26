@@ -9,7 +9,7 @@ use crate::protocol::didadit::session::{Action, DidaditSession};
 use crate::store::StoreError;
 use crate::types::message;
 
-use super::{MailHandles, Mode, Next};
+use super::{Leave, MailHandles, Mode};
 use crate::apps::session::State;
 use crate::apps::tty::Tty;
 use async_trait::async_trait;
@@ -165,7 +165,7 @@ async fn receive(
 
 #[async_trait]
 impl Mode for DidaditMode {
-    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
+    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
         tty.set_mode(crate::apps::tty::Mode::Raw);
         let outcome = self.run_inner(tty, state).await;
         tty.set_mode(crate::apps::tty::Mode::Cooked);
@@ -180,7 +180,7 @@ impl Mode for DidaditMode {
             }
         };
         let _ = tty.send(&said).await;
-        Some(Next::Bbs)
+        Some(Leave::Back)
     }
 
     fn suspend(&mut self, _tty: &mut Tty) {}
@@ -311,6 +311,6 @@ mod tests {
 
         assert_eq!(done, name);
         assert_eq!(got, b"hello over didadit");
-        assert_eq!(sending.await.unwrap(), Some(Next::Bbs));
+        assert_eq!(sending.await.unwrap(), Some(Leave::Back));
     }
 }

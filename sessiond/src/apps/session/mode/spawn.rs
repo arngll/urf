@@ -17,7 +17,7 @@ use tokio::process::Command;
 
 use std::sync::Arc;
 
-use super::{Mode, Next};
+use super::{Leave, Mode};
 use crate::apps::session::State;
 use crate::apps::tty::Tty;
 use crate::types::config::services::SpawnServiceConfig;
@@ -41,7 +41,7 @@ impl SpawnMode {
 
 #[async_trait]
 impl Mode for SpawnMode {
-    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
+    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
         let mut command = Command::new(self.service.program.as_path());
         command.args(&self.service.args);
         for (name, value) in state.environment() {
@@ -57,7 +57,7 @@ impl Mode for SpawnMode {
             Ok(child) => child,
             Err(e) => {
                 let _ = tty.send(&format!("Failed to spawn {}: {e}\n", self.service.program)).await;
-                return Some(Next::Node);
+                return Some(Leave::Back);
             }
         };
 
@@ -115,7 +115,7 @@ impl Mode for SpawnMode {
             let _ = tty.send(&format!("Process exited: {code}\n")).await;
         }
 
-        Some(Next::Node)
+        Some(Leave::Back)
     }
 
     fn suspend(&mut self, _tty: &mut Tty) {
@@ -153,7 +153,7 @@ mod tests {
 
         let result = mode.run(io.tty(), &mut state).await;
 
-        assert_eq!(result, Some(Next::Node));
+        assert_eq!(result, Some(Leave::Back));
         let output = io.take_output().await;
         assert_eq!(output, vec!["hello\n"]);
     }
@@ -172,7 +172,7 @@ mod tests {
 
         let result = mode.run(io.tty(), &mut state).await;
 
-        assert_eq!(result, Some(Next::Node));
+        assert_eq!(result, Some(Leave::Back));
         let output = io.take_output().await;
         assert_eq!(output, vec!["KZ2X\n"]);
     }
@@ -210,7 +210,7 @@ mod tests {
         }));
         let mut io = MockIo::new();
 
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
         assert_eq!(io.take_output().await, vec!["KZ2X|N7LEM|NETROM|KZ2X-7|vhf1|sysop|true\n"]);
     }
 
@@ -226,7 +226,7 @@ mod tests {
         let mut io = MockIo::new();
         let mut state = test_state();
 
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
         assert_eq!(io.take_output().await, vec!["KZ2X|N7LEM|[][][]|[]|false\n"]);
     }
 
@@ -244,7 +244,7 @@ mod tests {
 
         let result = mode.run(io.tty(), &mut state).await;
 
-        assert_eq!(result, Some(Next::Node));
+        assert_eq!(result, Some(Leave::Back));
         let output = io.take_output().await;
         assert!(output[0].contains("Failed to spawn"), "expected spawn error, got: {output:?}");
     }
@@ -263,7 +263,7 @@ mod tests {
 
         let result = mode.run(io.tty(), &mut state).await;
 
-        assert_eq!(result, Some(Next::Node));
+        assert_eq!(result, Some(Leave::Back));
         let output = io.take_output().await;
         assert_eq!(output, vec!["Process exited: 42\n"]);
     }
@@ -283,7 +283,7 @@ mod tests {
 
         let result = mode.run(io.tty(), &mut state).await;
 
-        assert_eq!(result, Some(Next::Node));
+        assert_eq!(result, Some(Leave::Back));
         let output = io.take_output().await;
         assert_eq!(output, vec!["GOT: test input\n"]);
     }
@@ -301,6 +301,6 @@ mod tests {
         let mut state = test_state();
 
         let ended = tokio::time::timeout(EXIT_GRACE * 3, mode.run(io.tty(), &mut state)).await;
-        assert_eq!(ended.expect("the spawn mode should give up on the child"), Some(Next::Node));
+        assert_eq!(ended.expect("the spawn mode should give up on the child"), Some(Leave::Back));
     }
 }

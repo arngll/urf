@@ -104,36 +104,58 @@ impl Session {
     /// Run the session until it ends.
     ///
     /// Enters the initial mode, then loops: each mode runs until it
-    /// returns a transition ([`Some(Next)`](mode::Next)) or disconnect
+    /// returns a transition ([`Some(Leave)`](mode::Leave)) or disconnect
     /// (`None`).  On transition, the current mode is suspended and the
     /// next mode is fetched from the cache (or created via the
     /// [`AppModes`](mode::AppModes) registry or [`Maker`](mode::Maker)).
     pub(crate) async fn run(&mut self) {
         let mut cache = mode::Cache::new();
         let mut next = self.initial.clone();
+        let mut trail = Trail::default();
         loop {
             log::debug!("session loop: entering mode {next:?}");
             self.state.doing(crate::core::sessions::Doing::from(&next));
-            let fallback = next.kind().map(|_| mode::Next::Node);
             let mode = cache
-                .get_or_create(
-                    &next,
-                    &self.maker,
-                    &self.app_modes,
-                    &self.state,
-                    fallback,
-                    &mut self.tty,
-                )
+                .get_or_create(&next, &self.maker, &self.app_modes, &self.state, &mut self.tty)
                 .await;
-            if let Some(n) = mode.run(&mut self.tty, &mut self.state).await {
-                log::debug!("session loop: mode returned Some({n:?})");
-                mode.suspend(&mut self.tty);
-                next = n;
-            } else {
+            let Some(leave) = mode.run(&mut self.tty, &mut self.state).await else {
                 log::debug!("session loop: mode returned None → disconnecting");
                 return;
-            }
+            };
+            log::debug!("session loop: mode returned Some({leave:?})");
+            mode.suspend(&mut self.tty);
+            next = match leave {
+                mode::Leave::To(to) => {
+                    trail.went(&next, &to);
+                    to
+                }
+                mode::Leave::Back => match trail.back() {
+                    Some(back) => back,
+                    None => {
+                        log::debug!("session loop: nowhere to go back to → disconnecting");
+                        return;
+                    }
+                },
+            };
         }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Trail(Vec<mode::Next>);
+
+impl Trail {
+    fn went(&mut self, from: &mode::Next, to: &mode::Next) {
+        let behind = to.kind().and_then(|kind| self.0.iter().position(|m| m.kind() == Some(kind)));
+        match behind {
+            Some(at) => self.0.truncate(at),
+            None if from.kind().is_some() => self.0.push(from.clone()),
+            None => {}
+        }
+    }
+
+    fn back(&mut self) -> Option<mode::Next> {
+        self.0.pop()
     }
 }
 

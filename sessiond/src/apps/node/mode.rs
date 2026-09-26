@@ -173,7 +173,7 @@ impl Wired {
 mod tests {
     use super::*;
     use crate::apps::session::mock_io::MockIo;
-    use crate::apps::session::mode::Next;
+    use crate::apps::session::mode::{Leave, Next};
     use crate::apps::session::{Proven, State};
     use crate::apps::test_helpers::spawn_station;
     use crate::types::station;
@@ -288,7 +288,7 @@ mod tests {
 
         let mut io = MockIo::with_input(vec!["c 1 VK2DOT"]);
         let left = mode.run(io.tty(), &mut state).await;
-        assert!(matches!(left, Some(Next::Call(_))), "{left:?}");
+        assert!(matches!(left, Some(Leave::To(Next::Call(_)))), "{left:?}");
         assert_eq!(
             io.take_output().await,
             ["Welcome to N7LEM\n", "N7LEM > ", "Connecting to VK2DOT on port vhf0...\n"]
@@ -339,7 +339,7 @@ mod tests {
         );
 
         let mut io = MockIo::with_input(vec!["CONVERS"]);
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Convers));
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::To(Next::Convers)));
     }
 
     /// The node offers BBS only when the BBS mode is registered, and

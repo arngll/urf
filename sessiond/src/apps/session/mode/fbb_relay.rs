@@ -21,7 +21,7 @@ use crate::apps::session::State;
 use crate::apps::tty::Tty;
 use crate::mail::fbb::sid::SidFlags;
 
-use super::{Bridge, MailHandles, Mode, Next};
+use super::{Bridge, Leave, MailHandles, Mode};
 use async_trait::async_trait;
 
 /// Inbound FBB relay mode.
@@ -42,7 +42,7 @@ impl FbbRelayMode {
 
 #[async_trait]
 impl Mode for FbbRelayMode {
-    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
+    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
         let label = format!("BBS {}", state.id);
         let idle = state.idle_timeout;
         let mut bridge = Bridge::new(tty);

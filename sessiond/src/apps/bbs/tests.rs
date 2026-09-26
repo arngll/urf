@@ -163,10 +163,10 @@ async fn bye_and_quit_disconnect() {
 }
 
 #[tokio::test]
-async fn slash_b_returns_to_node() {
+async fn slash_b_goes_back() {
     let mut ui = make_text_ui();
-    assert_eq!(say(&mut ui, "/B").await, vec![Response::Transition(Next::Node)]);
-    assert_eq!(say(&mut ui, "/bye").await, vec![Response::Transition(Next::Node)]);
+    assert_eq!(say(&mut ui, "/B").await, vec![Response::Back]);
+    assert_eq!(say(&mut ui, "/bye").await, vec![Response::Back]);
 }
 
 #[tokio::test]

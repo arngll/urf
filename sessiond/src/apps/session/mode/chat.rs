@@ -16,7 +16,7 @@ use tokio::sync::mpsc;
 use crate::apps::session::State;
 use crate::apps::tty::Tty;
 
-use super::{Mode, Next};
+use super::{Leave, Mode};
 use async_trait::async_trait;
 
 /// Chat session mode.
@@ -58,7 +58,7 @@ impl ChatMode {
     ///
     /// Multiplexes between user input, incoming chat messages, and
     /// idle timeout using `tokio::select!`.
-    async fn relay(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
+    async fn relay(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
         loop {
             let idle_deadline = state.idle_deadline();
             tokio::select! {
@@ -71,7 +71,7 @@ impl ChatMode {
 
                             // Exit commands are handled locally.
                             if super::is_bye(trimmed) {
-                                return Some(Next::Node);
+                                return Some(Leave::Back);
                             }
                             if trimmed.eq_ignore_ascii_case("/QUIT") {
                                 return None;
@@ -100,7 +100,7 @@ impl ChatMode {
                 () = tokio::time::sleep_until(idle_deadline) => {
                     tty.timed_out().await;
                     state.touch();
-                    return Some(Next::Node);
+                    return Some(Leave::Back);
                 }
             }
         }
@@ -109,7 +109,7 @@ impl ChatMode {
 
 #[async_trait]
 impl Mode for ChatMode {
-    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
+    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
         if let Some(greeting) = self.greeting.take()
             && tty.send(&greeting).await.is_err()
         {
@@ -162,7 +162,7 @@ mod tests {
     // ── First-entry tests ───────────────────────────────────────
 
     #[tokio::test]
-    async fn an_idle_chat_returns_to_the_node_with_a_fresh_idle_time() {
+    async fn an_idle_chat_goes_back_with_a_fresh_idle_time() {
         let (mut mode, _chat_tx, _input_rx) = make_chat_mode("");
         let mut io = MockIo::new();
         let _user = io.feed();
@@ -170,7 +170,7 @@ mod tests {
         state.idle_timeout = std::time::Duration::from_secs(1);
         state.last_activity = tokio::time::Instant::now() - std::time::Duration::from_secs(2);
 
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
         assert_eq!(io.take_output().await, ["Timeout\n"]);
         assert!(state.idle_deadline() > tokio::time::Instant::now());
     }
@@ -183,7 +183,7 @@ mod tests {
 
         let result = mode.run(io.tty(), &mut state).await;
 
-        assert_eq!(result, Some(Next::Node));
+        assert_eq!(result, Some(Leave::Back));
         let output = io.take_output().await;
         assert_eq!(output[0], "Welcome to chat!\n");
     }
@@ -209,21 +209,21 @@ mod tests {
     // ── Exit command tests ──────────────────────────────────────
 
     #[tokio::test]
-    async fn slash_b_returns_to_node() {
+    async fn slash_b_goes_back() {
         let (mut mode, _chat_tx, _input_rx) = make_chat_mode("");
         let mut io = MockIo::with_input(vec!["/B"]);
         let mut state = test_state();
 
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
     }
 
     #[tokio::test]
-    async fn slash_bye_returns_to_node() {
+    async fn slash_bye_goes_back() {
         let (mut mode, _chat_tx, _input_rx) = make_chat_mode("");
         let mut io = MockIo::with_input(vec!["/bye"]);
         let mut state = test_state();
 
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
     }
 
     #[tokio::test]
@@ -294,7 +294,7 @@ mod tests {
 
         let result = mode.run(io.tty(), &mut state).await;
 
-        assert_eq!(result, Some(Next::Node));
+        assert_eq!(result, Some(Leave::Back));
         let output = io.take_output().await;
         assert_eq!(output, vec!["VK2DOT: Hello!\n"]);
     }
@@ -328,7 +328,7 @@ mod tests {
 
         let result = mode.run(io.tty(), &mut state).await;
 
-        assert_eq!(result, Some(Next::Node));
+        assert_eq!(result, Some(Leave::Back));
         let output = io.take_output().await;
         assert_eq!(output, vec!["VK2DOT: First\n", "N7LEM: Second\n"]);
     }

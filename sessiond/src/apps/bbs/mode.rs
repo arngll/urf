@@ -79,7 +79,7 @@ mod tests {
 
     use super::*;
     use crate::apps::session::mock_io::MockIo;
-    use crate::apps::session::mode::Next;
+    use crate::apps::session::mode::{Leave, Next};
     use crate::apps::session::{Proven, State};
     use crate::mail::fbb::sid;
 
@@ -122,11 +122,11 @@ mod tests {
         let mode = make(&state).await;
         assert!(mode.is_ok(), "expected BBS mode from configured factory");
 
-        // The constructed mode runs: /B returns to node.
+        // The constructed mode runs: /B goes back.
         let mut mode = mode.unwrap();
         let mut io = MockIo::with_input(vec!["/B"]);
         let result = mode.run(io.tty(), &mut state).await;
-        assert_eq!(result, Some(Next::Node));
+        assert_eq!(result, Some(Leave::Back));
     }
 
     #[tokio::test]
@@ -155,13 +155,13 @@ mod tests {
     #[tokio::test]
     async fn first_run_sends_welcome_and_prompt() {
         let mut mode = make_bbs_mode();
-        // User types /B to return to node immediately.
+        // User types /B to go back immediately.
         let mut io = MockIo::with_input(vec!["/B"]);
         let mut state = test_state();
 
         let result = mode.run(io.tty(), &mut state).await;
 
-        assert_eq!(result, Some(Next::Node));
+        assert_eq!(result, Some(Leave::Back));
         assert_eq!(
             io.take_output().await,
             [
@@ -176,15 +176,15 @@ mod tests {
         let mut mode = make_bbs_mode();
         let mut state = test_state();
 
-        // First run: /B returns to node.
+        // First run: /B goes back.
         let mut io = MockIo::with_input(vec!["/B"]);
         let result = mode.run(io.tty(), &mut state).await;
-        assert_eq!(result, Some(Next::Node));
+        assert_eq!(result, Some(Leave::Back));
 
         // Second run (resume): no welcome, straight to command loop.
         let mut io = MockIo::with_input(vec!["/B"]);
         let result = mode.run(io.tty(), &mut state).await;
-        assert_eq!(result, Some(Next::Node));
+        assert_eq!(result, Some(Leave::Back));
         assert_eq!(
             io.take_output().await,
             ["N7LEM BBS> "],
@@ -198,7 +198,7 @@ mod tests {
         let mut state = test_state();
         let mut io =
             MockIo::with_input(vec!["S VK2DOT", "Hello there", "Line 1", "Line 2", "/EX", "/B"]);
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
         assert_eq!(
             io.take_output().await,
             [
@@ -276,13 +276,13 @@ mod tests {
     // ── Mode transition tests ───────────────────────────────────
 
     #[tokio::test]
-    async fn return_to_node_on_slash_b() {
+    async fn go_back_on_slash_b() {
         let mut mode = make_bbs_mode();
         let mut io = MockIo::with_input(vec!["/B"]);
         let mut state = test_state();
 
         let result = mode.run(io.tty(), &mut state).await;
-        assert_eq!(result, Some(Next::Node));
+        assert_eq!(result, Some(Leave::Back));
     }
 
     #[tokio::test]
@@ -327,7 +327,7 @@ mod tests {
         let result = mode.run(io.tty(), &mut state).await;
         assert_eq!(
             result,
-            Some(Next::FbbRelay {
+            Some(Leave::To(Next::FbbRelay {
                 ours: sid::SidFlags::offered_to(None),
                 theirs: sid::SidFlags {
                     blocked: true,
@@ -335,7 +335,7 @@ mod tests {
                     compressed: true,
                     ..Default::default()
                 }
-            })
+            }))
         );
     }
 
@@ -349,7 +349,7 @@ mod tests {
         let mut state = test_state();
 
         let result = mode.run(io.tty(), &mut state).await;
-        assert_eq!(result, Some(Next::Node));
+        assert_eq!(result, Some(Leave::Back));
 
         assert_eq!(
             io.take_output().await,
@@ -394,12 +394,12 @@ mod tests {
         // First run: list messages (sets last_listed), then /B.
         let mut io = MockIo::with_input(vec!["LM", "/B"]);
         let result = mode.run(io.tty(), &mut state).await;
-        assert_eq!(result, Some(Next::Node));
+        assert_eq!(result, Some(Leave::Back));
 
         // Second run (resume): list again — should not crash and
         // should reflect the same BBS session state.
         let mut io = MockIo::with_input(vec!["LM", "/B"]);
         let result = mode.run(io.tty(), &mut state).await;
-        assert_eq!(result, Some(Next::Node));
+        assert_eq!(result, Some(Leave::Back));
     }
 }

@@ -50,10 +50,15 @@ A `Session` is a thin lifecycle container.  It owns:
 The session loop:
 
 ```rust
-let mut current = cache.get_or_create(initial, &maker);
-while let Some(next) = current.run(&mut io, &mut state).await {
+let mut next = initial;
+loop {
+    let current = cache.get_or_create(&next, &maker);
+    let Some(leave) = current.run(&mut io, &mut state).await else { return };
     current.suspend(&mut io);
-    current = cache.get_or_create(next, &maker);
+    next = match leave {
+        Leave::To(to) => { trail.went(&next, &to); to }
+        Leave::Back => match trail.back() { Some(back) => back, None => return },
+    };
 }
 ```
 
@@ -77,12 +82,12 @@ enum Next {
 trait Mode: Send {
     /// Run this mode until it decides to transition.
     ///
-    /// Returns `Some(next)` to switch, or `None` to disconnect.
+    /// Returns `Some(Leave::To(next))` to switch, `Some(Leave::Back)` to go back, or `None` to disconnect.
     async fn run(
         &mut self,
         tty: &mut Tty,
         state: &mut State,
-    ) -> Option<Next>;
+    ) -> Option<Leave>;
 
     /// Called by the session after `run` returns `Some`.
     /// Push unconsumed bytes back via `io.unread`, release
@@ -96,15 +101,34 @@ trait Mode: Send {
 }
 ```
 
-A mode runs until it decides to leave.  It returns `Some(Next::*)`
-to switch, or `None` to end the session.  After `run` returns
-`Some`, the session calls `suspend` — the mode pushes unconsumed
+A mode runs until it decides to leave.  It returns
+`Some(Leave::To(Next::*))` to go to a mode the caller asked for,
+`Some(Leave::Back)` to leave for wherever the caller came from, or
+`None` to end the session.  After `run` returns `Some`, the session
+calls `suspend`
 bytes back into IO via `unread`, releases resources, etc.
 
 `suspend` has no default implementation.  Every mode must implement
 it explicitly, even if the body is empty (`fn suspend(&mut self,
 _tty: &mut Tty) {}`).  This forces each mode author to consider
 cleanup requirements rather than silently inheriting a no-op.
+
+### Leaving a mode goes back where the caller came from
+
+The session keeps a trail of the resumable modes the caller came
+through.  `Leave::To` from a resumable mode pushes that mode onto
+the trail, unless the mode asked for is already on it, in which case
+the trail is cut back to below it: going to a mode you came through
+is going back to it.  Ephemeral modes (a call, a spawned program)
+are never pushed, because there is nothing to resume.
+
+`Leave::Back` pops the trail.  A chat user typing `/B`, a CONVERS
+caller the conference lets go, a call the far end hangs up and an
+idle timeout in any of them all go back.  When the trail is empty
+the caller began the session in this mode -- they dialed the chat
+or CONVERS address, or a gateway service, directly -- and going
+back ends the session, as LinBPQ disconnects a caller who leaves
+an application they connected to by its own callsign.
 
 ### Mode cache: the mode IS the state
 
@@ -187,34 +211,24 @@ returns a `Box<dyn Mode>`, even when construction would fail
 `ModeMaker` factory method returns `None`, `get_or_create`
 produces an **error stub** — a trivial mode whose `run` method
 writes an error message to `io` (e.g., "BBS is not available")
-and returns a context-appropriate fallback.  A stub produced for
+and goes back (`Leave::Back`).  A stub produced for
 a resumable kind is cached like any resumable mode, so the
 failed factory is not retried; an ephemeral stub lives only in
 the ephemeral slot and is overwritten by the next ephemeral
 creation.
 
-The fallback depends on the transition context:
+Going back is the right fallback wherever the request came from:
+a user at the node who asks for an unconfigured BBS returns to
+the node, and a session that began in a mode that cannot be built
+has nowhere to go back to and ends.  `get_or_create` needs no
+fallback argument.  A mode that must hang up whatever the trail
+holds (a refused ABTP or DIDADIT caller) is built as `HangUp`,
+whose `run` returns `None`.
 
-- **Interactive → unavailable** (e.g., Node → Bbs when BBS is
-  not configured): the stub returns `Some(Next::Node)`, sending
-  the user back to the interactive mode they came from.
-- **Non-interactive → unavailable** (e.g., FBB → Bbs when BBS
-  is not configured): the stub returns `None` (disconnect).
-  The source mode has finished its work; there is nowhere
-  sensible to return.
-
-`get_or_create` receives both the requested `Next` and a
-fallback `Option<Next>`.  When construction fails, it builds a
-stub parameterized with that fallback.  The session loop
-computes the fallback from the (current mode, requested mode)
-pair — it has both pieces of information at the call site.
-
-This keeps the session loop simple — no `Result`, no error
+This keeps the session loop simple -- no `Result`, no error
 propagation, no fallback matrix.  The stub is a real `Mode`
 that participates normally in the session loop; it just happens
-to do nothing useful.  Node is always constructible (it is the
-mandatory baseline mode), so fallback chains from interactive
-modes always terminate.
+to do nothing useful.
 
 ### Command parsing per mode
 

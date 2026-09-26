@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 
-use super::{Mode, Next};
+use super::{Leave, Mode, Next};
 use crate::apps::node::CommandStack;
 use crate::apps::session::State;
 use crate::apps::tty::Tty;
@@ -16,6 +16,7 @@ pub(crate) enum Response {
     Disconnect,
     /// Switch to another session mode.
     Transition(Next),
+    Back,
 }
 
 pub(crate) enum Collected {
@@ -71,7 +72,7 @@ impl<U: LineUi> LineMode<U> {
         Self { ui }
     }
 
-    async fn say(tty: &mut Tty, responses: Vec<Response>) -> Result<(), Option<Next>> {
+    async fn say(tty: &mut Tty, responses: Vec<Response>) -> Result<(), Option<Leave>> {
         for resp in responses {
             match resp {
                 Response::Output(text) => {
@@ -83,7 +84,8 @@ impl<U: LineUi> LineMode<U> {
                     let _ = tty.send("73 de noded\n").await;
                     return Err(None);
                 }
-                Response::Transition(next) => return Err(Some(next)),
+                Response::Transition(next) => return Err(Some(Leave::To(next))),
+                Response::Back => return Err(Some(Leave::Back)),
             }
         }
         Ok(())
@@ -93,7 +95,7 @@ impl<U: LineUi> LineMode<U> {
         &mut self,
         tty: &mut Tty,
         state: &mut State,
-    ) -> Result<String, Option<Next>> {
+    ) -> Result<String, Option<Leave>> {
         let deadline = state.idle_deadline();
         loop {
             let got = tokio::select! {
@@ -131,7 +133,7 @@ impl<U: LineUi> LineMode<U> {
         &mut self,
         tty: &mut Tty,
         state: &mut State,
-    ) -> Result<std::convert::Infallible, Option<Next>> {
+    ) -> Result<std::convert::Infallible, Option<Leave>> {
         if let Some(greeting) = self.ui.greeting()
             && tty.send(&greeting).await.is_err()
         {
@@ -164,7 +166,7 @@ impl<U: LineUi> LineMode<U> {
 
 #[async_trait]
 impl<U: LineUi> Mode for LineMode<U> {
-    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
+    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
         match self.serve(tty, state).await {
             Ok(never) => match never {},
             Err(next) => next,
