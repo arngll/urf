@@ -212,3 +212,74 @@ fn chat_mode_factory(chat: chat_service::Handle) -> AppModeFactory {
         })
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::apps::session::mock_io::MockIo;
+    use crate::apps::session::mode::{Cache, Next};
+    use crate::apps::session::{Proven, State};
+    use crate::apps::test_helpers::{Double, spawn_station};
+    use crate::protocol::transport::Received;
+    use crate::types::station;
+
+    fn id(text: &str) -> station::Id {
+        station::Id::parse(text).unwrap()
+    }
+
+    async fn in_chat(chat: &chat_service::Handle, at: &str) -> bool {
+        chat.query_users().await.iter().any(|u| u.id == id("W1AW") && u.node == id(at))
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn chat_refused_while_the_callsign_is_elsewhere_is_admitted_once_it_leaves() {
+        let (ts, cancel) = spawn_station();
+        let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
+        let chat = chat_service::spawn_chat_task(
+            crate::chat::Config {
+                enabled: true,
+                node_id: id("N7LEM"),
+                node_alias: None,
+                welcome_msg: String::new(),
+                links: vec![crate::chat::engine::LinkCfg { id: id("VK2DOT"), alias: None }],
+            },
+            std::sync::Arc::new(Double::answering(calls_tx)),
+            cancel.clone(),
+        );
+        let (_, mut far) = calls.recv().await.unwrap();
+        assert_eq!(far.recv().await, Ok(Received::Data(bytes::Bytes::from_static(b"*RTL\r"))));
+        far.send(bytes::Bytes::from_static(b"OK\r\x01JVK2DOT W1AW Hiram CT\r")).await.unwrap();
+        while !in_chat(&chat, "VK2DOT").await {
+            tokio::task::yield_now().await;
+        }
+        let mut modes = AppModes::new();
+        modes.register(Kind::Chat, chat_mode_factory(chat.clone()));
+        let mut cache = Cache::new();
+        let mut state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
+        let maker = ts.maker();
+
+        let mut io = MockIo::new();
+        let mode = cache
+            .get_or_create(&Next::Chat, &maker, &modes, &state, Some(Next::Node), io.tty())
+            .await;
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(io.take_output().await, vec!["*** W1AW is already in chat at VK2DOT.\n"]);
+
+        far.send(bytes::Bytes::from_static(b"\x01LVK2DOT W1AW Hiram CT\r")).await.unwrap();
+        while in_chat(&chat, "VK2DOT").await {
+            tokio::task::yield_now().await;
+        }
+
+        let mut io = MockIo::with_input(vec!["/B"]);
+        let mode = cache
+            .get_or_create(&Next::Chat, &maker, &modes, &state, Some(Next::Node), io.tty())
+            .await;
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(
+            io.take_output().await,
+            vec!["Hello W1AW, welcome to N7LEM chat\nType /H for help\nUsers:\n  W1AW\n"]
+        );
+        cancel.cancel();
+    }
+}
