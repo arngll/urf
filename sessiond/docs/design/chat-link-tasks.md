@@ -9,6 +9,9 @@ dispatch.  The timer-based reconnection polls every 10 seconds and
 uses a tick counter for fixed 120-second backoff — wasteful and
 inflexible.
 
+The link protocol these tasks speak, and what it must hold to, is
+specified in [chat-link-model.md](chat-link-model.md).
+
 ## Design
 
 Each configured chat link gets its own **link task** that owns the
