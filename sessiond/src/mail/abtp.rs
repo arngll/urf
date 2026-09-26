@@ -34,8 +34,7 @@ impl Envelope {
         Delivery {
             msg_type: self.msg_type,
             from: self.from.clone(),
-            to: self.to.clone(),
-            at_bbs: self.at.clone(),
+            dst: message::Destination::Station { to: self.to.clone(), at: self.at.clone() },
             bid: self.bid.clone(),
             subject: self.subject.clone(),
             body,

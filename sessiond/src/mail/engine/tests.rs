@@ -39,8 +39,7 @@ fn delivery(
     Delivery {
         msg_type,
         from: from.into(),
-        to: to.into(),
-        at_bbs: crate::types::message::At::new(at_bbs),
+        dst: crate::test_util::station(to, at_bbs),
         bid: crate::types::message::Bid::new(bid),
         subject: subject.into(),
         body: bytes::Bytes::copy_from_slice(body),

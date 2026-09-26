@@ -820,8 +820,7 @@ impl ReceivingDidadit {
                         Proposal::Message(prop) => FwdAction::StoreMessage(Delivery {
                             msg_type: prop.msg_type,
                             from: prop.from.clone(),
-                            to: prop.to.clone(),
-                            at_bbs: prop.at_bbs.clone(),
+                            dst: prop.dst(),
                             bid: Some(prop.bid.clone()),
                             subject: prop.bid.to_string(),
                             body: bytes::Bytes::from(std::mem::take(body)),

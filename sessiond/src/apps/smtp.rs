@@ -3,8 +3,7 @@
 //! SMTP server state machine — pure logic, no I/O.
 //!
 //! Implements a minimal SMTP server (RFC 5321) with AUTH LOGIN (RFC 4954)
-//! for receiving messages. Callsigns are extracted from email addresses
-//! by stripping the `@domain` portion.
+//! for receiving messages.
 //!
 //! ## Supported commands
 //!
@@ -24,9 +23,9 @@ pub(crate) enum State {
     /// MAIL FROM received, collecting recipients.
     MailFrom(station::Callsign),
     /// At least one RCPT TO received.
-    RcptTo { from: station::Callsign, to: Vec<message::Recipient> },
+    RcptTo { from: station::Callsign, to: Vec<message::Destination> },
     /// DATA mode: collecting message lines until lone ".".
-    Data { from: station::Callsign, to: Vec<message::Recipient>, lines: Vec<String> },
+    Data { from: station::Callsign, to: Vec<message::Destination>, lines: Vec<String> },
 }
 
 /// Actions produced by the SMTP session for the caller to handle.
@@ -39,7 +38,7 @@ pub(crate) enum Response {
     /// Store a complete message.
     StoreMessage {
         from: station::Callsign,
-        to: Vec<message::Recipient>,
+        to: Vec<message::Destination>,
         subject: String,
         body: String,
         attachments: Vec<crate::mail::Attachment>,
@@ -55,11 +54,12 @@ pub(crate) struct Session {
     node_id: station::Id,
     /// Authenticated callsign (None until AUTH succeeds).
     authenticated_call: Option<station::Callsign>,
+    isp_gateway: bool,
 }
 
 impl Session {
-    pub(crate) fn new(node_id: station::Id) -> Self {
-        Self { state: State::Init, node_id, authenticated_call: None }
+    pub(crate) fn new(node_id: station::Id, isp_gateway: bool) -> Self {
+        Self { state: State::Init, node_id, authenticated_call: None, isp_gateway }
     }
 
     /// Get the current state.
@@ -147,24 +147,7 @@ impl Session {
                 self.state = State::MailFrom(login.clone());
                 vec![Response::Reply("250 OK".into())]
             }
-            Request::Rcpt { to } => {
-                let call = message::Recipient::from(crate::mail::rfc822::local_part(&to.address));
-                match std::mem::replace(&mut self.state, State::Ready) {
-                    State::MailFrom(from) => {
-                        self.state = State::RcptTo { from, to: vec![call] };
-                        vec![Response::Reply("250 OK".into())]
-                    }
-                    State::RcptTo { from, mut to } => {
-                        to.push(call);
-                        self.state = State::RcptTo { from, to };
-                        vec![Response::Reply("250 OK".into())]
-                    }
-                    other => {
-                        self.state = other;
-                        vec![Response::Reply("503 Bad sequence of commands".into())]
-                    }
-                }
-            }
+            Request::Rcpt { to } => self.rcpt(&to.address),
             Request::Data => match std::mem::replace(&mut self.state, State::Ready) {
                 State::RcptTo { from, to } => {
                     self.state = State::Data { from, to, lines: Vec::new() };
@@ -196,6 +179,28 @@ impl Session {
             }
             Request::StartTls => {
                 vec![Response::Reply("502 STARTTLS not supported".into())]
+            }
+        }
+    }
+
+    fn rcpt(&mut self, address: &str) -> Vec<Response> {
+        let dst = match recipient(address, &self.node_id, self.isp_gateway) {
+            Ok(dst) => dst,
+            Err(refused) => return vec![Response::Reply(refused)],
+        };
+        match std::mem::replace(&mut self.state, State::Ready) {
+            State::MailFrom(from) => {
+                self.state = State::RcptTo { from, to: vec![dst] };
+                vec![Response::Reply("250 OK".into())]
+            }
+            State::RcptTo { from, mut to } => {
+                to.push(dst);
+                self.state = State::RcptTo { from, to };
+                vec![Response::Reply("250 OK".into())]
+            }
+            other => {
+                self.state = other;
+                vec![Response::Reply("503 Bad sequence of commands".into())]
             }
         }
     }
@@ -253,7 +258,7 @@ impl Session {
     fn handle_data_line(
         &mut self,
         from: station::Callsign,
-        to: Vec<message::Recipient>,
+        to: Vec<message::Destination>,
         mut lines: Vec<String>,
         line: &str,
     ) -> Vec<Response> {
@@ -271,6 +276,33 @@ impl Session {
     }
 }
 
+fn recipient(
+    address: &str,
+    node_id: &station::Id,
+    isp_gateway: bool,
+) -> Result<message::Destination, String> {
+    let mut input = address;
+    let slash: Result<&str, ContextError> = Caseless("smtp/").parse_next(&mut input);
+    let dst = match slash {
+        Ok(_) => input.parse().map(message::Destination::Email),
+        Err(_) => message::Destination::parse(address),
+    }
+    .map_err(|e| format!("553 {e}"))?;
+    match dst {
+        message::Destination::Email(_) if !isp_gateway => {
+            Err("550 Internet mail is not configured on this BBS".to_owned())
+        }
+        message::Destination::Station { to, at: Some(at) } if here(&at, node_id) => {
+            Ok(message::Destination::Station { to, at: None })
+        }
+        dst => Ok(dst),
+    }
+}
+
+fn here(at: &message::At, node_id: &station::Id) -> bool {
+    at.split('.').next().is_some_and(|first| first.eq_ignore_ascii_case(&node_id.to_string()))
+}
+
 // --- Server wiring ---
 
 use std::borrow::Cow;
@@ -278,6 +310,9 @@ use std::borrow::Cow;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
+use winnow::ascii::Caseless;
+use winnow::error::ContextError;
+use winnow::prelude::*;
 
 use crate::core::services::forward::ForwardHandle;
 use crate::types::{message, station};
@@ -291,6 +326,7 @@ pub async fn start_smtp_server(
     auth: auth::AuthService,
     node_id: station::Id,
     forward: Option<ForwardHandle>,
+    isp_gateway: bool,
 ) -> Result<JoinHandle<()>, std::io::Error> {
     let serve::Binding { addr, cancel, tls } = binding;
     let listener = TcpListener::bind(addr).await?;
@@ -301,7 +337,9 @@ pub async fn start_smtp_server(
         let auth = auth.clone();
         let node_id = node_id.clone();
         let forward = forward.clone();
-        async move { handle_smtp_connection(stream, &auth, &node_id, forward.as_ref()).await }
+        async move {
+            handle_smtp_connection(stream, &auth, &node_id, forward.as_ref(), isp_gateway).await
+        }
     }))
 }
 
@@ -310,13 +348,14 @@ async fn handle_smtp_connection<S>(
     auth: &auth::AuthService,
     node_id: &station::Id,
     forward: Option<&ForwardHandle>,
+    isp_gateway: bool,
 ) -> Result<(), Error>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let mut conn = Connection {
         lines: Lines::new(stream),
-        session: Session::new(node_id.clone()),
+        session: Session::new(node_id.clone(), isp_gateway),
         auth,
         node_id,
         forward,
@@ -396,8 +435,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                         let delivery = crate::mail::Delivery {
                             msg_type: message::Type::Personal,
                             from: from.as_str().into(),
-                            to: recipient.clone(),
-                            at_bbs: None,
+                            dst: recipient.clone(),
                             bid: Some(bid),
                             subject: subject.clone(),
                             body: body.clone(),
@@ -405,7 +443,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                         };
                         if let Err(e) = fwd.receive_message(delivery).await {
                             log::error!("SMTP: failed to forward message to {recipient}: {e}");
-                            failed_recipients.push(recipient.as_str());
+                            failed_recipients.push(recipient.to_string());
                         } else {
                             succeeded += 1;
                         }
@@ -460,7 +498,7 @@ mod tests {
         let (stream, _peer) = tokio::io::duplex(4096);
         let mut conn = Connection {
             lines: Lines::new(stream),
-            session: Session::new(ts.my_id.clone()),
+            session: Session::new(ts.my_id.clone(), false),
             auth: &ts.auth,
             node_id: &ts.my_id,
             forward: Some(&forward),
@@ -471,7 +509,7 @@ mod tests {
         };
         conn.execute(&[Response::StoreMessage {
             from: crate::test_util::who("W1AW"),
-            to: vec!["N7LEM".into()],
+            to: vec![crate::test_util::station("N7LEM", "")],
             subject: "Clock".into(),
             body: "A message".into(),
             attachments: Vec::new(),
@@ -504,7 +542,7 @@ mod tests {
     }
 
     fn connected() -> Session {
-        let mut session = Session::new(station::Id::parse("N7LEM").unwrap());
+        let mut session = Session::new(station::Id::parse("N7LEM").unwrap(), false);
         session.on_connect();
         session.process_line("EHLO test");
         session
@@ -524,14 +562,14 @@ mod tests {
 
     #[test]
     fn the_greeting_names_the_node() {
-        let mut session = Session::new(station::Id::parse("N7LEM").unwrap());
+        let mut session = Session::new(station::Id::parse("N7LEM").unwrap(), false);
         assert_eq!(session.on_connect(), reply("220 N7LEM noded SMTP Service Ready"));
     }
 
     #[test]
     fn ehlo_offers_auth_login_in_any_case() {
         for hello in ["EHLO client.local", "ehlo client.local", "HELO client.local"] {
-            let mut session = Session::new(station::Id::parse("N7LEM").unwrap());
+            let mut session = Session::new(station::Id::parse("N7LEM").unwrap(), false);
             session.on_connect();
             assert_eq!(
                 session.process_line(hello),
@@ -606,7 +644,7 @@ mod tests {
     fn mail_from_needs_a_login() {
         let mut session = connected();
         assert_eq!(
-            session.process_line("MAIL FROM:<sysop@bbs.local>"),
+            session.process_line("MAIL FROM:<sysop@n7lem>"),
             reply("530 Authentication required")
         );
     }
@@ -615,11 +653,11 @@ mod tests {
     fn the_sender_is_the_login_and_no_one_else() {
         let mut session = authenticated();
         assert_eq!(
-            session.process_line("MAIL FROM:<n7lem@bbs.local>"),
+            session.process_line("MAIL FROM:<n7lem@n7lem>"),
             reply("553 N7LEM is not your callsign")
         );
-        assert_eq!(session.process_line("MAIL FROM:<Sysop@bbs.local>"), reply("250 OK"));
-        session.process_line("RCPT TO:<vk2dot@bbs.local>");
+        assert_eq!(session.process_line("MAIL FROM:<Sysop@n7lem>"), reply("250 OK"));
+        session.process_line("RCPT TO:<vk2dot@n7lem>");
         session.process_line("DATA");
         session.process_line("Subject: Test");
         session.process_line("");
@@ -628,7 +666,7 @@ mod tests {
             session.process_line("."),
             vec![Response::StoreMessage {
                 from: crate::test_util::who("SYSOP"),
-                to: vec!["VK2DOT".into()],
+                to: vec![crate::test_util::station("VK2DOT", "")],
                 subject: "Test".into(),
                 body: "Body text".into(),
                 attachments: Vec::new(),
@@ -651,20 +689,40 @@ mod tests {
     #[test]
     fn recipients_accumulate_until_data() {
         let mut session = authenticated();
-        assert_eq!(session.process_line("MAIL FROM:<sysop@bbs.local>"), reply("250 OK"));
-        assert_eq!(session.process_line("RCPT TO:<vk2dot@bbs.local>"), reply("250 OK"));
-        assert_eq!(session.process_line("RCPT TO:<w1aw@bbs.local>"), reply("250 OK"));
+        assert_eq!(session.process_line("MAIL FROM:<sysop@n7lem>"), reply("250 OK"));
+        assert_eq!(session.process_line("RCPT TO:<vk2dot@n7lem>"), reply("250 OK"));
+        assert_eq!(session.process_line("RCPT TO:<w1aw@n7lem>"), reply("250 OK"));
         assert_eq!(
             session.state,
             State::RcptTo {
                 from: crate::test_util::who("SYSOP"),
-                to: vec!["VK2DOT".into(), "W1AW".into()]
+                to: vec![
+                    crate::test_util::station("VK2DOT", ""),
+                    crate::test_util::station("W1AW", "")
+                ]
             }
         );
     }
 
     #[test]
-    #[ignore = "usrv-6so.187.125"]
+    fn a_recipient_is_read_as_linbpq_reads_it() {
+        let node = station::Id::parse("N7LEM").unwrap();
+        let email = |text: &str| message::Destination::Email(text.parse().unwrap());
+        let station = crate::test_util::station;
+        assert_eq!(recipient("vk2dot@n7lem", &node, false), Ok(station("VK2DOT", "")));
+        assert_eq!(recipient("vk2dot@n7lem.ampr.org", &node, false), Ok(station("VK2DOT", "")));
+        assert_eq!(recipient("w1aw@w1aw.noam", &node, false), Ok(station("W1AW", "W1AW.NOAM")));
+        assert_eq!(
+            recipient("smtp/John.Doe@Example.com", &node, true),
+            Ok(email("John.Doe@Example.com"))
+        );
+        assert_eq!(
+            recipient("smtp/nobody", &node, true),
+            Err("553 \"nobody\" is not an email address".to_owned())
+        );
+    }
+
+    #[test]
     fn an_email_recipient_needs_the_isp_gateway() {
         let mut session = authenticated();
         session.process_line("MAIL FROM:<sysop@n7lem>");
@@ -678,7 +736,7 @@ mod tests {
     fn rcpt_and_data_out_of_order_are_503() {
         let mut session = authenticated();
         assert_eq!(
-            session.process_line("RCPT TO:<vk2dot@bbs.local>"),
+            session.process_line("RCPT TO:<vk2dot@n7lem>"),
             reply("503 Bad sequence of commands")
         );
         assert_eq!(session.process_line("DATA"), reply("503 Bad sequence of commands"));
@@ -687,8 +745,8 @@ mod tests {
     #[test]
     fn the_body_is_collected_silently_and_stored_at_the_dot() {
         let mut session = authenticated();
-        session.process_line("MAIL FROM:<sysop@bbs.local>");
-        session.process_line("RCPT TO:<vk2dot@bbs.local>");
+        session.process_line("MAIL FROM:<sysop@n7lem>");
+        session.process_line("RCPT TO:<vk2dot@n7lem>");
         assert_eq!(
             session.process_line("DATA"),
             reply("354 Start mail input; end with <CRLF>.<CRLF>")
@@ -700,7 +758,7 @@ mod tests {
             session.process_line("."),
             vec![Response::StoreMessage {
                 from: crate::test_util::who("SYSOP"),
-                to: vec!["VK2DOT".into()],
+                to: vec![crate::test_util::station("VK2DOT", "")],
                 subject: "Hello World".into(),
                 body: "This is the body\nSecond line".into(),
                 attachments: Vec::new(),
@@ -712,8 +770,8 @@ mod tests {
     #[test]
     fn a_mime_message_stores_its_text_part() {
         let mut session = authenticated();
-        session.process_line("MAIL FROM:<sysop@bbs.local>");
-        session.process_line("RCPT TO:<vk2dot@bbs.local>");
+        session.process_line("MAIL FROM:<sysop@n7lem>");
+        session.process_line("RCPT TO:<vk2dot@n7lem>");
         session.process_line("DATA");
         for line in [
             "Subject: Report",
@@ -737,7 +795,7 @@ mod tests {
             session.process_line("."),
             vec![Response::StoreMessage {
                 from: crate::test_util::who("SYSOP"),
-                to: vec!["VK2DOT".into()],
+                to: vec![crate::test_util::station("VK2DOT", "")],
                 subject: "Report".into(),
                 body: "See the file.".into(),
                 attachments: vec![crate::mail::Attachment::new(
@@ -752,7 +810,7 @@ mod tests {
     #[test]
     fn rset_forgets_the_envelope() {
         let mut session = authenticated();
-        session.process_line("MAIL FROM:<sysop@bbs.local>");
+        session.process_line("MAIL FROM:<sysop@n7lem>");
         assert_eq!(session.process_line("RSET"), reply("250 OK"));
         assert_eq!(*session.state(), State::Ready);
     }
@@ -770,8 +828,8 @@ mod tests {
     #[test]
     fn a_leading_double_dot_is_one_dot() {
         let mut session = authenticated();
-        session.process_line("MAIL FROM:<sysop@bbs.local>");
-        session.process_line("RCPT TO:<dst@test>");
+        session.process_line("MAIL FROM:<sysop@n7lem>");
+        session.process_line("RCPT TO:<dst@n7lem>");
         session.process_line("DATA");
         session.process_line("Subject: Dots");
         session.process_line("");
@@ -781,7 +839,7 @@ mod tests {
             session.process_line("."),
             vec![Response::StoreMessage {
                 from: crate::test_util::who("SYSOP"),
-                to: vec!["DST".into()],
+                to: vec![crate::test_util::station("DST", "")],
                 subject: "Dots".into(),
                 body: ".leading dot\nnormal line".into(),
                 attachments: Vec::new(),

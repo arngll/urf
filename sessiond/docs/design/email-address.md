@@ -39,9 +39,9 @@ through the ISP gateway, which sends `RCPT TO: <via>` (`MailTCP.c`
 3070).
 
 usrv does the same.  `Routes::for_message` gives an email destination
-no partner, so it is never proposed in FA, FB or FC, never written in
-a B2 or ABTP header, and never reaches a `Delivery`; those stay
-station addresses.  The ISP gateway takes it, and `resolve_outbound_email`
+no partner, so it is never proposed in FA, FB or FC and never written
+in a B2 or ABTP header; those stay station addresses.  The ISP gateway
+takes it, and `resolve_outbound_email`
 hands SMTP the address as it was written.
 
 ## The store and the list
@@ -71,6 +71,18 @@ address back in a B2 `From:`, as LinBPQ does (`FBBRoutines.c`
 1780-1781), and `SMTP:` alone in an FA or FB proposal's From field,
 which holds six characters.
 
-## Out of scope
+## The SMTP server
 
-The SMTP server's recipients (usrv-6so.187.125) still name stations.
+usrv's SMTP server reads a `RCPT TO` address as LinBPQ's does
+(`MailTCP.c` 1983-1996, 2036-2047), not as its bead
+(usrv-6so.187.125) first put it, which had every address outside this
+BBS's domain be an email destination.  `smtp/user@domain`, the form an
+SMTP client can send (LinBPQ also reads `smtp:`, which RFC 5321 does
+not allow in a path), is an email destination; it is refused with 550
+when the station runs no ISP gateway.  Any other `user@domain` is TO
+`USER` at BBS `DOMAIN`, routed as packet mail, except that a domain
+whose first label is this node's callsign names this BBS, so the @ is
+dropped and the message stays here: `vk2dot@n7lem` and
+`vk2dot@n7lem.ampr.org` are both VK2DOT here at N7LEM.  A message the
+SMTP server takes is a `Delivery`, whose destination is the same
+`Destination` a header holds.

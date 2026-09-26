@@ -271,13 +271,14 @@ impl ForwardEngine {
         store: &message_store::Handle,
         now: Timestamp,
     ) -> Result<message::Id, Rejection> {
-        let Delivery { msg_type, from, to, at_bbs, bid, subject, body, attachments } = delivery;
+        let Delivery { msg_type, from, dst, bid, subject, body, attachments } = delivery;
+        let columns = dst.columns();
         let body_text = String::from_utf8_lossy(&body);
         let filter_result = self.filters.what_to_do(&filters::Message {
             kind: msg_type,
             from: &from.to_string(),
-            to: to.as_str(),
-            at: at_bbs.as_ref().map_or("", message::At::as_str),
+            to: &columns.to,
+            at: &columns.at,
             bid: bid.as_ref(),
             subject: &subject,
             body: &body_text,
@@ -285,12 +286,12 @@ impl ForwardEngine {
         });
 
         if filter_result == FilterResult::Reject {
-            log::info!("Forwarded message from {from} to {to} rejected by filter");
+            log::info!("Forwarded message from {from} to {dst} rejected by filter");
             return Err(Rejection::Filtered);
         }
 
         let held = if filter_result == FilterResult::Hold {
-            log::info!("Forwarded message from {from} to {to} held by filter");
+            log::info!("Forwarded message from {from} to {dst} held by filter");
             true
         } else {
             false
@@ -300,7 +301,7 @@ impl ForwardEngine {
             id: message::Id(0),
             msg_type,
             from,
-            dst: message::Destination::Station { to, at: at_bbs },
+            dst,
             bid,
             subject,
             body_length: body.len(),

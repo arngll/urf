@@ -466,7 +466,7 @@ async fn dispatch_fwd_actions<L: Link>(
 }
 
 async fn store(fwd: &ForwardHandle, delivery: Delivery, remote: &station::Id) -> Result<(), Error> {
-    let (from, to) = (delivery.from.clone(), delivery.to.clone());
+    let (from, to) = (delivery.from.clone(), delivery.dst.clone());
     match fwd.receive_message(delivery).await {
         Ok(msg_id) => {
             log::info!("Forward[{remote}]: stored message #{msg_id} from {from} to {to}");

@@ -237,8 +237,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         let delivery = crate::mail::Delivery {
             msg_type: message::Type::Bulletin,
             from: message::Originator::Station(from),
-            to: category,
-            at_bbs: None,
+            dst: message::Destination::Station { to: category, at: None },
             bid: Some(bid(self.node_id, self.clock.now())),
             subject,
             body: bytes::Bytes::from(body),

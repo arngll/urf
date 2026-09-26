@@ -256,11 +256,16 @@ impl ForwardTask {
     fn receive(&mut self, delivery: Delivery) -> Result<message::Id, Rejection> {
         let wp_lookup = self
             .wp_enabled
-            .then(|| (delivery.from.clone(), delivery.to.clone(), delivery.body.clone()));
+            .then(|| (delivery.from.clone(), delivery.dst.clone(), delivery.body.clone()));
         let now = self.clock.now();
         let result = self.engine.receive_message(delivery, &self.messages, now);
         if let Ok(msg_id) = &result {
-            if let Some((message::Originator::Station(from), to, body)) = wp_lookup {
+            if let Some((
+                message::Originator::Station(from),
+                message::Destination::Station { to, .. },
+                body,
+            )) = wp_lookup
+            {
                 update_wp_from_message(&self.wp, &from, &to, &body, now);
             }
             self.route(*msg_id);
@@ -706,8 +711,7 @@ mod tests {
         crate::mail::Delivery {
             msg_type,
             from: "VK2DOT".into(),
-            to: to.into(),
-            at_bbs: crate::types::message::At::new(at_bbs),
+            dst: crate::test_util::station(to, at_bbs),
             bid: crate::types::message::Bid::new(bid),
             subject: subject.into(),
             body: bytes::Bytes::copy_from_slice(body),

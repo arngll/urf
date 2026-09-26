@@ -345,8 +345,7 @@ fn the_last_reverse_body_hands_the_turn_back_with_ff() {
             FwdAction::StoreMessage(Delivery {
                 msg_type: message::Type::Personal,
                 from: "VK2DOT".into(),
-                to: "N7LEM".into(),
-                at_bbs: crate::types::message::At::new("NOAM"),
+                dst: crate::test_util::station("N7LEM", "NOAM"),
                 bid: crate::types::message::Bid::new("BID456"),
                 subject: "BID456".into(),
                 body: bytes::Bytes::from_static(b"Hello world"),
@@ -505,10 +504,10 @@ fn b2_receive_decompress_and_extract() {
 
     assert_eq!(actions.len(), 2);
     match &actions[0] {
-        FwdAction::StoreMessage(Delivery { msg_type, from, to, bid, subject, body, .. }) => {
+        FwdAction::StoreMessage(Delivery { msg_type, from, dst, bid, subject, body, .. }) => {
             assert_eq!(*msg_type, message::Type::Personal);
             assert_eq!(from.to_string(), "W1AW");
-            assert_eq!(to, "N7LEM");
+            assert_eq!(dst.to_string(), "N7LEM");
             assert_eq!(bid.as_deref(), Some("BID_RX"));
             assert_eq!(subject, "Test B2 Message");
             assert_eq!(body, "Hello");
@@ -545,8 +544,7 @@ fn a_received_body_is_the_proposals_message_with_the_title_as_its_subject() {
         FwdAction::StoreMessage(Delivery {
             msg_type: message::Type::Personal,
             from: "VK2DOT".into(),
-            to: "N7LEM".into(),
-            at_bbs: crate::types::message::At::new("NOAM"),
+            dst: crate::test_util::station("N7LEM", "NOAM"),
             bid: crate::types::message::Bid::new("BID456"),
             subject: "Fifth try".into(),
             body: bytes::Bytes::from_static(b"plain body"),
@@ -570,8 +568,7 @@ fn stored(bid: &str, subject: &str, body: &[u8]) -> FwdAction {
     FwdAction::StoreMessage(Delivery {
         msg_type: message::Type::Personal,
         from: "VK2DOT".into(),
-        to: "N7LEM".into(),
-        at_bbs: crate::types::message::At::new("NOAM"),
+        dst: crate::test_util::station("N7LEM", "NOAM"),
         bid: crate::types::message::Bid::new(bid),
         subject: subject.into(),
         body: bytes::Bytes::copy_from_slice(body),

@@ -51,8 +51,7 @@ impl DidaditMode {
         Delivery {
             msg_type: message::Type::Personal,
             from: operator.as_str().into(),
-            to: operator.as_str().into(),
-            at_bbs: None,
+            dst: message::Destination::Station { to: operator.as_str().into(), at: None },
             bid: message::Bid::new(&format!(
                 "{}_DIDADIT_{}",
                 state.node_id(),
@@ -236,8 +235,7 @@ mod tests {
             Delivery {
                 msg_type: message::Type::Personal,
                 from: "VK2DOT".into(),
-                to: "VK2DOT".into(),
-                at_bbs: None,
+                dst: crate::test_util::station("VK2DOT", ""),
                 bid: message::Bid::new("N7LEM_DIDADIT_1700000000123"),
                 subject: "notes.txt".into(),
                 body: Bytes::from_static(b"notes"),

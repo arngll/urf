@@ -79,8 +79,7 @@ impl Bodies {
                 Ok(Delivery {
                     msg_type: em.msg_type,
                     from: em.from,
-                    to: em.to,
-                    at_bbs: None,
+                    dst: crate::types::message::Destination::Station { to: em.to, at: None },
                     bid: em.mid,
                     subject: em.subject,
                     body: Bytes::from(em.body),
@@ -96,8 +95,7 @@ impl Bodies {
                 Ok(Delivery {
                     msg_type: proposal.msg_type,
                     from: proposal.from.clone(),
-                    to: proposal.to.clone(),
-                    at_bbs: proposal.at_bbs.clone(),
+                    dst: proposal.dst(),
                     bid: Some(proposal.bid.clone()),
                     subject: title,
                     body: Bytes::from(body),

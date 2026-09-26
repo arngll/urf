@@ -491,6 +491,7 @@ async fn start_servers(
                 w.auth.clone(),
                 w.my_id.clone(),
                 Some(w.forward.clone()),
+                sc.isp.is_some(),
             )
         })
         .await?;

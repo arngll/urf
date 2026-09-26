@@ -63,6 +63,12 @@ pub struct Message {
     pub size: usize,
 }
 
+impl Message {
+    pub(crate) fn dst(&self) -> message::Destination {
+        message::Destination::Station { to: self.to.clone(), at: self.at_bbs.clone() }
+    }
+}
+
 /// The proposal format type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
