@@ -60,7 +60,7 @@
       "code_lines": 9,
       "cognitive_complexity": 1,
       "containing_type": "",
-      "cyclomatic_complexity": 5,
+      "cyclomatic_complexity": 6,
       "file": "src/config.rs",
       "name": "parse_framing",
       "root": "."
@@ -240,7 +240,7 @@
       "code_lines": 8,
       "cognitive_complexity": 1,
       "containing_type": "impl From<config::Framing> for proto::Framing",
-      "cyclomatic_complexity": 4,
+      "cyclomatic_complexity": 5,
       "file": "src/main.rs",
       "name": "from",
       "root": "."
@@ -357,7 +357,7 @@
       "code_lines": 9,
       "cognitive_complexity": 1,
       "containing_type": "",
-      "cyclomatic_complexity": 5,
+      "cyclomatic_complexity": 6,
       "file": "src/processing.rs",
       "name": "framing_name",
       "root": "."
@@ -645,7 +645,7 @@
       "code_lines": 72,
       "cognitive_complexity": 5,
       "containing_type": "impl Modem for ModemService",
-      "cyclomatic_complexity": 13,
+      "cyclomatic_complexity": 14,
       "file": "src/service.rs",
       "name": "transmit",
       "root": "."
