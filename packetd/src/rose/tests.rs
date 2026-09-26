@@ -30,6 +30,7 @@ fn setup_at(
         routes: protocol::rose::route::Routes::default(),
         params: protocol::rose::state::Params::default(),
         max_calls: protocol::rose::neighbor::MaxCalls::LINUX,
+        out_of_order: super::OUT_OF_ORDER,
         random: || 0xA5,
         tap,
     };
@@ -855,7 +856,7 @@ fn a_call_placed_here_goes_to_the_next_alternative_when_refused() {
     };
     assert_eq!(request.lci, lci(1));
 
-    r.sends(&mut rose, &on(lci(1), clear_request(Cause::OutOfOrder)));
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::NotObtainable)));
     assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
     assert_eq!(m.heard(), vec![switched(request, lci(1))]);
     assert_eq!(told(&mut reader), vec![]);
@@ -897,4 +898,88 @@ fn a_refusal_crossing_the_callers_clear_is_not_tried_elsewhere() {
     r.sends(&mut rose, &on(lci(1), clear_request(Cause::NotObtainable)));
     assert_eq!(m.heard(), vec![]);
     assert_eq!(r.heard(), vec![]);
+}
+
+// --- neighbors out of order ---
+
+/// A neighbor that answers a call out of order is passed over by the
+/// calls after it until its link comes up again (W2VY, "The ROSE X.25
+/// Packet Switch", 1989, Routing).
+#[test]
+fn a_neighbor_that_answers_out_of_order_is_passed_over_until_its_link_comes_up() {
+    let (mut rose, l, r, m) = switching_three();
+    let first = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &first);
+    assert_eq!(r.heard(), vec![switched(&first, lci(1))]);
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::OutOfOrder)));
+    assert_eq!(m.heard(), vec![switched(&first, lci(1))]);
+
+    let second = call_request(lci(6), "2080123456", "KE7XO");
+    l.sends(&mut rose, &second);
+    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
+    assert_eq!(m.heard(), vec![switched(&second, lci(2))]);
+
+    let r = Neighbor::linked(&mut rose, "N0R");
+    let third = call_request(lci(5), "2080123456", "W1AW");
+    l.sends(&mut rose, &third);
+    assert_eq!(r.heard(), vec![switched(&third, lci(1))]);
+}
+
+/// The mark lasts the period the operator set, and no longer; a
+/// neighbor that answers not obtainable is not marked at all.
+#[test]
+fn an_out_of_order_mark_lasts_its_period_and_not_obtainable_marks_nothing() {
+    let (mut rose, l, r, m) = switching_three();
+    rose.out_of_order_for = Duration::ZERO;
+    let first = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &first);
+    let _ = r.heard();
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::OutOfOrder)));
+    assert_eq!(m.heard(), vec![switched(&first, lci(1))]);
+    let second = call_request(lci(6), "2080123456", "KE7XO");
+    l.sends(&mut rose, &second);
+    assert_eq!(
+        r.heard(),
+        vec![
+            on(lci(1), PacketBody::ClearConfirmation),
+            switched(&second, lci(1))
+        ],
+        "the period is over"
+    );
+
+    let (mut rose, l, r, m) = switching_three();
+    l.sends(&mut rose, &first);
+    let _ = r.heard();
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::NotObtainable)));
+    assert_eq!(m.heard(), vec![switched(&first, lci(1))]);
+    l.sends(&mut rose, &second);
+    assert_eq!(
+        r.heard(),
+        vec![
+            on(lci(1), PacketBody::ClearConfirmation),
+            switched(&second, lci(1))
+        ]
+    );
+}
+
+/// A neighbor whose link cannot be placed is marked out of order, and
+/// the call goes to the next.
+#[test]
+fn a_neighbor_whose_link_cannot_be_placed_is_marked_out_of_order() {
+    let (mut rose, l, r, _m) = switching_three();
+    let unlinked = super::Via {
+        id: station::Id::try_from("N0X").expect("a station"),
+        port: crate::port::Id::num(1),
+    };
+    let all = protocol::rose::route::Mask::new(10).expect("a mask");
+    rose.routes = protocol::rose::route::Routes::default();
+    rose.routes.add(address(THERE), all, unlinked);
+    rose.routes.add(address(THERE), all, r.via);
+    let call = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &call);
+    assert_eq!(r.heard(), vec![switched(&call, lci(1))]);
+    assert_eq!(
+        rose.out_of_order.keys().copied().collect::<Vec<_>>(),
+        vec![unlinked]
+    );
 }

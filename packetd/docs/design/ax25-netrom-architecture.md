@@ -1820,11 +1820,12 @@ against the table for a call looping back (the same calling address,
 callsigns and call id, the keys W2VY's ROSE switch checks, cleared
 not obtainable), given a fresh channel on the first neighbor the
 routes name for the address, other than the one it came from, that
-can take it (`next_leg`: a link up or placed, and a free channel),
-sent on with that channel, and the two (neighbor, channel) keys are
-paired both ways.  None can: not obtainable when the routes name
-none, else the cause the last gave, out of order for a link that
-cannot be placed and network congestion for no free channel.  The
+can take it (`next_leg`: not marked out of order, a link up or
+placed, and a free channel), sent on with that channel, and the two
+(neighbor, channel) keys are paired both ways.  None can: not
+obtainable when the routes name none, else the cause the last gave,
+out of order for one marked or with no link to be had and network
+congestion for no free channel.  The
 neighbors after it are the call's alternatives, as W2VY's switch
 keeps them (`docs/specs/rose-cnc1989-w2vy.pdf`, Routing): a CLEAR
 REQUEST from the neighbor the call was sent to, before CALL ACCEPTED,
@@ -1839,7 +1840,14 @@ side: a refusal crossing the caller's own clear is not tried again.
 A call this node places tries its alternatives the same way, with
 the session told only how it ends (`place_next`, `Call::redirect`,
 which asks again on the new channel with what the session wrote
-still waiting).  A call this node places has a call id, the calls
+still waiting).  A neighbor is marked out of order, as W2VY's switch
+marks one it cannot establish network-level communications with and
+Linux starts a neighbor's `ftimer`, when a link to it cannot be placed
+or comes to nothing, never coming up, and when it answers a call out
+of order; routing passes over it, for a switched call as for one this
+node places (Linux passes over a failed neighbor only for a call it
+places, `rose_get_neigh`), until the `out-of-order` period has passed
+or its link comes up.  A call this node places has a call id, the calls
 placed so far (modulo 256) over a random byte, as W2VY's switch
 numbers them (`docs/specs/rose-cnc1989-w2vy.pdf`), so that two calls
 between the same two stations are not taken for one looping back.
@@ -2374,7 +2382,10 @@ cause means (above), T1 and T3 running out `Timeout`.
 `route "<prefix>" via="CALL" port=N` lines, the mask being the
 prefix's digits unless `mask=` says; and the call's timers in seconds,
 `t1`, `t2`, `t3`, `hold-back`, `idle` (0 for none) and `window` (1 to
-7), Linux's defaults when unset.
+7), Linux's defaults when unset; `max-calls`, the calls a neighbor's
+link holds (1 to 4095, 4095 when unset); and `out-of-order`, how long
+a neighbor that cannot be reached is passed over, 60 to 600 seconds
+and 120 when unset, Linux's `link_fail_timeout` bounds and default.
 
 A node that refuses a call says where it failed.  A CLEAR REQUEST it
 sends for a call it cannot take -- facilities it cannot read, an
@@ -2410,6 +2421,7 @@ rose {
     route "2080" via="VK2RZA" port=1
     route "3020123456" mask=6 via="VK3ABC" port=2
     max-calls 50            // calls per neighbor, 1 to 4095; Linux held 50
+    out-of-order 120        // seconds a neighbor that cannot be reached is passed over
 }
 ```
 

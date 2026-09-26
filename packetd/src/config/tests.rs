@@ -621,6 +621,34 @@ fn the_rose_channel_limit_is_one_to_the_lci_fields_top() {
 }
 
 #[test]
+fn a_rose_neighbor_is_out_of_order_for_one_to_ten_minutes() {
+    let rose =
+        |lines: &str| format!("{MINIMAL_CONFIG}rose {{\n    address \"2080931214\"\n{lines}}}\n");
+    let period = |lines: &str| {
+        Config::parse(&rose(lines))
+            .unwrap()
+            .rose
+            .unwrap()
+            .out_of_order
+    };
+    let refused = |lines: &str| Config::parse(&rose(lines)).unwrap_err().to_string();
+    assert_eq!(period(""), Duration::from_secs(120), "Linux's ftimer");
+    assert_eq!(period("    out-of-order 60\n"), Duration::from_secs(60));
+    assert_eq!(
+        period("    out-of-order \"10m\"\n"),
+        Duration::from_secs(600)
+    );
+    assert_eq!(
+        refused("    out-of-order 59\n"),
+        "value 59 for 'out-of-order' in node 'rose' out of range (60..=600 seconds)"
+    );
+    assert_eq!(
+        refused("    out-of-order 601\n"),
+        "value 601 for 'out-of-order' in node 'rose' out of range (60..=600 seconds)"
+    );
+}
+
+#[test]
 fn parse_full_config() {
     let cfg = Config::parse(FULL_CONFIG).unwrap();
 

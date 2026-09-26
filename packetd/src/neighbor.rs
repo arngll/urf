@@ -134,6 +134,12 @@ impl<T> Links<T> {
         }
     }
 
+    /// Whether the link to `via` is up: adopted, or placed and heard
+    /// to connect.
+    pub(crate) fn is_up(&self, via: Via<port::Id>) -> bool {
+        self.links.get(&via).is_some_and(|link| link.up)
+    }
+
     /// How much waits for the link to `via`.
     pub(crate) fn queued(&self, via: Via<port::Id>) -> usize {
         self.links.get(&via).map_or(0, |link| link.queued.len())

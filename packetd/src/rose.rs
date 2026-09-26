@@ -59,6 +59,9 @@ const LINK_HIGH_WATER: usize = 64;
 const CALL_QUEUE: usize = 8;
 /// How often the links are polled when nothing else happens.
 const POLL: Duration = Duration::from_millis(200);
+/// How long a neighbor that cannot be reached is passed over when the
+/// operator does not say: Linux's `ROSE_DEFAULT_FAIL_TIMEOUT`.
+pub(crate) const OUT_OF_ORDER: Duration = Duration::from_secs(120);
 
 // ---------------------------------------------------------------------------
 // The handle
@@ -122,6 +125,8 @@ pub(crate) struct Setup {
     pub(crate) params: state::Params,
     /// How many calls a neighbor link holds at once.
     pub(crate) max_calls: MaxCalls,
+    /// How long a neighbor that cannot be reached is passed over.
+    pub(crate) out_of_order: Duration,
     /// A random byte, the low half of each call id this node gives
     /// a call it places.
     pub(crate) random: fn() -> u8,
@@ -254,6 +259,12 @@ struct Rose {
     routes: Routes<Via<port::Id>>,
     params: state::Params,
     max_calls: MaxCalls,
+    out_of_order_for: Duration,
+    /// The neighbors marked out of order, and until when: a link to
+    /// one could not be placed or came to nothing, or it answered a
+    /// call out of order.  Routing passes over them until then or
+    /// until the link comes up.
+    out_of_order: BTreeMap<Via<port::Id>, Instant>,
     tap: crossbeam_channel::Receiver<Tapped>,
     commands: crossbeam_channel::Receiver<Command>,
     links: Links<Neighbor>,
@@ -281,6 +292,8 @@ impl Rose {
             routes: setup.routes,
             params: setup.params,
             max_calls: setup.max_calls,
+            out_of_order_for: setup.out_of_order,
+            out_of_order: BTreeMap::new(),
             tap: setup.tap,
             commands,
             links: Links::new(Owner::Rose),
@@ -380,6 +393,7 @@ impl Rose {
         if let Some(session) = tapped.session.take() {
             let max_calls = self.max_calls;
             self.links.adopt(via, session, || Neighbor::new(max_calls));
+            self.out_of_order.remove(&via);
             debug!(neighbor = %via.id, port = %via.port, "ROSE: a neighbor's link");
         }
         via
@@ -436,7 +450,7 @@ impl Rose {
     fn onward(&mut self, key: CallKey, other: CallKey, body: PacketBody) {
         match body {
             PacketBody::ClearRequest { cause, .. }
-                if tries_next(cause) && self.switch_to_next(key) =>
+                if tries_next(cause) && self.switch_to_next(key, cause) =>
             {
                 return;
             }
@@ -454,11 +468,15 @@ impl Rose {
     /// for a network-level cause before accepting it: while neither
     /// side has a clear out, the refusal is confirmed there and the
     /// call sent on to the next alternative that can take it, the
-    /// caller's pairing moved to that channel.  Whether one could.
-    fn switch_to_next(&mut self, key: CallKey) -> bool {
+    /// caller's pairing moved to that channel.  Whether one could.  A
+    /// neighbor that answers out of order is marked so.
+    fn switch_to_next(&mut self, key: CallKey, cause: Cause) -> bool {
         let Some(mut transit) = self.transits.remove(&key) else {
             return false;
         };
+        if cause == Cause::OutOfOrder && transit.attempt.is_some() {
+            self.mark_out_of_order(key.0);
+        }
         let src = transit.calling_address;
         let caller_clearing = self
             .transits
@@ -586,7 +604,7 @@ impl Rose {
     fn on_call_packet(&mut self, key: CallKey, packet: &Packet) {
         if let PacketBody::ClearRequest { cause, .. } = packet.body
             && tries_next(cause)
-            && self.place_next(key)
+            && self.place_next(key, cause)
         {
             return;
         }
@@ -597,12 +615,17 @@ impl Rose {
     /// it for a network-level cause before accepting it: the refusal
     /// is confirmed there and the call asked again of the next
     /// alternative that can take it, its session and what it wrote
-    /// going with it.  Whether one could.
-    fn place_next(&mut self, key: CallKey) -> bool {
+    /// going with it.  Whether one could.  A neighbor that answers out
+    /// of order is marked so.
+    fn place_next(&mut self, key: CallKey, cause: Cause) -> bool {
         let Some(mut served) = self.calls.remove(&key) else {
             return false;
         };
-        let next = (served.call.state() == state::State::AwaitingCallAccepted)
+        let asking = served.call.state() == state::State::AwaitingCallAccepted;
+        if asking && cause == Cause::OutOfOrder {
+            self.mark_out_of_order(key.0);
+        }
+        let next = asking
             .then(|| self.next_leg(&mut served.alternatives).ok())
             .flatten();
         let Some(next) = next else {
@@ -811,14 +834,21 @@ impl Rose {
     }
 
     /// The first of `alternatives` a call can go to now, taken from
-    /// them with those passed over: its link up or placed, and a free
-    /// channel on it.  When none can, why the last could not: not
-    /// obtainable with none to try, out of order for a link that
-    /// cannot be placed, network congestion for no free channel.
+    /// them with those passed over: not marked out of order, its link
+    /// up or placed, and a free channel on it.  A neighbor whose link
+    /// cannot be placed is marked out of order.  When none can, why
+    /// the last could not: not obtainable with none to try, out of
+    /// order for one marked or with no link to be had, network
+    /// congestion for no free channel.
     fn next_leg(&mut self, alternatives: &mut VecDeque<Via<port::Id>>) -> Result<CallKey, Cause> {
         let mut why = Cause::NotObtainable;
         while let Some(next) = alternatives.pop_front() {
+            if self.is_out_of_order(next) {
+                why = Cause::OutOfOrder;
+                continue;
+            }
             if !self.open_link(next) {
+                self.mark_out_of_order(next);
                 why = Cause::OutOfOrder;
                 continue;
             }
@@ -829,6 +859,21 @@ impl Rose {
             why = Cause::NetworkCongestion;
         }
         Err(why)
+    }
+
+    /// Pass over `via` for the out-of-order period.
+    fn mark_out_of_order(&mut self, via: Via<port::Id>) {
+        info!(neighbor = %via.id, port = %via.port, period = ?self.out_of_order_for,
+            "ROSE: neighbor out of order");
+        self.out_of_order
+            .insert(via, Instant::now() + self.out_of_order_for);
+    }
+
+    /// Whether `via` is marked out of order still.
+    fn is_out_of_order(&self, via: Via<port::Id>) -> bool {
+        self.out_of_order
+            .get(&via)
+            .is_some_and(|until| *until > Instant::now())
     }
 
     /// A free channel on the link to `via` for a new call: not one of
@@ -1067,6 +1112,7 @@ impl Rose {
         let polled = self.links.poll();
         for via in polled.up {
             info!(neighbor = %via.id, port = %via.port, "ROSE: link to neighbor up");
+            self.out_of_order.remove(&via);
             if let Some(neighbor) = self.links.own_mut(via) {
                 let effects = neighbor.restart();
                 self.apply_link(via, effects);
@@ -1080,9 +1126,18 @@ impl Rose {
 
     /// The link to a neighbor is gone, and with it every call on it.
     fn link_lost(&mut self, via: Via<port::Id>) {
-        self.links.forget(via);
+        self.forget_link(via);
         self.timers.cancel(Timer::T0(via));
         self.calls_lost(via);
+    }
+
+    /// Forget the link to `via`, and mark the neighbor out of order if
+    /// the link never came up: it could not be opened.
+    fn forget_link(&mut self, via: Via<port::Id>) {
+        if !self.links.is_up(via) {
+            self.mark_out_of_order(via);
+        }
+        self.links.forget(via);
     }
 
     /// Every call on the neighbor `via` is over, its link gone or the

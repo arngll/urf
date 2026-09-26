@@ -499,6 +499,8 @@ pub(crate) struct RoseConfig {
     pub(crate) params: protocol::rose::state::Params,
     /// How many calls a neighbor link holds at once.
     pub(crate) max_calls: MaxCalls,
+    /// How long a neighbor that cannot be reached is passed over.
+    pub(crate) out_of_order: Duration,
 }
 
 /// A static ROSE route: addresses whose first `mask` digits are the
@@ -1728,10 +1730,6 @@ fn parse_peers(
     Ok(peers)
 }
 
-/// The `rose` block: `address`, optional `callsign`, `route "<prefix>"
-/// via="CALL" port=N` lines (the mask is the prefix's digits unless
-/// `mask=` says), and the call's timers in seconds (`t1`, `t2`, `t3`,
-/// `hold-back`, `idle`) and `window`.
 /// The port a route names, by name.  A route naming a port the file
 /// does not define is a configuration error: it would be a route to
 /// nowhere.
@@ -1758,6 +1756,10 @@ fn named_port(
     })
 }
 
+/// The `rose` block: `address`, `route "<prefix>" via="CALL" port=N`
+/// lines (the mask is the prefix's digits unless `mask=` says), the
+/// call's timers in seconds (`t1`, `t2`, `t3`, `hold-back`, `idle`)
+/// and `window`, `max-calls`, and `out-of-order`.
 fn parse_rose(
     doc: &kdl::KdlDocument,
     ports: &BTreeMap<port::Name, PortConfig>,
@@ -1780,24 +1782,50 @@ fn parse_rose(
         .map(|route| parse_rose_route(route, ports))
         .collect::<Result<Vec<_>, _>>()?;
     let params = parse_rose_params(children)?;
-    let max_calls = match opt_int(children, "max-calls") {
-        None => MaxCalls::default(),
-        Some(v) => u16::try_from(v)
-            .ok()
-            .and_then(|n| MaxCalls::try_from(n).ok())
-            .ok_or(ConfigError::OutOfRange {
-                node: "rose".into(),
-                field: "max-calls",
-                value: v,
-                range: "1..=4095",
-            })?,
-    };
+    let out_of_order = parse_out_of_order(children)?;
+    let max_calls = parse_max_calls(children)?;
     Ok(Some(RoseConfig {
         address,
         routes,
         params,
         max_calls,
+        out_of_order,
     }))
+}
+
+/// How many calls a ROSE neighbor link holds at once: one to the LCI
+/// field's top, 4095, which is what it holds when unset.
+fn parse_max_calls(children: &kdl::KdlDocument) -> Result<MaxCalls, ConfigError> {
+    let Some(v) = opt_int(children, "max-calls") else {
+        return Ok(MaxCalls::default());
+    };
+    u16::try_from(v)
+        .ok()
+        .and_then(|n| MaxCalls::try_from(n).ok())
+        .ok_or(ConfigError::OutOfRange {
+            node: "rose".into(),
+            field: "max-calls",
+            value: v,
+            range: "1..=4095",
+        })
+}
+
+/// How long a ROSE neighbor that cannot be reached is out of order:
+/// one to ten minutes, as Linux's `link_fail_timeout` bounds it, and
+/// two when unset, its default.
+fn parse_out_of_order(children: &kdl::KdlDocument) -> Result<Duration, ConfigError> {
+    let Some(period) = opt_duration(children, "rose", "out-of-order", Bare::Seconds)? else {
+        return Ok(crate::rose::OUT_OF_ORDER);
+    };
+    if (60..=600).contains(&period.as_secs()) {
+        return Ok(period);
+    }
+    Err(ConfigError::OutOfRange {
+        node: "rose".into(),
+        field: "out-of-order",
+        value: i128::from(period.as_secs()),
+        range: "60..=600 seconds",
+    })
 }
 
 /// A `route` under `rose`: the prefix of the addresses it reaches, as

@@ -354,6 +354,7 @@ fn rose_of(
         routes: rose_config.routes(),
         params: rose_config.params,
         max_calls: rose_config.max_calls,
+        out_of_order: rose_config.out_of_order,
         random: rose::random_byte,
         tap,
     })?))
