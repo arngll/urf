@@ -251,7 +251,7 @@ corrupt-frame check; CONVERS.
 | `ChangeTopic` | `cmd_topic` |
 | `Say` | `user_input`, `show`, `text_tell_topic`, `send_to_links_where` with `interested` |
 | `LoseLink`, `LoseEnd`, `ReadClose`, `LinkDrop` | `LinkTask::bridge`, `Command::LinkDisconnected`, `link_disconnected`, `link_drop`, `tell_link_drop` |
-| `ExpireDup` | `dup_cache` and `DUP_TTL_SECS`, read for a message from a link and, unlike LinBPQ, for a local user's input (usrv-6so.189.50) |
+| `ExpireDup` | `dup_cache` and `DUP_TTL_SECS`, read for a message from a link |
 
 The code differs from the model in usrv-6so.189.39 through
 usrv-6so.189.51.

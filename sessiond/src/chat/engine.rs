@@ -352,11 +352,6 @@ impl Engine {
             (u.id.clone(), u.node.clone(), u.topic.clone())
         };
 
-        // Duplicate suppression
-        if self.is_duplicate(&id, line) {
-            return None;
-        }
-
         let msg = Message {
             origin: id.clone(),
             node: node_id,
@@ -2012,7 +2007,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_local_user_who_says_the_same_line_twice_is_heard_twice() {
         let Linked2 { mut engine, links: [mut rx0, _], user, .. } = linked_to_two();
         let said = framed(protocol::frame_data(&id("N7LEM"), &id("K1LOC"), "hi"));
