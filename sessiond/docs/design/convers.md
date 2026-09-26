@@ -61,6 +61,11 @@ caller to choose one.  A circuit that reaches the conference at its
 own address is asked instead, since another host arrives that way and
 is a person to the conference until it sends the mark.
 
+JNOS takes `name` only before a caller has one, and the wire has no
+rename.  Here a later `name` is the old name leaving the channel and
+the new one joining it, which is how the caller's channel and every
+other host hear of it.
+
 ### Channels
 
 A channel is a number.  `/channel` with no argument says which one

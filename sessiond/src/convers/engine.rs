@@ -252,24 +252,34 @@ impl Conference {
         let Some(member) = self.local.get_mut(&id) else {
             return Vec::new();
         };
-        let first = member.name.is_empty();
-        member.name = name.clone();
+        let was = std::mem::replace(&mut member.name, name.clone());
         let channel = member.channel;
 
         let mut said = vec![Say::To(id, format!("*** You are {name} on channel {channel}.\n"))];
-        if first {
+        if !was.is_empty() {
             said.push(Say::Channel(
                 channel,
                 Some(id),
-                format!("*** {name} has joined channel {channel}.\n"),
+                format!("*** {was} has left channel {channel}.\n"),
             ));
             said.push(Say::Hosts(Host::User {
-                user: name,
+                user: was,
                 host: self.host.clone(),
                 timestamp: self.at(),
-                change: Change::Joined(channel),
+                change: Change::Left(channel),
             }));
         }
+        said.push(Say::Channel(
+            channel,
+            Some(id),
+            format!("*** {name} has joined channel {channel}.\n"),
+        ));
+        said.push(Say::Hosts(Host::User {
+            user: name,
+            host: self.host.clone(),
+            timestamp: self.at(),
+            change: Change::Joined(channel),
+        }));
         said
     }
 
@@ -1033,7 +1043,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.208"]
     fn a_caller_who_renames_is_told_to_everyone_as_leaving_and_joining() {
         let mut c = conference();
         named_caller(&mut c, Id(1), "N7LEM");
