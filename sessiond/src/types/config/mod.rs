@@ -281,7 +281,7 @@ pub struct ForwardRemoteConfig {
     pub con_timeout: Duration,
     /// Hierarchical address of this BBS partner (for routing decisions).
     pub hierarchical_address: Option<crate::mail::ha::Address>,
-    /// Forwarding time bands as strings, e.g. "0000-0600", "1800-2359".
+    /// Forwarding time bands.
     /// Forwarding only occurs during these time windows (empty = always forward).
     pub fwd_times: Vec<TimeBand>,
     /// Connect script lines.
