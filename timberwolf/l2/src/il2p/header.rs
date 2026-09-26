@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use super::{HEADER_DATA_BYTES, Il2pError};
+use super::{HEADER_DATA_BYTES, Il2pError, TrailingCrc};
 
 /// AX.25 U-frame control bytes, P/F clear, indexed by IL2P opcode.
 const OPCODES: [u8; 8] = [0x2f, 0x43, 0x0f, 0x63, 0x87, 0x03, 0xaf, 0xe3];
@@ -130,20 +130,27 @@ fn translated(header: &[u8; HEADER_DATA_BYTES]) -> Result<Translated, Il2pError>
     })
 }
 
-pub(super) fn parse(header: &[u8; HEADER_DATA_BYTES]) -> Result<HeaderInfo, Il2pError> {
+/// Type 0 headers hold only the byte count, which must be nonzero.  il2p-test
+/// reads nothing else, so with a trailing CRC to confirm a corrected packet
+/// the other bits go unchecked; without one they must be zero.
+fn transparent(header: &[u8; HEADER_DATA_BYTES], count: usize, crc: TrailingCrc) -> bool {
+    let reserved_clear = header[..12].iter().all(|byte| byte & 0x7f == 0) && header[12] == 0;
+    count > 0 && (crc == TrailingCrc::Present || reserved_clear)
+}
+
+pub(super) fn parse(
+    header: &[u8; HEADER_DATA_BYTES],
+    crc: TrailingCrc,
+) -> Result<HeaderInfo, Il2pError> {
     let payload_byte_count = header[2..12]
         .iter()
         .fold(0usize, |count, byte| (count << 1) | usize::from(byte >> 7));
     let translated = if header[1] & 0x80 != 0 {
         Some(translated(header)?)
-    } else {
-        if payload_byte_count == 0
-            || header[..12].iter().any(|byte| byte & 0x7f != 0)
-            || header[12] != 0
-        {
-            return Err(Il2pError::InvalidHeader);
-        }
+    } else if transparent(header, payload_byte_count, crc) {
         None
+    } else {
+        return Err(Il2pError::InvalidHeader);
     };
     Ok(HeaderInfo {
         payload_byte_count,

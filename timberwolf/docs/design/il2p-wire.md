@@ -11,12 +11,14 @@ codewords have implicit leading zero bytes; a correction that changes those
 implicit bytes is invalid. Payload blocks use the same order with 16 parity
 bytes. Header errors return the decoder to sync hunting immediately.
 
-Type 0 encapsulates the entire packet in the payload. Its address/control
-fields must be zero and its byte count must be nonzero. The encoder rejects
-an empty packet. The high bit of header byte zero is accepted for
-compatibility with legacy maximum-FEC transmitters. Payload blocks use the
-v0.6 fixed 16-symbol parity format; legacy adaptive FEC is not represented
-by this decoder.
+Type 0 encapsulates the entire packet in the payload. Its byte count must
+be nonzero. Without the trailing CRC its address/control fields must also
+be zero; with it they go unchecked, as in il2p-test, which reads only the
+count. A header RS correction can land outside the count, and the CRC then
+decides the packet. The encoder rejects an empty packet. The high bit of
+header byte zero is accepted for compatibility with legacy maximum-FEC
+transmitters. Payload blocks use the v0.6 fixed 16-symbol parity format;
+legacy adaptive FEC is not represented by this decoder.
 
 Type 1 reconstructs two AX.25 addresses from SIXBIT callsigns and SSIDs,
 then translates the frame-specific control and PID fields. The decoder

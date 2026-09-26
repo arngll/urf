@@ -384,7 +384,7 @@ impl Il2pDecoder {
         let mut data = [0u8; HEADER_DATA_BYTES];
         let header_rs_corrections =
             correct(&rs, wire, &mut data).ok_or(Il2pError::HeaderRsFailed)?;
-        let header = header::parse(&data)?;
+        let header = header::parse(&data, self.crc)?;
         let Some(layout) = BlockLayout::compute(header.payload_byte_count) else {
             return self.finish(Il2pFrame {
                 data: Bytes::from(header.prefix()),

@@ -220,7 +220,6 @@ const MISCORRECTED_PACKET: &str = "8a92b4404040e6869c6ea240407950201fd66ffe74880
 const MISCORRECTED_HEADER: &str = "f15e484f70b36f431080446475e4bbc088308d8eb984cecb301f658422761ad9a69afd7f234bef87be12b42147132c49270d4ef9161461f9989fae147e4f0102765f8ac8e9487c7f3a5604d94811ddfe66fe5bb680bbe037dc33098ca5f091e5278772f12513711d";
 
 #[test]
-#[ignore = "timberwolf-z1r.36: header bits il2p-test ignores"]
 fn trailing_crc_confirms_headers_corrected_outside_the_byte_count() {
     let wire = bytes(MISCORRECTED_HEADER);
     let (frames, _) = receive_with(&wire, TrailingCrc::Present);
