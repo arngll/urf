@@ -1090,7 +1090,7 @@ sender's window doesn't open, the terminal 0xF1 cannot be sent.
 Well-behaved senders cap batches to the window size, but receivers
 cannot rely on this.
 
-**Invariants (verified by TLA+ model):**
+**Invariants** (which of them the TLA+ model states is below):
 
 1. **No partial delivery.** A compressed batch is atomic: either the
    full decompressed result is delivered, or nothing from the batch
@@ -1120,14 +1120,22 @@ cannot rely on this.
     within window bounds, with valid zlib data, always decompress
     successfully.
 
-**TLA+ model extensions:**
+**TLA+ model** (`docs/formal/ax25_connected.tla`):
 
-The model gains:
-- `decompress_buf` state variable (count, not data)
-- PID types per I-frame: `Normal`, `CompressedMore`, `CompressedFinal`
-- `PeerSendsCompressedMore`, `PeerSendsCompressedFinal` actions
-- `PeerSendsInterleavedPid` action (adversarial)
-- Verification of invariants 1–5, 7, 9–10
+The model has `decompress_buf` (a count, not data), a PID per I-frame
+(`Normal`, `CompressedMore`, `CompressedFinal`), a peer that may send
+any of them (`PeerSendsIFrame`), a CompressedFinal that may fail to
+inflate, and a well-behaved peer that sends no Normal frame inside a
+batch and whose batches inflate (`WellBehavedSpec`).  It states 1
+(`NoPartialDelivery`), 3 (`InterleavingLosesTheBatch`: the batch is
+counted lost, the Normal frame delivered, and the link stays up), 5
+(`DecompressBufBounded`), 7 (`DecompressBufClearWhenInactive`) and 10
+(`WellBehavedNoReset`, in `ax25_compress_well_behaved.cfg`), and the
+paths the Rust tests `tla_trace1` to `tla_trace4` replay each have a
+configuration that expects TLC to reach them.  2, 4, 6, 8 and 9 are
+the code's and its tests': the model's peer never sends a frame
+again, so nothing past a gap is taken, and it holds no data to
+decompress or negotiation to gate.
 
 ##### Segmenter/Reassembler (`ax25::segment`)
 

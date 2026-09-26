@@ -3388,9 +3388,12 @@ fn tla_trace4_disconnect_clears_compress_session() {
     );
 }
 
-/// TLA+ Trace 5: Gap mid-batch recovered by retransmission.
+/// Gap mid-batch recovered by retransmission.
 ///
-/// Model trace (ws=4):
+/// The model reaches state 7 and no further: its peer never sends a
+/// frame again, so the retransmission from state 8 on is this test's.
+///
+/// Trace (ws=4):
 ///   State 3: PeerSendsIFrame(N(S)=0, PID=CompressedMore) → recv[0]
 ///   State 4: PeerLosesFrame(N(S)=1)                      → gap
 ///   State 5: PeerSendsIFrame(N(S)=2, PID=Normal)         → recv[2]
@@ -3404,7 +3407,7 @@ fn tla_trace4_disconnect_clears_compress_session() {
 /// The gap is filled by SREJ retransmission.  Delivery
 /// succeeds after the gap is filled.
 #[test]
-// Derived from TLA+ model trace.
+// Derived in part from a TLA+ model trace.
 fn tla_trace5_gap_mid_batch_srej_recovery() {
     use super::super::Pid;
     use super::super::compress::{self, CompressSession, DecompressResult};

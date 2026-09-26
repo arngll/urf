@@ -133,7 +133,8 @@ VARIABLES
     decompress_buf,         \* Count of accumulated CompressedMore fragments
     compression_resets,     \* Count of resets caused by compression errors
     peer_in_batch,          \* Peer is mid-compressed-batch (well-behaved tracking)
-    delivered, total_events
+    delivered, total_events,
+    last_consumed           \* The PID of the frame the session took last, or "None"
 
 tx_vars == <<tx_pending, tx_pid, tx_head, tx_low, tx_high>>
 outbox_vars == <<outbox_i, outbox_rr, outbox_other>>
@@ -147,7 +148,7 @@ vars == <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
           link_state, retry_count, rejects,
           peer_vs, peer_va,
           decompress_buf, compression_resets, peer_in_batch,
-          delivered, total_events>>
+          delivered, total_events, last_consumed>>
 
 \* ================================================================
 \* Transmit-side helpers
@@ -276,6 +277,7 @@ Init ==
     /\ compression_resets = 0
     /\ peer_in_batch = FALSE
     /\ delivered = 0  /\ total_events = 0
+    /\ last_consumed = "None"
 
 \* ================================================================
 \* Connected state actions
@@ -301,7 +303,7 @@ SendData ==
                     link_state, retry_count,
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
-                    delivered>>
+                    delivered, last_consumed>>
     /\ UNCHANGED rejects
 
 \* Peer sends RR(nr): exit_tx_busy + acknowledge_up_to.  An RR that
@@ -322,7 +324,7 @@ PeerAcks ==
                         link_state, retry_count,
                         peer_vs, peer_va,
                         decompress_buf, compression_resets, peer_in_batch,
-                        delivered>>
+                        delivered, last_consumed>>
 
 \* on_s_kind(Rej): acknowledge up to N(R), TxBusy cleared, and what is
 \* still unacknowledged goes again from N(R) at once, into the outbox
@@ -352,7 +354,7 @@ PeerRej ==
                     link_state, retry_count,
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
-                    delivered>>
+                    delivered, last_consumed>>
 
 \* Peer sends RNR: enter_tx_busy.
 PeerSendsRnr ==
@@ -367,7 +369,7 @@ PeerSendsRnr ==
                     link_state, retry_count,
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
-                    delivered>>
+                    delivered, last_consumed>>
     /\ UNCHANGED rejects
 
 \* Peer polls: an RR or I command with P=1.  Answered at once with
@@ -387,16 +389,28 @@ PeerPolls ==
                     link_state, retry_count,
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
-                    delivered>>
+                    delivered, last_consumed>>
     /\ UNCHANGED rejects
 
+\* What the peer may send next: any PID, or, for a well-behaved peer
+\* (wb), no Normal frame inside a batch.
+PeerPids(wb) ==
+    IF wb /\ peer_in_batch
+    THEN {"CompressedMore", "CompressedFinal"}
+    ELSE PidTypes
+
+\* Whether the peer is inside a batch once it has sent pid.
+BatchAfter(pid) ==
+    CASE pid = "CompressedMore"  -> TRUE
+      [] pid = "CompressedFinal" -> FALSE
+      [] pid = "Normal"          -> peer_in_batch
+
 \* Peer sends I-frame with piggybacked N(R).
-\* Non-deterministic PID: the peer may send any PID type.
-\* peer_in_batch tracks well-behaved batch state for invariant checking.
-PeerSendsIFrame ==
+\* peer_in_batch tracks the peer's batches for PeerPids.
+PeerSendsIFrame(wb) ==
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
-    /\ \E pid \in PidTypes :
+    /\ \E pid \in PeerPids(wb) :
        LET ns == peer_vs IN
        /\ InsertIFrame(ns, pid)
        \* Piggybacked N(R): peer acknowledges our frames.
@@ -405,31 +419,24 @@ PeerSendsIFrame ==
            THEN TxAckUpTo(nr) /\ rejects' = 0
            ELSE UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, rejects>>
        /\ peer_vs' = ModNext(peer_vs)
-       \* Track peer batch state (for well-behaved invariant).
-       /\ peer_in_batch' =
-           CASE pid = "CompressedMore"  -> TRUE
-             [] pid = "CompressedFinal" -> FALSE
-             [] pid = "Normal"          -> peer_in_batch
+       /\ peer_in_batch' = BatchAfter(pid)
        /\ total_events' = total_events + 1
        /\ UNCHANGED <<tx_high, outbox_i, outbox_rr, outbox_other,
                        recv_read, recv_head, window_size,
                        link_state, retry_count,
                        decompress_buf, compression_resets,
-                       delivered>>
+                       delivered, last_consumed>>
 
-\* Peer loses a frame (skips a sequence number).
-\* The lost frame's PID is unknown; non-deterministically update peer_in_batch
-\* since the lost frame could have been any PID type.
-PeerLosesFrame ==
+\* Peer loses a frame (skips a sequence number), which may have been
+\* any the peer may send.  The peer never sends a frame again, so
+\* nothing past the gap is ever taken.
+PeerLosesFrame(wb) ==
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ ~IsRxBusy(flow_state)
     /\ ModSub(ModNext(peer_vs), recv_read) < Modulus \div 2
     /\ peer_vs' = ModNext(peer_vs)
-    /\ \E lost_was_final \in BOOLEAN :
-        peer_in_batch' =
-            IF peer_in_batch /\ lost_was_final THEN FALSE
-            ELSE peer_in_batch
+    /\ \E pid \in PeerPids(wb) : peer_in_batch' = BatchAfter(pid)
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
@@ -437,7 +444,7 @@ PeerLosesFrame ==
                     window_size, flow_state, reject_vars,
                     link_state, retry_count,
                     peer_va, decompress_buf, compression_resets,
-                    delivered>>
+                    delivered, last_consumed>>
     /\ UNCHANGED rejects
 
 \* take_data: consume from the read cursor.  V(R) does not move
@@ -449,10 +456,15 @@ PeerLosesFrame ==
 \* past MaxDecompressBuf, or that fails to inflate at its
 \* CompressedFinal is discarded and counted in compression_resets;
 \* the link stays up (AX.25 2.2 C6.3.2), and a Normal frame that cut
-\* one off is delivered.
-SessionConsumes ==
+\* one off is delivered.  A well-behaved peer's (wb) batches
+\* always inflate.
+SessionConsumes(wb) ==
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ recv_buf[recv_head] = TRUE
+    \* The slot is free, with no PID, and the frame it held is the one
+    \* the session took last.
+    /\ recv_pid' = [recv_pid EXCEPT ![recv_head] = "Normal"]
+    /\ last_consumed' = recv_pid[recv_head]
     /\ LET pid == recv_pid[recv_head]
            next_head == (recv_head + 1) % window_size
            next_read == ModNext(recv_read)
@@ -474,7 +486,7 @@ SessionConsumes ==
                /\ AdvanceRecv
                /\ delivered' = delivered + 1
                /\ UNCHANGED <<link_state, decompress_buf,
-                               compression_resets, recv_pid>>
+                               compression_resets>>
 
            \* Normal frame while accumulating: the batch is cut off
            \* and lost, and the frame is delivered.  The link stays.
@@ -483,14 +495,14 @@ SessionConsumes ==
                /\ delivered' = delivered + 1
                /\ compression_resets' = compression_resets + 1
                /\ decompress_buf' = 0
-               /\ UNCHANGED <<link_state, recv_pid>>
+               /\ UNCHANGED link_state
 
            \* CompressedMore: accumulate, don't deliver.
         [] pid = "CompressedMore" /\ decompress_buf < MaxDecompressBuf ->
                /\ AdvanceRecv
                /\ decompress_buf' = decompress_buf + 1
                /\ UNCHANGED <<link_state, delivered,
-                               compression_resets, recv_pid>>
+                               compression_resets>>
 
            \* CompressedMore but overflow: the batch is lost.  The
            \* link stays.
@@ -498,7 +510,7 @@ SessionConsumes ==
                /\ AdvanceRecv
                /\ compression_resets' = compression_resets + 1
                /\ decompress_buf' = 0
-               /\ UNCHANGED <<link_state, delivered, recv_pid>>
+               /\ UNCHANGED <<link_state, delivered>>
 
            \* CompressedFinal: the batch is complete and delivered, or
            \* it does not inflate, or inflates past the bound, and is
@@ -508,9 +520,10 @@ SessionConsumes ==
                /\ decompress_buf' = 0
                /\ \/ /\ delivered' = delivered + 1
                      /\ UNCHANGED compression_resets
-                  \/ /\ compression_resets' = compression_resets + 1
+                  \/ /\ ~wb
+                     /\ compression_resets' = compression_resets + 1
                      /\ UNCHANGED delivered
-               /\ UNCHANGED <<link_state, recv_pid>>
+               /\ UNCHANGED link_state
 
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
@@ -536,7 +549,7 @@ PushRR ==
                     link_state, retry_count,
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
-                    delivered>>
+                    delivered, last_consumed>>
     /\ UNCHANGED rejects
 
 \* Push REJ: clears RR.
@@ -553,7 +566,7 @@ PushREJ ==
                     link_state, retry_count,
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
-                    delivered>>
+                    delivered, last_consumed>>
     /\ UNCHANGED rejects
 
 \* Drain outbox: link thread takes output frames.
@@ -569,7 +582,7 @@ DrainOutbox ==
                     link_state, retry_count,
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
-                    delivered>>
+                    delivered, last_consumed>>
     /\ UNCHANGED rejects
 
 \* ================================================================
@@ -590,7 +603,7 @@ Enquire ==
                     window_size, flow_state, reject_vars,
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
-                    delivered>>
+                    delivered, last_consumed>>
     /\ UNCHANGED rejects
 
 \* T3 expires: the link has been idle.
@@ -634,7 +647,7 @@ T1Expired ==
                     window_size, flow_state, reject_vars,
                     peer_vs, peer_va,
                     compression_resets, peer_in_batch,
-                    delivered>>
+                    delivered, last_consumed>>
     /\ UNCHANGED rejects
 
 \* Final response (RR/RNR with F=1): its N(R) is taken, and RNR sets
@@ -667,7 +680,7 @@ FinalResponse ==
                     window_size, reject_vars,
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
-                    delivered>>
+                    delivered, last_consumed>>
 
 \* ================================================================
 \* XID parameter negotiation
@@ -706,7 +719,7 @@ XidNegotiate ==
                     link_state, retry_count,
                     peer_vs, peer_va,
                     compression_resets, peer_in_batch,
-                    delivered, outbox_i, outbox_rr, outbox_other>>
+                    delivered, outbox_i, outbox_rr, outbox_other, last_consumed>>
     /\ UNCHANGED rejects
 
 \* ================================================================
@@ -729,6 +742,7 @@ ResetConnectedState(ws) ==
     /\ rejected_at' = 0
     /\ retry_count' = 0
     /\ decompress_buf' = 0
+    /\ last_consumed' = "None"
 
 \* Disconnected: user requests connection -> AwaitingConnection.
 ConnectRequest ==
@@ -743,7 +757,7 @@ ConnectRequest ==
                     window_size, flow_state, reject_vars,
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
-                    delivered>>
+                    delivered, last_consumed>>
     /\ UNCHANGED rejects
 
 \* Disconnected: peer sends SABM -> accept, enter Connected.
@@ -785,7 +799,7 @@ PeerDmWhileAwaiting ==
                     retry_count,
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
-                    delivered>>
+                    delivered, last_consumed>>
     /\ UNCHANGED rejects
 
 \* AwaitingConnection: T1 expires -> retry or give up.
@@ -804,7 +818,7 @@ AwaitingT1Expired ==
                     window_size, flow_state, reject_vars,
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
-                    delivered>>
+                    delivered, last_consumed>>
     /\ UNCHANGED rejects
 
 \* Connected: user requests disconnect -> AwaitingRelease.
@@ -822,7 +836,7 @@ DisconnectRequest ==
                     window_size, flow_state, reject_vars,
                     peer_vs, peer_va,
                     compression_resets, peer_in_batch,
-                    delivered>>
+                    delivered, last_consumed>>
     /\ UNCHANGED rejects
 
 \* Connected or TimerRecovery: peer sends DISC -> disconnect (SDL C4.5b
@@ -841,7 +855,7 @@ PeerDiscWhileConnected ==
                     retry_count,
                     peer_vs, peer_va,
                     compression_resets, peer_in_batch,
-                    delivered>>
+                    delivered, last_consumed>>
     /\ UNCHANGED rejects
 
 \* Connected or TimerRecovery: the peer's DM says it has no link with
@@ -859,7 +873,7 @@ PeerDmWhileConnected ==
                     retry_count,
                     peer_vs, peer_va,
                     compression_resets, peer_in_batch,
-                    delivered>>
+                    delivered, last_consumed>>
     /\ UNCHANGED rejects
 
 \* Connected or TimerRecovery: peer sends a SABME this link does not
@@ -878,7 +892,7 @@ PeerSabmeRefused ==
                     retry_count,
                     peer_vs, peer_va,
                     compression_resets, peer_in_batch,
-                    delivered>>
+                    delivered, last_consumed>>
     /\ UNCHANGED rejects
 
 \* Connected or TimerRecovery: peer sends SABM — link reset (Error F),
@@ -912,23 +926,23 @@ PeerResponseWhileRelease ==
                     retry_count,
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
-                    delivered>>
+                    delivered, last_consumed>>
     /\ UNCHANGED rejects
 
 \* ================================================================
 \* Next
 \* ================================================================
 
-Next ==
+NextFor(wb) ==
     \* Connected-mode data transfer
     \/ SendData
     \/ PeerAcks
     \/ PeerRej
     \/ PeerSendsRnr
     \/ PeerPolls
-    \/ PeerSendsIFrame
-    \/ PeerLosesFrame
-    \/ SessionConsumes
+    \/ PeerSendsIFrame(wb)
+    \/ PeerLosesFrame(wb)
+    \/ SessionConsumes(wb)
     \* Outbox
     \/ PushRR
     \/ PushREJ
@@ -953,17 +967,25 @@ Next ==
     \/ PeerSabmeRefused
     \/ PeerResponseWhileRelease
 
+Next == NextFor(FALSE)
+
 \* ================================================================
 \* Safety invariants
 \* ================================================================
 
+\* Each variable's type.  The bounds a count must keep are invariants of
+\* their own below, checked rather than assumed here (ukza-831.96.27).
 TypeOK ==
+    /\ tx_pending \in [0..(window_size - 1) -> BOOLEAN]
+    /\ tx_pid \in [0..(window_size - 1) -> PidTypes]
     /\ tx_low \in 0..(Modulus - 1)
     /\ tx_high \in 0..(Modulus - 1)
     /\ tx_head \in 0..(window_size - 1)
-    /\ outbox_i >= 0
-    /\ outbox_rr \in {0, 1}
-    /\ outbox_other >= 0
+    /\ outbox_i \in Nat
+    /\ outbox_rr \in Nat
+    /\ outbox_other \in Nat
+    /\ recv_buf \in [0..(window_size - 1) -> BOOLEAN]
+    /\ recv_pid \in [0..(window_size - 1) -> PidTypes]
     /\ recv_read \in 0..(Modulus - 1)
     /\ recv_high \in 0..(Modulus - 1)
     /\ recv_head \in 0..(window_size - 1)
@@ -972,13 +994,16 @@ TypeOK ==
     /\ reject_exception \in BOOLEAN
     /\ rejected_at \in 0..(Modulus - 1)
     /\ link_state \in LinkStates
-    /\ retry_count \in 0..MaxRetries
-    /\ rejects \in 0..MaxRetries
+    /\ retry_count \in Nat
+    /\ rejects \in Nat
     /\ peer_vs \in 0..(Modulus - 1)
     /\ peer_va \in 0..(Modulus - 1)
-    /\ decompress_buf \in 0..MaxDecompressBuf
-    /\ compression_resets >= 0
+    /\ decompress_buf \in Nat
+    /\ compression_resets \in Nat
     /\ peer_in_batch \in BOOLEAN
+    /\ delivered \in Nat
+    /\ total_events \in Nat
+    /\ last_consumed \in {"None"} \cup PidTypes
 
 \* Connected-mode invariants apply in Connected and TimerRecovery.
 ActiveLink == link_state \in {"Connected", "TimerRecovery"}
@@ -1041,45 +1066,46 @@ RxNoAliasing ==
 RejectAsksForVr ==
     ActiveLink /\ reject_exception => rejected_at = Vr
 
-\* TimerRecovery retry count never exceeds MaxRetries.
-RetryBounded ==
-    link_state = "TimerRecovery" => retry_count <= MaxRetries
+\* The retry count never exceeds N2.
+RetryBounded == retry_count <= MaxRetries
 
 \* A REJ is answered at once only MaxRetries times in a row.
 RejectsBounded == rejects <= MaxRetries
 
 \* ================================================================
-\* Compression safety invariants
+\* Compression safety invariants, numbered as the design doc's
 \* ================================================================
 
-\* decompress_buf is bounded by MaxDecompressBuf.
+\* 5. Bounded accumulation: decompress_buf never exceeds its bound.
 DecompressBufBounded ==
     decompress_buf <= MaxDecompressBuf
 
-\* decompress_buf is empty when link is not active.
-\* (Clean state on reset — invariant 7 from design doc.)
+\* 7. Clean state on reset: decompress_buf is empty when the link is
+\* not active.
 DecompressBufClearWhenInactive ==
     ~ActiveLink => decompress_buf = 0
 
-\* No partial delivery: delivered only increments when a complete batch
-\* (CompressedFinal) or a Normal frame is consumed.  This is enforced
-\* structurally by SessionConsumes — CompressedMore never increments
-\* delivered.  The invariant verifies the structural enforcement holds.
-\* (A partial batch that triggers reset does not increment delivered.)
+\* The frame at the read cursor, which SessionConsumes takes.
+HeadPid == recv_pid[recv_head]
 
-\* Well-behaved peer invariant: if the peer only sends valid batch
-\* sequences (CompressedMore* then CompressedFinal, or Normal), then
-\* no compression resets occur.  This is checked by constraining peer
-\* behavior in a separate config.
-\* WellBehavedNoReset == compression_resets = 0
+\* 1. No partial delivery: the session is handed data only for a
+\* Normal frame, in a batch or out of one, or for the CompressedFinal
+\* that completes a batch; a CompressedMore is never handed over on
+\* its own, and a batch that is lost hands over nothing of itself.
+NoPartialDelivery ==
+    [][delivered' # delivered =>
+        /\ SessionConsumes(FALSE)
+        /\ HeadPid \in {"Normal", "CompressedFinal"}]_vars
 
-\* PID preservation: occupied TX slots have a valid PID.
-\* (The PID set at SendData time is preserved through acknowledgment —
-\* TxAckUpTo only clears slots, never changes a live PID.)
-TxPidValid ==
-    ActiveLink =>
-        \A i \in 0..(window_size - 1) :
-            tx_pending[i] => tx_pid[i] \in PidTypes
+\* 3. A Normal frame taken inside a batch loses the batch, counted in
+\* compression_resets, and is delivered itself; the link stays up
+\* (AX.25 2.2 C6.3.2).
+InterleavingLosesTheBatch ==
+    [][SessionConsumes(FALSE) /\ HeadPid = "Normal" /\ decompress_buf > 0 =>
+        /\ link_state' = link_state
+        /\ compression_resets' = compression_resets + 1
+        /\ delivered' = delivered + 1
+        /\ decompress_buf' = 0]_vars
 
 SafetyInvariant ==
     /\ TypeOK
@@ -1098,8 +1124,6 @@ SafetyInvariant ==
     \* Compression invariants
     /\ DecompressBufBounded
     /\ DecompressBufClearWhenInactive
-    \* TX PID tracking
-    /\ TxPidValid
 
 \* Recovery ends only with nothing left unacknowledged (SDL C4.5b), so
 \* a peer that answers every enquiry and acknowledges nothing is given
@@ -1108,42 +1132,41 @@ RecoveryEndsAcknowledged ==
     [][link_state = "TimerRecovery" /\ link_state' = "Connected"
        => tx_low' = tx_high']_vars
 
+\* 10. A well-behaved peer never loses a batch: under WellBehavedSpec,
+\* whose peer sends no Normal frame inside a batch and whose batches
+\* inflate, with a bound no batch within MaxFrames events can reach
+\* (ax25_compress_well_behaved.cfg).
+WellBehavedNoReset == compression_resets = 0
+
 \* ================================================================
-\* Trace-extraction invariants (negated properties)
+\* Reachability witnesses
 \*
-\* Each is deliberately violable — TLC's counterexample trace becomes
-\* a concrete Rust test scenario.  Use ax25_compress_traces.cfg.
+\* Each says a compression path is never taken, and each has a
+\* configuration that expects TLC to find it taken: the path is
+\* reachable, and its trace is the one the Rust test of the same
+\* number replays.
 \* ================================================================
 
-\* Trace 1: "No compressed batch was ever delivered."
-\* Counterexample: a path through CompressedMore* → CompressedFinal → deliver.
+\* Trace 1: a compressed batch is delivered (ax25_compress_batch.cfg).
 Trace1_NoBatchDelivery ==
-    ~(delivered > 0 /\ compression_resets = 0 /\ decompress_buf = 0
-      /\ link_state \in {"Connected", "TimerRecovery"})
+    ~(last_consumed = "CompressedFinal" /\ compression_resets = 0)
 
-\* Trace 2: "No compression reset ever occurred."
-\* Counterexample: interleaving (Normal while accumulating) → reset.
+\* Trace 2: a Normal frame inside a batch loses the batch, and the link
+\* stays up (ax25_compress_interleave.cfg).
 Trace2_NoInterleavingReset ==
-    compression_resets = 0
+    ~(compression_resets > 0 /\ last_consumed = "Normal" /\ ActiveLink)
 
-\* Trace 3: "A batch was never lost with the link still up."
-\* Counterexample: MaxDecompressBuf+1 CompressedMore frames, or a
-\* CompressedFinal that fails to inflate, loses the batch; the link
-\* stays Connected with nothing delivered.
+\* Trace 3: a batch past the bound is lost, and the link stays up
+\* (ax25_compress_overflow.cfg).
 Trace3_NoOverflowReset ==
-    ~(compression_resets > 0 /\ link_state \in {"Connected", "TimerRecovery"}
-      /\ decompress_buf = 0 /\ delivered = 0)
+    ~(compression_resets > 0 /\ last_consumed = "CompressedMore"
+      /\ ActiveLink)
 
-\* Trace 4: "Disconnect never happened while decompress_buf was populated."
-\* Counterexample: accumulate, then disconnect — buf must be cleared.
+\* Trace 4: the link goes down mid-batch, which leaves decompress_buf
+\* empty (DecompressBufClearWhenInactive) (ax25_compress_disconnect.cfg).
 Trace4_DisconnectClearsDecompressBuf ==
     ~(link_state = "Disconnected" /\ compression_resets = 0
-      /\ delivered = 0 /\ decompress_buf = 0 /\ total_events > 3)
-
-\* Trace 5: "Multi-fragment batch with gap recovery."
-\* Counterexample: CompressedMore, gap (PeerLosesFrame), fill, CompressedFinal → deliver.
-Trace5_GapRecovery ==
-    ~(delivered > 0 /\ compression_resets = 0 /\ total_events >= 6)
+      /\ last_consumed = "CompressedMore")
 
 \* ================================================================
 \* Liveness
@@ -1155,5 +1178,9 @@ Trace5_GapRecovery ==
 \* Separate liveness spec needed.
 
 Spec == Init /\ [][Next]_vars
+
+\* The same link with a peer that sends no Normal frame inside a batch
+\* and whose batches inflate.
+WellBehavedSpec == Init /\ [][NextFor(TRUE)]_vars
 
 ====
