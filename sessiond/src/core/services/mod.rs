@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Service tasks: chat, APRS, mail forwarding, mail maintenance.
+//! Service tasks: chat, mail forwarding, mail maintenance.
 
 pub mod beacon;
 pub mod chat;

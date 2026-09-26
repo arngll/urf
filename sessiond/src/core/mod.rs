@@ -12,7 +12,7 @@
 //! - [`sessions`] — the session registry.
 //! - [`session`] — routing for incoming engine sessions.
 //! - [`monitor`] — frame monitor: decode-to-text, ring buffer, log.
-//! - [`services`] — chat, APRS, mail forwarding, mail maintenance.
+//! - [`services`] — chat, mail forwarding, mail maintenance.
 //! - [`events`] — shared event vocabulary.
 
 pub(crate) mod backoff;
