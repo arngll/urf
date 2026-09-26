@@ -134,7 +134,7 @@ impl G3ruh9600DemodBuilder {
     pub fn build(self) -> G3ruh9600Demod {
         let upsampled_rate = self.sample_rate * UPSAMPLE as f32;
         let timing = ZeroCrossing {
-            interp: PolyphaseInterpolator::new(UPSAMPLE, INTERP_TAPS, self.sample_rate),
+            interp: PolyphaseInterpolator::new(UPSAMPLE, INTERP_TAPS),
             phase: self.start_phase,
             phase_inc: BAUD_RATE_9600 / upsampled_rate,
             last_sample: 0.0,

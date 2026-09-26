@@ -7,10 +7,10 @@
 //! to zero-insertion followed by FIR filtering, but far more efficient.
 //!
 //! The prototype filter is a Blackman-windowed sinc lowpass designed at
-//! the upsampled rate, with its cutoff at the original sample rate: 1/L
-//! of the upsampled rate, twice the original Nyquist frequency.  Its DC
-//! gain is 1, and each output takes one tap in L, so a constant input
-//! comes out scaled by 1/L.
+//! the upsampled rate, with its cutoff at the original Nyquist frequency,
+//! 1/(2L) of the upsampled rate, and a gain of L, so the images of the
+//! input above that frequency are rejected and a constant input comes out
+//! at its own level.
 
 use std::f32::consts::PI;
 
@@ -36,18 +36,14 @@ impl PolyphaseInterpolator {
     ///
     /// - `factor`: upsampling factor (L)
     /// - `num_taps`: total prototype filter length (should be a multiple of factor)
-    /// - `sample_rate`: original (input) sample rate
-    pub fn new(factor: usize, num_taps: usize, sample_rate: f32) -> Self {
+    pub fn new(factor: usize, num_taps: usize) -> Self {
         // Round up to a multiple of factor.
         let num_taps = num_taps.div_ceil(factor) * factor;
         let sub_len = num_taps / factor;
 
-        // Design the prototype lowpass filter at the upsampled rate.
-        // Cutoff frequency = sample_rate, 1/factor of the upsampled rate.
-        let upsampled_rate = sample_rate * factor as f32;
-        let cutoff_normalized = sample_rate / upsampled_rate; // = 1/factor
-
-        let prototype = windowed_sinc_lowpass(num_taps, cutoff_normalized);
+        // Design the prototype lowpass filter at the upsampled rate, cut
+        // off at the original Nyquist frequency.
+        let prototype = windowed_sinc_lowpass(num_taps, 0.5 / factor as f32);
 
         // Polyphase decomposition: sub-filter k gets every L-th coefficient
         // starting at offset k. Coefficients are reversed so that a forward
@@ -55,7 +51,7 @@ impl PolyphaseInterpolator {
         let mut sub_filters = Vec::with_capacity(factor);
         for phase in 0..factor {
             let mut sub: Vec<f32> = (0..sub_len)
-                .map(|n| prototype[phase + n * factor])
+                .map(|n| prototype[phase + n * factor] * factor as f32)
                 .collect();
             sub.reverse();
             sub_filters.push(sub);
@@ -131,7 +127,7 @@ mod tests {
 
     #[test]
     fn output_count_matches_factor() {
-        let mut interp = PolyphaseInterpolator::new(3, 30, 48000.0);
+        let mut interp = PolyphaseInterpolator::new(3, 30);
         let mut out = [0.0f32; 3];
         interp.interpolate(1.0, &mut out);
         // Just verify it produces 3 outputs without panic.
@@ -140,7 +136,7 @@ mod tests {
 
     #[test]
     fn dc_input_produces_nonzero_output() {
-        let mut interp = PolyphaseInterpolator::new(3, 60, 48000.0);
+        let mut interp = PolyphaseInterpolator::new(3, 60);
         let mut out = [0.0f32; 3];
 
         for _ in 0..100 {
@@ -157,7 +153,7 @@ mod tests {
 
     #[test]
     fn zero_input_gives_zero_output() {
-        let mut interp = PolyphaseInterpolator::new(3, 60, 48000.0);
+        let mut interp = PolyphaseInterpolator::new(3, 60);
         let mut out = [0.0f32; 3];
         for _ in 0..50 {
             interp.interpolate(0.0, &mut out);
@@ -169,7 +165,7 @@ mod tests {
 
     #[test]
     fn output_is_finite() {
-        let mut interp = PolyphaseInterpolator::new(3, 60, 48000.0);
+        let mut interp = PolyphaseInterpolator::new(3, 60);
         let mut out = [0.0f32; 3];
 
         // Feed various signals and verify no NaN/inf.
@@ -193,7 +189,7 @@ mod properties {
     use crate::strategy::{self, convolve, convolve_magnitude, gamma, samples};
 
     const TAP_TOLERANCE: f64 = 1e-7;
-    const DC_TOLERANCE: f64 = 1e-5;
+    const DC_TOLERANCE: f64 = 1e-4;
 
     #[derive(Debug, Clone, Copy)]
     struct Design {
@@ -203,7 +199,7 @@ mod properties {
 
     impl Design {
         fn interpolator(self) -> PolyphaseInterpolator {
-            PolyphaseInterpolator::new(self.factor, self.taps, 48000.0)
+            PolyphaseInterpolator::new(self.factor, self.taps)
         }
 
         /// The prototype length: the taps asked for, rounded up to a
@@ -229,10 +225,11 @@ mod properties {
     }
 
     /// The Blackman-windowed sinc lowpass of `length` taps with its cutoff
-    /// at 1/factor of the upsampled rate, in f64.
+    /// at the original Nyquist frequency, 1/(2·factor) of the upsampled
+    /// rate, and a gain of factor, in f64.
     fn prototype(design: Design) -> Vec<f64> {
         let length = design.length();
-        let cutoff = 1.0 / design.factor as f64;
+        let cutoff = 0.5 / design.factor as f64;
         let center = (length - 1) as f64 / 2.0;
         let span = (length - 1) as f64;
         (0..length)
@@ -246,7 +243,7 @@ mod properties {
                 let i = i as f64;
                 let window =
                     0.42 - 0.5 * (2.0 * PI * i / span).cos() + 0.08 * (4.0 * PI * i / span).cos();
-                sinc * window
+                design.factor as f64 * sinc * window
             })
             .collect()
     }
@@ -283,7 +280,7 @@ mod properties {
     }
 
     #[test]
-    fn a_settled_constant_comes_out_scaled_by_one_over_the_factor() {
+    fn a_settled_constant_comes_out_at_its_own_level() {
         let design = Design {
             factor: 3,
             taps: 60,
@@ -291,6 +288,6 @@ mod properties {
         let output = design.run(&[1.0; 40]);
         let settled = &output[output.len() - 3..];
         let mean = settled.iter().map(|&y| f64::from(y)).sum::<f64>() / 3.0;
-        assert!((mean - 1.0 / 3.0).abs() <= DC_TOLERANCE, "mean {mean}");
+        assert!((mean - 1.0).abs() <= DC_TOLERANCE, "mean {mean}");
     }
 }

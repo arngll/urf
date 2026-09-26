@@ -83,11 +83,10 @@ space, sample by sample, never decides space.
 **Polyphase interpolator** (factor 2 to 5, 12 to 96 taps). The output
 is the input with factor - 1 zeros after each sample, filtered by the
 prototype: a Blackman-windowed sinc computed in f64 with its cutoff at
-1/factor of the upsampled rate, the original sample rate. Each output
-is within γ_S·Σ|h||x| + 1e-7·Σ|x| of it, S taps a sub-filter. The
-prototype's DC gain is 1, so a settled constant comes out scaled by
-1/factor, within 1e-5 at factor 3. Whether the cutoff belongs at half
-the original rate, with gain L, is timberwolf-z1r.53.
+the original Nyquist frequency, 1/(2·factor) of the upsampled rate, and
+a gain of factor. Each output is within γ_S·Σ|h||x| + 1e-7·Σ|x| of it,
+S taps a sub-filter. A settled constant comes out at its own level,
+within 1e-4 at factor 3.
 
 **Correlator** (windows of 8 to 80 samples at 9600, 22050, 44100 and
 48000 Hz). Each output is the mark tone's power minus the space tone's
