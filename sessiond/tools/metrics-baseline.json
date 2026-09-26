@@ -1,6 +1,6 @@
 {
   "analyzer": "rust-stats-generator 0.1.0",
-  "exact_clone_blocks": 47,
+  "exact_clone_blocks": 46,
   "functions": [
     {
       "code_lines": 9,
@@ -22353,7 +22353,7 @@
       "code_lines": 66,
       "cognitive_complexity": 17,
       "containing_type": "",
-      "cyclomatic_complexity": 33,
+      "cyclomatic_complexity": 34,
       "file": "config/kdl_parse.rs",
       "name": "parse_mail_config",
       "root": "src"
@@ -29148,7 +29148,7 @@
       "code_lines": 38,
       "cognitive_complexity": 7,
       "containing_type": "impl ForwardEngine",
-      "cyclomatic_complexity": 7,
+      "cyclomatic_complexity": 8,
       "file": "mail/engine.rs",
       "name": "build_tx_queue",
       "root": "src"
@@ -29218,9 +29218,9 @@
     },
     {
       "code_lines": 56,
-      "cognitive_complexity": 6,
+      "cognitive_complexity": 8,
       "containing_type": "impl ForwardEngine",
-      "cyclomatic_complexity": 8,
+      "cyclomatic_complexity": 10,
       "file": "mail/engine.rs",
       "name": "receive_message",
       "root": "src"
@@ -29677,9 +29677,9 @@
     },
     {
       "code_lines": 64,
-      "cognitive_complexity": 22,
+      "cognitive_complexity": 23,
       "containing_type": "impl Em",
-      "cyclomatic_complexity": 19,
+      "cyclomatic_complexity": 20,
       "file": "mail/fbb/b2.rs",
       "name": "parse",
       "root": "src"
@@ -37932,7 +37932,7 @@
       "code_lines": 7,
       "cognitive_complexity": 0,
       "containing_type": "impl Handle",
-      "cyclomatic_complexity": 4,
+      "cyclomatic_complexity": 5,
       "file": "store/message/handle.rs",
       "name": "open",
       "root": "src"
