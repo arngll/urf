@@ -51,6 +51,11 @@ Where LinBPQ's BBS has the command its name and replies are LinBPQ's
   says `Message #N Unheld`, `was not held` or `not found` for each, as
   LinBPQ's `UH` does.  Both take up to sixteen lists, so `UH 1 2 3`
   reads as LinBPQ reads it (usrv-6so.218.1).
+- `FWD <partner> NOW` calls the partner at once, and says `Forwarding
+  Started`, `Already Connected`, `BBS X not found` or `Start Forwarding
+  failed`, as LinBPQ's `FWD BBSCALL NOW` does (usrv-6so.218.2).  The
+  interval and flag forms of LinBPQ's `FWD` are not taken: they would
+  change configuration from the prompt.
 
 ## Code Locations
 

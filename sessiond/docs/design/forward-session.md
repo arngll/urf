@@ -59,6 +59,13 @@ The forward task responds to `ForwardCommand` variants:
 - `RoutePending` — route what the engine has not yet considered
 - `ConfirmSent` — mark a message as delivered to a partner
 - `RunHousekeeping` — a housekeeping run now
+- `ForwardNow` — call a partner at once, the sysop's `FWD <partner> NOW`:
+  whatever its interval, its queue or its enabled flag, as LinBPQ's
+  menu command overrides them (`StartForwarding`, `BBSUtilities.c`
+  7770-7800), unless a session to it is still running.  The task keeps
+  each partner's running session, and a timer tick or a new message
+  does not start a second one to a partner already being forwarded to
+  (usrv-6so.218.2).
 - `Reached`, `SessionEnded` — what a session reports back
 - `Offer`, `IsPartner`, `Partners`, `Partner` — what the BBS and the
   admin pages ask about partners
@@ -118,6 +125,8 @@ standard Handle pattern:
 - `route_pending()` — route what has not been considered
 - `confirm_sent(msg_id, remote)` — mark an outgoing message delivered
 - `run_housekeeping()` — a housekeeping run now
+- `forward_now(remote)` — call a partner now; answers started, already
+  forwarding, not a partner, or failed
 - `reached(remote)`, `session_ended(remote, destinations, outcome)` —
   what a session reports
 - `offer(remote)`, `is_partner(remote)` — what the BBS asks when a

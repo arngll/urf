@@ -86,6 +86,7 @@ pub(crate) enum Called {
     Started,
     AlreadyForwarding,
     NotAPartner,
+    Failed,
 }
 
 /// Cloneable handle for sending commands to the forward task.

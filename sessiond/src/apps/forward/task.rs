@@ -161,7 +161,7 @@ impl ForwardTask {
                     self.route_pending();
                     if self.engine.remote_count() > 0 {
                         for remote in self.engine.timer_tick(Duration::from_secs(60), self.clock.now()) {
-                            self.spawn_session(&remote);
+                            self.spawn_session(&remote, false);
                         }
                     }
                 }
@@ -170,7 +170,7 @@ impl ForwardTask {
         log::info!("Forward task shutting down");
     }
 
-    fn housekeep(&self, now: Timestamp) -> HousekeepingResult {
+    fn housekeep(&mut self, now: Timestamp) -> HousekeepingResult {
         let result = self.engine.run_housekeeping(&self.messages, &self.hk_config, now);
         if let Err(e) = self.hadr.discard_stale(now, hadr::STALE_AFTER) {
             log::error!("Housekeeping: discarding stale forwarding history: {e}");
@@ -179,7 +179,7 @@ impl ForwardTask {
         result
     }
 
-    fn broadcast_white_pages(&self, now: Timestamp) {
+    fn broadcast_white_pages(&mut self, now: Timestamp) {
         if !self.wp_enabled || self.wp_broadcast_to.is_empty() {
             return;
         }
@@ -191,15 +191,19 @@ impl ForwardTask {
                 return;
             }
         };
+        let mut created = Vec::new();
         for to in &self.wp_broadcast_to {
             let (header, text) = logic::broadcast_message(&self.my_id, to, &body, now);
             match self.messages.create_message(header, &text) {
                 Ok(id) => {
                     log::info!("Housekeeping: White Pages broadcast to {to} is message {id}");
-                    self.route(id);
+                    created.push(id);
                 }
                 Err(e) => log::error!("Housekeeping: White Pages broadcast to {to}: {e}"),
             }
+        }
+        for id in created {
+            self.route(id);
         }
         if let Err(e) = self.wp.clear_changed() {
             log::error!("Housekeeping: clearing the White Pages changed flags: {e}");
@@ -339,18 +343,25 @@ impl ForwardTask {
         if self.engine.remote_config(&remote).is_none() {
             return Called::NotAPartner;
         }
-        if self.sessions.get(&remote).is_some_and(|session| !session.is_finished()) {
+        if self.forwarding_to(&remote) {
             return Called::AlreadyForwarding;
         }
-        Called::Started
+        if self.spawn_session(&remote, true) { Called::Started } else { Called::Failed }
     }
 
-    fn spawn_session(&self, remote: &station::Id) {
+    fn forwarding_to(&self, remote: &station::Id) -> bool {
+        self.sessions.get(remote).is_some_and(|session| !session.is_finished())
+    }
+
+    fn spawn_session(&mut self, remote: &station::Id, forced: bool) -> bool {
+        if self.forwarding_to(remote) {
+            return false;
+        }
         // Verify the remote is still configured, and take how it is
         // reached from the same place its callsign comes from.
         let Some(config) = self.engine.remote_config(remote).cloned() else {
             log::warn!("Forward: unknown remote {remote}");
-            return;
+            return false;
         };
         let mut dst = remote.clone();
 
@@ -359,21 +370,22 @@ impl ForwardTask {
             Ok(q) => q,
             Err(e) => {
                 log::error!("Forward[{remote}]: store error building TX queue: {e}");
-                return;
+                return false;
             }
         };
-        if tx_queue.is_empty()
+        if !forced
+            && tx_queue.is_empty()
             && (config.abtp.is_some() || !self.engine.reverse_due(remote, self.clock.now()))
         {
             log::debug!("Forward[{remote}]: no messages for {dst}, skipping");
-            return;
+            return false;
         }
 
         if let Some(abtp) = &config.abtp {
             let dst = abtp.id.clone().unwrap_or_else(|| remote.clone());
             log::info!("ABTP[{remote}]: initiating session to {dst} ({} messages)", tx_queue.len());
             let called = endpoint(&config.via, dst, &self.my_id);
-            tokio::spawn(super::run_abtp_session(
+            let session = tokio::spawn(super::run_abtp_session(
                 self.connector.clone(),
                 self.handle.clone(),
                 self.my_id.clone(),
@@ -384,7 +396,8 @@ impl ForwardTask {
                     tx_queue,
                 },
             ));
-            return;
+            self.sessions.insert(remote.clone(), session);
+            return true;
         }
 
         // Get connect script.
@@ -401,7 +414,7 @@ impl ForwardTask {
                         log::warn!(
                             "Forward[{remote}]: script names an invalid call '{first_call}': {e}"
                         );
-                        return;
+                        return false;
                     }
                 }
             }
@@ -415,7 +428,7 @@ impl ForwardTask {
         );
 
         let called = endpoint(&config.via, dst, &self.my_id);
-        tokio::spawn(super::run_forward_session(
+        let session = tokio::spawn(super::run_forward_session(
             self.connector.clone(),
             self.handle.clone(),
             remote.clone(),
@@ -424,6 +437,8 @@ impl ForwardTask {
             tx_queue,
             self.clock.now(),
         ));
+        self.sessions.insert(remote.clone(), session);
+        true
     }
 
     /// Route everything the engine has not yet considered.
@@ -449,7 +464,7 @@ impl ForwardTask {
     }
 
     /// Route a newly received message to forward partners.
-    fn route(&self, msg_id: message::Id) {
+    fn route(&mut self, msg_id: message::Id) {
         let hdr = match self.messages.get_header(msg_id) {
             Ok(Some(hdr)) => hdr,
             Ok(None) => return,
@@ -478,7 +493,7 @@ impl ForwardTask {
         };
         for remote in queued {
             if self.engine.remote_config(&remote).is_some_and(|cfg| cfg.send_new) {
-                self.spawn_session(&remote);
+                self.spawn_session(&remote, false);
             }
         }
     }
@@ -788,7 +803,6 @@ mod tests {
         call.ok().flatten().map(|(endpoint, _far)| endpoint)
     }
 
-    #[ignore = "usrv-6so.218.2"]
     #[tokio::test]
     async fn a_partner_is_called_at_once_when_the_sysop_says_so_and_only_once() {
         use crate::types::config::ForwardRemoteConfig;
