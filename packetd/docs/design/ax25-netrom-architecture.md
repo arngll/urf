@@ -2874,9 +2874,11 @@ speaks on one: a master's frames say so by clearing the low reserved bit
 of their source SSID byte (`Frame::from_dama_master`, Linux's
 `AX25_DAMA_FLAG`).  From then on the link holds what it would send until
 a poll, a command frame with P set, comes from the master on this link
-or on another of the port's; the turn sends the answer first, then the
-data, then what the master has not acknowledged.  T1 says nothing under
-a master, the poll being what sends again; T2 still builds the
+or on another of the port's; the turn sends the answer first, then what
+the master has not acknowledged, from V(A) in N(S) order, then the new
+data, as Linux's `ax25_ds_enquiry_response` requeues the unacknowledged
+frames ahead of what is still to go (ukza-831.96.45).  T1 says nothing
+under a master, the poll being what sends again; T2 still builds the
 acknowledgment it owes, which waits for a turn; and T3 expiring means
 the master stopped polling, so the link ends, as it does after N2 turns
 in which the master acknowledged nothing.

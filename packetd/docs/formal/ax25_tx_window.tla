@@ -20,13 +20,10 @@
 \*   DrainOutbox — link thread takes output frames
 \*
 \* Not modeled here, and why (ukza-48x):
-\*   resend_unacknowledged's skip -- Retransmit re-queues every
-\*     unacknowledged frame, where the code skips one already in the
-\*     outbox.  Telling those apart needs the outbox as a sequence,
-\*     which is ax25_outbox.  Counts over-approximate it, which is
-\*     safe for the invariants stated here.
-\*   answer_first -- a reordering of the outbox, which counts cannot
-\*     express at all.  Modeled in ax25_outbox.
+\*   a DAMA turn -- it sends every unacknowledged frame in N(S)
+\*     order in place of any copy already in the outbox, after the
+\*     outbox's answers: an order, and which frames are queued, which
+\*     counts cannot express.  Modeled in ax25_outbox.
 \*   the frame lifetime guard -- is_full has a second bound under it
 \*     (guard_lifetime, tx_window.rs).  It only ever makes the window
 \*     smaller, so SendWindowBounded holds either way; the guard is

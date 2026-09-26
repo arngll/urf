@@ -1870,6 +1870,31 @@ fn data(text: &'static [u8]) -> Event {
     Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(text))
 }
 
+/// What the answer to a master's poll says: an RR with F set,
+/// acknowledging `nr`.
+fn poll_answered(nr: u8) -> (ControlField, Vec<u8>) {
+    (
+        ControlField::S {
+            kind: SupervisoryKind::Rr,
+            nr: Seq::new(nr, Modulus::Mod8).unwrap(),
+            poll_final: PollFinal::Final(Final::Final),
+        },
+        vec![],
+    )
+}
+
+/// What our I frame `ns` says, acknowledging nothing of the master's.
+fn our_text(ns: u8, text: &[u8]) -> (ControlField, Vec<u8>) {
+    (
+        ControlField::I {
+            ns: Seq::new(ns, Modulus::Mod8).unwrap(),
+            nr: Seq::zero(Modulus::Mod8),
+            poll: Poll::NoPoll,
+        },
+        text.to_vec(),
+    )
+}
+
 #[test]
 fn a_link_under_a_dama_master_holds_what_it_sends_until_a_poll() {
     let (link, mut ctx) = under_master();
@@ -1919,6 +1944,20 @@ fn a_link_under_a_dama_master_holds_what_it_sends_until_a_poll() {
     // The turn is over: what comes after waits for the next poll.
     let (link, effects) = link.handle(&mut ctx, data(b"three"));
     assert!(effects.transmit.is_empty() && link.holding());
+}
+
+#[test]
+fn a_turn_sends_what_the_master_has_not_acknowledged_before_new_data() {
+    let (link, mut ctx) = under_master();
+    let (link, _) = link.handle(&mut ctx, data(b"one"));
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(poll(0)));
+    let (link, _) = link.handle(&mut ctx, data(b"two"));
+    let (_link, effects) = link.handle(&mut ctx, Event::FrameReceived(poll(0)));
+    assert_eq!(
+        said(&effects.transmit),
+        vec![poll_answered(0), our_text(0, b"one"), our_text(1, b"two")],
+        "the answer, then every frame from V(A) in N(S) order, as Linux's ax25_ds_enquiry_response requeues them"
+    );
 }
 
 /// The master's I frame `ns`, unpolled, acknowledging nothing of ours.
@@ -1977,13 +2016,13 @@ fn a_frame_the_session_takes_under_a_master_waits_for_the_turn() {
             (
                 ControlField::I {
                     ns: Seq::zero(Modulus::Mod8),
-                    nr: Seq::zero(Modulus::Mod8),
+                    nr: Seq::new(4, Modulus::Mod8).unwrap(),
                     poll: Poll::NoPoll,
                 },
                 b"one".to_vec()
             ),
         ],
-        "the poll's turn has the RNR held, its answer, then the data"
+        "the poll's turn has the RNR held, its answer, then the data, whose N(R) is V(R) when the turn sends it"
     );
 }
 

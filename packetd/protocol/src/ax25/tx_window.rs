@@ -292,40 +292,36 @@ impl TransmitWindow {
         }
     }
 
-    /// Drain the output queue — returns all frames for transmission.
-    /// Send again every frame from V(A) that is not already waiting to
-    /// go, which is what a DAMA master's poll asks for: how many went
-    /// again (ukza-aqi.23).
-    pub(crate) fn resend_unacknowledged(
+    /// A DAMA master's turn (ukza-aqi.23): what answers its poll, then
+    /// every piece from V(A) in N(S) order, as Linux's
+    /// `ax25_ds_enquiry_response` requeues them ahead of what is still
+    /// to go; and how many of those pieces go again, having no copy
+    /// already waiting to go.
+    pub(crate) fn turn(
         &mut self,
         local: station::Id,
         remote: station::Id,
         vr: Seq,
-    ) -> usize {
-        let again: Vec<Frame> = self
+    ) -> (Vec<Frame>, usize) {
+        let queued: Vec<Seq> = self.outbox.iter().filter_map(iframe_ns).collect();
+        self.outbox.retain(|f| iframe_ns(f).is_none());
+        let again = self
             .unacked
             .held()
-            .filter(|(ns, _)| !self.outbox.iter().any(|f| iframe_ns(f) == Some(*ns)))
+            .filter(|(ns, _)| !queued.contains(ns))
+            .count();
+        let pieces: Vec<Frame> = self
+            .unacked
+            .held()
             .map(|(ns, piece)| Self::iframe(local, remote, vr, ns, piece))
             .collect();
-        let count = again.len();
-        for iframe in again {
-            self.push(iframe);
+        for iframe in pieces {
+            self.push_iframe(iframe);
         }
-        count
+        (self.take_frames(), again)
     }
 
-    /// Put what answers a poll before what uses the turn: a DAMA
-    /// master is answered first, and its turn then holds the data
-    /// (ukza-aqi.23).
-    pub(crate) fn answer_first(&mut self) {
-        let (answers, data): (Vec<Frame>, Vec<Frame>) = std::mem::take(&mut self.outbox)
-            .into_iter()
-            .partition(|f| iframe_ns(f).is_none());
-        self.outbox = answers;
-        self.outbox.extend(data);
-    }
-
+    /// Drain the output queue — returns all frames for transmission.
     pub(crate) fn take_frames(&mut self) -> Vec<Frame> {
         std::mem::take(&mut self.outbox)
     }

@@ -18,11 +18,12 @@
 \*
 \* What is modeled here rather than in ax25_tx_window (ukza-48x):
 \* anything that needs the outbox to be a sequence -- the order of
-\* what is in it, and which frames are already queued.  That is
-\* ResendUnacknowledged's skip, AnswerFirst's reordering for a DAMA
-\* master, and the F bit that exempts a poll answer from
-\* suppression.  ax25_tx_window abstracts the outbox to counts and
-\* cannot state any of them.
+\* what is in it, and which frames are already queued.  That is a
+\* DAMA master's turn, which answers first and then sends every
+\* unacknowledged frame in N(S) order in place of any copy queued,
+\* and the F bit that exempts a poll answer from suppression.
+\* ax25_tx_window abstracts the outbox to counts and cannot state
+\* any of them.
 \*
 \* To check: tlc -deadlock -config ax25_outbox.cfg ax25_outbox
 
@@ -65,10 +66,11 @@ VARIABLES
     window_size,            \* Negotiated window
     outbox,                 \* Sequence of [type, nr] records
     transmitted,            \* Count of frames drained to wire
+    turn,                   \* What the step just taken sent as a DAMA turn
     total_events
 
 vars == <<vs, va, vr, pending_count, window_size,
-          outbox, transmitted, total_events>>
+          outbox, transmitted, turn, total_events>>
 
 \* ================================================================
 \* Outbox helpers
@@ -83,12 +85,7 @@ IEntry(ns_val, nr) == [type |-> "I", nr |-> nr, ns |-> ns_val, fin |-> FALSE]
 FinalRR(nr) == [type |-> "RR", nr |-> nr, ns |-> NoNs, fin |-> TRUE]
 
 \* Filter: keep entries NOT matching a predicate.
-FilterOut(seq, pred(_)) ==
-    LET keep == {i \in 1..Len(seq) : ~pred(seq[i])}
-    IN  [j \in 1..Cardinality(keep) |->
-            LET sorted == CHOOSE s \in [1..Cardinality(keep) -> keep] :
-                \A a, b \in 1..Cardinality(keep) : a < b => s[a] < s[b]
-            IN seq[sorted[j]]]
+FilterOut(seq, pred(_)) == SelectSeq(seq, LAMBDA e : ~pred(e))
 
 \* Predicate: entry is an RR.
 IsRR(e) == e.type = "RR"
@@ -151,11 +148,16 @@ Init ==
     /\ window_size \in 1..MaxWindowSize
     /\ outbox = <<>>
     /\ transmitted = 0
+    /\ turn = <<>>
     /\ total_events = 0
 
 \* ================================================================
 \* Actions
 \* ================================================================
+
+\* A step that is not a turn sent none: `turn` is what the step just
+\* taken sent as one, so that no state remembers an earlier turn.
+NoTurn == turn' = <<>>
 
 \* Send data: produce an I-frame with piggybacked N(R) = V(R).
 SendData ==
@@ -167,6 +169,7 @@ SendData ==
     /\ outbox' = PushI(outbox, vs, vr)
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<va, vr, window_size, transmitted>>
+    /\ NoTurn
 
 \* Receive I-frame from peer: advance V(R), queue an RR ack.
 \* (Simplified: no recv_window, just V(R) advance and ack.)
@@ -178,6 +181,7 @@ PeerSendsFrame ==
     /\ outbox' = PushRR(outbox, ModNext(vr))
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<vs, va, pending_count, window_size, transmitted>>
+    /\ NoTurn
 
 \* Peer acks our frames: advance V(A).
 PeerAcks ==
@@ -194,6 +198,7 @@ PeerAcks ==
            /\ va' = nr
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<vs, vr, window_size, outbox, transmitted>>
+    /\ NoTurn
 
 \* Out-of-order frame: produce REJ instead of RR.
 ProduceREJ ==
@@ -202,6 +207,7 @@ ProduceREJ ==
     /\ outbox' = PushREJ(outbox, vr)
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<vs, va, vr, pending_count, window_size, transmitted>>
+    /\ NoTurn
 
 \* Peer busy: produce RNR.
 ProduceRNR ==
@@ -210,6 +216,7 @@ ProduceRNR ==
     /\ outbox' = PushRNR(outbox, vr)
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<vs, va, vr, pending_count, window_size, transmitted>>
+    /\ NoTurn
 
 \* Produce a standalone RR (e.g., T2 expiry, ack_pending).
 ProduceRR ==
@@ -218,6 +225,7 @@ ProduceRR ==
     /\ outbox' = PushRR(outbox, vr)
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<vs, va, vr, pending_count, window_size, transmitted>>
+    /\ NoTurn
 
 \* A DAMA master polls: the answer is an RR with F set.
 AnswerPoll ==
@@ -226,39 +234,31 @@ AnswerPoll ==
     /\ outbox' = PushFinalRR(outbox, vr)
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<vs, va, vr, pending_count, window_size, transmitted>>
+    /\ NoTurn
 
-\* T1 expiry under a DAMA master, and REJ recovery: every
-\* unacknowledged I-frame not already queued goes in again
-\* (resend_unacknowledged, tx_window.rs).  One push per frame, each
-\* applying the same suppression a first send would.
-RECURSIVE ResendFrom(_, _, _)
-ResendFrom(ob, k, n) ==
+\* The unacknowledged frames from V(A), the first k of n, pushed in
+\* N(S) order, each applying the suppression a first send would.
+RECURSIVE PushPieces(_, _, _)
+PushPieces(ob, k, n) ==
     IF k >= n
     THEN ob
-    ELSE LET ns_val == ModAdd(va, k)
-             queued == \E i \in 1..Len(ob) :
-                 ob[i].type = "I" /\ ob[i].ns = ns_val
-         IN ResendFrom(IF queued THEN ob ELSE PushI(ob, ns_val, vr),
-                       k + 1, n)
+    ELSE PushPieces(PushI(ob, ModAdd(va, k), vr), k + 1, n)
 
-ResendUnacknowledged ==
+\* A DAMA master's poll, on this link or on another of the port's,
+\* is the turn (turn, tx_window.rs): the answer to a poll on this
+\* link, then every unacknowledged frame from V(A) in N(S) order in
+\* place of any copy already queued, all transmitted together.
+Turn ==
     /\ total_events < MaxFrames
-    /\ pending_count > 0
-    /\ LET ob == ResendFrom(outbox, 0, pending_count)
-       IN /\ Len(ob) <= MaxOutbox
-          /\ outbox' = ob
+    /\ \E own \in BOOLEAN :
+        LET polled == IF own THEN PushFinalRR(outbox, vr) ELSE outbox
+            answers == SelectSeq(polled, LAMBDA e : e.type # "I")
+            sent == PushPieces(answers, 0, pending_count)
+        IN /\ turn' = sent
+           /\ transmitted' = transmitted + Len(sent)
+    /\ outbox' = <<>>
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, transmitted>>
-
-\* A DAMA master's poll: what answers it goes before what uses the
-\* turn (answer_first, tx_window.rs).  A reordering, not a push.
-AnswerFirst ==
-    /\ total_events < MaxFrames
-    /\ outbox # <<>>
-    /\ outbox' = SelectSeq(outbox, LAMBDA e : e.type # "I")
-                  \o SelectSeq(outbox, LAMBDA e : e.type = "I")
-    /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, transmitted>>
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size>>
 
 \* Link thread drains the outbox: all queued frames transmitted.
 DrainOutbox ==
@@ -267,6 +267,7 @@ DrainOutbox ==
     /\ outbox' = <<>>
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<vs, va, vr, pending_count, window_size>>
+    /\ NoTurn
 
 \* ================================================================
 \* Next
@@ -280,8 +281,7 @@ Next ==
     \/ ProduceRNR
     \/ ProduceRR
     \/ AnswerPoll
-    \/ ResendUnacknowledged
-    \/ AnswerFirst
+    \/ Turn
     \/ DrainOutbox
 
 \* ================================================================
@@ -321,20 +321,31 @@ AtMostOneRR ==
 \* and V(R) only advances, so an RR that outlives an I-frame was
 \* pushed after it and acknowledges at least as much.
 \*
-\* Stated over the whole outbox rather than over position, because
-\* AnswerFirst reorders it and position then says nothing about
-\* which was pushed first.  The earlier positional form broke the
-\* moment AnswerFirst was modeled: an I-frame and a later RR with
-\* the same N(R) were reordered to put the RR first, which that
-\* form read as a superseded RR (ukza-48x).  An F-set RR is exempt
-\* here as it is in the suppression: it answers a poll, which no
-\* I-frame does.
+\* Stated over the whole outbox rather than over position.  The
+\* positional form broke when a DAMA turn reordered the outbox in
+\* place: an I-frame and a later RR with the same N(R) were
+\* reordered to put the RR first, which that form read as a
+\* superseded RR (ukza-48x).  An F-set RR is exempt here as it is in
+\* the suppression: it answers a poll, which no I-frame does.
 NoStaleRR ==
     \A i, j \in 1..Len(outbox) :
         /\ outbox[i].type = "RR"
         /\ ~outbox[i].fin
         /\ outbox[j].type = "I"
         => LagsVr(outbox[i].nr) <= LagsVr(outbox[j].nr)
+
+\* A turn answers before it sends data: nothing follows an I-frame
+\* but I-frames.
+TurnAnswersFirst ==
+    \A i, j \in 1..Len(turn) :
+        i < j /\ turn[i].type = "I" => turn[j].type = "I"
+
+\* A turn's I-frames go in N(S) order from V(A), which a turn leaves
+\* as it was (ukza-831.96.45), as Linux's ax25_ds_enquiry_response
+\* requeues the unacknowledged frames ahead of the new ones.
+TurnInOrder ==
+    LET is == SelectSeq(turn, LAMBDA e : e.type = "I")
+    IN  \A k \in 1..Len(is) : is[k].ns = ModAdd(va, k - 1)
 
 \* RNR is never removed by suppression.
 \* (Structural: PushI/PushRR/PushREJ only filter IsRR entries.)
@@ -350,6 +361,8 @@ SafetyInvariant ==
     /\ PendingCountMatchesWindow
     /\ AtMostOneRR
     /\ NoStaleRR
+    /\ TurnAnswersFirst
+    /\ TurnInOrder
 
 \* ================================================================
 \* Spec

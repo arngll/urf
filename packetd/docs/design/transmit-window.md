@@ -58,7 +58,8 @@ from `low` to `high` with no holes, since acknowledgment advances
   before N(R) go, V(A) is N(R)
 - `retransmit_one` — the piece whose number is N(S), by `held()`
 - `retransmit_from` — the pieces from N(R) on, by `held()` (REJ)
-- `resend_unacknowledged` — every piece not already in the outbox
+- `turn` — a DAMA master's turn: the outbox's answers, then every
+  piece from V(A) in N(S) order in place of any copy queued
 
 ## Fields That Move from Connected to TransmitWindow
 
@@ -105,8 +106,7 @@ impl TransmitWindow {
     fn take_frames(&mut self) -> Vec<Frame>;  // Link::handle drains into Effects
 
     // A DAMA master's turn (ukza-aqi.23)
-    fn resend_unacknowledged(&mut self, local, remote, vr) -> usize;
-    fn answer_first(&mut self);  // poll answers before what uses the turn
+    fn turn(&mut self, local, remote, vr) -> (Vec<Frame>, usize);
 
     // Accessors
     fn vs(&self) -> Seq;       // high watermark
@@ -143,14 +143,18 @@ frame lifetime").
 
 Plus the outbox invariants, in `ax25_outbox.tla`, which models the
 outbox as a sequence and so states what order and membership make
-possible: `ResendUnacknowledged` skipping a frame already queued,
-`AnswerFirst` putting a DAMA poll's answer before what uses the turn,
-and the F bit that exempts that answer from suppression.
+possible: a DAMA turn, which sends a poll's answer before the data
+and every unacknowledged frame in N(S) order in place of any copy
+already queued, and the F bit that exempts that answer from
+suppression.
 - `AtMostOneRR`: at most one RR in the outbox
 - `NoStaleRR`: no RR in the outbox acknowledges less than a queued
   I-frame does.  It replaced `NoSupersededRR`, which said the same
-  thing by position — and position stops meaning push order the
-  moment `answer_first` reorders the outbox (ukza-48x).
+  thing by position — and position stopped meaning push order when
+  a DAMA turn reordered the outbox in place (ukza-48x).
+- `TurnAnswersFirst`: no answer follows an I-frame in a turn
+- `TurnInOrder`: a turn's I-frames go in N(S) order from V(A)
+  (ukza-831.96.45)
 
 ## Implementation Status: COMPLETE
 

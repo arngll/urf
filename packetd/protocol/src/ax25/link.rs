@@ -200,10 +200,10 @@ impl Link {
     ///
     /// A link holds what it would send until the master polls it, on
     /// this link or another of the port's; the turn takes the answer
-    /// first, then the data, then what the master has not
-    /// acknowledged.  Its own T1 and T2 say nothing while a master
-    /// polls, and T3 expiring means the master is gone.  A link in
-    /// timer recovery when the master first speaks leaves it
+    /// first, then what the master has not acknowledged from V(A) in
+    /// N(S) order, then the new data.  Its own T1 and T2 say nothing
+    /// while a master polls, and T3 expiring means the master is gone.
+    /// A link in timer recovery when the master first speaks leaves it
     /// ([`mastered`](Self::mastered)).
     fn under_dama(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
         let link = self.mastered(ctx, &event);
@@ -262,11 +262,8 @@ impl Link {
             // `Link::holding` is what says the window is owed one.
             return (link, effects);
         }
-        let again =
-            w.tx.resend_unacknowledged(ctx.local_id, ctx.remote_id, w.rx.vr());
         let acknowledged = w.tx.va() == w.tx.vs();
-        w.tx.answer_first();
-        let turn = w.tx.take_frames();
+        let (turn, again) = w.tx.turn(ctx.local_id, ctx.remote_id, w.rx.vr());
         if again > 0 {
             let unanswered = unanswered.saturating_add(1);
             ctx.dama = Dama::UnderMaster { unanswered };
