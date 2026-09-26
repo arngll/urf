@@ -11,14 +11,48 @@
 \* properties: a routed frame correctly enters the link, and the
 \* link invariants hold across the combined state space.
 \*
-\* The send side uses a TransmitWindow with a ring buffer (pending
-\* slots, head, low=V(A), high=V(S)) plus an outbox with S-frame
-\* suppression (modeled as counts: outbox_i, outbox_rr, outbox_other).
+\* The link starts disconnected and comes up (Establish) with a window
+\* the XID before the connection settled, and comes up again after an
+\* N2 give-up takes it down: every invariant holds on every link, not
+\* only the first.  How it comes up is one step here; the SABM(E) and
+\* UA are ax25_negotiation's and ax25_collision's subject.
+\*
+\* The send side is V(A), V(S) and an outbox with S-frame suppression
+\* (modeled as counts).  The code keeps what is outstanding in
+\* seq::Unacknowledged, a deque from V(A) that numbers what it holds and
+\* so cannot alias.  An RR with F set answers a poll and nothing
+\* suppresses it (ukza-831.96.40), so it is counted with the frames
+\* that are never suppressed; outbox_rr is a plain RR, which an I
+\* frame, a REJ or a later RR removes.
+\*
+\* The receive side is the code's ReceiveWindow (seq.rs): a ring from
+\* read, what the session has taken, with V(R) and high beside it.
+\* V(R) moves when a frame arrives in sequence, over every frame held
+\* after it (4.2.2.4: V(R) "is updated upon the reception of an
+\* error-free I frame whose send sequence number equals the present
+\* received state variable value"), and is what an N(R)
+\* acknowledges; read moves when the session takes one.  AckOnRead is
+\* the old model's rule, V(R) moving when the session reads, and
+\* ax25_combined_ack_on_read.cfg shows AcknowledgesWhatArrived catching
+\* it.  The reject exception is set by a frame ahead of V(R) and
+\* cleared by the frame at V(R), as 4.3.2.3 and SDL C4.4c have it; the
+\* code clears it only on the peer's REJ (ukza-831.96.17).
+\*
+\* A frame on the air has its H bits set on a leading run of its path:
+\* digipeaters repeat in order.  RepeatByPath is a routing rule that
+\* reads that H bit rather than the hop it consumed, and
+\* ax25_combined_repeat_by_path.cfg shows RetransmitImpliesDigipeat
+\* catching it: a frame that arrives with our hop already repeated,
+\* a copy, is repeated again.
 \*
 \* WindowSize is a variable — XID negotiation can change it.
 \* link_state tracks Connected/TimerRecovery/Disconnected.
 \* I-frames hold a piggybacked N(R).
 \* Includes adversarial peer actions.
+\*
+\* What the model leaves out: the N(R) of each queued frame, and
+\* AtMostOneRR, which ax25_outbox states over the queue as a sequence;
+\* the sender's retransmission, which ax25_connected has; DISC.
 \*
 \* To check: tlc -deadlock -config ax25_combined.cfg ax25_combined
 
@@ -30,12 +64,16 @@ CONSTANTS
     MaxRetries,     \* N2: max retransmission attempts
     MaxFrames,      \* Bound on total events
     PathLen,        \* Digipeater path length
-    NumIds          \* Total station IDs across all ports
+    NumIds,         \* Total station IDs across all ports
+    AckOnRead,      \* whether V(R) moves on the session's read, not arrival
+    RepeatByPath    \* whether a frame is repeated on an H bit it arrived with
 
 ASSUME Modulus \in {8, 128}
 ASSUME MaxWindowSize \in 1..(Modulus - 1)
 ASSUME MaxRetries >= 1
 ASSUME NumIds >= 1
+ASSUME AckOnRead \in BOOLEAN
+ASSUME RepeatByPath \in BOOLEAN
 
 Ids == 1..NumIds
 
@@ -55,11 +93,6 @@ NrInWindow(nr, va_val, vs_val) ==
     LET d_nr == ModSub(nr, va_val)
         d_vs == ModSub(vs_val, va_val)
     IN  d_nr <= d_vs
-
-ModInRange(x, lo, hi) ==
-    LET d_x  == ModSub(x, lo)
-        d_hi == ModSub(hi, lo)
-    IN  d_hi > 0 /\ d_x < d_hi
 
 \* Flow control
 IsRxBusy(f) == f \in {"RxBusy", "BothBusy"}
@@ -82,11 +115,12 @@ ClearTxBusy(f) == CASE f = "TxBusy"   -> "Ready"
 \* ================================================================
 
 VARIABLES
-    \* Send side: TransmitWindow ring buffer + outbox
-    tx_pending, tx_head, tx_low, tx_high,
+    \* Send side: V(A), V(S) + outbox
+    tx_low, tx_high,
     outbox_i, outbox_rr, outbox_other,
-    \* Receive window
-    vr, recv_buf, recv_head, recv_high,
+    \* Receive window: what the session has read, V(R), and one past
+    \* the highest frame held
+    read, vr, recv_buf, recv_head, recv_high,
     window_size,
     flow_state, reject_exception,
     link_state, retry_count,
@@ -95,52 +129,57 @@ VARIABLES
     \* Routing configuration (frozen at init)
     our_ids,
     \* Routing in-progress state
-    rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
+    rt_active, rt_path, rt_dst, rt_ns, rt_consumed,
+    \* Whether the last frame routed was repeated
+    rt_repeated,
     \* Counters
-    delivered_count, retransmit_count, total_events
+    delivered_count, total_events
 
-vars == <<tx_pending, tx_head, tx_low, tx_high,
+vars == <<tx_low, tx_high,
           outbox_i, outbox_rr, outbox_other,
-          vr, recv_buf, recv_head, recv_high,
+          read, vr, recv_buf, recv_head, recv_high,
           window_size,
           flow_state, reject_exception,
           link_state, retry_count,
           peer_vs, our_ids,
-          rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
-          delivered_count, retransmit_count, total_events>>
+          rt_active, rt_path, rt_dst, rt_ns, rt_consumed, rt_repeated,
+          delivered_count, total_events>>
+
+send_vars == <<tx_low, tx_high>>
+outbox_vars == <<outbox_i, outbox_rr, outbox_other>>
+recv_vars == <<read, vr, recv_buf, recv_head, recv_high>>
+routing_vars == <<rt_active, rt_path, rt_dst, rt_ns, rt_consumed, rt_repeated>>
 
 \* ================================================================
 \* Transmit-side helpers
 \* ================================================================
 
-TxSlotIndex(ns) ==
-    (tx_head + ModSub(ns, tx_low)) % window_size
-
 TxOutstanding == ModSub(tx_high, tx_low)
 TxWindowFull == TxOutstanding = window_size
-TxSlotCount == Cardinality({i \in 0..(window_size - 1) : tx_pending[i]})
-
-\* Acknowledge up to nr: clear tx_pending slots, advance tx_head and tx_low.
-TxAckUpTo(nr) ==
-    LET count == ModSub(nr, tx_low) IN
-    /\ tx_pending' = [i \in 0..(window_size - 1) |->
-            IF \E k \in 0..(count - 1) :
-                i = (tx_head + k) % window_size
-            THEN FALSE
-            ELSE tx_pending[i]]
-    /\ tx_head' = (tx_head + count) % window_size
-    /\ tx_low' = nr
 
 \* ================================================================
 \* Receive-side helpers
 \* ================================================================
 
+\* The ring slot of sequence number ns, counted from read.
 RxSlotIndex(ns) ==
-    (recv_head + ModSub(ns, vr)) % window_size
+    (recv_head + ModSub(ns, read)) % window_size
 
-RecvWindowExtent == ModSub(recv_high, vr)
-RecvWindowFull == RecvWindowExtent = window_size
-RecvWindowEmpty == recv_high = vr
+RecvWindowExtent == ModSub(recv_high, read)
+RecvWindowEmpty == recv_high = read
+RecvHeld == Cardinality({i \in 0..(window_size - 1) : recv_buf[i]})
+\* ReceiveWindow::is_full: every slot holds a frame.
+RecvWindowFull == RecvHeld = window_size
+
+\* V(R) after the frames in buf: from v, over every frame held, up to
+\* hi at most.
+RunEnd(buf, v, hi) ==
+    LET slot(ns) == (recv_head + ModSub(ns, read)) % window_size
+        len == ModSub(hi, v)
+        d == CHOOSE d \in 0..len :
+                /\ \A e \in 0..(d - 1) : buf[slot(ModAdd(v, e))]
+                /\ (d = len \/ ~buf[slot(ModAdd(v, d))])
+    IN ModAdd(v, d)
 
 \* Routing helpers.
 FirstUnrepeated(p) ==
@@ -158,21 +197,37 @@ CannotConsumeMore(p, ids) ==
     LET i == FirstUnrepeated(p)
     IN i = 0 \/ (i > 0 /\ p[i].id \notin ids)
 
+\* A path as it may arrive: the hops already repeated come first.
+ArrivingPaths ==
+    {p \in [1..PathLen -> [id: Ids, h: BOOLEAN]] :
+        \A i, j \in 1..PathLen : i < j /\ p[j].h => p[i].h}
+
 \* ================================================================
 \* Init
 \* ================================================================
 
+\* No link: nothing outstanding, nothing held, nothing queued.
+NoLink(ws) ==
+    /\ tx_low' = 0 /\ tx_high' = 0
+    /\ outbox_i' = 0 /\ outbox_rr' = 0 /\ outbox_other' = 0
+    /\ read' = 0 /\ vr' = 0
+    /\ recv_buf' = [i \in 0..(ws - 1) |-> FALSE]
+    /\ recv_head' = 0 /\ recv_high' = 0
+    /\ flow_state' = "Ready"
+    /\ reject_exception' = FALSE
+    /\ retry_count' = 0
+    /\ peer_vs' = 0
+
 Init ==
-    /\ vr = 0
-    /\ window_size \in 1..MaxWindowSize
-    /\ tx_pending = [i \in 0..(window_size - 1) |-> FALSE]
-    /\ tx_head = 0  /\ tx_low = 0  /\ tx_high = 0
-    /\ outbox_i = 0  /\ outbox_rr = 0  /\ outbox_other = 0
-    /\ recv_buf = [i \in 0..(window_size - 1) |-> FALSE]
-    /\ recv_head = 0  /\ recv_high = 0
+    /\ window_size = 1
+    /\ tx_low = 0 /\ tx_high = 0
+    /\ outbox_i = 0 /\ outbox_rr = 0 /\ outbox_other = 0
+    /\ read = 0 /\ vr = 0
+    /\ recv_buf = [i \in 0..0 |-> FALSE]
+    /\ recv_head = 0 /\ recv_high = 0
     /\ flow_state = "Ready"
     /\ reject_exception = FALSE
-    /\ link_state = "Connected"
+    /\ link_state = "Disconnected"
     /\ retry_count = 0
     /\ peer_vs = 0
     /\ our_ids \in {s \in SUBSET Ids : s # {}}
@@ -180,33 +235,46 @@ Init ==
     /\ rt_path = <<>>
     /\ rt_dst = 1
     /\ rt_ns = 0
-    /\ rt_digipeated = FALSE
+    /\ rt_consumed = FALSE
+    /\ rt_repeated = FALSE
     /\ delivered_count = 0
-    /\ retransmit_count = 0
     /\ total_events = 0
+
+\* ================================================================
+\* Establishment
+\* ================================================================
+
+\* The link comes up, at the window the XID before it settled.
+Establish ==
+    /\ ~rt_active
+    /\ link_state = "Disconnected"
+    /\ total_events < MaxFrames
+    /\ \E ws \in 1..MaxWindowSize :
+        /\ window_size' = ws
+        /\ NoLink(ws)
+    /\ link_state' = "Connected"
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<our_ids, routing_vars, delivered_count>>
 
 \* ================================================================
 \* Connected-mode actions
 \* ================================================================
 
+\* push_iframe: an I frame removes a plain RR it subsumes.
 SendData ==
     /\ ~rt_active
     /\ link_state = "Connected"
     /\ total_events < MaxFrames
     /\ ~IsTxBusy(flow_state)
     /\ ~TxWindowFull
-    /\ tx_pending' = [tx_pending EXCEPT ![TxSlotIndex(tx_high)] = TRUE]
     /\ tx_high' = ModNext(tx_high)
     /\ outbox_i' = outbox_i + 1
-    /\ outbox_rr' = 0   \* I-frame suppresses queued RR
+    /\ outbox_rr' = 0
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_head, tx_low, outbox_other,
-                    vr, recv_buf, recv_head, recv_high,
+    /\ UNCHANGED <<tx_low, outbox_other, recv_vars,
                     window_size, flow_state, reject_exception,
                     link_state, retry_count,
-                    peer_vs, our_ids,
-                    rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
-                    delivered_count, retransmit_count>>
+                    peer_vs, our_ids, routing_vars, delivered_count>>
 
 PeerAcks ==
     /\ ~rt_active
@@ -216,16 +284,13 @@ PeerAcks ==
     /\ \E nr \in 0..(Modulus - 1) :
         /\ NrInWindow(nr, tx_low, tx_high)
         /\ nr # tx_low
-        /\ TxAckUpTo(nr)
-        /\ flow_state' = ClearTxBusy(flow_state)
-        /\ total_events' = total_events + 1
-        /\ UNCHANGED <<tx_high, outbox_i, outbox_rr, outbox_other,
-                        vr, recv_buf, recv_head, recv_high,
-                        window_size, reject_exception,
-                        link_state, retry_count,
-                        peer_vs, our_ids,
-                        rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
-                        delivered_count, retransmit_count>>
+        /\ tx_low' = nr
+    /\ flow_state' = ClearTxBusy(flow_state)
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<tx_high, outbox_vars, recv_vars,
+                    window_size, reject_exception,
+                    link_state, retry_count,
+                    peer_vs, our_ids, routing_vars, delivered_count>>
 
 PeerSendsRnr ==
     /\ ~rt_active
@@ -233,61 +298,48 @@ PeerSendsRnr ==
     /\ total_events < MaxFrames
     /\ flow_state' = SetTxBusy(flow_state)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
-                    outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_head, recv_high,
+    /\ UNCHANGED <<send_vars, outbox_vars, recv_vars,
                     window_size, reject_exception,
                     link_state, retry_count,
-                    peer_vs, our_ids,
-                    rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
-                    delivered_count, retransmit_count>>
+                    peer_vs, our_ids, routing_vars, delivered_count>>
 
+\* take_next: the session reads the frame at read.  V(R) does not move,
+\* the frame having been acknowledged when it arrived, unless AckOnRead.
 SessionConsumes ==
     /\ ~rt_active
     /\ link_state \in {"Connected", "TimerRecovery"}
-    /\ recv_buf[recv_head] = TRUE
+    /\ total_events < MaxFrames
+    /\ recv_buf[recv_head]
     /\ recv_buf' = [recv_buf EXCEPT ![recv_head] = FALSE]
     /\ recv_head' = (recv_head + 1) % window_size
-    /\ vr' = ModNext(vr)
+    /\ read' = ModNext(read)
+    /\ vr' = IF AckOnRead THEN ModNext(read) ELSE vr
     /\ delivered_count' = delivered_count + 1
-    /\ flow_state' =
-        IF IsRxBusy(flow_state) /\
-           ModSub(recv_high, ModNext(vr)) < window_size
-        THEN ClearRxBusy(flow_state)
-        ELSE flow_state
-    /\ reject_exception' =
-        IF recv_buf[(recv_head + 1) % window_size] = TRUE
-        THEN FALSE
-        ELSE reject_exception
+    /\ flow_state' = ClearRxBusy(flow_state)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
-                    outbox_i, outbox_rr, outbox_other,
-                    recv_high, window_size, link_state, retry_count,
-                    peer_vs, our_ids,
-                    rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
-                    retransmit_count>>
+    /\ UNCHANGED <<send_vars, outbox_vars, recv_high, window_size,
+                    reject_exception, link_state, retry_count,
+                    peer_vs, our_ids, routing_vars>>
 
 \* ================================================================
 \* Outbox actions
 \* ================================================================
 
-\* Push RR: replaces any existing RR.
+\* push_rr: an RR, F clear or, answering a poll, set, replaces any
+\* plain RR.
 PushRR ==
     /\ ~rt_active
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
-    /\ outbox_rr' = 1
+    /\ \/ outbox_rr' = 1 /\ UNCHANGED outbox_other
+       \/ outbox_rr' = 0 /\ outbox_other' = outbox_other + 1
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
-                    outbox_i, outbox_other,
-                    vr, recv_buf, recv_head, recv_high,
+    /\ UNCHANGED <<send_vars, outbox_i, recv_vars,
                     window_size, flow_state, reject_exception,
                     link_state, retry_count,
-                    peer_vs, our_ids,
-                    rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
-                    delivered_count, retransmit_count>>
+                    peer_vs, our_ids, routing_vars, delivered_count>>
 
-\* Push REJ: clears RR.
+\* push_rej: a REJ removes a plain RR.
 PushREJ ==
     /\ ~rt_active
     /\ link_state \in {"Connected", "TimerRecovery"}
@@ -295,14 +347,10 @@ PushREJ ==
     /\ outbox_rr' = 0
     /\ outbox_other' = outbox_other + 1
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
-                    outbox_i,
-                    vr, recv_buf, recv_head, recv_high,
+    /\ UNCHANGED <<send_vars, outbox_i, recv_vars,
                     window_size, flow_state, reject_exception,
                     link_state, retry_count,
-                    peer_vs, our_ids,
-                    rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
-                    delivered_count, retransmit_count>>
+                    peer_vs, our_ids, routing_vars, delivered_count>>
 
 \* Drain outbox: link thread takes output frames.
 DrainOutbox ==
@@ -312,13 +360,10 @@ DrainOutbox ==
     /\ outbox_rr' = 0
     /\ outbox_other' = 0
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
-                    vr, recv_buf, recv_head, recv_high,
+    /\ UNCHANGED <<send_vars, recv_vars,
                     window_size, flow_state, reject_exception,
                     link_state, retry_count,
-                    peer_vs, our_ids,
-                    rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
-                    delivered_count, retransmit_count>>
+                    peer_vs, our_ids, routing_vars, delivered_count>>
 
 \* ================================================================
 \* Adversarial peer actions
@@ -333,14 +378,10 @@ PeerSendsFrameWhileFull ==
     /\ flow_state' = SetRxBusy(flow_state)
     /\ peer_vs' = ModNext(peer_vs)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
-                    outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_head, recv_high,
+    /\ UNCHANGED <<send_vars, outbox_vars, recv_vars,
                     window_size, reject_exception,
                     link_state, retry_count,
-                    our_ids,
-                    rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
-                    delivered_count, retransmit_count>>
+                    our_ids, routing_vars, delivered_count>>
 
 PeerSendsFrameAboveWindow ==
     /\ ~rt_active
@@ -348,23 +389,17 @@ PeerSendsFrameAboveWindow ==
     /\ total_events < MaxFrames
     /\ ~IsRxBusy(flow_state)
     /\ ~RecvWindowFull
-    /\ LET ns == peer_vs
-           distance == ModSub(ns, vr)
+    /\ LET distance == ModSub(peer_vs, read)
        IN
        /\ distance >= window_size
        /\ distance < Modulus \div 2
-    /\ reject_exception' =
-        IF ~reject_exception THEN TRUE ELSE reject_exception
+    /\ reject_exception' = TRUE
     /\ peer_vs' = ModNext(peer_vs)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
-                    outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_head, recv_high,
+    /\ UNCHANGED <<send_vars, outbox_vars, recv_vars,
                     window_size, flow_state,
                     link_state, retry_count,
-                    our_ids,
-                    rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
-                    delivered_count, retransmit_count>>
+                    our_ids, routing_vars, delivered_count>>
 
 PeerLosesFrame ==
     /\ ~rt_active
@@ -374,14 +409,10 @@ PeerLosesFrame ==
     /\ ModSub(ModNext(peer_vs), vr) < Modulus \div 2
     /\ peer_vs' = ModNext(peer_vs)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
-                    outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_head, recv_high,
+    /\ UNCHANGED <<send_vars, outbox_vars, recv_vars,
                     window_size, flow_state, reject_exception,
                     link_state, retry_count,
-                    our_ids,
-                    rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
-                    delivered_count, retransmit_count>>
+                    our_ids, routing_vars, delivered_count>>
 
 \* ================================================================
 \* Timer recovery
@@ -394,167 +425,150 @@ T3Expired ==
     /\ link_state' = "TimerRecovery"
     /\ retry_count' = 0
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
-                    outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_head, recv_high,
+    /\ UNCHANGED <<send_vars, outbox_vars, recv_vars,
                     window_size, flow_state, reject_exception,
-                    peer_vs, our_ids,
-                    rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
-                    delivered_count, retransmit_count>>
+                    peer_vs, our_ids, routing_vars, delivered_count>>
 
+\* T1 in timer recovery: poll again, or give up at N2, and the link,
+\* its windows and its queue are gone.
 T1Expired ==
     /\ ~rt_active
     /\ link_state = "TimerRecovery"
     /\ total_events < MaxFrames
     /\ IF retry_count >= MaxRetries
        THEN /\ link_state' = "Disconnected"
-            /\ UNCHANGED retry_count
+            /\ NoLink(window_size)
        ELSE /\ retry_count' = retry_count + 1
-            /\ UNCHANGED link_state
+            /\ UNCHANGED <<link_state, send_vars, outbox_vars, recv_vars,
+                           flow_state, reject_exception, peer_vs>>
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
-                    outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_head, recv_high,
-                    window_size, flow_state, reject_exception,
-                    peer_vs, our_ids,
-                    rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
-                    delivered_count, retransmit_count>>
+    /\ UNCHANGED <<window_size, our_ids, routing_vars, delivered_count>>
 
 FinalResponse ==
     /\ ~rt_active
     /\ link_state = "TimerRecovery"
     /\ total_events < MaxFrames
     /\ \E nr \in 0..(Modulus - 1) :
-        /\ IF NrInWindow(nr, tx_low, tx_high) /\ nr # tx_low
-           THEN TxAckUpTo(nr)
-           ELSE UNCHANGED <<tx_pending, tx_head, tx_low>>
+        /\ tx_low' = IF NrInWindow(nr, tx_low, tx_high) THEN nr ELSE tx_low
         /\ \E is_rnr \in BOOLEAN :
             flow_state' = IF is_rnr THEN SetTxBusy(flow_state)
                           ELSE ClearTxBusy(flow_state)
     /\ link_state' = "Connected"
     /\ retry_count' = 0
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_high, outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_head, recv_high,
+    /\ UNCHANGED <<tx_high, outbox_vars, recv_vars,
                     window_size, reject_exception,
-                    peer_vs, our_ids,
-                    rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
-                    delivered_count, retransmit_count>>
+                    peer_vs, our_ids, routing_vars, delivered_count>>
 
 \* ================================================================
 \* XID parameter negotiation
 \* ================================================================
 
+\* Connected::on_xid_command on an untouched link: new windows.
 XidNegotiate ==
     /\ ~rt_active
     /\ link_state = "Connected"
     /\ total_events < MaxFrames
-    /\ tx_high = 0  /\ vr = 0  /\ tx_low = 0
+    /\ tx_high = 0 /\ tx_low = 0 /\ read = 0 /\ vr = 0
     /\ RecvWindowEmpty
-    /\ TxOutstanding = 0
     /\ \E new_ws \in 1..MaxWindowSize :
         /\ new_ws # window_size
         /\ window_size' = new_ws
         /\ recv_buf' = [i \in 0..(new_ws - 1) |-> FALSE]
-        /\ recv_head' = 0
-        /\ recv_high' = 0
-        /\ tx_pending' = [i \in 0..(new_ws - 1) |-> FALSE]
-        /\ tx_head' = 0
-    /\ tx_low' = 0
-    /\ tx_high' = 0
+    /\ recv_head' = 0
+    /\ recv_high' = 0
     /\ outbox_i' = 0
     /\ outbox_rr' = 0
     /\ outbox_other' = 0
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vr, flow_state, reject_exception,
+    /\ UNCHANGED <<send_vars, read, vr, flow_state, reject_exception,
                     link_state, retry_count,
-                    peer_vs, our_ids,
-                    rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
-                    delivered_count, retransmit_count>>
+                    peer_vs, our_ids, routing_vars, delivered_count>>
 
 \* ================================================================
 \* Digipeat routing actions
 \* ================================================================
 
+\* A frame from the peer arrives, its path as digipeaters left it.
 FrameArrives ==
     /\ ~rt_active
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ rt_active' = TRUE
-    /\ rt_path' \in [1..PathLen -> [id: Ids, h: BOOLEAN]]
+    /\ rt_path' \in ArrivingPaths
     /\ rt_dst' \in Ids
     /\ rt_ns' = peer_vs
     /\ peer_vs' = ModNext(peer_vs)
-    /\ rt_digipeated' = FALSE
+    /\ rt_consumed' = FALSE
+    /\ rt_repeated' = FALSE
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
-                    outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_head, recv_high,
+    /\ UNCHANGED <<send_vars, outbox_vars, recv_vars,
                     window_size, flow_state, reject_exception,
                     link_state, retry_count,
-                    our_ids,
-                    delivered_count, retransmit_count>>
+                    our_ids, delivered_count>>
 
 ConsumeHop ==
     /\ rt_active
     /\ NextHopIsOurs(rt_path, our_ids)
     /\ LET i == FirstUnrepeated(rt_path)
        IN rt_path' = [rt_path EXCEPT ![i].h = TRUE]
-    /\ rt_digipeated' = TRUE
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
-                    outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_head, recv_high,
+    /\ rt_consumed' = TRUE
+    /\ UNCHANGED <<send_vars, outbox_vars, recv_vars,
                     window_size, flow_state, reject_exception,
                     link_state, retry_count,
                     peer_vs, our_ids,
-                    rt_active, rt_dst, rt_ns,
-                    delivered_count, retransmit_count, total_events>>
+                    rt_active, rt_dst, rt_ns, rt_repeated,
+                    delivered_count, total_events>>
+
+\* The frame at rt_ns, for us, into the receive window.
+Receive ==
+    LET slot == RxSlotIndex(rt_ns)
+        buf == [recv_buf EXCEPT ![slot] = TRUE]
+        high == IF ModSub(ModNext(rt_ns), read) > RecvWindowExtent
+                THEN ModNext(rt_ns)
+                ELSE recv_high
+    IN
+    /\ recv_buf' = buf
+    /\ recv_high' = high
+    /\ vr' = IF AckOnRead THEN vr ELSE RunEnd(buf, vr, high)
+    /\ reject_exception' = (rt_ns # vr)
 
 FinalizeRouting ==
     /\ rt_active
     /\ CannotConsumeMore(rt_path, our_ids)
     /\ rt_active' = FALSE
     /\ LET for_us == rt_dst \in our_ids /\ RtPathComplete(rt_path)
-           do_retransmit == rt_digipeated /\ ~for_us
+           repeated_here ==
+               IF RepeatByPath
+               THEN \E i \in 1..Len(rt_path) : rt_path[i].h /\ rt_path[i].id \in our_ids
+               ELSE rt_consumed
        IN
        /\ IF for_us /\ ~IsRxBusy(flow_state) /\ RecvWindowFull
           THEN
              /\ flow_state' = SetRxBusy(flow_state)
-             /\ UNCHANGED <<recv_buf, recv_high, reject_exception>>
+             /\ UNCHANGED <<recv_buf, recv_high, vr, reject_exception>>
           ELSE IF for_us /\ ~IsRxBusy(flow_state)
-                  /\ ~RecvWindowFull
-                  /\ ModSub(rt_ns, vr) < window_size
-                  /\ recv_buf[RxSlotIndex(rt_ns)] = FALSE
+                  /\ ModSub(rt_ns, read) < window_size
+                  /\ ~recv_buf[RxSlotIndex(rt_ns)]
           THEN
-             /\ recv_buf' = [recv_buf EXCEPT ![RxSlotIndex(rt_ns)] = TRUE]
-             /\ recv_high' =
-                  IF ModSub(ModNext(rt_ns), vr) > ModSub(recv_high, vr)
-                  THEN ModNext(rt_ns)
-                  ELSE recv_high
-             /\ flow_state' = flow_state
-             /\ reject_exception' =
-                  IF ModSub(rt_ns, vr) > 0 /\ ~reject_exception
-                  THEN TRUE
-                  ELSE reject_exception
+             /\ Receive
+             /\ UNCHANGED flow_state
           ELSE
-             /\ UNCHANGED <<recv_buf, recv_high, flow_state,
+             /\ UNCHANGED <<recv_buf, recv_high, vr, flow_state,
                              reject_exception>>
-       /\ retransmit_count' =
-            IF do_retransmit THEN retransmit_count + 1
-            ELSE retransmit_count
-       /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
-                       outbox_i, outbox_rr, outbox_other,
-                       vr, recv_head, window_size,
-                       link_state, retry_count,
-                       peer_vs, our_ids,
-                       rt_path, rt_dst, rt_ns, rt_digipeated,
-                       delivered_count, total_events>>
+       /\ rt_repeated' = (repeated_here /\ ~for_us)
+    /\ UNCHANGED <<send_vars, outbox_vars, read, recv_head, window_size,
+                    link_state, retry_count,
+                    peer_vs, our_ids,
+                    rt_path, rt_dst, rt_ns, rt_consumed,
+                    delivered_count, total_events>>
 
 \* ================================================================
 \* Next
 \* ================================================================
 
 Next ==
+    \/ Establish
     \/ SendData
     \/ PeerAcks
     \/ PeerSendsRnr
@@ -577,68 +591,47 @@ Next ==
 \* Safety invariants
 \* ================================================================
 
-\* Send-side invariants.
-TxSendWindowBounded ==
-    link_state # "Disconnected" =>
-        TxOutstanding <= window_size
+TxSendWindowBounded == TxOutstanding <= window_size
 
-TxPendingMatchesOutstanding ==
-    link_state # "Disconnected" =>
-        TxSlotCount = TxOutstanding
-
-AtMostOneRR ==
-    outbox_rr <= 1
-
-TxNoSlotAliasing ==
-    link_state # "Disconnected" =>
-        \A ns1, ns2 \in 0..(Modulus - 1) :
-            /\ NrInWindow(ns1, tx_low, tx_high) /\ ns1 # tx_high
-            /\ NrInWindow(ns2, tx_low, tx_high) /\ ns2 # tx_high
-            /\ ns1 # ns2
-            /\ tx_pending[TxSlotIndex(ns1)]
-            /\ tx_pending[TxSlotIndex(ns2)]
-            => TxSlotIndex(ns1) # TxSlotIndex(ns2)
-
-\* Receive-side invariants.
-RecvWindowBounded ==
-    link_state # "Disconnected" =>
-        RecvWindowExtent <= window_size
+RecvWindowBounded == RecvWindowExtent <= window_size
 
 EmptyImpliesClear ==
-    link_state # "Disconnected" =>
-        (RecvWindowEmpty =>
-            \A i \in 0..(window_size - 1) : recv_buf[i] = FALSE)
+    RecvWindowEmpty => \A i \in 0..(window_size - 1) : ~recv_buf[i]
 
-RxBusyOnlyWhenFull ==
-    link_state # "Disconnected" =>
-        (IsRxBusy(flow_state) => RecvWindowFull)
+RxBusyOnlyWhenFull == IsRxBusy(flow_state) => RecvWindowFull
 
 RxNoAliasing ==
-    link_state # "Disconnected" =>
-        \A ns1, ns2 \in 0..(Modulus - 1) :
-            /\ ModInRange(ns1, vr, recv_high)
-            /\ ModInRange(ns2, vr, recv_high)
-            /\ ns1 # ns2
-            /\ recv_buf[RxSlotIndex(ns1)]
-            /\ recv_buf[RxSlotIndex(ns2)]
-            => RxSlotIndex(ns1) # RxSlotIndex(ns2)
+    \A ns1, ns2 \in 0..(Modulus - 1) :
+        /\ ModSub(ns1, read) < RecvWindowExtent
+        /\ ModSub(ns2, read) < RecvWindowExtent
+        /\ ns1 # ns2
+        /\ recv_buf[RxSlotIndex(ns1)]
+        /\ recv_buf[RxSlotIndex(ns2)]
+        => RxSlotIndex(ns1) # RxSlotIndex(ns2)
 
-RetransmitImpliesDigipeat ==
-    retransmit_count > 0 =>
-        \E i \in 1..Len(rt_path) : rt_path[i].h
+\* V(R) acknowledges what has arrived in sequence: every frame from
+\* read up to V(R) is held, and the frame at V(R), below high, is the
+\* one missing.  What the session has read does not come into it.
+AcknowledgesWhatArrived ==
+    /\ ModSub(vr, read) <= RecvWindowExtent
+    /\ \A d \in 0..(ModSub(vr, read) - 1) : recv_buf[(recv_head + d) % window_size]
+    /\ vr # recv_high => ~recv_buf[RxSlotIndex(vr)]
+
+
+\* A frame is repeated only when this station consumed its hop in it.
+RetransmitImpliesDigipeat == rt_repeated => rt_consumed
 
 RetryBounded ==
     link_state = "TimerRecovery" => retry_count <= MaxRetries
 
 SafetyInvariant ==
     /\ TxSendWindowBounded
-    /\ TxPendingMatchesOutstanding
-    /\ AtMostOneRR
-    /\ TxNoSlotAliasing
     /\ RecvWindowBounded
     /\ EmptyImpliesClear
     /\ RxBusyOnlyWhenFull
     /\ RxNoAliasing
+    /\ AcknowledgesWhatArrived
+    /\ RetransmitImpliesDigipeat
     /\ RetryBounded
 
 \* ================================================================

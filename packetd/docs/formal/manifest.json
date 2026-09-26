@@ -8,6 +8,8 @@
   "ax25_collision_stale.cfg": {"spec":"ax25_collision","expect":"violates","invariant":"AgreeOnModulus"},
   "ax25_collision_v20.cfg": {"spec":"ax25_collision","expect":"holds"},
   "ax25_combined.cfg": {"spec":"ax25_combined","expect":"holds"},
+  "ax25_combined_ack_on_read.cfg": {"spec":"ax25_combined","expect":"violates","invariant":"AcknowledgesWhatArrived"},
+  "ax25_combined_repeat_by_path.cfg": {"spec":"ax25_combined","expect":"violates","invariant":"RetransmitImpliesDigipeat"},
   "ax25_compress_traces.cfg": {"spec":"ax25_connected","expect":"holds"},
   "ax25_connected.cfg": {"spec":"ax25_connected","expect":"holds"},
   "ax25_connected_mod128.cfg": {"spec":"ax25_connected","expect":"holds"},
