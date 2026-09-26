@@ -268,10 +268,26 @@ impl LinkThread {
                     session.send_closed(session::Closed::InternodeLink);
                 } else {
                     self.attach(session);
+                    self.call_if_settling();
                 }
             }
-            switch::Served::Router(router) => self.attach_owner(Owner::Netrom, router),
-            switch::Served::Rose(rose) => self.attach_owner(Owner::Rose, rose),
+            switch::Served::Router(router) => {
+                self.attach_owner(Owner::Netrom, router);
+                self.call_if_settling();
+            }
+            switch::Served::Rose(rose) => {
+                self.attach_owner(Owner::Rose, rose);
+                self.call_if_settling();
+            }
+        }
+    }
+
+    /// A call placed on a link settling after one it gave up: asked
+    /// for now, it goes when the frame lifetime runs out
+    /// (ukza-831.96.71).
+    fn call_if_settling(&mut self) {
+        if matches!(self.link, Link::Settling(_)) {
+            self.call();
         }
     }
 
@@ -1309,7 +1325,10 @@ impl LinkThread {
             let is_teardown = indication.is_terminal();
             self.handle_indication(indication);
 
-            if is_teardown {
+            // A link settling after a call it gave up keeps the frame
+            // lifetime it waits out (ukza-831.96.71); its other timers
+            // the transition has already stopped.
+            if is_teardown && !matches!(self.link, Link::Settling(_)) {
                 debug!(
                     port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                     "link teardown — clearing timers"

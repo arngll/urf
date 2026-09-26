@@ -2756,3 +2756,75 @@ fn a_users_link_is_answered_as_though_from_its_destination() {
         ua
     );
 }
+
+/// A call refused on a port with a frame lifetime, and the next call
+/// placed on the same link: it goes when the lifetime runs out, not
+/// before, and the link lasts until it does (ukza-831.96.71).
+#[test]
+fn a_call_placed_after_one_refused_goes_when_the_frame_lifetime_runs_out() {
+    let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
+    let (port_tx, port_rx) = crossbeam_channel::unbounded();
+    let mut ports = BTreeMap::new();
+    ports.insert(port::Id::num(1), test_mac(port_tx));
+    let switch = switch::Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
+    let (frame_tx, frame_rx) = crossbeam_channel::unbounded();
+    let frame_tx = FrameTx(frame_tx);
+    let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+    let (attachment, mut session) = session::attach();
+    let lifetime = Duration::from_millis(450);
+    let start = Instant::now();
+    let mut lt = LinkThread::build(
+        switch::Born {
+            key,
+            port: port::Id::num(1),
+            inbox: switch::Inbox {
+                frames: frame_rx,
+                attach: crossbeam_channel::never(),
+                control: crossbeam_channel::never(),
+            },
+            link_params: LinkParams {
+                version: Version::V20,
+                frame_lifetime: Some(lifetime),
+                ..test_link_params()
+            },
+            origin: switch::Origin::Outbound {
+                route: switch::Route::through(std::vec![]),
+            },
+            served: switch::Served::Session(attachment),
+        },
+        switch,
+        start,
+    );
+    port_rx.try_recv().expect("the first SABM");
+    frame_tx
+        .send(&Frame::response_u(
+            test_id("NJ7P"),
+            test_id("N7LEM"),
+            UnnumberedKind::Dm,
+            Final::Final,
+        ))
+        .unwrap();
+    assert!(lt.process_one());
+    assert_eq!(
+        session.try_recv(),
+        Some(Received::Closed(session::Closed::Normal))
+    );
+    assert!(!lt.finished(), "the link waits out the lifetime");
+    let refused_at = lt.timing.now;
+
+    let (attachment, _again) = session::attach();
+    lt.serve(switch::Served::Session(attachment));
+    assert_eq!(port_rx.try_recv().ok(), None, "nothing goes yet");
+    lt.fire_expired_timers_at(refused_at + lifetime / 2);
+    assert_eq!(port_rx.try_recv().ok(), None, "nothing goes yet");
+    lt.fire_expired_timers_at(refused_at + lifetime);
+    let raw = port_rx.try_recv().expect("the second SABM");
+    let sabm = Frame::parse(&raw).expect("valid AX.25 frame");
+    assert!(matches!(
+        sabm.control(),
+        ControlField::U {
+            kind: UnnumberedKind::Sabm,
+            ..
+        }
+    ));
+}

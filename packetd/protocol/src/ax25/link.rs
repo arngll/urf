@@ -9,8 +9,8 @@
 use super::state::{
     Answered, Asked, Asking, AwaitingRelease, Busy, ConnectRequestResult, Connected, Dama,
     Disconnected, Effects, ErrorCode, Indication, LinkContext, Refusal, Reply, Retry, RoundTrip,
-    SabmSent, SabmeRefused, SabmeSent, SabmeTried, TimerId, TimerRecovery, Timers, Windows,
-    XidAnswered, XidSent, XidSentT1Result,
+    SabmSent, SabmeRefused, SabmeSent, SabmeTried, Settling, TimerId, TimerRecovery, Timers,
+    Windows, XidAnswered, XidSent, XidSentT1Result,
 };
 use super::{CommandResponse, ControlField, Frame, SupervisoryKind, UnnumberedKind};
 use bytes::Bytes;
@@ -44,6 +44,8 @@ fn asked(result: ConnectRequestResult) -> (Link, Effects) {
 pub enum Link {
     /// No link.
     Disconnected(Disconnected),
+    /// A call given up with no link, waiting out the frame lifetime.
+    Settling(Settling),
     /// The peer's XID answered, awaiting its SABM(E).
     XidAnswered(XidAnswered),
     /// Our XID sent, awaiting the peer's answer.
@@ -99,6 +101,7 @@ impl Link {
             Self::Connected(connected) => Some(connected),
             Self::TimerRecovery(recovering) => Some(&recovering.inner),
             Self::Disconnected(_)
+            | Self::Settling(_)
             | Self::XidAnswered(_)
             | Self::XidSent(_)
             | Self::SabmSent(_)
@@ -115,6 +118,7 @@ impl Link {
             Self::Connected(connected) => Some(connected),
             Self::TimerRecovery(recovering) => Some(&mut recovering.inner),
             Self::Disconnected(_)
+            | Self::Settling(_)
             | Self::XidAnswered(_)
             | Self::XidSent(_)
             | Self::SabmSent(_)
@@ -173,6 +177,7 @@ impl Link {
             Self::Connected(s) => Some(&s.windows),
             Self::TimerRecovery(s) => Some(&s.inner.windows),
             Self::Disconnected(_)
+            | Self::Settling(_)
             | Self::XidAnswered(_)
             | Self::XidSent(_)
             | Self::SabmSent(_)
@@ -189,6 +194,7 @@ impl Link {
             Self::Connected(s) => Some(&mut s.windows),
             Self::TimerRecovery(s) => Some(&mut s.inner.windows),
             Self::Disconnected(_)
+            | Self::Settling(_)
             | Self::XidAnswered(_)
             | Self::XidSent(_)
             | Self::SabmSent(_)
@@ -398,12 +404,28 @@ impl Link {
     fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
         match self {
             Link::Disconnected(s) => s.dispatch(ctx, event),
-            Link::SabmSent(s) => s.dispatch(ctx, event, Link::SabmSent),
-            Link::SabmeSent(s) => s.dispatch(ctx, event, Link::SabmeSent),
-            Link::SabmeTried(s) => s.dispatch(ctx, event, Link::SabmeTried),
-            Link::SabmeRefused(s) => s.dispatch(ctx, event, Link::SabmeRefused),
+            Link::Settling(s) => s.dispatch(ctx, event),
+            Link::SabmSent(s) => {
+                let asked = s.dispatch(ctx, event, Link::SabmSent);
+                settle(ctx, asked)
+            }
+            Link::SabmeSent(s) => {
+                let asked = s.dispatch(ctx, event, Link::SabmeSent);
+                settle(ctx, asked)
+            }
+            Link::SabmeTried(s) => {
+                let asked = s.dispatch(ctx, event, Link::SabmeTried);
+                settle(ctx, asked)
+            }
+            Link::SabmeRefused(s) => {
+                let asked = s.dispatch(ctx, event, Link::SabmeRefused);
+                settle(ctx, asked)
+            }
             Link::XidAnswered(s) => s.dispatch(ctx, event),
-            Link::XidSent(s) => s.dispatch(ctx, event),
+            Link::XidSent(s) => {
+                let asked = s.dispatch(ctx, event);
+                settle(ctx, asked)
+            }
             Link::AwaitingRelease(s) => s.dispatch(ctx, event),
             Link::Connected(s) => s.dispatch(ctx, event),
             Link::TimerRecovery(tr) => tr.dispatch(ctx, event),
@@ -473,6 +495,33 @@ impl Disconnected {
                 _ => (Link::Disconnected(s), Effects::EMPTY),
             },
             event => unanswered(Link::Disconnected(s), event),
+        }
+    }
+}
+
+/// A call given up with no link settles on a port with a frame
+/// lifetime, for as long as an answer to it could still arrive
+/// (ukza-831.96.71); on a port with none it is plainly disconnected.
+fn settle(ctx: &LinkContext, (link, mut effects): (Link, Effects)) -> (Link, Effects) {
+    let (Link::Disconnected(_), Some(lifetime)) = (&link, ctx.frame_lifetime) else {
+        return (link, effects);
+    };
+    effects.timers = effects.timers.and_start(TimerId::Lifetime, lifetime);
+    (Link::Settling(Settling { called: false }), effects)
+}
+
+impl Settling {
+    /// Nothing the air brings is taken; a call waits for the lifetime.
+    fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
+        match event {
+            Event::FrameReceived(_) => (Link::Settling(self), Effects::EMPTY),
+            Event::ConnectRequest => (Link::Settling(self.on_connect_request()), Effects::EMPTY),
+            Event::DisconnectRequest => {
+                (Link::Settling(self.on_disconnect_request()), Effects::EMPTY)
+            }
+            Event::LifetimeExpired if self.called => asked(Disconnected.on_connect_request(ctx)),
+            Event::LifetimeExpired => (Link::Disconnected(Disconnected), Effects::EMPTY),
+            event => unanswered(Link::Settling(self), event),
         }
     }
 }

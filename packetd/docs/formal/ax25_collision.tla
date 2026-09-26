@@ -153,19 +153,23 @@
 \*                                      included.
 \*   ax25_collision_v20.cfg             the code, MaxDelay 1, B told A
 \*                                      is v2.0; holds.
-\*   ax25_collision_stale.cfg           the code, MaxDelay 2;
-\*                                      AgreeOnModulus is violated
-\*                                      (ukza-831.96.71).
+\*   ax25_collision_stale.cfg           the code, MaxDelay 2; AgreeOnModulus
+\*                                      holds, a station that gives up a
+\*                                      call settling for the frame
+\*                                      lifetime before the next
+\*                                      (ukza-831.96.71); it holds at
+\*                                      MaxDelay 3 too.  Without Hold it
+\*                                      is violated: a DM and a UA
+\*                                      answering an abandoned SABME
+\*                                      complete the next call.
 \*   ax25_collision_misread.cfg         the code, MaxDelay 2;
-\*                                      NoFrameIsReadAtTheWrongWidth is
-\*                                      violated (ukza-831.96.71).
+\*                                      NoFrameIsReadAtTheWrongWidth
+\*                                      holds, as above.
 \*   ax25_collision_copies_reset.cfg    Repeats FALSE, MaxDelay 2;
 \*                                      NoStaleReset is violated in eight
 \*                                      states by a SABM(E) sent again
-\*                                      crossing the UA.  The code
-\*                                      violates it at MaxDelay 2 too,
-\*                                      but only in nineteen, by way
-\*                                      of ukza-831.96.71.
+\*                                      crossing the UA.  The code, with
+\*                                      Repeats and Hold, holds it.
 
 EXTENDS Integers, Sequences
 
@@ -180,6 +184,9 @@ CONSTANTS
     VersionB,           \* station B's word for A
     Repeats,            \* whether a SABM(E) of the link's own kind before
                         \* the peer's first I frame is answered, not a reset
+    Hold,               \* whether a station that gives up a request without
+                        \* a link waits a frame lifetime before it calls
+                        \* again, as a port with one does (ukza-831.96.71)
     Policy
 
 Versions == {"Auto", "V20", "V20Plus", "V22"}
@@ -193,11 +200,12 @@ ASSUME MaxDelay >= 0
 ASSUME VersionA \in Versions
 ASSUME VersionB \in Versions
 ASSUME Repeats \in BOOLEAN
+ASSUME Hold \in BOOLEAN
 ASSUME Policy \in Policies
 
 Stations == {"A", "B"}
 Moduli == {8, 128}
-States == {"Disconnected", "XidAnswered", "XidSent", "Asking", "Connected"}
+States == {"Disconnected", "Settling", "XidAnswered", "XidSent", "Asking", "Connected"}
 Kinds == {"Sabm", "Ua", "Dm", "XidCmd", "XidRsp", "Data"}
 Frames == [kind: Kinds, m: {0} \cup Moduli, age: 0..MaxDelay]
 
@@ -335,6 +343,14 @@ Up(y, m) ==
     /\ modulus' = [modulus EXCEPT ![y] = m]
     /\ heard' = [heard EXCEPT ![y] = FALSE]
 
+\* y gives up a request with no link.  Under Hold it settles, and calls
+\* no more until nothing either end sent is in flight: whatever
+\* answered the request it gave up, and the request itself, has been
+\* taken or has died, which is what waiting out the port's frame
+\* lifetime buys.
+GiveUp(y) ==
+    state' = [state EXCEPT ![y] = IF Hold THEN "Settling" ELSE "Disconnected"]
+
 \* y asks with SABM(E) at m, a fresh request.
 Ask(y, m) ==
     /\ state' = [state EXCEPT ![y] = "Asking"]
@@ -377,6 +393,14 @@ AtDisconnected(y, x, f) ==
        /\ air' = Taken(x)
        /\ UNCHANGED <<state, request, modulus, retries, heard, answered, counters>>
 
+\* y, settling, takes f and does nothing with it: while the frame
+\* lifetime runs, a SABM(E) or an XID from the far end may be one it
+\* has given up, and an answer may answer ours.  A far end still
+\* calling asks again on its T1.
+AtSettling(y, x, f) ==
+    /\ air' = Taken(x)
+    /\ UNCHANGED <<state, request, modulus, retries, heard, answered, counters>>
+
 \* y, having answered the peer's XID, takes f: the SABM(E) is the link, a
 \* second XID is answered afresh, and anything else is the Disconnected
 \* state's, there being no link.
@@ -415,7 +439,7 @@ AtXidSent(y, x, f) ==
        \* the call fails.
        /\ f.kind = "Dm"
        /\ IF Version(y) = "V22"
-          THEN /\ state' = [state EXCEPT ![y] = "Disconnected"]
+          THEN /\ GiveUp(y)
                /\ air' = Taken(x)
                /\ UNCHANGED <<request, retries>>
           ELSE /\ Room(y)
@@ -460,7 +484,7 @@ AtAsking(y, x, f) ==
        /\ f.kind = "Sabm" /\ f.m # attempt[y]
        /\ Room(y)
        /\ air' = Answered(x, y, Dm)
-       /\ state' = [state EXCEPT ![y] = "Disconnected"]
+       /\ GiveUp(y)
        /\ UNCHANGED <<request, modulus, retries, heard, answered, counters>>
     \/ \* on_dm: the peer refuses the call, and nothing falls back,
        \* unless what it refused is the tentative SABME: then it may be
@@ -468,7 +492,7 @@ AtAsking(y, x, f) ==
        \* XID, and the request is marked refused for T1 to decide.
        /\ f.kind = "Dm"
        /\ IF trial[y] = "None"
-          THEN /\ state' = [state EXCEPT ![y] = "Disconnected"]
+          THEN /\ GiveUp(y)
                /\ UNCHANGED trial
           ELSE /\ trial' = [trial EXCEPT ![y] = "Refused"]
                /\ UNCHANGED state
@@ -532,6 +556,7 @@ Deliver(x) ==
     /\ Timely(f)
     /\ Tick
     /\ CASE state[y] = "Disconnected" -> AtDisconnected(y, x, f)
+         [] state[y] = "Settling"     -> AtSettling(y, x, f)
          [] state[y] = "XidAnswered"  -> AtXidAnswered(y, x, f)
          [] state[y] = "XidSent"      -> AtXidSent(y, x, f)
          [] state[y] = "Asking"       -> AtAsking(y, x, f)
@@ -552,7 +577,7 @@ T1(x) ==
                   /\ air' = [Aged(air) EXCEPT ![x] = Append(@, XidCmd(Capability(x)))]
                   /\ UNCHANGED <<state, request>>
              ELSE IF Version(x) = "V22"
-             THEN /\ state' = [state EXCEPT ![x] = "Disconnected"]
+             THEN /\ GiveUp(x)
                   /\ air' = Aged(air)
                   /\ UNCHANGED <<request, retries>>
              ELSE /\ Room(x)
@@ -573,7 +598,7 @@ T1(x) ==
                   /\ air' = [Aged(air) EXCEPT ![x] = Append(@, Sabm(8))]
                   /\ UNCHANGED <<modulus, heard>>
              ELSE IF retries[x] >= MaxRetries
-             THEN /\ state' = [state EXCEPT ![x] = "Disconnected"]
+             THEN /\ GiveUp(x)
                   /\ air' = Aged(air)
                   /\ UNCHANGED <<request, retries, modulus, heard>>
              ELSE /\ Room(x)
@@ -582,6 +607,15 @@ T1(x) ==
                   /\ UNCHANGED <<state, request, modulus, heard>>
           /\ UNCHANGED answered
     /\ UNCHANGED <<misread, resets, stale_resets, lost_requests>>
+
+\* The frame lifetime runs out on a station that gave up a request:
+\* nothing it or the far end sent is in flight, and it may call again.
+Settle(x) ==
+    /\ state[x] = "Settling"
+    /\ air = [y \in Stations |-> << >>]
+    /\ Tick
+    /\ state' = [state EXCEPT ![x] = "Disconnected"]
+    /\ UNCHANGED <<request, modulus, retries, heard, answered, air, counters>>
 
 \* The port's kill timeout reaps a station that answered an XID and
 \* heard no SABM(E): there is no link, and nothing is sent.
@@ -599,6 +633,7 @@ Next ==
         \/ Deliver(x)
         \/ T1(x)
         \/ Abandon(x)
+        \/ Settle(x)
 
 Spec == Init /\ [][Next]_vars
 

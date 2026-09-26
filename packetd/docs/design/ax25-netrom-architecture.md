@@ -3105,6 +3105,31 @@ I frame can still be kept and handed up in a later frame's place.
 Both ends must guard.  `ax25_frame_lifetime_unguarded.cfg` is that
 peer's sender, and TLC finds the loss there.
 
+The same age bound keeps an old call's answers out of a new one
+(ukza-831.96.71).  A U frame has no identifier either, so a DM or UA
+answering a request a station gave up can complete its next call: in
+`ax25_collision_stale.cfg`, the DM that refused a collided SABM(8)
+turned the next XID into a SABM(8) and the UA to an abandoned SABME
+completed it, one end up at 128 and the other at 8, and the first I
+frame was read at the wrong width.  So a link that gives up a call
+with no link made -- refused by DM or FRMR, collided, or N2 expiries
+of its XID or SABM(E) -- settles for one frame lifetime
+(`Link::Settling`, the lifetime timer running): it takes nothing from
+the air, a SABM(E) or XID from the far end included, since one may be
+a request the peer has given up, and a call placed on it meanwhile is
+held and goes when the lifetime runs out, never refused.  The link
+thread lasts while it settles, and a caller placed on it asks for the
+held call (`call_if_settling`).  With it the stale and misread
+configurations hold.  A port with no frame lifetime settles for
+nothing, so set `frame-lifetime` on a medium that duplicates or
+delays; as with the send guard, there is no default.  The wait covers
+both directions: waiting only for what the far end sent, the model
+found a station's own abandoned SABME, still in flight at MaxDelay 3,
+bring the far end up at 128 and its UA complete the next SABM(8).  A
+tentative SABME (ukza-831.105) given up with no link settles like any
+other call; one refused falls to SABM after T1 rather than to
+Disconnected, and the model finds no harm there at MaxDelay 3.
+
 A copy of the SABM(E) that
 brought a link up is answered again and does not start it over, for
 two turns of the lifetime timer (ukza-831.49).  Whatever the port, a

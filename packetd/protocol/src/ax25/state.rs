@@ -720,6 +720,30 @@ impl NegotiatedParams {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Disconnected;
 
+/// A call given up with no link, on a port with a frame lifetime.
+/// Until the lifetime runs out an answer to it, or a request the peer
+/// has since given up, may still be in the air, and AX.25 gives a U
+/// frame nothing to tell one from a fresh one by (ukza-831.96.71).  So
+/// nothing is taken from the air meanwhile, and a call asked for waits
+/// for the lifetime rather than going now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Settling {
+    /// A call has been asked for, to go when the lifetime runs out.
+    pub(crate) called: bool,
+}
+
+impl Settling {
+    /// A call asked for: held until the lifetime runs out.
+    pub(crate) fn on_connect_request(self) -> Self {
+        Self { called: true }
+    }
+
+    /// The call asked for is given up before it went.
+    pub(crate) fn on_disconnect_request(self) -> Self {
+        Self { called: false }
+    }
+}
+
 /// XID sent, awaiting the response that says what the peer can do.
 ///
 /// The 2017 revision of section 6.3.2: "Parameter negotiation occurs

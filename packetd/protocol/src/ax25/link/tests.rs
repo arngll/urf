@@ -3837,3 +3837,87 @@ fn a_link_asked_for_again_after_an_frmr_is_started_over_at_the_far_end() {
         (super::super::Pid::NoLayer3, Bytes::from_static(b"two"))
     );
 }
+
+// --- A call given up waits a frame lifetime before the next (ukza-831.96.71) ---
+
+/// Our SABM, P set.
+fn sabm_out() -> Frame {
+    Frame::command_u(remote_id(), local_id(), UnnumberedKind::Sabm, Poll::Poll)
+}
+
+/// A `v20` call on a port with a frame lifetime, refused by the peer's DM.
+fn refused_with_a_lifetime(lifetime: Duration) -> (Link, LinkContext, Effects) {
+    let mut ctx = test_ctx()
+        .with_version(Version::V20)
+        .with_frame_lifetime(lifetime);
+    let (link, _) = Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest);
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(dm_response()));
+    (link, ctx, effects)
+}
+
+#[test]
+fn a_call_after_one_given_up_waits_out_the_frame_lifetime() {
+    let lifetime = Duration::from_millis(450);
+    let (link, mut ctx, effects) = refused_with_a_lifetime(lifetime);
+    assert_eq!(
+        (link.to_string(), effects),
+        (
+            "Settling".to_string(),
+            Effects {
+                timers: Timers::stop(TimerId::T1).and_start(TimerId::Lifetime, lifetime),
+                indications: vec![Indication::Disconnect {
+                    remote: remote_id()
+                }],
+                ..Effects::EMPTY
+            }
+        )
+    );
+    let (link, effects) = link.handle(&mut ctx, Event::ConnectRequest);
+    assert_eq!(
+        (link.to_string(), effects),
+        ("Settling".to_string(), Effects::EMPTY),
+        "held, not refused"
+    );
+    let (link, effects) = link.handle(&mut ctx, Event::LifetimeExpired);
+    assert_eq!(
+        (link.to_string(), effects),
+        (
+            "SabmSent".to_string(),
+            Effects {
+                transmit: vec![sabm_out()],
+                timers: Timers::start(TimerId::T1, ctx.t1()),
+                ..Effects::EMPTY
+            }
+        )
+    );
+}
+
+#[test]
+fn a_link_settling_takes_nothing_the_air_brings_and_then_has_no_link() {
+    let (mut link, mut ctx, _) = refused_with_a_lifetime(Duration::from_millis(450));
+    for frame in [sabm_command(), ua_response(), dm_response(), disc_command()] {
+        let (next, effects) = link.handle(&mut ctx, Event::FrameReceived(frame));
+        assert_eq!(
+            (next.to_string(), effects),
+            ("Settling".to_string(), Effects::EMPTY)
+        );
+        link = next;
+    }
+    let (link, effects) = link.handle(&mut ctx, Event::LifetimeExpired);
+    assert_eq!(
+        (link.to_string(), effects),
+        ("Disconnected".to_string(), Effects::EMPTY)
+    );
+}
+
+#[test]
+fn without_a_frame_lifetime_a_call_given_up_holds_nothing_back() {
+    let mut ctx = test_ctx().with_version(Version::V20);
+    let (link, _) = Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest);
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(dm_response()));
+    let (link, effects) = link.handle(&mut ctx, Event::ConnectRequest);
+    assert_eq!(
+        (link.to_string(), effects.transmit),
+        ("SabmSent".to_string(), vec![sabm_out()])
+    );
+}
