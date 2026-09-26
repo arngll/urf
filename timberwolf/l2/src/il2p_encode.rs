@@ -98,7 +98,7 @@ mod tests {
         let mut block255 = [0u8; 255];
         let pad = 255 - HEADER_WIRE_BYTES;
         block255[pad..].copy_from_slice(&encoded[3..3 + HEADER_WIRE_BYTES]);
-        assert_eq!(header_rs.decode(&mut block255).unwrap(), 0);
+        assert_eq!(header_rs.decode(&mut block255, 0..pad).unwrap(), 0);
         let mut header = [0u8; HEADER_DATA_BYTES];
         descramble_block(&block255[pad..255 - HEADER_NROOTS], &mut header);
 

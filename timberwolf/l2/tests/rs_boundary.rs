@@ -49,7 +49,7 @@ impl Code {
     }
 
     fn decode(self, block: &mut [u8; 255]) -> Option<usize> {
-        self.rs().decode(block).ok()
+        self.rs().decode(block, self.fill()).ok()
     }
 
     fn transmitted(self, positions: Range<usize>) -> Vec<usize> {
@@ -191,7 +191,6 @@ proptest! {
     }
 
     #[test]
-    #[ignore]
     fn t_plus_one_errors_fail_or_reach_another_codeword(trial in corrupted(|code| code.t() + 1)) {
         let mut block = trial.received;
         if let Some(corrected) = trial.code.decode(&mut block) {
@@ -203,7 +202,6 @@ proptest! {
     }
 
     #[test]
-    #[ignore]
     fn t_plus_one_errors_reach_a_codeword_t_away_that_the_fill_admits((trial, neighbor) in beside_neighbor()) {
         let mut block = trial.received;
         let decoded = trial.code.decode(&mut block);

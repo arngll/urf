@@ -136,7 +136,7 @@ mod tests {
         // Zero fill in [k_radio..k_full] is implicit.
         block255[k_full..].copy_from_slice(parity_bytes);
 
-        let corrections = rs.decode(&mut block255).unwrap();
+        let corrections = rs.decode(&mut block255, tag.k_radio..k_full).unwrap();
         assert_eq!(corrections, 0);
 
         // Extract the HDLC frame from the decoded data.

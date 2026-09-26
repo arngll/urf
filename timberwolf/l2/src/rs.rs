@@ -8,6 +8,8 @@
 //! FX.25 and CCSDS use fcr=1, prim=1. IL2P uses fcr=0, prim=1.
 //! All over GF(2^8) with primitive polynomial 0x11d.
 
+use std::ops::Range;
+
 use gf256::gf::gf256;
 
 /// RS(255, 255-nroots) codec with configurable generator polynomial.
@@ -110,11 +112,12 @@ impl RsCodec {
     /// Decode a 255-byte codeword in-place.
     ///
     /// Layout: [data (255-nroots bytes)] [parity (nroots bytes)].
-    /// For shortened codes: [data | zero_fill | parity].
+    /// A shortened code holds zeros at the indices in `fill`, which are
+    /// never sent and so never corrected; a full code passes `0..0`.
     ///
     /// Returns the number of corrected symbol errors, or Err if
     /// the codeword has too many errors to correct.
-    pub fn decode(&self, block: &mut [u8; 255]) -> Result<usize, RsError> {
+    pub fn decode(&self, block: &mut [u8; 255], fill: Range<usize>) -> Result<usize, RsError> {
         let nn = 255usize;
         let nroots = self.nroots;
 
@@ -183,22 +186,7 @@ impl RsCodec {
         }
 
         // Step 3: Chien search — evaluate sigma at alpha^(-i) for each position.
-        let mut error_pos = Vec::with_capacity(num_errors);
-        for i in 0..nn {
-            let x = gf256::GENERATOR.pow((nn - i) as u8);
-            let mut val = sigma[0];
-            let mut x_pow = x;
-            for j in 1..=num_errors {
-                val += sigma[j] * x_pow;
-                x_pow *= x;
-            }
-            if val == gf256::new(0) {
-                // Map Chien search position to codeword index.
-                // The syndrome evaluation uses Horner form where block[0]
-                // is the highest-degree coefficient.
-                error_pos.push(nn - 1 - i);
-            }
-        }
+        let error_pos = error_positions(&sigma[..=num_errors], &fill);
 
         if error_pos.len() != num_errors {
             return Err(RsError::TooManyErrors);
@@ -240,13 +228,6 @@ impl RsCodec {
                 return Err(RsError::TooManyErrors);
             }
 
-            #[cfg(test)]
-            eprintln!(
-                "  pos={pos}: num={:02x}, den={:02x}, scale will be applied",
-                u8::from(num),
-                u8::from(den)
-            );
-
             // Error value: e_i = xi^(1-fcr) * Omega(xi_inv) / sigma'(xi_inv)
             // X_j = alpha^(nn-1-pos).
             let xi = gf256::GENERATOR.pow((nn - 1 - pos) as u8);
@@ -262,6 +243,24 @@ impl RsCodec {
 
         Ok(num_errors)
     }
+}
+
+/// The codeword indices outside `fill` at which the error locator `sigma`
+/// has a root.
+fn error_positions(sigma: &[gf256], fill: &Range<usize>) -> Vec<usize> {
+    // The syndrome evaluation uses Horner form where block[0] is the
+    // highest-degree coefficient, so index `pos` is the root alpha^-(pos+1).
+    (0..255)
+        .filter(|pos| !fill.contains(pos))
+        .filter(|&pos| {
+            let x = gf256::GENERATOR.pow((pos + 1) as u8);
+            sigma
+                .iter()
+                .rev()
+                .fold(gf256::new(0), |value, &coefficient| value * x + coefficient)
+                == gf256::new(0)
+        })
+        .collect()
 }
 
 /// RS decode error.
@@ -290,7 +289,7 @@ mod tests {
             block[239..].copy_from_slice(&parity);
 
             let errors = rs
-                .decode(&mut block)
+                .decode(&mut block, 0..0)
                 .unwrap_or_else(|e| panic!("pattern 0x{pattern:02x}: {e}"));
             assert_eq!(errors, 0, "pattern 0x{pattern:02x}");
         }
@@ -312,7 +311,7 @@ mod tests {
         block[corrupt_pos] ^= 0xFF;
         let corrupted_val = block[corrupt_pos];
 
-        let errors = rs.decode(&mut block).expect("should correct");
+        let errors = rs.decode(&mut block, 0..0).expect("should correct");
         eprintln!(
             "errors={errors}, pos[100]: was 0x{original_val:02x}, corrupted to 0x{corrupted_val:02x}, now 0x{:02x}",
             block[corrupt_pos]
@@ -350,7 +349,7 @@ mod tests {
         }
         eprintln!("syndrome[0] = {:02x} (should be 00)", u8::from(s0));
 
-        let err = rs.decode(&mut block);
+        let err = rs.decode(&mut block, 0..0);
         assert!(err.is_ok(), "Mixed pattern should decode: {err:?}");
     }
 
@@ -369,7 +368,9 @@ mod tests {
         block[50] ^= 0xAA;
         block[120] ^= 0x55;
 
-        let errors = rs.decode(&mut block).expect("should correct 3 errors");
+        let errors = rs
+            .decode(&mut block, 128..239)
+            .expect("should correct 3 errors");
         assert_eq!(errors, 3);
         assert_eq!(&block[..128], &short_data);
     }
@@ -389,7 +390,9 @@ mod tests {
             block[i * 30] ^= 0xFF;
         }
 
-        let errors = rs.decode(&mut block).expect("should correct 8 errors");
+        let errors = rs
+            .decode(&mut block, 0..0)
+            .expect("should correct 8 errors");
         assert_eq!(errors, 8);
         assert_eq!(&block[..239], &data);
     }

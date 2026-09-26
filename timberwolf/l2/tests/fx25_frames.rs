@@ -78,7 +78,6 @@ fn encoder_packs_hdlc_for_lsb_first_radio_octets() {
 }
 
 #[test]
-#[ignore]
 fn a_correction_into_the_zero_fill_fails_the_block() {
     let mut unit = [0; 239];
     unit[238] = 1;

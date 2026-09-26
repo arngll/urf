@@ -262,7 +262,7 @@ impl Fx25Decoder {
         // RS decode with our custom fcr=1 codec.
         let rs = crate::rs::RsCodec::fx25(nroots);
         let corrections = rs
-            .decode(&mut codeword)
+            .decode(&mut codeword, tag.k_radio..k_full)
             .map_err(|_| Fx25Error::RsDecodeFailed)?;
 
         let mut hdlc = crate::hdlc::HdlcDecoder::new();

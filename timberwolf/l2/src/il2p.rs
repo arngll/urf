@@ -283,18 +283,13 @@ impl Octets {
 }
 
 /// RS-correct one shortened block and descramble its data into `data`,
-/// returning the symbols corrected.  A correction of the implicit leading
-/// zeros fails the block.
+/// returning the symbols corrected.
 fn correct(rs: &RsCodec, block: &[u8], data: &mut [u8]) -> Option<usize> {
     let mut codeword = [0u8; 255];
     let pad = codeword.len() - block.len();
     codeword[pad..].copy_from_slice(block);
-    let corrections = rs.decode(&mut codeword).ok()?;
-    let (padding, corrected) = codeword.split_at(pad);
-    if padding.iter().any(|&byte| byte != 0) {
-        return None;
-    }
-    descramble_block(&corrected[..data.len()], data);
+    let corrections = rs.decode(&mut codeword, 0..pad).ok()?;
+    descramble_block(&codeword[pad..pad + data.len()], data);
     Some(corrections)
 }
 

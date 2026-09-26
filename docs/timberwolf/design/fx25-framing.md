@@ -19,6 +19,8 @@ data and parity. Configured transmitters serialize these octets least
 significant first; other existing codecs retain their own packing.
 
 Shortened RS blocks use data followed by implicit zero fill and parity.
+The RS decoder never corrects the fill: a block whose nearest codeword
+differs there is uncorrectable, as the fill is not sent.
 Radio data padding remains zero, following the existing encoder contract.
 The inner closing flag need not align with a radio octet boundary.
 

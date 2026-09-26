@@ -8,8 +8,9 @@ The 13 header data bytes are scrambled before computing two RS parity bytes.
 Parity is appended unchanged. The receiver applies RS correction to the
 15 wire bytes before descrambling the corrected 13 data bytes. Shortened
 codewords have implicit leading zero bytes; a correction that changes those
-implicit bytes is invalid. Payload blocks use the same order with 16 parity
-bytes. Header errors return the decoder to sync hunting immediately.
+implicit bytes is invalid, and the RS decoder never makes one.
+Payload blocks use the same order with 16 parity bytes. Header errors
+return the decoder to sync hunting immediately.
 
 Type 0 encapsulates the entire packet in the payload. Its byte count must
 be nonzero. Without the trailing CRC its address/control fields must also
