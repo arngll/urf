@@ -27,6 +27,7 @@ use crate::apps::command::eval::{Bound, Reads, Signature};
 use crate::chat::message::{Message, MessageBody, Topic};
 use crate::chat::protocol::{self, Frame, FrameType, LinkMessage, Outbound};
 use crate::chat::types::*;
+use crate::types::config::services::Address;
 use crate::types::{netrom, station};
 
 /// Version string sent in keepalives and link handshakes.
@@ -58,10 +59,19 @@ impl Config {
         my_id: &station::Id,
     ) -> Self {
         let chat_cfg = config.services.as_ref().and_then(|s| s.chat.as_ref());
+        let addresses = chat_cfg.map(|c| c.address.as_slice()).unwrap_or_default();
+        let call = addresses.iter().find_map(|a| match a {
+            Address::Ax25 { id, .. } => Some(id.clone()),
+            _ => None,
+        });
+        let alias = addresses.iter().find_map(|a| match a {
+            Address::Netrom { alias, .. } => Some(alias.clone()),
+            _ => None,
+        });
         Self {
             enabled: chat_cfg.is_some(),
-            node_id: my_id.clone(),
-            node_alias: config.node_alias().cloned(),
+            node_id: call.unwrap_or_else(|| my_id.clone()),
+            node_alias: alias.or_else(|| config.node_alias().cloned()),
             welcome_msg: chat_cfg.map_or_else(String::new, |c| c.welcome.clone()),
             links: chat_cfg
                 .map(|c| &c.links)

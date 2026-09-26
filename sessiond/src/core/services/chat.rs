@@ -871,7 +871,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[ignore]
     async fn two_chat_nodes_that_link_to_each_other_carry_what_their_users_say() {
         let cancel = tokio_util::sync::CancellationToken::new();
         let to_b = Arc::new(Peer(std::sync::Mutex::new(None)));
