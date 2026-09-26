@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail, ensure};
 use kdl::KdlDocument;
 
-use crate::channel_access::Access;
+use crate::channel_access::{Access, Duplex, Persistence};
 
 /// Top-level daemon configuration.
 #[derive(Debug, Clone)]
@@ -406,33 +406,9 @@ fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
 
         let ptt = parse_ptt(children)?;
 
-        let dcd_hold = match children.get_arg("dcd-hold") {
-            Some(v) => {
-                let s = v
-                    .as_string()
-                    .with_context(|| format!("channel '{}': dcd-hold must be a string", id))?;
-                let dur = humantime::parse_duration(s)
-                    .with_context(|| format!("channel '{}': invalid dcd-hold '{}'", id, s))?;
-                Some(dur)
-            }
-            None => None,
-        };
-
-        let keying = |key: &str| -> anyhow::Result<Option<std::time::Duration>> {
-            match children.get_arg(key) {
-                Some(v) => {
-                    let s = v
-                        .as_string()
-                        .with_context(|| format!("channel '{}': {} must be a string", id, key))?;
-                    let dur = humantime::parse_duration(s)
-                        .with_context(|| format!("channel '{}': invalid {} '{}'", id, key, s))?;
-                    Ok(Some(dur))
-                }
-                None => Ok(None),
-            }
-        };
-        let tx_delay = keying("tx-delay")?;
-        let tx_tail = keying("tx-tail")?;
+        let dcd_hold = duration(children, &id, "dcd-hold")?;
+        let tx_delay = duration(children, &id, "tx-delay")?;
+        let tx_tail = duration(children, &id, "tx-tail")?;
         let access = parse_access(children, &id)?;
 
         channels.push(ChannelConfig {
@@ -637,8 +613,50 @@ fn parse_one_afsk_path(node: &kdl::KdlNode) -> Result<AfskPathConfig> {
     })
 }
 
-fn parse_access(_channel_children: &KdlDocument, _id: &str) -> Result<Access> {
-    Ok(Access::default())
+fn duration(
+    channel_children: &KdlDocument,
+    id: &str,
+    key: &str,
+) -> Result<Option<std::time::Duration>> {
+    let Some(v) = channel_children.get_arg(key) else {
+        return Ok(None);
+    };
+    let s = v
+        .as_string()
+        .with_context(|| format!("channel '{}': {} must be a string", id, key))?;
+    let dur = humantime::parse_duration(s)
+        .with_context(|| format!("channel '{}': invalid {} '{}'", id, key, s))?;
+    Ok(Some(dur))
+}
+
+fn parse_access(channel_children: &KdlDocument, id: &str) -> Result<Access> {
+    let default = Access::default();
+    let persistence = match channel_children.get_arg("persist") {
+        Some(v) => {
+            let p = v
+                .as_integer()
+                .with_context(|| format!("channel '{}': persist must be an integer", id))?;
+            let p = u8::try_from(p).map_err(|_| {
+                anyhow::anyhow!("channel '{}': persist must be 0 to 255, not {}", id, p)
+            })?;
+            Persistence(p)
+        }
+        None => default.persistence,
+    };
+    let slot_time = duration(channel_children, id, "slot-time")?.unwrap_or(default.slot_time);
+    let duplex = match channel_children.get_arg("full-duplex") {
+        Some(v) => match v.as_bool() {
+            Some(true) => Duplex::Full,
+            Some(false) => Duplex::Half,
+            None => bail!("channel '{}': full-duplex must be #true or #false", id),
+        },
+        None => default.duplex,
+    };
+    Ok(Access {
+        persistence,
+        slot_time,
+        duplex,
+    })
 }
 
 fn parse_ptt(channel_children: &KdlDocument) -> Result<PttConfig> {
@@ -703,7 +721,6 @@ fn parse_framing(s: &str) -> Result<Framing> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::channel_access::{Duplex, Persistence};
 
     const MINIMAL: &str = r#"
 server {
@@ -1612,7 +1629,6 @@ channel "vhf" {
     }
 
     #[test]
-    #[ignore]
     fn a_channel_says_how_it_contends_for_the_air() {
         let input = r#"
 server {
@@ -1648,7 +1664,6 @@ channel "vhf" {
     }
 
     #[test]
-    #[ignore]
     fn a_persistence_past_255_is_refused() {
         let input = r#"
 server {
@@ -1669,7 +1684,6 @@ channel "vhf" {
     }
 
     #[test]
-    #[ignore]
     fn a_duplex_that_is_not_a_boolean_is_refused() {
         let input = r#"
 server {
@@ -1690,7 +1704,6 @@ channel "vhf" {
     }
 
     #[test]
-    #[ignore]
     fn a_slot_time_that_is_no_time_is_refused() {
         let input = r#"
 server {

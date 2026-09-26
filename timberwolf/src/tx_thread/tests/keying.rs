@@ -97,7 +97,6 @@ fn transmit(access: Access, busy_slots: usize, draws: Vec<u8>) -> Vec<Event> {
 const SLOT: Duration = Duration::from_millis(100);
 
 #[test]
-#[ignore]
 fn a_station_waits_out_a_carrier_then_the_draw() {
     assert_eq!(
         transmit(Access::default(), 2, vec![0, 0, 200, 64, 63]),
@@ -126,7 +125,6 @@ fn a_full_duplex_station_keys_over_a_carrier_without_a_draw() {
 }
 
 #[test]
-#[ignore]
 fn a_persistence_of_255_keys_on_the_first_clear_slot() {
     let access = Access {
         persistence: Persistence(255),

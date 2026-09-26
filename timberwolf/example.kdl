@@ -36,6 +36,15 @@ channel "vhf" {
     // keyed over CAT or RTS needs less lead than one on VOX.
     // tx-delay "120ms"
     // tx-tail "30ms"
+    // How the channel contends for the air, KISS P, SlotTime and
+    // FullDuplex.  With data queued the channel waits for carrier detect
+    // to clear, then keys on a draw of 0 to 255 at or below persist and
+    // otherwise waits slot-time and senses again.  Left out: persist 63,
+    // slot-time "100ms", half duplex.  A full-duplex channel keys without
+    // looking at the channel and hears its own transmission.
+    // persist 63
+    // slot-time "100ms"
+    // full-duplex #false
     // "il2pc" in place of "il2p" sends and expects IL2P's trailing CRC,
     // as NinoTNC's IL2Pc modes do; both stations must agree.
     framing "hdlc" "fx25" "il2p"

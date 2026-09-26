@@ -230,18 +230,13 @@ async fn main() -> Result<()> {
             let tx_sample_rate = ch.sample_rate;
             let tx_delay = ch.tx_delay;
             let tx_tail = ch.tx_tail;
-            let transmitter = tx_thread::Transmitter {
-                access: ch.access,
-                dcd: dcd_active.clone(),
-                clock: Box::new(tx_thread::SystemClock),
-                draw: {
-                    let mut rng = fastrand::Rng::new();
-                    Box::new(move || rng.u8(..))
-                },
-                audio: audio_out,
-                ptt: ptt_impl,
-                ptt_active: ptt_active.clone(),
-            };
+            let transmitter = tx_thread::Transmitter::new(
+                ch.access,
+                dcd_active.clone(),
+                audio_out,
+                ptt_impl,
+                ptt_active.clone(),
+            );
 
             let tx_handle = std::thread::Builder::new()
                 .name(format!("{}-tx", ch.id))

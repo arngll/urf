@@ -50,8 +50,11 @@ pub enum Slot {
 /// KISS section 6: key when the channel is clear and the draw is at or
 /// below P; otherwise wait a slot and sense again.
 pub fn contend(dcd: bool, draw: u8, persistence: Persistence) -> Slot {
-    let _ = (dcd, draw, persistence);
-    Slot::Key
+    if !dcd && draw <= persistence.0 {
+        Slot::Key
+    } else {
+        Slot::Defer
+    }
 }
 
 #[cfg(test)]
@@ -66,14 +69,12 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_clear_channel_defers_on_a_draw_above_p() {
         assert_eq!(contend(false, 64, Persistence(63)), Slot::Defer);
         assert_eq!(contend(false, 1, Persistence(0)), Slot::Defer);
     }
 
     #[test]
-    #[ignore]
     fn a_busy_channel_defers_whatever_the_draw() {
         assert_eq!(contend(true, 0, Persistence(255)), Slot::Defer);
     }

@@ -8,12 +8,12 @@ document is its rationale.
 
 ## Problem
 
-timberwolf keys PTT as soon as a transmit request reaches a channel's
-TX thread.  It never consults carrier detect, and it has no
-persistence, slot time or full-duplex setting.  Nothing upstream
-arbitrates either: ukza reads the DCD stream only to pause its link
-timers.  A station that keys on top of a transmission it can hear
-destroys both.
+Until timberwolf-z1r.40, timberwolf keyed PTT as soon as a transmit
+request reached a channel's TX thread.  It never consulted carrier
+detect, and it had no persistence, slot time or full-duplex setting.
+Nothing upstream arbitrates either: ukza reads the DCD stream only to
+pause its link timers.  A station that keys on top of a transmission it
+can hear destroys both.
 
 ## Decision
 
@@ -37,9 +37,8 @@ channel's PTT and audio output.
 
 A decision made across the gRPC Transmit call could not be made per
 slot: the frame keys whenever the TX thread dequeues it.
-[dcd-streaming](dcd-streaming.md) says upstream protocol handlers make
-channel-access decisions from the DCD stream; timberwolf-z1r.40
-corrects that when it builds the algorithm.
+[dcd-streaming](dcd-streaming.md) streams DCD to clients; it does not
+make them responsible for channel access.
 
 ## The algorithm, from its sources
 
@@ -141,7 +140,7 @@ arbitrates nothing.
 | Action | Code | Agrees? |
 |--------|------|---------|
 | Tick (DCD latch and hold) | `dcd.rs` `DcdTracker::update`, `signal_meter.rs` `process_with_dcd`, `processing.rs` reader thread | Yes; hold_samples is DcdHold |
-| Defer, Key | none: `tx_thread.rs` `run_tx` keys on every request | No: timberwolf-z1r.40, as `channel_access_ignores_dcd.cfg` |
+| Defer, Key | `channel_access.rs` `contend`; `tx_thread.rs` `Transmitter::wait_for_clear_channel` senses DCD once a slot, KISS order; `persist`, `slot-time` and `full-duplex` channel config | Yes, as `channel_access.cfg`; `channel_access_ignores_dcd.cfg` shows the code before timberwolf-z1r.40 |
 | StartFrame | `tx_thread.rs` audio write loop; TXDELAY as preamble flags in `modem/src/framing.rs` | HDLC, FX.25 and IL2P yes; IEEE 802.15.4 has no preamble: timberwolf-z1r.43, as `channel_access_no_tx_delay.cfg` |
 | EnterTail | TXTAIL as trailing flags in `modem/src/framing.rs` | One frame per keying: timberwolf-z1r.42, as `channel_access_one_frame_per_key.cfg` |
 | Unkey | `PttGuard` drop in `tx_thread.rs`, once `AudioOutput::write` has taken every sample | No: `write` only fills a ring buffer, timberwolf-z1r.41, as `channel_access_unkeys_on_handoff.cfg` |

@@ -416,6 +416,7 @@ pub fn run_reader(
     let start_time = Instant::now();
     let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
     let mut dcd_tracker = crate::dcd::DcdTracker::new(dcd_hold_ms, sr);
+    let keyed = keyed.unwrap_or_default();
 
     let buf_size = CHUNK_SIZE * hw_channels as usize;
     let mut audio_buf = vec![0.0f32; buf_size];
@@ -449,7 +450,7 @@ pub fn run_reader(
         } else {
             samples
         };
-        dcd_tracker.mute(keyed.as_ref().is_some_and(|k| k.load(Ordering::Relaxed)));
+        dcd_tracker.mute(keyed.load(Ordering::Relaxed));
         let dcd_edge = signal_meter.process_with_dcd(meter_samples, Some(&mut dcd_tracker));
 
         // Update telemetry (single writer — no race).

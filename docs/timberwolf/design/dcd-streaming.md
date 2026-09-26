@@ -2,10 +2,13 @@
 
 ## Problem
 
-Upstream protocol handlers (AX.25 CSMA, link-layer state machines) need
-real-time carrier-detect status to make channel access decisions.  Today
-the only signal-environment data available is the polled `GetChannelStats`
-RPC, which returns a time-averaged `occupancy` metric.  There is no
+Upstream link-layer state machines need real-time carrier-detect status:
+ukza pauses its link timers while the channel is busy, and monitoring
+clients show channel activity.  Channel access itself, carrier sense
+and p-persistence, belongs to the channel's TX thread, not upstream
+([channel-access](channel-access.md)).  Today the only
+signal-environment data available is the polled `GetChannelStats` RPC,
+which returns a time-averaged `occupancy` metric.  There is no
 instantaneous, edge-triggered DCD signal, and no streaming interface for
 it.
 

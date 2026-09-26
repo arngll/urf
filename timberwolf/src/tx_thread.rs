@@ -2,7 +2,9 @@
 //!
 //! Owns the audio output, PTT, and all TX encoders for a channel's
 //! configured modulations.  Receives TxRequests, selects the matching
-//! encoder, L2 encodes, modulates, keys PTT, writes audio, and replies.
+//! encoder, L2 encodes, modulates, waits for a clear channel, keys PTT,
+//! writes audio, and replies.
+//! Design: [channel-access](../docs/design/channel-access.md)
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -136,6 +138,26 @@ pub struct Transmitter {
 }
 
 impl Transmitter {
+    /// A transmitter on the host's clock, drawing at random.
+    pub fn new(
+        access: Access,
+        dcd: Arc<AtomicBool>,
+        audio: Box<dyn AudioOutput>,
+        ptt: Box<dyn Ptt>,
+        ptt_active: Arc<AtomicBool>,
+    ) -> Self {
+        let mut rng = fastrand::Rng::new();
+        Self {
+            access,
+            dcd,
+            clock: Box::new(SystemClock),
+            draw: Box::new(move || rng.u8(..)),
+            audio,
+            ptt,
+            ptt_active,
+        }
+    }
+
     fn wait_for_clear_channel(&mut self) {
         if self.access.duplex == Duplex::Full {
             return;
