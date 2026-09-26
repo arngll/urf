@@ -1660,9 +1660,9 @@
     },
     {
       "code_lines": 15,
-      "cognitive_complexity": 0,
+      "cognitive_complexity": 1,
       "containing_type": "impl TextUi",
-      "cyclomatic_complexity": 1,
+      "cyclomatic_complexity": 2,
       "file": "apps/bbs/mod.rs",
       "name": "new",
       "root": "src"
@@ -2400,7 +2400,7 @@
       "code_lines": 87,
       "cognitive_complexity": 21,
       "containing_type": "impl Command",
-      "cyclomatic_complexity": 21,
+      "cyclomatic_complexity": 22,
       "file": "apps/command/definitions.rs",
       "name": "arg",
       "root": "src"
@@ -4801,9 +4801,9 @@
     },
     {
       "code_lines": 26,
-      "cognitive_complexity": 7,
+      "cognitive_complexity": 8,
       "containing_type": "impl ForwardTask",
-      "cyclomatic_complexity": 9,
+      "cyclomatic_complexity": 10,
       "file": "apps/forward/task.rs",
       "name": "broadcast_white_pages",
       "root": "src"
@@ -4821,7 +4821,7 @@
       "code_lines": 44,
       "cognitive_complexity": 6,
       "containing_type": "impl ForwardTask",
-      "cyclomatic_complexity": 14,
+      "cyclomatic_complexity": 17,
       "file": "apps/forward/task.rs",
       "name": "process",
       "root": "src"
@@ -4873,9 +4873,9 @@
     },
     {
       "code_lines": 80,
-      "cognitive_complexity": 13,
+      "cognitive_complexity": 14,
       "containing_type": "impl ForwardTask",
-      "cyclomatic_complexity": 10,
+      "cyclomatic_complexity": 12,
       "file": "apps/forward/task.rs",
       "name": "spawn_session",
       "root": "src"
