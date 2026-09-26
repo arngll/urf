@@ -72,6 +72,7 @@ enum Heard {
     Datagram(Box<SendMsgRequest>),
     /// It said it was done with a circuit.
     Disconnected,
+    Vanished,
 }
 
 /// A `Sessions` server that answers what a test told it to.
@@ -384,6 +385,7 @@ async fn converse(
             outbound::Message::Endpoint(_) => return,
         }
     }
+    let _ = heard.send(Heard::Vanished);
 }
 
 /// The same, for a circuit the engine accepted rather than dialled.
@@ -867,6 +869,33 @@ async fn a_loss_the_engine_does_not_explain_is_the_engine_failing() {
             detail: "the engine named no loss reason".to_owned(),
         }))
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "usrv-6so.189.53"]
+async fn a_session_that_hangs_up_and_lets_go_at_once_still_says_goodbye() {
+    let (double, mut overheard) =
+        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", Some("port1"))), &[1]);
+    let engine = attach(double).await;
+
+    let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").circuit;
+    circuit.send(Bytes::from_static(b"73")).await.expect("the circuit took it");
+    circuit.disconnect();
+    drop(circuit);
+
+    let mut on_the_circuit = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !matches!(on_the_circuit.last(), Some(Heard::Disconnected | Heard::Vanished)) {
+        let Ok(next) = tokio::time::timeout_at(deadline, overheard.recv()).await else {
+            break;
+        };
+        if let heard @ (Heard::Data(_) | Heard::Disconnected | Heard::Vanished) =
+            next.expect("the engine is still listening")
+        {
+            on_the_circuit.push(heard);
+        }
+    }
+    assert_eq!(on_the_circuit, vec![Heard::Data(Bytes::from_static(b"73")), Heard::Disconnected]);
 }
 
 #[tokio::test]
