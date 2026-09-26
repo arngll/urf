@@ -15123,10 +15123,10 @@
       "root": "src"
     },
     {
-      "code_lines": 29,
+      "code_lines": 30,
       "cognitive_complexity": 5,
       "containing_type": "impl Cache",
-      "cyclomatic_complexity": 8,
+      "cyclomatic_complexity": 11,
       "file": "apps/session/mode/mod.rs",
       "name": "get_or_create",
       "root": "src"
