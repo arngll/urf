@@ -1141,67 +1141,6 @@ fn didadit_fs_accept_starts_sender() {
 }
 
 #[test]
-fn didadit_send_small_message() {
-    let body = b"Hello DIDADIT world!";
-    let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID_D1", body);
-    let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
-    session.on_connected();
-
-    let (_, next) = step_line(LinePhase::AwaitingSid(session), DIDADIT_SID);
-    let af = expect_line(next);
-
-    let (fs_actions, next) = step_line(af, "FS +");
-    let Transition::Binary(binary_phase) = next else { panic!("expected Binary phase") };
-
-    // Create a receiver-side DidaditSession to drive the protocol.
-    let mut receiver = DidaditSession::new_receiver();
-    let sender_bytes = collect_sends(&fs_actions);
-    receiver.receive_bytes(&sender_bytes);
-
-    let mut marked_ids = Vec::new();
-    let mut phase_slot = Some(binary_phase);
-    let mut ended = None;
-    let mut last_send = Vec::new();
-
-    for _ in 0..20 {
-        let rx_actions = receiver.drain_actions();
-        let rx_bytes = collect_sends_didadit(&rx_actions);
-
-        if !rx_bytes.is_empty() {
-            let bp = phase_slot.take().expect("phase consumed");
-            let (fwd_actions, outcome) = bp.process_data(&mut rx_bytes.clone());
-            marked_ids.extend(fwd_actions.iter().filter_map(|a| match a {
-                FwdAction::MarkForwarded { msg_id } => Some(*msg_id),
-                _ => None,
-            }));
-
-            let tx_bytes = collect_sends(&fwd_actions);
-            if !tx_bytes.is_empty() {
-                receiver.receive_bytes(&tx_bytes);
-            }
-            if let Some(FwdAction::Send(bytes)) = fwd_actions.last() {
-                last_send = bytes.clone();
-            }
-
-            match outcome {
-                Transition::Binary(bp) => phase_slot = Some(bp),
-                Transition::Line(_) | Transition::Decide(_) => {
-                    panic!("a DIDADIT sender says FQ itself")
-                }
-                Transition::Done(end) => {
-                    ended = Some(end);
-                    break;
-                }
-            }
-        }
-    }
-
-    assert_eq!(marked_ids, vec![message::Id(42)]);
-    assert_eq!(last_send, b"FQ\r");
-    assert_eq!(ended, Some(End::PartnerDisconnects));
-}
-
-#[test]
 fn didadit_send_reject_skip() {
     let e1 = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"msg1");
     let e2 = make_tx_entry(message::Id(2), "W1AW", "BID2", b"msg2");
@@ -1404,7 +1343,6 @@ fn didadit_end_to_end_send_receive() {
     let Transition::Binary(rx_binary) = next else { panic!("expected Binary phase") };
 
     let mut stored: Vec<(String, Vec<u8>)> = Vec::new();
-    let mut marked: Vec<message::Id> = Vec::new();
 
     let mut pending_for_rx = collect_sends(&fs_actions);
     let mut rx_slot = Some(rx_binary);
@@ -1435,11 +1373,6 @@ fn didadit_end_to_end_send_receive() {
         if !reply_bytes.is_empty() {
             let Some(tx_bp) = tx_slot.take() else { break };
             let (fwd2, outcome2) = tx_bp.process_data(&mut reply_bytes.clone());
-            for a in &fwd2 {
-                if let FwdAction::MarkForwarded { msg_id } = a {
-                    marked.push(*msg_id);
-                }
-            }
             pending_for_rx = collect_sends(&fwd2);
             match outcome2 {
                 Transition::Binary(bp) => tx_slot = Some(bp),
@@ -1448,7 +1381,6 @@ fn didadit_end_to_end_send_receive() {
         }
     }
 
-    assert!(marked.contains(&message::Id(99)), "sender should mark message forwarded");
     assert!(!stored.is_empty(), "receiver should store the message");
     assert_eq!(stored[0].0, "E2E_BID");
     assert_eq!(stored[0].1, body);
@@ -1596,7 +1528,6 @@ fn one_didadit_message_taken() -> Exchange {
     }
 }
 
-#[ignore = "usrv-6so.189.33"]
 #[test]
 fn after_the_didadit_bodies_only_the_receiver_takes_the_turn_and_that_is_the_receipt() {
     assert_eq!(didadit_exchange(false), one_didadit_message_taken());

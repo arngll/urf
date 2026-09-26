@@ -263,6 +263,7 @@ pub(crate) struct SendingDidadit {
     rest: Queue,
     didadit: DidaditSession,
     didadit_tx_idx: usize,
+    sent: Vec<message::Id>,
 }
 
 #[derive(Debug)]
@@ -664,15 +665,22 @@ impl SendingDidadit {
                 );
             }
         };
-        let sending =
-            Self { transfer, tx_queue, dispositions, rest, didadit, didadit_tx_idx: first };
-        sending.process_data(&[])
+        let sending = Self {
+            transfer,
+            tx_queue,
+            dispositions,
+            rest,
+            didadit,
+            didadit_tx_idx: first,
+            sent: Vec::new(),
+        };
+        sending.process_data(&mut Vec::new())
     }
 
-    fn process_data(mut self, data: &[u8]) -> (Vec<FwdAction>, Transition) {
-        self.didadit.receive_bytes(data);
+    fn process_data(mut self, buf: &mut Vec<u8>) -> (Vec<FwdAction>, Transition) {
+        self.didadit.receive_bytes(&std::mem::take(buf));
         let mut fwd = Vec::new();
-        let Self { didadit, tx_queue, dispositions, didadit_tx_idx, .. } = &mut self;
+        let Self { didadit, tx_queue, dispositions, didadit_tx_idx, sent, .. } = &mut self;
         let left = drive(didadit, "send", &mut fwd, |own, session, fwd| match own {
             Own::NeedData { offset, length } => {
                 let body = &tx_queue[*didadit_tx_idx].wire;
@@ -686,7 +694,7 @@ impl SendingDidadit {
                 None
             }
             Own::Sent => {
-                fwd.push(FwdAction::MarkForwarded { msg_id: tx_queue[*didadit_tx_idx].msg_id });
+                sent.push(tx_queue[*didadit_tx_idx].msg_id);
                 // Advance to next accepted message.
                 match find_next_accepted_tx(dispositions, *didadit_tx_idx + 1) {
                     Some((next_idx, _)) => {
@@ -715,13 +723,8 @@ impl SendingDidadit {
             None => (fwd, Transition::Binary(BinaryPhase::SendingDidadit(Box::new(self)))),
             Some(Leave::Failed) => (fwd, Transition::Done(End::Disconnect)),
             Some(Leave::Finished) => {
-                if !self.rest.is_empty() {
-                    let (mut more, next) = propose(self.transfer, self.rest);
-                    fwd.append(&mut more);
-                    return (fwd, next);
-                }
-                fwd.push(FwdAction::Send(b"FQ\r".to_vec()));
-                (fwd, Transition::Done(End::PartnerDisconnects))
+                buf.extend_from_slice(&self.didadit.unread());
+                (fwd, ReceivingProposals::new(self.transfer, self.sent, self.rest).into())
             }
         }
     }
@@ -872,10 +875,7 @@ impl BinaryPhase {
     /// together with the outcome (continue or done).
     pub(crate) fn process_data(self, buf: &mut Vec<u8>) -> (Vec<FwdAction>, Transition) {
         match self {
-            Self::SendingDidadit(s) => {
-                let data = std::mem::take(buf);
-                s.process_data(&data)
-            }
+            Self::SendingDidadit(s) => s.process_data(buf),
             Self::ReceivingBlocks(r) => r.process_data(buf),
             Self::ReceivingDidadit(r) => {
                 let data = std::mem::take(buf);

@@ -215,6 +215,10 @@ impl DidaditSession {
         std::mem::take(&mut self.actions)
     }
 
+    pub(crate) fn unread(&mut self) -> BytesMut {
+        std::mem::take(&mut self.slip_buf)
+    }
+
     // -----------------------------------------------------------------------
     // Handshake
     // -----------------------------------------------------------------------

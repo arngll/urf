@@ -161,6 +161,10 @@ another session.
   binary.
 - `ReceivingDidadit` — the same by DIDADIT block transfer.
 - `SendingDidadit` — DIDADIT block transfer of our accepted bodies.
+  After the last body the partner has the turn, as after FBB bodies,
+  and its next line is the receipt (usrv-6so.189.33); what the
+  DIDADIT session holds unread after its last block goes back to the
+  line phase.
   The two DIDADIT phases share one driver that turns what the
   DIDADIT session sends and how it fails into the session's actions
   and hands each side only its own events.
