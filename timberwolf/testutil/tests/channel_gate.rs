@@ -4,17 +4,29 @@ use serde_json::{Value, json};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
+const CASE: &str = "qpsk/hdlc/12";
+
 fn input() -> Value {
     let parameters = json!({"snr_db":12,"frequency_hz":0,"drift_ppm":0,"deemphasis":false});
     json!({
-        "baseline":{"seed":42,"cases":{"qpsk/hdlc/12":{
-            "parameters":parameters,"sent":["01","02"],"minimum":2}}},
-        "current":{"seed":42,"cases":{"qpsk/hdlc/12":{
-            "parameters":parameters,"sent":["01","02"],"decoded":["01","02"]}}}
+        "baseline":{"seeds":[1,2],"cases":{(CASE):{
+            "parameters":parameters,"sent":["01","02"],"minimum":3,"sigma":0}}},
+        "current":{"seeds":[1,2],"cases":{(CASE):{
+            "parameters":parameters,"sent":["01","02"],"decoded":[["01","02"],["02"]]}}}
     })
 }
 
-fn compare(data: Value, status: i32, violations: Value) {
+fn set_case(data: &mut Value, case: &str, minimum: u64, sigma: f64, decoded: Value) {
+    let base = data["baseline"]["cases"][CASE].clone();
+    let actual = data["current"]["cases"][CASE].clone();
+    data["baseline"]["cases"][case] = base;
+    data["current"]["cases"][case] = actual;
+    data["baseline"]["cases"][case]["minimum"] = json!(minimum);
+    data["baseline"]["cases"][case]["sigma"] = json!(sigma);
+    data["current"]["cases"][case]["decoded"] = decoded;
+}
+
+fn report(data: Value) -> (Option<i32>, Value) {
     let mut child = Command::new("sh")
         .args([
             concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/channel.sh"),
@@ -31,8 +43,15 @@ fn compare(data: Value, status: i32, violations: Value) {
         .write_all(data.to_string().as_bytes())
         .unwrap();
     let output = child.wait_with_output().unwrap();
-    assert_eq!(output.status.code(), Some(status));
-    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    (
+        output.status.code(),
+        serde_json::from_slice(&output.stdout).unwrap(),
+    )
+}
+
+fn compare(data: Value, status: i32, violations: Value) {
+    let (code, report) = report(data);
+    assert_eq!(code, Some(status));
     assert_eq!(report["blocked"], status != 0);
     assert_eq!(report["violations"], violations);
 }
@@ -43,37 +62,133 @@ fn identical_channel_measurements_pass() {
 }
 
 #[test]
+fn the_report_counts_each_case_over_every_seed() {
+    let (_, report) = report(input());
+    assert_eq!(report["counts"], json!({(CASE):3}));
+}
+
+#[test]
+fn the_report_gives_each_case_its_spread_over_the_seeds() {
+    let mut data = input();
+    for side in ["baseline", "current"] {
+        data[side]["seeds"] = json!([1, 2, 3]);
+    }
+    data["current"]["cases"][CASE]["decoded"] = json!([[], ["01"], ["01", "02"]]);
+    let (_, report) = report(data);
+    assert_eq!(report["sigma"], json!({(CASE):1}));
+}
+
+#[test]
+fn a_loss_at_one_seed_offset_at_another_passes() {
+    let mut data = input();
+    data["current"]["cases"][CASE]["decoded"] = json!([["01"], ["01", "02"]]);
+    compare(data, 0, json!([]));
+}
+
+#[test]
+fn a_loss_in_a_case_with_no_spread_blocks() {
+    let mut data = input();
+    data["current"]["cases"][CASE]["decoded"] = json!([["01", "02"], []]);
+    compare(data, 2, json!(["qpsk/hdlc/12: count 2 below 3"]));
+}
+
+#[test]
+fn a_loss_within_three_sigma_passes() {
+    let mut data = input();
+    set_case(&mut data, CASE, 4, 0.25, json!([["01", "02"], []]));
+    compare(data, 0, json!([]));
+}
+
+#[test]
+fn a_loss_beyond_three_sigma_blocks() {
+    let mut data = input();
+    set_case(&mut data, CASE, 4, 0.25, json!([["01"], []]));
+    compare(
+        data,
+        2,
+        json!([
+            "qpsk/hdlc/12: count 1 below 2",
+            "noisy cases: count 1 below 2"
+        ]),
+    );
+}
+
+#[test]
+fn losses_each_within_their_case_block_together() {
+    let mut data = input();
+    set_case(&mut data, CASE, 4, 0.25, json!([["01", "02"], []]));
+    set_case(&mut data, "qpsk/hdlc/6", 4, 0.25, json!([[], ["01", "02"]]));
+    compare(data, 2, json!(["noisy cases: count 4 below 5"]));
+}
+
+#[test]
+fn a_gain_in_a_case_with_no_spread_does_not_offset_noisy_losses() {
+    let mut data = input();
+    set_case(&mut data, CASE, 4, 0.25, json!([["01", "02"], []]));
+    set_case(&mut data, "qpsk/hdlc/6", 4, 0.25, json!([[], ["01", "02"]]));
+    set_case(
+        &mut data,
+        "qpsk/hdlc/18",
+        0,
+        0.0,
+        json!([["01", "02"], ["01", "02"]]),
+    );
+    compare(data, 2, json!(["noisy cases: count 4 below 5"]));
+}
+
+#[test]
 fn duplicate_decodes_do_not_hide_frame_loss() {
     let mut data = input();
-    data["current"]["cases"]["qpsk/hdlc/12"]["decoded"] = json!(["01", "01"]);
-    compare(data, 2, json!(["qpsk/hdlc/12: count 1 below 2"]));
+    data["current"]["cases"][CASE]["decoded"] = json!([["01", "01"], ["02"]]);
+    compare(data, 2, json!(["qpsk/hdlc/12: count 2 below 3"]));
 }
 
 #[test]
 fn wrong_decoded_bytes_block_even_when_count_increases() {
     let mut data = input();
-    data["current"]["cases"]["qpsk/hdlc/12"]["decoded"] = json!(["01", "02", "ff"]);
+    data["current"]["cases"][CASE]["decoded"] = json!([["01", "02", "ff"], ["02", "ff"]]);
     compare(data, 2, json!(["qpsk/hdlc/12: unexpected frame ff"]));
 }
 
 #[test]
-fn changed_seed_blocks() {
+fn changed_seeds_block() {
     let mut data = input();
-    data["current"]["seed"] = json!(43);
-    compare(data, 2, json!(["seed changed"]));
+    data["current"]["seeds"] = json!([1, 3]);
+    compare(data, 2, json!(["seeds changed"]));
+}
+
+#[test]
+fn a_measurement_missing_a_seed_is_malformed() {
+    let mut data = input();
+    data["current"]["cases"][CASE]["decoded"] = json!([["01", "02"]]);
+    compare(data, 2, json!(["invalid channel report"]));
+}
+
+#[test]
+fn a_minimum_above_every_frame_at_every_seed_is_malformed() {
+    let mut data = input();
+    data["baseline"]["cases"][CASE]["minimum"] = json!(5);
+    compare(data, 2, json!(["invalid channel report"]));
+}
+
+#[test]
+fn a_negative_sigma_is_malformed() {
+    let mut data = input();
+    data["baseline"]["cases"][CASE]["sigma"] = json!(-0.5);
+    compare(data, 2, json!(["invalid channel report"]));
 }
 
 #[test]
 fn changed_impairment_blocks() {
     let mut data = input();
-    data["current"]["cases"]["qpsk/hdlc/12"]["parameters"]["snr_db"] = json!(20);
+    data["current"]["cases"][CASE]["parameters"]["snr_db"] = json!(20);
     compare(data, 2, json!(["qpsk/hdlc/12: parameters changed"]));
 }
 
 #[test]
 fn changed_transmitted_frames_block() {
     let mut data = input();
-    data["current"]["cases"]["qpsk/hdlc/12"]["sent"] = json!(["01", "03"]);
+    data["current"]["cases"][CASE]["sent"] = json!(["01", "03"]);
     compare(data, 2, json!(["qpsk/hdlc/12: transmitted frames changed"]));
 }
 
@@ -87,28 +202,27 @@ fn missing_curve_blocks() {
 #[test]
 fn malformed_measurement_blocks() {
     let mut data = input();
-    data["current"]["cases"]["qpsk/hdlc/12"]["decoded"] = json!(["not-hex"]);
+    data["current"]["cases"][CASE]["decoded"] = json!([["not-hex"], ["02"]]);
     compare(data, 2, json!(["invalid channel report"]));
 }
 
 #[test]
-fn clean_control_must_recover_every_transmitted_frame() {
+fn clean_control_must_recover_every_transmitted_frame_at_every_seed() {
     let mut data = input();
     for side in ["baseline", "current"] {
-        data[side]["cases"]["qpsk/hdlc/12"]["parameters"]["snr_db"] = Value::Null;
+        data[side]["cases"][CASE]["parameters"]["snr_db"] = Value::Null;
     }
-    data["baseline"]["cases"]["qpsk/hdlc/12"]["minimum"] = json!(0);
-    data["current"]["cases"]["qpsk/hdlc/12"]["decoded"] = json!([]);
+    data["baseline"]["cases"][CASE]["minimum"] = json!(0);
     compare(
         data,
         2,
-        json!(["qpsk/hdlc/12: clean control recovered 0 of 2"]),
+        json!(["qpsk/hdlc/12: clean control recovered 3 of 4"]),
     );
 }
 
 #[test]
 fn recovered_frames_above_baseline_pass() {
     let mut data = input();
-    data["baseline"]["cases"]["qpsk/hdlc/12"]["minimum"] = json!(1);
+    data["baseline"]["cases"][CASE]["minimum"] = json!(2);
     compare(data, 0, json!([]));
 }
