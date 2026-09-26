@@ -402,4 +402,23 @@ mod tests {
     fn reject_unknown_type() {
         assert!(Frame::parse(b"\x01Z NODE").is_none());
     }
+
+    #[test]
+    #[ignore]
+    fn a_frame_is_written_as_linbpq_writes_it() {
+        assert_eq!(
+            frame_join(&id("N7LEM"), &id("W1AW"), "Hiram", "CT").encode(),
+            b"\x01JN7LEM W1AW Hiram CT\r"
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn a_frame_is_read_only_as_linbpq_writes_it() {
+        assert_eq!(
+            Frame::parse(b"\x01DN7LEM W1AW Hello there"),
+            Some(frame_data(&id("N7LEM"), &id("W1AW"), "Hello there"))
+        );
+        assert_eq!(Frame::parse(b"\x01D N7LEM W1AW Hello there"), None);
+    }
 }
