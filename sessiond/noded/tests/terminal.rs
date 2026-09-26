@@ -16,7 +16,7 @@ struct Station {
 }
 
 fn station() -> (Station, ChildGuard, ChildGuard) {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = scratch_dir();
     let daemon = Daemon::start(dir.path());
     add_sysop(&dir.path().join("data"), "N7LEM", "s3cret");
     let noded = write_config(

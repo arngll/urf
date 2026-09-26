@@ -24,6 +24,15 @@ pub fn station(storage: &Path) -> String {
     )
 }
 
+pub fn station_in_memory() -> String {
+    station(Path::new(":memory:"))
+}
+
+pub fn scratch_dir() -> tempfile::TempDir {
+    let shm = Path::new("/dev/shm");
+    if shm.is_dir() { tempfile::tempdir_in(shm) } else { tempfile::tempdir() }.unwrap()
+}
+
 pub fn write_config(dir: &Path, contents: &str) -> PathBuf {
     write_file(dir, "noded.kdl", contents)
 }

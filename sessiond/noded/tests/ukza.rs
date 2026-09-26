@@ -18,6 +18,8 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+mod support;
+
 use testkit::ukza::{Address, Bins, Ether, Station, Ukza};
 use testkit::{ChildGuard, Telnet, free_ports, spawn, wait_for_port, wait_for_socket, write_file};
 
@@ -142,7 +144,7 @@ impl Stations {
     fn new(bin: Bins) -> Self {
         Self {
             bin,
-            dir: tempfile::tempdir().unwrap(),
+            dir: support::scratch_dir(),
             children: Vec::new(),
             sessions: Vec::new(),
             nodeds: Vec::new(),

@@ -16,7 +16,6 @@ use support::*;
 #[test]
 fn noded_boots_serves_and_shuts_down_cleanly() {
     let dir = tempfile::tempdir().unwrap();
-    let data_dir = dir.path().join("data");
     let config = write_config(
         dir.path(),
         &format!(
@@ -32,7 +31,7 @@ fn noded_boots_serves_and_shuts_down_cleanly() {
     }}
 }}
 "#,
-            station(&data_dir)
+            station_in_memory()
         ),
     );
 
@@ -121,7 +120,6 @@ sessions {
 #[test]
 fn noded_accepts_a_spawn_service() {
     let dir = tempfile::tempdir().unwrap();
-    let data_dir = dir.path().join("data");
     let config = write_config(
         dir.path(),
         &format!(
@@ -136,7 +134,7 @@ fn noded_accepts_a_spawn_service() {
     }}
 }}
 "#,
-            station(&data_dir)
+            station_in_memory()
         ),
     );
 
@@ -158,7 +156,6 @@ fn noded_accepts_a_spawn_service() {
 #[test]
 fn noded_stops_gracefully_when_signaled_after_it_binds() {
     let dir = tempfile::tempdir().unwrap();
-    let data_dir = dir.path().join("data");
     let cert = dir.path().join("cert.pem");
     rustix::fs::mkfifoat(rustix::fs::CWD, &cert, rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR)
         .unwrap();
@@ -184,7 +181,7 @@ fn noded_stops_gracefully_when_signaled_after_it_binds() {
     }}
 }}
 "#,
-            station(&data_dir),
+            station_in_memory(),
             cert.display(),
             key.display()
         ),
@@ -243,7 +240,7 @@ fn noded_rejects_two_services_at_one_callsign() {
     }}
 }}
 "#,
-            station(dir.path())
+            station_in_memory()
         ),
     );
 
@@ -261,7 +258,6 @@ fn noded_rejects_two_services_at_one_callsign() {
 #[test]
 fn noded_boots_with_an_engine_that_is_not_answering() {
     let dir = tempfile::tempdir().unwrap();
-    let data_dir = dir.path().join("data");
     let [engine_port] = free_ports::<1>();
     let config = write_config(
         dir.path(),
@@ -276,7 +272,7 @@ services {{
     }}
 }}
 "#,
-            station(&data_dir)
+            station_in_memory()
         ),
     );
 

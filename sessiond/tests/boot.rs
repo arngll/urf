@@ -83,8 +83,7 @@ fn daemon_stops_gracefully_when_signaled_while_it_reads_its_config() {
     child.sigterm();
     let _ = std::fs::File::from(fifo).write_all(
         format!(
-            "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n}}\nsessions {{\n    address unix \"{}\"\n}}\n",
-            dir.path().join("data").display(),
+            "station {{\n    id \"N7LEM\"\n    storage \":memory:\"\n}}\nsessions {{\n    address unix \"{}\"\n}}\n",
             dir.path().join("usrv.sock").display()
         )
         .as_bytes(),
@@ -276,13 +275,12 @@ fn the_daemon_serves_telnet_sessions_on_its_socket() {
             r#"
 station {{
     id "N7LEM"
-    storage "{}"
+    storage ":memory:"
 }}
 sessions {{
     address unix "{}"
 }}
 "#,
-            dir.path().join("data").display(),
             socket.display()
         ),
     );

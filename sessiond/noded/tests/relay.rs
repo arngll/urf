@@ -44,7 +44,7 @@ services {{
 /// then lists and reads it over telnet.
 #[test]
 fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = scratch_dir();
     let daemon = Daemon::start(dir.path());
     let config = noded_with_relay(dir.path(), &daemon);
     let child = spawn_noded(&config);
@@ -109,7 +109,7 @@ fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
 /// reads it.
 #[test]
 fn a_user_runs_the_node_and_bbs_commands_over_telnet() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = scratch_dir();
     let daemon = Daemon::start(dir.path());
     let config = noded_with_relay(dir.path(), &daemon);
     let child = spawn_noded(&config);
