@@ -66,8 +66,8 @@ answers to one of these, the first that answers deciding for that
 partner:
 
 1. the message is for a station in the partner's `to_calls`;
-2. the message's `@BBS` is the partner's own callsign or one of its
-   `at_calls`;
+2. the message's `@BBS` is the partner's own callsign, whatever SSID its
+   BBS answers at (usrv-6so.195), or one of its `at_calls`;
 3. the message's address holds where the partner is, and one of the
    partner's `ha_patterns` holds the message's address.
 

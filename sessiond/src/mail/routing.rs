@@ -88,7 +88,8 @@ impl Partner {
 
     fn keeps(&self, bbs: &str) -> bool {
         !bbs.is_empty()
-            && (self.id.to_string() == bbs || self.bbss.iter().any(|at| at.is_named(bbs)))
+            && (self.id.operator().as_str().eq_ignore_ascii_case(bbs)
+                || self.bbss.iter().any(|at| at.is_named(bbs)))
     }
 
     fn floods_to(&self, area: &Address) -> bool {
@@ -347,7 +348,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.195"]
     fn a_partner_reached_at_its_bbs_address_is_named_by_at_its_callsign() {
         let routes = Routes::new(&[make_partner("AB8PB-1")], &Settings::default());
         let at_bbs = make_header(message::Type::Personal, "KD8XYZ", "KD8QQQ", "AB8PB");
