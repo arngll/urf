@@ -544,7 +544,13 @@ fn a_call_to_an_unknown_station_asks_before_it_connects() {
     else {
         panic!("auto negotiates first");
     };
-    assert_eq!(state, XidSent { retry_count: 0 });
+    assert_eq!(
+        state,
+        XidSent {
+            retry_count: 0,
+            order: Order::Figure
+        }
+    );
 
     // XID P=1, command (dst C=1, src C=0), holding what we can do.
     let [ref frame] = effects.transmit[..] else {
@@ -972,7 +978,10 @@ fn a_silent_peer_costs_xid_commands_and_then_a_sabm() {
     // so under auto the connection is made with SABM, which is the
     // least it could be asked for.  The XIDs are what asking cost.
     let mut ctx = test_ctx();
-    let mut state = XidSent { retry_count: 0 };
+    let mut state = XidSent {
+        retry_count: 0,
+        order: Order::Figure,
+    };
     for _ in 0..ctx.params.xid_max_retries {
         let XidSentT1Result::Retry(next, effects) = state.on_t1_expired(&mut ctx) else {
             panic!("expected another XID");
@@ -1025,6 +1034,7 @@ fn a_silent_peer_the_operator_called_v22_is_a_failed_call() {
     ctx.version = Version::V22;
     let state = XidSent {
         retry_count: ctx.params.xid_max_retries,
+        order: Order::Figure,
     };
     let XidSentT1Result::GiveUp(next, effects) = state.on_t1_expired(&mut ctx) else {
         panic!("v22 does not settle for less");
@@ -1037,47 +1047,120 @@ fn a_silent_peer_the_operator_called_v22_is_a_failed_call() {
 }
 
 #[test]
-fn a_frmr_or_dm_to_our_xid_makes_the_v2_0_connection() {
-    // LinBPQ answers an XID with FRMR; Linux net/ax25 has no XID
-    // code at all and answers DM.  Both mean the same thing, and
-    // 6.3.2 says what to do with it: the default set, modulo 8
-    // among it, and the connection made with SABM.
-    for kind in [UnnumberedKind::Frmr, UnnumberedKind::Dm] {
-        let mut ctx = test_ctx();
-        ctx.params = ctx.params.at(Modulus::Mod128);
-        let answer = Frame::response_u(
-            station::Id::try_from("NJ7P").unwrap(),
-            station::Id::try_from("N7LEM").unwrap(),
-            kind,
-            Final::Final,
-        );
-        let state = XidSent { retry_count: 0 };
-        let result = match kind {
-            UnnumberedKind::Frmr => state.on_frmr(&mut ctx, &answer),
-            _ => state.on_dm(&mut ctx, &answer),
-        };
-        let ConnectRequestResult::Sabm(next, effects) = result else {
-            panic!("expected the SABM for {kind:?}");
-        };
-        assert_eq!(
-            next,
-            SabmSent {
-                retry_count: 0,
-                asked: PhantomData,
-            }
-        );
-        assert_eq!(ctx.params.modulus(), Modulus::Mod8);
-        let [ref frame] = effects.transmit[..] else {
-            panic!("expected Send");
-        };
-        assert_eq!(
-            frame.control,
-            ControlField::U {
-                kind: UnnumberedKind::Sabm,
-                poll_final: PollFinal::Poll(Poll::Poll),
-            }
-        );
+fn a_dm_to_our_xid_makes_the_v2_0_connection() {
+    // Linux net/ax25 has no XID code at all and answers DM, and 6.3.2
+    // says what to do with it: the default set, modulo 8 among it,
+    // and the connection made with SABM.
+    let mut ctx = test_ctx();
+    ctx.params = ctx.params.at(Modulus::Mod128);
+    let dm = Frame::response_u(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        UnnumberedKind::Dm,
+        Final::Final,
+    );
+    let result = XidSent {
+        retry_count: 0,
+        order: Order::Figure,
     }
+    .on_dm(&mut ctx, &dm);
+    assert_sabm_follows(result, &ctx);
+}
+
+/// The SABM a refused negotiation leaves, and nothing else, at the
+/// default set's modulo 8.
+fn assert_sabm_follows(result: ConnectRequestResult, ctx: &LinkContext) {
+    let ConnectRequestResult::Sabm(next, effects) = result else {
+        panic!("expected the SABM");
+    };
+    assert_eq!(
+        next,
+        SabmSent {
+            retry_count: 0,
+            asked: PhantomData,
+        }
+    );
+    assert_eq!(ctx.params.modulus(), Modulus::Mod8);
+    let [ref frame] = effects.transmit[..] else {
+        panic!("expected one frame");
+    };
+    assert_eq!(
+        frame.control,
+        ControlField::U {
+            kind: UnnumberedKind::Sabm,
+            poll_final: PollFinal::Poll(Poll::Poll),
+        }
+    );
+}
+
+fn frmr() -> Frame {
+    Frame::response_u(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        UnnumberedKind::Frmr,
+        Final::Final,
+    )
+}
+
+/// LinBPQ reads the HDLC field most significant octet first and FRMRs
+/// an XID that does not then offer modulo 8 and SREJ multiframe
+/// (L2Code.c, ProcessXIDCommand), which is every XID in the figure's
+/// order.  So an FRMR to ours is answered with one more, written its
+/// way: 0x22 0xAC 0x82 is the four bits always at one, REJ, modulo 8
+/// and 128 and SREJ multiframe (ukza-831.96.44).
+#[test]
+fn an_frmr_to_our_xid_asks_once_more_in_linbpqs_order() {
+    let mut ctx = test_ctx();
+    let result = XidSent {
+        retry_count: 0,
+        order: Order::Figure,
+    }
+    .on_frmr(&mut ctx, &frmr());
+    let ConnectRequestResult::Xid(next, effects) = result else {
+        panic!("another XID");
+    };
+    assert_eq!(
+        next,
+        XidSent {
+            retry_count: 0,
+            order: Order::Reversed,
+        }
+    );
+    let [ref xid] = effects.transmit[..] else {
+        panic!("one XID");
+    };
+    assert_eq!(
+        xid.control,
+        ControlField::U {
+            kind: UnnumberedKind::Xid,
+            poll_final: PollFinal::Poll(Poll::Poll),
+        }
+    );
+    assert_eq!(
+        xid.info[..],
+        [
+            0x82, 0x80, 0x00, 0x1B, //
+            0x02, 0x02, 0x21, 0x00, //
+            0x03, 0x03, 0x22, 0xAC, 0x82, //
+            0x06, 0x04, 0x00, 0x00, 0x08, 0x00, //
+            0x08, 0x01, 0x04, //
+            0x09, 0x04, 0x00, 0x00, 0x0B, 0xB8, //
+            0x0A, 0x01, 0x0A,
+        ]
+    );
+}
+
+/// An FRMR to the XID in LinBPQ's order is a station older than v2.2:
+/// the connection is made with SABM.
+#[test]
+fn an_frmr_to_the_second_xid_makes_the_v2_0_connection() {
+    let mut ctx = test_ctx();
+    let result = XidSent {
+        retry_count: 0,
+        order: Order::Reversed,
+    }
+    .on_frmr(&mut ctx, &frmr());
+    assert_sabm_follows(result, &ctx);
 }
 
 #[test]
@@ -1092,9 +1175,11 @@ fn an_xid_response_that_agrees_to_mod_128_makes_the_v2_2_connection() {
     );
     answer.info = Bytes::from(peer.encode());
 
-    let ConnectRequestResult::Sabme(next, effects) =
-        XidSent { retry_count: 0 }.on_xid_response(&mut ctx, &answer)
-    else {
+    let ConnectRequestResult::Sabme(next, effects) = XidSent {
+        retry_count: 0,
+        order: Order::Figure,
+    }
+    .on_xid_response(&mut ctx, &answer) else {
         panic!("both said modulo 128, so the connection is made with SABME");
     };
     assert_eq!(
@@ -1131,9 +1216,11 @@ fn an_xid_response_that_asks_for_mod_8_makes_the_v2_0_connection() {
     );
     answer.info = Bytes::from(peer.encode());
 
-    let ConnectRequestResult::Sabm(next, _) =
-        XidSent { retry_count: 0 }.on_xid_response(&mut ctx, &answer)
-    else {
+    let ConnectRequestResult::Sabm(next, _) = XidSent {
+        retry_count: 0,
+        order: Order::Figure,
+    }
+    .on_xid_response(&mut ctx, &answer) else {
         panic!("modulo 8 is what they agreed to");
     };
     assert_eq!(
@@ -3570,7 +3657,11 @@ fn a_settled_negotiation_keeps_our_own_t2_t3_and_xid_retries() {
         ..Configured::default()
     }));
     let answer = xid_response_saying(&NegotiatedParams::v2_0_defaults());
-    let _ = XidSent { retry_count: 0 }.on_xid_response(&mut ctx, &answer);
+    let _ = XidSent {
+        retry_count: 0,
+        order: Order::Figure,
+    }
+    .on_xid_response(&mut ctx, &answer);
     assert_eq!(ctx.params.resp_delay, Duration::from_millis(250));
     assert_eq!(ctx.params.idle_timeout, Duration::from_secs(60));
     assert_eq!(ctx.params.xid_max_retries, 3);
@@ -3651,7 +3742,11 @@ fn a_link_fills_and_compresses_as_its_negotiation_settled() {
         max_info_len: NonZeroU16::new(300).unwrap(),
         ..Configured::default()
     });
-    let _ = XidSent { retry_count: 0 }.on_xid_response(&mut ctx, &xid_response_saying(&peer));
+    let _ = XidSent {
+        retry_count: 0,
+        order: Order::Figure,
+    }
+    .on_xid_response(&mut ctx, &xid_response_saying(&peer));
     assert_eq!(ctx.max_info_len(), 300);
     assert!(!ctx.compression(), "the peer does not compress");
 }
@@ -3665,9 +3760,11 @@ fn a_receive_limit_that_is_not_believed_is_told() {
         ..Configured::default()
     });
     let mut ctx = test_ctx();
-    let ConnectRequestResult::Sabme(_, effects) =
-        XidSent { retry_count: 0 }.on_xid_response(&mut ctx, &xid_response_saying(&peer))
-    else {
+    let ConnectRequestResult::Sabme(_, effects) = XidSent {
+        retry_count: 0,
+        order: Order::Figure,
+    }
+    .on_xid_response(&mut ctx, &xid_response_saying(&peer)) else {
         panic!("a SABME");
     };
     assert_eq!(ctx.params.max_info_len, 256);

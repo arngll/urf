@@ -575,10 +575,20 @@ type says which of the two is out.
    -- which a v2.2 station may ask for -- → send SABM, enter
    `SabmSent`.  A UA to either is the link, at that modulus, and 4.3.3.2
    makes the UA to a SABME acceptance of modulo 128.
-4. FRMR or DM to the XID → the station is older than v2.2 (4.3.3.2), or
-   has no XID in it at all.  Section 6.3.2's default set stands, modulo
-   8 among it, and the connection is made with SABM.  LinBPQ says it
-   with FRMR; Linux `net/ax25` says it with DM.
+4. FRMR to the XID → it may be LinBPQ, which reads the HDLC field most
+   significant octet first and FRMRs an XID that does not then hold the
+   four always-one bits, modulo 8 and SREJ multiframe
+   (`L2Code.c:900-918`, `cheaders.h:207-212`), which is every XID in
+   figure 4.6's order.  So the XID is asked once more, the field written
+   LinBPQ's way (`Order::Reversed`) and offering modulo 8, modulo 128 and
+   SREJ multiframe, and LinBPQ answers it: a v2.2 link at modulo 8.  A
+   station that answered the first never sees the second.  An FRMR to
+   that one is a station older than v2.2 (4.3.3.2): section 6.3.2's
+   default set stands, modulo 8 among it, and the connection is made
+   with SABM, after exactly two XIDs (ukza-831.96.44).  DM to the XID →
+   a station with no XID in it at all, Linux `net/ax25` or JNOS2 with no
+   link up (`lapb.c`, `LAPB_DISCONNECTED`'s default arm): the default
+   set and SABM at once.
 5. The XID unanswered `xid_max_retries` times (default 1, `xid-retries`
    in the port's `ax25` block) → silence is not refusal, so under `auto`
    the connection is made with SABM, the least a station can be asked
@@ -866,9 +876,9 @@ the modulus is not in this field.  The HDLC optional functions (PI 3)
 have four bits always at one, extended address at 7, TEST at 13, the
 16-bit FCS at 15 and synchronous transmit at 17; implicit reject at
 bit 1 and selective reject at bit 2, never both clear; and modulo 8 at
-bit 10 or modulo 128 at bit 11, never both.  Everything else is always
-zero.  Figure 4.6 says what order the octets go in: the lowest-numbered
-bits first.  So a mod-128 link proposing implicit reject sends
+bit 10 or modulo 128 at bit 11, never both.  SREJ multiframe at bit 21 is
+one or zero, and everything else is always zero.  Figure 4.6 says what
+order the octets go in: the lowest-numbered bits first.  So a mod-128 link proposing implicit reject sends
 0x82 0xA8 0x02 -- extended address and reject, then the 16-bit FCS, TEST
 and modulo 128, then synchronous transmit -- and its classes are
 0x21 0x00.
@@ -879,16 +889,20 @@ classes field, TEST where modulo 8 belongs and the 16-bit FCS where
 modulo 128 belongs (ukza-7fy.22).  LinBPQ reads the right table and
 answered FRMR, which was read here as LinBPQ being older than v2.2 --
 it is not; it negotiates at modulo 8 and its `ProcessXIDCommand` is
-real.  Note also that figure 4.6's worked example transmits the three
-octets least significant first, where LinBPQ and this both transmit
-most significant first, and Direwolf's `xid.c` reasons the same way the
-figure does.  Two agreeing readings beat one, so this follows the figure
-and Direwolf.  LinBPQ's own field then decodes to nonsense -- no extended
-address, no synchronous transmit, and two bits the figure has at zero --
-so `octets_to_bits` reads either order, deciding on the extended address
+real.  Figure 4.6's worked example transmits the three octets least
+significant first, and Direwolf's `xid.c` and JNOS2's `sendxid`
+(`lapb.c`) do the same; LinBPQ reads and writes them most significant
+first (`L2Code.c`, `ProcessXIDCommand` and `L2SENDXID`).  Three agreeing
+readings beat one, so this follows the figure, and asks LinBPQ again
+its way when it FRMRs (step 4 of the negotiation above).  LinBPQ's own
+field decodes to nonsense read the figure's way -- no extended address,
+no synchronous transmit, and two bits the figure has at zero -- so
+`octets_to_bits` reads either order, deciding on the extended address
 bit, which is at one always and lands in the first octet one way round
 and the last the other.  That matters because LinBPQ sends an XID before
-its SABM, and nothing else makes sense of it.
+its SABM, and nothing else makes sense of it.  SREJ multiframe, bit 21,
+is one the figure marks 0/1, and the text's list of bits always at zero
+leaves it out.
 
 XID frames hold operational parameters in ISO 8885 TLV encoding:
 FI (0x82) + GI (0x80) + 2-byte group length + PI/PL/PV tuples.
@@ -2380,9 +2394,9 @@ wire rather than assumed:
 
 | Peer | XID command | SABME | so |
 |------|-------------|-------|-----|
-| LinBPQ 6.0.25.39 | FRMR | FRMR | `auto`: one exchange to v2.0.  It sends its own XID before its SABM, which is the 2017 order |
+| LinBPQ 6.0.25.39 | FRMR in the figure's order; answers one in its own | FRMR | `auto`: two XIDs to v2.2 at modulo 8.  It sends its own XID before its SABM, which is the 2017 order |
 | Linux `net/ax25` | DM (no XID code exists) | UA at modulo 128, unconditionally | `v20+`: asking costs the modulus it would have given |
-| JNOS2 2.0q | answers it | UA at modulo 128; never sends one | `auto` reaches v2.2 |
+| JNOS2 2.0q with VE4KLM's 2026 v2.2 work | DM with no link up; on a link that is up, its own fixed values, reading none of ours | UA at modulo 128; never sends one | `auto`: one exchange to v2.0; `v20+` for modulo 128 |
 | TM-D710, silent TNCs | silence | silence | `v20`: no exchange, no timeout |
 | Old TNCs | both C-bits 0 | -- | pre-v2.0 compatible mode |
 | ARNGLL nodes | N/A (different protocol) | N/A | ARNGLL relay/bridge only |

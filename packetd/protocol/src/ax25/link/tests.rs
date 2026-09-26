@@ -170,6 +170,36 @@ fn connected_link(ctx: &mut LinkContext) -> Link {
     link
 }
 
+/// A v2.0 station FRMRs an XID in either order: it is asked twice,
+/// the figure's way and LinBPQ's, and then called with SABM
+/// (ukza-831.96.44).
+#[test]
+fn a_station_that_frmrs_both_xids_gets_a_sabm_after_two() {
+    let mut ctx = test_ctx();
+    let (link, asked) = Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest);
+    let frmr = || Event::FrameReceived(inbound_response(UnnumberedKind::Frmr, Final::Final));
+    let (link, again) = link.handle(&mut ctx, frmr());
+    let (link, then) = link.handle(&mut ctx, frmr());
+
+    assert!(matches!(link, Link::SabmSent(_)), "{link}");
+    let sent: Vec<_> = [asked, again, then]
+        .into_iter()
+        .flat_map(|effects| effects.transmit)
+        .map(|frame| match frame.control {
+            ControlField::U { kind, .. } => Some(kind),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            Some(UnnumberedKind::Xid),
+            Some(UnnumberedKind::Xid),
+            Some(UnnumberedKind::Sabm)
+        ]
+    );
+}
+
 // --- What XID has no field for is the station's own (ukza-buu) ---
 
 /// T2 and T3 as a port might configure them: neither is v2.0's.
@@ -2695,7 +2725,7 @@ fn a_link_negotiating_answers_each_frame_the_peer_may_send() {
     };
     for (frame, expected) in [
         (
-            frmr_response(),
+            inbound_response(UnnumberedKind::Dm, Final::Final),
             ("SabmSent".to_string(), Modulus::Mod8, sabm),
         ),
         (

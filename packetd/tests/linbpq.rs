@@ -259,11 +259,11 @@ ukza:
     let u = unnumbered(&seen);
     let xids = u
         .iter()
-        .filter(|(kind, _)| *kind == protocol::ax25::UnnumberedKind::Xid)
+        .filter(|&&(kind, command)| kind == protocol::ax25::UnnumberedKind::Xid && command)
         .count();
     assert!(
         xids > 0 && xids <= 2,
-        "the XID is asked once and retried once, and no more: {u:?}"
+        "the XID is asked at most twice, again on silence or in LinBPQ's order: {u:?}"
     );
     assert!(
         u.iter()
@@ -274,14 +274,13 @@ ukza:
 
 #[test]
 #[ignore = "stands a real LinBPQ up: tools/interop.sh"]
-fn linbpq_frmrs_our_xid_and_the_call_is_made_with_sabm() {
-    // LinBPQ 6.0.25.39 answers an XID command with FRMR, reporting the
-    // control field it rejected.  Section 4.3.3.2 says a station older
-    // than v2.2 answers that way, and 6.3.2 says what follows: the
-    // default set of parameters, modulo 8 among them, and a version 2.0
-    // connection.  So the call is made with SABM and no SABME ever goes
-    // out to be refused.  One exchange, as before, and no second
-    // modulus in the session for a stale answer to complete.
+fn linbpq_frmrs_our_xid_and_takes_the_one_in_its_own_order() {
+    // LinBPQ reads the HDLC field most significant octet first and
+    // FRMRs an XID that does not then offer modulo 8 and SREJ
+    // multiframe (L2Code.c, ProcessXIDCommand), which is every one in
+    // figure 4.6's order.  So the FRMR draws one more XID, written its
+    // way, which it answers: a v2.2 link at modulo 8, made with SABM,
+    // and no SABME ever goes out to be refused (ukza-831.96.44).
     let bin = linbpq_bin();
     let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -319,20 +318,22 @@ fn linbpq_frmrs_our_xid_and_the_call_is_made_with_sabm() {
     });
     let u = unnumbered(&seen);
     assert_eq!(
-        u.iter().take(4).copied().collect::<std::vec::Vec<_>>(),
+        u.iter().take(6).copied().collect::<std::vec::Vec<_>>(),
         std::vec![
             (protocol::ax25::UnnumberedKind::Xid, true),
             (protocol::ax25::UnnumberedKind::Frmr, false),
+            (protocol::ax25::UnnumberedKind::Xid, true),
+            (protocol::ax25::UnnumberedKind::Xid, false),
             (protocol::ax25::UnnumberedKind::Sabm, true),
             (protocol::ax25::UnnumberedKind::Ua, false),
         ],
-        "XID, FRMR, SABM, UA is what LinBPQ gives: {u:?}\nukza:\n{}",
+        "XID, FRMR, XID, XID, SABM, UA is what LinBPQ gives: {u:?}\nukza:\n{}",
         tail(&pair.dir.join("ukza.log"))
     );
     assert!(
         !u.iter()
             .any(|(kind, _)| *kind == protocol::ax25::UnnumberedKind::Sabme),
-        "nothing asked LinBPQ for modulo 128, so nothing had to refuse it: {u:?}"
+        "no SABME went out for LinBPQ to refuse: {u:?}"
     );
 }
 

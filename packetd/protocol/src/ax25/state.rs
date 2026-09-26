@@ -10,6 +10,7 @@ use std::marker::PhantomData;
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
+use super::xid::Order;
 use super::{ControlField, Final, Frame, Modulus, Poll, Seq, SupervisoryKind, UnnumberedKind};
 use crate::station;
 use crate::timers::TimerChange;
@@ -694,8 +695,10 @@ pub struct Disconnected;
 /// choose between.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XidSent {
-    /// XID commands sent so far.
+    /// XID commands sent so far, in this order.
     pub(crate) retry_count: u8,
+    /// Which way round the HDLC field's octets went.
+    pub(crate) order: Order,
 }
 
 /// What a SABM or a SABME asks for: the modulus a UA to it brings
@@ -2027,9 +2030,13 @@ impl Disconnected {
             // Negotiate before the connection is made, which is what
             // the 2017 revision of 6.3.2 has a station do.  What comes
             // back decides which request follows.
-            Version::Auto | Version::V22 => {
-                ConnectRequestResult::Xid(XidSent { retry_count: 0 }, ask_xid(ctx))
-            }
+            Version::Auto | Version::V22 => ConnectRequestResult::Xid(
+                XidSent {
+                    retry_count: 0,
+                    order: Order::Figure,
+                },
+                ask_xid(ctx, Order::Figure),
+            ),
             // The operator has already said what this station speaks,
             // so there is nothing to ask it.
             Version::V20 => ConnectRequestResult::Sabm(
@@ -2291,10 +2298,13 @@ fn ask(ctx: &LinkContext, kind: UnnumberedKind) -> Effects {
 
 /// The XID command that opens a negotiated call: what this station can
 /// do, rather than what any link is running.
-fn ask_xid(ctx: &LinkContext) -> Effects {
-    let ours = super::xid::XidParams::capabilities(&ctx.params, ctx.version.speaks_v22());
+fn ask_xid(ctx: &LinkContext, order: Order) -> Effects {
     let mut frame = command_u(ctx, UnnumberedKind::Xid);
-    frame.info = Bytes::from(ours.encode());
+    frame.info = Bytes::from(super::xid::XidParams::command(
+        &ctx.params,
+        ctx.version.speaks_v22(),
+        order,
+    ));
     // Timed by its own size rather than by a longest frame's: the
     // answer is an XID too, and what the link allows a peer for
     // answering is its response delay.
@@ -2358,11 +2368,23 @@ impl XidSent {
         }
     }
 
-    /// FRMR to our XID: the station is older than v2.2 (4.3.3.2), so
-    /// 6.3.2's default set stands and the connection is made with
-    /// SABM.  LinBPQ answers this way.
+    /// FRMR to our XID.  To one in the figure's order it may be LinBPQ,
+    /// which reads the field the other way round and refuses what it
+    /// then cannot find (L2Code.c, ProcessXIDCommand), so it is asked
+    /// once more its way.  To that one, the station is older than v2.2
+    /// (4.3.3.2): 6.3.2's default set stands and the connection is made
+    /// with SABM.
     pub(crate) fn on_frmr(self, ctx: &mut LinkContext, _frame: &Frame) -> ConnectRequestResult {
-        no_negotiation(ctx)
+        match self.order {
+            Order::Figure => ConnectRequestResult::Xid(
+                XidSent {
+                    retry_count: 0,
+                    order: Order::Reversed,
+                },
+                ask_xid(ctx, Order::Reversed),
+            ),
+            Order::Reversed => no_negotiation(ctx),
+        }
     }
 
     /// DM to our XID: a station with no XID in it, answering a command
@@ -2415,8 +2437,9 @@ impl XidSent {
         if self.retry_count < ctx.params.xid_max_retries {
             let next = XidSent {
                 retry_count: self.retry_count + 1,
+                order: self.order,
             };
-            return XidSentT1Result::Retry(next, ask_xid(ctx));
+            return XidSentT1Result::Retry(next, ask_xid(ctx, self.order));
         }
         match ctx.version {
             Version::V22 => {

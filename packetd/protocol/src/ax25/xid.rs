@@ -60,10 +60,10 @@ bitflags! {
     /// command/response, the 16-bit FCS and synchronous transmit.
     /// Implicit reject is bit 1 and selective reject is bit 2, and
     /// clearing both is not allowed.  Modulo 8 is bit 10 with bit 11
-    /// reset, and modulo 128 is bit 11 with bit 10 reset.  Everything
-    /// else the figure marks as always zero, SREJ multiframe at bit 21
-    /// included (ukza-7fy.24).  A peer's bits the figure has at zero
-    /// are kept as they came.
+    /// reset, and modulo 128 is bit 11 with bit 10 reset.  SREJ
+    /// multiframe, bit 21, is one or zero.  Everything else the figure
+    /// marks as always zero.  A peer's bits the figure has at zero are
+    /// kept as they came.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub(crate) struct HdlcOptions: u32 {
         /// Implicit reject.
@@ -82,6 +82,8 @@ bitflags! {
         const FCS16 = 1 << 15;
         /// Synchronous transmission.
         const SYNC_TX = 1 << 17;
+        /// SREJ multiframe: an SREJ may name more than one frame.
+        const SREJ_MULTIFRAME = 1 << 21;
         /// The four bits figure 4.5 has at one in every XID.
         const ALWAYS = Self::EXTENDED_ADDRESS.bits()
             | Self::TEST.bits()
@@ -90,18 +92,30 @@ bitflags! {
     }
 }
 
-/// A bit field's octets go out with the lowest-numbered bits first,
-/// which is how figure 4.6's worked example reads and what Direwolf
-/// does.  So a mod-128 link proposing implicit reject sends
-/// 0x82 0xA8 0x02: extended address and reject in the first octet, the
-/// 16-bit FCS, TEST and modulo 128 in the second, synchronous transmit
-/// in the third.
-fn bits_to_octets(value: u32) -> [u8; 3] {
-    let [a, b, c, _] = value.to_le_bytes();
-    [a, b, c]
+/// Which way round a bit field's octets go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Order {
+    /// The lowest-numbered bits first, which is how figure 4.6's worked
+    /// example reads and what Direwolf and JNOS2 send.  So a mod-128
+    /// link proposing implicit reject sends 0x82 0xA8 0x02: extended
+    /// address and reject in the first octet, the 16-bit FCS, TEST and
+    /// modulo 128 in the second, synchronous transmit in the third.
+    Figure,
+    /// The most significant octet first, which is how LinBPQ reads and
+    /// writes the field (L2Code.c, ProcessXIDCommand and L2SENDXID).
+    Reversed,
 }
 
-/// The reverse, and tolerant of the other order.
+/// A bit field's three octets, in `order`.
+fn bits_to_octets(value: u32, order: Order) -> [u8; 3] {
+    let [a, b, c, _] = value.to_le_bytes();
+    match order {
+        Order::Figure => [a, b, c],
+        Order::Reversed => [c, b, a],
+    }
+}
+
+/// A bit field's bits from its three octets, in either order.
 ///
 /// LinBPQ reverses these octets: it reads them into one integer
 /// most-significant first and then uses figure 4.5's bit numbers on
@@ -325,8 +339,29 @@ impl XidParams {
         (self.i_field_length_rx < LEAST_RECEIVE_LIMIT).then_some(self.i_field_length_rx)
     }
 
-    /// Encode to XID info field bytes.
+    /// Encode to XID info field bytes, the bit fields in the figure's
+    /// order.
     pub(crate) fn encode(&self) -> Vec<u8> {
+        self.encode_in(Order::Figure)
+    }
+
+    /// The XID command that asks a peer what it can do, in `order`.
+    /// Written LinBPQ's way it also offers modulo 8 and SREJ
+    /// multiframe, without either of which LinBPQ refuses it.
+    pub(crate) fn command(params: &NegotiatedParams, v22: bool, order: Order) -> Vec<u8> {
+        let ours = Self::capabilities(params, v22);
+        match order {
+            Order::Figure => ours.encode_in(order),
+            Order::Reversed => Self {
+                hdlc_options: ours.hdlc_options | HdlcOptions::MOD8 | HdlcOptions::SREJ_MULTIFRAME,
+                ..ours
+            }
+            .encode_in(order),
+        }
+    }
+
+    /// Encode to XID info field bytes, the bit fields in `order`.
+    fn encode_in(&self, order: Order) -> Vec<u8> {
         let mut params_buf = Vec::new();
 
         // PI 0x02: Classes of Procedures.
@@ -335,7 +370,7 @@ impl XidParams {
 
         // PI 0x03: HDLC Optional Functions (3 bytes).
         params_buf.extend_from_slice(&[PI_HDLC_OPTIONS, 3]);
-        params_buf.extend_from_slice(&bits_to_octets(self.hdlc_options.bits()));
+        params_buf.extend_from_slice(&bits_to_octets(self.hdlc_options.bits(), order));
 
         // PI 0x06: I Field Length Receive (in bits).
         params_buf.extend_from_slice(&[PI_I_FIELD_LENGTH_RX, 4]);
