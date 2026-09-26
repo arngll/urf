@@ -700,6 +700,27 @@ fn a_wrong_proposal_checksum_ends_the_session() {
 }
 
 #[test]
+#[ignore = "usrv-6so.189.38"]
+fn a_proposal_short_of_its_bid_ends_the_session() {
+    let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello world");
+    let (_, next) = after_fs(vec![entry], "FS +");
+
+    let (actions, next) = step_line(expect_line(next), "FB P VK2DOT NOAM N7LEM 100");
+
+    assert_eq!(
+        actions,
+        vec![
+            FwdAction::MarkForwarded { msg_id: message::Id(42) },
+            FwdAction::Send(b"*** the proposal is malformed\r".to_vec()),
+            FwdAction::Error(Error::Proposal(proposal::ProposalError::MissingField(
+                "expected 7 fields".into()
+            ))),
+        ]
+    );
+    expect_done(next, End::Disconnect);
+}
+
+#[test]
 fn bytes_after_the_last_body_are_left_for_the_line_phase() {
     let receiving = receiving_one("BID456");
     let mut buf =
