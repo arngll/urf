@@ -110,10 +110,19 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+fn burst(tx: &mut Tx, frame: &[u8], profile: Profile) -> Result<Signal, String> {
+    let framing = framing(profile);
+    let rate = modulation(profile).bit_rate();
+    let bits = framing::burst(
+        &framing::preamble(framing, rate, None),
+        &[framing::frame(frame, framing)?],
+        &framing::tail(framing, rate, None),
+    );
+    Ok(tx.burst(&bits, framing))
+}
+
 fn waveform(tx: &mut Tx, frames: &[Vec<u8>], profile: Profile) -> Result<Signal, String> {
-    let mut bursts = frames
-        .iter()
-        .map(|frame| tx.encode(frame, framing(profile), None, None));
+    let mut bursts = frames.iter().map(|frame| burst(tx, frame, profile));
     let mut signal = bursts.next().ok_or("no transmitted frames")??;
     for burst in bursts {
         match (&mut signal, burst?) {
