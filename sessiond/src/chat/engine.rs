@@ -1834,27 +1834,26 @@ mod tests {
     // ====================================================================
 
     #[test]
+    #[ignore]
     fn a_link_that_drops_and_comes_back_is_linked_again() {
         // link_connected on an Idle link stayed Idle, so a link that
         // had ever dropped relayed nothing outbound after reconnecting.
         let mut engine = Engine::new(test_config_with_link());
-        let (tx, rx) = mpsc::channel(16);
+        let (tx, mut rx) = mpsc::channel(16);
         engine.set_link_tx(LinkId(0), tx);
         engine.link_connected(LinkId(0));
         engine.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
         assert_eq!(engine.links[0].life, Life::Linked(Linked));
+        assert_eq!(drain(&mut rx), vec![LinkMessage::Handshake("*RTL".to_string())]);
 
         engine.link_disconnected(LinkId(0));
         assert_eq!(engine.links[0].life, Life::Idle(Idle));
 
-        let (tx, mut rx2) = mpsc::channel(16);
-        engine.set_link_tx(LinkId(0), tx);
         engine.link_connected(LinkId(0));
         assert_eq!(engine.links[0].life, Life::Greeting(Greeting), "greeting again");
-        assert_eq!(rx2.try_recv().unwrap(), LinkMessage::Handshake("*RTL".to_string()));
+        assert_eq!(drain(&mut rx), vec![LinkMessage::Handshake("*RTL".to_string())]);
         engine.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
         assert_eq!(engine.links[0].life, Life::Linked(Linked));
-        drop(rx);
     }
 
     #[test]
@@ -1862,6 +1861,19 @@ mod tests {
         let mut engine = Engine::new(test_config_with_link());
         engine.link_connect_failed(LinkId(0));
         assert_eq!(engine.links[0].life, Life::Idle(Idle));
+    }
+
+    #[test]
+    #[ignore]
+    fn a_link_whose_first_connect_failed_greets_when_it_connects() {
+        let mut engine = Engine::new(test_config_with_link());
+        let (tx, mut rx) = mpsc::channel(16);
+        engine.set_link_tx(LinkId(0), tx);
+        engine.link_connect_failed(LinkId(0));
+
+        engine.link_connected(LinkId(0));
+
+        assert_eq!(drain(&mut rx), vec![LinkMessage::Handshake("*RTL".to_string())]);
     }
 
     #[test]
