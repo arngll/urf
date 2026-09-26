@@ -21,7 +21,9 @@ CONSTANTS
     MaxMoves,
     Flood,
     ForgetNeighborOnly,
-    TellTopicAsSender
+    TellTopicAsSender,
+    Race,
+    ReplaceKeepsState
 
 Triangle == {<<n1, n2>>, <<n2, n3>>, <<n3, n1>>}
 Chain == {<<n1, n2>>, <<n2, n3>>}
@@ -37,6 +39,7 @@ Same == [m \in {m1, m2} |-> x1]
 
 Node == {e[1] : e \in Edge} \cup {e[2] : e \in Edge}
 Dir == Edge \cup {<<e[2], e[1]>> : e \in Edge}
+Ckt == UNION {{<<d, d[1]>>, <<d, d[2]>>} : d \in Dir}
 Nbrs(n) == {d[2] : d \in {d \in Dir : d[1] = n}}
 Rev(d) == <<d[2], d[1]>>
 Topic == {t1, t2}
@@ -50,11 +53,12 @@ ASSUME \A u \in User : Home[u] \in Node
 ASSUME Present \subseteq User
 ASSUME \A m \in Msg : Speaker[m] \in User
 ASSUME MaxDials \in Nat /\ MaxLosses \in Nat /\ MaxExpiries \in Nat /\ MaxMoves \in Nat
-ASSUME \A flag \in {Flood, ForgetNeighborOnly, TellTopicAsSender} : flag \in BOOLEAN
+ASSUME \A flag \in {Flood, ForgetNeighborOnly, TellTopicAsSender, Race, ReplaceKeepsState} : flag \in BOOLEAN
 
 Fr(k, x, y, t) == [k |-> k, x |-> x, y |-> y, t |-> t]
 Rtl == Fr("RTL", "-", "-", "-")
 Disc == Fr("DISC", "-", "-", "-")
+Close == Fr("CLOSE", "-", "-", "-")
 Join(x, u) == Fr("J", x, u, "-")
 Leave(x, u) == Fr("L", x, u, "-")
 TopicF(x, u, t) == Fr("T", x, u, t)
@@ -71,6 +75,7 @@ Flatten(s) == IF s = <<>> THEN <<>> ELSE Head(s) \o Flatten(Tail(s))
 
 VARIABLES
     side,
+    on,
     chan,
     cn,
     users,
@@ -85,7 +90,7 @@ VARIABLES
     expiries,
     moves
 
-link == <<side, chan>>
+link == <<side, on, chan>>
 know == <<cn, users, dups>>
 ghost == <<said, shown, shownTwice, audience, disturbed>>
 counters == <<dials, losses, expiries, moves>>
@@ -109,7 +114,14 @@ Grow(S) == LET S2 == S \cup {d[2] : d \in {d \in UpDirs : d[1] \in S}}
            IN IF S2 = S THEN S ELSE Grow(S2)
 Connected(a, b) == b \in Grow({a})
 
-Quiet == \A d \in Dir : chan[d] = <<>> /\ side[d] \in {"Idle", "Linked"}
+Quiet == /\ \A x \in Ckt : chan[x] = <<>>
+         /\ \A d \in Dir : side[d] \in {"Idle", "Linked"}
+
+In(n, c) == <<<<c, n>>, on[<<n, c>>]>>
+Called(n, c) == <<<<c, n>>, c>>
+Out(n, c, k) == <<<<n, c>>, k>>
+
+Put(o, ch, out) == [x \in Ckt |-> IF o[x[1]] = x[2] THEN ch[x] \o out[x[1]] ELSE ch[x]]
 
 Plus(a, b) == [d \in Dir |-> a[d] \o b[d]]
 ToEach(n, S, f) == [d \in Dir |-> IF d[1] = n /\ d[2] \in S THEN <<f>> ELSE <<>>]
@@ -156,13 +168,13 @@ Gossip(st, n, c, f) ==
 RECURSIVE Apply(_, _, _, _)
 Apply(st, n, c, fs) == IF fs = <<>> THEN st ELSE Apply(Gossip(st, n, c, Head(fs)), n, c, Tail(fs))
 
-Receive(n, c, out) ==
-    chan' = Plus([chan EXCEPT ![<<c, n>>] = Tail(@)], out)
+Receive(from, o, out) ==
+    chan' = Put(o, [chan EXCEPT ![from] = Tail(@)], out)
 
-Commit(st, n, c) ==
+Commit(st, from, o) ==
     /\ cn' = st.cn
     /\ users' = st.users
-    /\ Receive(n, c, st.out)
+    /\ Receive(from, o, st.out)
 
 Disturb == disturbed' = [m \in Msg |-> disturbed[m] \/ (m \in said /\ ~Quiet)]
 
@@ -189,7 +201,8 @@ LinkUp(n, c, kind) ==
 
 Init ==
     /\ side = [d \in Dir |-> "Idle"]
-    /\ chan = [d \in Dir |-> <<>>]
+    /\ on = [d \in Dir |-> "none"]
+    /\ chan = [x \in Ckt |-> <<>>]
     /\ cn = [n \in Node |-> [x \in Node |-> [c \in Node |-> 0]]]
     /\ users = [n \in Node |-> [u \in User |->
                    IF u \in Present /\ Home[u] = n THEN [via |-> "local", topic |-> DefTopic]
@@ -205,52 +218,93 @@ Init ==
     /\ expiries = 0
     /\ moves = 0
 
-Dial(e) ==
-    LET a == e[1]
-        b == e[2]
-    IN /\ dials < MaxDials
-       /\ side[<<a, b>>] = "Idle"
-       /\ side[<<b, a>>] = "Idle"
-       /\ chan[<<a, b>>] = <<>>
-       /\ chan[<<b, a>>] = <<>>
-       /\ ~Known(a, b)
-       /\ side' = [side EXCEPT ![<<a, b>>] = "Calling"]
-       /\ chan' = [chan EXCEPT ![<<a, b>>] = <<Rtl>>]
-       /\ dials' = dials + 1
-       /\ UNCHANGED <<know, ghost, losses, expiries, moves>>
+Silent(a, b) == \A k \in {a, b} : chan[Out(a, b, k)] = <<>> /\ chan[Out(b, a, k)] = <<>>
 
-Heard(n, c, kind) ==
-    /\ chan[<<c, n>>] # <<>>
-    /\ Head(chan[<<c, n>>]).k = kind
+Calls(a, b) == \E i \in 1..Len(chan[Called(a, b)]) : chan[Called(a, b)][i] = Rtl
+
+Dial(a, b) ==
+    /\ dials < MaxDials
+    /\ side[<<a, b>>] = "Idle"
+    /\ IF Race THEN ~Calls(a, b) ELSE side[<<b, a>>] = "Idle" /\ Silent(a, b)
+    /\ ~Known(a, b)
+    /\ side' = [side EXCEPT ![<<a, b>>] = "Calling"]
+    /\ on' = [on EXCEPT ![<<a, b>>] = a]
+    /\ chan' = [chan EXCEPT ![Out(a, b, a)] = @ \o <<Rtl>>]
+    /\ dials' = dials + 1
+    /\ UNCHANGED <<know, ghost, losses, expiries, moves>>
+
+Heard(from, kind) ==
+    /\ chan[from] # <<>>
+    /\ Head(chan[from]).k = kind
+
+OnCircuit(n, c) == on[<<n, c>>] # "none"
 
 Answer(n, c) ==
-    /\ Heard(n, c, "RTL")
+    /\ Heard(Called(n, c), "RTL")
     /\ side[<<n, c>>] = "Idle"
     /\ IF Known(n, c)
-       THEN /\ chan' = [chan EXCEPT ![<<c, n>>] = <<>>, ![<<n, c>>] = <<Disc>>]
-            /\ UNCHANGED <<side, cn>>
-       ELSE /\ side' = [side EXCEPT ![<<n, c>>] = "Linked"]
-            /\ Commit(LinkUp(n, c, "OK"), n, c)
+       THEN /\ chan' = [chan EXCEPT ![Called(n, c)] = <<>>, ![Out(n, c, c)] = <<Disc>>]
+            /\ UNCHANGED <<side, on, cn>>
+       ELSE LET o == [on EXCEPT ![<<n, c>>] = c]
+            IN /\ side' = [side EXCEPT ![<<n, c>>] = "Linked"]
+               /\ on' = o
+               /\ Commit(LinkUp(n, c, "OK"), Called(n, c), o)
     /\ UNCHANGED <<users, dups, ghost, counters>>
 
+Replace(n, c) ==
+    LET k == on[<<n, c>>]
+    IN /\ Heard(Called(n, c), "RTL")
+       /\ k \notin {"none", c}
+       /\ side[<<n, c>>] \in {"Calling", "Linked"}
+       /\ side' = [side EXCEPT ![<<n, c>>] =
+                       IF @ = "Linked" /\ ~ReplaceKeepsState THEN "Lost" ELSE "Idle"]
+       /\ on' = [on EXCEPT ![<<n, c>>] = "none"]
+       /\ chan' = [chan EXCEPT ![Out(c, n, k)] = <<>>, ![Out(n, c, k)] = <<>>]
+       /\ UNCHANGED <<know, ghost, counters>>
+
 ReadDisc(n, c) ==
-    /\ Heard(n, c, "DISC")
+    /\ OnCircuit(n, c)
+    /\ Heard(In(n, c), "DISC")
     /\ side[<<n, c>>] = "Calling"
     /\ side' = [side EXCEPT ![<<n, c>>] = "Idle"]
-    /\ chan' = [chan EXCEPT ![<<c, n>>] = <<>>]
+    /\ on' = [on EXCEPT ![<<n, c>>] = "none"]
+    /\ chan' = [chan EXCEPT ![In(n, c)] = <<>>]
     /\ UNCHANGED <<know, ghost, counters>>
 
+ReadClose(n, c) ==
+    LET k == on[<<n, c>>]
+        lost(s) == IF s = "Linked" THEN "Lost" ELSE "Idle"
+    IN /\ OnCircuit(n, c)
+       /\ Heard(In(n, c), "CLOSE")
+       /\ side' = [side EXCEPT ![<<n, c>>] = lost(@)]
+       /\ on' = [on EXCEPT ![<<n, c>>] = "none"]
+       /\ chan' = [chan EXCEPT ![In(n, c)] = Tail(@), ![Out(n, c, k)] = <<>>]
+       /\ UNCHANGED <<know, ghost, counters>>
+
+Discard(n, c, k) ==
+    /\ on[<<n, c>>] # k
+    /\ chan[Out(c, n, k)] # <<>>
+    /\ Head(chan[Out(c, n, k)]) # Rtl
+    /\ chan' = [chan EXCEPT ![Out(c, n, k)] = Tail(@)]
+    /\ UNCHANGED <<side, on, know, ghost, counters>>
+
 ReadOk(n, c) ==
-    /\ Heard(n, c, "OK")
-    /\ side[<<n, c>>] = "Calling"
-    /\ IF Known(n, c)
-       THEN /\ chan' = [chan EXCEPT ![<<c, n>>] = <<>>, ![<<n, c>>] = <<>>]
-            /\ side' = [side EXCEPT ![<<n, c>>] = "Idle",
-                                    ![<<c, n>>] = IF @ = "Linked" THEN "Lost" ELSE @]
-            /\ UNCHANGED <<cn, users>>
-       ELSE /\ side' = [side EXCEPT ![<<n, c>>] = "Linked"]
-            /\ Commit(Apply(LinkUp(n, c, "S"), n, c, Head(chan[<<c, n>>]).y), n, c)
-    /\ UNCHANGED <<dups, ghost, counters>>
+    LET k == on[<<n, c>>]
+    IN /\ OnCircuit(n, c)
+       /\ Heard(In(n, c), "OK")
+       /\ side[<<n, c>>] = "Calling"
+       /\ IF Known(n, c)
+          THEN /\ chan' = [chan EXCEPT ![Out(c, n, k)] = <<>>, ![Out(n, c, k)] = <<>>]
+               /\ side' = [side EXCEPT ![<<n, c>>] = "Idle",
+                                       ![<<c, n>>] = IF on[<<c, n>>] = k /\ @ = "Linked"
+                                                     THEN "Lost" ELSE @]
+               /\ on' = [on EXCEPT ![<<n, c>>] = "none",
+                                   ![<<c, n>>] = IF @ = k THEN "none" ELSE @]
+               /\ UNCHANGED <<cn, users>>
+          ELSE /\ side' = [side EXCEPT ![<<n, c>>] = "Linked"]
+               /\ UNCHANGED on
+               /\ Commit(Apply(LinkUp(n, c, "S"), n, c, Head(chan[In(n, c)]).y), In(n, c), on)
+       /\ UNCHANGED <<dups, ghost, counters>>
 
 ReadData(n, c, f) ==
     LET m == f.y
@@ -264,27 +318,29 @@ ReadData(n, c, f) ==
     IN /\ dups' = IF Flood THEN dups ELSE [dups EXCEPT ![n] = @ \cup {key}]
        /\ IF fresh /\ (known \/ Flood)
           THEN /\ Show(n, m, t)
-               /\ Receive(n, c, ToEach(n, to, f))
-          ELSE /\ Receive(n, c, None)
+               /\ Receive(In(n, c), on, ToEach(n, to, f))
+          ELSE /\ Receive(In(n, c), on, None)
                /\ UNCHANGED <<shown, shownTwice>>
        /\ UNCHANGED <<cn, users, said, audience, disturbed>>
 
 ReadFrame(n, c) ==
     /\ side[<<n, c>>] = "Linked"
-    /\ chan[<<c, n>>] # <<>>
-    /\ LET f == Head(chan[<<c, n>>])
+    /\ OnCircuit(n, c)
+    /\ chan[In(n, c)] # <<>>
+    /\ Head(chan[In(n, c)]).k \in {"D", "S", "J", "L", "T", "N", "Q"}
+    /\ LET f == Head(chan[In(n, c)])
        IN CASE f.k = "D" ->
                  IF f.x = n \/ ~Known(n, f.x)
-                 THEN /\ Receive(n, c, None)
+                 THEN /\ Receive(In(n, c), on, None)
                       /\ UNCHANGED <<know, shown, shownTwice>>
                  ELSE ReadData(n, c, f)
             [] f.k = "S" ->
-                 /\ Commit(Apply(Here, n, c, f.y), n, c)
+                 /\ Commit(Apply(Here, n, c, f.y), In(n, c), on)
                  /\ UNCHANGED <<dups, shown, shownTwice>>
             [] f.k \in {"J", "L", "T", "N", "Q"} ->
-                 /\ Commit(Gossip(Here, n, c, f), n, c)
+                 /\ Commit(Gossip(Here, n, c, f), In(n, c), on)
                  /\ UNCHANGED <<dups, shown, shownTwice>>
-    /\ UNCHANGED <<side, said, audience, disturbed, counters>>
+    /\ UNCHANGED <<side, on, said, audience, disturbed, counters>>
 
 LinkDrop(n, c) ==
     LET gone == IF ForgetNeighborOnly
@@ -302,32 +358,32 @@ LinkDrop(n, c) ==
                     ELSE <<>>]
     IN /\ side[<<n, c>>] = "Lost"
        /\ side' = [side EXCEPT ![<<n, c>>] = "Idle"]
-       /\ chan' = Plus(chan, out)
+       /\ chan' = Put(on, chan, out)
        /\ users' = [users EXCEPT ![n] = [u \in User |-> IF u \in gone THEN Absent ELSE @[u]]]
        /\ cn' = IF ForgetNeighborOnly
                 THEN [cn EXCEPT ![n][c] = [x \in Node |-> 0]]
                 ELSE [cn EXCEPT ![n] = [x \in Node |-> [@[x] EXCEPT ![c] = 0]]]
-       /\ UNCHANGED <<dups, ghost, counters>>
+       /\ UNCHANGED <<on, dups, ghost, counters>>
 
 UserJoin(u) ==
     LET h == Home[u]
     IN /\ moves < MaxMoves
        /\ users[h][u].via = "none"
        /\ users' = [users EXCEPT ![h][u] = [via |-> "local", topic |-> DefTopic]]
-       /\ chan' = Plus(chan, ToEach(h, {d \in LinkedFrom(h) : cn[h][h][d] = 0}, Join(h, u)))
+       /\ chan' = Put(on, chan, ToEach(h, {d \in LinkedFrom(h) : cn[h][h][d] = 0}, Join(h, u)))
        /\ moves' = moves + 1
        /\ Disturb
-       /\ UNCHANGED <<side, cn, dups, said, shown, shownTwice, audience, dials, losses, expiries>>
+       /\ UNCHANGED <<side, on, cn, dups, said, shown, shownTwice, audience, dials, losses, expiries>>
 
 UserLeave(u) ==
     LET h == Home[u]
     IN /\ moves < MaxMoves
        /\ InChat(u)
        /\ users' = [users EXCEPT ![h][u] = Absent]
-       /\ chan' = Plus(chan, ToEach(h, {d \in LinkedFrom(h) : cn[h][h][d] = 0}, Leave(h, u)))
+       /\ chan' = Put(on, chan, ToEach(h, {d \in LinkedFrom(h) : cn[h][h][d] = 0}, Leave(h, u)))
        /\ moves' = moves + 1
        /\ Disturb
-       /\ UNCHANGED <<side, cn, dups, said, shown, shownTwice, audience, dials, losses, expiries>>
+       /\ UNCHANGED <<side, on, cn, dups, said, shown, shownTwice, audience, dials, losses, expiries>>
 
 ChangeTopic(u, t) ==
     LET h == Home[u]
@@ -335,10 +391,10 @@ ChangeTopic(u, t) ==
        /\ InChat(u)
        /\ TrueTopic(u) # t
        /\ users' = [users EXCEPT ![h][u].topic = t]
-       /\ chan' = Plus(chan, ToEach(h, LinkedFrom(h), TopicF(h, u, t)))
+       /\ chan' = Put(on, chan, ToEach(h, LinkedFrom(h), TopicF(h, u, t)))
        /\ moves' = moves + 1
        /\ Disturb
-       /\ UNCHANGED <<side, cn, dups, said, shown, shownTwice, audience, dials, losses, expiries>>
+       /\ UNCHANGED <<side, on, cn, dups, said, shown, shownTwice, audience, dials, losses, expiries>>
 
 PresenceAgrees ==
     \A n \in Node :
@@ -360,18 +416,33 @@ Say(m) ==
               [audience EXCEPT ![m] =
                    {v \in User \ {u} : InChat(v) /\ TrueTopic(v) = t /\ Connected(h, Home[v])}]
        /\ disturbed' = [disturbed EXCEPT ![m] = ~(Quiet /\ PresenceAgrees)]
-       /\ chan' = Plus(chan, ToEach(h, {d \in LinkedFrom(h) : Flood \/ Interested(h, d, t)},
+       /\ chan' = Put(on, chan, ToEach(h, {d \in LinkedFrom(h) : Flood \/ Interested(h, d, t)},
                                     Data(h, m)))
-       /\ UNCHANGED <<side, know, counters>>
+       /\ UNCHANGED <<side, on, know, counters>>
 
 LoseLink(e) ==
     LET a == e[1]
         b == e[2]
         lost(s) == CASE s = "Linked" -> "Lost" [] s = "Calling" -> "Idle" [] OTHER -> s
-    IN /\ losses < MaxLosses
+    IN /\ ~Race
+       /\ losses < MaxLosses
        /\ side[<<a, b>>] # "Idle" \/ side[<<b, a>>] # "Idle"
        /\ side' = [side EXCEPT ![<<a, b>>] = lost(@), ![<<b, a>>] = lost(@)]
-       /\ chan' = [chan EXCEPT ![<<a, b>>] = <<>>, ![<<b, a>>] = <<>>]
+       /\ on' = [on EXCEPT ![<<a, b>>] = "none", ![<<b, a>>] = "none"]
+       /\ chan' = [x \in Ckt |-> IF x[1] \in {<<a, b>>, <<b, a>>} THEN <<>> ELSE chan[x]]
+       /\ losses' = losses + 1
+       /\ Disturb
+       /\ UNCHANGED <<know, said, shown, shownTwice, audience, dials, expiries, moves>>
+
+LoseEnd(n, c) ==
+    LET k == on[<<n, c>>]
+        lost(s) == IF s = "Linked" THEN "Lost" ELSE "Idle"
+    IN /\ Race
+       /\ losses < MaxLosses
+       /\ OnCircuit(n, c)
+       /\ side' = [side EXCEPT ![<<n, c>>] = lost(@)]
+       /\ on' = [on EXCEPT ![<<n, c>>] = "none"]
+       /\ chan' = [chan EXCEPT ![Out(c, n, k)] = <<>>, ![Out(n, c, k)] = <<Close>>]
        /\ losses' = losses + 1
        /\ Disturb
        /\ UNCHANGED <<know, said, shown, shownTwice, audience, dials, expiries, moves>>
@@ -386,6 +457,9 @@ Protocol(d) ==
     LET n == d[2]
         c == d[1]
     IN \/ Answer(n, c)
+       \/ Replace(n, c)
+       \/ ReadClose(n, c)
+       \/ \E k \in {n, c} : Discard(n, c, k)
        \/ ReadDisc(n, c)
        \/ ReadOk(n, c)
        \/ ReadFrame(n, c)
@@ -395,7 +469,8 @@ Protocols == \E d \in Dir : Protocol(d)
 
 Next ==
     \/ Protocols
-    \/ \E e \in Edge : Dial(e) \/ LoseLink(e)
+    \/ \E e \in Edge : Dial(e[1], e[2]) \/ (Race /\ Dial(e[2], e[1])) \/ LoseLink(e)
+    \/ \E d \in Dir : LoseEnd(d[1], d[2])
     \/ \E u \in User : UserJoin(u) \/ UserLeave(u)
     \/ \E u \in User, t \in Topic : ChangeTopic(u, t)
     \/ \E m \in Msg : Say(m)
@@ -409,11 +484,12 @@ Gossips == {Fr(k, x, y, "-") : k \in {"J", "L"}, x \in Node, y \in User}
 
 IsFrame(f) ==
     IF f.k \in {"OK", "S"} THEN f.y \in Seq(Gossips)
-    ELSE f \in {Rtl, Disc} \cup Gossips \cup {Data(x, m) : x \in Node, m \in Msg}
+    ELSE f \in {Rtl, Disc, Close} \cup Gossips \cup {Data(x, m) : x \in Node, m \in Msg}
 
 TypeOK ==
     /\ side \in [Dir -> Sides]
-    /\ \A d \in Dir : \A i \in 1..Len(chan[d]) : IsFrame(chan[d][i])
+    /\ on \in [Dir -> Node \cup {"none"}]
+    /\ \A x \in Ckt : \A i \in 1..Len(chan[x]) : IsFrame(chan[x][i])
     /\ \A n \in Node, x \in Node, c \in Node : cn[n][x][c] \in Nat
     /\ users \in [Node -> [User -> [via : Node \cup {"none", "local"}, topic : Topic]]]
     /\ dups \in [Node -> SUBSET Key]
@@ -434,5 +510,5 @@ PresenceAgreesWhenQuiet == Quiet => PresenceAgrees
 
 EventuallyQuiet == <>[]Quiet
 
-ChanBound == \A d \in Dir : Len(chan[d]) <= 2
+ChanBound == \A x \in Ckt : Len(chan[x]) <= 2
 ====

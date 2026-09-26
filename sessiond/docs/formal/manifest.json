@@ -7,6 +7,8 @@
   "chat_links_flood_live.cfg": {"spec":"chat_links","expect":"violates","invariant":"EventuallyQuiet"},
   "chat_links_forget_neighbor_only.cfg": {"spec":"chat_links","expect":"violates","invariant":"PresenceAgreesWhenQuiet"},
   "chat_links_liveness.cfg": {"spec":"chat_links","expect":"holds"},
+  "chat_links_race.cfg": {"spec":"chat_links","expect":"holds"},
+  "chat_links_race_keeps_state.cfg": {"spec":"chat_links","expect":"violates","invariant":"PresenceAgreesWhenQuiet"},
   "chat_links_same_text.cfg": {"spec":"chat_links","expect":"violates","invariant":"ReachesItsTopic"},
   "chat_links_topic_as_sender.cfg": {"spec":"chat_links","expect":"violates","invariant":"PresenceAgreesWhenQuiet"},
   "chat_links_tree.cfg": {"spec":"chat_links","expect":"holds"},

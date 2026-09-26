@@ -41,6 +41,10 @@ configurations have an SPDX line only; this document is their prose.
     (`makelinks`, 3190-3251), no answering one (`rtloginl`, 2593-2605),
     and a caller drops the link if the node became known before its
     `OK` (3766-3776, "There is a window here that could cause a loop").
+  - a circuit for a link that is already linked or calling replaces
+    the old one: the old circuit is closed and dropped with
+    `link_drop`, and the new one is answered (`rtloginl`, 2616-2640,
+    "Used to Disconnect, but that can cause sync errors").
 - JNOS2 2.0q `convers.c` 2920-2941 is the same rule in CONVERS: a host
   heard through a second neighbor is a loop, and the link is dropped.
   CONVERS is a different protocol and is not modeled.
@@ -49,10 +53,13 @@ configurations have an SPDX line only; this document is their prose.
 
 Each configured link has a caller and a callee. Each end of a link is
 `Idle`, `Calling`, `Linked`, or `Lost` (the link is gone and this end
-has not yet run `link_drop`), and each direction is an in-order
-sequence of frames (`chan`): `*RTL`, the disconnect of a refused call,
-the gossip frames `J`, `L`, `T`, `D`, `N` and `Q`, each naming its node
-as LinBPQ's do, and a new link's state. What `state_tell` sends is one
+has not yet run `link_drop`). A link runs over a circuit, named by the
+end that dialed it, and each end is on at most one circuit at a time
+(`on`). Each direction of each circuit is an in-order sequence of
+frames (`chan`): `*RTL`, the disconnect of a refused call, the close
+of a circuit whose far end failed, the gossip frames `J`, `L`, `T`,
+`D`, `N` and `Q`, each naming its node as LinBPQ's do, and a new
+link's state. What `state_tell` sends is one
 record, read at once: the callee's goes with its `OK`, the caller's
 follows it. The frames of a `state_tell` are contiguous on the wire,
 and reading them as one keeps the state space small enough to check;
@@ -81,29 +88,45 @@ expiries, dials, and user moves (joins, leaves and topic changes).
 
 ## Actions
 
-- `Dial(e)`: the caller dials a link whose node it does not know and
-  sends `*RTL`.
+- `Dial(a, b)`: an end dials a link whose node it does not know, on a
+  new circuit, and sends `*RTL`. With `Race`, either end may dial, and
+  may do so while the other end is calling, or has not yet heard that
+  the last circuit failed; it does not dial while a call from the other
+  end waits to be answered.
 - `Answer(n, c)`: the callee reads `*RTL`. It refuses a known node;
   otherwise it links, answers `OK`, sends its state, and tells its
   other links of the new node.
+- `Replace(n, c)`: with `Race`, an end that is calling or linked hears
+  `*RTL` on the other end's circuit. The newer circuit wins: the end
+  closes its own, becomes `Lost` if it was linked (so `link_drop` runs
+  before it answers) or `Idle` if it was calling, and answers next.
 - `ReadOk(n, c)`, `ReadDisc(n, c)`: the caller reads `OK`, and drops
   the link if the node became known meanwhile, or links and sends its
   state; or it reads the refusal.
 - `ReadFrame(n, c)`: the gossip rules above.
 - `UserJoin`, `UserLeave`, `ChangeTopic`, `Say`: a local user.
-- `LoseLink(e)`: the link fails (bounded). Frames in flight are lost.
+- `LoseLink(e)`: without `Race`, the link fails at both ends at once
+  (bounded). Frames in flight are lost.
+- `LoseEnd(n, c)`: with `Race`, one end's circuit fails (bounded). Its
+  frames in flight are lost, and the far end is told by a close that
+  arrives after the frames it has already been sent; until then the
+  far end is still linked, on a circuit whose other end is gone.
+- `ReadClose(n, c)`: an end reads that close, and is `Lost` if it was
+  linked.
+- `Discard(n, c, k)`: an end drops a frame that arrives on a circuit it
+  is not on.
 - `LinkDrop(n, c)`: one end runs `link_drop`.
 - `ExpireDup(n)`: a duplicate-list entry goes, as the 5 seconds run
   out or a newer entry evicts it (bounded).
 
-The liveness property holds under weak fairness of the ends' reading
-and `link_drop`, taken together: while any end has something to do,
-some end does it. Dialing, the users and the faults are not fair, and
-each is bounded: dials by `MaxDials`, which is where links stop
-changing. Unbounded, a caller refused by a node that knows it could
-dial again forever, as LinBPQ's `makelinks` would every two minutes,
-and the network would never be quiet for a reason that is not a frame
-circulating.
+The liveness property holds under weak fairness of the ends' reading,
+replacing, discarding and `link_drop`, taken together: while any end
+has something to do, some end does it. Dialing, the users and the
+faults are not fair, and each is bounded: dials by `MaxDials`, which
+is where links stop changing. Unbounded, a caller refused by a node
+that knows it could dial again forever, as LinBPQ's `makelinks` would
+every two minutes, and the network would never be quiet for a reason
+that is not a frame circulating.
 
 ## What must hold
 
@@ -164,6 +187,17 @@ Each other configuration must violate what the manifest names.
 | `topic_as_sender` | LinBPQ's `topic_xmit` in `state_tell`, on the chain (see below) | PresenceAgreesWhenQuiet |
 | `cycle` | nothing: the cycle checked for presence | PresenceAgreesWhenQuiet |
 | `cycle_reach` | nothing: the cycle checked for delivery | ReachesItsTopic |
+| `race_keeps_state` | on `race` (below), an end that replaces a linked circuit answers the new one without `link_drop` | PresenceAgreesWhenQuiet |
+
+`chat_links_race.cfg` is the chain with `Race`: both ends of a link
+may dial, and a lost circuit is lost at one end first, with users at
+the ends in chat from the start, one message, one move, three dials
+and one lost circuit. It holds every property. `race_keeps_state`
+shows what the `link_drop` in `Replace` is for: the end whose circuit
+failed forgets the other end and redials; the other end, still linked
+on the dead circuit, hears the call, and if it keeps what it learned
+there it still lists the far node and its users when the network is
+quiet.
 
 `flood_live` bounds each direction to two frames in flight
 (`ChanBound`), which keeps the state space finite while a copy
@@ -197,26 +231,26 @@ should break cycles is a design question, usrv-6so.189.52.
 
 ## Out of scope
 
-Keepalives and polls (a dead link is `LoseLink`); connect scripts,
-retry delays and the link task's outbox; both ends dialing one link
-at once (2616-2640); closing links when no users are left
-(3268-3291); the join and leave storm timers (1331-1344, 1374-1377,
-1405-1407), since the model has no clock; name and QTH (`id_user`);
-private messages (`id_send`, usrv-6so.189.49); history, character
-sets, aliases, versions, and the corrupt-frame check; CONVERS.
+Keepalives and polls (a dead link is `LoseLink` or `LoseEnd`);
+connect scripts, retry delays and the link task's outbox; closing
+links when no users are left (3268-3291); the join and leave storm
+timers (1331-1344, 1374-1377, 1405-1407), since the model has no
+clock; name and QTH (`id_user`); private messages (`id_send`,
+usrv-6so.189.49); history, character sets, aliases, versions, and the
+corrupt-frame check; CONVERS.
 
 ## The code
 
 | Model | usrv |
 |---|---|
 | `Dial` | `LinkTask::dial` and `connect_link`, then `Engine::link_connected` sends `*RTL`; no check for a known node (usrv-6so.189.44) |
-| `Answer` | `ServiceRouter::answer_chat_link` and `Handle::answer` hand a circuit from a configured link's node to its link task, which replaces any circuit it had; `Engine::link_answered`, then `handle_rtl` refuses a known node (`close_link`) or answers `OK`, `linked` and a keepalive |
+| `Answer`, `Replace` | `ServiceRouter::answer_chat_link` and `Handle::answer` hand a circuit from a configured link's node to its link task, which replaces any circuit it had; `Engine::link_answered` runs `link_disconnected` (`link_drop`) on a link that was not idle, then `handle_rtl` refuses a known node (`close_link`) or answers `OK`, `linked` and a keepalive |
 | `ReadOk` | `handle_ok`, `linked`, `state_tell`; no check for a known node |
 | `ReadFrame` | `process_control_frame` (the drop of a frame from our own node or one not known), `handle_data_frame`, `handle_join_frame`, `handle_leave_frame`, `handle_topic_frame`, `handle_node_link_frame`, `handle_node_unlink_frame`, `relay` (to every other linked link on which the frame's node is not known); `cn` is `Node::refs` and a user's circuit is `User::via` |
 | `UserJoin`, `UserLeave` | `user_login`, `user_logout`, `publish_message` |
 | `ChangeTopic` | `cmd_topic` |
 | `Say` | `user_input`, `show`, `text_tell_topic`, `send_to_links_where` with `interested` |
-| `LoseLink`, `LinkDrop` | `LinkTask::bridge`, `Command::LinkDisconnected`, `link_disconnected`, `link_drop`, `tell_link_drop` |
+| `LoseLink`, `LoseEnd`, `ReadClose`, `LinkDrop` | `LinkTask::bridge`, `Command::LinkDisconnected`, `link_disconnected`, `link_drop`, `tell_link_drop` |
 | `ExpireDup` | `dup_cache` and `DUP_TTL_SECS`, read for a message from a link and, unlike LinBPQ, for a local user's input (usrv-6so.189.50) |
 
 The code differs from the model in usrv-6so.189.39 through
