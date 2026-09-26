@@ -627,7 +627,7 @@
       "code_lines": 3,
       "cognitive_complexity": 0,
       "containing_type": "impl Bbs",
-      "cyclomatic_complexity": 1,
+      "cyclomatic_complexity": 2,
       "file": "apps/bbs/controller.rs",
       "name": "compose",
       "root": "src"
@@ -771,7 +771,7 @@
       "code_lines": 16,
       "cognitive_complexity": 1,
       "containing_type": "impl Bbs",
-      "cyclomatic_complexity": 4,
+      "cyclomatic_complexity": 5,
       "file": "apps/bbs/controller.rs",
       "name": "reply_to",
       "root": "src"
