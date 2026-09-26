@@ -260,7 +260,7 @@ async fn main() -> Result<()> {
             ChannelHandle {
                 config: ch.clone(),
                 telemetry: telem.clone(),
-                ptt_active,
+                ptt_active: ptt_active.clone(),
                 dcd_active: dcd_active.clone(),
                 dcd_tx: dcd_tx.clone(),
                 tx_sender: tx_send,
@@ -339,6 +339,7 @@ async fn main() -> Result<()> {
                         audio_channels,
                         shutdown,
                         dcd_hold_ms,
+                        ptt_active,
                     );
                 })
                 .with_context(|| format!("spawning reader for channel '{}'", ch.id))?;

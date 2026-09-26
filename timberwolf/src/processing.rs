@@ -407,6 +407,7 @@ pub fn run_reader(
     hw_channels: u16,
     shutdown: Arc<AtomicBool>,
     dcd_hold_ms: f64,
+    keyed: Arc<AtomicBool>,
 ) {
     let sr = sample_rate as f32;
     let start_time = Instant::now();
@@ -445,6 +446,7 @@ pub fn run_reader(
         } else {
             samples
         };
+        dcd_tracker.mute(keyed.load(Ordering::Relaxed));
         let dcd_edge = signal_meter.process_with_dcd(meter_samples, Some(&mut dcd_tracker));
 
         // Update telemetry (single writer — no race).
@@ -702,6 +704,7 @@ mod tests {
                 1, // mono
                 reader_shutdown,
                 50.0, // 50ms hold
+                Arc::new(AtomicBool::new(false)),
             );
         });
 
@@ -735,5 +738,61 @@ mod tests {
 
         // First edge should be assert.
         assert!(events[0], "first DCD edge should be assert");
+    }
+
+    struct Recording {
+        samples: Vec<f32>,
+        shutdown: Arc<AtomicBool>,
+    }
+
+    impl AudioInput for Recording {
+        fn read(&mut self, buf: &mut [f32]) -> usize {
+            let n = buf.len().min(self.samples.len());
+            buf[..n].copy_from_slice(&self.samples[..n]);
+            self.samples.drain(..n);
+            if self.samples.is_empty() {
+                self.shutdown.store(true, Ordering::Relaxed);
+            }
+            n
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn the_reader_does_not_hear_its_own_transmission() {
+        let sr = 48000.0;
+        let mut samples = vec![0.0; (sr * 2.0) as usize];
+        samples.extend(
+            (0..(sr * 0.5) as usize)
+                .map(|i| 0.5 * (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / sr).sin()),
+        );
+        samples.extend(vec![0.0; (sr * 0.5) as usize]);
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let dcd_active = Arc::new(AtomicBool::new(false));
+        let (dcd_tx, mut dcd_rx) = broadcast::channel::<modem_api::DcdEvent>(64);
+
+        run_reader(
+            "test-keyed".into(),
+            48000,
+            Box::new(Recording {
+                samples,
+                shutdown: shutdown.clone(),
+            }),
+            Arc::new(Mutex::new(ChannelTelemetry::new())),
+            dcd_active.clone(),
+            dcd_tx,
+            vec![],
+            1,
+            shutdown,
+            50.0,
+            Arc::new(AtomicBool::new(true)),
+        );
+
+        let mut events = Vec::new();
+        while let Ok(event) = dcd_rx.try_recv() {
+            events.push(event.carrier_detected);
+        }
+        assert_eq!(events, Vec::<bool>::new());
+        assert!(!dcd_active.load(Ordering::Relaxed));
     }
 }

@@ -50,6 +50,9 @@ impl DcdTracker {
         None
     }
 
+    /// Mute the receiver while the channel's own transmitter is keyed.
+    pub fn mute(&mut self, _muted: bool) {}
+
     /// Current DCD state.
     #[cfg(test)]
     pub fn is_active(&self) -> bool {
@@ -201,5 +204,30 @@ mod tests {
         assert_eq!(t.update(true), Some(true));
 
         // All three edges observed, none suppressed.
+    }
+
+    #[test]
+    #[ignore]
+    fn a_muted_receiver_does_not_hear_its_own_carrier() {
+        let mut t = tracker();
+        t.mute(true);
+        for _ in 0..20 {
+            assert_eq!(t.update(true), None);
+        }
+        t.mute(false);
+        assert_eq!(t.update(false), None);
+        assert!(!t.is_active());
+    }
+
+    #[test]
+    #[ignore]
+    fn a_carrier_heard_before_keying_holds_only_its_own_time() {
+        let mut t = tracker();
+        assert_eq!(t.update(true), Some(true));
+        t.mute(true);
+        for _ in 0..9 {
+            assert_eq!(t.update(true), None);
+        }
+        assert_eq!(t.update(true), Some(false));
     }
 }
