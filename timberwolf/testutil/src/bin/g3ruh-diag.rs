@@ -89,21 +89,6 @@ fn main() {
         }
     }
 
-    // Try with inverted polarity bits.
-    let mut hdlc_flip = HdlcDecoder::new();
-    let inverted_bits: Vec<bool> = all_bits.iter().map(|&b| !b).collect();
-    // Re-descramble the inverted raw bits... actually, we need the raw
-    // pre-descramble bits. Let's try inverting the final output instead.
-    let mut flip_frames = 0u32;
-    let mut flip_aborts = 0u32;
-    // The bits from process() are already descrambled. If polarity is wrong,
-    // we can't just invert — the descrambler would produce different output.
-    // But we CAN try the normal bits and the inverted bits through HDLC.
-    // "inverted" already tried above. Let's try something else: check if
-    // the bits look like valid HDLC when we DON'T bit-reverse in the decoder.
-    // For now just report what we have.
-    let _ = (flip_frames, flip_aborts, inverted_bits, hdlc_flip);
-
     let result = serde_json::json!({
         "file": path.display().to_string(),
         "samples": samples.len(),

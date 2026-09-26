@@ -372,7 +372,7 @@ mod tests {
             })
             .collect();
 
-        let mut pipeline = Pipeline::from_specs(&specs, 48000.0);
+        let pipeline = Pipeline::from_specs(&specs, 48000.0);
         assert_eq!(pipeline.num_paths(), 3);
 
         // Verify the DAG structure: 1 cond group, 1 corr group, 3 leaves.

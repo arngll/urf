@@ -47,7 +47,6 @@ fn main() {
         let mut sr_lsb: u64 = 0;
         let mut msb_matches = 0u32;
         let mut lsb_matches = 0u32;
-        let mut tag_matches = 0u32;
 
         for chunk in samples.chunks(CHUNK_SIZE) {
             let symbols = demod.process(chunk);
@@ -63,7 +62,6 @@ fn main() {
                 if twl2::fx25::match_tag(sr_lsb).is_some() {
                     lsb_matches += 1;
                 }
-                tag_matches = msb_matches + lsb_matches;
 
                 match fx25.push_bit(bit) {
                     Ok(Some(_frame)) => frames += 1,

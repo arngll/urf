@@ -148,11 +148,6 @@ fn main() {
 
     let combined: HashSet<Vec<u8>> = all_frames.iter().flat_map(|s| s.iter().cloned()).collect();
 
-    // Count total bits per path for diagnostics.
-    let mut total_bits: Vec<u64> = vec![0; pipeline.num_paths()];
-    // Re-process to count (bits were consumed by HDLC above).
-    // Actually, just track in the main loop. Let me add counters.
-
     let mut per_path = Vec::new();
     for (i, frames) in all_frames.iter().enumerate() {
         per_path.push(serde_json::json!({

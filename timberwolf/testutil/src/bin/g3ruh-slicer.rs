@@ -5,7 +5,6 @@ use std::env;
 use std::path::Path;
 
 use hound::WavReader;
-use twl2::fcs::check_hdlc_fcs;
 use twl2::hdlc::HdlcDecoder;
 use twmodem::g3ruh::descrambler::G3ruhDescrambler;
 use twmodem::nrzi::NrziDecoder;

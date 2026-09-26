@@ -94,24 +94,6 @@ impl PolyphaseInterpolator {
             output[phase] = acc;
         }
     }
-
-    /// Upsampling factor.
-    #[cfg(test)]
-    pub fn factor(&self) -> usize {
-        self.factor
-    }
-
-    /// Access a specific sub-filter by phase index.
-    #[cfg(test)]
-    pub fn sub_filter(&self, phase: usize) -> &[f32] {
-        &self.sub_filters[phase]
-    }
-
-    /// Number of taps per sub-filter.
-    #[cfg(test)]
-    pub fn sub_len(&self) -> usize {
-        self.sub_len
-    }
 }
 
 /// Design a windowed-sinc lowpass FIR filter.
