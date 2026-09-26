@@ -92,6 +92,7 @@ mod tests {
     use crate::apps::session::Proven;
     use crate::apps::session::mock_io::MockIo;
     use crate::types::station;
+    use std::time::Duration;
 
     fn test_state() -> State {
         let id = station::Id::parse("N7LEM").unwrap();
@@ -144,6 +145,30 @@ mod tests {
         drop(said_tx);
 
         assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[ignore = "usrv-6so.197"]
+    async fn a_circuit_that_spoke_as_a_host_is_never_timed_out() {
+        let (mut mode, _said_tx, mut typed_rx) = relay();
+        let mut io = MockIo::new();
+        let mut state = test_state();
+        io.push_bytes(b"/\xff\x80HOST vk2dot 1.0\r");
+
+        let run = tokio::time::timeout(Duration::from_secs(3600), mode.run(io.tty(), &mut state));
+        assert!(run.await.is_err(), "an hour idle, and the link still stands");
+        assert_eq!(typed_rx.recv().await, Some(b"/\xff\x80HOST vk2dot 1.0".to_vec()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_caller_idle_past_the_timeout_returns_to_the_node() {
+        let (mut mode, _said_tx, _typed_rx) = relay();
+        let mut io = MockIo::new();
+        let mut state = test_state();
+        io.push_input("hello");
+
+        let run = tokio::time::timeout(Duration::from_secs(3600), mode.run(io.tty(), &mut state));
+        assert_eq!(run.await, Ok(Some(Next::Node)));
     }
 
     #[tokio::test]

@@ -716,6 +716,68 @@ mod tests {
         );
     }
 
+    fn to_host(said: &[Say], link: Id) -> Vec<Vec<u8>> {
+        said.iter()
+            .filter_map(|say| match say {
+                Say::ToHost(id, host) if *id == link => Some(host.encode()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "usrv-6so.197"]
+    fn a_member_announced_twice_joins_once_and_leaves_only_when_told_so() {
+        let mut c = conference();
+        named_caller(&mut c, Id(1), "N7LEM");
+        greeted(&mut c, "vk2dot");
+        let join = b"/\xff\x80USER VK2DOT vk2dot 0 -1 0\r";
+        assert_eq!(
+            c.arrived_on(LINK, join),
+            vec![Say::Channel(Channel(0), None, "*** VK2DOT has joined channel 0.\n".to_owned())]
+        );
+        assert_eq!(c.arrived_on(LINK, join), Vec::new(), "told again, as a relinked host does");
+        assert_eq!(
+            c.arrived_on(LINK, b"/\xff\x80USER VK2DOT vk2dot 0 0 -1\r"),
+            vec![Say::Channel(Channel(0), None, "*** VK2DOT has left channel 0.\n".to_owned())]
+        );
+    }
+
+    #[test]
+    #[ignore = "usrv-6so.197"]
+    fn a_host_that_greets_us_is_told_who_is_here() {
+        let mut c = conference();
+        named_caller(&mut c, Id(1), "N7LEM");
+        let said = c.arrived_on(LINK, b"/\xff\x80HOST vk2dot 1.0\r");
+        assert_eq!(
+            to_host(&said, LINK),
+            vec![
+                b"/\xff\x80HOST kz2x 1.0\r".to_vec(),
+                b"/\xff\x80USER N7LEM kz2x 1700000000 -1 0\r".to_vec(),
+            ]
+        );
+    }
+
+    #[test]
+    #[ignore = "usrv-6so.197"]
+    fn a_link_going_down_while_its_spare_stands_keeps_that_host_and_speaks_on_the_spare() {
+        let mut c = conference();
+        named_caller(&mut c, Id(1), "N7LEM");
+        c.linked(Id(2));
+        c.arrived_on(Id(2), b"/\xff\x80HOST vk2dot 1.0\r");
+        c.arrived_on(Id(3), b"/\xff\x80HOST vk2dot 1.0\r");
+        c.arrived_on(Id(2), b"/\xff\x80USER VK2DOT vk2dot 0 -1 0\r");
+        assert_eq!(c.hosts(), vec![Id(2)]);
+
+        assert_eq!(c.unlinked(Id(2)), Vec::new(), "vk2dot is still reachable");
+        assert_eq!(c.hosts(), vec![Id(3)], "and the spare speaks now");
+        assert!(c.typed(Id(1), "/msg VK2DOT still there?").contains(&Say::Hosts(Host::Personal {
+            from: Name::new("N7LEM"),
+            to: Name::new("VK2DOT"),
+            text: "still there?".to_owned()
+        })));
+    }
+
     #[test]
     fn a_link_going_down_leaves_our_own_callers_alone() {
         let mut c = conference();
