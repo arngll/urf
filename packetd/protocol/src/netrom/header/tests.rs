@@ -321,6 +321,7 @@ fn connect_request_and_ack_info_roundtrip() {
         window: 4,
         user: station::Id::try_from("N7LEM-5").unwrap(),
         node: station::Id::try_from("N7LEM").unwrap(),
+        t1: None,
     };
     let bytes = request.encode();
     assert_eq!(bytes[0], 4);
@@ -557,5 +558,34 @@ fn a_network_header_says_how_long_the_short_input_was_and_where_a_bad_byte_lies(
             byte_index: 2,
             raw: 0x01
         }))
+    );
+}
+
+/// LinBPQ puts its circuit T1 after a connect request's fifteen
+/// bytes, whole seconds in two octets, low first, with 0x40 of the
+/// second its compression flag (L4Code.c:509-514); Linux reads and
+/// writes the same two octets (af_netrom.c:1008, nr_subr.c:174).
+#[test]
+fn a_bpq_connect_request_holds_its_t1_after_the_fifteen_bytes() {
+    let plain = ConnectRequestInfo {
+        window: 4,
+        user: station::Id::try_from("N7LEM-5").unwrap(),
+        node: station::Id::try_from("N7LEM").unwrap(),
+        t1: None,
+    };
+    let bpq = ConnectRequestInfo {
+        t1: Some(CircuitT1::new(300).unwrap()),
+        ..plain
+    };
+    let mut bytes = plain.encode();
+    assert_eq!(bytes.len(), 15);
+    bytes.extend_from_slice(&[0x2C, 0x41]);
+    assert_eq!(ConnectRequestInfo::parse(&bytes), Ok(bpq));
+    bytes[16] = 0x01;
+    assert_eq!(bpq.encode(), bytes);
+    assert_eq!(CircuitT1::new(4096), None);
+    assert_eq!(
+        CircuitT1::new(300).unwrap().duration(),
+        std::time::Duration::from_secs(300)
     );
 }

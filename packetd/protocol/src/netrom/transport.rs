@@ -47,7 +47,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 
-use super::header::{ConnectAckInfo, ConnectRequestInfo, Opcode, TransportHeader};
+use super::header::{CircuitT1, ConnectAckInfo, ConnectRequestInfo, Opcode, TransportHeader};
 use crate::ax25::timer::JacobsonKarels;
 use crate::seq::{Mod256, ReceiveWindow, Seq, Unacknowledged};
 use crate::station;
@@ -113,6 +113,19 @@ impl Allocator {
 /// A window: 1 to 127 frames unacknowledged at once, the protocol's
 /// bound.
 pub type Window = crate::seq::Window<127>;
+
+/// The most of a far end's T1 a circuit takes, as LinBPQ takes no more
+/// than 300 s of a caller's (L4Code.c:2103-2108).
+const LINBPQ_MAX_T1: Duration = Duration::from_secs(300);
+
+/// The far end's T1 a circuit takes: one its connect request said, of
+/// a second up to LinBPQ's 300 s.
+fn far_ends_t1(request: &ConnectRequestInfo) -> Option<Duration> {
+    request
+        .t1
+        .map(CircuitT1::duration)
+        .filter(|t1| (Duration::from_secs(1)..=LINBPQ_MAX_T1).contains(t1))
+}
 
 /// How a circuit is run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -293,6 +306,10 @@ pub struct Circuit {
     /// The frame whose round trip is being measured, and since when.
     measuring: Option<(Seq<Mod256>, Instant)>,
     rtt: JacobsonKarels,
+    /// T1 until a round trip is measured: our floor, or the far end's
+    /// T1 where its connect request said one (LinBPQ's, within our
+    /// floor and cap).
+    unmeasured_rto: Duration,
     /// T1 expiries in a row with nothing acknowledged, against N2.
     retries: u8,
     /// T1 expiries since a round trip was last measured: T1 doubles
@@ -327,6 +344,7 @@ fn receiving(window: Window) -> ReceiveWindow<Mod256, Held> {
 impl Circuit {
     fn new(local: CircuitId, remote_node: station::Id, state: State, params: Params) -> Self {
         let rtt = JacobsonKarels::new(params.max_rto);
+        let unmeasured_rto = params.min_rto;
         Self {
             local,
             remote_node,
@@ -340,6 +358,7 @@ impl Circuit {
             peer_choked: false,
             measuring: None,
             rtt,
+            unmeasured_rto,
             retries: 0,
             backoff: 0,
             naks: 0,
@@ -362,6 +381,7 @@ impl Circuit {
             window: params.window.get(),
             user,
             node: origin,
+            t1: Some(CircuitT1::whole_seconds(params.min_rto)),
         };
         let mut circuit = Self::new(local, node, State::AwaitingAck { request }, params);
         let mut effects = Effects::default();
@@ -382,12 +402,14 @@ impl Circuit {
         let proposed = Window::new(request.window)
             .map_or(params.window, |proposed| proposed.min(params.window));
         let remote = CircuitId::new(header.circuit_index(), header.circuit_id());
-        let circuit = Self::new(
+        let unmeasured_rto = far_ends_t1(request).unwrap_or(params.min_rto);
+        let mut circuit = Self::new(
             local,
             node,
             State::AwaitingAccept { remote, proposed },
             params,
         );
+        circuit.unmeasured_rto = unmeasured_rto;
         let asked = Asked {
             node: request.node,
             user: request.user,
@@ -947,11 +969,16 @@ impl Circuit {
 
     // --- timers and closing ---
 
-    /// T1: the round trip's, never under the floor, doubled for each
+    /// T1: the round trip's, or until one is measured the far end's T1
+    /// where it said one, never under the floor, doubled for each
     /// expiry since a round trip was last measured, up to 2^4, and
     /// never over the cap.
     fn rto(&self) -> Duration {
-        let measured = self.rtt.rto().unwrap_or_default().max(self.params.min_rto);
+        let measured = self
+            .rtt
+            .rto()
+            .unwrap_or(self.unmeasured_rto)
+            .max(self.params.min_rto);
         let doubled = measured * (1u32 << self.backoff.min(4));
         doubled.min(self.params.max_rto)
     }

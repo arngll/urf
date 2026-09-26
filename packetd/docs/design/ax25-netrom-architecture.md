@@ -1403,6 +1403,17 @@ before sending it alone, and LinBPQ's default for that (L4DELAY) is
 10 s.  None of LinBPQ, Linux or JNOS2 starts a circuit's T1 from the
 routing table, and neither does ukza.
 
+A connect request says its node's circuit T1 where that node is LinBPQ
+or Linux: two octets after the fifteen, whole seconds low first, with
+0x40 of the second LinBPQ's compression flag and only its bottom four
+bits read (`L4Code.c:509-514`, `:2037-2044`; `af_netrom.c:1008`;
+`nr_subr.c:174`; `ConnectRequestInfo::t1`, `CircuitT1`).  Ours says
+our floor, rounded up.  The far end's is ours until a round trip is
+measured, within our floor and cap and no more than the 300 s LinBPQ
+takes of a caller's (`L4Code.c:2103-2108`), so the two ends start
+timing each other alike; Linux instead only lowers its fixed T1 to it,
+having no estimate to take over (ukza-831.103).
+
 #### `ax25::Addressed::digipeat`
 
 ```rust

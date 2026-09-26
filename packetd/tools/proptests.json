@@ -11,6 +11,7 @@
   "protocol/src/ax25/xid.rs::XidParams": {"round_trip":"protocol ax25::xid::tests::properties::xid_parameters_parse_back","never_panics":"protocol ax25::xid::tests::properties::any_info_parses_or_is_refused"},
   "protocol/src/hamaddr/ham_addr.rs::HamAddr": {"round_trip":"protocol hamaddr::ham_addr::tests::properties::a_callsign_reads_back_from_its_address","never_panics":"protocol hamaddr::ham_addr::tests::properties::any_bytes_or_text_are_an_address_or_are_refused"},
   "protocol/src/netrom/frame.rs::Frame": {"round_trip":"protocol netrom::property_tests::a_frame_parses_back","never_panics":"protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"},
+  "protocol/src/netrom/header.rs::CircuitT1": {"covered_by":"protocol/src/netrom/header.rs::ConnectRequestInfo"},
   "protocol/src/netrom/header.rs::ConnectAckInfo": {"round_trip":"protocol netrom::property_tests::a_connect_ack_parses_back","never_panics":"protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"},
   "protocol/src/netrom/header.rs::ConnectRequestInfo": {"round_trip":"protocol netrom::property_tests::a_connect_request_parses_back","never_panics":"protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"},
   "protocol/src/netrom/header.rs::NetworkHeader": {"round_trip":"protocol netrom::property_tests::a_network_header_parses_back","never_panics":"protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"},

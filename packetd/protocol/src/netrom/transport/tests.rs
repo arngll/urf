@@ -126,6 +126,7 @@ fn a_connect_request_names_us_and_says_the_window_user_and_node() {
             window: 4,
             user: id("NJ7P-5"),
             node: id("NJ7P"),
+            t1: Some(CircuitT1::new(10).unwrap()),
         }
     );
     assert_eq!(effects.timers.t1, Some(TimerChange::Start(RTO)));
@@ -251,6 +252,7 @@ fn request(window: u8) -> (TransportHeader, ConnectRequestInfo) {
             window,
             user: id("N7LEM-3"),
             node: id("N7LEM"),
+            t1: None,
         },
     )
 }
@@ -293,6 +295,34 @@ fn a_request_from_the_far_end_is_asked_and_accept_answers_it() {
     assert_eq!(again.indications, vec![]);
     // Accepting twice does nothing.
     assert_eq!(c.accept(), Effects::default());
+}
+
+/// The far end's T1, from a BPQ node's connect request, is what ours
+/// is until a round trip is measured, within our floor of 10 s and our
+/// cap, and only up to the 300 s LinBPQ takes (L4Code.c:2098-2111).
+#[test]
+fn the_far_ends_t1_is_ours_until_a_round_trip_is_measured() {
+    for (theirs, first) in [
+        (Some(30), 30),
+        (Some(5), 10),
+        (Some(301), 10),
+        (Some(0), 10),
+        (None, 10),
+    ] {
+        let (header, info) = request(4);
+        let info = ConnectRequestInfo {
+            t1: theirs.map(|seconds| CircuitT1::new(seconds).unwrap()),
+            ..info
+        };
+        let (mut c, _) = Circuit::answer(LOCAL, id("N7LEM"), &header, &info, params());
+        let _ = c.accept();
+        let effects = c.send(t0(), Bytes::from_static(b"x"));
+        assert_eq!(
+            effects.timers.t1,
+            Some(TimerChange::Start(Duration::from_secs(first))),
+            "{theirs:?}"
+        );
+    }
 }
 
 #[test]

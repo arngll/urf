@@ -464,7 +464,8 @@ impl TransportHeader {
 // ---------------------------------------------------------------------------
 
 /// The information of a connect request: the window proposed, the
-/// operator the circuit is for, and the node asking.
+/// operator the circuit is for, the node asking, and the T1 a BPQ node
+/// or Linux adds after them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConnectRequestInfo {
     /// The window proposed.
@@ -473,16 +474,58 @@ pub struct ConnectRequestInfo {
     pub user: station::Id,
     /// The node asking.
     pub node: station::Id,
+    /// The asking node's circuit T1, where it says.
+    pub t1: Option<CircuitT1>,
+}
+
+/// The circuit T1 a BPQ node puts after a connect request's fifteen
+/// bytes, and Linux reads and writes too: whole seconds in the low
+/// twelve bits of two octets, low octet first.  LinBPQ keeps 0x40 of
+/// the second octet for its compression flag and reads only the bottom
+/// four bits of it (L4Code.c:509-514, :2037-2044; af_netrom.c:1008;
+/// nr_subr.c:174).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CircuitT1(u16);
+
+impl CircuitT1 {
+    /// The most the field holds: twelve bits of seconds.
+    const MAX: u16 = 0x0FFF;
+
+    /// A T1 of `seconds`, if the field can hold it.
+    pub fn new(seconds: u16) -> Option<Self> {
+        (seconds <= Self::MAX).then_some(Self(seconds))
+    }
+
+    /// `t1` in whole seconds, rounded up, as much of it as the field
+    /// holds.
+    pub fn whole_seconds(t1: std::time::Duration) -> Self {
+        let seconds = t1.as_secs() + u64::from(t1.subsec_nanos() > 0);
+        Self(u16::try_from(seconds).map_or(Self::MAX, |seconds| seconds.min(Self::MAX)))
+    }
+
+    /// The T1 as a duration.
+    pub fn duration(self) -> std::time::Duration {
+        std::time::Duration::from_secs(u64::from(self.0))
+    }
+
+    /// The field's two octets, low first.
+    fn parser(input: &mut Input<'_>) -> Result<Self, Error> {
+        binary::le_u16
+            .map(|field| Self(field & Self::MAX))
+            .parse_next(input)
+    }
 }
 
 impl ConnectRequestInfo {
     /// The information of a connect request: the window, then the
-    /// user's and the node's addresses.
+    /// user's and the node's addresses, then the T1, where there is
+    /// one.
     pub(crate) fn parser(input: &mut Input<'_>) -> Result<Self, Error> {
         seq! {Self {
             window: binary::u8,
             user: NodeAddress::parser.map(|address: NodeAddress| address.id),
             node: NodeAddress::parser.map(|address: NodeAddress| address.id),
+            t1: winnow::combinator::opt(CircuitT1::parser),
         }}
         .parse_next(input)
     }
@@ -492,12 +535,16 @@ impl ConnectRequestInfo {
         Self::parser(&mut Input::new(bytes))
     }
 
-    /// The fifteen bytes of the request's information.
-    pub fn encode(&self) -> [u8; 15] {
-        let mut out = [0u8; 15];
-        out[0] = self.window;
-        out[1..8].copy_from_slice(&NodeAddress::from(self.user).encode());
-        out[8..15].copy_from_slice(&NodeAddress::from(self.node).encode());
+    /// The request's information: fifteen bytes, and two more with a
+    /// T1.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(17);
+        out.push(self.window);
+        out.extend_from_slice(&NodeAddress::from(self.user).encode());
+        out.extend_from_slice(&NodeAddress::from(self.node).encode());
+        if let Some(CircuitT1(seconds)) = self.t1 {
+            out.extend_from_slice(&seconds.to_le_bytes());
+        }
         out
     }
 }

@@ -16,7 +16,7 @@ use crate::ax25::xid::{Classes, HdlcOptions, XidParams};
 use crate::callsign::Callsign;
 use crate::netrom::frame::Frame as NetRomFrame;
 use crate::netrom::header::{
-    ConnectRequestInfo, NetworkHeader, NodeAddress, Opcode, TransportHeader,
+    CircuitT1, ConnectRequestInfo, NetworkHeader, NodeAddress, Opcode, TransportHeader,
 };
 use crate::netrom::inp3::{Flags, Rif, Rip, RipOption, RttMessage, TargetTime};
 use crate::netrom::routing::{Alias, Nodes, NodesEntry, Quality};
@@ -241,13 +241,24 @@ pub(crate) fn transport_header() -> impl Strategy<Value = TransportHeader> {
     )
 }
 
-/// A connect request's window, user and node.
+/// A connect request's window, user and node, and the T1 a BPQ node
+/// adds, or none.
 pub(crate) fn connect_request() -> impl Strategy<Value = ConnectRequestInfo> {
-    (any::<u8>(), id(), id()).prop_map(|(window, user, node)| ConnectRequestInfo {
-        window,
-        user,
-        node,
-    })
+    (
+        any::<u8>(),
+        id(),
+        id(),
+        proptest::option::of(
+            (0..=0x0FFFu16)
+                .prop_map(|seconds| CircuitT1::new(seconds).expect("twelve bits of seconds")),
+        ),
+    )
+        .prop_map(|(window, user, node, t1)| ConnectRequestInfo {
+            window,
+            user,
+            node,
+            t1,
+        })
 }
 
 /// A NET/ROM frame: both headers and any payload.
