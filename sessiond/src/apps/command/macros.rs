@@ -171,6 +171,7 @@ fn arg(verb: &mut Command, item: &str) -> Result<(), Error> {
             min: 1,
             max: 1,
             check: Check::default(),
+            spcvals: Vec::new(),
             help: None,
         });
     }

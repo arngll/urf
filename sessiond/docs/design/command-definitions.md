@@ -181,6 +181,7 @@ Row by row, what each source contributed:
 | `min=` `max=` | `VALUE(LIST)` | `MIN()` `MAX()` | (none) |
 | `range=` | (none) | `RANGE()` | (none) |
 | `values "a" "b"`, a child | `DEFINE TYPE` keyword list | `RSTD(*YES) VALUES()` | (none) |
+| `spcval "all" "[status H]"`, a child | (none) | `SPCVAL((*ALL ...))` | (none) |
 | `exclusive { qual … }` | `DISALLOW A AND B` | `DEP ... NBRTRUE(*EQ 1)` | (none) |
 | `abbrev "SP" "send /personal"` | `SYNONYM` (name only) | (none) | PRIMOS `ABBREV` |
 | `*` for the least truncation | (survey) | (none: 3-letter conventions) | (none) |
@@ -221,6 +222,8 @@ heard-list times use the timezone supplied by the application wiring.
 - **Occurrence counts** are `min`/`max` on a `param`, as CL has them.
   A parameter with `default` or `min=0` is optional; `max` above one
   takes that many words.
+- **`spcval`** is a child of a parameter, CL's `SPCVAL`: a word and
+  the text it stands for.  See [SPCVAL](#spcval).
 - **`values`** is a child of the parameter it restricts, one word
   per argument; **`range="lo..hi"`** bounds an `int`.
 - **`exits=#true`** marks a command whose evaluation leaves the REPL;
@@ -233,6 +236,19 @@ heard-list times use the timezone supplied by the application wiring.
 - **Special forms** (`def`, `end`, `if`, `else`, `for`, `while`,
   `until`) are reserved by the reader: no definitions file and no
   macro may name one, and each is evaluated by its own rules.
+
+## SPCVAL
+
+CL maps a symbolic value typed in a parameter's place to a real one,
+`SPCVAL((*ALL '1-'))`.  A `param` may say the same with a `spcval`
+child, `spcval "all" "[status H]"`: a whole word typed in that
+parameter's place, in any case, is read as the text it stands for, as
+if that text had been typed there, a literal or a call.  Any other word
+is read as the type reads it, and the word stands for nothing in any
+other parameter's place, so a message list's literal stays numbers and
+ranges.  The sysop's `UH ALL` is `UH [status H]` this way, as LinBPQ's
+`UH ALL` releases every held message, while `K ALL` is still refused
+(usrv-6so.218.1).
 
 ## Abbreviations
 

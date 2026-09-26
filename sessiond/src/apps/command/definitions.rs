@@ -74,7 +74,23 @@ pub(crate) struct Param {
     pub min: usize,
     pub max: usize,
     pub check: Check,
+    pub spcvals: Vec<Spcval>,
     pub help: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Spcval {
+    pub word: String,
+    pub stands_for: String,
+}
+
+impl Param {
+    pub(crate) fn stands_for(&self, word: &str) -> Option<&str> {
+        self.spcvals
+            .iter()
+            .find(|spcval| spcval.word.eq_ignore_ascii_case(word))
+            .map(|spcval| spcval.stands_for.as_str())
+    }
 }
 
 /// A `/qualifier`, with its own least truncation; a `bool` one is
@@ -563,6 +579,23 @@ fn type_prop(node: &KdlNode, command: &str, what: &str) -> Result<ValueType, Err
         .ok_or_else(|| Error::Command(format!("command {command}: {what} has no type \"{ty}\"")))
 }
 
+fn spcvals_of(node: &KdlNode, command: &str, param: &str) -> Result<Vec<Spcval>, Error> {
+    node.children()
+        .map(KdlDocument::nodes)
+        .unwrap_or_default()
+        .iter()
+        .filter(|c| c.name().value() == "spcval")
+        .map(|c| match (c.get(0).and_then(KdlValue::as_string), c.get(1).and_then(KdlValue::as_string)) {
+            (Some(word), Some(stands_for)) => {
+                Ok(Spcval { word: word.to_owned(), stands_for: stands_for.to_owned() })
+            }
+            _ => Err(Error::Command(format!(
+                "command {command}: parameter {param} has a spcval that is not a word and what it stands for"
+            ))),
+        })
+        .collect()
+}
+
 fn check_of(node: &KdlNode, command: &str, what: &str) -> Result<Check, Error> {
     let range = match string_prop(node, "range") {
         None => None,
@@ -726,6 +759,7 @@ impl Command {
                     )));
                 }
                 let check = check_of(node, &self.name, &format!("parameter {pname}"))?;
+                let spcvals = spcvals_of(node, &self.name, &pname)?;
                 self.params.push(Param {
                     help: help_of(node),
                     name: pname,
@@ -734,6 +768,7 @@ impl Command {
                     min,
                     max,
                     check,
+                    spcvals,
                 });
                 Ok(())
             }

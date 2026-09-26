@@ -16,7 +16,7 @@ use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::{any, none_of, one_of, take_while};
 
-use super::definitions::{Check, Command, Diagnostic, Value, ValueType};
+use super::definitions::{Check, Command, Diagnostic, Param, Value, ValueType};
 
 /// Where a word is looked up: one definitions file, or every one on
 /// a stack.  A word is a command, by its truncation rule, or an
@@ -489,7 +489,7 @@ fn read_call(
             return Err(usage());
         };
         let read = read_arg(piece, input, defined, &verb.name)?;
-        params.push(typed(read, param.ty, &param.check, &verb, &param.name)?);
+        params.push(in_place(read, param, &verb, defined)?);
         taken += 1;
         if taken >= param.max {
             next += 1;
@@ -503,6 +503,20 @@ fn read_call(
         next += 1;
     }
     settled(verb, params, quals, given, next, defined)
+}
+
+fn in_place(
+    read: Read,
+    param: &Param,
+    verb: &Command,
+    defined: &dyn Defined,
+) -> Result<Arg, Diagnostic> {
+    match &read {
+        Read::Literal(word) if let Some(stands_for) = param.stands_for(word) => {
+            default(stands_for, param.ty, &param.check, verb, &param.name, defined)
+        }
+        _ => typed(read, param.ty, &param.check, verb, &param.name),
+    }
 }
 
 fn settled(
@@ -690,7 +704,6 @@ abbrev "SS" "SK"
         assert_eq!(rd("sk", &t).unwrap_err().to_string(), "*** Usage: S[END] to subject");
     }
 
-    #[ignore = "usrv-6so.218.1"]
     #[test]
     fn a_spcval_word_stands_for_its_text_in_its_place_and_nowhere_else() {
         let t = Definitions::parse(
