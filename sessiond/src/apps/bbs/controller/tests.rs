@@ -298,6 +298,23 @@ async fn another_operators_message_is_the_sysops_to_kill_and_not_ours() {
 }
 
 #[tokio::test]
+#[ignore]
+async fn a_killed_message_is_listed_by_status_k_and_by_nothing_else() {
+    let (mut sysop, store) = test_bbs_as("N7LEM", true);
+    let kept = seed_message(&store, message::Type::Personal, "VK2DOT", "W1AW", "", "Kept", "body");
+    let killed =
+        seed_message(&store, message::Type::Personal, "VK2DOT", "W1AW", "", "Killed", "body");
+    assert!(matches!(sysop.kill(killed).unwrap(), KillResult::Killed(_)));
+
+    let ids = |headers: Vec<message::Header>| headers.iter().map(|h| h.id).collect::<Vec<_>>();
+    assert_eq!(
+        ids(sysop.list(&message::Selection::Status(message::Status::Killed)).unwrap()),
+        vec![killed]
+    );
+    assert_eq!(ids(sysop.list(&message::Selection::All).unwrap()), vec![kept]);
+}
+
+#[tokio::test]
 async fn a_killed_message_is_restored_by_its_owner_and_not_by_another() {
     let (bbs, store) = test_bbs("N7LEM");
     let mine = seed_message(&store, message::Type::Personal, "N7LEM", "W1AW", "", "Mine", "body");
