@@ -807,10 +807,11 @@ DisconnectRequest ==
                     delivered>>
     /\ UNCHANGED rejects
 
-\* Connected: peer sends DISC -> disconnect.
+\* Connected or TimerRecovery: peer sends DISC -> disconnect (SDL C4.5b
+\* answers it in recovery as in Connected).
 \* Clears decompress_buf — any partial batch is lost.
 PeerDiscWhileConnected ==
-    /\ link_state = "Connected"
+    /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ link_state' = "Disconnected"
     /\ decompress_buf' = 0
@@ -862,13 +863,14 @@ PeerSabmeRefused ==
                     delivered>>
     /\ UNCHANGED rejects
 
-\* Connected: peer sends SABM — link reset (Error F).  A copy within
-\* the frame lifetime, or a repeat before the peer's first I frame, is
+\* Connected or TimerRecovery: peer sends SABM — link reset (Error F),
+\* which SDL C4.5b has in recovery as in Connected.  A copy within the
+\* frame lifetime, or a repeat before the peer's first I frame, is
 \* answered again and changes nothing checked here (ukza-831.49,
 \* ukza-831.57), so the model has no action for it.
 \* Creates a new Connected with fresh state (potentially different modulus/window).
 PeerSabmWhileConnected ==
-    /\ link_state = "Connected"
+    /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ \E ws \in 1..MaxWindowSize :
         ResetConnectedState(ws)
