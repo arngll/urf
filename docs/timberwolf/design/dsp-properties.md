@@ -11,9 +11,10 @@ framing and FEC codecs have their own round-trip properties
 `modem/src/strategy.rs` holds what the properties share: 256 cases a
 property (`CASES`), drawn from the fixed seed `0x7477_6473_7031`
 (`SEED`, `RngSeed::Fixed`), so every run draws the same cases and a
-failure reproduces. Samples are drawn from [-1, 1], as audio arrives
-normalized. Each block's properties live in a `properties` module
-beside its `tests` module.
+failure reproduces without a regression file; none is written.
+Samples are drawn from [-1, 1], as audio arrives normalized. Each
+block's properties live in a `properties` module beside its `tests`
+module.
 
 ## Tolerances
 
@@ -78,3 +79,12 @@ zero and the largest input magnitude so far, and approaches a constant
 magnitude A as A·(1 - (1 - attack)^n) within a relative 1e-4. The
 envelope is monotone in its input, so a mark never weaker than the
 space, sample by sample, never decides space.
+
+**Polyphase interpolator** (factor 2 to 5, 12 to 96 taps). The output
+is the input with factor - 1 zeros after each sample, filtered by the
+prototype: a Blackman-windowed sinc computed in f64 with its cutoff at
+1/factor of the upsampled rate, the original sample rate. Each output
+is within γ_S·Σ|h||x| + 1e-7·Σ|x| of it, S taps a sub-filter. The
+prototype's DC gain is 1, so a settled constant comes out scaled by
+1/factor, within 1e-5 at factor 3. Whether the cutoff belongs at half
+the original rate, with gain L, is timberwolf-z1r.53.

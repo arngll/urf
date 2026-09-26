@@ -19,11 +19,13 @@ pub(crate) const CASES: u32 = 256;
 /// The seed every DSP property draws its cases from.
 pub(crate) const SEED: u64 = 0x7477_6473_7031;
 
-/// The configuration every DSP property runs under.
+/// The configuration every DSP property runs under.  A fixed seed
+/// reproduces a failure without a regression file, so none is written.
 pub(crate) fn config() -> Config {
     Config {
         cases: CASES,
         rng_seed: RngSeed::Fixed(SEED),
+        failure_persistence: None,
         ..Config::default()
     }
 }

@@ -6,8 +6,11 @@
 //! computed with a different sub-filter. This is mathematically equivalent
 //! to zero-insertion followed by FIR filtering, but far more efficient.
 //!
-//! The prototype filter is a windowed-sinc lowpass at the Nyquist frequency
-//! of the original sample rate (cutoff = fs/2), designed at the upsampled rate.
+//! The prototype filter is a Blackman-windowed sinc lowpass designed at
+//! the upsampled rate, with its cutoff at the original sample rate: 1/L
+//! of the upsampled rate, twice the original Nyquist frequency.  Its DC
+//! gain is 1, and each output takes one tap in L, so a constant input
+//! comes out scaled by 1/L.
 
 use std::f32::consts::PI;
 
@@ -40,7 +43,7 @@ impl PolyphaseInterpolator {
         let sub_len = num_taps / factor;
 
         // Design the prototype lowpass filter at the upsampled rate.
-        // Cutoff frequency = sample_rate / 2 (Nyquist of original rate).
+        // Cutoff frequency = sample_rate, 1/factor of the upsampled rate.
         let upsampled_rate = sample_rate * factor as f32;
         let cutoff_normalized = sample_rate / upsampled_rate; // = 1/factor
 
@@ -105,7 +108,7 @@ fn windowed_sinc_lowpass(num_taps: usize, cutoff_normalized: f32) -> Vec<f32> {
     let center = (num_taps - 1) as f32 / 2.0;
     let omega_c = 2.0 * PI * cutoff_normalized;
 
-    let coeffs: Vec<f32> = (0..num_taps)
+    (0..num_taps)
         .map(|i| {
             let n = i as f32 - center;
             // Sinc function.
@@ -119,12 +122,7 @@ fn windowed_sinc_lowpass(num_taps: usize, cutoff_normalized: f32) -> Vec<f32> {
                 + 0.08 * (4.0 * PI * i as f32 / (num_taps - 1) as f32).cos();
             sinc * w
         })
-        .collect();
-
-    // Don't normalize the prototype here — normalize each sub-filter
-    // after decomposition instead (done in the constructor).
-
-    coeffs
+        .collect()
 }
 
 #[cfg(test)]
@@ -182,5 +180,117 @@ mod tests {
                 assert!(v.is_finite(), "Non-finite output at sample {i}: {v}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod properties {
+    use std::f64::consts::PI;
+
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::strategy::{self, convolve, convolve_magnitude, gamma, samples};
+
+    const TAP_TOLERANCE: f64 = 1e-7;
+    const DC_TOLERANCE: f64 = 1e-5;
+
+    #[derive(Debug, Clone, Copy)]
+    struct Design {
+        factor: usize,
+        taps: usize,
+    }
+
+    impl Design {
+        fn interpolator(self) -> PolyphaseInterpolator {
+            PolyphaseInterpolator::new(self.factor, self.taps, 48000.0)
+        }
+
+        /// The prototype length: the taps asked for, rounded up to a
+        /// multiple of the factor.
+        fn length(self) -> usize {
+            self.taps.div_ceil(self.factor) * self.factor
+        }
+
+        fn run(self, x: &[f32]) -> Vec<f32> {
+            let mut interpolator = self.interpolator();
+            let mut output = vec![0.0f32; self.factor];
+            x.iter()
+                .flat_map(|&sample| {
+                    interpolator.interpolate(sample, &mut output);
+                    output.clone()
+                })
+                .collect()
+        }
+    }
+
+    fn design() -> impl Strategy<Value = Design> {
+        (2usize..=5, 12usize..=96).prop_map(|(factor, taps)| Design { factor, taps })
+    }
+
+    /// The Blackman-windowed sinc lowpass of `length` taps with its cutoff
+    /// at 1/factor of the upsampled rate, in f64.
+    fn prototype(design: Design) -> Vec<f64> {
+        let length = design.length();
+        let cutoff = 1.0 / design.factor as f64;
+        let center = (length - 1) as f64 / 2.0;
+        let span = (length - 1) as f64;
+        (0..length)
+            .map(|i| {
+                let n = i as f64 - center;
+                let sinc = if n == 0.0 {
+                    2.0 * cutoff
+                } else {
+                    (2.0 * PI * cutoff * n).sin() / (PI * n)
+                };
+                let i = i as f64;
+                let window =
+                    0.42 - 0.5 * (2.0 * PI * i / span).cos() + 0.08 * (4.0 * PI * i / span).cos();
+                sinc * window
+            })
+            .collect()
+    }
+
+    /// x with factor - 1 zeros after each sample.
+    fn zero_stuffed(x: &[f32], factor: usize) -> Vec<f32> {
+        x.iter()
+            .flat_map(|&sample| std::iter::once(sample).chain(std::iter::repeat_n(0.0, factor - 1)))
+            .collect()
+    }
+
+    proptest! {
+        #![proptest_config(strategy::config())]
+
+        #[test]
+        fn the_output_is_zero_stuffing_then_the_prototype_filter(design in design(), x in samples(0..=256)) {
+            let h = prototype(design);
+            let stuffed = zero_stuffed(&x, design.factor);
+            let rectified: Vec<f32> = stuffed.iter().map(|sample| sample.abs()).collect();
+            let window = vec![1.0; h.len()];
+            let bound = gamma(design.length() / design.factor);
+            for (((output, exact), magnitude), input) in design
+                .run(&x)
+                .into_iter()
+                .zip(convolve(&h, &stuffed))
+                .zip(convolve_magnitude(&h, &stuffed))
+                .zip(convolve(&window, &rectified))
+            {
+                let tolerance = bound * magnitude + TAP_TOLERANCE * input;
+                prop_assert!((f64::from(output) - exact).abs() <= tolerance,
+                    "{output} against {exact}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_settled_constant_comes_out_scaled_by_one_over_the_factor() {
+        let design = Design {
+            factor: 3,
+            taps: 60,
+        };
+        let output = design.run(&[1.0; 40]);
+        let settled = &output[output.len() - 3..];
+        let mean = settled.iter().map(|&y| f64::from(y)).sum::<f64>() / 3.0;
+        assert!((mean - 1.0 / 3.0).abs() <= DC_TOLERANCE, "mean {mean}");
     }
 }
