@@ -76,3 +76,16 @@ fn encoder_packs_hdlc_for_lsb_first_radio_octets() {
     );
     assert_eq!(receive(&wire).unwrap(), vec![PAYLOAD.to_vec()]);
 }
+
+#[test]
+#[ignore]
+fn a_correction_into_the_zero_fill_fails_the_block() {
+    let mut unit = [0; 239];
+    unit[238] = 1;
+    let generator = [&[1][..], &RsCodec::fx25(16).encode(&unit)].concat();
+    let mut wire = envelope(HDLC);
+    for (byte, coefficient) in wire[8 + 55..8 + 64].iter_mut().zip(&generator) {
+        *byte ^= coefficient;
+    }
+    assert!(matches!(receive(&wire), Err(Fx25Error::RsDecodeFailed)));
+}
