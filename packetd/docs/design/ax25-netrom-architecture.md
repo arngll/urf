@@ -771,7 +771,9 @@ with UA but takes it as the end of the link (`ax25_std_in.c`, state
 2), and LinBPQ answers any DISC with UA and drops the link; either
 leaves the peer's UA to our DISC arriving at a station with no link.
 The model has the transitions as `PeerCommandWhileRelease` and
-`ReleaseT1Expired`.  Only a UA or DM with F set answers our DISC, which
+`ReleaseT1Expired`, and the crossing DISC as `PeerDiscWhileRelease`, whose
+`CrossingDiscAnswered` `ax25_connected_disc_ignored.cfg` violates by
+ignoring it, as the code did (ukza-831.104).  Only a UA or DM with F set answers our DISC, which
 went with P set: a UA with F clear is error D and the wait goes on,
 and a DM with F clear is left alone (C4.3, ukza-831.96.72).  Linux
 checks the bit in state 2 as well; JNOS2's `LAPB_DISCPENDING` does not.
