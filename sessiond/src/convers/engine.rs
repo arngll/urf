@@ -188,6 +188,26 @@ impl Conference {
         Some(if opened_this > opened_other { link } else { *other })
     }
 
+    fn heard_elsewhere(&self, link: Id, host: &Name) -> Option<Name> {
+        if *host == self.host {
+            return Some(self.host.clone());
+        }
+        let arriving = self.linked.get(&link).map(|known| &known.name).filter(|n| !n.is_empty())?;
+        self.remote
+            .values()
+            .filter(|heard| heard.member.host == *host && heard.via != link)
+            .filter_map(|heard| self.linked.get(&heard.via).map(|known| &known.name))
+            .find(|via| !via.is_empty() && *via != arriving)
+            .cloned()
+    }
+
+    fn looped(&self, link: Id, looped: Name, via: Name) -> Vec<Say> {
+        vec![
+            Say::ToHost(link, Host::Loop { host: self.host.clone(), looped, via }),
+            Say::Close(link),
+        ]
+    }
+
     fn greeting(&self) -> Host {
         Host::Hello { name: self.host.clone(), revision: REVISION.to_owned() }
     }
@@ -384,7 +404,7 @@ impl Conference {
         match message {
             Host::Hello { name, .. } if name == self.host => {
                 // Our own name coming back is a cycle.
-                vec![Say::Hosts(Host::Loop { host: self.host.clone() })]
+                self.looped(link, self.host.clone(), self.host.clone())
             }
             Host::Hello { name, .. } => {
                 // Two stations that each link to the other end up with
@@ -410,7 +430,7 @@ impl Conference {
                 }
                 said
             }
-            Host::Loop { .. } => Vec::new(),
+            Host::Loop { .. } => vec![Say::Close(link)],
             Host::Pong => Vec::new(),
             Host::Ping => vec![Say::Hosts(Host::Pong)],
             Host::User { user: ref name, change: Change::Left(_), .. } => {
@@ -429,9 +449,14 @@ impl Conference {
             Host::User {
                 user: ref name,
                 ref host,
-                change: Change::Joined(to) | Change::Moved { to, .. },
+                change: ref change @ (Change::Joined(to) | Change::Moved { to, .. }),
                 ..
             } => {
+                if let Change::Joined(_) = change
+                    && let Some(via) = self.heard_elsewhere(link, host)
+                {
+                    return self.looped(link, host.clone(), via);
+                }
                 let member = Member {
                     name: name.clone(),
                     host: host.clone(),
@@ -1073,7 +1098,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.215"]
     fn a_host_heard_through_a_second_neighbor_is_a_loop_and_that_link_is_closed() {
         let mut c = between();
         c.arrived_on(LINK, b"/\xff\x80USER N0CALL k0far 0 -1 0\r");
@@ -1093,7 +1117,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.215"]
     fn the_same_member_heard_on_two_links_to_one_neighbor_is_no_loop() {
         let mut c = conference();
         c.linked(LINK);
@@ -1104,7 +1127,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.215"]
     fn a_host_that_reports_a_loop_has_its_link_closed() {
         let mut c = between();
         assert_eq!(c.arrived_on(FAR, b"/\xff\x80LOOP w1aw k0far vk2dot\r"), vec![Say::Close(FAR)]);
@@ -1240,7 +1262,21 @@ mod tests {
         let mut c = conference();
         let said =
             c.told(LINK, Host::Hello { name: Name::new("kz2x"), revision: "1.0".to_owned() });
-        assert_eq!(said, vec![Say::Hosts(Host::Loop { host: Name::new("kz2x") })]);
+        assert_eq!(
+            said,
+            vec![
+                Say::ToHost(
+                    LINK,
+                    Host::Loop {
+                        host: Name::new("kz2x"),
+                        looped: Name::new("kz2x"),
+                        via: Name::new("kz2x")
+                    }
+                ),
+                Say::Close(LINK),
+            ],
+            "on that link alone, since a LOOP closes the link it comes on"
+        );
     }
 
     #[test]

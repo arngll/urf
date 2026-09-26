@@ -108,6 +108,8 @@ pub(crate) enum Host {
     /// A host that sees its own name has found a cycle.
     Loop {
         host: Name,
+        looped: Name,
+        via: Name,
     },
     /// Asked, and answered with `Pong`.
     Ping,
@@ -268,7 +270,11 @@ pub(crate) fn host(line: &[u8]) -> Option<Host> {
             to: next_name(&mut field),
             channel: field.next().and_then(|c| c.parse().ok()).unwrap_or_default(),
         },
-        "loop" => Host::Loop { host: next_name(&mut field) },
+        "loop" => Host::Loop {
+            host: next_name(&mut field),
+            looped: next_name(&mut field),
+            via: next_name(&mut field),
+        },
         "ping" => Host::Ping,
         "pong" => Host::Pong,
         _ => return None,
@@ -369,7 +375,7 @@ impl Host {
             Self::Personal { from, to, text } => format!("UMSG {from} {to} {text}"),
             Self::Data { user, host, text } => format!("UDAT {user} {host} {text}"),
             Self::Invite { from, to, channel } => format!("INVI {from} {to} {channel}"),
-            Self::Loop { host } => format!("LOOP {host}"),
+            Self::Loop { host, looped, via } => format!("LOOP {host} {looped} {via}"),
             Self::Ping => "PING".to_owned(),
             Self::Pong => "PONG -1".to_owned(),
         }
@@ -531,7 +537,11 @@ mod tests {
             },
             Host::Personal { from: Name::new("a"), to: Name::new("b"), text: "hi".to_owned() },
             Host::Invite { from: Name::new("a"), to: Name::new("b"), channel: Channel(9) },
-            Host::Loop { host: Name::new("kz2x") },
+            Host::Loop {
+                host: Name::new("kz2x"),
+                looped: Name::new("k0far"),
+                via: Name::new("vk2dot"),
+            },
             Host::Ping,
         ];
         for message in sent {

@@ -40,6 +40,10 @@ const QUEUE: usize = 64;
 /// How long to wait before opening a link again.
 const RELINK: std::time::Duration = std::time::Duration::from_secs(30);
 
+const LOOPED_AT_MOST: std::time::Duration = std::time::Duration::from_secs(600);
+
+const STAYED_UP: jiff::SignedDuration = jiff::SignedDuration::from_secs(600);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ended {
     Lost,
@@ -49,21 +53,32 @@ enum Ended {
 struct Relink {
     clock: Clock,
     since: jiff::Timestamp,
+    after_loop: Option<std::time::Duration>,
 }
 
 impl Relink {
     fn new(clock: Clock) -> Self {
         let since = clock.now();
-        Self { clock, since }
+        Self { clock, since, after_loop: None }
     }
 
     fn linked(&mut self) {
         self.since = self.clock.now();
     }
 
-    fn ended(&mut self, _how: Ended) -> std::time::Duration {
-        let _ = self.since;
-        RELINK
+    fn ended(&mut self, how: Ended) -> std::time::Duration {
+        if self.clock.now().duration_since(self.since) >= STAYED_UP {
+            self.after_loop = None;
+        }
+        match how {
+            Ended::Lost => RELINK,
+            Ended::Looped => {
+                let wait =
+                    self.after_loop.map_or(2 * RELINK, |last| (2 * last).min(LOOPED_AT_MOST));
+                self.after_loop = Some(wait);
+                wait
+            }
+        }
     }
 }
 
@@ -393,7 +408,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.215"]
     fn a_link_closed_as_a_loop_waits_twice_as_long_each_time_up_to_ten_minutes() {
         let (mut relink, at) = relink();
         let waits: Vec<u64> =
@@ -402,7 +416,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.215"]
     fn a_link_that_stays_up_ten_minutes_starts_over() {
         let (mut relink, at) = relink();
         up_for(&mut relink, &at, 5, Ended::Looped);
@@ -412,7 +425,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.215"]
     fn a_link_lost_soon_after_a_loop_is_retried_as_usual_but_the_loop_is_remembered() {
         let (mut relink, at) = relink();
         up_for(&mut relink, &at, 5, Ended::Looped);

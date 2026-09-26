@@ -60,7 +60,7 @@ impl ConversMode {
                             }
                         }
                         // The conference let this caller go.
-                        None => return Some(Next::Node),
+                        None => return (!self.host).then_some(Next::Node),
                     }
                 }
 
@@ -150,7 +150,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-6so.215"]
     async fn a_host_circuit_the_conference_lets_go_is_hung_up() {
         let (mut mode, said_tx, _typed_rx) = relay();
         let mut io = MockIo::new();

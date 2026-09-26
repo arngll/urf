@@ -133,7 +133,7 @@ sends those two bytes, and a host from then on.  The name in its
 greeting is what its members are recorded under -- not the callsign
 it was called at, which the wire never uses.
 
-Seven things a station running this found out that the protocol
+Eight things a station running this found out that the protocol
 reading did not say:
 
 * **A host line ends with CR.**  A conference host reaches a station
@@ -179,8 +179,23 @@ reading did not say:
   down takes everyone heard through it, whatever host they are at,
   and the other hosts are told they left.  An arrival that is no
   news here goes no further, which ends a repeated `USER` line; a
-  channel line has nothing like that, so the links must form a tree:
-  a cycle of hosts passes a line round it for ever.
+  channel line has nothing like that, so a cycle of hosts would pass
+  a line round it for ever, and the next point is what stops it.
+* **A cycle of links is found and broken, as JNOS does.**  JNOS's
+  `h_user_command` calls it a loop when a member at a host arrives
+  through one neighbor while someone at that host is already heard
+  through another: it answers `/..LOOP <us> <host> <other neighbor>`
+  down the link the arrival came on and closes that link, and a host
+  told `LOOP` closes the link it came on.  Our own name arriving is a
+  loop the same way.  The same member heard on two links to one
+  neighbor is not a loop: that is a spare and its partner, which both
+  carry the member list while the greetings settle which is the
+  spare.  A link we opened that is closed as a loop does not come
+  straight back: it waits a minute, then twice as long each time it
+  is closed as a loop, up to ten minutes, and starts over once a link
+  stays up ten minutes, so a triangle configured on purpose settles
+  with one of its links down and quiet.  A circuit that called us and
+  is closed as a loop is hung up rather than left at the node prompt.
 
 ## What this is not
 
