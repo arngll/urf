@@ -4,7 +4,8 @@
 \* Models the outbox as the transmit-side analogue of recv_window.
 \* Frames produced by state machine transitions are pushed into the
 \* outbox instead of being transmitted immediately.  The link thread
-\* drains the outbox after processing a batch of events.
+\* drains the outbox after processing a batch of events, except under
+\* a DAMA master, where only the turn the master's poll grants sends.
 \*
 \* Suppression rules (applied at push time):
 \*   - I-frame with N(R) supersedes any queued RR with N(R) ≤ that value
@@ -67,13 +68,16 @@ VARIABLES
     window_size,            \* Negotiated window
     outbox,                 \* Sequence of [type, nr] records
     transmitted,            \* Count of frames drained to wire
+    mastered,               \* A DAMA master has spoken on the link
     peer_busy,              \* The peer said RNR and has not withdrawn it
     answer_owed,            \* An F-set RR is queued and not yet sent
     turn,                   \* What the step just taken sent as a DAMA turn
+    drained,                \* The step just taken drained outside a turn
     total_events
 
 vars == <<vs, va, vr, pending_count, window_size,
-          outbox, transmitted, turn, peer_busy, answer_owed,
+          outbox, transmitted, mastered, peer_busy, answer_owed,
+          turn, drained,
           total_events>>
 
 \* ================================================================
@@ -154,15 +158,17 @@ Init ==
     /\ turn = <<>>
     /\ peer_busy = FALSE
     /\ answer_owed = FALSE
+    /\ mastered = FALSE
+    /\ drained = FALSE
     /\ total_events = 0
 
 \* ================================================================
 \* Actions
 \* ================================================================
 
-\* A step that is not a turn sent none: `turn` is what the step just
-\* taken sent as one, so that no state remembers an earlier turn.
-NoTurn == turn' = <<>>
+\* A step that sends nothing.  `turn` and `drained` say what the step
+\* just taken sent, so that no state remembers an earlier sending.
+Quiet == turn' = <<>> /\ drained' = FALSE
 
 \* Send data: produce an I-frame with piggybacked N(R) = V(R).  None
 \* goes to a busy peer (on_data_request, state.rs).
@@ -175,8 +181,8 @@ SendData ==
     /\ vs' = ModNext(vs)
     /\ outbox' = PushI(outbox, vs, vr)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<va, vr, window_size, transmitted, peer_busy, answer_owed>>
-    /\ NoTurn
+    /\ UNCHANGED <<va, vr, window_size, mastered, transmitted, peer_busy, answer_owed>>
+    /\ Quiet
 
 \* Receive I-frame from peer: advance V(R), queue an RR ack.
 \* (Simplified: no recv_window, just V(R) advance and ack.)
@@ -187,8 +193,8 @@ PeerSendsFrame ==
     \* Ack the received frame with RR.
     /\ outbox' = PushRR(outbox, ModNext(vr))
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, pending_count, window_size, transmitted, peer_busy, answer_owed>>
-    /\ NoTurn
+    /\ UNCHANGED <<vs, va, pending_count, window_size, mastered, transmitted, peer_busy, answer_owed>>
+    /\ Quiet
 
 \* Peer acks our frames: advance V(A).
 PeerAcks ==
@@ -204,8 +210,8 @@ PeerAcks ==
            /\ pending_count' = pending_count - drain
            /\ va' = nr
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, vr, window_size, outbox, transmitted, peer_busy, answer_owed>>
-    /\ NoTurn
+    /\ UNCHANGED <<vs, vr, window_size, mastered, outbox, transmitted, peer_busy, answer_owed>>
+    /\ Quiet
 
 \* The peer says its receiver is busy (RNR), or that it is not (RR or
 \* REJ).
@@ -213,9 +219,9 @@ PeerFlow ==
     /\ total_events < MaxFrames
     /\ peer_busy' = ~peer_busy
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, outbox, transmitted,
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, mastered, outbox, transmitted,
                    answer_owed>>
-    /\ NoTurn
+    /\ Quiet
 
 \* Out-of-order frame: produce REJ instead of RR.
 ProduceREJ ==
@@ -223,8 +229,8 @@ ProduceREJ ==
     /\ Len(outbox) < MaxOutbox
     /\ outbox' = PushREJ(outbox, vr)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, transmitted, peer_busy, answer_owed>>
-    /\ NoTurn
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, mastered, transmitted, peer_busy, answer_owed>>
+    /\ Quiet
 
 \* Our receiver is busy: produce RNR.
 ProduceRNR ==
@@ -232,8 +238,8 @@ ProduceRNR ==
     /\ Len(outbox) < MaxOutbox
     /\ outbox' = PushRNR(outbox, vr)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, transmitted, peer_busy, answer_owed>>
-    /\ NoTurn
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, mastered, transmitted, peer_busy, answer_owed>>
+    /\ Quiet
 
 \* Produce a standalone RR (e.g., T2 expiry, ack_pending).
 ProduceRR ==
@@ -241,8 +247,8 @@ ProduceRR ==
     /\ Len(outbox) < MaxOutbox
     /\ outbox' = PushRR(outbox, vr)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, transmitted, peer_busy, answer_owed>>
-    /\ NoTurn
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, mastered, transmitted, peer_busy, answer_owed>>
+    /\ Quiet
 
 \* A poll whose answer waits in the outbox: an RR with F set.  Off
 \* DAMA the next drain sends it; under a master it waits for the turn
@@ -253,9 +259,20 @@ AnswerPoll ==
     /\ Len(outbox) < MaxOutbox
     /\ outbox' = PushFinalRR(outbox, vr)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, transmitted, peer_busy>>
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, mastered, transmitted, peer_busy>>
     /\ answer_owed' = TRUE
-    /\ NoTurn
+    /\ Quiet
+
+\* A DAMA master's first frame on the link: from then on it holds what
+\* it would send until a turn (mastered, link.rs).
+MasterSpeaks ==
+    /\ ~mastered
+    /\ total_events < MaxFrames
+    /\ mastered' = TRUE
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, outbox,
+                   transmitted, peer_busy, answer_owed>>
+    /\ Quiet
 
 \* The unacknowledged frames from V(A), the first k of n, pushed in
 \* N(S) order, each applying the suppression a first send would.
@@ -273,6 +290,7 @@ PushPieces(ob, k, n) ==
 \* ax25_ds_enquiry_response requeues nothing while it is busy
 \* (ukza-831.96.46).
 Turn ==
+    /\ mastered
     /\ total_events < MaxFrames
     /\ \E own \in BOOLEAN :
         LET polled == IF own THEN PushFinalRR(outbox, vr) ELSE outbox
@@ -283,18 +301,23 @@ Turn ==
            /\ transmitted' = transmitted + Len(sent)
     /\ outbox' = <<>>
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, peer_busy>>
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, mastered, peer_busy>>
     /\ answer_owed' = FALSE
+    /\ drained' = FALSE
 
-\* Link thread drains the outbox: all queued frames transmitted.
+\* Link thread drains the outbox: all queued frames transmitted.  A
+\* link under a DAMA master drains only in a turn (unheld_frames and
+\* under_dama, link.rs).
 DrainOutbox ==
+    /\ ~mastered
     /\ outbox # <<>>
     /\ transmitted' = transmitted + Len(outbox)
     /\ outbox' = <<>>
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, peer_busy>>
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, mastered, peer_busy>>
     /\ answer_owed' = FALSE
-    /\ NoTurn
+    /\ turn' = <<>>
+    /\ drained' = TRUE
 
 \* ================================================================
 \* Next
@@ -309,6 +332,7 @@ Next ==
     \/ ProduceRNR
     \/ ProduceRR
     \/ AnswerPoll
+    \/ MasterSpeaks
     \/ Turn
     \/ DrainOutbox
 
@@ -324,6 +348,8 @@ TypeOK ==
     /\ window_size \in 1..MaxWindowSize
     /\ peer_busy \in BOOLEAN
     /\ answer_owed \in BOOLEAN
+    /\ mastered \in BOOLEAN
+    /\ drained \in BOOLEAN
     /\ Len(outbox) <= MaxOutbox
     /\ \A i \in 1..Len(outbox) :
         /\ outbox[i].type \in FrameTypes
@@ -382,6 +408,11 @@ TurnInOrder ==
 NothingToBusyPeer ==
     peer_busy => \A i \in 1..Len(turn) : turn[i].type # "I"
 
+\* Under a DAMA master nothing is sent outside a turn: the link holds
+\* what it would send until the master polls (ukza-831.96.47).
+HeldUntilPolled ==
+    mastered => ~drained
+
 \* A queued poll answer is sent, not suppressed (ukza-831.96.40).
 AnswerSurvives ==
     answer_owed => \E i \in 1..Len(outbox) : outbox[i].fin
@@ -404,6 +435,7 @@ SafetyInvariant ==
     /\ TurnInOrder
     /\ NothingToBusyPeer
     /\ AnswerSurvives
+    /\ HeldUntilPolled
 
 \* ================================================================
 \* Spec

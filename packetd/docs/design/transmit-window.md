@@ -151,7 +151,7 @@ possible: a DAMA turn, which sends a poll's answer before the data
 and every unacknowledged frame in N(S) order in place of any copy
 already queued, and the F bit that exempts that answer from
 suppression.
-- `AtMostOneRR`: at most one RR in the outbox
+- `AtMostOneRR`: at most one RR that answers no poll in the outbox
 - `NoStaleRR`: no RR in the outbox acknowledges less than a queued
   I-frame does.  It replaced `NoSupersededRR`, which said the same
   thing by position — and position stopped meaning push order when
@@ -159,6 +159,12 @@ suppression.
 - `TurnAnswersFirst`: no answer follows an I-frame in a turn
 - `TurnInOrder`: a turn's I-frames go in N(S) order from V(A)
   (ukza-831.96.45)
+- `NothingToBusyPeer`: a turn sends no I-frame to a peer that said
+  RNR (ukza-831.96.46)
+- `AnswerSurvives`: a queued poll answer is sent, never suppressed
+  (ukza-831.96.40)
+- `HeldUntilPolled`: under a DAMA master nothing is sent outside a
+  turn (ukza-831.96.47)
 
 ## Implementation Status: COMPLETE
 
