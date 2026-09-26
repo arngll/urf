@@ -186,5 +186,44 @@ clone_files '' "$checked"
 exact_clones 'a duplicated block in two test modules is a clone' 1
 clone_files '' '' "$checked"
 exact_clones 'a duplicated block just inside two test modules is a clone' 1
+cat >"$metrics_test_tmp/project/src/alpha.rs" <<'EOF'
+pub fn alpha(x: u8) -> u8 {
+    if x > 1 {
+        if x > 2 {
+            if x > 3 {
+                if x > 4 {
+                    if x > 5 {
+                        if x > 6 {
+                            return 6;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    0
+}
+EOF
+cat >"$metrics_test_tmp/project/src/beta.rs" <<'EOF'
+pub fn beta(items: &[u8]) -> usize {
+    let mut seen = 0;
+    for item in items {
+        while seen < 3 {
+            loop {
+                match item {
+                    9 => break,
+                    _ => {
+                        if seen < 9 {
+                            seen += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    seen
+}
+EOF
+exact_clones 'a run of closing delimiters in two files is no clone' 0
 rm -f "$metrics_test_tmp/project/src/alpha.rs" "$metrics_test_tmp/project/src/beta.rs"
 jq --argjson integration "$metrics_cases" '. + {integration_passed:$integration}' "$metrics_test_tmp/unit.json"
