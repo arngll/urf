@@ -926,6 +926,27 @@ to swallow, the reordering ether having shown what a sequence number
 that means two things costs.  If a TNC that sends them turns up, the
 place for tolerance is a per-peer entry, not a default.
 
+What follows the report departs from the specification on purpose
+(ukza-831.96.23).  The SDL has N(R) error recovery (C4.4b, C4.4c,
+C4.5b): the link is asked for again from the top, as for an FRMR, and
+Linux does the same (`ax25_std_nr_error_recovery`, `ax25_std_in.c`).
+Here the frame that showed the error is dropped, J is reported, and
+the link stays up.  The SDL assumes a medium that delivers in order;
+an AXIP link, a digipeated path and the simulation's air delay and
+repeat frames, so a late copy of an old RR or I frame arrives with an
+N(R) behind V(A).  Re-establishing on it was built and tried: the
+reorder tests and four simulation tests failed at once, and bounding
+the error to an N(R) more than k behind V(A) still failed seed 10 of
+the ROSE-over-AX.25 run in
+`without_a_modem_reset_every_call_ends_as_its_caller_ends_it`, where a
+copy five behind at k = 4 started it, and the new link, its numbers
+back at zero, then heard the old link's frames still in the air and
+started over at each of them.  No bound tied to k holds on a medium
+that delays, and once one reset has put the old link's frames in the
+air every later one is suspect.  A dropped stale frame costs nothing
+the peer's own recovery does not put right; a reset storm costs the
+operator the call.
+
 An XID command that arrives on a link with frames outstanding no
 longer applies the parameters, because applying them resizes the
 windows, which starts the sequence numbers over and drops what is

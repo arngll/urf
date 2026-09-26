@@ -461,11 +461,14 @@ PeerSendsIFrame(wb) ==
     /\ \E pid \in PeerPids(wb) :
        LET ns == peer_vs IN
        /\ InsertIFrame(ns, pid)
-       \* Piggybacked N(R): peer acknowledges our frames.
+       \* Piggybacked N(R): peer acknowledges our frames.  A frame whose
+       \* N(R) is outside V(A)..V(S) is dropped with error J and changes
+       \* nothing (ukza-831.96.23), so the model has no action for it.
        /\ \E nr \in 0..(Modulus - 1) :
-           IF NrInWindow(nr, tx_low, tx_high) /\ nr # tx_low
-           THEN TxAckUpTo(nr) /\ rejects' = 0
-           ELSE UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, rejects>>
+           /\ NrInWindow(nr, tx_low, tx_high)
+           /\ IF nr # tx_low
+              THEN TxAckUpTo(nr) /\ rejects' = 0
+              ELSE UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, rejects>>
        /\ peer_vs' = ModNext(peer_vs)
        /\ peer_in_batch' = BatchAfter(pid)
        /\ total_events' = total_events + 1

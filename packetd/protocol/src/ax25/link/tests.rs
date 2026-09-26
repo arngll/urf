@@ -3691,3 +3691,44 @@ fn a_link_reset_by_the_peer_hands_out_what_the_peer_sent_first() {
         )
     );
 }
+
+// --- An N(R) outside V(A)..=V(S): reported, dropped, and the link stays (ukza-831.96.23) ---
+
+#[test]
+fn an_nr_outside_the_window_is_reported_and_dropped_and_the_link_stays_up() {
+    let mut ctx = test_ctx();
+    let link = connected_link(&mut ctx);
+    let stale_i = Frame::command_i(
+        local_id(),
+        remote_id(),
+        Seq::zero(Modulus::Mod8),
+        Seq::new(3, Modulus::Mod8).unwrap(),
+        Poll::NoPoll,
+        super::super::Pid::NoLayer3,
+        Bytes::from_static(b"late"),
+    );
+    let error_j = Effects {
+        indications: vec![Indication::Error {
+            code: super::super::state::ErrorCode::J,
+        }],
+        ..Effects::EMPTY
+    };
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(rr(3)));
+    assert_eq!(
+        (link.to_string(), effects),
+        ("Connected".to_string(), error_j.clone())
+    );
+    let (mut link, effects) = link.handle(&mut ctx, Event::FrameReceived(stale_i));
+    assert_eq!(
+        (link.to_string(), effects),
+        ("Connected".to_string(), error_j)
+    );
+    assert_eq!(link.take_rx_data(&ctx), None, "the frame is dropped");
+
+    let (mut link, _) = link.handle(&mut ctx, Event::FrameReceived(first_i_frame()));
+    let (pid, data, _) = link.take_rx_data(&ctx).expect("data flows");
+    assert_eq!(
+        (pid, data),
+        (super::super::Pid::NoLayer3, Bytes::from_static(b"data"))
+    );
+}
