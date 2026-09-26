@@ -98,6 +98,8 @@ impl Ledger {
     }
 }
 
+const BBS_IDLE_TIME: Duration = Duration::from_secs(900);
+
 /// Run an outgoing forward session to a remote.
 ///
 /// Connects to `endpoint` through the protocol engine, optionally runs
@@ -139,7 +141,7 @@ pub(crate) async fn run_forward_session(
     // Run connect script if present
     let mut tx_queue = tx_queue;
     let mut partner = Cow::Borrowed(&*partner);
-    let mut idle = None;
+    let mut idle = Some(BBS_IDLE_TIME);
     if !partner.connect_script.is_empty() {
         let script =
             run_script_phase(&remote, &partner.connect_script, l4, connector.as_ref(), now);
@@ -153,7 +155,7 @@ pub(crate) async fn run_forward_session(
                 if flags.text_forwarding {
                     partner.to_mut().forwarding = Forwarding::Mbl { ctrl_z: false };
                 }
-                idle = flags.idle_time;
+                idle = flags.idle_time.or(idle);
                 // Apply msg_filter to TX queue
                 if let Some(ref filter) = flags.msg_filter {
                     tx_queue.retain(|entry| filter.allows(entry.proposal.msg_type));
@@ -540,7 +542,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[ignore = "usrv-6so.193"]
     async fn an_outgoing_session_hangs_up_on_a_partner_silent_for_fifteen_minutes() {
         let (calls_tx, mut calls) = mpsc::channel(1);
         let connector = Arc::new(crate::apps::test_helpers::Double::answering(calls_tx));

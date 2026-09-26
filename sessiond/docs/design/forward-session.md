@@ -102,7 +102,9 @@ queries pending messages and constructs `TxEntry` values containing:
 If a connect script completes successfully, `ScriptFlags` may include a
 `msg_filter` limiting which message types to send, `text_forwarding`,
 which makes the session MBL text mode, and `idle_time`, which bounds
-each read of the session.
+each read of the session.  Without one a read is bounded by 900
+seconds, LinBPQ's BBSIDLETIME (`BBSUtilities.c` 64, 9166), so a partner
+that stops talking does not hold the link for ever (usrv-6so.193).
 
 ## ForwardHandle Interface
 
