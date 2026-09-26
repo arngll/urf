@@ -76,7 +76,7 @@
     },
     {
       "code_lines": 33,
-      "cognitive_complexity": 7,
+      "cognitive_complexity": 8,
       "containing_type": "",
       "cyclomatic_complexity": 1,
       "file": "src/main.rs",
