@@ -51,8 +51,6 @@ pub(crate) enum Error {
     Disconnected,
     #[error("line exceeds maximum length")]
     LineTooLong,
-    #[error("the TTY answered {answered:?} when asked for {asked:?}")]
-    WrongMode { asked: Mode, answered: Mode },
 }
 
 /// Terminal mode.
@@ -102,6 +100,7 @@ impl LineEnding {
 /// enforced by `&mut self`.
 pub(crate) struct TtyReader {
     cmd_tx: mpsc::Sender<Cmd>,
+    pending: Option<oneshot::Receiver<Result<Read, Error>>>,
 }
 
 /// Write/control half of the session's TTY handle.
@@ -139,12 +138,20 @@ impl TtyReader {
     /// In raw mode: pends until at least one byte is available;
     /// returns `Read::Raw` with up to `max_size` bytes.
     pub(crate) async fn read(&mut self, max_size: usize) -> Result<Read, Error> {
-        let (tx, rx) = oneshot::channel();
-        self.cmd_tx
-            .send(Cmd::Read { max_size, reply: tx })
-            .await
-            .map_err(|_| Error::Disconnected)?;
-        rx.await.map_err(|_| Error::Disconnected)?
+        let pending = match &mut self.pending {
+            Some(pending) => pending,
+            None => {
+                let (tx, rx) = oneshot::channel();
+                self.cmd_tx
+                    .send(Cmd::Read { max_size, reply: tx })
+                    .await
+                    .map_err(|_| Error::Disconnected)?;
+                self.pending.insert(rx)
+            }
+        };
+        let read = pending.await;
+        self.pending = None;
+        read.map_err(|_| Error::Disconnected)?
     }
 
     /// Push bytes back into the TTY for the next read.
@@ -251,7 +258,7 @@ pub(crate) fn spawn(
 
     tokio::spawn(run(config, network, cmd_rx, feed_rx));
 
-    let reader = TtyReader { cmd_tx: cmd_tx.clone() };
+    let reader = TtyReader { cmd_tx: cmd_tx.clone(), pending: None };
     let writer = TtyWriter { cmd_tx };
 
     (reader, writer, feed_tx)
@@ -804,18 +811,18 @@ impl Tty {
         self.wanted = Mode::Cooked;
         self.sync_mode().await?;
 
-        // Push unread bytes into the TTY so they go through cooked
-        // line editing (they were saved by Mode::suspend and may be
-        // partial user input).
-        if !self.unread_buf.is_empty() {
-            let bytes = Bytes::from(std::mem::take(&mut self.unread_buf));
-            self.reader.unread(bytes).await?;
-        }
-
-        let result = self.reader.read(MAX_LINE).await?;
-        match result {
-            Read::Line(bytes) => Ok(bytes),
-            Read::Raw(_) => Err(Error::WrongMode { asked: Mode::Cooked, answered: Mode::Raw }),
+        loop {
+            // Push unread bytes into the TTY so they go through cooked
+            // line editing (they were saved by Mode::suspend and may be
+            // partial user input).
+            if !self.unread_buf.is_empty() {
+                let bytes = Bytes::from(std::mem::take(&mut self.unread_buf));
+                self.reader.unread(bytes).await?;
+            }
+            match self.reader.read(MAX_LINE).await? {
+                Read::Line(bytes) => return Ok(bytes),
+                Read::Raw(bytes) => self.unread(&bytes),
+            }
         }
     }
 
@@ -853,14 +860,14 @@ impl Tty {
             return Ok(n);
         }
 
-        let result = self.reader.read(buf.len()).await?;
-        match result {
-            Read::Raw(bytes) => {
-                buf[..bytes.len()].copy_from_slice(&bytes);
-                Ok(bytes.len())
-            }
-            Read::Line(_) => Err(Error::WrongMode { asked: Mode::Raw, answered: Mode::Cooked }),
-        }
+        let bytes = match self.reader.read(buf.len()).await? {
+            Read::Raw(bytes) => bytes.to_vec(),
+            Read::Line(line) => [&line[..], b"\r"].concat(),
+        };
+        let n = bytes.len().min(buf.len());
+        buf[..n].copy_from_slice(&bytes[..n]);
+        self.unread_buf = bytes[n..].to_vec();
+        Ok(n)
     }
 
     pub(crate) fn set_mode(&mut self, mode: Mode) {

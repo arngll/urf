@@ -795,7 +795,6 @@ async fn canceled_read_preserves_partial_input() {
 }
 
 #[tokio::test]
-#[ignore]
 async fn a_line_that_completes_after_its_read_was_canceled_goes_to_the_next_read() {
     let (net, _writes, _mode) = MockNetwork::new();
     let (mut reader, _writer, feed_tx) =
