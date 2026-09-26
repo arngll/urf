@@ -1141,7 +1141,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[ignore]
     async fn a_chat_link_s_node_that_calls_replaces_the_dialed_circuit_and_is_answered() {
         let cancel = tokio_util::sync::CancellationToken::new();
         let (handle, mut accept_rx) = spawn_test_chat(test_config_with_link(), cancel.clone());

@@ -499,7 +499,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_chat_link_s_node_calling_the_chat_service_is_answered_as_a_link() {
         let (ts, cancel) = crate::apps::test_helpers::spawn_station_with_config(chat_at_n7lem_4());
         let chat = chat_linked_to_vk2dot(cancel.clone());

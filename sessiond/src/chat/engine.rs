@@ -31,7 +31,7 @@ use crate::types::config::services::Address;
 use crate::types::{netrom, station};
 
 /// Version string sent in keepalives and link handshakes.
-const VERSION: &str = "noded";
+const VERSION: &str = concat!("noded-", env!("CARGO_PKG_VERSION"));
 
 /// Maximum number of history records to keep.
 const MAX_HISTORY: usize = 1440;
@@ -1982,7 +1982,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn an_answered_link_that_sends_rtl_is_linked_and_told_the_state() {
         let mut engine = Engine::new(test_config_with_link());
         let (tx, mut rx) = mpsc::channel(16);
