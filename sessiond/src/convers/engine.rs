@@ -1003,6 +1003,37 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "usrv-6so.208"]
+    fn a_caller_who_renames_is_told_to_everyone_as_leaving_and_joining() {
+        let mut c = conference();
+        named_caller(&mut c, Id(1), "N7LEM");
+        assert_eq!(
+            c.typed(Id(1), "/name KD8QQQ"),
+            vec![
+                Say::To(Id(1), "*** You are KD8QQQ on channel 0.\n".to_owned()),
+                Say::Channel(Channel(0), Some(Id(1)), "*** N7LEM has left channel 0.\n".to_owned()),
+                Say::Hosts(Host::User {
+                    user: Name::new("N7LEM"),
+                    host: Name::new("kz2x"),
+                    timestamp: 1_700_000_000,
+                    change: Change::Left(Channel(0)),
+                }),
+                Say::Channel(
+                    Channel(0),
+                    Some(Id(1)),
+                    "*** KD8QQQ has joined channel 0.\n".to_owned()
+                ),
+                Say::Hosts(Host::User {
+                    user: Name::new("KD8QQQ"),
+                    host: Name::new("kz2x"),
+                    timestamp: 1_700_000_000,
+                    change: Change::Joined(Channel(0)),
+                }),
+            ]
+        );
+    }
+
+    #[test]
     fn a_link_going_down_leaves_our_own_callers_alone() {
         let mut c = conference();
         named_caller(&mut c, Id(1), "N7LEM");
