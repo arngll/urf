@@ -97,10 +97,49 @@ file holding a needless `return`, and requires the file unchanged, a blocked
 report and exactly the `clippy::needless_return` and `rustfmt` diagnostics.
 `tools/verify-build.sh` runs it as a blocking section.
 
+## TLA+ specifications
+
+The specifications live in `docs/formal`, one `.tla` file per model and
+one or more `.cfg` files per specification. `docs/formal/manifest.json`
+names, for each configuration, its specification and what TLC must find:
+`holds`, or `violates` with the invariant or property it must find
+violated. A configuration that seeds a bug is held to catching it.
+
+TLC is too slow to run on every commit, so `tools/tla.sh --run
+[config.cfg ...]` runs it asynchronously, one configuration at a time,
+on the named configurations or on every one without a current result.
+It uses `TLA_WORKERS` threads (default 8) and keeps TLC's state in a
+scratch directory. It records each result in `docs/formal/results.json`
+with the SHA-256 of the specification and the configuration it checked.
+Long runs go detached:
+
+    setsid nohup tools/tla.sh --run >/dev/null 2>&1 &
+
+`tools/tla.sh` with no arguments is the gate. It blocks when a
+configuration is missing from the manifest or the disk, has no result,
+has a result for a specification or configuration since edited, or
+found other than what the manifest says. `tools/tla.jq` holds its pure
+half: reading TLC's output as a result, and deciding the gate from the
+manifest, the results and the hashes on disk.
+
+TLC names a violated invariant and a violated action property, but a
+violated liveness property only as "Temporal properties were violated".
+The gate names it by the configuration: when the configuration checks a
+single property, the violation is that property's; otherwise it is
+recorded as `temporal properties`. A configuration that seeds a
+liveness bug therefore checks the one property it breaks.
+
+`tools/tla-test.sh` specifies `tla.jq` with exact results. The
+specification and configuration files carry an SPDX line only; each
+model's reasoning and citations are in its design document.
+`tools/verify-build.sh` runs `tools/tla-test.sh` and `tools/tla.sh` as
+blocking sections.
+
 ## Installed tools
 
-The gate uses `rust-stats-generator`, `ast-grep`, `rg` and `jq` from the
-command search path. It does not build, patch or install the analyzer.
+The gates use `rust-stats-generator`, `ast-grep`, `rg` and `jq`, and the
+TLA+ gate also `tlc`, `sha256sum` and `flock`, from the command search
+path. The metrics gate does not build, patch or install the analyzer.
 The snapshot records the stock analyzer version, currently 0.1.0; a version
 mismatch stops comparison until the measurements are reviewed and the
 baseline explicitly migrated.
