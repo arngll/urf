@@ -22,6 +22,7 @@ use crate::mail::script::{Script, ScriptFlags, parse_script};
 use crate::mail::session::{
     AwaitingSid, BinaryPhase, End, FwdAction, LinePhase, Transition, TxEntry,
 };
+use crate::mail::{Delivery, Rejection};
 use crate::protocol::transport::{self, Circuit, Loss, Received, Reset};
 use crate::types::config::{ForwardRemoteConfig, Forwarding};
 use crate::types::fwd_history::Outcome;
@@ -450,25 +451,29 @@ async fn dispatch_fwd_actions<L: Link>(
             FwdAction::Send(data) => {
                 l4.send(Bytes::from(data)).await?;
             }
-            FwdAction::StoreMessage(delivery) => {
-                let (from, to) = (delivery.from.clone(), delivery.to.clone());
-                match fwd.receive_message(delivery).await {
-                    Ok(msg_id) => {
-                        log::info!(
-                            "Forward[{remote}]: stored message #{msg_id} from {from} to {to}",
-                        );
-                    }
-                    Err(e) => {
-                        log::warn!("Forward[{remote}]: store rejected: {e}");
-                    }
-                }
-            }
+            FwdAction::StoreMessage(delivery) => store(fwd, delivery, remote).await?,
             FwdAction::MarkForwarded { msg_id } => {
                 ledger.taken(msg_id);
                 let _ = fwd.confirm_sent(msg_id, remote.clone()).await;
             }
             FwdAction::Error(e) => return Err(e.into()),
         }
+    }
+    Ok(())
+}
+
+async fn store(fwd: &ForwardHandle, delivery: Delivery, remote: &station::Id) -> Result<(), Error> {
+    let (from, to) = (delivery.from.clone(), delivery.to.clone());
+    match fwd.receive_message(delivery).await {
+        Ok(msg_id) => {
+            log::info!("Forward[{remote}]: stored message #{msg_id} from {from} to {to}");
+        }
+        Err(ForwardError::Rejected(
+            refusal @ (Rejection::Filtered | Rejection::DuplicateBid(_)),
+        )) => {
+            log::info!("Forward[{remote}]: store refused: {refusal}");
+        }
+        Err(e) => return Err(e.into()),
     }
     Ok(())
 }
@@ -480,7 +485,6 @@ mod tests {
 
     use crate::core::services::forward::ForwardCommand;
     use crate::core::transport::Unattached;
-    use crate::mail::Rejection;
     use crate::mail::fbb::lzhuf;
     use crate::mail::fbb::proposal::Disposition;
     use crate::mail::fbb::sid;
@@ -686,7 +690,6 @@ mod tests {
         (got, closed, session.await.unwrap())
     }
 
-    #[ignore = "usrv-6so.189.32"]
     #[tokio::test(start_paused = true)]
     async fn a_body_the_store_fails_to_keep_ends_the_session_without_a_receipt() {
         let (heard, closed, end) = after_one_body(|| Err(Rejection::Store(StoreError::Gone))).await;
