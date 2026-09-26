@@ -51,15 +51,16 @@ async fn main() -> anyhow::Result<()> {
     let _telemetry =
         usrv::telemetry::init("ttylinkd", &usrv::types::config::TelemetryConfig::default())?;
 
+    let serving = answer(config).await?;
     tokio::select! {
-        served = run(config) => return served,
+        served = serving => return served,
         () = signals.received() => log::info!("Shutdown signal received"),
     }
     log::info!("Shutdown complete.");
     Ok(())
 }
 
-async fn run(config: Arc<Config>) -> anyhow::Result<()> {
+async fn answer(config: Arc<Config>) -> anyhow::Result<impl Future<Output = anyhow::Result<()>>> {
     let operators = Operators::spawn(config.talk.at_once);
     let identities = identity::store::Handle::open(&config.talk.operator.identity)
         .with_context(|| format!("opening {}", config.talk.operator.identity.display()))?;
@@ -80,7 +81,10 @@ async fn run(config: Arc<Config>) -> anyhow::Result<()> {
         log::info!("ttylinkd answers at {address} through {}", config.daemon);
     }
 
-    operator_terminals(listener, operators, identity, config).await
+    Ok(async move {
+        let _attached = attached;
+        operator_terminals(listener, operators, identity, config).await
+    })
 }
 
 /// Take an operator's terminal and hold it until it goes away.
