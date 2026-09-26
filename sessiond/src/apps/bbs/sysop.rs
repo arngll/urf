@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use crate::apps::command::definitions::{Binding, Diagnostic, Invocation, Value, ValueType};
 use crate::apps::command::eval::{Bound, Commands, Evaluated, Reads, Signature};
 use crate::apps::session::State;
-use crate::core::services::forward::{Called, ForwardHandle};
+use crate::core::services::forward::{Called, ForwardHandle, Queued, Queuing};
 use crate::store::StoreError;
 use crate::types::message::{self, Selection};
 use crate::types::station;
@@ -31,6 +31,7 @@ pub(crate) enum BbsSysopCommands {
     Hold(Vec<Selection>),
     Unhold(Vec<Selection>),
     ForwardNow(station::Id),
+    QueueFor(station::Id, Vec<Selection>),
 }
 
 const WHICH: &[Reads] = &[Reads::required("which", ValueType::MsgList)];
@@ -43,6 +44,7 @@ const SIGNATURES: &[Signature] = &[
         params: &[
             Reads::required("partner", ValueType::Station),
             Reads::required("action", ValueType::Word),
+            Reads::optional("which", ValueType::MsgList),
         ],
         quals: &[],
     },
@@ -64,6 +66,16 @@ fn selections(bound: &Invocation<'_>) -> Result<Vec<Selection>, Diagnostic> {
         .collect()
 }
 
+fn fwd(bound: &Invocation<'_>) -> Result<BbsSysopCommands, Diagnostic> {
+    let partner = bound.station("partner")?;
+    let which = selections(bound)?;
+    match (bound.word("action")?.to_ascii_lowercase().as_str(), which.is_empty()) {
+        ("now", true) => Ok(BbsSysopCommands::ForwardNow(partner)),
+        ("send", false) => Ok(BbsSysopCommands::QueueFor(partner, which)),
+        _ => Err(Diagnostic::Usage(bound.verb.usage())),
+    }
+}
+
 impl Bound for BbsSysopCommands {
     const NAME: &'static str = "BbsSysopCommands";
 
@@ -75,7 +87,7 @@ impl Bound for BbsSysopCommands {
         match operation {
             "hold" => Ok(Self::Hold(selections(bound)?)),
             "unhold" => Ok(Self::Unhold(selections(bound)?)),
-            "fwd" => Ok(Self::ForwardNow(bound.station("partner")?)),
+            "fwd" => fwd(bound),
             other => Err(Diagnostic::Unknown(other.to_owned())),
         }
     }
@@ -95,15 +107,42 @@ async fn forward_now(
     Ok(Evaluated::text(said))
 }
 
+async fn queue_for(
+    forward: ForwardHandle,
+    partner: &station::Id,
+    ids: Vec<message::Id>,
+) -> Result<Evaluated, Diagnostic> {
+    if ids.is_empty() {
+        return Ok(Evaluated::text("No messages.\n".to_owned()));
+    }
+    let said = match forward.queue_for(partner, ids).await {
+        Ok(Queuing::NotAPartner) => format!("BBS {partner} not found\n"),
+        Ok(Queuing::Queued(queued)) => queued
+            .into_iter()
+            .map(|one| match one {
+                Queued::Queued(id) => format!("Message #{id} queued for {partner}\n"),
+                Queued::NotFound(id) => format!("Message #{id} not found\n"),
+            })
+            .collect(),
+        Err(e) => format!("*** FWD: {e}\n"),
+    };
+    Ok(Evaluated::text(said))
+}
+
+fn chosen_all(bbs: &Bbs, which: &[Selection]) -> Result<Vec<message::Id>, Diagnostic> {
+    let mut ids = Vec::new();
+    for selection in which {
+        ids.extend(chosen(bbs, selection)?);
+    }
+    Ok(ids)
+}
+
 fn each(
     bbs: &Bbs,
     which: &[Selection],
     one: impl Fn(&Bbs, message::Id) -> Result<Holding, StoreError>,
 ) -> Result<Evaluated, Diagnostic> {
-    let mut ids = Vec::new();
-    for selection in which {
-        ids.extend(chosen(bbs, selection)?);
-    }
+    let ids = chosen_all(bbs, which)?;
     if ids.is_empty() {
         return Ok(Evaluated::text("No messages.\n".to_owned()));
     }
@@ -130,6 +169,13 @@ impl Commands for BbsSysopCommands {
             Self::ForwardNow(partner) => {
                 let forward = bbs().forward();
                 forward_now(forward, &partner).await
+            }
+            Self::QueueFor(partner, which) => {
+                let (forward, ids) = {
+                    let bbs = bbs();
+                    (bbs.forward(), chosen_all(&bbs, &which)?)
+                };
+                queue_for(forward, &partner, ids).await
             }
         }
     }

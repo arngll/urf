@@ -20,13 +20,15 @@ use tokio_util::sync::CancellationToken;
 
 use std::sync::Arc;
 
-use crate::core::services::forward::{Called, FORWARD_CMD_CAPACITY, ForwardCommand, ForwardHandle};
+use crate::core::services::forward::{
+    Called, FORWARD_CMD_CAPACITY, ForwardCommand, ForwardHandle, Queued, Queuing,
+};
 use crate::core::transport::{Connector, Endpoint};
 use crate::mail::fbb::sid::Offer;
 use crate::mail::r_line;
 use crate::mail::wp::logic;
 use crate::mail::{Delivery, ForwardEngine, HousekeepingConfig, HousekeepingResult, Rejection};
-use crate::store::{hadr, message as message_store, profile, wp};
+use crate::store::{StoreError, hadr, message as message_store, profile, wp};
 use crate::types::config::{self, AutofwdConfig, ForwardVia};
 use crate::types::time::Clock;
 use crate::types::{message, station};
@@ -263,6 +265,9 @@ impl ForwardTask {
             ForwardCommand::ForwardNow { remote, reply } => {
                 let _ = reply.send(self.forward_now(remote));
             }
+            ForwardCommand::QueueFor { remote, msg_ids, reply } => {
+                let _ = reply.send(self.queue_for(remote, &msg_ids));
+            }
             ForwardCommand::IsPartner { remote, reply } => {
                 let remote = self.partner(remote);
                 let _ = reply.send(self.engine.remote_config(&remote).is_some());
@@ -347,6 +352,25 @@ impl ForwardTask {
             return Called::AlreadyForwarding;
         }
         if self.spawn_session(&remote, true) { Called::Started } else { Called::Failed }
+    }
+
+    fn queue_for(
+        &self,
+        remote: station::Id,
+        msg_ids: &[message::Id],
+    ) -> Result<Queuing, StoreError> {
+        let remote = self.partner(remote);
+        if self.engine.remote_config(&remote).is_none() {
+            return Ok(Queuing::NotAPartner);
+        }
+        let mut queued = Vec::new();
+        for &id in msg_ids {
+            queued.push(match self.messages.get_header(id)? {
+                Some(header) if !header.killed => Queued::Queued(id),
+                _ => Queued::NotFound(id),
+            });
+        }
+        Ok(Queuing::Queued(queued))
     }
 
     fn forwarding_to(&self, remote: &station::Id) -> bool {
@@ -824,6 +848,57 @@ mod tests {
         assert_eq!(
             forward.forward_now(&station::Id::parse("K1ABC").unwrap()).await.unwrap(),
             Called::NotAPartner
+        );
+        cancel.cancel();
+    }
+
+    #[ignore = "usrv-6so.218.3"]
+    #[tokio::test]
+    async fn the_sysop_queues_messages_for_a_partner_by_hand() {
+        use crate::types::config::ForwardRemoteConfig;
+
+        let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
+            crate::store::open_stores(&test_config()).expect("open test stores");
+        let w1aw = station::Id::parse("W1AW").unwrap();
+        let engine = crate::mail::ForwardEngine::new(
+            vec![ForwardRemoteConfig {
+                fwd_interval: None,
+                ..ForwardRemoteConfig::new(w1aw.clone())
+            }],
+            station::Id::parse("N7LEM").unwrap(),
+        );
+        let local = messages
+            .create_message(
+                crate::test_util::header(
+                    0,
+                    message::Type::Personal,
+                    "N7LEM",
+                    "VK2DOT",
+                    "Nobody routes this",
+                    Timestamp::constant(1_700_000_000, 0),
+                ),
+                "hello",
+            )
+            .unwrap();
+        let cancel = CancellationToken::new();
+        let forward = spawn_test_fwd(
+            engine,
+            HousekeepingConfig::default(),
+            messages.clone(),
+            profiles,
+            wp,
+            hadr,
+            cancel.clone(),
+        );
+
+        assert_eq!(
+            forward.queue_for(&w1aw, vec![local, message::Id(9)]).await.unwrap(),
+            Queuing::Queued(vec![Queued::Queued(local), Queued::NotFound(message::Id(9))])
+        );
+        assert_eq!(messages.pending_for_remote(&w1aw).unwrap(), vec![local]);
+        assert_eq!(
+            forward.queue_for(&station::Id::parse("K1ABC").unwrap(), vec![local]).await.unwrap(),
+            Queuing::NotAPartner
         );
         cancel.cancel();
     }

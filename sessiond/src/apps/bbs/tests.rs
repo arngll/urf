@@ -732,3 +732,23 @@ async fn a_sysop_starts_forwarding_to_a_partner_now_as_linbpq_answers() {
     assert_eq!(say(&mut ui, "FWD W1AW NOW").await, said("Forwarding Started\n"));
     assert_eq!(say(&mut ui, "fwd k1abc now").await, said("BBS K1ABC not found\n"));
 }
+
+#[ignore = "usrv-6so.218.3"]
+#[tokio::test]
+async fn a_sysop_queues_messages_for_a_partner_by_hand() {
+    let mut ui = make_sysop_ui();
+    compose(&mut ui, 1, "VK2DOT", "One", "body").await;
+    assert_eq!(
+        say(&mut ui, "FWD W1AW SEND 1 9").await,
+        said("Message #1 queued for W1AW\nMessage #9 not found\n")
+    );
+    assert_eq!(say(&mut ui, "FWD K1ABC SEND 1").await, said("BBS K1ABC not found\n"));
+    assert_eq!(
+        say(&mut ui, "FWD W1AW SEND").await,
+        said("*** Usage: FWD partner action [which...]\n")
+    );
+    assert_eq!(
+        say(&mut ui, "FWD W1AW NOW 1").await,
+        said("*** Usage: FWD partner action [which...]\n")
+    );
+}

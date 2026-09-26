@@ -12,11 +12,12 @@ command "unh*old" category="Sysop" help="Release held messages" returns="text" {
     }
 }
 abbrev "UH" "unhold"
-command "fwd" category="Sysop" help="Forward to a partner now" returns="text" {
+command "fwd" category="Sysop" help="Forward to a partner now, or queue messages for it" returns="text" {
     args {
         param "partner" type="station" help="The partner, by its callsign"
-        param "action" type="word" help="NOW" {
-            values "now"
+        param "action" type="word" help="NOW, or SEND and the messages" {
+            values "now" "send"
         }
+        param "which" type="msglist" min=0 max=16 help="With SEND, which messages"
     }
 }

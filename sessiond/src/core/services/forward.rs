@@ -75,6 +75,11 @@ pub(crate) enum ForwardCommand {
         remote: station::Id,
         reply: oneshot::Sender<Called>,
     },
+    QueueFor {
+        remote: station::Id,
+        msg_ids: Vec<message::Id>,
+        reply: oneshot::Sender<Result<Queuing, StoreError>>,
+    },
     IsPartner {
         remote: station::Id,
         reply: oneshot::Sender<bool>,
@@ -87,6 +92,18 @@ pub(crate) enum Called {
     AlreadyForwarding,
     NotAPartner,
     Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Queuing {
+    NotAPartner,
+    Queued(Vec<Queued>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Queued {
+    Queued(message::Id),
+    NotFound(message::Id),
 }
 
 /// Cloneable handle for sending commands to the forward task.
@@ -244,6 +261,19 @@ impl ForwardHandle {
             .await
             .map_err(|_| ForwardError::Gone)?;
         reply_rx.await.map_err(|_| ForwardError::Gone)
+    }
+
+    pub(crate) async fn queue_for(
+        &self,
+        remote: &station::Id,
+        msg_ids: Vec<message::Id>,
+    ) -> Result<Queuing, ForwardError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(ForwardCommand::QueueFor { remote: remote.clone(), msg_ids, reply: reply_tx })
+            .await
+            .map_err(|_| ForwardError::Gone)?;
+        Ok(reply_rx.await.map_err(|_| ForwardError::Gone)??)
     }
 
     pub(crate) async fn is_partner(&self, remote: &station::Id) -> Result<bool, ForwardError> {
