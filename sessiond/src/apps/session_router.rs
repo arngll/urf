@@ -27,6 +27,7 @@ pub struct ServiceRouter {
     auth: crate::apps::auth::AuthService,
     messages: crate::store::message::Handle,
     mheard: crate::store::mheard::Handle,
+    chat: Option<crate::core::services::chat::Handle>,
 }
 
 impl ServiceRouter {
@@ -37,8 +38,9 @@ impl ServiceRouter {
         auth: crate::apps::auth::AuthService,
         messages: crate::store::message::Handle,
         mheard: crate::store::mheard::Handle,
+        chat: Option<crate::core::services::chat::Handle>,
     ) -> Self {
-        Self { destinations, machinery, auth, messages, mheard }
+        Self { destinations, machinery, auth, messages, mheard, chat }
     }
 
     fn may_transmit_unproved(&self, info: &Info) -> bool {
@@ -232,6 +234,14 @@ mod tests {
         ts: &crate::apps::test_helpers::TestStation,
         destinations: Destinations,
     ) -> ServiceRouter {
+        chat_router(ts, destinations, None)
+    }
+
+    fn chat_router(
+        ts: &crate::apps::test_helpers::TestStation,
+        destinations: Destinations,
+        chat: Option<crate::core::services::chat::Handle>,
+    ) -> ServiceRouter {
         ServiceRouter::new(
             destinations,
             Machinery {
@@ -247,6 +257,7 @@ mod tests {
             ts.auth.clone(),
             ts.messages.clone(),
             ts.mheard.clone(),
+            chat,
         )
     }
 
@@ -445,6 +456,74 @@ mod tests {
         assert_eq!(heard_until(&mut far, b"Connected\r").await, b"Connected\r");
     }
 
+    fn chat_at_n7lem_4() -> crate::types::station::Config {
+        use crate::types::config::ChatConfig;
+        use crate::types::config::services::{Address as Reached, Ports};
+        let mut config = crate::test_util::test_config();
+        config.services.get_or_insert_with(Default::default).chat = Some(ChatConfig {
+            address: vec![Reached::Ax25 {
+                id: station::Id::parse("N7LEM-4").unwrap(),
+                ports: Ports::Every,
+            }],
+            ..ChatConfig::default()
+        });
+        config
+    }
+
+    fn chat_linked_to_vk2dot(
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> crate::core::services::chat::Handle {
+        let id = |s: &str| station::Id::parse(s).unwrap();
+        crate::core::services::chat::spawn_chat_task(
+            crate::chat::Config {
+                enabled: true,
+                node_id: id("N7LEM"),
+                node_alias: None,
+                welcome_msg: String::new(),
+                links: vec![crate::chat::engine::LinkCfg { id: id("VK2DOT"), alias: None }],
+            },
+            Arc::new(crate::apps::test_helpers::Double::default()),
+            cancel,
+        )
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_chat_link_s_node_calling_the_chat_service_is_answered_as_a_link() {
+        let (ts, cancel) = crate::apps::test_helpers::spawn_station_with_config(chat_at_n7lem_4());
+        let chat = chat_linked_to_vk2dot(cancel.clone());
+        let router = chat_router(&ts, Destinations::from_config(&ts.config).unwrap(), Some(chat));
+        let (near, mut far) = crate::protocol::transport::pair(16);
+        let at_chat = Info {
+            local: Address::Station(station::Id::parse("N7LEM-4").unwrap()),
+            ..incoming(Protocol::Ax25)
+        };
+
+        assert_eq!(router.route(at_chat, near).await, Answered::Transfer);
+        assert_eq!(ts.sessions.view().len(), 0);
+        far.send(bytes::Bytes::from_static(b"*RTL\r")).await.unwrap();
+        assert_eq!(heard_until(&mut far, b"noded\r").await, b"OK\r\x01KN7LEM VK2DOT noded\r");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_caller_at_the_chat_service_that_is_no_chat_link_is_a_chat_user() {
+        let (ts, cancel) = crate::apps::test_helpers::spawn_station_with_config(chat_at_n7lem_4());
+        let chat = chat_linked_to_vk2dot(cancel.clone());
+        let router = chat_router(&ts, Destinations::from_config(&ts.config).unwrap(), Some(chat));
+        let (near, _far) = crate::protocol::transport::pair(16);
+        let at_chat = Info {
+            remote: Address::Station(station::Id::parse("G4ABC").unwrap()),
+            local: Address::Station(station::Id::parse("N7LEM-4").unwrap()),
+            ..incoming(Protocol::Ax25)
+        };
+
+        let answered = router.route(at_chat, near).await;
+
+        assert!(matches!(answered, Answered::Session(_)));
+        assert_eq!(ts.sessions.view().len(), 1);
+    }
+
     #[tokio::test]
     async fn a_disabled_station_is_refused_over_the_air() {
         let (ts, _cancel) = spawn_station();
@@ -563,6 +642,7 @@ mod terminal_tests {
             ts.auth.clone(),
             ts.messages.clone(),
             ts.mheard.clone(),
+            None,
         )
     }
 

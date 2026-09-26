@@ -277,6 +277,7 @@ fn wire(sc: &Arc<station::Config>, cancel: &CancellationToken) -> anyhow::Result
             auth.clone(),
             stores.messages.clone(),
             stores.mheard.clone(),
+            services.chat.clone(),
         ));
     connector.listen(router.clone());
     let _daemon = sc.daemon.as_ref().map(|daemon| {

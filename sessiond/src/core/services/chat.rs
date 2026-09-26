@@ -131,6 +131,15 @@ impl Handle {
         reply_rx.await.map_err(|_| ChatError::Gone)
     }
 
+    pub(crate) async fn answer(
+        &self,
+        caller: station::Id,
+        circuit: Circuit,
+    ) -> Result<(), Circuit> {
+        let _ = (caller, circuit);
+        todo!()
+    }
+
     /// Log a user out of chat.
     pub(crate) async fn user_logout(&self, user_id: UserId) {
         let _ = self.cmd_tx.send(Command::UserLogout { user_id }).await;
@@ -764,6 +773,41 @@ mod tests {
         assert_eq!(users.len(), 1);
         assert_eq!(users[0].id, station::Id::parse("N7LEM").unwrap());
 
+        cancel.cancel();
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[ignore]
+    async fn a_chat_link_s_node_that_calls_replaces_the_dialed_circuit_and_is_answered() {
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let (handle, mut accept_rx) = spawn_test_chat(test_config_with_link(), cancel.clone());
+        let (_, mut dialed) = accept_rx.recv().await.unwrap();
+        assert_eq!(dialed.recv().await, Ok(Received::Data(Bytes::from_static(b"*RTL\r"))));
+
+        let (near, mut far) = crate::protocol::transport::pair(16);
+        assert!(handle.answer(station::Id::parse("VK2DOT").unwrap(), near).await.is_ok());
+        assert_eq!(
+            dialed.recv().await,
+            Ok(Received::Closed(crate::protocol::transport::Close::normal()))
+        );
+
+        far.send(Bytes::from_static(b"*RTL\r")).await.unwrap();
+        assert_eq!(far.recv().await, Ok(Received::Data(Bytes::from_static(b"OK\r"))));
+        assert_eq!(
+            far.recv().await,
+            Ok(Received::Data(Bytes::from_static(b"\x01KW1AW VK2DOT noded\r")))
+        );
+        cancel.cancel();
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[ignore]
+    async fn a_caller_that_is_no_chat_link_is_handed_back() {
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let (handle, _accept_rx) = spawn_test_chat(test_config_with_link(), cancel.clone());
+
+        let (near, _far) = crate::protocol::transport::pair(16);
+        assert!(handle.answer(station::Id::parse("G4ABC").unwrap(), near).await.is_err());
         cancel.cancel();
     }
 
