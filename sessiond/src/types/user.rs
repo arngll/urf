@@ -4,7 +4,7 @@
 //!
 //! Defines the [`Profile`] type used to represent a BBS user account.
 //! These are pure data types: password hashing and verification live
-//! in `crate::apps::auth`.
+//! in `crate::identity`.
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
