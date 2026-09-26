@@ -347,3 +347,34 @@ fn a_nodes_broadcast_is_split_to_fit_the_port_it_goes_out_on() {
         );
     }
 }
+
+/// What a neighbor's link had no room for goes down it on a later
+/// turn, once the link has taken what it held, with nothing more
+/// sent to that neighbor meanwhile.
+#[test]
+fn what_a_link_did_not_take_goes_down_it_on_a_later_turn() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via {
+        id: station::Id::try_from("VK2AAA").expect("a station"),
+        port: small,
+    };
+    let (attachment, session) = session::attach();
+    router.links.adopt(via, session, || None);
+    for n in 0..10u8 {
+        router.send_via(via, Bytes::from(vec![n]));
+    }
+    let taken = |attachment: &session::Attachment| -> Vec<u8> {
+        attachment
+            .requests()
+            .try_iter()
+            .map(|request| match request {
+                Request::Data { data, .. } => data[0],
+                Request::Disconnect => panic!("the router hung up on its neighbor"),
+            })
+            .collect()
+    };
+    assert_eq!(taken(&attachment), (0..8).collect::<Vec<u8>>());
+    let now = router.now;
+    assert!(router.step(Picked::Nothing, now));
+    assert_eq!(taken(&attachment), vec![8, 9]);
+}

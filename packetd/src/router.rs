@@ -468,10 +468,12 @@ impl Router {
         self.tend();
     }
 
-    /// What the router polls rather than waits on: the links' readers,
-    /// the probes, and the NODES heard; then what is held for them.
+    /// What the router polls rather than waits on: the links' readers
+    /// and what waits to go down them, the probes, and the NODES
+    /// heard; then what is held for them.
     fn tend(&mut self) {
         self.poll_links();
+        self.flush_all();
         self.poll_probes();
         self.poll_nodes_heard();
         self.deliver_pending();
@@ -1119,6 +1121,14 @@ impl Router {
         }
         self.links.queue(via, bytes);
         self.flush(via);
+    }
+
+    /// What waits for any link that is up goes down it while it takes
+    /// it.
+    fn flush_all(&mut self) {
+        for via in self.links.flush_all() {
+            self.link_lost(via);
+        }
     }
 
     /// What is queued for a neighbor goes down its link while the link
