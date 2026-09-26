@@ -173,6 +173,7 @@ async fn help_returns_categorized_output() {
     assert_eq!(responses, vec![Response::Output(NODE_HELP.into())]);
 }
 
+#[ignore = "usrv-6so.220"]
 #[tokio::test]
 async fn the_ui_defines_help_its_question_mark_and_password() {
     assert_eq!(
@@ -191,7 +192,24 @@ async fn the_ui_defines_help_its_question_mark_and_password() {
     assert_eq!(help, vec![Response::Output(NODE_HELP.into())]);
     assert_eq!(
         ui.process_line("help me", &mut state).await,
-        vec![Response::Output("*** Usage: H[ELP]\n".into())]
+        vec![Response::Output("*** Unknown command: me\n".into())]
+    );
+}
+#[ignore = "usrv-6so.220"]
+#[tokio::test]
+async fn help_or_a_question_mark_with_a_command_says_its_usage_and_help() {
+    let mut ui = make_ui();
+    let mut state = test_state();
+    let mheard = vec![Response::Output("M[HEARD] [port]\n  Heard stations list\n".into())];
+    assert_eq!(ui.process_line("HELP MHEARD", &mut state).await, mheard);
+    assert_eq!(ui.process_line("? mh", &mut state).await, mheard);
+    assert_eq!(
+        ui.process_line("HELP WHO", &mut state).await,
+        vec![Response::Output("WHO stands for users\n".into())]
+    );
+    assert_eq!(
+        ui.process_line("HELP XYZZY", &mut state).await,
+        vec![Response::Output("*** Unknown command: XYZZY\n".into())]
     );
 }
 

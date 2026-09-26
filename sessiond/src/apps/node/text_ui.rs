@@ -40,12 +40,18 @@ fn own_definitions() -> &'static crate::apps::command::definitions::Definitions 
 }
 
 /// What the text UI does itself, bound from `definitions/ui.kdl`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum UiCommands {
-    Help,
-    Names,
+    Help(Option<String>),
+    Names(Option<String>),
     Password,
 }
+
+const COMMAND: &[crate::apps::command::eval::Reads] =
+    &[crate::apps::command::eval::Reads::optional(
+        "command",
+        crate::apps::command::definitions::ValueType::Word,
+    )];
 
 impl crate::apps::command::eval::Bound for UiCommands {
     const NAME: &'static str = "UiCommands";
@@ -53,19 +59,19 @@ impl crate::apps::command::eval::Bound for UiCommands {
     fn signatures() -> &'static [crate::apps::command::eval::Signature] {
         use crate::apps::command::eval::Signature;
         &[
-            Signature { operation: "help", params: &[], quals: &[] },
-            Signature { operation: "names", params: &[], quals: &[] },
+            Signature { operation: "help", params: COMMAND, quals: &[] },
+            Signature { operation: "names", params: COMMAND, quals: &[] },
             Signature { operation: "password", params: &[], quals: &[] },
         ]
     }
 
     fn bind(
         operation: &str,
-        _bound: &crate::apps::command::definitions::Invocation<'_>,
+        bound: &crate::apps::command::definitions::Invocation<'_>,
     ) -> Result<Self, crate::apps::command::definitions::Diagnostic> {
         match operation {
-            "help" => Ok(Self::Help),
-            "names" => Ok(Self::Names),
+            "help" => Ok(Self::Help(bound.word_opt("command")?)),
+            "names" => Ok(Self::Names(bound.word_opt("command")?)),
             "password" => Ok(Self::Password),
             other => Err(crate::apps::command::definitions::Diagnostic::Unknown(other.to_owned())),
         }
@@ -158,8 +164,8 @@ impl TextUi {
         match self.own.resolve(trimmed) {
             Ok(bound) => match UiCommands::bind(&bound.verb.bind, &bound) {
                 Ok(UiCommands::Password) => return self.handle_password(session).await,
-                Ok(UiCommands::Help) => return self.format_help(),
-                Ok(UiCommands::Names) => return self.format_names(),
+                Ok(UiCommands::Help(_)) => return self.format_help(),
+                Ok(UiCommands::Names(_)) => return self.format_names(),
                 Err(shown) => {
                     return vec![Response::Output(format!("{shown}\n"))];
                 }

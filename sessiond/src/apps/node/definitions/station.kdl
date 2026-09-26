@@ -1,6 +1,10 @@
 binds "StationCommands"
 command "p*orts" category="Ports" help="Configured ports" returns="text"
-command "m*heard" category="Ports" help="Heard stations list" returns="text"
+command "m*heard" category="Ports" help="Heard stations list" returns="text" {
+    args {
+        param "port" type="int" min=0 range="1..65535"
+    }
+}
 command "mhu" category="Ports" help="Heard stations (UTC)" returns="text" {
     args {
         param "port" type="int" min=0 range="1..65535"

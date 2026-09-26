@@ -25,8 +25,8 @@ pub(crate) use controller::{Bbs, Composition, Holding, KillResult, Outgoing, Rea
 use std::sync::LazyLock;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::apps::command::definitions::{Binding, Definitions, Diagnostic, Invocation};
-use crate::apps::command::eval::{Bound, Signature};
+use crate::apps::command::definitions::{Binding, Definitions, Diagnostic, Invocation, ValueType};
+use crate::apps::command::eval::{Bound, Reads, Signature};
 use crate::apps::node::definitions_parser::DefinitionsParser;
 use crate::apps::node::{CommandStack, Response};
 use crate::apps::session::State;
@@ -60,21 +60,27 @@ fn own_definitions() -> &'static Definitions {
 }
 
 /// What the BBS text UI does itself, bound from `definitions/ui.kdl`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum BbsUiCommands {
-    Help,
+    Help(Option<String>),
 }
+
+const SIGNATURES: &[Signature] = &[Signature {
+    operation: "help",
+    params: &[Reads::optional("command", ValueType::Word)],
+    quals: &[],
+}];
 
 impl Bound for BbsUiCommands {
     const NAME: &'static str = "BbsUiCommands";
 
     fn signatures() -> &'static [Signature] {
-        &[Signature { operation: "help", params: &[], quals: &[] }]
+        SIGNATURES
     }
 
-    fn bind(operation: &str, _bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
+    fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
         match operation {
-            "help" => Ok(Self::Help),
+            "help" => Ok(Self::Help(bound.word_opt("command")?)),
             other => Err(Diagnostic::Unknown(other.to_owned())),
         }
     }
@@ -214,7 +220,7 @@ impl TextUi {
         }
         match self.own.resolve(line) {
             Ok(bound) => match BbsUiCommands::bind(&bound.verb.bind, &bound) {
-                Ok(BbsUiCommands::Help) => self.help(),
+                Ok(BbsUiCommands::Help(_)) => self.help(),
                 Err(shown) => vec![Response::Output(format!("{shown}\n"))],
             },
             Err(Diagnostic::Unknown(_)) => {

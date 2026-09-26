@@ -56,7 +56,7 @@ pub(crate) enum Clock {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum StationCommands {
     Ports,
-    Heard,
+    Heard { port: Option<port::Num> },
     HeardSince { clock: Clock, verbose: bool, port: Option<port::Num> },
     Nodes { node: Option<String> },
     Links,
@@ -67,7 +67,7 @@ const PORT: &[Reads] = &[Reads::optional("port", ValueType::Int)];
 
 const SIGNATURES: &[Signature] = &[
     Signature { operation: "ports", params: &[], quals: &[] },
-    Signature { operation: "mheard", params: &[], quals: &[] },
+    Signature { operation: "mheard", params: PORT, quals: &[] },
     Signature { operation: "mhu", params: PORT, quals: &[] },
     Signature { operation: "mhl", params: PORT, quals: &[] },
     Signature { operation: "mhv", params: PORT, quals: &[] },
@@ -140,7 +140,7 @@ impl Bound for StationCommands {
     fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
         Ok(match operation {
             "ports" => Self::Ports,
-            "mheard" => Self::Heard,
+            "mheard" => Self::Heard { port: port_of(bound)? },
             "mhu" => heard(Clock::Utc, false, bound)?,
             "mhl" => heard(Clock::Local, false, bound)?,
             "mhv" => heard(Clock::Local, true, bound)?,
@@ -165,7 +165,7 @@ impl Commands for StationCommands {
     ) -> Result<Evaluated, Diagnostic> {
         match self {
             Self::Ports => Ok(Evaluated::text(ports_listing(&context.connector.ports()))),
-            Self::Heard => Ok(Evaluated::text(
+            Self::Heard { port: _ } => Ok(Evaluated::text(
                 command::MheardDisplay {
                     entries: commands::cmd_mheard(&context.mheard),
                     now: context.clock.now(),
@@ -398,7 +398,8 @@ mod tests {
             StationCommands::bind(&bound.verb.bind, &bound).unwrap()
         };
         assert_eq!(bound("p"), StationCommands::Ports);
-        assert_eq!(bound("mh"), StationCommands::Heard);
+        assert_eq!(bound("mh"), StationCommands::Heard { port: None });
+        assert_eq!(bound("mh 3"), StationCommands::Heard { port: Some(port(3)) });
         assert_eq!(
             bound("mhuv 2"),
             StationCommands::HeardSince { clock: Clock::Utc, verbose: true, port: Some(port(2)) }
@@ -479,6 +480,40 @@ mod tests {
         assert_eq!(commands::cmd_links(&Status::default(), now).format(), "Links:\n  (none)\n");
     }
 
+    #[ignore = "usrv-6so.220"]
+    #[tokio::test]
+    async fn mheard_takes_a_port_by_number_as_linbpq_does() {
+        let mheard = crate::apps::test_helpers::make_mheard();
+        for (call, port) in [("N7LEM", "vhf0"), ("W1AW", "udp0")] {
+            mheard
+                .update(&crate::types::mheard::Heard {
+                    id: id(call),
+                    port: Some(port.into()),
+                    mode: crate::types::mheard::Mode::Packet,
+                    timestamp: jiff::Timestamp::constant(1_700_000_000, 0),
+                    digis: vec![],
+                    frequency: None,
+                    locator: None,
+                })
+                .unwrap();
+        }
+        let mut context = StationHandles {
+            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_312, 0)),
+            timezone: jiff::tz::TimeZone::UTC,
+            connector: Arc::new(crate::apps::test_helpers::Double::offering()),
+            mheard,
+        };
+        let mut state = test_state();
+        for (port, expected) in [
+            (1, "MHeard:\n  N7LEM      pkt  Port=vhf0 00:05:12 Pkts=1\n"),
+            (3, "MHeard:\n  W1AW       pkt  Port=udp0 00:05:12 Pkts=1\n"),
+            (9, "*** there is no port 9\n"),
+        ] {
+            let heard = StationCommands::Heard { port: port::Num::new(port) };
+            assert_eq!(heard.run(&mut context, &mut state).await, Ok(Evaluated::text(expected)));
+        }
+    }
+
     #[tokio::test]
     async fn heard_lists_use_the_supplied_clock_and_timezone() {
         let mheard = crate::apps::test_helpers::make_mheard();
@@ -501,7 +536,10 @@ mod tests {
         };
         let mut state = test_state();
         for (command, expected) in [
-            (StationCommands::Heard, "MHeard:\n  N7LEM      pkt  Port=vhf0 00:05:12 Pkts=1\n"),
+            (
+                StationCommands::Heard { port: None },
+                "MHeard:\n  N7LEM      pkt  Port=vhf0 00:05:12 Pkts=1\n",
+            ),
             (
                 StationCommands::HeardSince { clock: Clock::Utc, verbose: false, port: None },
                 "MHeard (UTC):\n  N7LEM      pkt  Port=vhf0 2023-11-14 22:13:20\n",
