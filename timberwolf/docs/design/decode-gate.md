@@ -52,3 +52,24 @@ Valid extra frames contribute to the baseline like any other unique frame.
 There is no per-frame approval registry. A missing or nonboolean classification
 blocks as an invalid report. Invalid FCS frames never reach this report because
 HDLC rejects them before classification.
+
+## Measured-SNR tracks
+
+KK4HEJ's modem-test-snr repository holds recordings of one set of 100
+numbered 66-byte UI frames at measured signal-to-noise ratios, at 7200 Hz,
+with `decode.txt` listing every frame. It has no license, so the gate reads
+it from the reference tree (`MODEM_TEST_SNR`, by default
+`/home/cross/reference/ninocarrillo/modem-test-snr`) and never copies its
+audio or frames into this repository. Every `afsk-1200-ax25` track, 0 to
+15 dB and the noiseless one, decodes through the same six AFSK paths. The
+reference for each is the frame list parsed from `decode.txt`, marked
+`exact`: only frames in that list count toward the ratchet, and any other
+frame blocks the gate as a false decode rather than counting as an
+improvement. `--rebaseline` adds new tracks at zero before comparing, so
+their first bounds are recorded like any other.
+
+The `bpsk-1200-IL2Pc` and `qpsk-3600-IL2Pc` tracks use differential BPSK
+and QPSK per the IL2P v0.6 symbol maps, with the IL2P trailing CRC.
+timberwolf has neither demodulator, so those tracks have no baseline:
+timberwolf-z1r.38.1 (BPSK 1200) and timberwolf-z1r.38.2 (QPSK 3600) add
+them to the gate with the modems.

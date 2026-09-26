@@ -73,8 +73,13 @@ for track in 01 02 03 04 05 06 07; do
   jq -cn --arg track "wa8lmf$track" --arg sha256 "$empty" \
     '{($track): {sha256: $sha256, frames: ["01"]}}' >>"$fixture/reference.jsonl"
 done
+mkdir -p "$fixture/snr/afsk-1200-ax25"
+: >"$fixture/snr/afsk-1200-ax25/afsk_1200_ax25_00dB.wav"
+printf -- '-- 2026-04-30 06:55:33.518 crc: 0x0 number: 1 byte count:  1\r\n................ | 01 \r\n' \
+  | iconv -f UTF-8 -t UTF-16 >"$fixture/snr/decode.txt"
 jq -s 'add' "$fixture/reference.jsonl" >"$fixture/tools/decode-reference.json"
-jq 'map_values({sha256, counts: {single: 1}})' "$fixture/tools/decode-reference.json" \
+jq --arg sha256 "$empty" 'map_values({sha256, counts: {single: 1}})
+  + {afsk_1200_ax25_00dB: {sha256: $sha256, counts: {single: 1}}}' "$fixture/tools/decode-reference.json" \
   >"$fixture/tools/decode-baseline.json"
 git -C "$fixture" init -q
 
@@ -86,7 +91,7 @@ tests() {
 plain=$(cd "$fixture" && CARGO_TARGET_DIR="$fixture/plain" tools/test.sh 2>/dev/null)
 plain=$(printf '%s' "$plain" | tests "$?")
 
-decode=$(cd "$fixture" && CARGO_TARGET_DIR="$fixture/plain" tools/decode.sh 2>/dev/null)
+decode=$(cd "$fixture" && CARGO_TARGET_DIR="$fixture/plain" MODEM_TEST_SNR="$fixture/snr" tools/decode.sh 2>/dev/null)
 decode=$(printf '%s' "$decode" | jq -c --argjson status "$?" '{status: $status, blocked, violations}')
 
 (cd "$fixture" && tools/coverage.sh -p testutil >"$fixture/coverage.json" 2>/dev/null)
