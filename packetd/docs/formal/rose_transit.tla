@@ -2,12 +2,15 @@
 \* Transit switching at one ROSE node: a call from one neighbor for
 \* another node's address is switched onto a channel to the neighbor
 \* the routes name, and the two channels are paired until the call is
-\* cleared or a link goes.  Matches src/rose.rs: on_tapped's held and
-\* paired branches, switch_call, refuse, end_transit and link_lost.
-\* Two neighbors, L and R, each with a few channels; either may send
-\* anything on any channel while its link is up, and either link may
-\* go down and come back.  This node's own calls are not modeled:
-\* they only make a channel busy, which a pairing does too.
+\* cleared, a link goes or a neighbor restarts.  Matches src/rose.rs:
+\* on_tapped's held and paired branches, switch_call, refuse,
+\* end_transit, link_lost, on_channel_zero and calls_lost.  Two
+\* neighbors, L and R, each with a few channels; either may send
+\* anything on any channel while its link is up, either link may go
+\* down and come back, and either neighbor may restart its interface
+\* while its link is up, which clears every call on it as X.25 has a
+\* restart do.  This node's own calls are not modeled: they only make
+\* a channel busy, which a pairing does too.
 \*
 \* A channel this node has sent a CLEAR REQUEST on is not free until
 \* the neighbor confirms it, or the confirmation would end whatever
@@ -20,16 +23,17 @@
 \* node drops everything else that arrives on either, a CALL REQUEST
 \* included, and sends no second clear on a channel that has one out.
 \*
-\* What is checked is safety: a pairing is symmetric, joins a channel
-\* on one neighbor to a channel on the other, and never doubles a
-\* channel; every CLEAR REQUEST not yet answered is on a channel
-\* that is clearing or held, so none is paired again before its
-\* confirmation, and no channel has two out at once; a link going
-\* down leaves no pairing on it, and the step sends exactly one CLEAR
-\* REQUEST to each partner that had none out; and a pairing ends only
-\* when a CLEAR CONFIRMATION crosses it, a CALL REQUEST lands on it,
-\* or a link goes.  And liveness: once a CLEAR REQUEST is out on a
-\* paired channel, the pairing ends, and a held channel is freed,
+\* What is checked is safety: a pairing is symmetric, joins a
+\* channel on one neighbor to a channel on the other, and never
+\* doubles a channel; every CLEAR REQUEST not yet answered is on a
+\* channel that is clearing or held, so none is paired again before
+\* its confirmation, and no channel has two out at once; a neighbor
+\* whose calls are lost, its link gone or its interface restarted,
+\* is left no pairing, and the step sends exactly one CLEAR REQUEST
+\* to each partner that had none out; and a pairing ends only when
+\* a CLEAR CONFIRMATION crosses it, a CALL REQUEST lands on it, or
+\* its calls are lost.  And liveness: once a CLEAR REQUEST is out on
+\* a paired channel, the pairing ends, and a held channel is freed,
 \* given that a neighbor answers a clear it is sent and reads what
 \* it is sent.  A neighbor's CLEAR CONFIRMATION on a held or clearing
 \* channel is its answer, Answers; it sends none there otherwise.
@@ -66,9 +70,10 @@ VARIABLES
     out,        \* what has been sent to each neighbor, oldest first
     clearing,   \* the paired channels a CLEAR REQUEST is out to
     held,       \* the channels with a CLEAR REQUEST out and no pairing
+    lost,       \* the neighbor whose calls this step lost, or "none": a ghost
     events
 
-vars == <<pair, up, out, clearing, held, events>>
+vars == <<pair, up, out, clearing, held, lost, events>>
 
 TypeOK ==
     /\ pair \in [Key -> Key \cup {NoKey}]
@@ -76,6 +81,7 @@ TypeOK ==
     /\ out \in [Sides -> Seq(Packet)]
     /\ clearing \subseteq Key
     /\ held \subseteq Key
+    /\ lost \in Sides \cup {"none"}
     /\ events \in 0..MaxEvents
 
 KeyOf(s, ch) == [side |-> s, ch |-> ch]
@@ -98,6 +104,7 @@ Init ==
     /\ out = [s \in Sides |-> <<>>]
     /\ clearing = {}
     /\ held = {}
+    /\ lost = "none"
     /\ events = 0
 
 \* --- what a neighbor sends -------------------------------------
@@ -195,21 +202,36 @@ Clears(S) ==
     ELSE LET p == CHOOSE p \in S : TRUE
          IN Append(Clears(S \ {p}), [ch |-> p.ch, kind |-> "ClearRequest"])
 
-\* A neighbor's link goes: what waited for it is lost with what was
-\* held on it, every pairing on it ends, and the partner of each is
-\* held, told the call is out of order unless a clear is out to it
-\* already.
+\* Every call on neighbor s is over: what waited for it is dropped
+\* with what was held on it, every pairing on it ends, and the partner
+\* of each is held, told the call is out of order unless a clear is
+\* out to it already (calls_lost).
+CallsLost(s) ==
+    LET gone == {k \in Key : k.side = s /\ Paired(k)}
+        partners == {pair[k] : k \in gone}
+    IN /\ pair' = [k \in Key |->
+                     IF k \in gone \/ k \in partners THEN NoKey ELSE pair[k]]
+       /\ clearing' = clearing \ (gone \cup partners)
+       /\ held' = {k \in held : k.side # s} \cup partners
+       /\ out' = [out EXCEPT ![s] = <<>>,
+                             ![Other(s)] = @ \o Clears(partners \ clearing)]
+       /\ lost' = s
+
+\* A neighbor's link goes, and every call on it with it.
 LinkDown(s) ==
     /\ up[s]
     /\ up' = [up EXCEPT ![s] = FALSE]
-    /\ LET gone == {k \in Key : k.side = s /\ Paired(k)}
-           partners == {pair[k] : k \in gone}
-       IN /\ pair' = [k \in Key |->
-                        IF k \in gone \/ k \in partners THEN NoKey ELSE pair[k]]
-          /\ clearing' = clearing \ (gone \cup partners)
-          /\ held' = {k \in held : k.side # s} \cup partners
-          /\ out' = [out EXCEPT ![s] = <<>>,
-                                ![Other(s)] = @ \o Clears(partners \ clearing)]
+    /\ CallsLost(s)
+
+\* A neighbor restarts its live interface, which clears every call on
+\* it as X.25 has a restart do.  The neighbor ignores what it was sent
+\* before it has our confirmation, as X.25 has a DTE awaiting one do,
+\* so what waited for it counts as dropped.  A restart that answers or
+\* crosses ours on a link just up is not this: no call is on it yet.
+NeighborRestart(s) ==
+    /\ up[s]
+    /\ UNCHANGED up
+    /\ CallsLost(s)
 
 LinkUp(s) ==
     /\ ~up[s]
@@ -238,6 +260,7 @@ Answers(s) ==
                  /\ held' = held \ {k}
                  /\ UNCHANGED <<pair, clearing>>
     /\ UNCHANGED <<up, events>>
+    /\ lost' = "none"
 
 \* A neighbor reads anything else it was sent.
 Reads(s) ==
@@ -246,6 +269,7 @@ Reads(s) ==
     /\ Head(out[s]).kind # "ClearRequest"
     /\ out' = [out EXCEPT ![s] = Tail(@)]
     /\ UNCHANGED <<pair, up, clearing, held, events>>
+    /\ lost' = "none"
 
 \* --- the whole ------------------------------------------------------
 
@@ -254,18 +278,19 @@ Reads(s) ==
 Starts ==
     /\ events < MaxEvents
     /\ events' = events + 1
-    /\ \/ \E s \in Sides, ch \in Chan:
-            /\ up[s]
-            /\ \/ \E ch2 \in Chan: Switch(s, ch, ch2)
-               \/ Refuse(s, ch)
-               \/ CallOnPaired(s, ch)
-               \/ LoopOnPaired(s, ch)
-               \/ \E kind \in Kinds: Forward(s, ch, kind)
-               \/ ClearForNoCall(s, ch)
-               \/ \E kind \in Kinds: Dropped(s, ch, kind)
-               \/ \E kind \in Kinds: Ignored(s, ch, kind)
-       \/ \E s \in Sides: LinkUp(s)
-       \/ \E s \in Sides: LinkDown(s)
+    /\ \/ \E s \in Sides: LinkDown(s) \/ NeighborRestart(s)
+       \/ /\ lost' = "none"
+          /\ \/ \E s \in Sides, ch \in Chan:
+                  /\ up[s]
+                  /\ \/ \E ch2 \in Chan: Switch(s, ch, ch2)
+                     \/ Refuse(s, ch)
+                     \/ CallOnPaired(s, ch)
+                     \/ LoopOnPaired(s, ch)
+                     \/ \E kind \in Kinds: Forward(s, ch, kind)
+                     \/ ClearForNoCall(s, ch)
+                     \/ \E kind \in Kinds: Dropped(s, ch, kind)
+                     \/ \E kind \in Kinds: Ignored(s, ch, kind)
+             \/ \E s \in Sides: LinkUp(s)
 
 Next ==
     \/ Starts
@@ -306,12 +331,13 @@ ClearsAreHeld ==
     /\ \A k \in Key :
          Cardinality(ClearsOut(k.side, k.ch)) = IF k \in clearing \cup held THEN 1 ELSE 0
 
-\* A link going down leaves no pairing on it, and what the other
-\* neighbor was sent gains, in that step, exactly one CLEAR REQUEST for
-\* each partner that had none out already, and nothing else.
-DownTellsPartners ==
+\* A neighbor whose calls are lost, its link gone or its interface
+\* restarted, is left no pairing, and what the other neighbor was sent
+\* gains, in that step, exactly one CLEAR REQUEST for each partner that
+\* had none out already, and nothing else.
+LossTellsPartners ==
     [][\A s \in Sides:
-        (up[s] /\ ~up'[s]) =>
+        lost' = s =>
             LET t == Other(s)
                 gone == {k \in Key : k.side = s /\ Paired(k)}
                 told == {pair[k] : k \in gone} \ clearing
@@ -324,11 +350,11 @@ DownTellsPartners ==
                         out'[t][Len(out[t]) + i] = [ch |-> p.ch, kind |-> "ClearRequest"]]_vars
 
 \* A pairing ends only when a CLEAR CONFIRMATION crosses it, a CALL
-\* REQUEST lands on it, or a link goes.
+\* REQUEST lands on it, or its calls are lost.
 EndsOnlyOnClearOrCallOrLoss ==
     [][\A k \in Key:
         (Paired(k) /\ pair'[k] = NoKey) =>
-            \/ \E s \in Sides: up[s] /\ ~up'[s]
+            \/ \E s \in Sides: lost' = s
             \/ \E s \in Sides:
                  LET t == Other(s) IN
                  /\ Len(out'[t]) = Len(out[t]) + 1

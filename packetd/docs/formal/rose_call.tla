@@ -29,6 +29,12 @@
 \* the code passes straight through, a goodbye waiting on nothing,
 \* which costs the safety questions nothing.
 \*
+\* Two things end a call from outside it: its neighbor's link going
+\* down, and the neighbor restarting its interface, which clears every
+\* call on it as X.25 has a restart do.  Both are Lost, in any state
+\* but Ready.  What they do to the node's other calls and its switched
+\* ones is rose_transit.tla's.
+\*
 \* To check: tlc -deadlock -config rose_call.cfg rose_call
 
 EXTENDS Integers, FiniteSets
@@ -333,6 +339,17 @@ PeerResetConfirm ==
     /\ UNCHANGED <<va, goodbye, vr>>
     /\ idle' = IdleTimeout
 
+\* The link under the call went, or the neighbor restarted its
+\* interface: the call is over as a link failure and nothing is sent
+\* on it.  src/rose.rs calls_lost drops the call; Lost takes it to
+\* Ready, where nothing more happens to it.
+Lost ==
+    /\ state # "Ready"
+    /\ Tick
+    /\ End
+    /\ UNCHANGED <<va, vr, vl>>
+    /\ UNCHANGED rejects
+
 \* --- the timers ---
 
 \* T1 or T2: cleared.  T3: gone.  The hold-back: the acknowledgment goes.
@@ -371,6 +388,7 @@ Next ==
           \/ PeerAccept
           \/ PeerClear
           \/ PeerClearConfirm
+          \/ Lost
           \/ PeerAck
           \/ PeerData
           \/ PeerRej

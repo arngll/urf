@@ -1647,7 +1647,14 @@ The link to one neighbor, `Neighbor`: nothing goes on it until it
 is restarted, RESTART REQUEST on channel 0 answered by RESTART
 CONFIRMATION or by the neighbor's own request, which is confirmed
 (`rose_link.c`); packets for calls wait meanwhile and go when it
-is; T0 (180 s) asks again; a lost link forgets what waited.  The
+is; T0 (180 s) asks again; a lost link forgets what waited.  A link
+that comes up asks only when no request is out and none has been
+had.  The neighbor's RESTART REQUEST on an interface already
+restarted clears every call on it, as X.25 has a restart do, where
+Linux (`rose_link_rx_restart`) only confirms it: the node ends its
+calls on that neighbor as a link failure, the calls switched across
+it as a lost link ends them, and frees the channels held on it.  One
+that answers or crosses ours comes before any call could be up.  The
 side that asked is the DTE and takes new channels from the top
 (`new_lci`, from the channel limit down: 4095, the LCI field, unless
 `max-calls` says less; Linux's was 50), the side that answered a DTE-originated
@@ -1675,37 +1682,39 @@ it is re-encoded with the other side's channel and handed to that
 neighbor's restart machine, so it waits as any packet does until the
 link is restarted.  A CLEAR CONFIRMATION crossing ends the pairing;
 a CALL REQUEST on a paired channel that is the very call switched
-there is a loop, refused not obtainable with the pairing kept,
-as Linux checks `rose_same_call` first, and any other drops the
-old pairing first, as F6FBB's kernel patch does; a neighbor's link
-going down clears the other side of every pairing on it as out of
-order, saying the call failed here.  A channel this node has sent
-a CLEAR REQUEST on is not free until the neighbor confirms it, or
-the confirmation would end whatever call was placed on the channel
-since: a paired channel a clear has gone to is clearing, and one
-with a clear out and no pairing, a refusal or the other side of
-a pairing that ended while its clear was out, is held, as Linux
-holds the half route of a pairing whose link went.  X.25 has a DCE
-awaiting a clear confirmation drop what else arrives, and so does
-this node on a held channel, and for a CALL REQUEST or a second CLEAR
-REQUEST on a clearing one: no channel has two clears out at once,
-and a link going down sends none to a partner with one out already.
-A transit has no timer of its own, as Linux has none: the ends'
-timers and the links bound it, a held channel included.  What a far
-end's clear means to the session follows its cause: out of order
-is a link failure, not obtainable is no route, a busy number or a
-congested network is busy, and the rest is the far end hanging up.
+there is a loop, refused not obtainable with the pairing kept, as
+Linux checks `rose_same_call` first, and any other drops the old
+pairing first, as F6FBB's kernel patch does; a neighbor's link going
+down, or the neighbor restarting its interface, clears the other side
+of every pairing on it as out of order, saying the call failed here.
+A channel this node has sent a CLEAR REQUEST on is not free until the
+neighbor confirms it, or the confirmation would end whatever call
+was placed on the channel since: a paired channel a clear has gone
+to is clearing, and one with a clear out and no pairing, a refusal
+or the other side of a pairing that ended while its clear was out,
+is held, as Linux holds the half route of a pairing whose link went.
+X.25 has a DCE awaiting a clear confirmation drop what else arrives,
+and so does this node on a held channel, and for a CALL REQUEST
+or a second CLEAR REQUEST on a clearing one: no channel has two
+clears out at once, and losing a neighbor's calls sends none to a
+partner with one out already.  A transit has no timer of its own,
+as Linux has none: the ends' timers and the links and restarts
+bound it, a held channel included.  What a far end's clear means
+to the session follows its cause: out of order is a link failure,
+not obtainable is no route, a busy number or a congested network
+is busy, and the rest is the far end hanging up.
 
 The pairing is modeled in `docs/formal/rose_transit.tla`, checked
-with TLC: two neighbors that may send anything on any channel, and
-links that go down and come back.  A pairing is symmetric and never
-doubles a channel; every CLEAR REQUEST not yet answered is on a
-channel clearing or held, so none is paired again before its
-confirmation, and no channel has two out; a link going down leaves
-no pairing on it and the partner of each has a clear out by the end
+with TLC: two neighbors that may send anything on any channel, links
+that go down and come back, and neighbors that restart.  A pairing is
+symmetric and never doubles a channel; every CLEAR REQUEST not yet
+answered is on a channel clearing or held, so none is paired again
+before its confirmation, and no channel has two out; a neighbor
+whose calls are lost, its link gone or its interface restarted, is
+left no pairing, and the partner of each has a clear out by the end
 of the step; a pairing ends only when a CLEAR CONFIRMATION crosses
-it, a CALL REQUEST lands on it, or a link goes; and once a CLEAR
-REQUEST has been forwarded across a pairing the pairing ends, and a
+it, a CALL REQUEST lands on it, or its calls are lost; and once a
+CLEAR REQUEST is out on a paired channel the pairing ends, and a
 held channel is freed, given that the neighbor answers the clear.
 
 The virtual call is modeled in `docs/formal/rose_call.tla`, checked

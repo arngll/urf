@@ -100,3 +100,69 @@ fn what_waits_for_the_restart_is_counted() {
     a.link_lost();
     assert_eq!(a.waiting(), 0);
 }
+
+/// The neighbor's RESTART REQUEST on an interface already restarted
+/// clears every call on it, as X.25 has it; one that answers or
+/// crosses our own request, before any call could be up, clears none.
+#[test]
+fn a_restart_of_a_live_interface_clears_its_calls() {
+    let restart = Packet {
+        lci: Lci::ZERO,
+        body: PacketBody::RestartRequest {
+            cause: Cause::DteOriginated,
+            diagnostic: 0,
+        },
+    };
+    let mut a = Neighbor::default();
+    let asked = a.send(call_accepted(1));
+    let first = a.on_channel_zero(&restart);
+    assert_eq!(
+        first,
+        Effects {
+            transmit: vec![
+                Packet {
+                    lci: Lci::ZERO,
+                    body: PacketBody::RestartConfirmation
+                },
+                call_accepted(1)
+            ],
+            t0: Some(TimerChange::Stop),
+            calls_cleared: false,
+        },
+        "{asked:?}"
+    );
+
+    let again = a.on_channel_zero(&restart);
+    assert_eq!(
+        again,
+        Effects {
+            transmit: vec![Packet {
+                lci: Lci::ZERO,
+                body: PacketBody::RestartConfirmation
+            }],
+            t0: None,
+            calls_cleared: true,
+        }
+    );
+}
+
+/// The link coming up asks for a restart only when none is asked for
+/// and none has been had: a second request would, on a live
+/// interface, clear the calls the first let through.
+#[test]
+fn the_link_coming_up_asks_for_a_restart_only_once() {
+    let mut asked = Neighbor::default();
+    let _ = asked.send(call_accepted(1));
+    assert_eq!(asked.restart(), Effects::default(), "one is out already");
+
+    let mut answered = Neighbor::default();
+    let _ = answered.on_channel_zero(&Packet {
+        lci: Lci::ZERO,
+        body: PacketBody::RestartRequest {
+            cause: Cause::DteOriginated,
+            diagnostic: 0,
+        },
+    });
+    assert_eq!(answered.restart(), Effects::default(), "restarted already");
+    assert!(answered.is_restarted());
+}

@@ -73,6 +73,9 @@ pub struct Effects {
     pub transmit: Vec<Packet>,
     /// What becomes of T0.
     pub t0: Option<TimerChange>,
+    /// The neighbor restarted an interface already restarted: every
+    /// call on it is cleared, as X.25 has a restart clear them.
+    pub calls_cleared: bool,
 }
 
 /// The link to one neighbor.
@@ -102,12 +105,10 @@ impl Neighbor {
     }
 
     /// The link came up, or is used for the first time: ask for a
-    /// restart unless one is already asked for.
+    /// restart unless one is already asked for or had.
     pub fn restart(&mut self) -> Effects {
         let mut out = Effects::default();
-        self.restarted = false;
-        self.dce = false;
-        self.ask(&mut out);
+        self.ask_unless_asked(&mut out);
         out
     }
 
@@ -126,19 +127,20 @@ impl Neighbor {
             out.transmit.push(packet);
         } else {
             self.waiting.push_back(packet);
-            if !self.t0_running {
-                self.ask(&mut out);
-            }
+            self.ask_unless_asked(&mut out);
         }
         out
     }
 
     /// A packet on channel 0: the neighbor's restart, or its answer
-    /// to ours.  What waited goes once the link is restarted.
+    /// to ours.  What waited goes once the link is restarted.  A
+    /// restart of an interface already restarted clears its calls;
+    /// one that answers or crosses ours comes before any could be up.
     pub fn on_channel_zero(&mut self, packet: &Packet) -> Effects {
         let mut out = Effects::default();
         match &packet.body {
             PacketBody::RestartRequest { cause, .. } => {
+                out.calls_cleared = self.restarted;
                 self.restarted = true;
                 self.dce = *cause == Cause::DteOriginated;
                 self.stop_t0(&mut out);
@@ -178,6 +180,14 @@ impl Neighbor {
             Box::new(range.rev())
         };
         candidates.find_map(|n| Lci::try_from(n).ok().filter(|lci| !in_use(*lci)))
+    }
+
+    /// Ask for a restart, unless the link is restarted or a request
+    /// is out.
+    fn ask_unless_asked(&mut self, out: &mut Effects) {
+        if !self.restarted && !self.t0_running {
+            self.ask(out);
+        }
     }
 
     fn ask(&mut self, out: &mut Effects) {

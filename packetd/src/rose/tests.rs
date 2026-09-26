@@ -582,3 +582,126 @@ fn a_call_back_on_its_own_paired_channel_is_refused_and_the_pairing_kept() {
     r.sends(&mut rose, &confirmed);
     assert_eq!(l.heard(), vec![switched(&confirmed, lci(7))]);
 }
+
+/// Place a call from this node to VK2DOT at `THERE`, through R; the
+/// session's two ends.
+fn place_call(rose: &mut super::Rose) -> (crate::session::Reader, crate::session::Writer) {
+    let (attachment, session) = crate::session::attach();
+    rose.connect(
+        address(THERE),
+        station::Id::try_from("N7LEM").expect("a station"),
+        station::Id::try_from("VK2DOT").expect("a station"),
+        attachment,
+    );
+    session.split()
+}
+
+/// What the session has been told since last asked.
+fn told(reader: &mut crate::session::Reader) -> Vec<crate::session::Received> {
+    std::iter::from_fn(|| reader.try_recv().ok().flatten()).collect()
+}
+
+/// A neighbor that restarts its live interface has cleared every call
+/// on it, as X.25 has it: a call of ours on it is over, as a link
+/// failure, and nothing more is said to the neighbor of it.
+#[test]
+fn a_neighbors_restart_ends_our_calls_on_it() {
+    let (mut rose, _l, r) = switching();
+    let (mut reader, _writer) = place_call(&mut rose);
+    let [request] = &r.heard()[..] else {
+        panic!("one CALL REQUEST");
+    };
+    assert_eq!(request.lci, lci(1));
+    r.sends(
+        &mut rose,
+        &Packet {
+            lci: lci(1),
+            body: PacketBody::CallAccepted,
+        },
+    );
+
+    r.sends(&mut rose, &restart_request());
+    assert_eq!(r.heard(), vec![restart_confirmation()]);
+    assert_eq!(
+        told(&mut reader),
+        vec![
+            crate::session::Received::Connected,
+            crate::session::Received::Closed(crate::session::Closed::LinkFailure),
+        ]
+    );
+}
+
+/// A neighbor's restart ends the calls switched across it, the other
+/// side of each cleared as out of order, and frees its channels,
+/// those held for a clear confirmation included.
+#[test]
+fn a_neighbors_restart_clears_its_switched_calls_and_frees_its_channels() {
+    let (mut rose, l, r) = switching();
+    let first = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &first);
+    assert_eq!(r.heard(), vec![switched(&first, lci(1))]);
+    r.sends(
+        &mut rose,
+        &Packet {
+            lci: lci(2),
+            body: PacketBody::CallRequest {
+                dest: address(THERE),
+                src: address("2080123456"),
+                facilities: bytes::Bytes::from_static(&[0x01]),
+            },
+        },
+    );
+    assert_eq!(
+        r.heard(),
+        vec![refused_here(lci(2), Cause::InvalidFacility, &here())]
+    );
+
+    r.sends(&mut rose, &restart_request());
+    assert_eq!(r.heard(), vec![restart_confirmation()]);
+    assert_eq!(
+        l.heard(),
+        vec![refused_here(lci(7), Cause::OutOfOrder, &here())]
+    );
+
+    let second = call_request(lci(6), "2080123456", "KE7XO");
+    l.sends(&mut rose, &second);
+    let third = call_request(lci(5), "2080123456", "W1AW");
+    l.sends(&mut rose, &third);
+    assert_eq!(
+        r.heard(),
+        vec![switched(&second, lci(1)), switched(&third, lci(2))]
+    );
+}
+
+/// The neighbor's first restart of a link, answering or crossing
+/// ours, clears nothing: the calls that waited for it go.
+#[test]
+fn a_first_restart_leaves_the_calls_that_waited_for_it() {
+    let (mut rose, _switch) = rose_at(HERE);
+    let (r, session) = Neighbor::new("N0R");
+    rose.on_tapped(r.tapped(
+        Some(session),
+        &Packet {
+            lci: lci(9),
+            body: PacketBody::ClearConfirmation,
+        },
+    ));
+    let all = protocol::rose::route::Mask::new(10).expect("a mask");
+    rose.routes.add(address(THERE), all, r.via);
+
+    let (mut reader, _writer) = place_call(&mut rose);
+    assert_eq!(
+        r.heard(),
+        vec![restart_request()],
+        "ours, asked for the call"
+    );
+    r.sends(&mut rose, &restart_request());
+    let heard = r.heard();
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    assert_eq!(heard[0], restart_confirmation());
+    assert!(
+        matches!(heard[1].body, PacketBody::CallRequest { .. }),
+        "{heard:?}"
+    );
+    assert_eq!(told(&mut reader), vec![]);
+}

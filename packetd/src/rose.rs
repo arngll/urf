@@ -13,7 +13,8 @@
 //! is switched, as Linux's `rose_route.c` switches it: a channel on
 //! the neighbor the routes name for it, the two channels paired in
 //! the transit table, and every packet on either rewritten to the
-//! other's channel until a CLEAR CONFIRMATION crosses or a link goes.
+//! other's channel until a CLEAR CONFIRMATION crosses, a link goes or
+//! a neighbor restarts.
 //! The session server places calls through `Handle::connect`.  Calls
 //! are session pairs as circuits are: data goes to the session while
 //! it has room, and the far end is told RNR while it has none.
@@ -350,13 +351,30 @@ impl Rose {
     }
 
     /// Channel zero is the neighbor's own: restarts and diagnostics.
+    /// A restart of a live interface has cleared every call on it.
     fn on_channel_zero(&mut self, via: Via<port::Id>, packet: &Packet) {
         let Some(neighbor) = self.links.own_mut(via) else {
             debug!(neighbor = %via.id, "ROSE: channel zero from a neighbor with no link");
             return;
         };
         let effects = neighbor.on_channel_zero(packet);
+        self.apply_channel_zero(via, effects);
+    }
+
+    /// What the neighbor's restart machine made of channel zero, and
+    /// the end of every call on the neighbor when the restart cleared
+    /// them.
+    fn apply_channel_zero(
+        &mut self,
+        via: Via<port::Id>,
+        effects: protocol::rose::neighbor::Effects,
+    ) {
+        let cleared = effects.calls_cleared;
         self.apply_link(via, effects);
+        if cleared {
+            info!(neighbor = %via.id, port = %via.port, "ROSE: neighbor restarted; its calls are cleared");
+            self.calls_lost(via);
+        }
     }
 
     /// A packet on a channel switched through to another neighbor
@@ -883,13 +901,18 @@ impl Rose {
         }
     }
 
-    /// The link to a neighbor is gone: every call on it is over, what
-    /// was held on it is forgotten, and the other side of each call
-    /// switched across it is held, refused unless a clear is out on it
-    /// already.
+    /// The link to a neighbor is gone, and with it every call on it.
     fn link_lost(&mut self, via: Via<port::Id>) {
         self.links.forget(via);
         self.timers.cancel(Timer::T0(via));
+        self.calls_lost(via);
+    }
+
+    /// Every call on the neighbor `via` is over, its link gone or the
+    /// interface restarted: its calls end as a link failure, what was
+    /// held on it is freed, and the other side of each call switched
+    /// across it is held, refused unless a clear is out on it already.
+    fn calls_lost(&mut self, via: Via<port::Id>) {
         self.held.retain(|key| key.0 != via);
         let switched: Vec<CallKey> = self
             .transits
