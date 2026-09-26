@@ -340,6 +340,22 @@ impl Engine {
         welcome
     }
 
+    pub(crate) fn post(&mut self, id: &station::Id, topic: &str, text: &str) -> Result<(), String> {
+        let here = (id.clone(), self.config.node_id.clone());
+        if let Some(local) = self.users.get(&here).and_then(User::local) {
+            self.user_input(local, text);
+            return Ok(());
+        }
+        let (tx, _rx) = mpsc::channel(1);
+        let (user_id, _) = self.user_login(id, &id.to_string(), tx)?;
+        if !topic.is_empty() {
+            self.user_input(user_id, &format!("/T {topic}"));
+        }
+        self.user_input(user_id, text);
+        self.user_logout(user_id);
+        Ok(())
+    }
+
     /// Local user leaves chat. Broadcasts Leave to all links.
     pub(crate) fn user_logout(&mut self, user_id: UserId) {
         let Some((id, _)) = self.local_users.remove(&user_id) else { return };

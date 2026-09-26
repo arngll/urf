@@ -236,20 +236,23 @@ struct ChatSendForm {
 async fn handle_chat_send(
     State(state): State<HttpState>,
     axum::Form(form): axum::Form<ChatSendForm>,
-) -> Result<impl IntoResponse, StatusCode> {
+) -> Result<axum::response::Response, StatusCode> {
     let callsign = form.callsign.trim();
     let text = form.text.trim().to_string();
     let topic = form.topic.clone();
 
     if !callsign.is_empty() && !text.is_empty() {
         let id = crate::types::station::Id::parse(callsign).map_err(|_| StatusCode::BAD_REQUEST)?;
-        if let Some(ref chat) = state.services.chat {
-            let _ = chat.post(id, &topic, text).await;
+        if let Some(ref chat) = state.services.chat
+            && let Err(crate::core::services::chat::ChatError::Refused(why)) =
+                chat.post(id, &topic, text).await
+        {
+            return Ok((StatusCode::CONFLICT, why).into_response());
         }
     }
 
     // Redirect back to the messages page
-    Ok(axum::response::Redirect::to(&format!("/chat/messages?topic={topic}")))
+    Ok(axum::response::Redirect::to(&format!("/chat/messages?topic={topic}")).into_response())
 }
 
 async fn handle_streams(State(state): State<HttpState>) -> Markup {

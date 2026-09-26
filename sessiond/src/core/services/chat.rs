@@ -88,6 +88,12 @@ pub(crate) enum Command {
         node: station::Id,
         reply: oneshot::Sender<bool>,
     },
+    Post {
+        id: station::Id,
+        topic: String,
+        text: String,
+        reply: oneshot::Sender<Result<(), String>>,
+    },
     MayDial {
         link_id: LinkId,
         reply: oneshot::Sender<bool>,
@@ -198,14 +204,10 @@ impl Handle {
         topic: &str,
         text: String,
     ) -> Result<(), ChatError> {
-        let (tx, _rx) = mpsc::channel(1);
-        let (user_id, _) = self.user_login(id.clone(), id.to_string(), tx).await?;
-        if !topic.is_empty() {
-            self.user_input(user_id, format!("/T {topic}")).await?;
-        }
-        self.user_input(user_id, text).await?;
-        self.user_logout(user_id).await;
-        Ok(())
+        let (reply, posted) = oneshot::channel();
+        let command = Command::Post { id, topic: topic.to_string(), text, reply };
+        self.cmd_tx.send(command).await.map_err(|_| ChatError::Gone)?;
+        posted.await.map_err(|_| ChatError::Gone)?.map_err(ChatError::Refused)
     }
 
     /// Log a user out of chat.
@@ -641,6 +643,10 @@ fn handle_command(engine: &mut Engine, force_notifiers: &[Arc<Notify>], cmd: Com
             let _ = reply.send(engine.has_heard_of(&node));
         }
 
+        Command::Post { id, topic, text, reply } => {
+            let _ = reply.send(engine.post(&id, &topic, &text));
+        }
+
         Command::MayDial { link_id, reply } => {
             let _ = reply.send(engine.may_dial(link_id));
         }
@@ -895,7 +901,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[ignore]
     async fn a_web_post_from_a_callsign_in_chat_is_that_session_s_line() {
         let cancel = tokio_util::sync::CancellationToken::new();
         let (handle, _accept_rx) = spawn_test_chat(test_config(), cancel.clone());
