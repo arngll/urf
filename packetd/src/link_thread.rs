@@ -132,8 +132,9 @@ struct Queued {
 #[derive(Default)]
 struct Pending {
     /// What the session reads next that it had no room for, in
-    /// order: text put together from segments or decompressed, and
-    /// what the peer sent that could not be read.
+    /// order: text put together from segments or decompressed, what
+    /// the receive window held when the peer hung up, and what the
+    /// peer sent that could not be read.
     text: VecDeque<session::Received>,
     /// A NET/ROM or ROSE frame its tap had no room for, with the
     /// tap's name; what is behind it fills the receive window as
@@ -143,6 +144,10 @@ struct Pending {
     /// what the old link took for the session, before what the new
     /// link takes.
     reset: Option<session::Reset>,
+    /// The peer's DISC, which the session hears once it has read what
+    /// the link acknowledged before it: that is the session's, and
+    /// the peer was told it arrived (ukza-831.100).
+    closed: Option<session::Closed>,
 }
 
 /// What the session is told of a compressed batch that could not be
@@ -600,22 +605,31 @@ impl LinkThread {
                     ),
                 }
             }
-            session::Request::Disconnect => {
-                debug!(
-                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                    "session asked to disconnect"
-                );
-                let owed = self.owed_to_the_peer();
-                if owed > 0 {
-                    debug!(
-                        port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                        owed, "DISC waits for what the session wrote"
-                    );
-                    self.queued.disconnect_when_sent = true;
-                } else {
-                    self.handle_event(Event::DisconnectRequest);
-                }
-            }
+            session::Request::Disconnect => self.hang_up(),
+        }
+    }
+
+    /// The session asked for the link to come down.  A session that
+    /// hangs up reads no more, so a close waiting for it to read is
+    /// sent now.
+    fn hang_up(&mut self) {
+        debug!(
+            port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+            "session asked to disconnect"
+        );
+        if let Some(why) = self.pending.closed.take() {
+            self.close_session(why);
+            return;
+        }
+        let owed = self.owed_to_the_peer();
+        if owed > 0 {
+            debug!(
+                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                owed, "DISC waits for what the session wrote"
+            );
+            self.queued.disconnect_when_sent = true;
+        } else {
+            self.handle_event(Event::DisconnectRequest);
         }
     }
 
@@ -699,7 +713,8 @@ impl LinkThread {
 
     /// Deliver what an earlier drain could not: a frame a full tap
     /// refused, text or a loss the session had no room for, a reset nobody
-    /// could be told.  False when something still has to wait.
+    /// could be told, and then the peer's DISC.  False when something
+    /// still has to wait.
     fn flush_pending(&mut self) -> bool {
         if let Some((owner, tapped)) = self.pending.tap.take()
             && !self.offer_tap(owner, tapped)
@@ -732,6 +747,9 @@ impl LinkThread {
                 // Nobody to tell.
                 None => {}
             }
+        }
+        if let Some(why) = self.pending.closed.take() {
+            self.close_session(why);
         }
         true
     }
@@ -822,7 +840,14 @@ impl LinkThread {
                     "text nobody serves dropped; the router uses the link"
                 );
             }
-            Room::Gone => return false,
+            Room::Gone => {
+                crate::metrics::record_frame_dropped("session_gone");
+                debug!(
+                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    "what the peer sent is dropped: nobody is reading"
+                );
+                return false;
+            }
         }
         true
     }
@@ -911,26 +936,17 @@ impl LinkThread {
     ///
     /// The window it was in is dropped with the state that held it, so
     /// the teardown hands it out and this is the last chance to pass
-    /// it on (ukza-6tc.6).  There is no waiting: the teardown is in
-    /// the same batch of effects as the indication that closes the
-    /// session, and a session with no room for this is one that is
-    /// about to be told the link is gone.
+    /// it on (ukza-6tc.6).  The peer was told it arrived, so text the
+    /// session has no room for waits for it as any other does, and
+    /// the session hears the link is gone after it (ukza-831.100).
     fn deliver_last(&mut self, pid: Pid, data: Bytes) {
         let Some((pid, data)) = self.readable(pid, data, &mut None) else {
             return;
         };
         match pid {
-            Pid::NoLayer3 => match self.text_room() {
-                Room::Slot(slot) => self.hand_over(slot, session::Received::Data { pid, data }),
-                Room::None | Room::Gone => {
-                    crate::metrics::record_frame_dropped("link_gone");
-                    debug!(
-                        port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                        len = data.len(),
-                        "what the peer sent last is dropped: nobody is reading"
-                    );
-                }
-            },
+            Pid::NoLayer3 => {
+                self.deliver_text(None, session::Received::Data { pid, data });
+            }
             Pid::NetRom => self.tap(Owner::Netrom, data),
             Pid::X25Plp => self.tap(Owner::Rose, data),
             other => {
@@ -1336,6 +1352,10 @@ impl LinkThread {
             Indication::Connect { remote: ref r } => {
                 info!(port = %self.port_name, %r, %local, "link connected");
                 self.timing.last_data = Some(self.timing.now);
+                // A session still reading what the peer sent before it
+                // hung up has not heard the link go down: to it, the
+                // link started over.
+                self.pending.closed = None;
                 // The peer opened this, and a text service is what let
                 // it: offer the connection now, so that whoever serves
                 // the address it dialled can greet the caller without
@@ -1355,7 +1375,7 @@ impl LinkThread {
             }
             Indication::Disconnect { remote: ref r } => {
                 info!(port = %self.port_name, %r, %local, "link disconnected");
-                self.close_session(session::Closed::Normal);
+                self.close_after_reading(session::Closed::Normal);
             }
             Indication::ConnectRefused => {
                 info!(
@@ -1414,15 +1434,33 @@ impl LinkThread {
     fn close_session(&mut self, why: session::Closed) {
         self.session_connected = false;
         self.pending.reset = None;
+        self.pending.closed = None;
         self.queued.disconnect_when_sent = false;
         if let Some(attached) = self.session.take() {
             attached.send_closed(why);
         }
+        self.close_owners(why);
+        // Nothing left to send it to.
+        self.queued.held.clear();
+    }
+
+    /// The peer took the link down.  The router is told now, and the
+    /// session once it has read what the link acknowledged; a session
+    /// that has hung up reads no more, and is told now too.
+    fn close_after_reading(&mut self, why: session::Closed) {
+        if self.queued.disconnect_when_sent {
+            self.close_session(why);
+            return;
+        }
+        self.close_owners(why);
+        self.pending.closed = Some(why);
+    }
+
+    /// Tell the router, and ROSE, the link is down.
+    fn close_owners(&mut self, why: session::Closed) {
         for attached in self.owners.iter_mut().filter_map(Option::take) {
             attached.send_closed(why);
         }
-        // Nothing left to send it to.
-        self.queued.held.clear();
     }
 }
 

@@ -2371,45 +2371,36 @@ fn a_link_that_goes_down_tells_its_session() {
     assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Normal)));
 }
 
-#[test]
-fn a_peer_that_hangs_up_on_a_stalled_session_still_ends_the_link() {
-    let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
-
-    // The session reads nothing.  Connected is in its channel; the
-    // peer's frames fill the rest, and the last one stays in the
-    // receive window.
+/// A link whose session reads nothing, hung up on by the peer.
+/// Connected is in the session's channel and the peer's frames fill
+/// the rest; the last one, `7`, was acknowledged and stayed in the
+/// receive window, and then the peer sent DISC.
+fn hung_up_on_while_stalled() -> (
+    LinkThread,
+    FrameTx,
+    crossbeam_channel::Receiver<Bytes>,
+    session::Session,
+) {
+    let (mut lt, frame_tx, port_rx, session) = connected_with_session();
     for ns in 0..8u8 {
         frame_tx.send(&i_frame(ns, &[b'0' + ns])).unwrap();
         assert!(lt.process_one());
     }
+    frame_tx.send(&disc_frame()).unwrap();
+    assert!(lt.process_one());
+    (lt, frame_tx, port_rx, session)
+}
 
-    // The peer hangs up.  The link must come down and the thread
-    // must be free to finish, whatever the session is doing.
-    frame_tx
-        .send(&Frame::command_u(
-            test_id("NJ7P"),
-            test_id("N7LEM"),
-            UnnumberedKind::Disc,
-            Poll::Poll,
-        ))
-        .unwrap();
-    let hanging_up = std::thread::spawn(move || {
-        assert!(lt.process_one());
-        lt
-    });
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    assert!(
-        hanging_up.is_finished(),
-        "the link thread must not be held by a session that is not reading"
-    );
-    let lt = hanging_up.join().unwrap();
-    assert!(
-        lt.finished(),
-        "the link is down and the session has been told"
-    );
+/// The UA a link answers the peer's DISC or SABM with.
+fn ua() -> ControlField {
+    ControlField::U {
+        kind: UnnumberedKind::Ua,
+        poll_final: PollFinal::Final(Final::Final),
+    }
+}
 
-    // When the session does read, it gets everything the link took
-    // for it, in order, and then Closed.
+/// Connected and the seven frames the stalled session's channel took.
+fn read_what_the_channel_took(session: &mut session::Session) {
     assert_eq!(session.try_recv(), Some(Received::Connected));
     for n in 0..7u8 {
         assert_eq!(
@@ -2420,6 +2411,94 @@ fn a_peer_that_hangs_up_on_a_stalled_session_still_ends_the_link() {
             })
         );
     }
+}
+
+#[test]
+fn a_peer_that_hangs_up_on_a_stalled_session_is_closed_after_what_it_sent() {
+    let (mut lt, _frame_tx, port_rx, mut session) = hung_up_on_while_stalled();
+
+    // The peer is answered at once, whatever the session is doing.
+    // What the link acknowledged is the session's, so Closed waits
+    // behind it (ukza-831.100).
+    assert_eq!(controls(&port_rx), vec![ua()]);
+    assert!(!lt.finished(), "the session has not been told");
+    read_what_the_channel_took(&mut session);
+    assert_eq!(session.try_recv(), None, "7 waits for room");
+
+    // The link looks again, as it does for anything waiting for
+    // room, and is finished once the session has been told.
+    assert!(!lt.step(Woke::Timeout, Instant::now()));
+    assert_eq!(
+        session.try_recv(),
+        Some(Received::Data {
+            pid: Pid::NoLayer3,
+            data: Bytes::from_static(b"7"),
+        })
+    );
+    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Normal)));
+    assert_eq!(session.try_recv(), None);
+    assert_eq!(controls(&port_rx), vec![]);
+}
+
+#[test]
+fn a_session_that_hangs_up_while_its_close_waits_is_closed_at_once() {
+    let (mut lt, _frame_tx, port_rx, mut session) = hung_up_on_while_stalled();
+    assert_eq!(controls(&port_rx), vec![ua()]);
+
+    // A session that hangs up reads no more, so what waits for it
+    // goes, and so does the link thread.
+    session.disconnect().unwrap();
+    lt.process_requests();
+    assert!(lt.finished());
+    assert_eq!(controls(&port_rx), vec![], "the link is already down");
+    read_what_the_channel_took(&mut session);
+    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Normal)));
+    assert_eq!(session.try_recv(), None);
+}
+
+#[test]
+fn a_peer_that_calls_again_while_the_close_waits_starts_the_link_over() {
+    let (mut lt, frame_tx, port_rx, mut session) = hung_up_on_while_stalled();
+    assert_eq!(controls(&port_rx), vec![ua()]);
+
+    // The session has not heard the link go down, so a link that
+    // comes up under it is one that started over.
+    frame_tx.send(&sabm_frame()).unwrap();
+    assert!(lt.process_one());
+    assert_eq!(controls(&port_rx), vec![ua()]);
+    read_what_the_channel_took(&mut session);
+    assert!(lt.step(Woke::Timeout, Instant::now()));
+    assert_eq!(
+        session.try_recv(),
+        Some(Received::Data {
+            pid: Pid::NoLayer3,
+            data: Bytes::from_static(b"7"),
+        })
+    );
+    assert_eq!(session.try_recv(), Some(Received::Reset(Reset::Remote)));
+    assert_eq!(session.try_recv(), None);
+    assert!(!lt.finished(), "the link is up");
+}
+
+#[test]
+fn a_peer_that_hangs_up_on_a_session_that_has_hung_up_closes_it_at_once() {
+    let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+    for ns in 0..8u8 {
+        frame_tx.send(&i_frame(ns, &[b'0' + ns])).unwrap();
+        assert!(lt.process_one());
+    }
+    session
+        .send(Pid::NoLayer3, Bytes::from_static(b"x"))
+        .unwrap();
+    session.disconnect().unwrap();
+    lt.process_requests();
+    assert_eq!(i_frame_info(&port_rx), b"x", "and the goodbye waits for it");
+
+    // The session hung up, so it reads nothing the link held for it.
+    frame_tx.send(&disc_frame()).unwrap();
+    assert!(lt.process_one());
+    assert!(lt.finished());
+    read_what_the_channel_took(&mut session);
     assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Normal)));
     assert_eq!(session.try_recv(), None);
 }

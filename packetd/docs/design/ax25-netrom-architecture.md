@@ -2873,6 +2873,17 @@ the channel, so it is sent without waiting on a session that has
 stopped reading and is never lost behind what that session has not
 read.
 
+The far end's DISC is the one close that waits for the session.  The
+frames the receive window held were acknowledged, so the teardown
+hands them out as text that waits for room as any other does, and
+`Closed(Normal)` goes into its slot only after them and after any
+reset or loss still waiting (ukza-831.100).  The UA goes at once and
+the link is down; only the session's hearing of it waits.  A session
+that has hung up reads no more and hears `Closed` at once; one that
+has gone is not waited for.  A far end that calls again meanwhile
+starts the link over under a session that has not heard it go down,
+which hears a reset after what the old link gave it.
+
 #### Flow control
 
 - **Window full** → `own_busy = true`, send RNR to peer.
