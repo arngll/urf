@@ -1731,20 +1731,12 @@ pub struct TimerRecovery {
 
 impl TimerRecovery {
     /// T1 expired — send enquiry (RR P=1) or give up.
-    ///
-    /// On give-up, distinguishes:
-    /// - Error T: no response to enquiry (peer silent)
-    /// - Error U: extended peer busy (peer sent RNR, never cleared)
     pub(crate) fn on_t1_expired(mut self, ctx: &LinkContext) -> Retry<Self, WindowEffects> {
         if self.inner.conditions.retry_count >= ctx.params.max_retries {
-            // Distinguish T (no response) from U (extended peer busy).
-            let code = if self.inner.flow.contains(Busy::TX) {
-                ErrorCode::U
-            } else {
-                ErrorCode::T
-            };
             let effects = Effects {
-                indications: vec![Indication::Error { code }],
+                indications: vec![Indication::Error {
+                    code: self.exhausted(),
+                }],
                 ..Effects::EMPTY
             };
             return Retry::GiveUp(Disconnected, effects);
@@ -1764,6 +1756,19 @@ impl TimerRecovery {
             ..WindowEffects::NONE
         };
         Retry::Again(self, effects)
+    }
+
+    /// What N2 unanswered enquiries mean (SDL C4.5c): error I with
+    /// frames unacknowledged, whatever the peer said of its receiver;
+    /// otherwise U where the peer is busy, and T where it is silent.
+    fn exhausted(&self) -> ErrorCode {
+        if self.inner.va() != self.inner.vs() {
+            ErrorCode::I
+        } else if self.inner.flow.contains(Busy::TX) {
+            ErrorCode::U
+        } else {
+            ErrorCode::T
+        }
     }
 
     /// Ending in Connected: T1 ran out with something unanswered, and the

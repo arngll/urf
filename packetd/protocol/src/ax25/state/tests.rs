@@ -2695,6 +2695,23 @@ fn timer_recovery_t1_expired_peer_busy_gives_error_u() {
 }
 
 #[test]
+fn giving_up_with_frames_unacknowledged_is_error_i_busy_peer_or_not() {
+    let ctx = test_ctx();
+    for flow in [Busy::empty(), Busy::TX] {
+        let mut tr = recovering_with_three_out(&ctx, ctx.params.max_retries);
+        tr.inner.flow = flow;
+        let Retry::GiveUp(_, effects) = tr.on_t1_expired(&ctx) else {
+            panic!("N2 reached");
+        };
+        assert_eq!(
+            effects.indications,
+            vec![Indication::Error { code: ErrorCode::I }],
+            "{flow:?}"
+        );
+    }
+}
+
+#[test]
 fn timer_recovery_final_response_recovers() {
     let ctx = test_ctx();
     let mut conn = default_connected();

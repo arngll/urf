@@ -598,7 +598,8 @@ T1Expired ==
     /\ total_events < MaxFrames
     /\ IF retry_count >= MaxRetries
        THEN
-           \* Give up — disconnect (Error I).  Clear decompress_buf.
+           \* Give up — disconnect: error I with frames unacknowledged,
+           \* else U with the peer busy or T.  Clear decompress_buf.
            /\ link_state' = "Disconnected"
            /\ decompress_buf' = 0
            /\ UNCHANGED retry_count
