@@ -90,7 +90,11 @@ impl LinkThread {
             }
             match rx.try_recv() {
                 Ok(request) => self.handle_request(request),
-                Err(_) => return,
+                Err(crossbeam_channel::TryRecvError::Empty) => return,
+                Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    self.on_woke(Woke::Session(Err(crossbeam_channel::RecvError)));
+                    return;
+                }
             }
         }
     }

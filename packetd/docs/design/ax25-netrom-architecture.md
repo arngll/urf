@@ -3253,7 +3253,11 @@ ack or a read may have made progress).  Nothing further is taken
 from the session meanwhile -- the goodbye was the last thing it had
 to say -- and the wait is bounded by the retry machinery: a peer
 that never acknowledges ends the link as a timeout, which is what
-LinBPQ does by waiting for the window to drain.
+LinBPQ does by waiting for the window to drain.  A session that goes
+while its goodbye waits keeps it: gone is the model's `SessionGone`,
+which stops delivery to the session and leaves the link to come down
+when the session's requests end, and a session whose goodbye waits
+has no requests left to read (ukza-831.99; see Session Boundary).
 
 A NET/ROM circuit's disconnect waits the same way, one layer up.
 `Circuit::disconnect` with anything owed (`owed_to_the_far_end`: the
@@ -3302,12 +3306,16 @@ gRPC (`sessions`, tonic, on the process runtime): `Listen`,
 gRPC stream, and its window is the backpressure boundary — when the
 application is slow the stream's window fills, the link thread sees
 pressure, and the protocol machinery (RNR) propagates it to the peer
-(see Backpressure Summary).  A client's Disconnect ends its request
-stream, as the stream's own end does: the pump takes the link down
-and the client hears Close.  The link comes down once the peer has
+(see Backpressure Summary).  A client's Disconnect is its goodbye:
+the pump hands it to the link, which comes down once the peer has
 taken what the session wrote, not before: a session that says a
 greeting and hangs up is entitled to have the greeting delivered,
-since the engine answered for it when it took it.  A link that starts over under a
+since the engine answered for it when it took it.  The end of the
+request stream hangs up as a Disconnect does, and so does a reset,
+which hyper reads as the end of the body.  A request stream that
+breaks, with the connection under it, is a client gone without a
+word: the pump lets go of the link, and the link comes down at
+once.  A link that starts over under a
 circuit (the peer's SABM(E) while it was up) is a `Reset` on the
 stream, with a reason as Close has one: the circuit stays up, what
 was in flight either way is gone, and whether that is survivable is
@@ -3460,14 +3468,25 @@ full backlog is that listener refusing.
 
 A circuit's place in the engine belongs to its response stream.  The
 stream owns a guard that put the circuit in the table `Status`
-reports from and holds the pump that feeds its link; the guard drops
-with the stream, so the circuit leaves `Status` and the pump stops
-however the stream ends, a Close from the link or the client going
-away.  A client that goes away drops the stream where it waits, and
-nothing after that point runs, which is why the cleanup is a `Drop`
-and not the end of the generator.  The link itself ends because the
-session's reader went with the stream: the link thread sees the
-session gone and sends DISC.
+reports from; the guard drops with the stream, so the circuit leaves
+`Status` however the stream ends, a Close from the link or the client
+going away.  A client that goes away drops the stream where it waits,
+and nothing after that point runs, which is why the cleanup is a
+`Drop` and not the end of the generator.
+
+The pump is not the stream's: it runs until the request stream ends,
+however it ends, or the link lets go of it, so it cannot outlive both
+the client and the link, and what the client sent before it went,
+its Disconnect too, reaches the link (ukza-831.99).  A session gone
+from its link means what usrv's circuit_lifecycle.tla has
+`SessionGone` mean: nothing more is delivered to it, but its link
+comes down only when its requests end as well.  Its reader going
+with the stream stops the delivery; the pump letting go of its
+writer is what ends the link, at once for a client gone without a
+word, and after the goodbye for one that hung up, which waits for
+the peer to take what it wrote as any goodbye does, bounded by T1
+and N2.  A close still waiting for the session to read is sent when
+it goes.
 
 ### PID Multiplexing and Head-of-Line Blocking
 

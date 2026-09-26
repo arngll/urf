@@ -742,6 +742,243 @@ async fn what_the_link_cannot_read_is_a_loss_on_the_circuit() {
     read_hello(&mut circuit).await;
 }
 
+/// The caller's RR on the mod-8 link, acknowledging up to `nr`.
+fn caller_rr(nr: u8) -> Bytes {
+    protocol::ax25::Frame::response_s(
+        id("NJ7P"),
+        id("N7LEM"),
+        SupervisoryKind::Rr,
+        Seq::new(nr, Modulus::Mod8).unwrap(),
+        Final::NotFinal,
+    )
+    .encode()
+}
+
+/// Every frame the engine sends for `during`, in order.
+fn sent_during(wire: &crossbeam_channel::Receiver<Bytes>, during: Duration) -> Vec<ControlField> {
+    let deadline = std::time::Instant::now() + during;
+    let mut sent = Vec::new();
+    while let Ok(raw) = wire.recv_deadline(deadline) {
+        let frame = protocol::ax25::Frame::parse(&raw).expect("valid AX.25");
+        sent.push(*frame.control());
+    }
+    sent
+}
+
+/// A client that hangs up and at once lets go of its circuit, as usrv
+/// does, keeps its goodbye: what it wrote reaches the peer before the
+/// DISC (ukza-831.99).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_lets_go_of_its_circuit_after_hanging_up_keeps_its_goodbye() {
+    let engine = engine().await;
+    let (h2, _driver, circuit, mut stream) = raw_circuit_owing_73(&engine).await;
+    stream
+        .send_data(
+            grpc_frame(&Inbound {
+                message: Some(usession::inbound::Message::Disconnect(
+                    usession::Disconnect {},
+                )),
+            }),
+            true,
+        )
+        .unwrap();
+    // What the engine answers next, it answers having read the
+    // Disconnect; then the client lets go, and h2 resets the circuit.
+    let (_h2, _status): (_, StatusReply) =
+        raw_unary(h2, &engine, "Status", &StatusRequest {}).await;
+    drop((circuit, stream));
+    let mut watcher = client(&engine).await;
+    status_when(&mut watcher, |status| status.circuits.is_empty()).await;
+    goodbye_waits_for_the_peer(&engine);
+}
+
+/// The goodbye on a circuit owing "73": nothing goes out while the
+/// peer has not acknowledged it, though the peer speaks and wakes the
+/// link, and the DISC follows its acknowledgment.
+fn goodbye_waits_for_the_peer(engine: &Engine) {
+    engine.switch.route_frame(VHF, &caller_rr(0));
+    assert_eq!(
+        sent_during(&engine.wire, Duration::from_millis(300)),
+        vec![]
+    );
+    engine.switch.route_frame(VHF, &caller_rr(1));
+    assert_eq!(
+        sent_during(&engine.wire, Duration::from_millis(300)),
+        vec![ControlField::U {
+            kind: UnnumberedKind::Disc,
+            poll_final: PollFinal::Poll(Poll::Poll),
+        }]
+    );
+}
+
+/// A client that ends its request stream without a Disconnect, and
+/// reads on, has hung up as surely as one that sends it: its goodbye
+/// waits for the peer too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_ends_its_request_stream_after_writing_keeps_its_goodbye() {
+    let engine = engine().await;
+    let (h2, _driver, _circuit, mut stream) = raw_circuit_owing_73(&engine).await;
+    stream.send_data(Bytes::new(), true).unwrap();
+    let (_h2, _status): (_, StatusReply) =
+        raw_unary(h2, &engine, "Status", &StatusRequest {}).await;
+    goodbye_waits_for_the_peer(&engine);
+}
+
+/// `message` as gRPC frames it: not compressed, its length, then it.
+fn grpc_frame(message: &impl prost::Message) -> Bytes {
+    let body = message.encode_to_vec();
+    let mut framed = vec![0];
+    framed.extend_from_slice(&u32::try_from(body.len()).unwrap().to_be_bytes());
+    framed.extend(body);
+    Bytes::from(framed)
+}
+
+/// A connection to `engine` that is plain HTTP/2, so that a test can
+/// reset a stream or break the connection as no gRPC client would,
+/// with the task that drives it.
+async fn raw_connection(
+    engine: &Engine,
+) -> (
+    h2::client::SendRequest<Bytes>,
+    tokio::task::JoinHandle<Result<(), h2::Error>>,
+) {
+    let tcp = tokio::net::TcpStream::connect(engine.address.trim_start_matches("http://"))
+        .await
+        .unwrap();
+    let (h2, connection) = h2::client::handshake(tcp).await.unwrap();
+    (h2, tokio::spawn(connection))
+}
+
+/// A unary call to `rpc` over a raw connection, and its answer.  The
+/// engine has read everything sent on the connection before it.
+async fn raw_unary<M: prost::Message + Default>(
+    h2: h2::client::SendRequest<Bytes>,
+    engine: &Engine,
+    rpc: &str,
+    request: &impl prost::Message,
+) -> (h2::client::SendRequest<Bytes>, M) {
+    let mut h2 = h2.ready().await.unwrap();
+    let call = tonic::codegen::http::Request::builder()
+        .method("POST")
+        .uri(method(engine, rpc))
+        .header("content-type", "application/grpc")
+        .header("te", "trailers")
+        .body(())
+        .unwrap();
+    let (answer, mut body) = h2.send_request(call, false).unwrap();
+    body.send_data(grpc_frame(request), true).unwrap();
+    let mut reply = answer.await.unwrap().into_body();
+    let mut read = Vec::new();
+    while let Some(chunk) = reply.data().await {
+        let chunk = chunk.unwrap();
+        let _ = reply.flow_control().release_capacity(chunk.len());
+        read.extend_from_slice(&chunk);
+    }
+    (h2, M::decode(&read[5..]).unwrap())
+}
+
+/// A circuit accepted from N7LEM over a raw connection, on which the
+/// client has written "73", which the peer has not acknowledged: the
+/// connection, the task that drives it, the stream the engine answers
+/// on, which the caller keeps so that h2 has no reason to give the
+/// circuit up, and the stream the client writes on.
+async fn raw_circuit_owing_73(
+    engine: &Engine,
+) -> (
+    h2::client::SendRequest<Bytes>,
+    tokio::task::JoinHandle<Result<(), h2::Error>>,
+    h2::RecvStream,
+    h2::SendStream<Bytes>,
+) {
+    let (h2, driver) = raw_connection(engine).await;
+    let (h2, reply): (_, usession::ListenReply) =
+        raw_unary(h2, engine, "Listen", &ax25_listen("NJ7P")).await;
+    let listener = reply.listener;
+
+    engine.switch.route_frame(VHF, &sabm());
+    wait_for(&engine.wire, |f| {
+        matches!(
+            f.control(),
+            ControlField::U {
+                kind: UnnumberedKind::Ua,
+                ..
+            }
+        )
+    });
+    engine
+        .switch
+        .route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
+    let (h2, response, mut stream) = raw_stream(h2, engine).await;
+    let inbound = |message| {
+        grpc_frame(&Inbound {
+            message: Some(message),
+        })
+    };
+    stream
+        .send_data(
+            inbound(usession::inbound::Message::Take(usession::Take {
+                listener,
+            })),
+            false,
+        )
+        .unwrap();
+    // The engine answers once the call is taken, and only then takes
+    // data.
+    let circuit = response.await.unwrap().into_body();
+    stream
+        .send_data(
+            inbound(usession::inbound::Message::Data(b"73".to_vec())),
+            false,
+        )
+        .unwrap();
+    let i = wait_for(&engine.wire, |f| {
+        matches!(f.control(), ControlField::I { .. })
+    });
+    assert_eq!(i.info().as_ref(), b"73");
+    (h2, driver, circuit, stream)
+}
+
+/// Wait for the engine's DISC, whatever comes before it.
+fn wait_for_disc(wire: &crossbeam_channel::Receiver<Bytes>) {
+    wait_for(wire, |f| {
+        matches!(
+            f.control(),
+            ControlField::U {
+                kind: UnnumberedKind::Disc,
+                ..
+            }
+        )
+    });
+}
+
+/// A client that resets its circuit without a Disconnect is read as
+/// one that ended its request stream, since hyper reads a reset as
+/// the end of the body: its goodbye waits for the peer as any goodbye
+/// does, bounded by T1 and N2, and the circuit leaves the table.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_resets_its_circuit_is_read_as_one_that_hung_up() {
+    let engine = engine().await;
+    let (_h2, _driver, _circuit, mut stream) = raw_circuit_owing_73(&engine).await;
+    stream.send_reset(h2::Reason::CANCEL);
+    let mut watcher = client(&engine).await;
+    status_when(&mut watcher, |status| status.circuits.is_empty()).await;
+    goodbye_waits_for_the_peer(&engine);
+}
+
+/// A client whose connection breaks has gone without a word: the link
+/// comes down at once, owed or not, and the circuit's pump goes with
+/// it, since it is the pump's letting go that the link hears.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_whose_connection_breaks_takes_its_links_down_at_once() {
+    let engine = engine().await;
+    let (h2, driver, circuit, stream) = raw_circuit_owing_73(&engine).await;
+    driver.abort();
+    drop((h2, circuit, stream));
+    wait_for_disc(&engine.wire);
+    let mut watcher = client(&engine).await;
+    status_when(&mut watcher, |status| status.circuits.is_empty()).await;
+}
+
 /// The pump reads a client's requests only as the link takes them.
 ///
 /// With the link taking nothing, it reads enough to fill the

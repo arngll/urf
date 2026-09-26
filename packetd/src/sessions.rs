@@ -795,6 +795,17 @@ fn loss_reason(why: session::Loss) -> usession::LossReason {
 /// read, and by the peer as us not sending.  It happens on a blocking
 /// thread because the wait is a real one and the runtime must not
 /// serve it.
+///
+/// The pump outlives the response stream: what the client sent before
+/// it went, its Disconnect too, is the link's (ukza-831.99).  It ends
+/// with the request stream, however that ends, or when the link lets
+/// go, so it cannot outlive both the client and the link.  The stream's
+/// end is the client hanging up, as its Disconnect is, and the link's
+/// goodbye waits for the peer to take what the client wrote; hyper
+/// reads a reset as the end of the body, so a reset is too.  A stream
+/// that breaks is a client gone without a word: the pump lets go of
+/// the link, which is what the link hears, and it comes down at once
+/// (the model's SessionGone in usrv's circuit_lifecycle.tla).
 fn pump_into_link<S>(mut requests: S, writer: session::Writer) -> tokio::task::JoinHandle<()>
 where
     S: Stream<Item = Result<FromClient, Status>> + Send + Unpin + 'static,
@@ -811,11 +822,12 @@ where
                         // The link is gone, or the blocking thread was
                         // taken down with the runtime.  Either way there
                         // is nowhere left to put the data.
-                        Ok(Err(_)) | Err(_) => break,
+                        Ok(Err(_)) | Err(_) => return,
                     }
                 }
                 // The client is done with the circuit and says so
-                // before it ends its stream.  The link comes down now;
+                // before it ends its stream.  The link comes down once
+                // the peer has taken what the client wrote before it;
                 // the stream is held open until the client ends it,
                 // since dropping it would reset the RPC before the
                 // client hears Close.
@@ -825,10 +837,9 @@ where
                     while requests.next().await.is_some() {}
                     return;
                 }
-                Err(_) => break,
+                Err(_) => return,
             }
         }
-        // The client stopped sending: it is done with the circuit.
         let _ = tokio::task::spawn_blocking(move || writer.disconnect()).await;
     })
 }
@@ -836,28 +847,25 @@ where
 /// A circuit's place in the engine, held for as long as its stream
 /// lives.
 ///
-/// The response stream owns it, so the circuit leaves `Status` and
-/// its pump stops when the stream ends, however it ends: a Close from
-/// the link, or the client going away, which drops the stream where
-/// it waits and runs nothing after.
+/// The response stream owns it, so the circuit leaves `Status` when
+/// the stream ends, however it ends: a Close from the link, or the
+/// client going away, which drops the stream where it waits and runs
+/// nothing after.
 struct Circuit {
     engine: Arc<Inner>,
     id: u64,
-    pump: tokio::task::JoinHandle<()>,
 }
 
 impl Circuit {
-    /// Put `live` in the table under `id`, paired with the pump that
-    /// feeds its link, until this is dropped.
-    fn open(engine: Arc<Inner>, id: u64, live: Live, pump: tokio::task::JoinHandle<()>) -> Self {
+    /// Put `live` in the table under `id` until this is dropped.
+    fn open(engine: Arc<Inner>, id: u64, live: Live) -> Self {
         engine.lock_circuits().insert(id, live);
-        Circuit { engine, id, pump }
+        Circuit { engine, id }
     }
 }
 
 impl Drop for Circuit {
     fn drop(&mut self) {
-        self.pump.abort();
         self.engine.lock_circuits().remove(&self.id);
     }
 }
@@ -1627,8 +1635,8 @@ impl Service {
             ?user,
             "{what}"
         );
-        let pump = pump_into_link(data, writer);
-        let circuit = Circuit::open(Arc::clone(&self.inner), circuit_id, live, pump);
+        pump_into_link(data, writer);
+        let circuit = Circuit::open(Arc::clone(&self.inner), circuit_id, live);
         Response::new(circuit_stream(established, reader, circuit))
     }
 

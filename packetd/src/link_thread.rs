@@ -470,14 +470,7 @@ impl LinkThread {
             Woke::Session(Ok(request)) | Woke::Owner(_, Ok(request)) => {
                 self.handle_request(request);
             }
-            Woke::Session(Err(_)) => {
-                // The session let go of the link.  Take it
-                // down rather than leave the peer talking
-                // to nobody.
-                self.session = None;
-                self.graceful_shutdown();
-                return false;
-            }
+            Woke::Session(Err(_)) => self.session_gone(),
             Woke::Owner(owner, Err(_)) => {
                 if self.owner_gone(owner) {
                     return false;
@@ -700,10 +693,16 @@ impl LinkThread {
     }
 
     /// A session or owner that has gone is noticed here whatever the
-    /// window holds: the link comes down after it.
+    /// window holds.  An owner's link comes down after it.  Nothing
+    /// more is delivered to a session that has gone, and a close that
+    /// waits for it to read is sent now; its link comes down when it
+    /// lets go of its requests too, having taken what it wrote before
+    /// it went (ukza-831.99).
     fn anyone_gone(&mut self) -> bool {
         if self.session.as_ref().is_some_and(session::Attachment::gone) {
-            self.session_gone();
+            if let Some(why) = self.pending.closed.take() {
+                self.close_session(why);
+            }
             return true;
         }
         Owner::ALL.into_iter().any(|owner| {
@@ -740,10 +739,7 @@ impl LinkThread {
                     self.pending.reset = Some(why);
                     return false;
                 }
-                Some(Err(session::Gone)) => {
-                    self.session_gone();
-                    return false;
-                }
+                Some(Err(session::Gone)) => return false,
                 // Nobody to tell.
                 None => {}
             }
@@ -1073,10 +1069,7 @@ impl LinkThread {
         match attached.room() {
             Ok(Some(slot)) => Room::Slot(slot),
             Ok(None) => Room::None,
-            Err(session::Gone) => {
-                self.session_gone();
-                Room::Gone
-            }
+            Err(session::Gone) => Room::Gone,
         }
     }
 
@@ -1207,7 +1200,7 @@ impl LinkThread {
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                 "the session has no room to be told the link is up"
             ),
-            Err(session::Gone) => self.session_gone(),
+            Err(session::Gone) => {}
         }
     }
 
@@ -1226,7 +1219,9 @@ impl LinkThread {
         self.drain_to_session();
     }
 
-    /// The session has gone: take the link down after it.
+    /// The session let go of its requests: take the link down after
+    /// it.  A session that hung up first is never here, since its
+    /// requests are not read once its goodbye waits.
     fn session_gone(&mut self) {
         info!(
             port = %self.port_name, remote = %self.key.0, local = %self.key.1,
@@ -1235,7 +1230,6 @@ impl LinkThread {
         self.session = None;
         self.session_connected = false;
         self.pending.reset = None;
-        self.queued.disconnect_when_sent = false;
         self.handle_event(Event::DisconnectRequest);
     }
 
