@@ -898,6 +898,31 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    #[ignore]
+    async fn a_known_node_that_is_no_chat_link_is_told_so_and_closed() {
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let (handle, mut accept_rx) = spawn_test_chat(test_config_with_link(), cancel.clone());
+        let (_, dialed) = accept_rx.recv().await.unwrap();
+        dialed.send(Bytes::from_static(b"OK\r\x01NVK2DOT KB1XYZ \r")).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+
+        let (near, mut far) = crate::protocol::transport::pair(16);
+        assert!(handle.answer(&station::Id::parse("KB1XYZ").unwrap(), near).await.is_ok());
+
+        assert_eq!(
+            far.recv().await,
+            Ok(Received::Data(Bytes::from_static(
+                b"No chat link to KB1XYZ is configured here; closing.\r"
+            )))
+        );
+        assert_eq!(
+            far.recv().await,
+            Ok(Received::Closed(crate::protocol::transport::Close::normal()))
+        );
+        cancel.cancel();
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_caller_that_is_no_chat_link_is_handed_back() {
         let cancel = tokio_util::sync::CancellationToken::new();
         let (handle, _accept_rx) = spawn_test_chat(test_config_with_link(), cancel.clone());
