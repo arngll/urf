@@ -2274,6 +2274,19 @@ impl Disconnected {
         )
     }
 
+    /// A UA with no link: nothing of ours is out for it to answer,
+    /// which is errors C and D (C4.1), reported and nothing else.
+    pub(crate) fn on_ua(self) -> (Disconnected, Effects) {
+        let effects = Effects {
+            indications: vec![
+                Indication::Error { code: ErrorCode::C },
+                Indication::Error { code: ErrorCode::D },
+            ],
+            ..Effects::EMPTY
+        };
+        (Disconnected, effects)
+    }
+
     /// Peer sends UI while disconnected — deliver payload.
     pub(crate) fn on_ui(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
         let transmit = if frame.poll_final() {

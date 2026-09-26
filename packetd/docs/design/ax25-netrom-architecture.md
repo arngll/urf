@@ -867,6 +867,9 @@ and no connection is established that is established already, which is
 what takes JNOS2 into the firestorm its own `lapb.c` describes.  This
 was silently discarded until the collision model was read against the
 specification and turned out to be the one that had it right.
+A UA with no link at all is errors C and D, as C4.1 has it: reported,
+and nothing is sent (`Disconnected::on_ua`, ukza-831.96.37).  It was
+dropped without a word, and `ax25_collision.tla` agreed.
 
 The modulus a link runs at is the one its state type says.
 `Connected` is reached from `SabmSent`, from `SabmeSent`, or by

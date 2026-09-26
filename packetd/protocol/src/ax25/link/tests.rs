@@ -1000,7 +1000,7 @@ fn a_stray_i_frame_is_answered_dm_with_f_copied_from_p() {
 #[test]
 fn a_stray_response_or_srej_gets_no_answer() {
     assert_eq!(stray(rr_response(Final::Final)), Effects::EMPTY);
-    assert_eq!(stray(ua_response()), Effects::EMPTY);
+    assert_eq!(stray(ua_response()).transmit, vec![]);
     assert_eq!(stray(dm_response()), Effects::EMPTY);
     assert_eq!(
         stray(stray_s(SupervisoryKind::Srej, Poll::Poll)),
@@ -3393,4 +3393,25 @@ fn a_link_asking_takes_only_a_final_ua_or_dm_for_the_answer() {
         (link.to_string(), effects),
         ("XidSent".to_string(), Effects::EMPTY)
     );
+}
+
+// --- A UA with no link (ukza-831.96.37) ---
+
+#[test]
+fn a_ua_with_no_link_is_reported_as_errors_c_and_d() {
+    let expected = Effects {
+        indications: vec![
+            Indication::Error {
+                code: super::super::state::ErrorCode::C,
+            },
+            Indication::Error {
+                code: super::super::state::ErrorCode::D,
+            },
+        ],
+        ..Effects::EMPTY
+    };
+    for f in [Final::Final, Final::NotFinal] {
+        let ua = inbound_response(UnnumberedKind::Ua, f);
+        assert_eq!(stray(ua), expected, "{f:?}");
+    }
 }

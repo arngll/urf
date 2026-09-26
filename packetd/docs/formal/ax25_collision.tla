@@ -342,7 +342,8 @@ AtDisconnected(y, x, f) ==
        /\ state' = [state EXCEPT ![y] = "XidAnswered"]
        /\ air' = Answered(x, y, XidRsp(Lesser(y, f.m)))
        /\ UNCHANGED <<attempt, modulus, retries, heard, answered, counters>>
-    \/ \* An answer with no request to go with it.
+    \/ \* An answer with no request to go with it.  A UA is errors C and
+       \* D (C4.1), reported and nothing else (ukza-831.96.37).
        /\ f.kind \in {"Ua", "Dm", "XidRsp"}
        /\ air' = Taken(x)
        /\ UNCHANGED <<state, attempt, modulus, retries, heard, answered, counters>>

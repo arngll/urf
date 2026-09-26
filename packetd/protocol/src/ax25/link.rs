@@ -426,6 +426,13 @@ impl Disconnected {
                     (Link::Disconnected(next), out)
                 }
                 ControlField::U {
+                    kind: UnnumberedKind::Ua,
+                    ..
+                } => {
+                    let (next, out) = s.on_ua();
+                    (Link::Disconnected(next), out)
+                }
+                ControlField::U {
                     kind: UnnumberedKind::Xid,
                     ..
                 } if matches!(frame.command_response(), CommandResponse::Command) => {
