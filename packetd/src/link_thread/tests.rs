@@ -2687,3 +2687,60 @@ fn a_writer_that_outruns_the_link_is_made_to_wait() {
     assert_eq!(lt.held_for_transmit(), 1);
     drop(session);
 }
+
+/// A ROSE switch answers a user's link as its far end: the UA comes
+/// from VE7APU through every hop the user named, each marked as
+/// having repeated it, so the user's TNC takes it as VE7APU's answer.
+#[test]
+fn a_users_link_is_answered_as_though_from_its_destination() {
+    let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
+    let (port_tx, port_rx) = crossbeam_channel::unbounded();
+    let mut ports = BTreeMap::new();
+    ports.insert(port::Id::num(1), test_mac(port_tx));
+    let switch = switch::Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
+    let (frame_tx, frame_rx) = crossbeam_channel::unbounded();
+    let frame_tx = FrameTx(frame_tx);
+    let via = [test_id("NJ7P"), test_id("201478")];
+    let mut lt = LinkThread::build(
+        switch::Born {
+            key: (test_id("W1AW"), test_id("VE7APU")),
+            port: port::Id::num(1),
+            inbox: switch::Inbox {
+                frames: frame_rx,
+                attach: crossbeam_channel::never(),
+                control: crossbeam_channel::never(),
+            },
+            link_params: test_link_params(),
+            origin: switch::Origin::Access {
+                route: switch::Route::along(via.iter().rev().copied().collect(), vec![]),
+            },
+            served: switch::Served::Nobody,
+        },
+        switch,
+        Instant::now(),
+    );
+    frame_tx
+        .send(
+            &Frame::command_u(
+                test_id("VE7APU"),
+                test_id("W1AW"),
+                UnnumberedKind::Sabm,
+                Poll::Poll,
+            )
+            .with_digipeaters(&via),
+        )
+        .unwrap();
+    assert!(lt.process_one());
+
+    let mut ua = Frame::response_u(
+        test_id("W1AW"),
+        test_id("VE7APU"),
+        UnnumberedKind::Ua,
+        protocol::ax25::Final::Final,
+    );
+    ua.along(&[(test_id("201478"), true), (test_id("NJ7P"), true)]);
+    assert_eq!(
+        Frame::parse(&port_rx.try_recv().expect("the UA")).unwrap(),
+        ua
+    );
+}

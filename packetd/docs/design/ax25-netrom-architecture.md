@@ -2478,15 +2478,17 @@ first, then the user port.
 ROSE switch takes a frame as a user's link exactly when its own hop is
 next with an address after it (`TakenExactly`), such a frame is neither
 delivered nor retransmitted, and no hop of its own is repeated toward an
-address (`HopsBeforeAnAddressAreNotRepeated`), where the switch as the
-code is now (`digipeat_no_user_access.cfg`) repeats it.  The code
-follows the model in these steps:
+address (`HopsBeforeAnAddressAreNotRepeated`), where a switch without
+the rule (`digipeat_no_user_access.cfg`) repeats it.  The switch's
+routing tests check both rules over every three-hop path
+(`routing_properties_of_user_access`).  The code follows the model in
+these steps:
 
 | Step | Bead | State |
 |------|------|-------|
 | The decision, modeled | ukza-831.96.75.1 | `digipeat.tla` |
-| Uplink: answer a user's link whose path names a ROSE address | ukza-831.96.75.2 | not built |
-| Splice the user's AX.25 link to its ROSE call | ukza-831.96.75.3 | not built |
+| Uplink: answer a user's link whose path names a ROSE address | ukza-831.96.75.2 | built |
+| Splice the user's AX.25 link to its ROSE call | ukza-831.96.75.3 | built |
 | Downlink: put a call for our address or coverage through to the user port | ukza-831.96.75.4 | not built |
 | Insert the caller's DNIC as a digipeater field for a call from another DNIC | ukza-831.96.75.5 | not built |
 
@@ -2500,6 +2502,35 @@ has gone into it; a user whose call is refused before it is up is told
 why before the link is disconnected; data goes each way in order; and
 once either side has ended the other does, where a splice that leaves
 the link up (`rose_splice_leaves_link.cfg`) is found.
+
+The switch does the uplink's routing (`route_ax25`, `user_access`,
+`answer_user`), and only while a ROSE thread takes users' links, which
+is to say while the node has a `rose` block: the run of its hops next in
+line is repeated as usual up to the hop with an address after it, which
+is not.  A SABM, or an XID before one, on that path builds a link keyed
+(user, called) whose frames go back by a `Route` whose hops from the
+switch's on are marked repeated already, so that they reach the user
+as though from the station called, and whose hops before it, the
+user's own digipeaters, are still to repeat.  The link's session goes to
+the ROSE thread as a `UserLink`, with the call the fields ask for
+(`rose::access::Access`: a six-digit national field at the switch's
+own DNIC, or a four-digit DNIC field and then it, and the called side's
+digipeaters after, `FAC_NATIONAL_DIGIS` as Linux sends them,
+`net/rose/rose_subr.c`).  Fields that are no address, or a ROSE thread
+that cannot take the link, are answered DM along the same route.  The
+user's later frames on the path find the link by its key.
+
+The ROSE thread places the user's call as it places a session's, from
+this node's address under the user's callsign and to the called
+callsign at the address, and splices the call's session end to the
+link's (`rose::splice`): what either says goes to the other while it
+takes it, so a slow side slows the other as a slow client does, and a
+side that ends ends the other once all it said has gone.  The user's
+SABM is answered at once; a call that is not put through, refused, out
+of time, its link lost with no alternative left or with no route at
+all, first tells the user one line naming the station called and why,
+`*** Failure with VE7APU: number busy`, as LinBPQ tells a connect that
+failed (`*** Failure with`), and then the link is let go.
 
 ```kdl
 rose {

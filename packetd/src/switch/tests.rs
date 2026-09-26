@@ -2070,3 +2070,251 @@ fn an_owner_is_named_in_lowercase_for_logs_and_metrics() {
     assert_eq!(Owner::Netrom.name(), "netrom");
     assert_eq!(Owner::Rose.to_string(), "rose");
 }
+
+// --- ROSE user access ---
+
+/// NJ7P, a ROSE switch on one port repeating as `setting` says: the
+/// handle, management's commands, what the port sends, and where the
+/// users' links a ROSE thread takes go.
+fn rose_switch(
+    setting: crate::config::Digipeat,
+) -> (
+    Handle,
+    crossbeam_channel::Receiver<Command>,
+    crossbeam_channel::Receiver<Bytes>,
+    crossbeam_channel::Receiver<UserLink>,
+) {
+    let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
+    let (port_tx, port_rx) = crossbeam_channel::unbounded();
+    let mac = port::Mac::for_tests("vhf", test_id("NJ7P"), port_tx)
+        .with_hamaddrs(vec![HamAddr::try_from_callsign("NJ7P").unwrap()])
+        .with_digipeating(setting);
+    let (users_tx, users_rx) = crossbeam_channel::bounded(4);
+    let handle = Handle::new(
+        Arc::new(BTreeMap::from([(VHF, Arc::new(mac))])),
+        test_id("NJ7P"),
+        mgmt_tx,
+    )
+    .with_rose_users(Some(users_tx));
+    (handle, mgmt_rx, port_rx, users_rx)
+}
+
+fn test_ids(calls: &[&str]) -> Vec<station::Id> {
+    calls.iter().map(|call| test_id(call)).collect()
+}
+
+/// A SABM from W1AW to VE7APU through `via`.
+fn user_sabm(via: &[&str]) -> Frame {
+    Frame::command_u(
+        test_id("VE7APU"),
+        test_id("W1AW"),
+        UnnumberedKind::Sabm,
+        protocol::ax25::Poll::Poll,
+    )
+    .with_digipeaters(&test_ids(via))
+}
+
+/// W1AW's link to VE7APU, as the switch keys it.
+const USER_KEY: fn() -> LinkKey = || (test_id("W1AW"), test_id("VE7APU"));
+
+fn rose_address(digits: &str) -> protocol::rose::address::RoseAddress {
+    protocol::rose::address::RoseAddress::parse_str(digits).expect("an address")
+}
+
+/// The link management was asked to build.
+fn born(mgmt_rx: &crossbeam_channel::Receiver<Command>) -> Born {
+    match mgmt_rx.try_recv() {
+        Ok(Command::NewLink(born)) => born,
+        other => panic!("expected a NewLink, got {other:?}"),
+    }
+}
+
+/// A SABM whose next hop is ours with an address after it is answered
+/// as its destination, never repeated: the link's frames go back as
+/// though from VE7APU through every hop the user named, and the
+/// user's link goes to ROSE with the call it asks for (W2VY, The ROSE
+/// X.25 Packet Switch, Addressing; digipeat.tla's TakenExactly and
+/// HopsBeforeAnAddressAreNotRepeated).
+#[test]
+fn a_sabm_through_our_hop_to_an_address_is_answered_as_its_destination() {
+    let (handle, mgmt_rx, port_rx, users_rx) = rose_switch(crate::config::Digipeat::On);
+    handle.route_frame(VHF, &user_sabm(&["NJ7P", "3020", "617385"]).encode());
+
+    assert!(port_rx.try_recv().is_err(), "nothing repeated");
+    let born = born(&mgmt_rx);
+    assert_eq!(born.key, USER_KEY());
+    assert_eq!(
+        born.origin,
+        Origin::Access {
+            route: Route::along(test_ids(&["617385", "3020", "NJ7P"]), vec![]),
+        }
+    );
+    assert!(matches!(born.served, Served::Session(_)));
+    let user = users_rx.try_recv().expect("the user's link goes to ROSE");
+    assert_eq!((user.port, user.key), (VHF, USER_KEY()));
+    assert_eq!(
+        user.access.address(rose_address("3100555001")),
+        rose_address("3020617385")
+    );
+    assert_eq!((user.access.digis, user.digis), (vec![], vec![]));
+}
+
+/// A user's link is answered whatever the port's digipeat setting:
+/// it is not a repeat.
+#[test]
+fn a_users_link_is_answered_whatever_the_ports_digipeat_setting() {
+    let (handle, mgmt_rx, port_rx, users_rx) = rose_switch(crate::config::Digipeat::Off);
+    handle.route_frame(VHF, &user_sabm(&["NJ7P", "201478"]).encode());
+
+    assert!(port_rx.try_recv().is_err(), "nothing sent but by the link");
+    assert_eq!(born(&mgmt_rx).key, USER_KEY());
+    let user = users_rx.try_recv().expect("the user's link goes to ROSE");
+    assert_eq!(
+        user.access.address(rose_address("3100555001")),
+        rose_address("3100201478")
+    );
+}
+
+/// The digipeaters on the user's side come back reversed and still
+/// to repeat; those after the address are the called side's.
+#[test]
+fn the_users_own_digipeaters_are_ahead_of_its_links_frames() {
+    let (handle, mgmt_rx, _port_rx, users_rx) = rose_switch(crate::config::Digipeat::On);
+    let mut sabm = user_sabm(&["W1XX", "NJ7P", "201478", "VE7XX"]);
+    let mut addressed = protocol::ax25::Addressed::parse(&sabm.encode()).unwrap();
+    addressed.digipeat(&[test_id("W1XX")]);
+    sabm = Frame::parse(&addressed.encode()).unwrap();
+    handle.route_frame(VHF, &sabm.encode());
+
+    assert_eq!(
+        born(&mgmt_rx).origin,
+        Origin::Access {
+            route: Route::along(test_ids(&["VE7XX", "201478", "NJ7P"]), test_ids(&["W1XX"])),
+        }
+    );
+    let user = users_rx.try_recv().expect("the user's link goes to ROSE");
+    assert_eq!(user.digis, test_ids(&["W1XX"]));
+    assert_eq!(user.access.digis, test_ids(&["VE7XX"]));
+}
+
+/// With nothing taking users' links, the node does no user access,
+/// and the frame is repeated as any other.
+#[test]
+fn with_nobody_taking_users_links_the_frame_is_repeated() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    handle.route_frame(VHF, &user_sabm(&["NJ7P", "201478"]).encode());
+
+    let repeated = Frame::parse(&port_rx.try_recv().expect("repeated")).unwrap();
+    assert_eq!(
+        repeated.path().hops().collect::<Vec<_>>(),
+        vec![(test_id("NJ7P"), true), (test_id("201478"), false)]
+    );
+    assert!(mgmt_rx.try_recv().is_err(), "no link");
+}
+
+/// Digits after our hop that are no address are still the user's
+/// call, refused: DM, from VE7APU through the user's path.
+#[test]
+fn fields_that_are_no_address_are_refused_along_the_users_path() {
+    let (handle, mgmt_rx, port_rx, users_rx) = rose_switch(crate::config::Digipeat::On);
+    handle.route_frame(VHF, &user_sabm(&["NJ7P", "12"]).encode());
+
+    let mut dm = Frame::response_u(
+        test_id("W1AW"),
+        test_id("VE7APU"),
+        UnnumberedKind::Dm,
+        Final::Final,
+    );
+    dm.along(&[(test_id("12"), true), (test_id("NJ7P"), true)]);
+    assert_eq!(
+        Frame::parse(&port_rx.try_recv().expect("a DM")).unwrap(),
+        dm
+    );
+    assert!(mgmt_rx.try_recv().is_err(), "no link");
+    assert!(users_rx.try_recv().is_err(), "nothing for ROSE");
+}
+
+/// A UI frame through our hop to an address is taken, as the model
+/// has it: neither repeated nor made a link.
+#[test]
+fn a_ui_frame_to_an_address_is_neither_repeated_nor_a_link() {
+    let (handle, mgmt_rx, port_rx, users_rx) = rose_switch(crate::config::Digipeat::On);
+    let ui = Frame::ui(
+        test_id("VE7APU"),
+        test_id("W1AW"),
+        &test_ids(&["NJ7P", "201478"]),
+        protocol::ax25::Pid::NoLayer3,
+        b"hi",
+    );
+    handle.route_frame(VHF, &ui.encode());
+
+    assert!(port_rx.try_recv().is_err(), "not repeated");
+    assert!(mgmt_rx.try_recv().is_err(), "no link");
+    assert!(users_rx.try_recv().is_err(), "nothing for ROSE");
+}
+
+/// What the user sends on its link after the SABM comes the same way,
+/// and reaches the link.
+#[test]
+fn the_users_later_frames_reach_its_link() {
+    let (handle, mgmt_rx, _port_rx, _users_rx) = rose_switch(crate::config::Digipeat::On);
+    handle.route_frame(VHF, &user_sabm(&["NJ7P", "201478"]).encode());
+    let born = born(&mgmt_rx);
+    let _sabm = born.inbox.frames.try_recv().expect("the SABM, queued");
+
+    let disc = Frame::command_u(
+        test_id("VE7APU"),
+        test_id("W1AW"),
+        UnnumberedKind::Disc,
+        protocol::ax25::Poll::Poll,
+    )
+    .with_digipeaters(&test_ids(&["NJ7P", "201478"]));
+    handle.route_frame(VHF, &disc.encode());
+    assert_eq!(
+        born.inbox.frames.try_recv().map(|frame| frame.encode()),
+        Ok(disc.encode())
+    );
+}
+
+/// digipeat.tla's rules for a ROSE switch, over every path of three
+/// hops from our ids, another station's and an address field, each
+/// port repeating: a frame is taken as a user's link exactly when the
+/// run of our hops next in line ends at one with an address after it
+/// (TakenExactly), and no hop of ours with an address after it is ever
+/// repeated (HopsBeforeAnAddressAreNotRepeated).
+#[test]
+fn routing_properties_of_user_access() {
+    let (handle, _mgmt_rx, vhf_rx, uhf_rx) = test_two_port_handle("NJ7P", &["RELAY"], "VK3XX", &[]);
+    let (users_tx, users_rx) = crossbeam_channel::unbounded();
+    let handle = handle.with_rose_users(Some(users_tx));
+    let names = ["NJ7P", "RELAY", "VK3XX", "OTHER", "201478"];
+    let ours = |name: &str| ["NJ7P", "RELAY", "VK3XX"].contains(&name);
+    let digits = |name: &str| name == "201478";
+    for a in names {
+        for b in names {
+            for c in names {
+                let path = [a, b, c];
+                handle.route_frame(VHF, &user_sabm(&path).encode());
+                let run = path.iter().take_while(|name| ours(name)).count();
+                let taken = (0..run).any(|j| path.get(j + 1).is_some_and(|next| digits(next)));
+                assert_eq!(
+                    users_rx.try_recv().is_ok(),
+                    taken,
+                    "{path:?}: taken as a user's link"
+                );
+                for sent in vhf_rx.try_iter().chain(uhf_rx.try_iter()) {
+                    let hops: Vec<(station::Id, bool)> =
+                        Frame::parse(&sent).unwrap().path().hops().collect();
+                    for pair in hops.windows(2) {
+                        let (hop, repeated) = pair[0];
+                        assert!(
+                            !(repeated && ours(&hop.to_string()) && digits(&pair[1].0.to_string())),
+                            "{path:?}: our hop before an address was repeated"
+                        );
+                    }
+                }
+                handle.remove_link(&USER_KEY());
+            }
+        }
+    }
+}

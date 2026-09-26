@@ -76,9 +76,10 @@ pub(crate) struct LinkThread {
     /// up again under it is one that started over, and the session is
     /// told that instead.
     session_connected: bool,
-    /// The digipeaters this link's frames go through, in the order
-    /// they visit them.  Empty for a link with nobody in between.
-    path: Vec<protocol::station::Id>,
+    /// The digipeaters this link's frames go by: what the caller
+    /// named, or, for a link a peer opened, the way its request came,
+    /// the other way about.
+    route: switch::Route,
     /// Whether a text service is what admitted this link, and so
     /// whether it is offered one when the link comes up.  A
     /// neighbor's link was admitted by the network layer and is
@@ -200,7 +201,7 @@ impl LinkThread {
             compression: CompressSession::disabled(),
             pending: Pending::default(),
             session_connected: false,
-            path: born.origin.path(),
+            route: born.origin.route(),
             admitted_by_a_text_service: born.origin.admitted_by_a_text_service(),
         };
         // A link not yet up owes nobody an offer: it makes its own when
@@ -210,17 +211,6 @@ impl LinkThread {
             lt.call();
         }
         lt
-    }
-
-    /// Address a frame through the digipeaters this link goes by.
-    ///
-    /// The path is where the link's frames go: what the caller named,
-    /// or, for a link a peer opened, the way its request came, the
-    /// other way about.
-    fn address_through_path(&self, frame: &mut protocol::ax25::Frame) {
-        if !self.path.is_empty() && frame.digipeaters().is_empty() {
-            frame.through(&self.path);
-        }
     }
 
     /// Whether the link is up: the peer has answered and the windows
@@ -1298,7 +1288,7 @@ impl LinkThread {
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                 control = ?frame.control(), "frame out"
             );
-            self.address_through_path(&mut frame);
+            self.route.address(&mut frame);
             crate::metrics::record_frame_transmitted(&self.port_name);
             self.switch.transmit_on_port(self.port_id, frame.encode());
         }

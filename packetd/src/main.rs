@@ -180,6 +180,7 @@ fn main() -> anyhow::Result<()> {
     // given to the switch before any link is built.
     let (netrom_tap_tx, netrom_tap_rx) = crossbeam_channel::bounded(1024);
     let (rose_tap_tx, rose_tap_rx) = crossbeam_channel::bounded(1024);
+    let (rose_users_tx, rose_users_rx) = crossbeam_channel::bounded(16);
     let switch = switch_over(
         &config,
         &ports,
@@ -187,9 +188,10 @@ fn main() -> anyhow::Result<()> {
         mgmt_tx,
         netrom_tap_tx,
         rose_tap_tx,
+        rose_users_tx,
     );
     let router = router_of(&config, &switch, node_id, netrom_tap_rx)?;
-    let rose = rose_of(&config, &switch, node_id, rose_tap_rx)?;
+    let rose = rose_of(&config, &switch, node_id, rose_tap_rx, rose_users_rx)?;
 
     // Serve the session interface.  Started before the ports, so a
     // daemon that is already waiting can register its listeners before
@@ -289,6 +291,7 @@ fn switch_over(
     mgmt_tx: crossbeam_channel::Sender<switch::Command>,
     netrom_tap_tx: crossbeam_channel::Sender<switch::Tapped>,
     rose_tap_tx: crossbeam_channel::Sender<switch::Tapped>,
+    rose_users_tx: crossbeam_channel::Sender<switch::UserLink>,
 ) -> switch::Handle {
     let switch_ports: BTreeMap<port::Id, Arc<port::Mac>> =
         ports.iter().map(|p| (p.id, Arc::clone(&p.mac))).collect();
@@ -302,6 +305,7 @@ fn switch_over(
         netrom: config.netrom.as_ref().map(|_| netrom_tap_tx),
         rose: config.rose.as_ref().map(|_| rose_tap_tx),
     })
+    .with_rose_users(config.rose.as_ref().map(|_| rose_users_tx))
     .with_rose_neighbors(config.rose.iter().flat_map(|rose| {
         rose.routes
             .iter()
@@ -343,6 +347,7 @@ fn rose_of(
     switch: &switch::Handle,
     node_id: protocol::station::Id,
     tap: crossbeam_channel::Receiver<switch::Tapped>,
+    users: crossbeam_channel::Receiver<switch::UserLink>,
 ) -> anyhow::Result<Layer<rose::Handle>> {
     let Some(rose_config) = &config.rose else {
         return Ok(None);
@@ -356,6 +361,7 @@ fn rose_of(
         max_calls: rose_config.max_calls,
         out_of_order: rose_config.out_of_order,
         random: rose::random_byte,
+        users,
         tap,
     })?))
 }

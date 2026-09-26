@@ -415,6 +415,7 @@ fn rose_setup(
         max_calls: protocol::rose::neighbor::MaxCalls::LINUX,
         out_of_order: rose::OUT_OF_ORDER,
         random: || 0,
+        users: crossbeam_channel::never(),
         tap,
     }
 }

@@ -21,6 +21,7 @@ use protocol::ax25::frame::UnnumberedKind;
 use protocol::ax25::link::Link;
 use protocol::ax25::state::LinkContext;
 use protocol::netrom::routing::Via;
+use protocol::rose::access::is_address_field;
 use protocol::station;
 
 use crate::listener::Listeners;
@@ -272,8 +273,58 @@ pub(crate) enum Origin {
         via: Vec<station::Id>,
         admitted: Admitted,
     },
+    /// A user called a ROSE address through this node, a ROSE switch,
+    /// which answers the link as its far end (W2VY, "The ROSE X.25
+    /// Packet Switch", Addressing): its frames go back by `route`.
+    /// The link is ROSE's from birth.
+    Access { route: Route },
     /// We are calling out, through these digipeaters if any.
     Outbound { via: Vec<station::Id> },
+}
+
+/// The digipeaters a link's frames go by, each with whether they go
+/// out as having repeated it already, as a ROSE switch answering a
+/// user's link as its far end sends them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Route {
+    hops: Vec<(station::Id, bool)>,
+}
+
+impl Route {
+    /// Through `ahead`, none repeated yet.
+    pub(crate) fn through(ahead: Vec<station::Id>) -> Self {
+        Self::along(vec![], ahead)
+    }
+
+    /// As though through `repeated` already, then through `ahead`.
+    pub(crate) fn along(repeated: Vec<station::Id>, ahead: Vec<station::Id>) -> Self {
+        let repeated = repeated.into_iter().map(|id| (id, true));
+        let ahead = ahead.into_iter().map(|id| (id, false));
+        Self {
+            hops: repeated.chain(ahead).collect(),
+        }
+    }
+
+    /// Address `frame` by this route, unless it names its own
+    /// digipeaters.
+    pub(crate) fn address(&self, frame: &mut protocol::ax25::Frame) {
+        if frame.digipeaters().is_empty() {
+            frame.along(&self.hops);
+        }
+    }
+}
+
+/// A user's link a ROSE switch answered as its far end, for the ROSE
+/// thread: where it is, the call the user asks for, the digipeaters
+/// between the user and this node in the order the user's frames
+/// visit them, and the session's end of the link.
+pub(crate) struct UserLink {
+    pub(crate) port: port::Id,
+    /// The link, as the switch keys it: (user, called).
+    pub(crate) key: LinkKey,
+    pub(crate) access: protocol::rose::access::Access,
+    pub(crate) digis: Vec<station::Id>,
+    pub(crate) session: session::Session,
 }
 
 /// What admits a link a peer opened to a station ID something here
@@ -312,14 +363,14 @@ pub(crate) enum Admitted {
 }
 
 impl Origin {
-    /// The digipeaters our frames on this link go through, in the
-    /// order they visit them.
-    pub(crate) fn path(&self) -> Vec<station::Id> {
+    /// The route our frames on this link go by.
+    pub(crate) fn route(&self) -> Route {
         match self {
             // A peer's path is the way its frames came, so ours go
             // back along it the other way about.
-            Self::Inbound { via, .. } => via.iter().rev().copied().collect(),
-            Self::Outbound { via } => via.clone(),
+            Self::Inbound { via, .. } => Route::through(via.iter().rev().copied().collect()),
+            Self::Access { route } => route.clone(),
+            Self::Outbound { via } => Route::through(via.clone()),
         }
     }
 
@@ -481,6 +532,9 @@ struct Shared {
     /// registered is refused rather than answered.
     listeners: Listeners,
     taps: Taps,
+    /// Where the links of users calling a ROSE address through this
+    /// node go, when it is a ROSE switch taking them.
+    rose_users: Option<Sender<UserLink>>,
     /// Who wants the datagrams heard on the air.
     datagrams: crate::datagram::Subscribers,
     /// Who is watching frames pass and stations heard.
@@ -522,6 +576,7 @@ impl Handle {
                 monitor: crate::monitor::Subscribers::default(),
                 acks: Arc::new(crate::acks::Awaited::default()),
                 neighbors: Arc::new(RwLock::new(Neighbors::default())),
+                rose_users: None,
             }),
             mgmt,
         }
@@ -552,6 +607,13 @@ impl Handle {
     pub(crate) fn with_taps(mut self, taps: Taps) -> Self {
         // At startup, before any clone, so nothing is copied.
         Arc::make_mut(&mut self.shared).taps = taps;
+        self
+    }
+
+    /// Where users' links to a ROSE address through this node go: the
+    /// ROSE thread, which places their calls.  Set before any clone.
+    pub(crate) fn with_rose_users(mut self, users: Option<Sender<UserLink>>) -> Self {
+        Arc::make_mut(&mut self.shared).rose_users = users;
         self
     }
 
@@ -855,6 +917,10 @@ impl Handle {
     fn route_ax25(&self, port_id: port::Id, mut frame: protocol::ax25::Addressed) {
         let ui = matches!(frame.unnumbered(), Some(UnnumberedKind::Ui));
         let last_hop = self.repeat(port_id, &mut frame, ui);
+        if let Some(at) = self.user_access(&frame) {
+            self.answer_user(port_id, frame, at, ui);
+            return;
+        }
 
         let path_done = frame.path_complete();
         // For us on the port that heard it, when that port answers to
@@ -900,7 +966,9 @@ impl Handle {
     /// Mark repeated every hop of ours next in line in a frame heard on
     /// `hearing`, when that port repeats a frame of its kind, and say
     /// which hop was last: consecutive hops that belong to any of our
-    /// ports are consumed without intermediate RF transmission.
+    /// ports are consumed without intermediate RF transmission.  A hop
+    /// of ours a user calls a ROSE address through is not repeated but
+    /// answered ([`Handle::user_access`]).
     fn repeat(
         &self,
         hearing: port::Id,
@@ -912,7 +980,122 @@ impl Handle {
         } else {
             &[]
         };
-        std::iter::from_fn(|| frame.digipeat(ours)).last()
+        std::iter::from_fn(|| {
+            if self.user_access(frame).is_some() {
+                return None;
+            }
+            frame.digipeat(ours)
+        })
+        .last()
+    }
+
+    /// Where in `frame`'s path a user calls a ROSE address through this
+    /// node, if one does: the next unrepeated hop, when it is one of
+    /// ours, a field of digits follows it, and a ROSE thread takes
+    /// users' links (W2VY, "The ROSE X.25 Packet Switch", Addressing;
+    /// `UserAccess` in digipeat.tla).
+    fn user_access(&self, frame: &protocol::ax25::Addressed) -> Option<usize> {
+        self.shared.rose_users.as_ref()?;
+        let hops: Vec<(station::Id, bool)> = frame.path().hops().collect();
+        let next = hops.iter().position(|(_, repeated)| !repeated)?;
+        let ours = self.shared.all_ids.contains(&hops[next].0);
+        let address = hops
+            .get(next + 1)
+            .is_some_and(|(field, _)| is_address_field(field));
+        (ours && address).then_some(next)
+    }
+
+    /// A frame of a user calling a ROSE address through our hop at `at`
+    /// in its path, answered as its destination and never repeated.  A
+    /// UI frame belongs to no link.  The rest go to the user's link,
+    /// whose frames go back as though from the destination through
+    /// every hop from ours on, and then back through the user's own
+    /// digipeaters: a request to open one builds it for the ROSE
+    /// thread with the call it asks for, and what no link takes is
+    /// answered DM that way.
+    fn answer_user(
+        &self,
+        port_id: port::Id,
+        frame: protocol::ax25::Addressed,
+        at: usize,
+        ui: bool,
+    ) {
+        if ui {
+            self.publish_ui(port_id, &frame);
+            return;
+        }
+        let key = (*frame.src_id(), *frame.dst_id());
+        let mac = &self.shared.ports[&port_id];
+        if let Some(link) = self.lookup_link(&key) {
+            self.dispatch_to_link(port_id, mac, key, Some(link), frame);
+            return;
+        }
+        let hops = frame.digipeaters();
+        let ours_from = hops[..at]
+            .iter()
+            .rposition(|hop| !self.shared.all_ids.contains(hop))
+            .map_or(0, |last| last + 1);
+        let (users_side, ours_on) = hops.split_at(ours_from);
+        let route = Route::along(
+            ours_on.iter().rev().copied().collect(),
+            users_side.iter().rev().copied().collect(),
+        );
+        let opens = is_connection_request(&frame) && !Self::refuses_v22(mac, &key, &frame);
+        match protocol::rose::access::Access::parse(&hops[at + 1..]) {
+            Ok(access) if opens => {
+                let digis = users_side.to_vec();
+                self.open_user_link(port_id, mac, frame, &route, access, digis);
+            }
+            _ => self.refuse_along(port_id, mac, key, frame, &route),
+        }
+    }
+
+    /// Build a user's link for the ROSE thread, which is handed its
+    /// session, the call `access` asks for and the user's `digis`;
+    /// refused along `route` when the ROSE thread cannot take it or
+    /// there is no room for another link.
+    fn open_user_link(
+        &self,
+        port_id: port::Id,
+        mac: &port::Mac,
+        frame: protocol::ax25::Addressed,
+        route: &Route,
+        access: protocol::rose::access::Access,
+        digis: Vec<station::Id>,
+    ) {
+        let (attachment, session) = session::attach();
+        let key = (*frame.src_id(), *frame.dst_id());
+        let user = UserLink {
+            port: port_id,
+            key,
+            access,
+            digis,
+            session,
+        };
+        let taken = self
+            .shared
+            .rose_users
+            .as_ref()
+            .is_some_and(|users| users.try_send(user).is_ok());
+        if !taken {
+            warn!(port = %mac.name(), remote = %key.0, local = %key.1,
+                "ROSE is not taking users' links; refusing");
+            self.refuse_along(port_id, mac, key, frame, route);
+            return;
+        }
+        let refused = self.open_inbound(
+            port_id,
+            mac,
+            key,
+            frame,
+            Origin::Access {
+                route: route.clone(),
+            },
+            Served::Session(attachment),
+        );
+        if let Some(frame) = refused {
+            self.refuse_along(port_id, mac, key, frame, route);
+        }
     }
 
     /// The port a frame heard on `hearing`, whose last hop repeated
@@ -1170,7 +1353,7 @@ impl Handle {
         // here, before any listener is told of a call and before a
         // thread is built to refuse it.  The rule is the link's; the
         // switch only asks it early.
-        if asks_for_v22(frame) && !Self::link_params_for(mac, key).version.speaks_v22() {
+        if Self::refuses_v22(mac, key, frame) {
             tracing::debug!(
                 port = %mac.name(), remote = %key.0, local = %key.1,
                 "SABME from a peer we speak v2.0 to — refusing"
@@ -1206,7 +1389,10 @@ impl Handle {
     }
 
     /// Open the link an admitted request asks for: a table entry, the
-    /// request's own frame queued first, and a thread asked for.
+    /// request's own frame queued first, and a thread asked for.  No
+    /// session yet: the link offers one to the listener when its first
+    /// text frame arrives, and a link that only moves NET/ROM needs
+    /// none.
     fn open_link(
         &self,
         port_id: port::Id,
@@ -1217,6 +1403,25 @@ impl Handle {
     ) {
         // The way the request came is the way our frames go back.
         let via = frame.digipeaters();
+        let origin = Origin::Inbound { via, admitted };
+        if let Some(frame) = self.open_inbound(port_id, mac, key, frame, origin, Served::Nobody) {
+            self.answer_disconnected(port_id, mac, key, frame);
+        }
+    }
+
+    /// Open the link a peer's request asks for, as `origin` says, for
+    /// `served`: a table entry, the request queued first, and a thread
+    /// asked for.  The request back when the table has no room for
+    /// another link, for the caller to refuse.
+    fn open_inbound(
+        &self,
+        port_id: port::Id,
+        mac: &port::Mac,
+        key: LinkKey,
+        frame: protocol::ax25::Addressed,
+        origin: Origin,
+        served: Served,
+    ) -> Option<protocol::ax25::Addressed> {
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
         let (entry, attach_rx, control_rx) = LinkEntry::new(port_id, link_tx.clone());
 
@@ -1226,7 +1431,7 @@ impl Handle {
                 if let Err(e) = existing.tx.try_send(frame) {
                     warn!(port = %mac.name(), error = %e, "link channel full or disconnected");
                 }
-                return;
+                return None;
             }
             InsertOutcome::AtCapacity => {
                 warn!(
@@ -1234,16 +1439,11 @@ impl Handle {
                     max = self.shared.max_links,
                     "link count at limit — rejecting new connection"
                 );
-                self.answer_disconnected(port_id, mac, key, frame);
-                return;
+                return Some(frame);
             }
             InsertOutcome::Inserted => {}
         }
 
-        // We inserted a new placeholder — queue the initial frame
-        // and request link thread creation.  No session yet: the link
-        // offers one to the listener when its first text frame
-        // arrives, and a link that only moves NET/ROM needs none.
         let _ = link_tx.try_send(frame);
         self.request_new_link(Born {
             key,
@@ -1254,9 +1454,10 @@ impl Handle {
                 control: control_rx,
             },
             link_params: Self::link_params_for(mac, &key),
-            origin: Origin::Inbound { via, admitted },
-            served: Served::Nobody,
+            origin,
+            served,
         });
+        None
     }
 
     /// The negotiated parameters a link with `key` starts from.
@@ -1288,6 +1489,19 @@ impl Handle {
         key: LinkKey,
         frame: protocol::ax25::Addressed,
     ) {
+        self.refuse_along(port_id, mac, key, frame, &Route::default());
+    }
+
+    /// Answer a frame no link will take as [`Handle::answer_disconnected`]
+    /// does, the answer going by `route`.
+    fn refuse_along(
+        &self,
+        port_id: port::Id,
+        mac: &port::Mac,
+        key: LinkKey,
+        frame: protocol::ax25::Addressed,
+        route: &Route,
+    ) {
         let params = Self::link_params_for(mac, &key);
         let mut ctx = params.context(&key);
         let frame = match frame.into_frame(ctx.modulus()) {
@@ -1301,11 +1515,18 @@ impl Handle {
             }
         };
         let effects = Link::answer_disconnected(&mut ctx, frame);
-        for reply in effects.transmit {
+        for mut reply in effects.transmit {
+            route.address(&mut reply);
             self.transmit_on_port(port_id, reply.encode());
         }
         // A UI frame's data was published as a datagram when it was
         // heard; only the answer to its poll is the link's business.
+    }
+
+    /// Whether a link with `key` would refuse `frame`: a SABME from a
+    /// peer this station speaks v2.0 to.
+    fn refuses_v22(mac: &port::Mac, key: &LinkKey, frame: &protocol::ax25::Addressed) -> bool {
+        asks_for_v22(frame) && !Self::link_params_for(mac, key).version.speaks_v22()
     }
 
     /// Call `remote` as `local`, building the link for it.

@@ -427,3 +427,13 @@ fn an_lci_displays_as_its_number() {
     assert_eq!(format!("{lci}"), "1443");
     assert_eq!(format!("{lci:?}"), "Lci(1443)");
 }
+
+/// A cause reads as X.25 names it, and one it does not name as its
+/// code.
+#[test]
+fn a_cause_reads_as_x25_names_it() {
+    assert_eq!(Cause::NotObtainable.to_string(), "not obtainable");
+    assert_eq!(Cause::NumberBusy.to_string(), "number busy");
+    assert_eq!(Cause::ShipAbsent.to_string(), "ship absent");
+    assert_eq!(Cause::Other(0x07).to_string(), "cause 0x07");
+}

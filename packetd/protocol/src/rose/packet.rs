@@ -183,6 +183,31 @@ pub enum Cause {
     Other(u8),
 }
 
+/// The causes X.25 names, by code, as a person reads them.
+const CAUSE_NAMES: [(u8, &str); 10] = [
+    (0x00, "DTE originated"),
+    (0x01, "number busy"),
+    (0x03, "invalid facility request"),
+    (0x05, "network congestion"),
+    (0x09, "out of order"),
+    (0x0B, "access barred"),
+    (0x0D, "not obtainable"),
+    (0x11, "remote procedure error"),
+    (0x13, "local procedure error"),
+    (0x39, "ship absent"),
+];
+
+/// A cause as X.25 names it, and one it does not name as its code.
+impl fmt::Display for Cause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let code = u8::from(*self);
+        match CAUSE_NAMES.iter().find(|(named, _)| *named == code) {
+            Some((_, name)) => f.write_str(name),
+            None => write!(f, "cause {code:#04X}"),
+        }
+    }
+}
+
 impl Cause {
     fn from_byte(b: u8) -> Self {
         Self::from(b)

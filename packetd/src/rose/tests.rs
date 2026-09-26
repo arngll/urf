@@ -41,6 +41,7 @@ fn setup_at(
         max_calls: protocol::rose::neighbor::MaxCalls::LINUX,
         out_of_order: super::OUT_OF_ORDER,
         random: || 0xA5,
+        users: crossbeam_channel::never(),
         tap,
     };
     (setup, switch, tap_tx)
@@ -1094,4 +1095,213 @@ fn an_out_of_order_mark_is_reckoned_from_the_step_time() {
     let third = call_request(lci(5), "2080123456", "W1AW");
     l.sends(&mut rose, &third);
     assert_eq!(r.heard(), vec![switched(&third, lci(1))]);
+}
+
+// --- users calling through this switch ---
+
+/// Step `rose` at its own time on what its sessions ask, until they
+/// ask nothing more: its tap and commands have nobody behind them here.
+fn settle(rose: &mut super::Rose) {
+    use crate::served::Serving;
+    loop {
+        rose.tend();
+        let asked: Vec<_> = rose
+            .requests(|_| true)
+            .into_iter()
+            .filter_map(|(key, rx)| match rx.try_recv() {
+                Ok(request) => Some((key, Ok(request))),
+                Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    Some((key, Err(crate::session::Gone)))
+                }
+                Err(crossbeam_channel::TryRecvError::Empty) => None,
+            })
+            .collect();
+        if asked.is_empty() {
+            return;
+        }
+        for (key, request) in asked {
+            let now = rose.now;
+            rose.step(crate::served::Picked::Session(key, request), now);
+        }
+    }
+}
+
+/// W1AW's link to VE7APU through this switch, asking for `fields`
+/// after the switch's hop, handed to `rose`: the link thread's end of
+/// the user's link.
+fn user_calls(rose: &mut super::Rose, fields: &[&str]) -> crate::session::Attachment {
+    let (users_tx, users_rx) = crossbeam_channel::bounded(1);
+    rose.users = users_rx;
+    let (link, session) = crate::session::attach();
+    let fields: Vec<station::Id> = fields
+        .iter()
+        .map(|field| station::Id::try_from(*field).expect("a field"))
+        .collect();
+    users_tx
+        .send(crate::switch::UserLink {
+            port: crate::port::Id::num(1),
+            key: (
+                station::Id::try_from("W1AW").expect("a station"),
+                station::Id::try_from("VE7APU").expect("a station"),
+            ),
+            access: protocol::rose::access::Access::parse(&fields).expect("an address"),
+            digis: vec![station::Id::try_from("W1XX").expect("a station")],
+            session,
+        })
+        .expect("the ROSE thread takes it");
+    settle(rose);
+    link
+}
+
+/// What the ROSE thread asked of the user's link since last asked.
+fn asked_of_the_link(link: &crate::session::Attachment) -> Vec<crate::session::Request> {
+    link.requests().try_iter().collect()
+}
+
+fn text(data: &str) -> crate::session::Request {
+    crate::session::Request::Data {
+        pid: protocol::ax25::Pid::NoLayer3,
+        data: bytes::Bytes::copy_from_slice(data.as_bytes()),
+    }
+}
+
+fn data(ns: u8, nr: u8, piece: &'static [u8]) -> PacketBody {
+    let seq = |n| protocol::seq::Seq::new(n, protocol::seq::Mod8).expect("a number");
+    PacketBody::Data {
+        ns: seq(ns),
+        nr: seq(nr),
+        q: false,
+        more: false,
+        data: bytes::Bytes::from_static(piece),
+    }
+}
+
+/// A user's link through this switch places the call it asks for, as
+/// the user at this node's address, the called station at the
+/// address named, each with the digipeaters on its side; what either
+/// end says goes to the other.
+#[test]
+fn a_users_link_is_spliced_to_the_call_it_asks_for() {
+    let (mut rose, _l, r) = switching();
+    let link = user_calls(&mut rose, &["651002"]);
+    let facilities = Facilities {
+        called: Party {
+            address: address(THERE),
+            call: station::Id::try_from("VE7APU").expect("a station"),
+            digis: vec![],
+        },
+        calling: Party {
+            address: address(HERE),
+            call: station::Id::try_from("W1AW").expect("a station"),
+            digis: vec![station::Id::try_from("W1XX").expect("a station")],
+        },
+        rand: Some(0x00A5),
+        failed: None,
+    };
+    assert_eq!(
+        r.heard(),
+        vec![on(
+            lci(1),
+            PacketBody::CallRequest {
+                dest: address(THERE),
+                src: address(HERE),
+                facilities: facilities.encode().into(),
+            }
+        )]
+    );
+
+    link.deliver(crate::session::Received::Connected).unwrap();
+    link.deliver(crate::session::Received::Data {
+        pid: protocol::ax25::Pid::NoLayer3,
+        data: bytes::Bytes::from_static(b"hi"),
+    })
+    .unwrap();
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    settle(&mut rose);
+    assert_eq!(r.heard(), vec![on(lci(1), data(0, 0, b"hi"))]);
+
+    r.sends(&mut rose, &on(lci(1), data(0, 1, b"73")));
+    settle(&mut rose);
+    assert_eq!(asked_of_the_link(&link), vec![text("73")]);
+}
+
+/// A user whose call is refused is told why, naming the station it
+/// called, and then its link is let go.
+#[test]
+fn a_user_whose_call_is_refused_is_told_why_before_its_link_goes() {
+    let (mut rose, _l, r) = switching();
+    let link = user_calls(&mut rose, &["651002"]);
+    let _ = r.heard();
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::NumberBusy)));
+    settle(&mut rose);
+    assert_eq!(
+        asked_of_the_link(&link),
+        vec![
+            text("*** Failure with VE7APU: number busy\r"),
+            crate::session::Request::Disconnect
+        ]
+    );
+}
+
+/// A user asking for an address no route reaches is told so at once.
+#[test]
+fn a_user_calling_an_address_no_route_reaches_is_told_so() {
+    let (mut rose, _l, r) = switching();
+    let link = user_calls(&mut rose, &["3100", "555001"]);
+    assert_eq!(r.heard(), vec![]);
+    assert_eq!(
+        asked_of_the_link(&link),
+        vec![
+            text("*** Failure with VE7APU: not obtainable\r"),
+            crate::session::Request::Disconnect
+        ]
+    );
+}
+/// A user that hangs up with nothing written has its call cleared at
+/// once, accepted or not.
+#[test]
+fn a_user_that_hangs_up_has_its_call_cleared() {
+    let (mut rose, _l, r) = switching();
+    let link = user_calls(&mut rose, &["651002"]);
+    let _ = r.heard();
+    link.send_closed(crate::session::Closed::Normal);
+    settle(&mut rose);
+    assert_eq!(
+        r.heard(),
+        vec![on(lci(1), clear_request(Cause::DteOriginated))]
+    );
+}
+
+/// A user that hangs up having written something has its call cleared
+/// only once the far end has taken what it wrote.
+#[test]
+fn a_user_that_hangs_up_is_cleared_after_what_it_wrote() {
+    let (mut rose, _l, r) = switching();
+    let link = user_calls(&mut rose, &["651002"]);
+    let _ = r.heard();
+    link.deliver(crate::session::Received::Data {
+        pid: protocol::ax25::Pid::NoLayer3,
+        data: bytes::Bytes::from_static(b"hi"),
+    })
+    .unwrap();
+    link.send_closed(crate::session::Closed::Normal);
+    settle(&mut rose);
+    assert_eq!(r.heard(), vec![], "the goodbye waits for CALL ACCEPTED");
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    settle(&mut rose);
+    assert_eq!(r.heard(), vec![on(lci(1), data(0, 0, b"hi"))]);
+    r.sends(
+        &mut rose,
+        &on(
+            lci(1),
+            PacketBody::Rr {
+                nr: protocol::seq::Seq::new(1, protocol::seq::Mod8).unwrap(),
+            },
+        ),
+    );
+    settle(&mut rose);
+    assert_eq!(
+        r.heard(),
+        vec![on(lci(1), clear_request(Cause::DteOriginated))]
+    );
 }

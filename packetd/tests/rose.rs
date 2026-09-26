@@ -668,3 +668,109 @@ fn every_clear_reaches_the_neighbor_when_many_calls_let_go_at_once() {
         three.logs()
     );
 }
+
+/// A user with a plain TNC, W1AW, calls N7LEM-9 at A's address through
+/// B, a ROSE switch, as W2VY's switches are called: `C N7LEM-9 V
+/// VK2DOT,<address>` (W2VY, "The ROSE X.25 Packet Switch", 1989,
+/// Addressing).  B answers the link as N7LEM-9, places the call to the
+/// address, and splices the two; the user hears A's listener, and A's
+/// listener the user.
+fn a_user_calls_through_a_switch(fields: &[&str]) {
+    let dir = log_dir();
+    let bins = bins();
+    let ether = Ether::start(&bins, &dir, &["2m"]);
+    let a = Ukza::start(
+        &bins,
+        &dir,
+        "a",
+        &paired("N7LEM", &ether.at, "2080000001", "VK2DOT", "2080000002"),
+    );
+    let _b = Ukza::start(
+        &bins,
+        &dir,
+        "b",
+        &paired("VK2DOT", &ether.at, "2080000002", "N7LEM", "2080000001"),
+    );
+    let user = Ukza::start(
+        &bins,
+        &dir,
+        "user",
+        &Station::new("W1AW", &ether.at).port_with("vhf", "2m", "t1 2000\nt2 500\nt3 2000\nn2 3"),
+    );
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime.block_on(listening(
+        &a.sessions.url(),
+        usession::listen_request::Listen::Rose(usession::RoseListen { address: None }),
+    ));
+    let server = runtime.spawn(serve_circuit(
+        listener,
+        "hello from NODEA",
+        "hello from the user",
+        usession::Protocol::Rose,
+        Some("vhf"),
+        Some(station("W1AW")),
+    ));
+
+    let mut args = vec![
+        "N7LEM-9",
+        "--from",
+        "W1AW",
+        "--protocol",
+        "ax25",
+        "--port",
+        "vhf",
+    ];
+    for field in std::iter::once("VK2DOT").chain(fields.iter().copied()) {
+        args.extend(["--via", field]);
+    }
+    let sessions = user.sessions.url();
+    args.extend([
+        "--sessions",
+        &sessions,
+        "--send",
+        "hello from the user",
+        "--seconds",
+        "15",
+    ]);
+    let (_, stdout, stderr) = bins.place_call(&args);
+    let logs = || {
+        format!(
+            "A:\n{}\nB:\n{}\nuser:\n{}",
+            tail(&dir.join("a.log")),
+            tail(&dir.join("b.log")),
+            tail(&dir.join("user.log"))
+        )
+    };
+    assert!(
+        stderr.contains("connected to N7LEM-9"),
+        "the switch did not answer the user's link:\nstdout: {stdout}\nstderr: {stderr}\n{}",
+        logs()
+    );
+    assert!(
+        stdout.contains("hello from NODEA"),
+        "the listener's greeting did not reach the user:\nstdout: {stdout}\nstderr: {stderr}\n{}",
+        logs()
+    );
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(20), server)
+            .await
+            .expect("the listener should finish")
+            .unwrap();
+    });
+    let a_log = plain(&std::fs::read_to_string(dir.join("a.log")).unwrap());
+    assert!(
+        a_log.contains("ROSE: call taken") && a_log.contains("called_call=N7LEM-9"),
+        "A did not take a call for N7LEM-9:\n{}",
+        logs()
+    );
+}
+
+#[test]
+fn a_user_calling_a_national_address_through_a_switch_reaches_the_listener_there() {
+    a_user_calls_through_a_switch(&["000001"]);
+}
+
+#[test]
+fn a_user_calling_an_address_with_its_dnic_through_a_switch_reaches_the_listener_there() {
+    a_user_calls_through_a_switch(&["2080", "000001"]);
+}

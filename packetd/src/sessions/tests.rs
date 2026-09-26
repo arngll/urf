@@ -247,6 +247,7 @@ async fn rose_engine(call: &str, address: &str, routes: Vec<(&str, &str)>) -> En
         max_calls: protocol::rose::neighbor::MaxCalls::default(),
         out_of_order: crate::rose::OUT_OF_ORDER,
         random: || 0,
+        users: crossbeam_channel::never(),
         tap: tap_rx,
     })
     .unwrap();
