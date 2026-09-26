@@ -2490,6 +2490,17 @@ follows the model in these steps:
 | Downlink: put a call for our address or coverage through to the user port | ukza-831.96.75.4 | not built |
 | Insert the caller's DNIC as a digipeater field for a call from another DNIC | ukza-831.96.75.5 | not built |
 
+The splice of the user's link to its call is modeled in
+`docs/formal/rose_splice.tla`, checked with TLC for the uplink
+(`rose_splice_uplink.cfg`) and the downlink (`rose_splice_downlink.cfg`):
+a held call is accepted only while the link to its user is up, where a
+splice that accepts it early (`rose_splice_accepts_early.cfg`) is found;
+the call is cleared for the user's link only once all the user wrote
+has gone into it; a user whose call is refused before it is up is told
+why before the link is disconnected; data goes each way in order; and
+once either side has ended the other does, where a splice that leaves
+the link up (`rose_splice_leaves_link.cfg`) is found.
+
 ```kdl
 rose {
     address "2080931214"
