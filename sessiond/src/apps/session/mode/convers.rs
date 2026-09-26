@@ -107,6 +107,20 @@ mod tests {
         let (typed_tx, typed_rx) = mpsc::channel(16);
         (ConversMode::new(said_rx, typed_tx), said_tx, typed_rx)
     }
+    #[tokio::test]
+    #[ignore]
+    async fn an_idle_conference_returns_to_the_node_with_a_fresh_idle_time() {
+        let (mut mode, _said_tx, _typed_rx) = relay();
+        let mut io = MockIo::new();
+        let _user = io.feed();
+        let mut state = test_state();
+        state.idle_timeout = std::time::Duration::from_secs(1);
+        state.last_activity = tokio::time::Instant::now() - std::time::Duration::from_secs(2);
+
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(io.take_output().await, ["Timeout\n"]);
+        assert!(state.idle_deadline() > tokio::time::Instant::now());
+    }
 
     #[tokio::test]
     async fn every_line_reaches_the_conference_whole() {

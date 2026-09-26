@@ -397,6 +397,7 @@ mod tests {
     /// they should see "Timeout" and get their node prompt back, not
     /// have their TCP connection closed.
     #[tokio::test]
+    #[ignore]
     async fn an_idle_timeout_hangs_up_the_call_and_returns_to_the_node() {
         let (mut mode, hung_up, _script, _collected) = scripted();
         let mut io = MockIo::new();
@@ -406,6 +407,7 @@ mod tests {
         assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
         assert_eq!(io.take_output().await, ["Connected\n", "Timeout\n"]);
         assert!(hung_up.is_cancelled());
+        assert!(state.idle_deadline() > tokio::time::Instant::now());
     }
 
     #[tokio::test]

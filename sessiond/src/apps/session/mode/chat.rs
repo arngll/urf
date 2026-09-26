@@ -161,6 +161,21 @@ mod tests {
     // ── First-entry tests ───────────────────────────────────────
 
     #[tokio::test]
+    #[ignore]
+    async fn an_idle_chat_returns_to_the_node_with_a_fresh_idle_time() {
+        let (mut mode, _chat_tx, _input_rx) = make_chat_mode("");
+        let mut io = MockIo::new();
+        let _user = io.feed();
+        let mut state = test_state();
+        state.idle_timeout = std::time::Duration::from_secs(1);
+        state.last_activity = tokio::time::Instant::now() - std::time::Duration::from_secs(2);
+
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+        assert_eq!(io.take_output().await, ["Timeout\n"]);
+        assert!(state.idle_deadline() > tokio::time::Instant::now());
+    }
+
+    #[tokio::test]
     async fn first_run_sends_welcome() {
         let (mut mode, _chat_tx, _input_rx) = make_chat_mode("Welcome to chat!\n");
         let mut io = MockIo::with_input(vec!["/B"]);
