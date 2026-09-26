@@ -5,7 +5,7 @@
 //! Uses [`DbActor`] to dispatch SQL operations on a
 //! dedicated thread.  The `do_*` helper functions contain the actual SQL logic.
 //!
-//! HADR (History-Assisted Dynamic Routing) tracks forwarding performance per
+//! HADR (Historical Adaptive Dynamic Routing) tracks forwarding performance per
 //! destination/partner pair and uses EWMA-smoothed RTT, success rate, and hop
 //! count to auto-select the best forwarding partner.
 
