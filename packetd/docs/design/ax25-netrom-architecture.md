@@ -711,12 +711,17 @@ polls the same way and takes only a *response* with F set as its
 own recovery.  Without this two nodes that lose a frame at the same
 time stay in timer recovery for good, each polling the other.  On a
 DAMA slave port a master's first frame on the link ends recovery
-too (see DAMA slave, below).  The
-response that ends recovery with frames still unacknowledged sends
-them again from V(A), the SDL's "invoke retransmission", with T1
-running on them (`TimerRecovery::on_final_response`); without that
-an I-frame lost on the air was never sent again, and the link polled
-for good, which the lossy ether found.  It found two more: a session
+too (see DAMA slave, below).  That response ends recovery only
+where it leaves nothing unacknowledged, and only then does the retry
+count start over (SDL C4.5b).  Where frames are still
+unacknowledged it sends them again from V(A), the SDL's "invoke
+retransmission", with T1 running on them, and recovery goes on
+(`TimerRecovery::on_final_response`), so a peer that answers every
+enquiry and acknowledges nothing is given up on at N2; one whose
+N(R) names a frame never sent is error J, and recovery goes on.
+Without the retransmission an I-frame lost on the air was never sent
+again, and the link polled for good, which the lossy ether found.
+It found two more: a session
 hanging up while the link was recovering sent no DISC, since only
 Connected answered the request, and the peer's DM to a link we
 thought up was ignored, so the link polled a station that had none

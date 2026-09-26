@@ -616,24 +616,30 @@ T1Expired ==
                     delivered>>
     /\ UNCHANGED rejects
 
-\* Final response (RR/RNR with F=1): recover to Connected.
-\* Processes N(R) for partial or full ack, and RNR sets TxBusy.
-\* What is still unacknowledged after that goes again from V(A):
-\* the SDL's "invoke retransmission", into the outbox.
+\* Final response (RR/RNR with F=1): its N(R) is taken, and RNR sets
+\* TxBusy.  Nothing left unacknowledged ends recovery and the retry
+\* count starts over; something left goes again from V(A), the SDL's
+\* "invoke retransmission", into the outbox, and recovery goes on
+\* (SDL C4.5b).  An N(R) outside the window is error J and changes
+\* nothing the model holds.
 FinalResponse ==
     /\ link_state = "TimerRecovery"
     /\ total_events < MaxFrames
     /\ \E nr \in 0..(Modulus - 1) :
-        /\ IF NrInWindow(nr, tx_low, tx_high) /\ nr # tx_low
+        /\ NrInWindow(nr, tx_low, tx_high)
+        /\ IF nr # tx_low
            THEN TxAckUpTo(nr) /\ rejects' = 0
            ELSE UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, rejects>>
         \* Non-deterministic: RR (clear TxBusy) or RNR (set TxBusy).
         /\ \E is_rnr \in BOOLEAN :
             flow_state' = IF is_rnr THEN SetTxBusy(flow_state)
                           ELSE ClearTxBusy(flow_state)
-    /\ outbox_i' = outbox_i + ModSub(tx_high, tx_low')
-    /\ link_state' = "Connected"
-    /\ retry_count' = 0
+        /\ IF nr = tx_high
+           THEN /\ link_state' = "Connected"
+                /\ retry_count' = 0
+                /\ UNCHANGED outbox_i
+           ELSE /\ outbox_i' = outbox_i + ModSub(tx_high, nr)
+                /\ UNCHANGED <<link_state, retry_count>>
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_high, outbox_rr, outbox_other,
                     recv_read, recv_buf, recv_pid, recv_head, recv_high,
@@ -1070,6 +1076,13 @@ SafetyInvariant ==
     /\ DecompressBufClearWhenInactive
     \* TX PID tracking
     /\ TxPidValid
+
+\* Recovery ends only with nothing left unacknowledged (SDL C4.5b), so
+\* a peer that answers every enquiry and acknowledges nothing is given
+\* up on at N2 (ukza-831.96.19).
+RecoveryEndsAcknowledged ==
+    [][link_state = "TimerRecovery" /\ link_state' = "Connected"
+       => tx_low' = tx_high']_vars
 
 \* ================================================================
 \* Trace-extraction invariants (negated properties)

@@ -2539,12 +2539,15 @@ fn recovery_with_frames_still_unacknowledged_sends_them_again_from_va() {
 
     // The peer's RR(F) acknowledges one: two and three go again,
     // and T1 runs on them.
-    let (mut back, effects) = tr.on_final_response(&ctx, &rr_response_final(&ctx, 1));
+    let (mut back, effects) = tr
+        .on_final_response(&ctx, SupervisoryKind::Rr, mod8(1))
+        .recovering();
     assert_eq!(
         effects.timers,
         Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3)
     );
     let again: Vec<u8> = back
+        .inner
         .take_frames()
         .iter()
         .filter_map(|f| match f.control {
@@ -2561,7 +2564,9 @@ fn recovery_with_frames_still_unacknowledged_sends_them_again_from_va() {
         .expect("room");
     conn.windows.tx.take_frames();
     let tr = TimerRecovery { inner: conn };
-    let (mut back, effects) = tr.on_final_response(&ctx, &rr_response_final(&ctx, 1));
+    let (mut back, effects) = tr
+        .on_final_response(&ctx, SupervisoryKind::Rr, mod8(1))
+        .recovered();
     assert_eq!(
         effects.timers,
         Timers::stop(TimerId::T1).and_start(TimerId::T3, ctx.params.idle_timeout)
@@ -2569,14 +2574,26 @@ fn recovery_with_frames_still_unacknowledged_sends_them_again_from_va() {
     assert!(back.take_frames().is_empty());
 }
 
-fn rr_response_final(ctx: &LinkContext, nr: u8) -> Frame {
-    Frame::response_s(
-        ctx.remote_id,
-        ctx.local_id,
-        SupervisoryKind::Rr,
-        Seq::new(nr, Modulus::Mod8).unwrap(),
-        Final::Final,
-    )
+fn mod8(n: u8) -> Seq {
+    Seq::new(n, Modulus::Mod8).unwrap()
+}
+
+impl Answered {
+    /// The link still recovering, and what the answer did.
+    fn recovering(self) -> (TimerRecovery, WindowEffects) {
+        match self {
+            Self::Recovering(tr, effects) => (tr, effects),
+            Self::Recovered(..) => panic!("recovery ended"),
+        }
+    }
+
+    /// The link recovered, and what the answer did.
+    fn recovered(self) -> (Connected, WindowEffects) {
+        match self {
+            Self::Recovered(connected, effects) => (connected, effects),
+            Self::Recovering(..) => panic!("still recovering"),
+        }
+    }
 }
 
 /// A link in timer recovery with "one", "two" and "three" sent and
@@ -2689,24 +2706,14 @@ fn timer_recovery_final_response_recovers() {
         Bytes::from_static(b"test"),
     );
 
+    conn.conditions.retry_count = 2;
     let tr = TimerRecovery { inner: conn };
 
-    // RR F=1 with N(R)=1 — acks our frame, recovery complete.
-    let rr_response = Frame {
-        path: Path::response(
-            station::Id::try_from("NJ7P").unwrap(),
-            station::Id::try_from("N7LEM").unwrap(),
-        ),
-        control: ControlField::S {
-            kind: SupervisoryKind::Rr,
-            nr: Seq::new(1, Modulus::Mod8).unwrap(),
-            poll_final: PollFinal::Final(Final::Final),
-        },
-        pid: None,
-        info: Bytes::new(),
-    };
-
-    let (connected, effects) = tr.on_final_response(&ctx, &rr_response);
+    // RR F=1 with N(R)=1 — acks our frame, recovery complete, and
+    // the retry count starts over.
+    let (connected, effects) = tr
+        .on_final_response(&ctx, SupervisoryKind::Rr, mod8(1))
+        .recovered();
     assert_eq!(connected.va().value(), 1);
     assert_eq!(connected.conditions.retry_count, 0);
     // T1 stopped since all acked, T3 started.
@@ -2752,23 +2759,11 @@ fn timer_recovery_partial_ack_does_not_stop_t1() {
     let tr = TimerRecovery { inner: conn };
 
     // RR F=1 N(R)=1 — acks frame 0, frame 1 still outstanding.
-    let rr_partial = Frame {
-        path: Path::response(
-            station::Id::try_from("NJ7P").unwrap(),
-            station::Id::try_from("N7LEM").unwrap(),
-        ),
-        control: ControlField::S {
-            kind: SupervisoryKind::Rr,
-            nr: Seq::new(1, Modulus::Mod8).unwrap(),
-            poll_final: PollFinal::Final(Final::Final),
-        },
-        pid: None,
-        info: Bytes::new(),
-    };
-
-    let (connected, effects) = tr.on_final_response(&ctx, &rr_partial);
-    assert_eq!(connected.va().value(), 1);
-    assert_eq!(connected.vs().value(), 2);
+    let (recovering, effects) = tr
+        .on_final_response(&ctx, SupervisoryKind::Rr, mod8(1))
+        .recovering();
+    assert_eq!(recovering.inner.va().value(), 1);
+    assert_eq!(recovering.inner.vs().value(), 2);
     // V(A)=1 ≠ V(S)=2: frame 1 goes again and T1 runs on it.
     assert_eq!(
         effects.timers,
@@ -2792,21 +2787,9 @@ fn timer_recovery_rnr_final_sets_tx_busy() {
     let tr = TimerRecovery { inner: conn };
 
     // RNR F=1 N(R)=1 — acks the frame, but peer says "stop sending."
-    let rnr_final = Frame {
-        path: Path::response(
-            station::Id::try_from("NJ7P").unwrap(),
-            station::Id::try_from("N7LEM").unwrap(),
-        ),
-        control: ControlField::S {
-            kind: SupervisoryKind::Rnr,
-            nr: Seq::new(1, Modulus::Mod8).unwrap(),
-            poll_final: PollFinal::Final(Final::Final),
-        },
-        pid: None,
-        info: Bytes::new(),
-    };
-
-    let (connected, effects) = tr.on_final_response(&ctx, &rnr_final);
+    let (connected, effects) = tr
+        .on_final_response(&ctx, SupervisoryKind::Rnr, mod8(1))
+        .recovered();
     assert_eq!(connected.va().value(), 1);
     assert!(
         connected.flow.contains(Busy::TX),
@@ -3623,8 +3606,9 @@ fn an_enquirys_answer_that_leaves_a_frame_outstanding_still_measures_the_channel
     };
     assert_eq!(effects.round_trip, RoundTrip::Begin);
 
-    let (mut conn, effects) =
-        recovering.on_final_response(&ctx, &final_response(&ctx, SupervisoryKind::Rr, 0));
+    let (mut recovering, effects) = recovering
+        .on_final_response(&ctx, SupervisoryKind::Rr, mod8(0))
+        .recovering();
     assert_eq!(
         effects,
         WindowEffects {
@@ -3635,7 +3619,7 @@ fn an_enquirys_answer_that_leaves_a_frame_outstanding_still_measures_the_channel
             ..WindowEffects::NONE
         }
     );
-    let [ref again] = conn.take_frames()[..] else {
+    let [ref again] = recovering.inner.take_frames()[..] else {
         panic!("the frame again");
     };
     assert_eq!(&again.info[..], b"x");

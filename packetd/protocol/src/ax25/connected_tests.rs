@@ -9,10 +9,10 @@ use std::num::NonZeroU32;
 use bytes::Bytes;
 use proptest::prelude::*;
 
-use super::frame::{ControlField, Frame, Modulus, Path, PollFinal, Seq, SupervisoryKind};
+use super::frame::{Frame, Modulus, Seq, SupervisoryKind};
 use super::state::{
-    Busy, Connected, Disconnected, LinkContext, NegotiatedParams, RejectMode, Retry, TimerRecovery,
-    WindowSize,
+    Answered, Busy, Connected, Disconnected, LinkContext, NegotiatedParams, RejectMode, Retry,
+    TimerRecovery, WindowSize,
 };
 use super::{Final, Pid, Poll};
 use crate::station;
@@ -657,16 +657,18 @@ fn apply_connected_event(
     }
 }
 
-fn make_final_response(nr: u8, modulus: Modulus, kind: SupervisoryKind) -> Frame {
-    Frame {
-        path: Path::response(test_id("NJ7P"), test_id("N7LEM")),
-        control: ControlField::S {
-            kind,
-            nr: Seq::new(nr, modulus).unwrap_or(Seq::zero(modulus)),
-            poll_final: PollFinal::Final(Final::Final),
-        },
-        pid: None,
-        info: Bytes::new(),
+/// The peer's final response of `kind` at `nr` to a link in recovery,
+/// as the link state it leaves.
+fn answer_enquiry(
+    tr: TimerRecovery,
+    ctx: &LinkContext,
+    kind: SupervisoryKind,
+    nr: u8,
+) -> LinkTestState {
+    let nr = Seq::new(nr, tr.inner.modulus()).expect("drawn within the modulus");
+    match tr.on_final_response(ctx, kind, nr) {
+        Answered::Recovered(conn, _) => LinkTestState::Connected(conn),
+        Answered::Recovering(tr, _) => LinkTestState::TimerRecovery(tr),
     }
 }
 
@@ -706,26 +708,10 @@ fn apply_lifecycle_event(
                 Retry::GiveUp(disc, _effects) => LinkTestState::Disconnected(disc),
             },
             LifecycleEvent::FinalResponseRr(nr) => {
-                let modulus = tr.inner.modulus();
-                let frame = make_final_response(*nr, modulus, SupervisoryKind::Rr);
-                if let Some(nr_seq) = Seq::new(*nr, modulus)
-                    && nr_seq.in_window(tr.inner.va(), tr.inner.vs())
-                {
-                    let (conn, _effects) = tr.on_final_response(ctx, &frame);
-                    return LinkTestState::Connected(conn);
-                }
-                LinkTestState::TimerRecovery(tr)
+                answer_enquiry(tr, ctx, SupervisoryKind::Rr, *nr)
             }
             LifecycleEvent::FinalResponseRnr(nr) => {
-                let modulus = tr.inner.modulus();
-                let frame = make_final_response(*nr, modulus, SupervisoryKind::Rnr);
-                if let Some(nr_seq) = Seq::new(*nr, modulus)
-                    && nr_seq.in_window(tr.inner.va(), tr.inner.vs())
-                {
-                    let (conn, _effects) = tr.on_final_response(ctx, &frame);
-                    return LinkTestState::Connected(conn);
-                }
-                LinkTestState::TimerRecovery(tr)
+                answer_enquiry(tr, ctx, SupervisoryKind::Rnr, *nr)
             }
             // I-frames and S-frames still accepted during TimerRecovery.
             LifecycleEvent::PeerIFrame
@@ -825,18 +811,19 @@ proptest! {
             );
         }
 
-        // Final response → back to Connected.
-        let modulus = tr.inner.modulus();
+        // The final response: back to Connected where it leaves
+        // nothing unacknowledged, still recovering where it does not.
         let kind = if is_rnr { SupervisoryKind::Rnr } else { SupervisoryKind::Rr };
-        let frame = make_final_response(ack_nr, modulus, kind);
-        if let Some(nr) = Seq::new(ack_nr, modulus)
-            && nr.in_window(tr.inner.va(), tr.inner.vs())
-        {
-            let (recovered, _) = tr.on_final_response(&ctx, &frame);
-            check_all_invariants(&recovered, &ctx);
-            if is_rnr {
-                assert!(recovered.flow.contains(Busy::TX), "RNR must set TxBusy");
+        let nr = Seq::new(ack_nr, tr.inner.modulus()).expect("drawn within the modulus");
+        match tr.on_final_response(&ctx, kind, nr) {
+            Answered::Recovered(recovered, _) => {
+                check_all_invariants(&recovered, &ctx);
+                assert_eq!(recovered.va(), recovered.vs(), "recovered with frames out");
+                if is_rnr {
+                    assert!(recovered.flow.contains(Busy::TX), "RNR must set TxBusy");
+                }
             }
+            Answered::Recovering(tr, _) => check_all_invariants(&tr.inner, &ctx),
         }
     }
 

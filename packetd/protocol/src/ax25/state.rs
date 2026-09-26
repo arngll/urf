@@ -1780,12 +1780,22 @@ impl TimerRecovery {
         }
     }
 
-    /// RR/RNR response with F=1 — recovery complete, return to Connected.
+    /// RR or RNR response with F=1: the answer to our enquiry, which
+    /// ends recovery only where it leaves nothing unacknowledged (SDL
+    /// C4.5b).
     pub(crate) fn on_final_response(
         mut self,
         ctx: &LinkContext,
-        frame: &Frame,
-    ) -> (Connected, WindowEffects) {
+        kind: SupervisoryKind,
+        nr: Seq,
+    ) -> Answered {
+        if !nr.in_window(self.inner.va(), self.inner.vs()) {
+            let effects = WindowEffects {
+                indications: vec![Indication::Error { code: ErrorCode::J }],
+                ..WindowEffects::NONE
+            };
+            return Answered::Recovering(self, effects);
+        }
         // The enquiry's answer, and the round trip it measures: an
         // enquiry is short and answered at once, so a data frame's
         // allowance is added.
@@ -1795,35 +1805,27 @@ impl TimerRecovery {
             },
             _ => RoundTrip::None,
         };
-        // Process N(R) from the response.
-        if let ControlField::S { nr, kind, .. } = frame.control {
-            if nr.in_window(self.inner.va(), self.inner.vs()) {
-                self.inner.acknowledge_up_to(nr);
-            }
-            if kind == SupervisoryKind::Rnr {
-                self.inner.enter_tx_busy();
-            } else {
-                self.inner.exit_tx_busy();
-            }
+        self.inner.acknowledge_up_to(nr);
+        if kind == SupervisoryKind::Rnr {
+            self.inner.enter_tx_busy();
+        } else {
+            self.inner.exit_tx_busy();
         }
 
         // Everything sent is acknowledged: T1 stops, T3 watches the
         // idle link and the retry count starts over, which nothing
-        // short of this does (SDL C4.5b).  Something is not: it goes
-        // again from V(A), as the SDL's "invoke retransmission", and
-        // T1 runs on it.
-        let all_acknowledged = self.inner.va() == self.inner.vs();
-        if all_acknowledged {
+        // short of this does.  Something is not: it goes again from
+        // V(A), as the SDL's "invoke retransmission", T1 runs on it,
+        // and recovery goes on, so a peer that answers every enquiry
+        // and acknowledges nothing is given up on at N2.
+        if self.inner.va() == self.inner.vs() {
             self.inner.conditions.retry_count = 0;
-            return (
-                self.inner,
-                WindowEffects {
-                    timers: Timers::stop(TimerId::T1)
-                        .and_start(TimerId::T3, ctx.params.idle_timeout),
-                    round_trip,
-                    ..WindowEffects::NONE
-                },
-            );
+            let effects = WindowEffects {
+                timers: Timers::stop(TimerId::T1).and_start(TimerId::T3, ctx.params.idle_timeout),
+                round_trip,
+                ..WindowEffects::NONE
+            };
+            return Answered::Recovered(self.inner, effects);
         }
         let from = self.inner.va();
         self.inner.windows.tx.retransmit_from(
@@ -1832,14 +1834,12 @@ impl TimerRecovery {
             self.inner.windows.rx.vr(),
             from,
         );
-        (
-            self.inner,
-            WindowEffects {
-                timers: Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3),
-                round_trip,
-                ..WindowEffects::NONE
-            },
-        )
+        let effects = WindowEffects {
+            timers: Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3),
+            round_trip,
+            ..WindowEffects::NONE
+        };
+        Answered::Recovering(self, effects)
     }
 
     /// An S-frame that does not end recovery: its N(R) and kind are
@@ -1862,6 +1862,15 @@ impl TimerRecovery {
     pub(crate) fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> WindowEffects {
         self.inner.on_i_frame(ctx, frame)
     }
+}
+
+/// What the peer's final response to our enquiry comes to.
+pub(crate) enum Answered {
+    /// Nothing is left unacknowledged: recovery is over.
+    Recovered(Connected, WindowEffects),
+    /// Something is, and goes again, or the response named a frame
+    /// never sent: recovery goes on.
+    Recovering(TimerRecovery, WindowEffects),
 }
 
 /// What T1 running out with something unanswered comes to: the same

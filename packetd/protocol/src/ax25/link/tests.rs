@@ -710,6 +710,56 @@ fn connected_t1_expired_enters_timer_recovery() {
     assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()));
 }
 
+/// The N(S) of each I frame in `frames`, in order.
+fn sent_ns(frames: &[Frame]) -> Vec<u8> {
+    frames
+        .iter()
+        .filter_map(|frame| match frame.control {
+            ControlField::I { ns, .. } => Some(ns.value()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_peer_that_answers_every_enquiry_and_acknowledges_nothing_is_given_up_on_at_n2() {
+    let mut ctx = test_ctx();
+    let (mut link, _) = send(connected_link(&mut ctx), &mut ctx);
+    for _ in 0..ctx.params.max_retries {
+        let (asked, _) = link.handle(&mut ctx, Event::T1Expired);
+        let (answered, effects) = asked.handle(&mut ctx, Event::FrameReceived(rr_final(0)));
+        assert!(
+            matches!(answered, Link::TimerRecovery(_)),
+            "still recovering"
+        );
+        assert_eq!(sent_ns(&effects.transmit), [0]);
+        assert_eq!(
+            effects.timers,
+            Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3)
+        );
+        link = answered;
+    }
+    let (link, _) = link.handle(&mut ctx, Event::T1Expired);
+    assert!(matches!(link, Link::Disconnected(_)));
+}
+
+#[test]
+fn a_final_response_naming_a_frame_never_sent_is_error_j_and_recovery_goes_on() {
+    let mut ctx = test_ctx();
+    let (link, _) = send(connected_link(&mut ctx), &mut ctx);
+    let (link, _) = link.handle(&mut ctx, Event::T1Expired);
+
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(rr_final(5)));
+    assert!(matches!(link, Link::TimerRecovery(_)));
+    assert_eq!(
+        effects,
+        Effects {
+            indications: vec![Indication::Error { code: ErrorCode::J }],
+            ..Effects::EMPTY
+        }
+    );
+}
+
 // --- Connected: T2 expired → sends RR if ack pending ---
 
 #[test]

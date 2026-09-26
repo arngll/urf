@@ -7,9 +7,9 @@
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
 use super::state::{
-    AwaitingRelease, Busy, ConnectRequestResult, Connected, Dama, Disconnected, Effects, ErrorCode,
-    Indication, LinkContext, Retry, RoundTrip, SabmSent, SabmeSent, TimerId, TimerRecovery, Timers,
-    Windows, XidAnswered, XidSent, XidSentT1Result,
+    Answered, AwaitingRelease, Busy, ConnectRequestResult, Connected, Dama, Disconnected, Effects,
+    ErrorCode, Indication, LinkContext, Retry, RoundTrip, SabmSent, SabmeSent, TimerId,
+    TimerRecovery, Timers, Windows, XidAnswered, XidSent, XidSentT1Result,
 };
 use super::{CommandResponse, ControlField, Frame, SupervisoryKind, UnnumberedKind};
 use bytes::Bytes;
@@ -760,13 +760,14 @@ impl TimerRecovery {
                     let out = tr.on_i_frame(ctx, &frame);
                     (Link::TimerRecovery(tr), out.into())
                 }
-                ControlField::S { poll_final, .. }
-                    if poll_final.is_set()
-                        && frame.command_response() == CommandResponse::Response =>
+                ControlField::S {
+                    poll_final,
+                    kind,
+                    nr,
+                } if poll_final.is_set()
+                    && frame.command_response() == CommandResponse::Response =>
                 {
-                    // F=1 response — recovery complete.
-                    let (connected, out) = tr.on_final_response(ctx, &frame);
-                    (Link::Connected(connected), out.into())
+                    answered(tr.on_final_response(ctx, kind, nr))
                 }
                 ControlField::S { .. } => {
                     // Any other S-frame during recovery: process the
@@ -791,6 +792,15 @@ impl TimerRecovery {
             }
             event => unanswered(Link::TimerRecovery(tr), event),
         }
+    }
+}
+
+/// The link the answer to its enquiry leaves: Connected where nothing
+/// is left unacknowledged, still recovering where something is.
+fn answered(answer: Answered) -> (Link, Effects) {
+    match answer {
+        Answered::Recovered(connected, out) => (Link::Connected(connected), out.into()),
+        Answered::Recovering(tr, out) => (Link::TimerRecovery(tr), out.into()),
     }
 }
 
