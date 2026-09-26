@@ -3,8 +3,7 @@
 //! KDL configuration support for the noded packet node.
 //!
 //! [`parse_kdl_station_config_for`] is the primary entry point, parsing a KDL
-//! string directly into a [`station::Config`] without a JSON intermediary.
-//!
+//! string into a [`station::Config`].
 
 mod kdl_parse;
 pub mod reference;
