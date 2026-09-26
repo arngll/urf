@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 
-//! Forwarding — outgoing session driver and forward engine task.
+//! Forwarding — session driver and forward engine task.
 //!
 //! This module contains:
-//! - `session`: drives an individual outgoing forward session over L4.
+//! - `session`: drives an individual forward session over L4.
 //! - [`task`]: the long-lived forward engine task (timer loop, command
 //!   processing, session spawning, housekeeping).
 

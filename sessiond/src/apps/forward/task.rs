@@ -12,11 +12,6 @@
 //!
 //! All interaction goes through [`ForwardHandle`], which wraps the
 //! command channel.
-//!
-//! This module lives in the apps crate so that `ForwardTask::spawn_session`
-//! can directly spawn [`super::run_forward_session`] without callback
-//! indirection — apps can see both core (L4 mux, station handle) and
-//! mail (ForwardEngine, ForwardSession).
 
 use jiff::Timestamp;
 use tokio::sync::mpsc;
@@ -35,14 +30,6 @@ use crate::types::config::{self, AutofwdConfig, ForwardVia};
 use crate::types::time::Clock;
 use crate::types::{message, station};
 
-/// Spawn the forward engine task.  Returns a handle for sending commands.
-///
-/// The task owns the `ForwardEngine`, runs a 60-second timer tick
-/// internally, and processes commands from the handle.  Forward
-/// sessions are spawned as sub-tasks when remotes become ready.
-/// Housekeeping (message expiry, BID cleanup) runs periodically at
-/// `maint_interval` (zero disables periodic housekeeping; it can
-/// still be triggered via [`ForwardCommand::RunHousekeeping`]).
 pub struct Setup {
     pub clock: Clock,
     pub engine: ForwardEngine,
@@ -55,6 +42,14 @@ pub struct Setup {
     pub wp_broadcast_to: Vec<config::WpAddress>,
 }
 
+/// Spawn the forward engine task.  Returns a handle for sending commands.
+///
+/// The task owns the `ForwardEngine`, runs a 60-second timer tick
+/// internally, and processes commands from the handle.  Forward
+/// sessions are spawned as sub-tasks when remotes become ready.
+/// Housekeeping (message expiry, BID cleanup) runs periodically at
+/// `maint_interval` (`None` disables periodic housekeeping; it can
+/// still be triggered via [`ForwardCommand::RunHousekeeping`]).
 pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> ForwardHandle {
     let Setup {
         clock,

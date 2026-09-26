@@ -330,7 +330,7 @@ async fn run_phases<L: Link>(
 /// Run the connect script phase, sending what the script says and
 /// answering what it waits for.
 ///
-/// Returns the accumulated `ScriptFlags` on success, or an error string on failure.
+/// Returns the accumulated `ScriptFlags` on success, or an `Error` on failure.
 async fn run_script_phase(
     remote: &station::Id,
     script_lines: &[String],

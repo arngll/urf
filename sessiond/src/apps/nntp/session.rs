@@ -342,12 +342,10 @@ fn format_nntp_date(at: Timestamp) -> String {
     crate::types::time::utc(at, "%Y%m%d%H%M%S")
 }
 
-/// Parse NNTP date/time arguments into Unix timestamp.
+/// Parse NNTP date/time arguments into a [`Timestamp`].
 ///
 /// Handles both YYMMDD HHMMSS and YYYYMMDD HHMMSS formats (RFC 3977).
-/// The `date_str` is combined from the two args: "YYMMDD" or "YYYYMMDD"
-/// and `time_str` is "HHMMSS". Actually NEWNEWS puts wildmat as arg1 and
-/// "date time" as arg2, so we need to handle the combined string.
+/// The `date_str` is "YYMMDD" or "YYYYMMDD" and `time_str` is "HHMMSS".
 fn parse_nntp_datetime(date_str: &str, time_str: &str, now: Timestamp) -> Option<Timestamp> {
     let date = match date_str.len() {
         8 => date_str.to_owned(),
