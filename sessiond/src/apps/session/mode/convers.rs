@@ -30,12 +30,13 @@ pub(crate) struct ConversMode {
     said_rx: mpsc::Receiver<Bytes>,
     /// Lines off this circuit, for the conference.
     typed_tx: mpsc::Sender<Vec<u8>>,
+    host: bool,
 }
 
 impl ConversMode {
     /// Relay between a circuit and the conference.
     pub(crate) fn new(said_rx: mpsc::Receiver<Bytes>, typed_tx: mpsc::Sender<Vec<u8>>) -> Self {
-        Self { said_rx, typed_tx }
+        Self { said_rx, typed_tx, host: false }
     }
 
     async fn relay(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
@@ -44,6 +45,7 @@ impl ConversMode {
             tokio::select! {
                 line = tty.read_line() => {
                     let Ok(line) = line else { return None };
+                    self.host |= crate::convers::protocol::marked(&line);
                     state.touch();
                     if self.typed_tx.send(line.to_vec()).await.is_err() {
                         return Some(Next::Node);
@@ -62,7 +64,7 @@ impl ConversMode {
                     }
                 }
 
-                () = tokio::time::sleep_until(idle_deadline) => {
+                () = tokio::time::sleep_until(idle_deadline), if !self.host => {
                     tty.timed_out().await;
                     return Some(Next::Node);
                 }
@@ -148,7 +150,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[ignore = "usrv-6so.197"]
     async fn a_circuit_that_spoke_as_a_host_is_never_timed_out() {
         let (mut mode, _said_tx, mut typed_rx) = relay();
         let mut io = MockIo::new();

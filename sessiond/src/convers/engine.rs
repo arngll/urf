@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 
 use crate::types::time::Clock;
 
-use super::protocol::{Channel, Host, Name, User};
+use super::protocol::{Change, Channel, Host, Name, User};
 use super::types::{DEFAULT, Id, Member, Say};
 
 /// What this station knows a linked host by.
@@ -22,10 +22,11 @@ use super::types::{DEFAULT, Id, Member, Say};
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct Greeting {
     name: Name,
+    opened: bool,
     /// Whether our own greeting has gone to them.  A link we opened
     /// is greeted as it comes up; one that called us is greeted in
     /// answer, once, so that each end learns the other's name.
-    ours: bool,
+    greeted: bool,
     /// Whether this is the spare of two links to the same host, which
     /// nothing is said on so that nothing is said twice.
     mute: bool,
@@ -85,6 +86,9 @@ impl Conference {
 
     /// A caller went away.
     pub(crate) fn left(&mut self, id: Id) -> Vec<Say> {
+        if self.linked.contains_key(&id) {
+            return self.unlinked(id);
+        }
         let Some(gone) = self.local.remove(&id) else {
             return Vec::new();
         };
@@ -102,8 +106,7 @@ impl Conference {
             user: gone.name,
             host: self.host.clone(),
             timestamp: self.at(),
-            from: gone.channel,
-            to: gone.channel,
+            change: Change::Left(gone.channel),
         }));
         said
     }
@@ -146,7 +149,10 @@ impl Conference {
     /// it goes first; the far end learns our name from it, and we
     /// learn theirs from the one they send back.
     pub(crate) fn linked(&mut self, link: Id) -> Vec<Say> {
-        self.linked.insert(link, Greeting { name: Name::default(), ours: true, mute: false });
+        self.linked.insert(
+            link,
+            Greeting { name: Name::default(), opened: true, greeted: true, mute: false },
+        );
         vec![Say::ToHost(link, self.greeting())]
     }
 
@@ -157,16 +163,30 @@ impl Conference {
     /// spare, so both fall silent on the same circuit and one link
     /// between the two of them speaks.
     fn duplicate(&self, link: Id, name: &Name) -> Option<Id> {
-        let ours = self.linked.get(&link).is_some_and(|known| known.ours);
+        let opened = self.linked.get(&link).is_some_and(|known| known.opened);
         let (other, older) =
             self.linked.iter().find(|(id, known)| **id != link && known.name == *name)?;
-        let opened_this = if ours { &self.host } else { name };
-        let opened_other = if older.ours { &self.host } else { name };
+        let opened_this = if opened { &self.host } else { name };
+        let opened_other = if older.opened { &self.host } else { name };
         Some(if opened_this > opened_other { link } else { *other })
     }
 
     fn greeting(&self) -> Host {
         Host::Hello { name: self.host.clone(), revision: REVISION.to_owned() }
+    }
+
+    fn members_for<'a>(&'a self, host: &'a Name) -> impl Iterator<Item = Host> + 'a {
+        let at = self.at();
+        self.local
+            .values()
+            .filter(|m| !m.name.is_empty())
+            .chain(self.remote.values().filter(move |m| m.host != *host))
+            .map(move |m| Host::User {
+                user: m.name.clone(),
+                host: m.host.clone(),
+                timestamp: at,
+                change: Change::Joined(m.channel),
+            })
     }
 
     /// What a caller typed.
@@ -230,8 +250,7 @@ impl Conference {
                 user: name,
                 host: self.host.clone(),
                 timestamp: self.at(),
-                from: channel,
-                to: channel,
+                change: Change::Joined(channel),
             }));
         }
         said
@@ -265,8 +284,7 @@ impl Conference {
                 user: name,
                 host: self.host.clone(),
                 timestamp: self.at(),
-                from,
-                to,
+                change: Change::Moved { from, to },
             }),
         ]
     }
@@ -349,42 +367,54 @@ impl Conference {
                 // both ends work out alike without asking.
                 let spare = self.duplicate(link, &name);
                 let known = self.linked.entry(link).or_default();
-                known.name = name;
-                let greet = !known.ours;
-                known.ours = true;
+                known.name = name.clone();
+                let greet = !known.greeted;
+                known.greeted = true;
                 if let Some(spare) = spare {
                     self.linked.entry(spare).or_default().mute = true;
                 }
+                let mut said = Vec::new();
                 if greet {
                     // They called us, so they do not know our name yet.
-                    return vec![Say::ToHost(link, self.greeting())];
+                    said.push(Say::ToHost(link, self.greeting()));
                 }
-                Vec::new()
+                if spare != Some(link) {
+                    said.extend(self.members_for(&name).map(|user| Say::ToHost(link, user)));
+                }
+                said
             }
             Host::Loop { .. } => Vec::new(),
             Host::Pong => Vec::new(),
             Host::Ping => vec![Say::Hosts(Host::Pong)],
-            Host::User { user: name, host, from, to, .. } => {
-                if from == to && self.remote.contains_key(&name) {
-                    // Said the same twice: they left.
-                    self.remote.remove(&name);
-                    return vec![Say::Channel(
-                        to,
+            Host::User { user: name, change: Change::Left(_), .. } => {
+                match self.remote.remove(&name) {
+                    Some(gone) => vec![Say::Channel(
+                        gone.channel,
                         None,
-                        format!("*** {name} has left channel {to}.\n"),
-                    )];
+                        format!("*** {name} has left channel {}.\n", gone.channel),
+                    )],
+                    None => Vec::new(),
                 }
+            }
+            Host::User {
+                user: name,
+                host,
+                change: Change::Joined(to) | Change::Moved { to, .. },
+                ..
+            } => {
                 let known = self.remote.insert(
                     name.clone(),
                     Member { name: name.clone(), host, channel: to, personal: String::new() },
                 );
                 let mut said = Vec::new();
-                if let Some(was) = known.filter(|m| m.channel != to) {
-                    said.push(Say::Channel(
+                match known {
+                    Some(was) if was.channel == to => return said,
+                    Some(was) => said.push(Say::Channel(
                         was.channel,
                         None,
                         format!("*** {name} has left channel {}.\n", was.channel),
-                    ));
+                    )),
+                    None => {}
                 }
                 said.push(Say::Channel(to, None, format!("*** {name} has joined channel {to}.\n")));
                 said
@@ -423,6 +453,10 @@ impl Conference {
             // It never greeted us, so it brought nobody.
             return Vec::new();
         };
+        if let Some(spare) = self.linked.values_mut().find(|known| known.name == host) {
+            spare.mute = false;
+            return Vec::new();
+        }
         let gone: Vec<Member> = self.remote.values().filter(|m| m.host == host).cloned().collect();
         self.remote.retain(|_, m| m.host != host);
         gone.into_iter()
@@ -514,8 +548,7 @@ mod tests {
             user: Name::new("N7LEM"),
             host: Name::new("kz2x"),
             timestamp: 1_700_000_000,
-            from: Channel(0),
-            to: Channel(0),
+            change: Change::Joined(Channel(0)),
         })));
     }
 
@@ -614,8 +647,7 @@ mod tests {
                 user: Name::new("VK2DOT"),
                 host: Name::new("vk2dot"),
                 timestamp: 0,
-                from: Channel(0),
-                to: Channel(0),
+                change: Change::Joined(Channel(0)),
             },
         );
 
@@ -660,8 +692,7 @@ mod tests {
                 user: Name::new("VK2DOT"),
                 host: Name::new("vk2dot"),
                 timestamp: 0,
-                from: Channel(0),
-                to: Channel(0),
+                change: Change::Joined(Channel(0)),
             },
         );
         let said = c.told(
@@ -670,8 +701,7 @@ mod tests {
                 user: Name::new("VK2DOT"),
                 host: Name::new("vk2dot"),
                 timestamp: 0,
-                from: Channel(0),
-                to: Channel(3),
+                change: Change::Moved { from: Channel(0), to: Channel(3) },
             },
         );
         assert_eq!(
@@ -694,8 +724,7 @@ mod tests {
                 user: Name::new("VK2DOT"),
                 host: Name::new("vk2dot"),
                 timestamp: 0,
-                from: Channel(0),
-                to: Channel(0),
+                change: Change::Joined(Channel(0)),
             },
         );
 
@@ -726,7 +755,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.197"]
     fn a_member_announced_twice_joins_once_and_leaves_only_when_told_so() {
         let mut c = conference();
         named_caller(&mut c, Id(1), "N7LEM");
@@ -744,7 +772,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.197"]
     fn a_host_that_greets_us_is_told_who_is_here() {
         let mut c = conference();
         named_caller(&mut c, Id(1), "N7LEM");
@@ -759,7 +786,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.197"]
     fn a_link_going_down_while_its_spare_stands_keeps_that_host_and_speaks_on_the_spare() {
         let mut c = conference();
         named_caller(&mut c, Id(1), "N7LEM");
@@ -854,7 +880,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.197"]
     fn the_far_end_names_the_same_spare_whichever_greeting_comes_first() {
         let hello = |name: &str| Host::Hello { name: Name::new(name), revision: "1.0".to_owned() };
 
@@ -871,7 +896,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.197"]
     fn a_host_that_called_us_hanging_up_is_a_link_gone() {
         let mut c = conference();
         named_caller(&mut c, Id(1), "N7LEM");
@@ -927,8 +951,7 @@ mod tests {
                 user: Name::new("VK2DOT"),
                 host: Name::new("vk2dot"),
                 timestamp: 0,
-                from: Channel(0),
-                to: Channel(3),
+                change: Change::Moved { from: Channel(0), to: Channel(3) },
             },
         );
 

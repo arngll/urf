@@ -38,6 +38,34 @@ impl std::str::FromStr for Channel {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Change {
+    Joined(Channel),
+    Left(Channel),
+    Moved { from: Channel, to: Channel },
+}
+
+impl Change {
+    fn read(from: Option<Channel>, to: Option<Channel>) -> Option<Self> {
+        match (from, to) {
+            (None, Some(to)) => Some(Self::Joined(to)),
+            (Some(from), None) => Some(Self::Left(from)),
+            (Some(from), Some(to)) => Some(Self::Moved { from, to }),
+            (None, None) => None,
+        }
+    }
+}
+
+impl std::fmt::Display for Change {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Joined(to) => write!(f, "-1 {to}"),
+            Self::Left(from) => write!(f, "{from} -1"),
+            Self::Moved { from, to } => write!(f, "{from} {to}"),
+        }
+    }
+}
+
 /// What one host tells another.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Host {
@@ -46,13 +74,12 @@ pub(crate) enum Host {
         name: Name,
         revision: String,
     },
-    /// A user appeared, moved, or left.  `from` and `to` say which.
+    /// A user appeared, moved, or left.  `change` says which.
     User {
         user: Name,
         host: Name,
         timestamp: u64,
-        from: Channel,
-        to: Channel,
+        change: Change,
     },
     /// What a user said to everyone on a channel.
     Channel {
@@ -193,10 +220,17 @@ pub(crate) fn user(line: &str) -> User {
     }
 }
 
+fn after_mark(line: &[u8]) -> Option<&[u8]> {
+    line.strip_prefix(b"/")?.strip_prefix(&MARK[..])
+}
+
+pub(crate) fn marked(line: &[u8]) -> bool {
+    after_mark(line).is_some()
+}
+
 /// Read a line another host sent, if it is one.
 pub(crate) fn host(line: &[u8]) -> Option<Host> {
-    let rest = line.strip_prefix(b"/")?;
-    let rest = rest.strip_prefix(&MARK[..])?;
+    let rest = after_mark(line)?;
     let text = String::from_utf8_lossy(rest);
     let text = text.trim_end_matches(['\r', '\n']);
     let (verb, tail) = split_first(text);
@@ -206,13 +240,14 @@ pub(crate) fn host(line: &[u8]) -> Option<Host> {
 
     Some(match verb.to_ascii_lowercase().as_str() {
         "host" => Host::Hello { name: next_name(&mut field), revision: word(&mut field) },
-        "user" => Host::User {
-            user: next_name(&mut field),
-            host: next_name(&mut field),
-            timestamp: field.next().and_then(|t| t.parse().ok()).unwrap_or(0),
-            from: field.next().and_then(|c| c.parse().ok()).unwrap_or_default(),
-            to: field.next().and_then(|c| c.parse().ok()).unwrap_or_default(),
-        },
+        "user" => {
+            let user = next_name(&mut field);
+            let host = next_name(&mut field);
+            let timestamp = field.next().and_then(|t| t.parse().ok()).unwrap_or(0);
+            let mut channel = || field.next().and_then(|c| c.parse().ok());
+            let (from, to) = (channel(), channel());
+            Host::User { user, host, timestamp, change: Change::read(from, to)? }
+        }
         "cmsg" => {
             let user = next_name(&mut field);
             let channel = field.next().and_then(|c| c.parse().ok()).unwrap_or_default();
@@ -327,8 +362,8 @@ impl Host {
     fn body(&self) -> String {
         match self {
             Self::Hello { name, revision } => format!("HOST {name} {revision}"),
-            Self::User { user, host, timestamp, from, to } => {
-                format!("USER {user} {host} {timestamp} {from} {to}")
+            Self::User { user, host, timestamp, change } => {
+                format!("USER {user} {host} {timestamp} {change}")
             }
             Self::Channel { user, channel, text } => format!("CMSG {user} {channel} {text}"),
             Self::Personal { from, to, text } => format!("UMSG {from} {to} {text}"),
@@ -422,9 +457,18 @@ mod tests {
                 user: Name::new("n7lem"),
                 host: Name::new("kz2x"),
                 timestamp: 1_700_000_000,
-                from: Channel(0),
-                to: Channel(3)
+                change: Change::Moved { from: Channel(0), to: Channel(3) },
             })
+        );
+        assert_eq!(
+            host(&line("USER n7lem kz2x 1700000000 -1 3")).map(|h| h.encode()),
+            Some(line("USER n7lem kz2x 1700000000 -1 3\r")),
+            "joined from nowhere"
+        );
+        assert_eq!(
+            host(&line("USER n7lem kz2x 1700000000 -1 -1")),
+            None,
+            "went nowhere from nowhere"
         );
     }
 
@@ -466,8 +510,19 @@ mod tests {
                 user: Name::new("n7lem"),
                 host: Name::new("kz2x"),
                 timestamp: 17,
-                from: Channel(0),
-                to: Channel(3),
+                change: Change::Moved { from: Channel(0), to: Channel(3) },
+            },
+            Host::User {
+                user: Name::new("n7lem"),
+                host: Name::new("kz2x"),
+                timestamp: 17,
+                change: Change::Joined(Channel(0)),
+            },
+            Host::User {
+                user: Name::new("n7lem"),
+                host: Name::new("kz2x"),
+                timestamp: 17,
+                change: Change::Left(Channel(3)),
             },
             Host::Channel {
                 user: Name::new("n7lem"),

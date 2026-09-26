@@ -32,7 +32,7 @@ terminal sends them.  Written below as `/..` for readability.
 | Line | Meaning |
 | --- | --- |
 | `/..HOST <name> <rev>` | The greeting.  Identifies the peer; only the name is required.  A host that sends no name, or that the far end declines, is hung up on. |
-| `/..USER <user> <host> <timestamp> <fromchan> <tochan> [text]` | A user appeared, moved channel, or left.  `fromchan` and `tochan` say which, and the whole conference learns of a user this way. |
+| `/..USER <user> <host> <timestamp> <fromchan> <tochan> [text]` | A user appeared, moved channel, or left.  `fromchan` and `tochan` say which, with -1 for nowhere: a join is -1 to the channel, a leave the channel to -1.  A user announced again on the channel they are on is no news.  The whole conference learns of a user this way. |
 | `/..CMSG <user> <channel> <text>` | What a user said, to everyone on a channel. |
 | `/..UMSG <from> <to> <text>` | What a user said to one other user, wherever they are. |
 | `/..UDAT <user> <host> <text>` | A user's personal data, so `/who` elsewhere can show it. |
@@ -120,7 +120,7 @@ sends those two bytes, and a host from then on.  The name in its
 greeting is what its members are recorded under -- not the callsign
 it was called at, which the wire never uses.
 
-Three things a station running this found out that the protocol
+Six things a station running this found out that the protocol
 reading did not say:
 
 * **A host line ends with CR.**  A conference host reaches a station
@@ -139,6 +139,23 @@ reading did not say:
   both fall silent on the same circuit without asking.  It is kept
   open rather than dropped: the station that opened it would only
   open it again.
+  Which host opened a link is its own fact, apart from whether our
+  greeting has gone on it: a link that called us is greeted in
+  answer, and counting that as ours named a different spare at each
+  end whenever the far end's greeting arrived first.
+* **A host is told who is here when it greets.**  As JNOS does
+  (`convers.c`, the `HOST` command), the answer to a greeting is a
+  `USER` line from -1 for every member here and every member at a
+  third host.  A link that comes back after a drop learns the
+  conference again that way; nothing else would tell it.
+* **A link going down while its spare stands loses nobody.**  The
+  spare speaks from then on, and the far host's members stay.  A
+  host that called us hanging up is a link going down, the same as
+  one of ours ending.
+* **A link is no caller.**  A circuit that has sent the mark is never
+  timed out as an idle caller: hosts say nothing when nobody talks,
+  and the caller idle timeout dropped every link after five minutes
+  and sent the node's prompt down it.
 
 ## What this is not
 
