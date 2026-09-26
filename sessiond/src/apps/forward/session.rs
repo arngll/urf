@@ -480,16 +480,24 @@ mod tests {
 
     use crate::core::services::forward::ForwardCommand;
     use crate::core::transport::Unattached;
+    use crate::mail::Rejection;
     use crate::mail::fbb::lzhuf;
     use crate::mail::fbb::proposal::Disposition;
     use crate::mail::fbb::sid;
     use crate::mail::fbb::transfer;
     use crate::protocol::transport::{Close, pair};
+    use crate::store::StoreError;
     use crate::types::message;
 
     /// A forward handle whose task accepts every proposal and records
     /// the BIDs of the messages it is given, until the handle is dropped.
     fn recording_forward() -> (ForwardHandle, tokio::task::JoinHandle<Vec<String>>) {
+        storing(|| Ok(message::Id(2)))
+    }
+
+    fn storing(
+        store: impl Fn() -> Result<message::Id, Rejection> + Send + 'static,
+    ) -> (ForwardHandle, tokio::task::JoinHandle<Vec<String>>) {
         let (tx, mut rx) = mpsc::channel(4);
         let stored = tokio::spawn(async move {
             let mut bids = Vec::new();
@@ -499,7 +507,7 @@ mod tests {
                         let _ = reply.send(vec![Disposition::Accept; proposals.len()]);
                     }
                     ForwardCommand::ReceiveMessage { delivery, reply } => {
-                        let _ = reply.send(Ok(message::Id(2)));
+                        let _ = reply.send(store());
                         bids.push(delivery.bid.map_or_else(String::new, |bid| bid.to_string()));
                     }
                     ForwardCommand::TxQueue { reply, .. } => {
@@ -634,6 +642,69 @@ mod tests {
         assert_eq!(end, End::PartnerDisconnects);
         assert_eq!(partner.await.unwrap(), b"FF\rFQ\r");
         assert_eq!(stored.await.unwrap(), ["BID456"]);
+    }
+
+    async fn after_one_body(
+        store: impl Fn() -> Result<message::Id, Rejection> + Send + 'static,
+    ) -> (Vec<u8>, bool, Result<End, String>) {
+        let (mut ours, mut partner) = pair(8);
+        let (fwd, _stored) = storing(store);
+        let remote = station::Id::parse("VK2DOT").unwrap();
+        let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
+        let session = tokio::spawn(async move {
+            answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs, None)
+                .await
+                .map_err(|e| e.to_string())
+        });
+        partner
+            .send(Bytes::from_static(b"FB P VK2DOT NOAM N7LEM BID456 4 0\rF> 21\r"))
+            .await
+            .unwrap();
+        let mut got = Vec::new();
+        while !got.ends_with(b"FS +\r") {
+            match partner.recv().await {
+                Ok(Received::Data(d)) => got.extend_from_slice(&d),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        let body = transfer::encode(
+            "Fifth try",
+            &lzhuf::compress(b"body", lzhuf::Framing::B0).unwrap(),
+            0,
+        )
+        .unwrap();
+        partner.send(Bytes::from(body)).await.unwrap();
+        let closed = loop {
+            match tokio::time::timeout(Duration::from_secs(60), partner.recv()).await {
+                Ok(Ok(Received::Data(d))) => got.extend_from_slice(&d),
+                Ok(Ok(Received::Closed(_))) => break true,
+                Err(_) => break false,
+                Ok(other) => panic!("unexpected {other:?}"),
+            }
+        };
+        drop(partner);
+        (got, closed, session.await.unwrap())
+    }
+
+    #[ignore = "usrv-6so.189.32"]
+    #[tokio::test(start_paused = true)]
+    async fn a_body_the_store_fails_to_keep_ends_the_session_without_a_receipt() {
+        let (heard, closed, end) = after_one_body(|| Err(Rejection::Store(StoreError::Gone))).await;
+
+        assert_eq!(heard, b"FS +\r");
+        assert!(closed);
+        assert_eq!(end, Err("forward: the store's thread is gone".to_owned()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_body_the_store_already_holds_is_acknowledged_with_our_turn() {
+        let (heard, closed, end) =
+            after_one_body(|| Err(Rejection::DuplicateBid(message::Bid::new("BID456").unwrap())))
+                .await;
+
+        assert_eq!(heard, b"FS +\rFF\r");
+        assert!(!closed);
+        assert_eq!(end, Ok(End::Disconnect));
     }
 
     #[tokio::test(start_paused = true)]
