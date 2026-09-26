@@ -493,18 +493,21 @@ mod tests {
     use crate::store::StoreError;
     use crate::types::message;
 
+    type Recorded = (Vec<String>, Vec<message::Id>);
+
     /// A forward handle whose task accepts every proposal and records
     /// the BIDs of the messages it is given, until the handle is dropped.
-    fn recording_forward() -> (ForwardHandle, tokio::task::JoinHandle<Vec<String>>) {
+    fn recording_forward() -> (ForwardHandle, tokio::task::JoinHandle<Recorded>) {
         storing(|| Ok(message::Id(2)))
     }
 
     fn storing(
         store: impl Fn() -> Result<message::Id, Rejection> + Send + 'static,
-    ) -> (ForwardHandle, tokio::task::JoinHandle<Vec<String>>) {
+    ) -> (ForwardHandle, tokio::task::JoinHandle<Recorded>) {
         let (tx, mut rx) = mpsc::channel(4);
         let stored = tokio::spawn(async move {
             let mut bids = Vec::new();
+            let mut confirmed = Vec::new();
             while let Some(cmd) = rx.recv().await {
                 match cmd {
                     ForwardCommand::Dispositions { proposals, reply } => {
@@ -514,6 +517,7 @@ mod tests {
                         let _ = reply.send(store());
                         bids.push(delivery.bid.map_or_else(String::new, |bid| bid.to_string()));
                     }
+                    ForwardCommand::ConfirmSent { msg_id, .. } => confirmed.push(msg_id),
                     ForwardCommand::TxQueue { reply, .. } => {
                         let _ = reply.send(Ok(Vec::new()));
                     }
@@ -526,7 +530,7 @@ mod tests {
                     other => panic!("unexpected {other:?}"),
                 }
             }
-            bids
+            (bids, confirmed)
         });
         (ForwardHandle::new(tx), stored)
     }
@@ -645,7 +649,7 @@ mod tests {
 
         assert_eq!(end, End::PartnerDisconnects);
         assert_eq!(partner.await.unwrap(), b"FF\rFQ\r");
-        assert_eq!(stored.await.unwrap(), ["BID456"]);
+        assert_eq!(stored.await.unwrap().0, ["BID456"]);
     }
 
     async fn after_one_body(
@@ -764,6 +768,46 @@ mod tests {
             created: jiff::Timestamp::UNIX_EPOCH,
             subject: String::new(),
         }
+    }
+
+    #[ignore = "usrv-6so.189.31"]
+    #[tokio::test(start_paused = true)]
+    async fn a_message_the_partner_refuses_leaves_its_queue_and_is_not_counted_as_delivered() {
+        let (mut ours, mut partner) = pair(8);
+        let (fwd, recorded) = recording_forward();
+        let remote = station::Id::parse("VK2DOT").unwrap();
+        let partner = tokio::spawn(async move {
+            partner.send(Bytes::from_static(b"[FBB-7.0.10-FHB$]\r")).await.unwrap();
+            let mut got = Vec::new();
+            while !got.windows(2).any(|w| w == b"F>") || !got.ends_with(b"\r") {
+                match partner.recv().await {
+                    Ok(Received::Data(d)) => got.extend_from_slice(&d),
+                    other => panic!("unexpected {other:?}"),
+                }
+            }
+            partner.send(Bytes::from_static(b"FS -\rFF\r")).await.unwrap();
+            let mut after = Vec::new();
+            while !after.ends_with(b"FQ\r") {
+                match partner.recv().await {
+                    Ok(Received::Data(d)) => after.extend_from_slice(&d),
+                    other => panic!("unexpected {other:?}"),
+                }
+            }
+            after
+        });
+        let phase = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(
+            &ForwardRemoteConfig::new(remote.clone()),
+            vec![queued(42, "N7LEM", "GB7XYZ", 100)],
+        ));
+        let mut ledger = Ledger::open(&[queued(42, "N7LEM", "GB7XYZ", 100)]);
+
+        let end = run_phases(&fwd, phase, &remote, &mut ours, &mut ledger, None).await.unwrap();
+        drop(fwd);
+
+        assert_eq!(end, End::PartnerDisconnects);
+        assert_eq!(partner.await.unwrap(), b"FQ\r");
+        assert_eq!(recorded.await.unwrap(), (Vec::<String>::new(), vec![message::Id(42)]));
+        assert_eq!(ledger.delivered, 0);
     }
 
     #[test]
