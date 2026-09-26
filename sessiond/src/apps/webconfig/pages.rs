@@ -130,7 +130,7 @@ mod tests {
     use std::time::Duration;
 
     use crate::chat::message::Topic;
-    use crate::chat::types::{Life, Linked, Preferences};
+    use crate::chat::types::{Life, LinkId, Linked, Preferences, Via};
     use crate::types::station::Id;
 
     fn user(id: &str, name: &str, qth: &str, connected: Instant) -> User {
@@ -142,7 +142,7 @@ mod tests {
             topic: Topic::new("general"),
             prefs: Preferences::default(),
             time_connected: connected,
-            local: None,
+            via: Via::Link(LinkId(0)),
         }
     }
 

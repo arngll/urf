@@ -285,7 +285,7 @@ impl Engine {
             topic: Topic::default(),
             prefs: Preferences::default(),
             time_connected: Instant::now(),
-            local: Some(user_id),
+            via: Via::Local(user_id),
         };
 
         self.users.insert((id.clone(), node_id.clone()), user);
@@ -298,7 +298,7 @@ impl Engine {
             topic: Topic::default(),
             body: MessageBody::Join { name: name.to_string(), qth: String::new() },
         };
-        self.publish_message(&msg, None);
+        self.publish_message(&msg);
 
         // Build welcome text
         let mut welcome = String::new();
@@ -330,7 +330,7 @@ impl Engine {
                 topic: user.topic,
                 body: MessageBody::Leave { name: user.name, qth: String::new() },
             };
-            self.publish_message(&msg, None);
+            self.publish_message(&msg);
         }
     }
 
@@ -364,7 +364,9 @@ impl Engine {
             body: MessageBody::Text(line.to_string()),
         };
 
-        self.publish_message(&msg, None);
+        self.show(&msg);
+        let frame = Frame::from(&msg);
+        self.send_to_links_where(&frame, |link| self.interested(link, &msg.topic));
 
         // Echo to sender if echo enabled
         if let Some(user) = self.find_local_user(user_id)
@@ -447,7 +449,7 @@ impl Engine {
         self.text_tell_topic(&new_topic, &id, &display);
 
         // Relay to links
-        self.send_to_all_links(None, &Frame::from(&msg));
+        self.send_to_all_links(&Frame::from(&msg));
 
         // Show users in new topic
         let user_list = self.list_users_in_topic(&new_topic);
@@ -467,7 +469,7 @@ impl Engine {
             return "Not connected to chat\n".to_string();
         };
         let Some((target_node, target_local)) =
-            self.users.values().find(|u| u.id == *to).map(|u| (u.node.clone(), u.local))
+            self.users.values().find(|u| u.id == *to).map(|u| (u.node.clone(), u.local()))
         else {
             return format!("User {to} not found\n");
         };
@@ -485,7 +487,7 @@ impl Engine {
             }
         } else {
             // Remote user — send via link
-            self.send_to_all_links(None, &Frame::from(&msg));
+            self.send_to_all_links(&Frame::from(&msg));
         }
         format!("Private to {to}: {text}\n")
     }
@@ -508,7 +510,7 @@ impl Engine {
         let Some(user) = self.find_local_user(user_id) else { return };
         let frame =
             protocol::frame_user_info(&self.config.node_id, &user.id, &user.name, &user.qth);
-        self.send_to_all_links(None, &frame);
+        self.send_to_all_links(&frame);
     }
 
     fn cmd_qth(&mut self, user_id: UserId, args: &str) -> String {
@@ -674,7 +676,7 @@ impl Engine {
 
             // Broadcast unlink to other links
             let frame = protocol::frame_node_unlink(&self.config.node_id, &cfg_id);
-            self.send_to_all_links(Some(link_id), &frame);
+            self.send_to_links_where(&frame, |link| link != link_id);
         }
 
         if let Some(link) = self.find_link_mut(link_id) {
@@ -699,37 +701,27 @@ impl Engine {
     }
 
     fn linked(&mut self, link_id: LinkId) {
-        if let Some(link) = self.find_link_mut(link_id) {
-            link.life = link.life.answered();
-            link.last_heard = Instant::now();
-        }
+        let Some(link) = self.find_link_mut(link_id).filter(|link| !link.life.is_linked()) else {
+            return;
+        };
+        link.life = link.life.answered();
+        link.last_heard = Instant::now();
+        let config_index = link.config_index;
+        let LinkCfg { id: cfg_id, alias: cfg_alias } = self.config.links[config_index].clone();
+
+        // Add remote node
+        self.nodes
+            .entry(cfg_id.clone())
+            .or_insert_with(|| Node::heard(cfg_id.clone(), cfg_alias.clone(), None))
+            .refer(link_id);
 
         // Exchange state
         self.state_tell(link_id);
 
-        let (cfg_id, cfg_alias) = self.find_link(link_id).map_or_else(
-            || (self.config.node_id.clone(), None),
-            |l| {
-                let cfg = &self.config.links[l.config_index];
-                (cfg.id.clone(), cfg.alias.clone())
-            },
-        );
-
-        // Add remote node
-        self.nodes.insert(
-            cfg_id.clone(),
-            Node {
-                id: cfg_id.clone(),
-                alias: cfg_alias.clone(),
-                version: None,
-                links_reporting: 1,
-            },
-        );
-
         // Broadcast link notification to other links
         let frame =
             protocol::frame_node_link(&self.config.node_id, &cfg_id, cfg_alias.as_ref(), VERSION);
-        self.send_to_all_links(Some(link_id), &frame);
+        self.send_to_links_where(&frame, |link| link != link_id && !self.known_on(&cfg_id, link));
 
         log::info!("Chat: linked to {cfg_id}");
     }
@@ -751,12 +743,12 @@ impl Engine {
 
     fn process_control_frame(&mut self, origin_link: LinkId, frame: &Frame) {
         // Loop prevention: ignore frames where node == our_node
-        if frame.node == self.config.node_id {
+        if frame.node == self.config.node_id || !self.nodes.contains_key(&frame.node) {
             return;
         }
 
         match frame.frame_type {
-            FrameType::Data => self.handle_data_frame(origin_link, frame),
+            FrameType::Data => self.handle_data_frame(frame),
             FrameType::Join => self.handle_join_frame(origin_link, frame),
             FrameType::Leave => self.handle_leave_frame(origin_link, frame),
             FrameType::Topic => self.handle_topic_frame(origin_link, frame),
@@ -770,7 +762,7 @@ impl Engine {
         }
     }
 
-    fn handle_data_frame(&mut self, origin_link: LinkId, frame: &Frame) {
+    fn handle_data_frame(&mut self, frame: &Frame) {
         let Some(mut msg) = Message::parse(frame) else { return };
         let MessageBody::Text(ref text) = msg.body else { return };
         if self.is_duplicate(&msg.origin, text) {
@@ -780,15 +772,23 @@ impl Engine {
         let user_key = (msg.origin.clone(), msg.node.clone());
         let Some(user) = self.users.get(&user_key) else { return };
         msg.topic = user.topic.clone();
-        self.publish_message(&msg, Some(origin_link));
+        self.show(&msg);
+        self.send_to_links_where(frame, |link| {
+            !self.known_on(&frame.node, link) && self.interested(link, &msg.topic)
+        });
     }
 
     fn handle_join_frame(&mut self, origin_link: LinkId, frame: &Frame) {
         let Some(msg) = Message::parse(frame) else { return };
         let MessageBody::Join { ref name, ref qth } = msg.body else { return };
+        let user_key = (msg.origin.clone(), msg.node.clone());
+        if self.users.contains_key(&user_key) {
+            return;
+        }
 
+        self.relay(origin_link, frame);
         self.users.insert(
-            (msg.origin.clone(), msg.node.clone()),
+            user_key,
             User {
                 id: msg.origin.clone(),
                 name: name.clone(),
@@ -797,40 +797,41 @@ impl Engine {
                 topic: Topic::default(),
                 prefs: Preferences::default(),
                 time_connected: Instant::now(),
-                local: None,
+                via: Via::Link(origin_link),
             },
         );
-
-        self.publish_message(&msg, Some(origin_link));
+        self.refer(&msg.node, origin_link);
+        self.show(&msg);
     }
 
     fn handle_leave_frame(&mut self, origin_link: LinkId, frame: &Frame) {
         let Some(msg) = Message::parse(frame) else { return };
-
         let user_key = (msg.origin.clone(), msg.node.clone());
-        let topic = self.users.get(&user_key).map(|u| u.topic.clone()).unwrap_or_default();
+        let Some(user) = self.users.remove(&user_key) else { return };
 
+        self.relay(origin_link, frame);
+        self.unrefer(&msg.node, origin_link);
         // Use the user's current topic for delivery.
-        let msg = Message { topic, ..msg };
-        self.publish_message(&msg, Some(origin_link));
-
-        self.users.remove(&user_key);
+        self.show(&Message { topic: user.topic, ..msg });
     }
 
     fn handle_topic_frame(&mut self, origin_link: LinkId, frame: &Frame) {
         let Some(msg) = Message::parse(frame) else { return };
         let MessageBody::TopicChange { ref new_topic } = msg.body else { return };
-
-        if let Some(user) = self.users.get_mut(&(msg.origin.clone(), msg.node.clone())) {
-            let old_topic = std::mem::replace(&mut user.topic, new_topic.clone());
-            let display = msg.format_display();
-            // Notify both old and new topics.
-            self.text_tell_topic(&old_topic, &msg.origin, &display);
-            self.text_tell_topic(new_topic, &msg.origin, &display);
+        let Some(user) = self.users.get_mut(&(msg.origin.clone(), msg.node.clone())) else {
+            return;
+        };
+        if user.topic == *new_topic {
+            return;
         }
 
+        let old_topic = std::mem::replace(&mut user.topic, new_topic.clone());
         // Relay frame to other links.
-        self.send_to_all_links(Some(origin_link), frame);
+        self.relay(origin_link, frame);
+        let display = msg.format_display();
+        // Notify both old and new topics.
+        self.text_tell_topic(&old_topic, &msg.origin, &display);
+        self.text_tell_topic(new_topic, &msg.origin, &display);
     }
 
     fn handle_send_frame(&mut self, origin_link: LinkId, frame: &Frame) {
@@ -846,14 +847,14 @@ impl Engine {
         let local_target = station::Id::parse(to)
             .ok()
             .and_then(|tid| self.users.get(&(tid, self.config.node_id.clone())))
-            .and_then(|u| u.local);
+            .and_then(|u| u.local());
 
         if let Some(local) = local_target {
             let msg = format!("*** Private from {from}: {text}\n");
             let _ = self.send_to_local_user(local, &msg);
         } else {
             // Relay to other links
-            self.send_to_all_links(Some(origin_link), frame);
+            self.relay(origin_link, frame);
         }
     }
 
@@ -866,34 +867,29 @@ impl Engine {
         let version = frame.fields.get(2).cloned();
 
         let Ok(remote_id) = station::Id::parse(remote_node_str) else { return };
-
-        self.nodes
-            .entry(remote_id.clone())
-            .and_modify(|n| {
-                n.links_reporting += 1;
-                if let Some(ref v) = version {
-                    n.version = Some(v.clone());
-                }
-            })
-            .or_insert_with(|| Node { id: remote_id, alias, version, links_reporting: 1 });
-
-        // Relay
-        self.send_to_all_links(Some(origin_link), frame);
-    }
-
-    fn handle_node_unlink_frame(&mut self, origin_link: LinkId, frame: &Frame) {
-        if let Some(Ok(remote)) = frame.fields.first().map(|node| station::Id::parse(node)) {
-            if let Some(node) = self.nodes.get_mut(&remote) {
-                node.links_reporting = node.links_reporting.saturating_sub(1);
-                if node.links_reporting == 0 {
-                    self.nodes.remove(&remote);
-                }
-            }
-            self.forget_node_users(&remote, "node unlinked");
+        if remote_id == self.config.node_id || self.nodes.contains_key(&remote_id) {
+            return;
         }
 
         // Relay
-        self.send_to_all_links(Some(origin_link), frame);
+        self.relay(origin_link, frame);
+        self.nodes
+            .entry(remote_id.clone())
+            .or_insert_with(|| Node::heard(remote_id, alias, version))
+            .refer(origin_link);
+    }
+
+    fn handle_node_unlink_frame(&mut self, origin_link: LinkId, frame: &Frame) {
+        let Some(Ok(remote)) = frame.fields.first().map(|node| station::Id::parse(node)) else {
+            return;
+        };
+        if !self.known_on(&remote, origin_link) {
+            return;
+        }
+
+        // Relay
+        self.relay(origin_link, frame);
+        self.unrefer(&remote, origin_link);
     }
 
     fn handle_keepalive_frame(&mut self, origin_link: LinkId, frame: &Frame) {
@@ -934,15 +930,16 @@ impl Engine {
             return;
         };
 
-        if let Ok(call) = station::Id::parse(call)
-            && let Some(user) = self.users.get_mut(&(call, frame.node.clone()))
-        {
-            user.name = name.clone();
-            user.qth = qth.clone();
+        let Ok(call) = station::Id::parse(call) else { return };
+        let Some(user) = self.users.get_mut(&(call, frame.node.clone())) else { return };
+        if user.name == *name && user.qth == *qth {
+            return;
         }
+        user.name.clone_from(name);
+        user.qth.clone_from(qth);
 
         // Relay
-        self.send_to_all_links(Some(origin_link), frame);
+        self.relay(origin_link, frame);
     }
 
     // ========================================================================
@@ -950,9 +947,9 @@ impl Engine {
     // ========================================================================
 
     /// On new link establishment, send full state to the new link.
-    fn state_tell(&mut self, link_id: LinkId) {
+    fn state_tell(&self, link_id: LinkId) {
         // Send id_link for each known node
-        for (_, node) in self.nodes.clone() {
+        for node in self.nodes.values().filter(|node| !node.known_on(link_id)) {
             let frame = protocol::frame_node_link(
                 &self.config.node_id,
                 &node.id,
@@ -963,9 +960,11 @@ impl Engine {
         }
 
         // Send id_join + id_topic for each known user
-        for (_, user) in self.users.clone() {
-            let frame = protocol::frame_join(&user.node, &user.id, &user.name, &user.qth);
-            self.send_to_link(link_id, &frame);
+        for user in self.users.values() {
+            if !self.known_on(&user.node, link_id) {
+                let frame = protocol::frame_join(&user.node, &user.id, &user.name, &user.qth);
+                self.send_to_link(link_id, &frame);
+            }
 
             if !user.topic.is_default() {
                 let frame = protocol::frame_topic(&user.node, &user.id, user.topic.as_str());
@@ -1026,12 +1025,38 @@ impl Engine {
     ///
     /// This is the central delivery point: the message is formatted and
     /// sent to local users in the message's topic, recorded in history,
-    /// and relayed as a wire frame to all links (except `exclude_link`).
-    fn publish_message(&mut self, msg: &Message, exclude_link: Option<LinkId>) {
+    /// and relayed as a wire frame to all links.
+    fn publish_message(&mut self, msg: &Message) {
+        self.show(msg);
+        self.send_to_all_links(&Frame::from(msg));
+    }
+
+    fn show(&mut self, msg: &Message) {
         let display = msg.format_display();
         self.text_tell_topic(&msg.topic, &msg.origin, &display);
         self.add_history(&msg.topic, &display);
-        self.send_to_all_links(exclude_link, &Frame::from(msg));
+    }
+
+    fn known_on(&self, node: &station::Id, link: LinkId) -> bool {
+        self.nodes.get(node).is_some_and(|node| node.known_on(link))
+    }
+
+    fn refer(&mut self, node: &station::Id, link: LinkId) {
+        if let Some(known) = self.nodes.get_mut(node) {
+            known.refer(link);
+        }
+    }
+
+    fn unrefer(&mut self, node: &station::Id, link: LinkId) {
+        let Some(known) = self.nodes.get_mut(node) else { return };
+        known.unrefer(link);
+        if known.refs.is_empty() {
+            self.nodes.remove(node);
+        }
+    }
+
+    fn interested(&self, link: LinkId, topic: &Topic) -> bool {
+        self.users.values().any(|user| user.via == Via::Link(link) && user.topic == *topic)
     }
 
     fn find_local_user(&self, user_id: UserId) -> Option<&User> {
@@ -1062,17 +1087,18 @@ impl Engine {
         }
     }
 
-    /// Broadcast a frame to all linked links, excluding the origin.
-    fn send_to_all_links(&mut self, exclude: Option<LinkId>, frame: &Frame) {
-        let link_ids: Vec<LinkId> = self
-            .links
-            .iter()
-            .filter(|l| l.life.is_linked() && Some(l.id) != exclude)
-            .map(|l| l.id)
-            .collect();
-        for link_id in link_ids {
-            self.send_to_link(link_id, frame);
+    fn send_to_all_links(&self, frame: &Frame) {
+        self.send_to_links_where(frame, |_| true);
+    }
+
+    fn send_to_links_where(&self, frame: &Frame, to: impl Fn(LinkId) -> bool) {
+        for link in self.links.iter().filter(|link| link.life.is_linked() && to(link.id)) {
+            self.send_to_link(link.id, frame);
         }
+    }
+
+    fn relay(&self, from: LinkId, frame: &Frame) {
+        self.send_to_links_where(frame, |link| link != from && !self.known_on(&frame.node, link));
     }
 
     /// Send text to all local users in the given topic, excluding `exclude`.
@@ -1081,7 +1107,7 @@ impl Engine {
             if user.topic == *topic
                 && user.node == self.config.node_id
                 && user.id != *exclude
-                && let Some(local) = user.local
+                && let Some(local) = user.local()
             {
                 let _ = self.send_to_local_user(local, text);
             }
@@ -1278,7 +1304,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_frame_from_a_node_not_known_is_dropped() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, .. } = linked_to_two();
 
@@ -1291,7 +1316,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_join_for_a_user_already_known_is_not_relayed() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, .. } = linked_to_two();
 
@@ -1303,7 +1327,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_leave_for_a_user_not_known_is_not_relayed() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, .. } = linked_to_two();
 
@@ -1315,7 +1338,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_topic_frame_is_relayed_only_when_it_changes_a_known_users_topic() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, .. } = linked_to_two();
         let moved = protocol::frame_topic(&id("VK2DOT"), &id("W1AW"), "DX");
@@ -1330,7 +1352,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_node_link_frame_is_relayed_only_for_a_node_not_known() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
         let heard_of = protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, "");
@@ -1343,7 +1364,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_frame_is_not_relayed_toward_a_link_on_which_its_node_is_known() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, .. } = linked_to_two();
 
@@ -1355,7 +1375,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_node_unlink_frame_counts_only_on_the_link_that_knows_the_node() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
 
@@ -1373,7 +1392,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_message_goes_only_to_links_with_a_user_in_its_topic() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, user } = linked_to_two();
         heard(&mut engine, 1, protocol::frame_topic(&id("VK2RZA"), &id("G4ABC"), "DX"));
@@ -1690,7 +1708,7 @@ mod tests {
                 topic: Topic::default(),
                 prefs: Preferences::default(),
                 time_connected: Instant::now(),
-                local: None,
+                via: Via::Link(LinkId(0)),
             },
         );
 

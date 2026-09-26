@@ -2,6 +2,9 @@
 
 //! Core data types for the BPQ Chat system.
 
+use std::collections::BTreeMap;
+use std::num::NonZeroU32;
+
 use tokio::time::Instant;
 
 use crate::types::{netrom, station};
@@ -13,7 +16,7 @@ use crate::chat::message::Topic;
 pub(crate) struct UserId(pub u32);
 
 /// Unique identifier for a chat link to a remote node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct LinkId(pub u32);
 
 /// A user connected to the chat system (local or remote).
@@ -33,8 +36,22 @@ pub(crate) struct User {
     pub prefs: Preferences,
     /// When the user connected.
     pub time_connected: Instant,
-    /// Set if this is a local user (has a UserId and output channel).
-    pub local: Option<UserId>,
+    pub via: Via,
+}
+
+impl User {
+    pub(crate) fn local(&self) -> Option<UserId> {
+        match self.via {
+            Via::Local(id) => Some(id),
+            Via::Link(_) => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Via {
+    Local(UserId),
+    Link(LinkId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,8 +77,32 @@ pub(crate) struct Node {
     pub alias: Option<netrom::Alias>,
     /// Node software version (if reported).
     pub version: Option<String>,
-    /// Reference count — how many links report this node.
-    pub links_reporting: u32,
+    pub refs: BTreeMap<LinkId, NonZeroU32>,
+}
+
+impl Node {
+    pub(crate) fn heard(
+        id: station::Id,
+        alias: Option<netrom::Alias>,
+        version: Option<String>,
+    ) -> Self {
+        Self { id, alias, version, refs: BTreeMap::new() }
+    }
+
+    pub(crate) fn known_on(&self, link: LinkId) -> bool {
+        self.refs.contains_key(&link)
+    }
+
+    pub(crate) fn refer(&mut self, link: LinkId) {
+        self.refs.entry(link).and_modify(|n| *n = n.saturating_add(1)).or_insert(NonZeroU32::MIN);
+    }
+
+    pub(crate) fn unrefer(&mut self, link: LinkId) {
+        let Some(n) = self.refs.remove(&link) else { return };
+        if let Some(fewer) = NonZeroU32::new(n.get() - 1) {
+            self.refs.insert(link, fewer);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
