@@ -98,3 +98,73 @@ fn a_call_crosses_two_axudp_peered_over_tcp() {
             .unwrap();
     });
 }
+
+/// A KISS host, as JNOS's `winrpr` or a client of Direwolf's KISS port
+/// is one, connected to a channel `axudp` serves as a KISS TNC would.
+///
+/// On this stream a frame is FEND, a command byte, the frame's bytes
+/// with FEND and FESC escaped, and FEND, with no trailer: the command
+/// byte's low nibble is 0 for a data frame and its high nibble the TNC
+/// port.  The host's SABM reaches the station behind `axudp`, and its
+/// UA comes back the same way.
+#[test]
+#[ignore = "specifies axudp's KISS channel"]
+fn a_kiss_host_on_axudp_is_answered_by_the_station_behind_it() {
+    use std::io::{Read, Write};
+
+    let dir = log_dir();
+    let bins = bins();
+    let [kiss, modem] = free_ports::<2>();
+    let serve_at = format!("127.0.0.1:{modem}");
+    let _axudp = spawn(
+        &bins.bin("axudp"),
+        &[
+            "--listen",
+            &serve_at,
+            "--kiss-listen",
+            &format!("link=127.0.0.1:{kiss}"),
+        ],
+        &dir.join("axudp.log"),
+    );
+    wait_for_port("axudp", modem, Duration::from_secs(10));
+    let ukza = Ukza::start(&bins, &dir, "ukza", &station_on(modem, "N7LEM"));
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _listener = runtime.block_on(listening(
+        &ukza.sessions.url(),
+        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+            station: Some(station("N7LEM")),
+            ports: vec![],
+        }),
+    ));
+
+    let mut host = std::net::TcpStream::connect(("127.0.0.1", kiss)).unwrap();
+    host.set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    // TXDELAY first, as a host sets its TNC up: a command, not a frame.
+    host.write_all(b"\xc0\x01\x32\xc0").unwrap();
+    // SABM, P set, from VK2DOT to N7LEM.
+    host.write_all(b"\xc0\x00\x9c\x6e\x98\x8a\x9a\x40\xe0\xac\x96\x64\x88\x9e\xa8\x61\x3f\xc0")
+        .unwrap();
+
+    let mut heard = Vec::new();
+    let mut byte = [0u8; 1];
+    while heard.len() < 2 || heard.last() != Some(&0xc0) {
+        match host.read(&mut byte) {
+            Ok(1) => heard.push(byte[0]),
+            other => panic!(
+                "the stream ended with {other:?} after {heard:02x?}\naxudp:\n{}\nukza:\n{}",
+                tail(&dir.join("axudp.log")),
+                tail(&dir.join("ukza.log"))
+            ),
+        }
+    }
+    // UA, F set, from N7LEM to VK2DOT.
+    assert_eq!(
+        heard,
+        b"\xc0\x00\xac\x96\x64\x88\x9e\xa8\x60\x9c\x6e\x98\x8a\x9a\x40\xe1\x73\xc0".to_vec(),
+        "axudp:\n{}\nukza:\n{}",
+        tail(&dir.join("axudp.log")),
+        tail(&dir.join("ukza.log"))
+    );
+}
