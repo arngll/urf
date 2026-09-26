@@ -5,7 +5,6 @@ use std::path::Path;
 use std::time::Duration;
 
 #[test]
-#[ignore]
 fn ttylinkd_stops_gracefully_when_signaled_while_it_reads_its_config() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("ttylinkd.kdl");
@@ -47,10 +46,7 @@ fn ttylinkd_stops_gracefully_when_signaled_while_it_reads_its_config() {
     let answering = format!("ttylinkd answers at KZ2X-2 through unix:{}", sessions.display());
     assert_eq!(
         (output.status.code(), &said[said.len().saturating_sub(3)..]),
-        (
-            Some(0),
-            &[answering.as_str(), "Shutdown signal received", "Shutdown complete."][..]
-        ),
+        (Some(0), &[answering.as_str(), "Shutdown signal received", "Shutdown complete."][..]),
         "status: {:?}; stderr: {}",
         output.status,
         String::from_utf8_lossy(&output.stderr)

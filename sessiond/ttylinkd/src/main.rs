@@ -38,7 +38,10 @@ use usrv::types::station;
 /// How much a circuit or a terminal holds before it waits.
 const QUEUE: usize = 64;
 
-fn main() -> anyhow::Result<()> {
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let signals =
+        usrv::shutdown::Signals::register().context("Failed to install signal handlers")?;
     let path = std::env::args().nth(1).context("usage: ttylinkd <config.kdl>")?;
     let text = std::fs::read_to_string(&path).with_context(|| format!("reading {path}"))?;
     let config = Arc::new(usrv::config::parse_kdl_ttylinkd_config(&text)?);
@@ -48,8 +51,12 @@ fn main() -> anyhow::Result<()> {
     let _telemetry =
         usrv::telemetry::init("ttylinkd", &usrv::types::config::TelemetryConfig::default())?;
 
-    let runtime = tokio::runtime::Runtime::new()?;
-    runtime.block_on(run(config))
+    tokio::select! {
+        served = run(config) => return served,
+        () = signals.received() => log::info!("Shutdown signal received"),
+    }
+    log::info!("Shutdown complete.");
+    Ok(())
 }
 
 async fn run(config: Arc<Config>) -> anyhow::Result<()> {
