@@ -774,6 +774,134 @@ mod tests {
         fn listen(&self, _router: Arc<dyn crate::core::session::Router>) {}
     }
 
+    struct Peer(std::sync::Mutex<Option<Handle>>);
+
+    #[async_trait::async_trait]
+    impl Connector for Peer {
+        async fn connect(
+            &self,
+            endpoint: crate::core::transport::Endpoint,
+        ) -> Result<crate::core::transport::Established, EngineError> {
+            let crate::core::transport::Endpoint::Netrom { dst, user } = endpoint else {
+                panic!("chat dials NET/ROM circuits, got {endpoint}");
+            };
+            let peer = self.0.lock().unwrap().clone().expect("the peer is running");
+            let (near, far) = crate::protocol::transport::pair(64);
+            peer.answer(&user, far)
+                .await
+                .map_err(|_| EngineError::Failed(format!("{dst} took {user} for a person")))?;
+            Ok(crate::core::transport::Established {
+                id: crate::core::transport::CircuitId(1),
+                protocol: crate::core::transport::Protocol::Netrom,
+                port: None,
+                circuit: near,
+            })
+        }
+
+        async fn send_ui(
+            &self,
+            _port: &crate::types::port::Name,
+            _src: station::Id,
+            _dst: station::Id,
+            _path: &[station::Id],
+            _payload: Bytes,
+        ) -> Result<(), EngineError> {
+            Err(EngineError::NoBackend)
+        }
+
+        fn ports(
+            &self,
+        ) -> std::collections::BTreeMap<crate::types::port::Num, crate::core::transport::Port>
+        {
+            std::collections::BTreeMap::new()
+        }
+
+        async fn routes(
+            &self,
+        ) -> Result<crate::types::netrom::routing::Tables, crate::core::transport::EngineError>
+        {
+            Err(crate::core::transport::EngineError::NoBackend)
+        }
+
+        async fn status(
+            &self,
+        ) -> Result<crate::core::transport::Status, crate::core::transport::EngineError> {
+            Err(crate::core::transport::EngineError::NoBackend)
+        }
+
+        fn listen(&self, _router: Arc<dyn crate::core::session::Router>) {}
+    }
+
+    fn chat_station(node: &str, chat: &str, alias: &str, remote: &str) -> Config {
+        use crate::types::config::services::{Address, Ports};
+        let id = |text: &str| station::Id::parse(text).unwrap();
+        let mut config =
+            crate::types::station::Config::new(crate::types::config::StationConfig::new(id(node)));
+        config.services.get_or_insert_with(Default::default).chat =
+            Some(crate::types::config::ChatConfig {
+                address: vec![
+                    Address::Ax25 { id: id(chat), ports: Ports::Every },
+                    Address::Netrom {
+                        alias: crate::types::netrom::Alias::parse(alias).unwrap(),
+                        quality: crate::types::netrom::routing::Quality::new(200).unwrap(),
+                    },
+                ],
+                welcome: String::new(),
+                links: vec![crate::types::config::ChatLinkConfig {
+                    remote: id(remote),
+                    alias: None,
+                }],
+            });
+        Config::from_station_config(&config, &id(node))
+    }
+
+    async fn heard(rx: &mut mpsc::Receiver<String>, line: &str) {
+        let wanted = line.to_string();
+        let got = tokio::time::timeout(std::time::Duration::from_secs(120), async {
+            loop {
+                match rx.recv().await {
+                    Some(said) if said == wanted => return said,
+                    Some(_) => {}
+                    None => panic!("the session ended before {line:?}"),
+                }
+            }
+        })
+        .await;
+        assert_eq!(got.as_deref(), Ok(line));
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[ignore]
+    async fn two_chat_nodes_that_link_to_each_other_carry_what_their_users_say() {
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let to_b = Arc::new(Peer(std::sync::Mutex::new(None)));
+        let to_a = Arc::new(Peer(std::sync::Mutex::new(None)));
+        let a = spawn_chat_task(
+            chat_station("AB8PA", "AB8PA-2", "PGACHT", "AB8PB-2"),
+            to_b.clone(),
+            cancel.clone(),
+        );
+        let b = spawn_chat_task(
+            chat_station("AB8PB", "AB8PB-2", "PGBCHT", "AB8PA-2"),
+            to_a.clone(),
+            cancel.clone(),
+        );
+        *to_b.0.lock().unwrap() = Some(b.clone());
+        *to_a.0.lock().unwrap() = Some(a.clone());
+        let id = |text: &str| station::Id::parse(text).unwrap();
+        let (a_tx, mut a_rx) = mpsc::channel(64);
+        let (a_user, _) = a.user_login(id("KD8AAA"), "Al".to_string(), a_tx).await.unwrap();
+        let (b_tx, mut b_rx) = mpsc::channel(64);
+        let (b_user, _) = b.user_login(id("KD8BBB"), "Bo".to_string(), b_tx).await.unwrap();
+
+        heard(&mut a_rx, "*** KD8BBB (AB8PB-2) has joined the chat\n").await;
+        a.user_input(a_user, "hello from A".to_string()).await.unwrap();
+        heard(&mut b_rx, "KD8AAA: hello from A\n").await;
+        b.user_input(b_user, "hi back from B".to_string()).await.unwrap();
+        heard(&mut a_rx, "KD8BBB: hi back from B\n").await;
+        cancel.cancel();
+    }
+
     /// Test connector that refuses every connect, reporting attempts.
     struct RefusingConnector {
         attempt_tx: mpsc::Sender<station::Id>,
