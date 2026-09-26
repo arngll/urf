@@ -452,29 +452,26 @@ mod tests {
 
     #[test]
     fn too_few_fields_error() {
-        let err = parse_proposal_line("FB P F6FBB N7LEM NOAM").unwrap_err();
-        match err {
-            ProposalError::MissingField(_) => {}
-            other => panic!("expected MissingField, got {other:?}"),
-        }
+        assert_eq!(
+            parse_proposal_line("FB P F6FBB N7LEM NOAM"),
+            Err(ProposalError::MissingField("expected 7 fields".into()))
+        );
     }
 
     #[test]
     fn invalid_format_error() {
-        let err = parse_proposal_line("FD P F6FBB N7LEM NOAM BID 100 0").unwrap_err();
-        match err {
-            ProposalError::InvalidFormat(s) => assert_eq!(s, "FD"),
-            other => panic!("expected InvalidFormat, got {other:?}"),
-        }
+        assert_eq!(
+            parse_proposal_line("FD P F6FBB N7LEM NOAM BID 100 0"),
+            Err(ProposalError::InvalidFormat("FD".into()))
+        );
     }
 
     #[test]
     fn invalid_type_error() {
-        let err = parse_proposal_line("FB X F6FBB N7LEM NOAM BID 100 0").unwrap_err();
-        match err {
-            ProposalError::InvalidType('X') => {}
-            other => panic!("expected InvalidType('X'), got {other:?}"),
-        }
+        assert_eq!(
+            parse_proposal_line("FB X F6FBB N7LEM NOAM BID 100 0"),
+            Err(ProposalError::InvalidType('X'))
+        );
     }
 
     #[test]
@@ -629,20 +626,20 @@ mod tests {
 
     #[test]
     fn fc_missing_em_keyword() {
-        let err = parse_proposal_line("FC XX BID 100 50 0").unwrap_err();
-        match err {
-            ProposalError::MissingField(s) => assert!(s.contains("EM")),
-            other => panic!("expected MissingField about EM, got {other:?}"),
-        }
+        assert_eq!(
+            parse_proposal_line("FC XX BID 100 50 0"),
+            Err(ProposalError::MissingField(
+                "FC proposal: expected 'EM' in field 2, got 'XX'".into()
+            ))
+        );
     }
 
     #[test]
     fn fc_too_few_fields() {
-        let err = parse_proposal_line("FC EM BID 100").unwrap_err();
-        match err {
-            ProposalError::MissingField(s) => assert!(s.contains("6 fields")),
-            other => panic!("expected MissingField, got {other:?}"),
-        }
+        assert_eq!(
+            parse_proposal_line("FC EM BID 100"),
+            Err(ProposalError::MissingField("FC proposal: expected 6 fields".into()))
+        );
     }
 }
 

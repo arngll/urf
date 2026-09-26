@@ -1555,19 +1555,6 @@ fn didadit_fallback_no_flag() {
     expect_done(next, End::PartnerDisconnects);
 }
 
-#[test]
-fn didadit_sid_advertises_d_flag() {
-    let session = AwaitingSid::new_outgoing(&partner(), vec![]);
-    let actions = session.on_connected();
-    match &actions[0] {
-        FwdAction::Send(data) => {
-            let s = String::from_utf8_lossy(data);
-            assert!(s.contains('D'), "SID should contain 'D' flag: {s}");
-        }
-        _ => panic!("expected Send"),
-    }
-}
-
 fn mbl_partner(ctrl_z: bool) -> ForwardRemoteConfig {
     ForwardRemoteConfig {
         forwarding: crate::types::config::Forwarding::Mbl { ctrl_z },

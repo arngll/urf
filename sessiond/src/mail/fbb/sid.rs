@@ -154,41 +154,58 @@ mod tests {
 
     #[test]
     fn parse_bpq_sid() {
-        let flags = parse_sid("[noded-5.0.0-FHB$]").unwrap();
-        assert!(flags.blocked);
-        assert!(flags.hierarchical);
-        assert!(flags.compressed);
-        assert!(!flags.b1);
-        assert!(!flags.b2);
+        assert_eq!(
+            parse_sid("[noded-5.0.0-FHB$]"),
+            Some(SidFlags {
+                blocked: true,
+                hierarchical: true,
+                compressed: true,
+                ..SidFlags::default()
+            })
+        );
     }
 
     #[test]
     fn parse_fbb_sid() {
-        let flags = parse_sid("[FBB-7.0.10-FHB$]").unwrap();
-        assert!(flags.blocked);
-        assert!(flags.hierarchical);
-        assert!(flags.compressed);
+        assert_eq!(
+            parse_sid("[FBB-7.0.10-FHB$]"),
+            Some(SidFlags {
+                blocked: true,
+                hierarchical: true,
+                compressed: true,
+                ..SidFlags::default()
+            })
+        );
     }
 
     #[test]
     fn parse_rms_sid() {
         // B2FHIM$ — B=compressed, 2=B2, F=blocked, H=hierarchical, I/M=unknown (ignored), $=MBL
-        let flags = parse_sid("[RMS Express-1.5.43.0-B2FHIM$]").unwrap();
-        assert!(flags.blocked);
-        assert!(flags.hierarchical);
-        assert!(flags.compressed);
-        assert!(flags.b2);
-        assert!(!flags.b1);
+        assert_eq!(
+            parse_sid("[RMS Express-1.5.43.0-B2FHIM$]"),
+            Some(SidFlags {
+                blocked: true,
+                hierarchical: true,
+                compressed: true,
+                b2: true,
+                ..SidFlags::default()
+            })
+        );
     }
 
     #[test]
     fn parse_winlink_sid() {
         // B2FH$ — B=compressed, 2=B2, F=blocked, H=hierarchical, $=MBL
-        let flags = parse_sid("[WL2K-4.0-B2FH$]").unwrap();
-        assert!(flags.blocked);
-        assert!(flags.hierarchical);
-        assert!(flags.compressed);
-        assert!(flags.b2);
+        assert_eq!(
+            parse_sid("[WL2K-4.0-B2FH$]"),
+            Some(SidFlags {
+                blocked: true,
+                hierarchical: true,
+                compressed: true,
+                b2: true,
+                ..SidFlags::default()
+            })
+        );
     }
 
     #[test]
@@ -208,11 +225,16 @@ mod tests {
 
     #[test]
     fn parse_b1_sid() {
-        let flags = parse_sid("[TestBBS-1.0-FHB1$]").unwrap();
-        assert!(flags.blocked);
-        assert!(flags.hierarchical);
-        assert!(flags.compressed);
-        assert!(flags.b1);
+        assert_eq!(
+            parse_sid("[TestBBS-1.0-FHB1$]"),
+            Some(SidFlags {
+                blocked: true,
+                hierarchical: true,
+                compressed: true,
+                b1: true,
+                ..SidFlags::default()
+            })
+        );
     }
 
     #[test]
@@ -337,20 +359,29 @@ mod tests {
 
     #[test]
     fn parse_with_whitespace() {
-        let flags = parse_sid("  [FBB-7.0.10-FHB$]  ").unwrap();
-        assert!(flags.blocked);
-        assert!(flags.hierarchical);
-        assert!(flags.compressed);
+        assert_eq!(
+            parse_sid("  [FBB-7.0.10-FHB$]  "),
+            Some(SidFlags {
+                blocked: true,
+                hierarchical: true,
+                compressed: true,
+                ..SidFlags::default()
+            })
+        );
     }
 
     #[test]
     fn parse_didadit_sid() {
-        let flags = parse_sid("[noded-1.0-FHBD$]").unwrap();
-        assert!(flags.blocked);
-        assert!(flags.hierarchical);
-        assert!(flags.compressed);
-        assert!(flags.didadit);
-        assert!(!flags.b2);
+        assert_eq!(
+            parse_sid("[noded-1.0-FHBD$]"),
+            Some(SidFlags {
+                blocked: true,
+                hierarchical: true,
+                compressed: true,
+                didadit: true,
+                ..SidFlags::default()
+            })
+        );
     }
 
     #[test]
