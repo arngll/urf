@@ -1,6 +1,6 @@
 {
   "analyzer": "rust-stats-generator 0.1.0",
-  "exact_clone_blocks": 46,
+  "exact_clone_blocks": 47,
   "functions": [
     {
       "code_lines": 9,
@@ -24304,9 +24304,9 @@
     },
     {
       "code_lines": 23,
-      "cognitive_complexity": 1,
+      "cognitive_complexity": 2,
       "containing_type": "impl Conference",
-      "cyclomatic_complexity": 2,
+      "cyclomatic_complexity": 3,
       "file": "convers/engine.rs",
       "name": "left",
       "root": "src"
@@ -24385,9 +24385,9 @@
     },
     {
       "code_lines": 83,
-      "cognitive_complexity": 22,
+      "cognitive_complexity": 24,
       "containing_type": "impl Conference",
-      "cyclomatic_complexity": 22,
+      "cyclomatic_complexity": 24,
       "file": "convers/engine.rs",
       "name": "told",
       "root": "src"
@@ -24403,9 +24403,9 @@
     },
     {
       "code_lines": 22,
-      "cognitive_complexity": 5,
+      "cognitive_complexity": 9,
       "containing_type": "impl Conference",
-      "cyclomatic_complexity": 1,
+      "cyclomatic_complexity": 3,
       "file": "convers/engine.rs",
       "name": "unlinked",
       "root": "src"
@@ -24664,7 +24664,7 @@
     },
     {
       "code_lines": 45,
-      "cognitive_complexity": 12,
+      "cognitive_complexity": 13,
       "containing_type": "",
       "cyclomatic_complexity": 12,
       "file": "convers/protocol.rs",
