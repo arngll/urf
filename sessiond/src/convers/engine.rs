@@ -854,6 +854,43 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "usrv-6so.197"]
+    fn the_far_end_names_the_same_spare_whichever_greeting_comes_first() {
+        let hello = |name: &str| Host::Hello { name: Name::new(name), revision: "1.0".to_owned() };
+
+        let mut there = Conference::new("vk2dot", BTreeMap::new(), Clock::fixed(NOW));
+        there.linked(Id(2));
+        there.arrived_on(Id(1), &hello("kz2x").encode());
+        there.arrived_on(Id(2), &hello("kz2x").encode());
+
+        assert_eq!(
+            there.hosts(),
+            vec![Id(1)],
+            "kz2x is the lower name, so the link it opened speaks"
+        );
+    }
+
+    #[test]
+    #[ignore = "usrv-6so.197"]
+    fn a_host_that_called_us_hanging_up_is_a_link_gone() {
+        let mut c = conference();
+        named_caller(&mut c, Id(1), "N7LEM");
+        c.arrived(Id(5));
+        c.arrived_on(Id(5), b"/\xff\x80HOST vk2dot 1.0\r");
+        c.arrived_on(Id(5), b"/\xff\x80USER VK2DOT vk2dot 0 -1 0\r");
+
+        assert_eq!(
+            c.left(Id(5)),
+            vec![Say::Channel(
+                Channel(0),
+                None,
+                "*** VK2DOT has left channel 0 (vk2dot is unreachable).\n".to_owned()
+            )]
+        );
+        assert_eq!(c.hosts(), Vec::new());
+    }
+
+    #[test]
     fn what_a_caller_types_reaches_the_conference_through_the_same_door() {
         let (mut door, mut direct) = (conference(), conference());
         door.arrived(Id(1));
