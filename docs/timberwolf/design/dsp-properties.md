@@ -138,6 +138,6 @@ correction times the distance, as Dire Wolf's DPLL does, so a
 transition at the sampling instant, the furthest off, moves the most.
 A worked example holds it at the case that once slipped: 48 kHz,
 correction 0.05, a stream starting 0.006 of a bit from the sampling
-instant and running 36 ppm fast. `psk::gardner`,
-`g3ruh::clock_recovery` and the two Mueller-Muller loops have no
-production caller and no property (timberwolf-z1r.54).
+instant and running 36 ppm fast. `psk::gardner` and the G3RUH
+Mueller-Muller loop have no production caller and no property
+(timberwolf-z1r.54).

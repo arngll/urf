@@ -15,7 +15,6 @@
 //! Modulator (TX) pipeline:
 //!   data bits -> scramble -> NRZ baseband -> RRC pulse shaping -> audio samples.
 
-pub mod clock_recovery;
 pub mod descrambler;
 mod mueller_muller;
 mod polyphase;
