@@ -2357,7 +2357,7 @@ fn a_call_through_a_digipeater_is_addressed_through_it() {
                 ..test_link_params()
             },
             origin: switch::Origin::Outbound {
-                via: std::vec![test_id("VK3XX"), test_id("VK2DOT")],
+                route: switch::Route::through(std::vec![test_id("VK3XX"), test_id("VK2DOT")]),
             },
             served: switch::Served::Session(attachment),
         },

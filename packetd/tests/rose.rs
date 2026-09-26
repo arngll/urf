@@ -774,3 +774,85 @@ fn a_user_calling_a_national_address_through_a_switch_reaches_the_listener_there
 fn a_user_calling_an_address_with_its_dnic_through_a_switch_reaches_the_listener_there() {
     a_user_calls_through_a_switch(&["2080", "000001"]);
 }
+
+/// A calls W1AW at B's address.  No listener at B takes the call, so B,
+/// a ROSE switch with a user port, holds it and places a link to W1AW
+/// there, from the calling station as though through A's address and
+/// B, and puts the call through once W1AW answers (W2VY, "The ROSE
+/// X.25 Packet Switch", 1989, USERPORT): the caller hears W1AW.
+#[test]
+fn a_call_for_a_user_at_a_switch_is_put_through_on_its_user_port() {
+    let dir = log_dir();
+    let bins = bins();
+    let ether = Ether::start(&bins, &dir, &["2m"]);
+    let a = Ukza::start(
+        &bins,
+        &dir,
+        "a",
+        &paired("N7LEM", &ether.at, "2080000001", "VK2DOT", "2080000002"),
+    );
+    let _b = Ukza::start(
+        &bins,
+        &dir,
+        "b",
+        &routed(
+            "VK2DOT",
+            &ether.at,
+            "2080000002",
+            "    route \"2080000001\" via=\"N7LEM\" port=\"vhf\"\n    user-port \"vhf\"",
+        ),
+    );
+    let user = Ukza::start(
+        &bins,
+        &dir,
+        "user",
+        &Station::new("W1AW", &ether.at).port_with("vhf", "2m", "t1 2000\nt2 500\nt3 2000\nn2 3"),
+    );
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime.block_on(listening(
+        &user.sessions.url(),
+        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+            station: Some(station("W1AW")),
+            ports: vec![],
+        }),
+    ));
+    let server = runtime.spawn(greet_and_wait(listener, "hello from W1AW"));
+
+    let (_, stdout, stderr) = bins.place_call(&[
+        "2080000002",
+        "--from",
+        "N7LEM-5",
+        "--protocol",
+        "rose",
+        "--to-call",
+        "W1AW",
+        "--sessions",
+        &a.sessions.url(),
+        "--seconds",
+        "10",
+    ]);
+    let logs = || {
+        format!(
+            "A:\n{}\nB:\n{}\nuser:\n{}",
+            tail(&dir.join("a.log")),
+            tail(&dir.join("b.log")),
+            tail(&dir.join("user.log"))
+        )
+    };
+    assert!(
+        stdout.contains("hello from W1AW"),
+        "the user's greeting did not reach the caller:\nstdout: {stdout}\nstderr: {stderr}\n{}",
+        logs()
+    );
+    let hung_up = runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(20), server)
+            .await
+            .expect("the user's listener should finish")
+            .unwrap()
+    });
+    assert!(
+        hung_up,
+        "the caller's hang-up reached the user:\n{}",
+        logs()
+    );
+}

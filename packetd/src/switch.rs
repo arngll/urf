@@ -278,8 +278,10 @@ pub(crate) enum Origin {
     /// Packet Switch", Addressing): its frames go back by `route`.
     /// The link is ROSE's from birth.
     Access { route: Route },
-    /// We are calling out, through these digipeaters if any.
-    Outbound { via: Vec<station::Id> },
+    /// We are calling out, by `route`: through the digipeaters the
+    /// caller named, or, for a ROSE switch putting a call through to a
+    /// user, as though through the switch and the calling address.
+    Outbound { route: Route },
 }
 
 /// The digipeaters a link's frames go by, each with whether they go
@@ -370,7 +372,7 @@ impl Origin {
             // back along it the other way about.
             Self::Inbound { via, .. } => Route::through(via.iter().rev().copied().collect()),
             Self::Access { route } => route.clone(),
-            Self::Outbound { via } => Route::through(via.clone()),
+            Self::Outbound { route } => route.clone(),
         }
     }
 
@@ -1564,9 +1566,34 @@ impl Handle {
         via: Vec<station::Id>,
         serve: fn(session::Attachment) -> Served,
     ) -> Result<session::Session, CallRefused> {
-        let port_id = local.port();
-        let mac = &self.shared.ports[&port_id];
         let key = (remote, local.id());
+        self.place_on(local.port(), key, Route::through(via), serve)
+    }
+
+    /// Place a link on `port` to a user as `local`, a station that is
+    /// not this one, by `route`, for a ROSE switch putting a call from
+    /// `local` through to the user on its user port (W2VY, "The ROSE
+    /// X.25 Packet Switch", USERPORT): the session's end of it.
+    pub(crate) fn place_for_user(
+        &self,
+        port: port::Id,
+        remote: station::Id,
+        local: station::Id,
+        route: Route,
+    ) -> Result<session::Session, CallRefused> {
+        self.place_on(port, (remote, local), route, Served::Session)
+    }
+
+    /// Place the link `key` on `port_id` by `route`, as
+    /// [`Handle::place`] does.
+    fn place_on(
+        &self,
+        port_id: port::Id,
+        key: LinkKey,
+        route: Route,
+        serve: fn(session::Attachment) -> Served,
+    ) -> Result<session::Session, CallRefused> {
+        let mac = &self.shared.ports[&port_id];
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
         let (entry, attach_rx, control_rx) = LinkEntry::new(port_id, link_tx);
         let (attachment, session) = session::attach();
@@ -1587,7 +1614,7 @@ impl Handle {
                 control: control_rx,
             },
             link_params: Self::link_params_for(mac, &key),
-            origin: Origin::Outbound { via },
+            origin: Origin::Outbound { route },
             served: serve(attachment),
         });
         Ok(session)

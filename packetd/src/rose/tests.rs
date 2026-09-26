@@ -41,6 +41,8 @@ fn setup_at(
         max_calls: protocol::rose::neighbor::MaxCalls::LINUX,
         out_of_order: super::OUT_OF_ORDER,
         random: || 0xA5,
+        coverage: vec![],
+        user_port: None,
         users: crossbeam_channel::never(),
         tap,
     };
@@ -1304,4 +1306,187 @@ fn a_user_that_hangs_up_is_cleared_after_what_it_wrote() {
         r.heard(),
         vec![on(lci(1), clear_request(Cause::DteOriginated))]
     );
+}
+
+// --- calls put through to users on the user port ---
+
+/// A ROSE thread at [`HERE`], NJ7P-3 on its one port, which is its
+/// user port, with neighbor R linked: the thread, R, and management's
+/// commands, where the links it places to users are asked for.
+fn user_port_switch() -> (
+    super::Rose,
+    Neighbor,
+    crossbeam_channel::Receiver<crate::switch::Command>,
+) {
+    let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
+    let (port_tx, _port_rx) = crossbeam_channel::unbounded();
+    let mac = crate::port::Mac::for_tests("vhf", node(), port_tx);
+    let switch = crate::switch::Handle::new(
+        std::sync::Arc::new(std::collections::BTreeMap::from([(
+            crate::port::Id::num(1),
+            std::sync::Arc::new(mac),
+        )])),
+        node(),
+        mgmt_tx,
+    );
+    let (setup, _, _) = setup_at(HERE);
+    let setup = super::Setup {
+        switch,
+        user_port: Some(crate::port::Id::num(1)),
+        ..setup
+    };
+    let (_handle, mut rose) = super::build(setup, std::time::Instant::now());
+    let r = Neighbor::linked(&mut rose, "N0R");
+    (rose, r, mgmt_rx)
+}
+
+/// VK2DOT at `from` calls W1AW at `to`, on channel 1.
+fn call_for_a_user(from: &str, to: &str) -> Packet {
+    let facilities = Facilities {
+        called: Party {
+            address: address(to),
+            call: station::Id::try_from("W1AW").expect("a station"),
+            digis: vec![],
+        },
+        calling: Party {
+            address: address(from),
+            call: station::Id::try_from("VK2DOT").expect("a station"),
+            digis: vec![],
+        },
+        rand: None,
+        failed: None,
+    };
+    on(
+        lci(1),
+        PacketBody::CallRequest {
+            dest: address(to),
+            src: address(from),
+            facilities: facilities.encode().into(),
+        },
+    )
+}
+
+/// The link management was asked to build for the user: its origin,
+/// and the link thread's end of its session.
+fn link_to_the_user(
+    mgmt_rx: &crossbeam_channel::Receiver<crate::switch::Command>,
+) -> (
+    crate::switch::LinkKey,
+    crate::switch::Origin,
+    crate::session::Attachment,
+) {
+    match mgmt_rx.try_recv() {
+        Ok(crate::switch::Command::NewLink(born)) => match born.served {
+            crate::switch::Served::Session(attachment) => (born.key, born.origin, attachment),
+            _ => panic!("a link for a session"),
+        },
+        other => panic!("expected a link to the user, got {other:?}"),
+    }
+}
+
+fn ids(calls: &[&str]) -> Vec<station::Id> {
+    calls
+        .iter()
+        .map(|call| station::Id::try_from(*call).expect("a station"))
+        .collect()
+}
+
+/// A call for this switch no listener takes is held unanswered while
+/// a link is placed to the station called on the user port, from the
+/// caller as though through the calling address and this switch; the
+/// call is accepted once the link is up, and what the user says goes
+/// to the far end (W2VY, USERPORT).
+#[test]
+fn a_call_no_listener_takes_is_put_through_to_the_user_on_the_user_port() {
+    let (mut rose, r, mgmt_rx) = user_port_switch();
+    r.sends(&mut rose, &call_for_a_user(THERE, HERE));
+    settle(&mut rose);
+    assert_eq!(r.heard(), vec![], "held until the user answers");
+    let (key, origin, link) = link_to_the_user(&mgmt_rx);
+    assert_eq!(key, (ids(&["W1AW"])[0], ids(&["VK2DOT"])[0]));
+    assert_eq!(
+        origin,
+        crate::switch::Origin::Outbound {
+            route: crate::switch::Route::along(ids(&["651002", "NJ7P-3"]), vec![]),
+        }
+    );
+
+    link.deliver(crate::session::Received::Connected).unwrap();
+    settle(&mut rose);
+    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::CallAccepted)]);
+    link.deliver(crate::session::Received::Data {
+        pid: protocol::ax25::Pid::NoLayer3,
+        data: bytes::Bytes::from_static(b"hi"),
+    })
+    .unwrap();
+    settle(&mut rose);
+    assert_eq!(r.heard(), vec![on(lci(1), data(0, 0, b"hi"))]);
+}
+
+/// A caller from another network is put through as though through its
+/// DNIC as well, so the user can call it back (W2VY, Addressing).
+#[test]
+fn a_caller_from_another_dnic_is_put_through_with_its_dnic() {
+    let (mut rose, r, mgmt_rx) = user_port_switch();
+    r.sends(&mut rose, &call_for_a_user("3020617385", HERE));
+    settle(&mut rose);
+    let (_, origin, _link) = link_to_the_user(&mgmt_rx);
+    assert_eq!(
+        origin,
+        crate::switch::Origin::Outbound {
+            route: crate::switch::Route::along(ids(&["617385", "3020", "NJ7P-3"]), vec![]),
+        }
+    );
+}
+
+/// A user that refuses the link has the call cleared number busy, and
+/// one that never answers, ship absent: neither is a network-level
+/// cause, so no switch before this one tries another route.
+#[test]
+fn a_call_the_user_does_not_answer_is_cleared_busy_or_absent() {
+    for (why, cause) in [
+        (crate::session::Closed::Normal, Cause::NumberBusy),
+        (crate::session::Closed::Timeout, Cause::ShipAbsent),
+    ] {
+        let (mut rose, r, mgmt_rx) = user_port_switch();
+        r.sends(&mut rose, &call_for_a_user(THERE, HERE));
+        settle(&mut rose);
+        let (_, _, link) = link_to_the_user(&mgmt_rx);
+        link.send_closed(why);
+        settle(&mut rose);
+        assert_eq!(
+            r.heard(),
+            vec![on(lci(1), clear_request(cause))],
+            "a link closed {why:?}"
+        );
+    }
+}
+
+/// An address this switch covers is taken as its own: a call for it is
+/// put through to the user, not switched on.
+#[test]
+fn a_call_for_an_address_this_switch_covers_is_its_own() {
+    let (mut rose, r, mgmt_rx) = user_port_switch();
+    rose.coverage = vec![address("2043651009")];
+    let all = protocol::rose::route::Mask::new(4).expect("a mask");
+    rose.routes.add(address("2043000000"), all, r.via);
+    r.sends(&mut rose, &call_for_a_user(THERE, "2043651009"));
+    settle(&mut rose);
+    assert_eq!(r.heard(), vec![], "not switched back");
+    let (key, _, _link) = link_to_the_user(&mgmt_rx);
+    assert_eq!(key.0, ids(&["W1AW"])[0]);
+}
+
+/// With no user port, a call no listener takes is refused as before.
+#[test]
+fn with_no_user_port_a_call_no_listener_takes_is_refused() {
+    let (mut rose, r, mgmt_rx) = user_port_switch();
+    rose.user_port = None;
+    r.sends(&mut rose, &call_for_a_user(THERE, HERE));
+    settle(&mut rose);
+    assert_eq!(
+        r.heard(),
+        vec![refused_here(lci(1), Cause::NotObtainable, &here())]
+    );
+    assert!(mgmt_rx.try_recv().is_err(), "no link placed");
 }

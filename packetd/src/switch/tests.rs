@@ -1255,7 +1255,9 @@ fn calling_out_builds_a_link_that_places_the_call() {
         Command::NewLink(Born { origin, key, .. }) => {
             assert_eq!(
                 origin,
-                Origin::Outbound { via: vec![] },
+                Origin::Outbound {
+                    route: Route::through(vec![])
+                },
                 "we are placing this call"
             );
             assert_eq!(key, (test_id("W1AW"), test_id("NJ7P")));

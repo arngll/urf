@@ -2300,3 +2300,44 @@ mod properties {
         }
     }
 }
+
+/// The addresses a ROSE switch covers besides its own, which it takes
+/// as its own (W2VY, "The ROSE X.25 Packet Switch", COVERAGE), each a
+/// whole X.121 address; none when unset.
+#[test]
+fn a_rose_switch_covers_the_addresses_it_lists() {
+    let rose =
+        |lines: &str| format!("{MINIMAL_CONFIG}rose {{\n    address \"2080931214\"\n{lines}}}\n");
+    let coverage = |lines: &str| Config::parse(&rose(lines)).unwrap().rose.unwrap().coverage;
+    assert_eq!(coverage(""), vec![]);
+    assert_eq!(
+        coverage("    coverage \"2080931215\" \"2080931216\"\n"),
+        vec![
+            RoseAddress::parse_str("2080931215").unwrap(),
+            RoseAddress::parse_str("2080931216").unwrap()
+        ]
+    );
+    assert_eq!(
+        Config::parse(&rose("    coverage \"931215\"\n"))
+            .unwrap_err()
+            .to_string(),
+        "invalid value \"931215\" for 'coverage' in node 'rose': ROSE address must be 10 digits, got 6"
+    );
+}
+
+/// The port a ROSE switch puts calls through to its users on (W2VY,
+/// USERPORT), named as the ports are; none when unset.
+#[test]
+fn a_rose_switch_puts_calls_through_to_users_on_the_port_it_names() {
+    let rose =
+        |lines: &str| format!("{MINIMAL_CONFIG}rose {{\n    address \"2080931214\"\n{lines}}}\n");
+    let user_port = |lines: &str| Config::parse(&rose(lines)).unwrap().rose.unwrap().user_port;
+    assert_eq!(user_port(""), None);
+    assert_eq!(user_port("    user-port \"vhf\"\n"), Some(port::Id::num(1)));
+    assert_eq!(
+        Config::parse(&rose("    user-port \"uhf\"\n"))
+            .unwrap_err()
+            .to_string(),
+        "invalid value \"uhf\" for 'user-port' in node 'rose': no such port; the ports are \"vhf\""
+    );
+}

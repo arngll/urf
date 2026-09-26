@@ -10,21 +10,26 @@
 //! link's from the switch, and the call's from the ROSE thread's own
 //! serving of it.  So a slow side is slowed the way a slow client is,
 //! the call's far end told RNR and the user's link its receiver busy.
+//! A call put through to a user is held unanswered until the link to
+//! the user is up, and cleared if it never comes up.
 //!
 //! Design: [architecture](../../docs/design/ax25-netrom-architecture.md), rose.
 
 use bytes::Bytes;
 use protocol::ax25::Pid;
 
+use super::CallKey;
 use crate::session::{self, NotTaken, Received};
 
 /// One side of a splice: its session, what it said that the other side
-/// has not yet taken, and whether it has ended.
+/// has not yet taken, whether it has said it is up, and why it ended,
+/// once it has.
 struct End {
     reader: session::Reader,
     writer: session::Writer,
     held: Option<Bytes>,
-    ended: bool,
+    up: bool,
+    ended: Option<session::Closed>,
 }
 
 impl End {
@@ -34,7 +39,8 @@ impl End {
             reader,
             writer,
             held: None,
-            ended: false,
+            up: false,
+            ended: None,
         }
     }
 }
@@ -43,6 +49,19 @@ impl End {
 pub(super) struct Splice {
     call: End,
     user: End,
+    /// The call held unanswered until the user's link is up.
+    holding: Option<CallKey>,
+}
+
+/// What became of a call held for a user's link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Answer {
+    /// The link is up: the call is accepted.
+    Answered,
+    /// The user refused the link.
+    Refused,
+    /// The user never answered, or the link failed first.
+    Absent,
 }
 
 impl Splice {
@@ -51,6 +70,16 @@ impl Splice {
         Self {
             call: End::new(call),
             user: End::new(user),
+            holding: None,
+        }
+    }
+
+    /// Splice them, the call on `key` held unanswered until the user's
+    /// link is up.
+    pub(super) fn holding(call: session::Session, user: session::Session, key: CallKey) -> Self {
+        Self {
+            holding: Some(key),
+            ..Self::new(call, user)
         }
     }
 
@@ -59,7 +88,19 @@ impl Splice {
     pub(super) fn pump(&mut self) -> bool {
         pass(&mut self.call, &self.user);
         pass(&mut self.user, &self.call);
-        self.call.ended && self.user.ended
+        self.call.ended.is_some() && self.user.ended.is_some()
+    }
+
+    /// The held call and what became of it, once the user's link is up
+    /// or has ended without coming up.
+    pub(super) fn answered(&mut self) -> Option<(CallKey, Answer)> {
+        let answer = match self.user.ended {
+            _ if self.user.up => Answer::Answered,
+            Some(session::Closed::Timeout | session::Closed::LinkFailure) => Answer::Absent,
+            Some(_) => Answer::Refused,
+            None => return None,
+        };
+        self.holding.take().map(|key| (key, answer))
     }
 }
 
@@ -76,18 +117,24 @@ fn pass(from: &mut End, to: &End) {
                 }
             }
         }
-        if from.ended {
+        if from.ended.is_some() {
             return;
         }
-        match from.reader.try_recv() {
-            Ok(Some(Received::Data { data, .. })) => from.held = Some(data),
-            Ok(Some(Received::Connected | Received::Reset(_) | Received::Lost(_))) => {}
-            Ok(Some(Received::Closed(_))) | Err(session::Gone) => {
-                from.ended = true;
+        // A session gone without saying why went as a failed link does.
+        let said = from
+            .reader
+            .try_recv()
+            .unwrap_or(Some(Received::Closed(session::Closed::LinkFailure)));
+        match said {
+            Some(Received::Data { data, .. }) => from.held = Some(data),
+            Some(Received::Connected) => from.up = true,
+            Some(Received::Reset(_) | Received::Lost(_)) => {}
+            Some(Received::Closed(why)) => {
+                from.ended = Some(why);
                 let _ = to.writer.disconnect();
                 return;
             }
-            Ok(None) => return,
+            None => return,
         }
     }
 }

@@ -2426,7 +2426,12 @@ prefix's digits unless `mask=` says; and the call's timers in seconds,
 7), Linux's defaults when unset; `max-calls`, the calls a neighbor's
 link holds (1 to 4095, 4095 when unset); and `out-of-order`, how long
 a neighbor that cannot be reached is passed over, 60 to 600 seconds
-and 120 when unset, Linux's `link_fail_timeout` bounds and default.
+and 120 when unset, Linux's `link_fail_timeout` bounds and default;
+`coverage`, the X.121 addresses this switch takes as its own besides
+`address`, each whole (W2VY's COVERAGE, whose exchanges are six-digit
+national numbers); and `user-port`, the port a call for this switch
+that no listener takes is put through to its user on (W2VY's
+USERPORT), none when unset, when such a call is refused as before.
 
 A node that refuses a call says where it failed.  A CLEAR REQUEST it
 sends for a call it cannot take -- facilities it cannot read, an
@@ -2489,8 +2494,8 @@ these steps:
 | The decision, modeled | ukza-831.96.75.1 | `digipeat.tla` |
 | Uplink: answer a user's link whose path names a ROSE address | ukza-831.96.75.2 | built |
 | Splice the user's AX.25 link to its ROSE call | ukza-831.96.75.3 | built |
-| Downlink: put a call for our address or coverage through to the user port | ukza-831.96.75.4 | not built |
-| Insert the caller's DNIC as a digipeater field for a call from another DNIC | ukza-831.96.75.5 | not built |
+| Downlink: put a call for our address or coverage through to the user port | ukza-831.96.75.4 | built |
+| Insert the caller's DNIC as a digipeater field for a call from another DNIC | ukza-831.96.75.5 | built |
 
 The splice of the user's link to its call is modeled in
 `docs/formal/rose_splice.tla`, checked with TLC for the uplink
@@ -2532,6 +2537,23 @@ all, first tells the user one line naming the station called and why,
 `*** Failure with VE7APU: number busy`, as LinBPQ tells a connect that
 failed (`*** Failure with`), and then the link is let go.
 
+The downlink is the same splice the other way.  A CALL REQUEST for this
+node's address or one it covers is offered to the listeners first, W2VY's
+applications; one that none takes, with a user port set, is held
+unanswered (Deferred Call Acceptance) while a link is placed on the user
+port to the station called, from the calling station, its path the
+calling address's fields and this switch's callsign on the port, marked
+repeated, then the called side's digipeaters: `617385*,3020*,NJ7P-3*`
+for a caller at 3020617385, the DNIC field there only because it is not
+this switch's (W2VY, Addressing).  The user's answers come back through
+this switch and that address, which is the uplink's path, and so reach
+the link.  The call is accepted when the link is up, and cleared when
+the link ends first: number busy for a user that refused it, ship
+absent (0x39, Linux's `ROSE_SHIP_ABSENT`, `include/uapi/linux/rose.h`)
+for one that never answered or a link that failed.  Neither is a
+network-level cause, so no switch before this one tries another route
+for it.
+
 ```kdl
 rose {
     address "2080931214"
@@ -2539,6 +2561,8 @@ rose {
     route "3020123456" mask=6 via="VK3ABC" port=2
     max-calls 50            // calls per neighbor, 1 to 4095; Linux held 50
     out-of-order 120        // seconds a neighbor that cannot be reached is passed over
+    coverage "2080931215" "2080931216"  // addresses taken as this switch's own
+    user-port "vhf"         // where calls no listener takes reach their users
 }
 ```
 

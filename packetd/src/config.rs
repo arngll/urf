@@ -501,6 +501,11 @@ pub(crate) struct RoseConfig {
     pub(crate) max_calls: MaxCalls,
     /// How long a neighbor that cannot be reached is passed over.
     pub(crate) out_of_order: Duration,
+    /// The addresses this switch takes as its own besides `address`.
+    pub(crate) coverage: Vec<RoseAddress>,
+    /// The port calls for this switch that no listener takes are put
+    /// through to its users on, if any.
+    pub(crate) user_port: Option<port::Id>,
 }
 
 /// A static ROSE route: addresses whose first `mask` digits are the
@@ -1745,21 +1750,65 @@ fn named_port(
             node: label.to_owned(),
             field: "port",
         })?;
+    port_named(name, label, "port", ports)
+}
+
+/// The port called `name`, which `field` in node `label` names.
+fn port_named(
+    name: &str,
+    label: &str,
+    field: &'static str,
+    ports: &BTreeMap<port::Name, PortConfig>,
+) -> Result<port::Id, ConfigError> {
     ports.get(name).map(|port| port.number).ok_or_else(|| {
         let known: Vec<String> = ports.keys().map(|n| format!("\"{n}\"")).collect();
         ConfigError::InvalidValue {
             node: label.to_owned(),
-            field: "port",
+            field,
             value: name.to_owned(),
             reason: format!("no such port; the ports are {}", known.join(", ")),
         }
     })
 }
 
+/// The addresses a ROSE switch covers besides its own, `coverage`'s
+/// arguments, each a whole X.121 address.
+fn parse_coverage(children: &kdl::KdlDocument) -> Result<Vec<RoseAddress>, ConfigError> {
+    let Some(node) = children.get("coverage") else {
+        return Ok(vec![]);
+    };
+    node.entries()
+        .iter()
+        .filter(|entry| entry.name().is_none())
+        .map(|entry| {
+            let written = entry.value().to_string();
+            let digits = entry.value().as_string().unwrap_or(&written);
+            RoseAddress::parse_str(digits).map_err(|e| ConfigError::InvalidValue {
+                node: "rose".into(),
+                field: "coverage",
+                value: digits.to_owned(),
+                reason: e.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// The port a ROSE switch puts calls through to its users on,
+/// `user-port`, if it names one.
+fn parse_user_port(
+    children: &kdl::KdlDocument,
+    ports: &BTreeMap<port::Name, PortConfig>,
+) -> Result<Option<port::Id>, ConfigError> {
+    opt_str_arg(children, "user-port")
+        .map(|name| port_named(name, "rose", "user-port", ports))
+        .transpose()
+}
+
 /// The `rose` block: `address`, `route "<prefix>" via="CALL" port=N`
 /// lines (the mask is the prefix's digits unless `mask=` says), the
 /// call's timers in seconds (`t1`, `t2`, `t3`, `hold-back`, `idle`)
-/// and `window`, `max-calls`, and `out-of-order`.
+/// and `window`, `max-calls`, `out-of-order`, `coverage` and
+/// `user-port`.
 fn parse_rose(
     doc: &kdl::KdlDocument,
     ports: &BTreeMap<port::Name, PortConfig>,
@@ -1784,12 +1833,16 @@ fn parse_rose(
     let params = parse_rose_params(children)?;
     let out_of_order = parse_out_of_order(children)?;
     let max_calls = parse_max_calls(children)?;
+    let coverage = parse_coverage(children)?;
+    let user_port = parse_user_port(children, ports)?;
     Ok(Some(RoseConfig {
         address,
         routes,
         params,
         max_calls,
         out_of_order,
+        coverage,
+        user_port,
     }))
 }
 

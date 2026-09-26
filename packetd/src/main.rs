@@ -361,6 +361,8 @@ fn rose_of(
         max_calls: rose_config.max_calls,
         out_of_order: rose_config.out_of_order,
         random: rose::random_byte,
+        coverage: rose_config.coverage.clone(),
+        user_port: rose_config.user_port,
         users,
         tap,
     })?))

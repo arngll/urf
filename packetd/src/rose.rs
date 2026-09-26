@@ -20,7 +20,9 @@
 //! switch does, for a call this node places as for one it switches.
 //! A user's AX.25 link the switch answered as a ROSE switch's, its
 //! path naming this node and then an address, has the call it asks for
-//! placed the same way and spliced to it (`splice`).
+//! placed the same way and spliced to it (`splice`); a call for this
+//! node's address or coverage that no listener takes is held while a
+//! link is placed to its user on the user port, and spliced to it.
 //! The session server places calls through `Handle::connect`.  Calls
 //! are session pairs as circuits are: data goes to the session while
 //! it has room, and the far end is told RNR while it has none.
@@ -35,6 +37,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use protocol::netrom::routing::Via;
+use protocol::rose::access;
 use protocol::rose::address::RoseAddress;
 use protocol::rose::facility::{Facilities, Failed, Party};
 use protocol::rose::neighbor::{MaxCalls, Neighbor};
@@ -53,7 +56,7 @@ use crate::switch::{self, Owner, Tapped};
 use crate::timers::Timers;
 
 mod splice;
-use splice::Splice;
+use splice::{Answer, Splice};
 
 /// A link with this much waiting for it is pressed: the sessions of
 /// the calls on it are not read until it drains.  What waits is never
@@ -136,6 +139,11 @@ pub(crate) struct Setup {
     /// A random byte, the low half of each call id this node gives
     /// a call it places.
     pub(crate) random: fn() -> u8,
+    /// The addresses this switch takes as its own besides `address`.
+    pub(crate) coverage: Vec<RoseAddress>,
+    /// The port calls for this switch no listener takes are put through
+    /// to its users on, if any.
+    pub(crate) user_port: Option<port::Id>,
     /// Where the switch sends the links of users calling a ROSE
     /// address through this node.
     pub(crate) users: crossbeam_channel::Receiver<switch::UserLink>,
@@ -296,6 +304,8 @@ pub(crate) struct Rose {
     /// until the link comes up.
     out_of_order: BTreeMap<Via<port::Id>, Instant>,
     tap: crossbeam_channel::Receiver<Tapped>,
+    coverage: Vec<RoseAddress>,
+    user_port: Option<port::Id>,
     users: crossbeam_channel::Receiver<switch::UserLink>,
     /// Users' links spliced to their calls, until both sides end.
     splices: Vec<Splice>,
@@ -331,6 +341,8 @@ impl Rose {
             out_of_order_for: setup.out_of_order,
             out_of_order: BTreeMap::new(),
             tap: setup.tap,
+            coverage: setup.coverage,
+            user_port: setup.user_port,
             users: setup.users,
             splices: Vec::new(),
             commands,
@@ -370,7 +382,7 @@ impl Rose {
         self.flush_all();
         self.take_users();
         self.deliver_pending();
-        self.splices.retain_mut(|splice| !splice.pump());
+        self.pump_splices();
     }
 
     /// What is waited on: the tap, the commands, and every served
@@ -810,7 +822,7 @@ impl Rose {
                 return;
             }
         };
-        if facilities.called.address != self.address {
+        if !self.takes_calls_for(facilities.called.address) {
             self.switch_call(key, dest, src, &facilities, raw);
             return;
         }
@@ -826,21 +838,85 @@ impl Rose {
             info!(neighbor = %via.id, %lci, calling = %facilities.calling.address,
                 user = %facilities.calling.call, called_call = %facilities.called.call,
                 "ROSE: call taken");
-            let (call, effects) = Call::incoming(lci, facilities, self.params, false);
-            self.calls.insert(
-                key,
-                Served {
-                    call,
-                    session: served::Served::new(attachment),
-                    alternatives: VecDeque::new(),
-                    user_called: None,
-                },
-            );
-            self.apply(key, effects);
-            self.tell(key, Received::Connected);
+            self.take_call(key, facilities, attachment, false);
         } else {
-            info!(neighbor = %via.id, %lci, "ROSE: nobody listens; cleared");
+            self.nobody_listens(key, facilities);
+        }
+    }
+
+    /// A call for this switch that no listener took: put through to the
+    /// station it calls on the user port, or, with none, refused.
+    fn nobody_listens(&mut self, key: CallKey, facilities: Facilities) {
+        if let Some(port) = self.user_port {
+            self.put_through_to_user(key, port, facilities);
+        } else {
+            info!(neighbor = %key.0.id, lci = %key.1, "ROSE: nobody listens; cleared");
             self.refuse(key, Cause::NotObtainable);
+        }
+    }
+
+    /// Whether a call for `address` is this switch's to take: its own
+    /// address, or one it covers, which it takes as its own (W2VY,
+    /// "The ROSE X.25 Packet Switch", COVERAGE).
+    fn takes_calls_for(&self, address: RoseAddress) -> bool {
+        address == self.address || self.coverage.contains(&address)
+    }
+
+    /// Take the call on `key` for `attachment`: at once, CALL ACCEPTED
+    /// going and the session told it is up, or held unanswered when
+    /// `held`.
+    fn take_call(
+        &mut self,
+        key: CallKey,
+        facilities: Facilities,
+        attachment: Attachment,
+        held: bool,
+    ) {
+        let (call, effects) = Call::incoming(key.1, facilities, self.params, held);
+        self.calls.insert(
+            key,
+            Served {
+                call,
+                session: served::Served::new(attachment),
+                alternatives: VecDeque::new(),
+                user_called: None,
+            },
+        );
+        self.apply(key, effects);
+        if !held {
+            self.tell(key, Received::Connected);
+        }
+    }
+
+    /// A call for this switch that no listener took, put through to the
+    /// station it calls on the user port (W2VY, USERPORT; and
+    /// applications: a call no application takes is taken to be for a
+    /// user).  The call is held unanswered while a link is placed to
+    /// the user from the calling station, as though through the
+    /// calling address and this switch, the calling DNIC named when it
+    /// is not this switch's (W2VY, Addressing), so the user can call
+    /// back the way the call came; the two are spliced.
+    fn put_through_to_user(&mut self, key: CallKey, port: port::Id, facilities: Facilities) {
+        let (user, caller) = (facilities.called.call, facilities.calling.call);
+        let Some(me) = self.switch.identity_on(port) else {
+            self.refuse(key, Cause::NotObtainable);
+            return;
+        };
+        let mut repeated = access::fields(facilities.calling.address, self.address);
+        repeated.reverse();
+        repeated.push(me.id());
+        let route = switch::Route::along(repeated, facilities.called.digis.clone());
+        match self.switch.place_for_user(port, user, caller, route) {
+            Ok(link) => {
+                info!(lci = %key.1, %user, %caller, "ROSE: a call put through to a user");
+                let (attachment, call) = session::attach();
+                self.splices.push(Splice::holding(call, link, key));
+                self.take_call(key, facilities, attachment, true);
+            }
+            Err(e) => {
+                warn!(lci = %key.1, %user, error = ?e, "ROSE: no link to be had to a user");
+                self.refuse(key, Cause::NetworkCongestion);
+            }
         }
     }
 
@@ -1049,6 +1125,33 @@ impl Rose {
             },
             attachment,
         );
+    }
+
+    /// What the splices pass, and the calls held for users answered:
+    /// accepted once the user's link is up, and cleared when it never
+    /// comes up, number busy for a user that refused the link and ship
+    /// absent (Linux's `ROSE_SHIP_ABSENT`, 0x39,
+    /// `include/uapi/linux/rose.h`) for one that never answered.
+    /// Neither sends the call to another route at a switch before this
+    /// one: the network reached the user's switch, and only a
+    /// network-level cause is tried elsewhere (`tries_next`).
+    fn pump_splices(&mut self) {
+        let mut answered = Vec::new();
+        self.splices.retain_mut(|splice| {
+            let over = splice.pump();
+            answered.extend(splice.answered());
+            !over
+        });
+        for (key, answer) in answered {
+            match answer {
+                Answer::Answered => {
+                    self.drive(key, Call::accept);
+                    self.tell(key, Received::Connected);
+                }
+                Answer::Refused => self.drive(key, |c| c.clear(Cause::NumberBusy, 0)),
+                Answer::Absent => self.drive(key, |c| c.clear(Cause::ShipAbsent, 0)),
+            }
+        }
     }
 
     /// Take the users' links the switch has answered as a ROSE
