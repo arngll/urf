@@ -4,6 +4,7 @@
 //! G3RUH 9600), decodes with multiple L2 framings (HDLC, FX.25, IL2P)
 //! in parallel, and exposes frames via gRPC streaming.
 
+mod channel_access;
 mod collision;
 mod config;
 pub(crate) mod dcd;
@@ -191,6 +192,8 @@ async fn main() -> Result<()> {
         // One shared telemetry per channel (shared across modulation threads).
         let telem = Arc::new(Mutex::new(ChannelTelemetry::new()));
 
+        let dcd_active = Arc::new(AtomicBool::new(false));
+
         // Per-channel TX thread: owns audio output, PTT, all TX encoders.
         let (tx_send, ptt_active) = {
             let audio_out = backend
@@ -221,13 +224,24 @@ async fn main() -> Result<()> {
             };
 
             let ptt_active = Arc::new(AtomicBool::new(false));
-            let ptt_active_clone = ptt_active.clone();
 
             let tx_channel_id = ch.id.clone();
             let tx_modulations = ch.modulations.clone();
             let tx_sample_rate = ch.sample_rate;
             let tx_delay = ch.tx_delay;
             let tx_tail = ch.tx_tail;
+            let transmitter = tx_thread::Transmitter {
+                access: ch.access,
+                dcd: dcd_active.clone(),
+                clock: Box::new(tx_thread::SystemClock),
+                draw: {
+                    let mut rng = fastrand::Rng::new();
+                    Box::new(move || rng.u8(..))
+                },
+                audio: audio_out,
+                ptt: ptt_impl,
+                ptt_active: ptt_active.clone(),
+            };
 
             let tx_handle = std::thread::Builder::new()
                 .name(format!("{}-tx", ch.id))
@@ -240,9 +254,7 @@ async fn main() -> Result<()> {
                             tx_delay,
                             tx_tail,
                         },
-                        audio_out,
-                        ptt_impl,
-                        ptt_active_clone,
+                        transmitter,
                         tx_recv,
                     );
                 })
@@ -252,7 +264,6 @@ async fn main() -> Result<()> {
             (tx_send, ptt_active)
         };
 
-        let dcd_active = Arc::new(AtomicBool::new(false));
         let (dcd_tx, _) = broadcast::channel::<modem_api::DcdEvent>(64);
 
         channels.insert(
@@ -322,6 +333,7 @@ async fn main() -> Result<()> {
             let telem = telem.clone();
             let dcd_active = dcd_active.clone();
             let dcd_tx = dcd_tx.clone();
+            let keyed = (ch.access.duplex == channel_access::Duplex::Half).then_some(ptt_active);
             let shutdown = shutdown_flag.clone();
             let sample_rate = ch.sample_rate;
 
@@ -339,7 +351,7 @@ async fn main() -> Result<()> {
                         audio_channels,
                         shutdown,
                         dcd_hold_ms,
-                        ptt_active,
+                        keyed,
                     );
                 })
                 .with_context(|| format!("spawning reader for channel '{}'", ch.id))?;

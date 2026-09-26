@@ -7,11 +7,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use twaudio::backend::AudioOutput;
 use twaudio::iq_adapter::{IqAdapter, IqMode};
 use twmodem::channel::{Signal, Tx};
 
+use crate::channel_access::{Access, Duplex, Slot, contend};
 use crate::config::{self, Modulation, ModulationConfig};
 use crate::ptt::Ptt;
 use crate::tx::{TxRequest, TxResult};
@@ -102,15 +104,91 @@ pub struct Transmitting {
     pub tx_tail: Option<std::time::Duration>,
 }
 
+/// The time, and a way to let it pass, for the TX thread.
+pub trait Clock: Send {
+    fn now(&self) -> Instant;
+    fn sleep(&mut self, duration: Duration);
+}
+
+/// The host's clock.
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn sleep(&mut self, duration: Duration) {
+        std::thread::sleep(duration);
+    }
+}
+
+/// What a channel keys and plays through, and how it contends for the
+/// air to do so.
+pub struct Transmitter {
+    pub access: Access,
+    pub dcd: Arc<AtomicBool>,
+    pub clock: Box<dyn Clock>,
+    pub draw: Box<dyn FnMut() -> u8 + Send>,
+    pub audio: Box<dyn AudioOutput>,
+    pub ptt: Box<dyn Ptt>,
+    pub ptt_active: Arc<AtomicBool>,
+}
+
+impl Transmitter {
+    fn wait_for_clear_channel(&mut self) {
+        if self.access.duplex == Duplex::Full {
+            return;
+        }
+        while contend(
+            self.dcd.load(Ordering::Relaxed),
+            (self.draw)(),
+            self.access.persistence,
+        ) == Slot::Defer
+        {
+            self.clock.sleep(self.access.slot_time);
+        }
+    }
+
+    fn send(&mut self, samples: &[f32], channel_id: &str) -> TxResult {
+        self.wait_for_clear_channel();
+
+        self.ptt_active.store(true, Ordering::Relaxed);
+        if let Err(e) = self.ptt.key() {
+            self.ptt_active.store(false, Ordering::Relaxed);
+            return TxResult::Error(format!("PTT key: {}", e));
+        }
+        let _guard = PttGuard {
+            ptt: self.ptt.as_mut(),
+            ptt_active: &self.ptt_active,
+            channel_id,
+        };
+
+        // Write audio with 5-second timeout.
+        let write_start = self.clock.now();
+        let mut offset = 0;
+        while offset < samples.len() {
+            if self.clock.now() - write_start > Duration::from_secs(5) {
+                tracing::error!(channel = %channel_id, "TX audio write timeout");
+                break;
+            }
+            let written = self.audio.write(&samples[offset..]);
+            if written == 0 {
+                self.clock.sleep(Duration::from_millis(1));
+            }
+            offset += written;
+        }
+        TxResult::Accepted
+    }
+}
+
 /// Run the TX thread for one channel.
 ///
 /// Blocks forever, processing TX requests from the mpsc receiver.
 /// Returns when the sender is dropped (shutdown).
 pub fn run_tx(
     channel: Transmitting,
-    mut audio_out: Box<dyn AudioOutput>,
-    mut ptt: Box<dyn Ptt>,
-    ptt_active: Arc<AtomicBool>,
+    mut transmitter: Transmitter,
     rx: std::sync::mpsc::Receiver<TxRequest>,
 ) {
     let Transmitting {
@@ -120,7 +198,6 @@ pub fn run_tx(
         tx_delay,
         tx_tail,
     } = channel;
-    let _sr = sample_rate as f32;
     let sr = sample_rate as f32;
     let mut encoders = build_encoders(&modulations, sr);
 
@@ -163,38 +240,7 @@ pub fn run_tx(
         };
         let samples = encoder.audio(signal);
 
-        // Key PTT.
-        ptt_active.store(true, Ordering::Relaxed);
-        if let Err(e) = ptt.as_mut().key() {
-            ptt_active.store(false, Ordering::Relaxed);
-            let _ = req.reply.send(TxResult::Error(format!("PTT key: {}", e)));
-            continue;
-        }
-
-        {
-            let _guard = PttGuard {
-                ptt: ptt.as_mut(),
-                ptt_active: &ptt_active,
-                channel_id: &channel_id,
-            };
-
-            // Write audio with 5-second timeout.
-            let write_start = std::time::Instant::now();
-            let mut offset = 0;
-            while offset < samples.len() {
-                if write_start.elapsed() > std::time::Duration::from_secs(5) {
-                    tracing::error!(channel = %channel_id, "TX audio write timeout");
-                    break;
-                }
-                let written = audio_out.write(&samples[offset..]);
-                if written == 0 {
-                    std::thread::sleep(std::time::Duration::from_millis(1));
-                }
-                offset += written;
-            }
-        } // _guard drops here, unkeys PTT
-
-        let _ = req.reply.send(TxResult::Accepted);
+        let _ = req.reply.send(transmitter.send(&samples, &channel_id));
     }
 
     tracing::debug!(channel = %channel_id, "TX thread exiting");
@@ -204,9 +250,22 @@ pub fn run_tx(
 mod tests {
     mod drain;
     mod dsss;
+    mod keying;
     mod ldpc;
     mod legacy;
     mod oqpsk;
 
     use super::*;
+
+    fn on_a_clear_channel(audio: impl AudioOutput) -> Transmitter {
+        Transmitter {
+            access: Access::default(),
+            dcd: Arc::new(AtomicBool::new(false)),
+            clock: Box::new(SystemClock),
+            draw: Box::new(|| 0),
+            audio: Box::new(audio),
+            ptt: Box::new(crate::ptt::NoOpPtt),
+            ptt_active: Arc::new(AtomicBool::new(false)),
+        }
+    }
 }

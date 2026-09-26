@@ -46,9 +46,7 @@ fn ieee802154_request_spreads_every_byte_before_modulation() {
             tx_delay: None,
             tx_tail: None,
         },
-        Box::new(output),
-        Box::new(crate::ptt::NoOpPtt),
-        Arc::new(AtomicBool::new(false)),
+        on_a_clear_channel(output),
         receiver,
     );
     assert!(matches!(response.try_recv().unwrap(), TxResult::Accepted));

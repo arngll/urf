@@ -395,6 +395,9 @@ fn modulation_name(m: modem_api::Modulation) -> &'static str {
 /// Owns the audio device.  Runs `SignalMeter` and `DcdTracker` once per
 /// channel.  Distributes audio chunks to per-modulation demod threads
 /// via crossbeam channels.
+///
+/// Mutes carrier detect while `keyed` is set; a full-duplex channel,
+/// which hears its own transmission, passes `None`.
 #[allow(clippy::too_many_arguments)]
 pub fn run_reader(
     channel_id: String,
@@ -407,7 +410,7 @@ pub fn run_reader(
     hw_channels: u16,
     shutdown: Arc<AtomicBool>,
     dcd_hold_ms: f64,
-    keyed: Arc<AtomicBool>,
+    keyed: Option<Arc<AtomicBool>>,
 ) {
     let sr = sample_rate as f32;
     let start_time = Instant::now();
@@ -446,7 +449,7 @@ pub fn run_reader(
         } else {
             samples
         };
-        dcd_tracker.mute(keyed.load(Ordering::Relaxed));
+        dcd_tracker.mute(keyed.as_ref().is_some_and(|k| k.load(Ordering::Relaxed)));
         let dcd_edge = signal_meter.process_with_dcd(meter_samples, Some(&mut dcd_tracker));
 
         // Update telemetry (single writer — no race).
@@ -704,7 +707,7 @@ mod tests {
                 1, // mono
                 reader_shutdown,
                 50.0, // 50ms hold
-                Arc::new(AtomicBool::new(false)),
+                None,
             );
         });
 
@@ -784,7 +787,7 @@ mod tests {
             1,
             shutdown,
             50.0,
-            Arc::new(AtomicBool::new(true)),
+            Some(Arc::new(AtomicBool::new(true))),
         );
 
         let mut events = Vec::new();

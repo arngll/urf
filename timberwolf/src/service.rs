@@ -313,6 +313,7 @@ mod tests {
                     dcd_hold: None,
                     tx_delay: None,
                     tx_tail: None,
+                    access: crate::channel_access::Access::default(),
                 },
                 telemetry: Arc::new(Mutex::new(crate::telemetry::ChannelTelemetry::new())),
                 ptt_active: Arc::new(AtomicBool::new(false)),

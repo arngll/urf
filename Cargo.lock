@@ -6162,6 +6162,7 @@ dependencies = [
  "crossbeam-channel",
  "dns-lookup",
  "embedded-hal",
+ "fastrand",
  "futures",
  "humantime",
  "kdl",

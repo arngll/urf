@@ -10,6 +10,8 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail, ensure};
 use kdl::KdlDocument;
 
+use crate::channel_access::Access;
+
 /// Top-level daemon configuration.
 #[derive(Debug, Clone)]
 pub struct DaemonConfig {
@@ -78,6 +80,8 @@ pub struct ChannelConfig {
     pub tx_delay: Option<std::time::Duration>,
     /// How long to hold the key after it.  `None` keeps 4 flags.
     pub tx_tail: Option<std::time::Duration>,
+    /// How the channel contends for the air.
+    pub access: Access,
 }
 
 /// PTT configuration.
@@ -429,6 +433,7 @@ fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
         };
         let tx_delay = keying("tx-delay")?;
         let tx_tail = keying("tx-tail")?;
+        let access = parse_access(children, &id)?;
 
         channels.push(ChannelConfig {
             id,
@@ -440,6 +445,7 @@ fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
             dcd_hold,
             tx_delay,
             tx_tail,
+            access,
         });
     }
 
@@ -631,6 +637,10 @@ fn parse_one_afsk_path(node: &kdl::KdlNode) -> Result<AfskPathConfig> {
     })
 }
 
+fn parse_access(_channel_children: &KdlDocument, _id: &str) -> Result<Access> {
+    Ok(Access::default())
+}
+
 fn parse_ptt(channel_children: &KdlDocument) -> Result<PttConfig> {
     let node = match channel_children.get("ptt") {
         Some(n) => n,
@@ -693,6 +703,7 @@ fn parse_framing(s: &str) -> Result<Framing> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::channel_access::{Duplex, Persistence};
 
     const MINIMAL: &str = r#"
 server {
@@ -1598,6 +1609,105 @@ channel "vhf" {
     fn dcd_hold_defaults_to_none() {
         let cfg = DaemonConfig::parse(MINIMAL).unwrap();
         assert!(cfg.channels[0].dcd_hold.is_none());
+    }
+
+    #[test]
+    #[ignore]
+    fn a_channel_says_how_it_contends_for_the_air() {
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "vhf" {
+    device "hw:1,0"
+    sample-rate 44100
+    persist 127
+    slot-time "50ms"
+    full-duplex #true
+    modulation { afsk1200 }
+    framing "hdlc"
+}
+"#;
+        let ch = &DaemonConfig::parse(input).unwrap().channels[0];
+        assert_eq!(
+            ch.access,
+            Access {
+                persistence: Persistence(127),
+                slot_time: std::time::Duration::from_millis(50),
+                duplex: Duplex::Full,
+            }
+        );
+    }
+
+    #[test]
+    fn a_channel_that_says_nothing_contends_as_kiss_does() {
+        let ch = &DaemonConfig::parse(MINIMAL).unwrap().channels[0];
+        assert_eq!(ch.access, Access::default());
+    }
+
+    #[test]
+    #[ignore]
+    fn a_persistence_past_255_is_refused() {
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "vhf" {
+    device "hw:1,0"
+    sample-rate 44100
+    persist 256
+    modulation { afsk1200 }
+    framing "hdlc"
+}
+"#;
+        let err = format!("{:#}", DaemonConfig::parse(input).unwrap_err());
+        assert_eq!(err, "channel 'vhf': persist must be 0 to 255, not 256");
+    }
+
+    #[test]
+    #[ignore]
+    fn a_duplex_that_is_not_a_boolean_is_refused() {
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "vhf" {
+    device "hw:1,0"
+    sample-rate 44100
+    full-duplex "yes"
+    modulation { afsk1200 }
+    framing "hdlc"
+}
+"#;
+        let err = format!("{:#}", DaemonConfig::parse(input).unwrap_err());
+        assert_eq!(err, "channel 'vhf': full-duplex must be #true or #false");
+    }
+
+    #[test]
+    #[ignore]
+    fn a_slot_time_that_is_no_time_is_refused() {
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "vhf" {
+    device "hw:1,0"
+    sample-rate 44100
+    slot-time "soon"
+    modulation { afsk1200 }
+    framing "hdlc"
+}
+"#;
+        let err = format!("{:#}", DaemonConfig::parse(input).unwrap_err());
+        assert!(err.contains("invalid slot-time 'soon'"), "{err}");
     }
 
     #[test]
