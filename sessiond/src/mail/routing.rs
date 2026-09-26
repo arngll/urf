@@ -347,6 +347,17 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "usrv-6so.195"]
+    fn a_partner_reached_at_its_bbs_address_is_named_by_at_its_callsign() {
+        let routes = Routes::new(&[make_partner("AB8PB-1")], &Settings::default());
+        let at_bbs = make_header(message::Type::Personal, "KD8XYZ", "KD8QQQ", "AB8PB");
+        let elsewhere = make_header(message::Type::Personal, "KD8XYZ", "KD8QQQ", "AB8PC");
+
+        assert_eq!(routes.for_message(&at_bbs, None, None, None), vec![id("AB8PB-1")]);
+        assert_eq!(routes.for_message(&elsewhere, None, None, None), Vec::<station::Id>::new());
+    }
+
+    #[test]
     fn the_history_chooses_among_equally_good_partners() {
         let first = ForwardRemoteConfig { to_calls: vec!["W1AW".into()], ..make_partner("N1AA") };
         let second = ForwardRemoteConfig { to_calls: vec!["W1AW".into()], ..make_partner("N2BB") };
