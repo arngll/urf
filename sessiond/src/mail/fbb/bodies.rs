@@ -51,7 +51,7 @@ impl Bodies {
                     date: created,
                     msg_type,
                     from,
-                    to,
+                    to: crate::types::message::Destination::Station { to, at: None },
                     subject: title.to_owned(),
                     mbo: String::new(),
                     body: body.to_vec(),
@@ -79,7 +79,7 @@ impl Bodies {
                 Ok(Delivery {
                     msg_type: em.msg_type,
                     from: em.from,
-                    dst: crate::types::message::Destination::Station { to: em.to, at: None },
+                    dst: em.to,
                     bid: em.mid,
                     subject: em.subject,
                     body: Bytes::from(em.body),

@@ -120,6 +120,29 @@ mod tests {
         assert_eq!(format_message(&content), "Message not found.\n");
     }
 
+    #[ignore = "usrv-6so.210"]
+    #[test]
+    fn a_message_says_whom_it_is_to_and_at_which_bbs_with_nothing_after() {
+        let read = |at: &str| {
+            let header = message::Header {
+                id: message::Id(1),
+                from: "KD8XYZ".into(),
+                dst: crate::test_util::station("KD8QQQ", at),
+                subject: "Hi".into(),
+                ..Default::default()
+            };
+            format_message(&Read::Message(Box::new(super::super::controller::MessageContent {
+                header,
+                body: "Hello".into(),
+            })))
+        };
+        assert_eq!(read(""), "Message #1 P N\nFrom: KD8XYZ\nTo: KD8QQQ\nSubject: Hi\n\nHello\n");
+        assert_eq!(
+            read("AB8PB"),
+            "Message #1 P N\nFrom: KD8XYZ\nTo: KD8QQQ @ AB8PB\nSubject: Hi\n\nHello\n"
+        );
+    }
+
     #[test]
     fn send_saved() {
         let result = SendResult::Saved(message::Id(42));

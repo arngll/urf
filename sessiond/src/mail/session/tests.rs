@@ -490,7 +490,7 @@ fn b2_receive_decompress_and_extract() {
         date: Timestamp::from_second(1_700_000_000).unwrap(),
         msg_type: message::Type::Personal,
         from: "W1AW".into(),
-        to: "N7LEM".into(),
+        to: crate::test_util::station("N7LEM", ""),
         subject: "Test B2 Message".into(),
         mbo: "RELAY".into(),
         body: b"Hello".to_vec(),
@@ -516,6 +516,25 @@ fn b2_receive_decompress_and_extract() {
     }
     assert_eq!(actions[1], FwdAction::Send(b"FF\r".to_vec()));
     assert!(matches!(outcome, Transition::Line(LinePhase::ReceivingProposals(_))));
+}
+
+#[ignore = "usrv-6so.210"]
+#[test]
+fn a_b2_message_keeps_the_bbs_it_is_addressed_to() {
+    use crate::mail::fbb::bodies::Bodies;
+    let sending = proposal::Message {
+        format: Kind::Binary,
+        msg_type: message::Type::Personal,
+        from: "KD8XYZ".into(),
+        to: "KD8QQQ".into(),
+        at_bbs: crate::types::message::At::new("AB8PB"),
+        bid: crate::types::message::Bid::new("1_AB8PA").unwrap(),
+        size: 5,
+    };
+    let when = Timestamp::from_second(1_700_000_000).unwrap();
+    let (proposed, wire) = Bodies::B2.pack(sending, when, "Hi", b"Hello").unwrap();
+    let delivery = Bodies::B2.unpack(&proposed, "Hi".into(), &wire).unwrap();
+    assert_eq!(delivery.dst, crate::test_util::station("KD8QQQ", "AB8PB"));
 }
 
 #[test]
