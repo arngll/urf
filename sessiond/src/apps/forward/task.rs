@@ -268,6 +268,9 @@ impl ForwardTask {
             ForwardCommand::QueueFor { remote, msg_ids, reply } => {
                 let _ = reply.send(self.queue_for(remote, &msg_ids));
             }
+            ForwardCommand::Reroute { reply } => {
+                let _ = reply.send(self.reroute());
+            }
             ForwardCommand::IsPartner { remote, reply } => {
                 let remote = self.partner(remote);
                 let _ = reply.send(self.engine.remote_config(&remote).is_some());
@@ -378,6 +381,12 @@ impl ForwardTask {
             });
         }
         Ok(Queuing::Queued(queued))
+    }
+
+    fn reroute(&mut self) -> Result<usize, StoreError> {
+        let unsent = self.messages.unroute_unsent()?;
+        self.route_pending();
+        Ok(unsent.len())
     }
 
     fn forwarding_to(&self, remote: &station::Id) -> bool {
@@ -906,6 +915,60 @@ mod tests {
             forward.queue_for(&station::Id::parse("K1ABC").unwrap(), vec![local]).await.unwrap(),
             Queuing::NotAPartner
         );
+        cancel.cancel();
+    }
+
+    #[ignore = "usrv-6so.218.4"]
+    #[tokio::test]
+    async fn a_reroute_sends_what_waited_for_an_old_route_by_the_routes_as_they_are() {
+        use crate::types::config::ForwardRemoteConfig;
+
+        let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
+            crate::store::open_stores(&test_config()).expect("open test stores");
+        let w1aw = station::Id::parse("W1AW").unwrap();
+        let old = station::Id::parse("N0OLD").unwrap();
+        let engine = crate::mail::ForwardEngine::new(
+            vec![ForwardRemoteConfig {
+                fwd_interval: None,
+                to_calls: vec!["VK2DOT".into()],
+                ..ForwardRemoteConfig::new(w1aw.clone())
+            }],
+            station::Id::parse("N7LEM").unwrap(),
+        );
+        let waiting = messages
+            .create_message(
+                crate::test_util::header(
+                    0,
+                    message::Type::Personal,
+                    "N7LEM",
+                    "VK2DOT",
+                    "Routed before W1AW took VK2DOT",
+                    Timestamp::constant(1_700_000_000, 0),
+                ),
+                "hello",
+            )
+            .unwrap();
+        messages
+            .enqueue_and_mark_routed(
+                waiting,
+                vec![old.clone()],
+                Timestamp::constant(1_700_000_000, 0),
+            )
+            .unwrap();
+        let cancel = CancellationToken::new();
+        let forward = spawn_test_fwd(
+            engine,
+            HousekeepingConfig::default(),
+            messages.clone(),
+            profiles,
+            wp,
+            hadr,
+            cancel.clone(),
+        );
+
+        assert_eq!(forward.reroute().await.unwrap(), 1);
+        assert_eq!(messages.pending_for_remote(&w1aw).unwrap(), vec![waiting]);
+        assert_eq!(messages.pending_for_remote(&old).unwrap(), vec![]);
         cancel.cancel();
     }
 

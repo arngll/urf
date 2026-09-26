@@ -121,6 +121,10 @@ impl Handle {
         })
     }
 
+    pub(crate) fn unroute_unsent(&self) -> Result<Vec<message::Id>, StoreError> {
+        Ok(Vec::new())
+    }
+
     /// Messages the forward engine has not yet considered, oldest first.
     pub(crate) fn unrouted(&self) -> Result<Vec<message::Id>, StoreError> {
         self.db.call(|conn| {

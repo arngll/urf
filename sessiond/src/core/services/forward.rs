@@ -80,6 +80,9 @@ pub(crate) enum ForwardCommand {
         msg_ids: Vec<message::Id>,
         reply: oneshot::Sender<Result<Queuing, StoreError>>,
     },
+    Reroute {
+        reply: oneshot::Sender<Result<usize, StoreError>>,
+    },
     IsPartner {
         remote: station::Id,
         reply: oneshot::Sender<bool>,
@@ -271,6 +274,15 @@ impl ForwardHandle {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
             .send(ForwardCommand::QueueFor { remote: remote.clone(), msg_ids, reply: reply_tx })
+            .await
+            .map_err(|_| ForwardError::Gone)?;
+        Ok(reply_rx.await.map_err(|_| ForwardError::Gone)??)
+    }
+
+    pub(crate) async fn reroute(&self) -> Result<usize, ForwardError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(ForwardCommand::Reroute { reply: reply_tx })
             .await
             .map_err(|_| ForwardError::Gone)?;
         Ok(reply_rx.await.map_err(|_| ForwardError::Gone)??)

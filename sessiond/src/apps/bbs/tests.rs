@@ -751,3 +751,13 @@ async fn a_sysop_queues_messages_for_a_partner_by_hand() {
         said("*** Usage: FWD partner action [which...]\n")
     );
 }
+
+#[ignore = "usrv-6so.218.4"]
+#[tokio::test]
+async fn a_sysop_reroutes_the_messages_not_yet_sent_as_linbpq_answers() {
+    let mut ui = make_sysop_ui();
+    assert_eq!(say(&mut ui, "REROUTEMSGS").await, said("Ok\n"));
+    assert_eq!(say(&mut ui, "reroute").await, said("Ok\n"));
+    let mut user = make_text_ui();
+    assert_eq!(say(&mut user, "REROUTEMSGS").await, said("*** Unknown command: REROUTEMSGS\n"));
+}

@@ -21,3 +21,4 @@ command "fwd" category="Sysop" help="Forward to a partner now, or queue messages
         param "which" type="msglist" min=0 max=16 help="With SEND, which messages"
     }
 }
+command "reroute*msgs" category="Sysop" help="Route again the messages not yet sent" bind="reroute" returns="text"

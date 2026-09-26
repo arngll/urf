@@ -32,6 +32,7 @@ pub(crate) enum BbsSysopCommands {
     Unhold(Vec<Selection>),
     ForwardNow(station::Id),
     QueueFor(station::Id, Vec<Selection>),
+    Reroute,
 }
 
 const WHICH: &[Reads] = &[Reads::required("which", ValueType::MsgList)];
@@ -39,6 +40,7 @@ const WHICH: &[Reads] = &[Reads::required("which", ValueType::MsgList)];
 const SIGNATURES: &[Signature] = &[
     Signature { operation: "hold", params: WHICH, quals: &[] },
     Signature { operation: "unhold", params: WHICH, quals: &[] },
+    Signature { operation: "reroute", params: &[], quals: &[] },
     Signature {
         operation: "fwd",
         params: &[
@@ -88,6 +90,7 @@ impl Bound for BbsSysopCommands {
             "hold" => Ok(Self::Hold(selections(bound)?)),
             "unhold" => Ok(Self::Unhold(selections(bound)?)),
             "fwd" => fwd(bound),
+            "reroute" => Ok(Self::Reroute),
             other => Err(Diagnostic::Unknown(other.to_owned())),
         }
     }
@@ -170,6 +173,13 @@ impl Commands for BbsSysopCommands {
                 let forward = bbs().forward();
                 forward_now(forward, &partner).await
             }
+            Self::Reroute => {
+                let forward = bbs().forward();
+                Ok(Evaluated::text(match forward.reroute().await {
+                    Ok(_) => "Ok\n".to_owned(),
+                    Err(e) => format!("*** REROUTEMSGS: {e}\n"),
+                }))
+            }
             Self::QueueFor(partner, which) => {
                 let (forward, ids) = {
                     let bbs = bbs();
@@ -192,7 +202,7 @@ mod tests {
         assert_eq!(defs.binds(), Some("BbsSysopCommands"));
         assert_eq!(defs.aligned_with(BbsSysopCommands::signatures()), Ok(()));
         let names: Vec<&str> = defs.commands().iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["HOLD", "UNHOLD", "FWD"]);
+        assert_eq!(names, ["HOLD", "UNHOLD", "FWD", "REROUTEMSGS"]);
         assert_eq!(defs.abbrev("UH"), Some("unhold"));
         assert!(defs.command("ho").is_none(), "HO stays HOMEBBS's");
         assert!(defs.help().iter().all(|e| e.category == "Sysop" || e.category == "Abbreviations"));

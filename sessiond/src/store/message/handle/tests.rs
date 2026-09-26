@@ -552,3 +552,27 @@ fn a_store_that_has_messages_without_bids_gives_each_one_when_it_opens() {
         .unwrap();
     assert_eq!(without, 0);
 }
+
+#[ignore = "usrv-6so.218.4"]
+#[test]
+fn a_reroute_takes_back_what_was_routed_and_not_sent_and_leaves_the_rest() {
+    let store = test_store();
+    let old = station::Id::parse("N0OLD").unwrap();
+    let create =
+        || store.create_message(make_header("VK2DOT", message::Type::Personal), "a").unwrap();
+    let (queued, sent, killed, delivered, never, local) =
+        (create(), create(), create(), create(), create(), create());
+    for id in [queued, sent, killed] {
+        store.enqueue_and_mark_routed(id, vec![old.clone()], at(1000)).unwrap();
+    }
+    for id in [delivered, local] {
+        store.enqueue_and_mark_routed(id, vec![], at(1000)).unwrap();
+    }
+    store.confirm_sent(sent, &old, at(2000)).unwrap();
+    store.kill_message(killed).unwrap();
+    store.mark_delivered(delivered).unwrap();
+
+    assert_eq!(store.unroute_unsent().unwrap(), vec![queued, local]);
+    assert_eq!(store.unrouted().unwrap(), vec![queued, never, local]);
+    assert_eq!(store.pending_for_remote(&old).unwrap(), vec![killed]);
+}
