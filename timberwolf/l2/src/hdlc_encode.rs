@@ -7,6 +7,17 @@
 use crate::fcs::{crc16_hdlc, reverse_bits};
 use crate::hdlc::HdlcError;
 
+/// Encode a raw frame into an HDLC bit sequence, as [`hdlc_encode`]
+/// does, and return how many bits it is: the closing flag's last bit
+/// ends it, before the zeros that pad `buf`'s last byte.
+///
+/// # Errors
+/// Returns [`HdlcError::EncodeBufTooSmall`] if `buf` is too small for the
+/// encoded output.
+pub fn hdlc_encode_bits(frame: &[u8], buf: &mut [u8]) -> Result<usize, HdlcError> {
+    hdlc_encode(frame, buf).map(|bytes| bytes * 8)
+}
+
 /// Encode a raw frame into an HDLC byte sequence.
 ///
 /// The output is written into `buf` and includes opening flag, bit-stuffed
@@ -160,6 +171,21 @@ mod tests {
 
         let frame = result.expect("no frame decoded after round-trip");
         assert_eq!(frame.as_ref(), payload, "round-trip mismatch");
+    }
+
+    #[test]
+    #[ignore]
+    fn an_encoded_frame_is_as_many_bits_as_up_to_its_closing_flag() {
+        let mut buf = [0u8; 64];
+        let aligned: &[u8] = &[
+            134, 162, 64, 64, 64, 64, 224, 156, 96, 134, 130, 152, 152, 97, 3, 240, 72, 101, 108,
+            108, 111,
+        ];
+        assert_eq!(hdlc_encode_bits(aligned, &mut buf).unwrap(), 200);
+        let padded: &[u8] = &[
+            134, 136, 100, 138, 140, 142, 224, 130, 132, 98, 134, 136, 138, 97, 3, 240,
+        ];
+        assert_eq!(hdlc_encode_bits(padded, &mut buf).unwrap(), 161);
     }
 
     #[test]

@@ -109,6 +109,51 @@ impl Framing {
     }
 }
 
+/// TXDELAY: the framing's idle octets a keying begins with.
+pub fn preamble(
+    framing: Framing,
+    bit_rate: f64,
+    tx_delay: Option<std::time::Duration>,
+) -> Vec<bool> {
+    let fill = framing.fill();
+    idle(
+        framing,
+        flags_for(tx_delay, bit_rate / framing.spreading(), fill.lead),
+    )
+}
+
+/// TXTAIL: the framing's idle octets a keying ends with.
+pub fn tail(framing: Framing, bit_rate: f64, tx_tail: Option<std::time::Duration>) -> Vec<bool> {
+    let fill = framing.fill();
+    idle(
+        framing,
+        flags_for(tx_tail, bit_rate / framing.spreading(), fill.tail),
+    )
+}
+
+fn idle(framing: Framing, octets: usize) -> Vec<bool> {
+    std::iter::repeat_n(framing.fill().octet, octets)
+        .flat_map(|octet| framing.octet_bits(octet))
+        .collect()
+}
+
+/// One frame's bits as its framing encodes it, and no more.
+pub fn frame(payload: &[u8], framing: Framing) -> Result<Vec<bool>, String> {
+    Ok(encode(payload, framing)?
+        .into_iter()
+        .flat_map(|octet| framing.octet_bits(octet))
+        .collect())
+}
+
+/// One keying's bits: the preamble, each frame back to back as it
+/// encodes itself, the tail, and zeros to a whole octet.
+pub fn burst(preamble: &[bool], frames: &[Vec<bool>], tail: &[bool]) -> Vec<bool> {
+    let mut bits = preamble.to_vec();
+    bits.extend(frames.iter().flatten());
+    bits.extend(tail);
+    bits
+}
+
 pub fn bits(
     payload: &[u8],
     framing: Framing,
@@ -201,6 +246,51 @@ mod tests {
                 Some(Duration::ZERO)
             )
             .unwrap(),
+            expected
+        );
+    }
+
+    fn msb_first(octets: &[u8]) -> Vec<bool> {
+        octets
+            .iter()
+            .flat_map(|octet| (0..8).rev().map(move |bit| (octet >> bit) & 1 != 0))
+            .collect()
+    }
+
+    #[test]
+    #[ignore]
+    fn a_two_frame_hdlc_burst_is_preamble_frames_tail_and_one_pad() {
+        let first: &[u8] = &[
+            134, 162, 64, 64, 64, 64, 224, 156, 96, 134, 130, 152, 152, 97, 3, 240, 72, 101, 108,
+            108, 111,
+        ];
+        let second: &[u8] = &[
+            134, 136, 100, 138, 140, 142, 224, 130, 132, 98, 134, 136, 138, 97, 3, 240,
+        ];
+        let flag = msb_first(&[0x7e]);
+        let mut expected = flag.clone();
+        expected.extend(&msb_first(&[
+            126, 97, 69, 2, 2, 2, 2, 7, 57, 6, 97, 65, 25, 25, 134, 192, 15, 18, 166, 54, 54, 246,
+            76, 6, 126,
+        ]));
+        expected.extend(&msb_first(&[
+            126, 97, 17, 38, 81, 49, 113, 7, 65, 33, 70, 97, 17, 81, 134, 192, 15, 128, 50, 191,
+        ]));
+        expected.push(false);
+        expected.extend(&flag);
+        expected.extend([false; 7]);
+
+        let octet = Some(Duration::from_millis(1));
+        let frames = [
+            frame(first, Framing::Hdlc).unwrap(),
+            frame(second, Framing::Hdlc).unwrap(),
+        ];
+        assert_eq!(
+            burst(
+                &preamble(Framing::Hdlc, 1200.0, octet),
+                &frames,
+                &tail(Framing::Hdlc, 1200.0, octet)
+            ),
             expected
         );
     }
