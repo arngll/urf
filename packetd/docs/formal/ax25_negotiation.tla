@@ -44,6 +44,13 @@
 \* a station that negotiates never has a SABM(E) out that its
 \* negotiation did not ask for, and retries are bounded.
 \*
+\* The values negotiated are out of scope: the window (k), the I field
+\* (N1), T1, N2, the reject mode and compression.  What is modelled is
+\* the modulus and the order of the exchange; the values are
+\* XidParams::negotiate's, whose worked examples in the xid module's
+\* tests are their specification, and LinkContext::settle is where the
+\* link takes them, T1 and N1 retiming it (ukza-831.96.50).
+\*
 \* To check: tlc -deadlock -config ax25_negotiation.cfg ax25_negotiation
 
 EXTENDS Integers

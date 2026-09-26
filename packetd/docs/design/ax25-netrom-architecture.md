@@ -625,7 +625,11 @@ What XID has no field for stays the port's whatever the outcome: the
 response delay (T2), the idle timeout (T3) and how often an XID is
 asked again.  An answer, a silent or refusing peer's default set, and
 a peer's XID on a link that is up each replace what is negotiated and
-keep those (`NegotiatedParams::settled`, ukza-buu).
+keep those (`NegotiatedParams::settled`, ukza-buu).  What is settled
+is what the link runs: `LinkContext::settle` takes it and times the
+link afresh, T1 being the greater of the two offered (6.3.2) and N1
+the longest frame the channel floor is measured from; before this a
+negotiated T1 was written down and never waited (ukza-831.96.50).
 
 Per-link state: each data-link instance tracks its negotiated parameters
 independently.  Some peers may be v2.2, others v2.0 simultaneously.

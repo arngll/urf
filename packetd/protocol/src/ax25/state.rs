@@ -617,6 +617,14 @@ impl NegotiatedParams {
         self.max_info_len
     }
 
+    /// The longest frame these parameters send, in octets: N1 and the
+    /// addresses, control, PID, FCS and a flag around it.
+    fn max_frame_octets(&self) -> u32 {
+        // Dest(7) + Src(7) + Control(2) + PID(1) + FCS(2) + Flag(1).
+        const AX25_OVERHEAD: u32 = 20;
+        u32::from(self.max_info_len) + AX25_OVERHEAD
+    }
+
     /// What a negotiation settled, with this station's own response
     /// delay (T2), idle timeout (T3) and XID retry count: XID has no
     /// field for any of them, so neither an answer nor the default set
@@ -1637,7 +1645,7 @@ impl Connected {
             .map(|peer| our_xid.negotiate(peer))
             .filter(|agreed| agreed.modulus() == modulus)
             .unwrap_or_else(|| NegotiatedParams::defaults_at(modulus));
-        ctx.params = ctx.params.settled(agreed);
+        ctx.settle(agreed);
         // Applying them replaces the windows, which starts V(S) and
         // V(R) over and drops what is queued.  That is right for a
         // link coming up and wrong for one that is up, in three ways:
@@ -1864,10 +1872,8 @@ impl LinkContext {
         params: NegotiatedParams,
         baud_rate: NonZeroU32,
     ) -> Self {
-        // Dest(7) + Src(7) + Control(2) + PID(1) + FCS(2) + Flag(1).
-        const AX25_OVERHEAD: u32 = 20;
-        let max_frame_octets = u32::from(params.max_info_len) + AX25_OVERHEAD;
-        let timing = super::timer::Timing::new(params.ack_timeout, baud_rate, max_frame_octets);
+        let timing =
+            super::timer::Timing::new(params.ack_timeout, baud_rate, params.max_frame_octets());
         Self {
             local_id,
             remote_id,
@@ -1892,6 +1898,22 @@ impl LinkContext {
     /// The link starts over at `modulus` from what the port gave it.
     pub(crate) fn start_over(&mut self, modulus: Modulus) {
         self.params = self.configured.at(modulus);
+        self.retime();
+    }
+
+    /// Take what a negotiation `agreed`, keeping what XID has no field
+    /// for, and wait as long as it says: T1 is the greater of the two
+    /// offered (6.3.2) and N1 sizes the longest frame.
+    pub(crate) fn settle(&mut self, agreed: NegotiatedParams) {
+        self.params = self.params.settled(agreed);
+        self.retime();
+    }
+
+    /// Time the link by the T1 and N1 its parameters now hold.
+    fn retime(&mut self) {
+        self.timing = self
+            .timing
+            .retimed(self.params.ack_timeout, self.params.max_frame_octets());
     }
 
     /// The modulus the link's sequence numbers run under, and so the
@@ -1918,7 +1940,6 @@ impl LinkContext {
     pub fn max_info_len(&self) -> u16 {
         self.params.max_info_len
     }
-
     /// Whether both sides agreed to compress.
     pub fn compression(&self) -> bool {
         self.params.compression
@@ -2148,12 +2169,12 @@ impl Disconnected {
         ctx: &mut LinkContext,
         frame: &Frame,
     ) -> (XidAnswered, Effects) {
-        ctx.params = ctx.configured;
+        ctx.start_over(ctx.configured.modulus());
         let ours = super::xid::XidParams::capabilities(&ctx.params, ctx.version.speaks_v22());
         let peer = super::xid::XidParams::parse(&frame.info).ok();
         let said = match &peer {
             Some(peer) => {
-                ctx.params = ctx.params.settled(ours.negotiate(peer));
+                ctx.settle(ours.negotiate(peer));
                 super::xid::XidParams::from_params(&ctx.params)
             }
             None => ours,
@@ -2354,7 +2375,7 @@ fn ask_xid(ctx: &LinkContext, order: Order) -> Effects {
 /// What an unanswered, refused or unreadable negotiation leaves: the
 /// v2.0 defaults of section 6.3.2, and the connection made with SABM.
 fn no_negotiation(ctx: &mut LinkContext) -> ConnectRequestResult {
-    ctx.params = ctx.params.settled(NegotiatedParams::v2_0_defaults());
+    ctx.settle(NegotiatedParams::v2_0_defaults());
     ConnectRequestResult::Sabm(
         SabmSent {
             retry_count: 0,
@@ -2379,7 +2400,7 @@ impl XidSent {
             // default set is what a station uses when it does not.
             return no_negotiation(ctx);
         };
-        ctx.params = ctx.params.settled(ours.negotiate(&peer));
+        ctx.settle(ours.negotiate(&peer));
         let told = |effects: Effects| Effects {
             indications: doubted(&peer),
             ..effects

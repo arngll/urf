@@ -53,6 +53,13 @@ impl Timing {
         }
     }
 
+    /// The same channel timed afresh for a link that waits `configured`
+    /// and sends frames of up to `max_frame_octets`: what a negotiation
+    /// that settles T1 or N1 leaves.
+    pub fn retimed(&self, configured: Duration, max_frame_octets: u32) -> Self {
+        Self::new(configured, self.baud_rate, max_frame_octets)
+    }
+
     /// T1: how long to wait for a frame to be acknowledged.
     ///
     /// What the channel has been measured to need (RFC 6298: the

@@ -3784,3 +3784,21 @@ fn a_receive_limit_that_is_not_believed_is_told() {
         vec![Indication::ReceiveLimitIgnored { octets: 128 }]
     );
 }
+
+/// Section 6.3.2: T1 reverts to the greater of the two offered, and the
+/// link waits that long (ukza-831.96.50).
+#[test]
+fn a_negotiated_t1_is_what_the_link_waits() {
+    let peer = NegotiatedParams::from(Configured {
+        t1: Duration::from_secs(10),
+        ..Configured::default()
+    });
+    let mut ctx = test_ctx();
+    assert_eq!(ctx.t1(), Duration::from_millis(3680));
+    let _ = XidSent {
+        retry_count: 0,
+        order: Order::Figure,
+    }
+    .on_xid_response(&mut ctx, &xid_response_saying(&peer));
+    assert_eq!(ctx.t1(), Duration::from_secs(10));
+}
