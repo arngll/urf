@@ -63,7 +63,6 @@ fn noded_boots_serves_and_shuts_down_cleanly() {
 }
 
 #[test]
-#[ignore = "usrv-6so.200"]
 fn noded_exits_on_sigterm_with_a_relay_session_holding_half_a_body() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
@@ -108,7 +107,9 @@ fn heard_until(stream: &mut std::net::TcpStream, needle: &str) {
     let mut buf = [0u8; 256];
     while !String::from_utf8_lossy(&heard).contains(needle) {
         match stream.read(&mut buf) {
-            Ok(0) | Err(_) => panic!("never heard {needle:?}; heard {:?}", String::from_utf8_lossy(&heard)),
+            Ok(0) | Err(_) => {
+                panic!("never heard {needle:?}; heard {:?}", String::from_utf8_lossy(&heard))
+            }
             Ok(n) => heard.extend_from_slice(&buf[..n]),
         }
     }

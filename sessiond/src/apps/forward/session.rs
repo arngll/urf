@@ -296,6 +296,7 @@ async fn run_phases<L: Link>(
         }
 
         loop {
+            let binary = matches!(phase, Phase::Binary(_));
             let (mut actions, mut next) = match phase {
                 Phase::Line(lp) => {
                     if let Some(line) = take_line(&mut buf) {
@@ -325,6 +326,9 @@ async fn run_phases<L: Link>(
                     Transition::Done(end) => return Ok(end),
                 }
             };
+            if binary && matches!(phase, Phase::Binary(_)) {
+                break;
+            }
         }
     }
 }
@@ -723,17 +727,16 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.200"]
     fn a_body_split_across_two_reads_is_stored_rather_than_spun_on() {
         let (done_tx, done) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            let runtime =
+                tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             let _ = done_tx.send(runtime.block_on(a_body_in_two_pieces()));
         });
         let stored = done.recv_timeout(std::time::Duration::from_secs(20));
         assert_eq!(stored, Ok(vec!["BID456".to_owned()]));
     }
-
 
     async fn after_one_body(
         store: impl Fn() -> Result<message::Id, Rejection> + Send + 'static,
