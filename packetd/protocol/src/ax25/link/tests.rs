@@ -1533,6 +1533,32 @@ fn awaiting_release_dm_received_disconnects() {
     assert_eq!(effects.timers, Timers::stop(TimerId::T1));
 }
 
+/// Both ends hung up at once: our DISC and the peer's crossed.  The
+/// peer's is answered UA, F as its P, and the link still waits for the
+/// answer to ours (AX.25 2.2 C4.3; JNOS2 does it, ukza-831.97), so the
+/// peer is not left to retry its DISC into silence.
+#[test]
+#[ignore = "specifies the answer to a crossing DISC"]
+fn awaiting_release_answers_a_crossing_disc_with_ua_and_keeps_waiting() {
+    let mut ctx = test_ctx();
+    let link = awaiting_release_link(&mut ctx);
+
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(disc_command()));
+    assert!(matches!(link, Link::AwaitingRelease(_)), "{link}");
+    assert_eq!(
+        effects,
+        Effects {
+            transmit: vec![Frame::response_u(
+                remote_id(),
+                local_id(),
+                UnnumberedKind::Ua,
+                Final::Final
+            )],
+            ..Effects::EMPTY
+        }
+    );
+}
+
 // --- Arm 8: AwaitingRelease + unhandled frame → no-op ---
 
 #[test]
