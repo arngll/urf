@@ -29,6 +29,9 @@ pub enum StoreError {
     #[error("next id {wanted} is not past the highest id in use, {max}")]
     NextIdTaken { wanted: message::Id, max: message::Id },
 
+    #[error("message {0} has no BID")]
+    NoBid(message::Id),
+
     /// A message with this BID is already known.
     #[error("duplicate BID: {0}")]
     DuplicateBid(message::Bid),

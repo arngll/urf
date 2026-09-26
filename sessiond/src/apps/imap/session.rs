@@ -452,6 +452,7 @@ mod tests {
                 uid: NonZeroU32::MIN,
                 header: message::Header {
                     body_length: 9,
+                    bid: message::Bid::new("1_N7LEM"),
                     ..test_header(1, "W1AW", "N7LEM", "Hello")
                 },
                 deleted: false,
@@ -479,6 +480,7 @@ mod tests {
                 header: message::Header {
                     msg_type: message::Type::Bulletin,
                     body_length: 7,
+                    bid: message::Bid::new("1_N7LEM"),
                     ..test_header(1, "W1AW", "WX", "Weather report")
                 },
                 deleted: false,

@@ -33,7 +33,6 @@ fn test_bbs_as(call: &str, sysop: bool) -> (Bbs, message_store::Handle) {
     (t.bbs, t.messages)
 }
 
-#[ignore = "usrv-6so.201"]
 #[tokio::test]
 async fn a_held_message_is_noticed_to_sysop_or_to_the_station_callsign() {
     for (to_the_call, noticed) in [(false, "SYSOP"), (true, "N7LEM")] {

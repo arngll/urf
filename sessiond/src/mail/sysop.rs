@@ -61,10 +61,21 @@ impl Address {
         &self,
         id: message::Id,
         held: &message::Header,
+        why: Hold,
         now: Timestamp,
     ) -> (message::Header, String) {
-        let body =
-            format!("Held message {id}\nFrom {} to {}: {}\n", held.from, held.dst, held.subject);
+        let body = format!(
+            "Held message {id}: {why}\nFrom {} to {}: {}\n",
+            held.from, held.dst, held.subject
+        );
         self.notice(format!("Held message {id}"), body, now)
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
+pub(crate) enum Hold {
+    #[strum(to_string = "a hold filter matched")]
+    Filter,
+    #[strum(to_string = "it may be looping")]
+    Looping,
 }

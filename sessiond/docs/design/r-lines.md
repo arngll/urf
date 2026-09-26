@@ -90,9 +90,18 @@ looks the sender up in the White Pages (see
 [mail-routing](mail-routing.md)), so it goes toward the BBS the message
 came from.
 
+## Loops
+
+A received message whose R: lines name this BBS, by the callsign before
+the first `.`, more than once has passed here twice and is held as
+looping, with a notice to the sysop saying so, as LinBPQ holds it
+(`BBSUtilities.c` 6255-6356) (usrv-6so.201).
+Once is not a loop: a message this BBS forwarded and is offered back
+is refused by its BID before it is received (see
+[fbb-forward-model](fbb-forward-model.md)).
+
 ## Not yet
 
-LinBPQ also holds a message whose R: lines name it more than once, as
-a loop (usrv-6so.201), and one whose last R: line dates it more than a
+LinBPQ also holds a message whose last R: line dates it more than a
 week ahead or older than the BID lifetime, or cannot be read
 (usrv-6so.202).

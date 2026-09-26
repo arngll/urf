@@ -126,9 +126,12 @@ Neither derives a key from the other fields, and none would do: the
 sender, recipient, address and size of two different messages can
 agree.  `proposal::Message` and `Proposal::Encapsulated` hold a `Bid`,
 not an `Option`; usrv's parser refuses a proposal line short of its BID
-field, and the session ends on it.  A message usrv proposes that was
-stored without a BID is given `<number>_<BBS call>`, the BID LinBPQ
-gives its own messages (`Housekeeping.c` 998).
+field, and the session ends on it.  A message stored without a BID is
+given `<number>_<BBS call>` as it is stored, and the BID is recorded,
+as LinBPQ gives its own messages one when they are made
+(`BBSUtilities.c` 6233); a store that holds messages without one gives
+each its BID when it opens (usrv-6so.201).  So a message this BBS
+forwarded and is offered back is refused by its BID.
 
 ## Out of scope
 

@@ -324,7 +324,6 @@ fn received_at_ab8pa(body: &[u8]) -> (message::Header, Option<(message::Header, 
     (store.get_header(id).unwrap().unwrap(), notice)
 }
 
-#[ignore = "usrv-6so.201"]
 #[test]
 fn a_message_whose_r_lines_name_us_twice_is_held_as_looping() {
     let (header, notice) = received_at_ab8pa(
@@ -342,7 +341,6 @@ fn a_message_whose_r_lines_name_us_twice_is_held_as_looping() {
     assert_eq!(text, "Held message 1: it may be looping\nFrom KD8XYZ to KD8QQQ: Round\n");
 }
 
-#[ignore = "usrv-6so.201"]
 #[test]
 fn a_message_whose_r_lines_name_us_once_is_taken() {
     let (header, notice) = received_at_ab8pa(
@@ -381,7 +379,6 @@ fn a_forwarded_message_the_mail_filters_hold_is_held() {
     assert!(store.get_header(id).unwrap().unwrap().held);
 }
 
-#[ignore = "usrv-6so.201"]
 #[test]
 fn a_forwarded_message_held_is_noticed_to_the_station_callsign_when_configured() {
     let dir = TempDir::new().unwrap();
@@ -478,7 +475,6 @@ fn a_known_bid_is_declined_and_the_rest_accepted() {
     assert_eq!(decided, vec![Disposition::Reject, Disposition::Accept]);
 }
 
-#[ignore = "usrv-6so.201"]
 #[test]
 fn a_message_entered_here_and_proposed_back_is_declined() {
     let dir = TempDir::new().unwrap();

@@ -449,7 +449,8 @@ impl Bbs {
             self.messages.create_message_with_attachments(header.clone(), &body, &data)?
         };
         if held {
-            let (notice, text) = self.config.sysop.held(id, &header, now);
+            let (notice, text) =
+                self.config.sysop.held(id, &header, crate::mail::sysop::Hold::Filter, now);
             self.messages.create_message(notice, &text)?;
             Ok(SendResult::Held(id))
         } else {

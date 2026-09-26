@@ -30,17 +30,19 @@ use crate::types::station;
 /// the actor thread to exit.
 #[derive(Clone)]
 pub struct Handle {
+    bbs: station::Id,
     db: DbActor,
 }
 
 impl Handle {
     /// Open (or create) a SQLite message store at `path` and spawn the
     /// actor thread that owns the connection.
-    pub(crate) fn open(path: &Path, _bbs: &station::Id) -> Result<Self, StoreError> {
+    pub(crate) fn open(path: &Path, bbs: &station::Id) -> Result<Self, StoreError> {
         let db = DbActor::open(path, MESSAGE_SCHEMA, "msg-store")?;
-        let handle = Self { db };
+        let handle = Self { db, bbs: bbs.clone() };
         handle.add_routed_at()?;
         handle.drop_read()?;
+        handle.give_every_message_a_bid()?;
         Ok(handle)
     }
 
@@ -73,6 +75,23 @@ impl Handle {
                      ON message_headers (id) WHERE routed_at IS NULL;",
             )?;
             Ok::<(), rusqlite::Error>(())
+        })
+    }
+
+    fn give_every_message_a_bid(&self) -> Result<(), StoreError> {
+        let bbs = self.bbs.to_string();
+        self.db.call(move |conn| {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute(
+                "UPDATE message_headers SET bid = id || '_' || ?1 WHERE bid = '' OR bid IS NULL",
+                params![bbs],
+            )?;
+            tx.execute(
+                "INSERT OR IGNORE INTO msg_bids (bid, created) \
+                 SELECT bid, created FROM message_headers",
+                [],
+            )?;
+            tx.commit()
         })
     }
 
@@ -166,7 +185,8 @@ impl Handle {
         body: &str,
     ) -> Result<message::Id, StoreError> {
         let body = body.to_string();
-        self.db.call(move |conn| do_create_message(conn, header, &body, &[]))
+        let bbs = self.bbs.clone();
+        self.db.call(move |conn| do_create_message(conn, &bbs, header, &body, &[]))
     }
 
     /// Create a new message with attachments.
@@ -177,8 +197,9 @@ impl Handle {
         attachment_data: &[Vec<u8>],
     ) -> Result<message::Id, StoreError> {
         let body = body.to_string();
+        let bbs = self.bbs.clone();
         let attachment_data = attachment_data.to_vec();
-        self.db.call(move |conn| do_create_message(conn, header, &body, &attachment_data))
+        self.db.call(move |conn| do_create_message(conn, &bbs, header, &body, &attachment_data))
     }
 
     /// Mark a message as killed.
@@ -496,29 +517,28 @@ fn do_next_id(conn: &Connection) -> Result<message::Id, StoreError> {
 
 fn do_create_message(
     conn: &Connection,
+    bbs: &station::Id,
     mut header: message::Header,
     body: &str,
     attachment_data: &[Vec<u8>],
 ) -> Result<message::Id, StoreError> {
     let tx = conn.unchecked_transaction()?;
 
-    if let Some(bid) = &header.bid {
-        tx.execute(
-            "INSERT INTO msg_bids (bid, created) VALUES (?1, ?2)",
-            params![bid.as_str(), header.created.to_string()],
-        )
-        .map_err(|e| match e {
-            rusqlite::Error::SqliteFailure(f, _)
-                if f.code == rusqlite::ErrorCode::ConstraintViolation =>
-            {
-                StoreError::DuplicateBid(bid.clone())
-            }
-            e => StoreError::Database(e),
-        })?;
-    }
-
     let id = do_next_id(&tx)?;
     header.id = id;
+    let bid = header.bid.get_or_insert_with(|| message::Bid::assigned(id, bbs));
+    tx.execute(
+        "INSERT INTO msg_bids (bid, created) VALUES (?1, ?2)",
+        params![bid.as_str(), header.created.to_string()],
+    )
+    .map_err(|e| match e {
+        rusqlite::Error::SqliteFailure(f, _)
+            if f.code == rusqlite::ErrorCode::ConstraintViolation =>
+        {
+            StoreError::DuplicateBid(bid.clone())
+        }
+        e => StoreError::Database(e),
+    })?;
 
     let id_val = i64::from(id.0);
     let msg_type = header.msg_type.as_char().to_string();

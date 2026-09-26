@@ -19,6 +19,7 @@ use crate::mail::housekeeping::{self, HousekeepingConfig, HousekeepingResult};
 use crate::mail::r_line;
 use crate::mail::routing;
 use crate::mail::session::TxEntry;
+use crate::mail::sysop::Hold;
 use crate::mail::{Attachment, Delivery};
 use crate::store::{StoreError, message as message_store, profile, wp};
 use crate::types::config::{FilterResult, ForwardRemoteConfig, MailFilterConfig};
@@ -216,10 +217,7 @@ impl ForwardEngine {
                 from: header.from.clone(),
                 to: to.clone(),
                 at_bbs: at.clone().or_else(|| message::At::new(&remote.to_string())),
-                bid: header
-                    .bid
-                    .clone()
-                    .unwrap_or_else(|| message::Bid::assigned(msg_id, &self.local)),
+                bid: header.bid.clone().ok_or(StoreError::NoBid(msg_id))?,
                 size: body.len(),
             };
 
@@ -304,12 +302,10 @@ impl ForwardEngine {
             return Err(Rejection::Filtered);
         }
 
-        let held = if filter_result == FilterResult::Hold {
-            log::info!("Forwarded message from {from} to {dst} held by filter");
-            true
-        } else {
-            false
-        };
+        let hold = self.why_hold(filter_result, &body);
+        if let Some(why) = hold {
+            log::info!("Forwarded message from {from} to {dst} held: {why}");
+        }
 
         let header = message::Header {
             id: message::Id(0),
@@ -324,7 +320,7 @@ impl ForwardEngine {
             forwarded_at: None,
             attachments: attachments.iter().map(Attachment::descriptor).collect(),
             killed: false,
-            held,
+            held: hold.is_some(),
             delivered: false,
         };
 
@@ -334,11 +330,20 @@ impl ForwardEngine {
             let data: Vec<Vec<u8>> = attachments.iter().map(|a| a.data.to_vec()).collect();
             store.create_message_with_attachments(header.clone(), &body_text, &data)?
         };
-        if held {
-            let (notice, text) = self.sysop.held(id, &header, now);
+        if let Some(why) = hold {
+            let (notice, text) = self.sysop.held(id, &header, why, now);
             store.create_message(notice, &text)?;
         }
         Ok(id)
+    }
+
+    fn why_hold(&self, filtered: FilterResult, body: &[u8]) -> Option<Hold> {
+        if filtered == FilterResult::Hold {
+            return Some(Hold::Filter);
+        }
+        let ours = self.local.callsign();
+        let passed = r_line::read(body).iter().filter(|hop| hop.callsign() == ours).count();
+        (passed > 1).then_some(Hold::Looping)
     }
 
     /// Run housekeeping: expire old messages, purge killed, clean BIDs.

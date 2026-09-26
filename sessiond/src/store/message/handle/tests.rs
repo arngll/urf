@@ -518,7 +518,6 @@ fn a_row_with_an_address_in_to_or_at_reads_as_an_email_destination() {
     );
 }
 
-#[ignore = "usrv-6so.201"]
 #[test]
 fn a_message_stored_without_a_bid_is_given_its_number_and_our_call_and_the_bid_is_known() {
     let store = test_store();
@@ -527,7 +526,6 @@ fn a_message_stored_without_a_bid_is_given_its_number_and_our_call_and_the_bid_i
     assert!(store.has_bid(&message::Bid::new("1_N7LEM").unwrap()).unwrap());
 }
 
-#[ignore = "usrv-6so.201"]
 #[test]
 fn a_store_that_has_messages_without_bids_gives_each_one_when_it_opens() {
     let dir = tempfile::tempdir().unwrap();
