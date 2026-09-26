@@ -952,9 +952,8 @@ impl Engine {
         }
 
         // Update version if provided
-        if let [node, version, ..] = frame.fields.as_slice()
-            && let Ok(remote) = station::Id::parse(node)
-            && let Some(node) = self.nodes.get_mut(&remote)
+        if let [_, version, ..] = frame.fields.as_slice()
+            && let Some(node) = self.nodes.get_mut(&frame.node)
         {
             node.version = Some(version.clone());
         }
@@ -2001,7 +2000,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_keepalive_records_the_version_against_the_node_that_sent_it() {
         let Linked2 { mut engine, user, .. } = linked_to_two();
 
