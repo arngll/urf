@@ -41,7 +41,7 @@ fn report() -> Result<Value, Box<dyn std::error::Error>> {
             .collect::<Result<_, _>>()?,
         _ => return Err(USAGE.into()),
     };
-    Ok(json!({"seed":42,"cases":cases}))
+    Ok(json!({"seed":seed,"cases":cases}))
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

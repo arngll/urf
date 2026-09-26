@@ -144,7 +144,6 @@ fn full_impairment_measurements_cover_the_matrix_and_repeat_exactly() {
 }
 
 #[test]
-#[ignore]
 fn a_seed_argument_is_reported_and_leaves_clean_cases_alone() {
     let channel = |args: &[&str]| -> Value {
         let output = Command::new(env!("CARGO_BIN_EXE_channel"))

@@ -65,14 +65,14 @@ pub(crate) fn deemphasis(samples: &[Iq], pole: f64) -> Vec<Iq> {
         .collect()
 }
 
-pub(crate) fn noise(samples: &[Iq], snr_db: f64, complex: bool, _seed: u64) -> Vec<Iq> {
+pub(crate) fn noise(samples: &[Iq], snr_db: f64, complex: bool, seed: u64) -> Vec<Iq> {
     if samples.is_empty() {
         return Vec::new();
     }
     let power = samples.iter().map(|s| f64::from(s.norm_sqr())).sum::<f64>() / samples.len() as f64;
     let components = if complex { 2.0 } else { 1.0 };
     let sigma = (power / (10.0_f64.powf(snr_db / 10.0) * components)).sqrt() as f32;
-    let mut rng = ChaCha8Rng::seed_from_u64(42);
+    let mut rng = ChaCha8Rng::seed_from_u64(seed);
     samples
         .iter()
         .map(|sample| {

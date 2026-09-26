@@ -122,7 +122,6 @@ fn complex_awgn_splits_the_requested_power_between_independent_components() {
 }
 
 #[test]
-#[ignore]
 fn awgn_draws_from_the_seed_it_is_given() {
     use rand_chacha::{ChaCha8Rng, rand_core::SeedableRng};
     use rand_distr::{Distribution, StandardNormal};
