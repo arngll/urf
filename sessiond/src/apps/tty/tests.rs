@@ -793,3 +793,24 @@ async fn canceled_read_preserves_partial_input() {
     feed_tx.send(Bytes::from_static(b"lo\r")).await.unwrap();
     assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"hello"))));
 }
+
+#[tokio::test]
+#[ignore]
+async fn a_line_that_completes_after_its_read_was_canceled_goes_to_the_next_read() {
+    let (net, _writes, _mode) = MockNetwork::new();
+    let (mut reader, _writer, feed_tx) =
+        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+
+    tokio::select! {
+        biased;
+        _ = reader.read(4096) => unreachable!("no data fed"),
+        () = tokio::task::yield_now() => {}
+    }
+    feed_tx.send(Bytes::from_static(b"hello\r")).await.unwrap();
+    tokio::task::yield_now().await;
+    tokio::task::yield_now().await;
+
+    feed_tx.send(Bytes::from_static(b"second\r")).await.unwrap();
+    assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"hello"))));
+    assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"second"))));
+}
