@@ -407,9 +407,9 @@ fn settle(caller: &mut End, called: &mut End, air: &mut Vec<(bool, Frame)>) {
 /// On a channel that loses nothing, each pairing opens the link it
 /// should and every piece written arrives, in order: two 2.0 stations
 /// at modulo 8, two 2.2 stations at modulo 128, a 2.2 station calling
-/// a 2.0 one at modulo 8 whether the XID is answered or refused with
-/// DM.  A SABME to a 2.0 station is refused, no link is made, and
-/// nothing arrives.
+/// a 2.0 one that answers the XID at modulo 8.  A station told to
+/// negotiate whose XID draws DM, and a SABME to a 2.0 station, are
+/// refused: no link is made, and nothing arrives.
 #[test]
 fn a_clean_channel_opens_the_link_each_pairing_should() {
     use super::frame::Modulus::{Mod8, Mod128};
@@ -417,7 +417,7 @@ fn a_clean_channel_opens_the_link_each_pairing_should() {
         (v20(), v20(), Some(Mod8)),
         (v22(), v22(), Some(Mod128)),
         (v22(), v20(), Some(Mod8)),
-        (v22(), no_xid(), Some(Mod8)),
+        (v22(), no_xid(), None),
         (v20_plus(), v20(), None),
     ] {
         let mut caller = End::new("N7LEM", "NJ7P", ours);

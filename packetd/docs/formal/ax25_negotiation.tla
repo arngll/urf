@@ -79,9 +79,10 @@ VARIABLES
     retries,        \* T1 retries of whatever is out
     order,          \* which way round the HDLC field of the XID out went
     frmrs,          \* FRMRs this call's XIDs have drawn
+    heard,          \* whether the peer answered this call's XID
     events
 
-asking == <<order, frmrs>>
+asking == <<order, frmrs, heard>>
 vars == <<version, state, modulus, agreed, settled, retries, asking, events>>
 
 \* Whether a link under `v` speaks v2.2 (Version::speaks_v22).
@@ -100,6 +101,7 @@ Init ==
     /\ retries = 0
     /\ order = "Figure"
     /\ frmrs = 0
+    /\ heard = FALSE
     /\ events = 0
 
 Tick == events' = events + 1 /\ events < MaxEvents
@@ -112,6 +114,7 @@ ConnectRequest ==
     /\ retries' = 0
     /\ order' = "Figure"
     /\ frmrs' = 0
+    /\ heard' = FALSE
     /\ IF NegotiatesFirst(version)
        THEN /\ state' = "XidSent"
             /\ settled' = 0
@@ -129,17 +132,22 @@ XidResponded ==
         /\ settled' = m
         /\ state' = IF m = 128 THEN "SabmeSent" ELSE "SabmSent"
     /\ retries' = 0
-    /\ UNCHANGED <<version, modulus, agreed, asking>>
+    /\ UNCHANGED <<version, modulus, agreed, order, frmrs>>
+    /\ heard' = TRUE
 
 \* XidSent::on_dm: a station with no XID in it at all, as Linux
 \* net/ax25 is.  Section 6.3.2's default set stands, modulo 8 among it,
-\* and the connection is made with SABM.
+\* and the connection is made with SABM.  Under V22 the operator said the
+\* station negotiates, so the call fails (ukza-831.96.49).
 XidDm ==
     /\ state = "XidSent"
     /\ Tick
-    /\ state' = "SabmSent"
-    /\ settled' = 8
     /\ retries' = 0
+    /\ IF version = "V22"
+       THEN /\ state' = "Disconnected"
+            /\ UNCHANGED settled
+       ELSE /\ state' = "SabmSent"
+            /\ settled' = 8
     /\ UNCHANGED <<version, modulus, agreed, asking>>
 
 \* XidSent::on_frmr.  To an XID in the figure's order it may be LinBPQ,
@@ -147,7 +155,7 @@ XidDm ==
 \* then cannot find (L2Code.c, ProcessXIDCommand), so it is asked once
 \* more its way.  To that one, the station is older than v2.2
 \* (4.3.3.2): the default set stands and the connection is made with
-\* SABM.
+\* SABM.  Under V22 the call fails instead (ukza-831.96.49).
 XidFrmr ==
     /\ state = "XidSent"
     /\ Tick
@@ -156,10 +164,10 @@ XidFrmr ==
     /\ IF order = "Figure"
        THEN /\ order' = "Reversed"
             /\ UNCHANGED <<state, settled>>
-       ELSE /\ state' = "SabmSent"
-            /\ settled' = 8
+       ELSE /\ state' = IF version = "V22" THEN "Disconnected" ELSE "SabmSent"
+            /\ settled' = IF version = "V22" THEN settled ELSE 8
             /\ UNCHANGED order
-    /\ UNCHANGED <<version, modulus, agreed>>
+    /\ UNCHANGED <<version, modulus, agreed, heard>>
 
 \* XidSent::on_t1_expired: ask again, or take silence for v2.0.  A
 \* station the operator called V22 and that will not negotiate is a
@@ -379,6 +387,7 @@ TypeOK ==
     /\ retries \in 0..MaxRetries
     /\ order \in {"Figure", "Reversed"}
     /\ frmrs \in 0..2
+    /\ heard \in BOOLEAN
 
 \* A connected link runs at the modulus the peer agreed to.  A peer
 \* that took SABME is at 128 whatever it thinks of XID.
@@ -419,6 +428,13 @@ SecondXidFollowsAnFrmr ==
     /\ (order = "Reversed" => frmrs >= 1)
     /\ (state = "XidSent" => frmrs = IF order = "Reversed" THEN 1 ELSE 0)
 
+\* The counterpart of V20IsV20: a station told the peer negotiates asks
+\* for a link only on the peer's answer, and one that refuses or cannot
+\* be read fails the call rather than being taken for v2.0
+\* (ukza-831.96.49).
+V22IsV22 ==
+    version = "V22" => (state \in {"SabmSent", "SabmeSent"} => heard)
+
 SafetyInvariant ==
     /\ TypeOK
     /\ ConnectedAtTheAgreedModulus
@@ -427,5 +443,6 @@ SafetyInvariant ==
     /\ RetriesBounded
     /\ SecondXidFollowsAnFrmr
     /\ AnsweringAsksNothing
+    /\ V22IsV22
 
 ====

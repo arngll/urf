@@ -32,6 +32,7 @@ fn asked(result: ConnectRequestResult) -> (Link, Effects) {
         ConnectRequestResult::Xid(next, out) => (Link::XidSent(next), out),
         ConnectRequestResult::Sabm(next, out) => (Link::SabmSent(next), out),
         ConnectRequestResult::Sabme(next, out) => (Link::SabmeSent(next), out),
+        ConnectRequestResult::Refused(next, out) => (Link::Disconnected(next), out),
     }
 }
 

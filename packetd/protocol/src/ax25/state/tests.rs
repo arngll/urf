@@ -3826,3 +3826,51 @@ fn an_xid_after_a_wrap_keeps_a_frame_not_yet_taken() {
         Some((super::super::Pid::NoLayer3, Bytes::from_static(b"unread")))
     );
 }
+
+/// Under `v22` the operator said the station negotiates, so one that
+/// will not -- a DM to the XID, an FRMR to it in both orders, or an
+/// answer that cannot be read -- fails the call as silence does, rather
+/// than being taken for v2.0 (ukza-831.96.49).
+#[test]
+fn under_v22_a_station_that_will_not_negotiate_fails_the_call() {
+    let refused = || Effects {
+        timers: Timers::stop(TimerId::T1),
+        indications: vec![Indication::Disconnect {
+            remote: station::Id::try_from("N7LEM").unwrap(),
+        }],
+        ..Effects::EMPTY
+    };
+    let v22 = || test_ctx().with_version(Version::V22);
+    let asked = |order| XidSent {
+        retry_count: 0,
+        order,
+    };
+    let dm = Frame::response_u(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        UnnumberedKind::Dm,
+        Final::Final,
+    );
+    let mut unreadable = Frame::response_u(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        UnnumberedKind::Xid,
+        Final::Final,
+    );
+    unreadable.info = Bytes::from_static(&[0x00]);
+
+    for result in [
+        asked(Order::Figure).on_dm(&mut v22(), &dm),
+        asked(Order::Reversed).on_frmr(&mut v22(), &frmr()),
+        asked(Order::Figure).on_xid_response(&mut v22(), &unreadable),
+    ] {
+        let ConnectRequestResult::Refused(Disconnected, effects) = result else {
+            panic!("the call fails");
+        };
+        assert_eq!(effects, refused());
+    }
+
+    let ConnectRequestResult::Xid(..) = asked(Order::Figure).on_frmr(&mut v22(), &frmr()) else {
+        panic!("an FRMR to the first XID still draws the second");
+    };
+}

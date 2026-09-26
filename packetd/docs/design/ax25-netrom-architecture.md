@@ -589,7 +589,11 @@ type says which of the two is out.
    with SABM, after exactly two XIDs (ukza-831.96.44).  DM to the XID →
    a station with no XID in it at all, Linux `net/ax25` or JNOS2 with no
    link up (`lapb.c`, `LAPB_DISCONNECTED`'s default arm): the default
-   set and SABM at once.
+   set and SABM at once.  Under `v22` the operator said the station
+   negotiates, so a DM, an FRMR to both XIDs, or an answer that cannot
+   be read fails the call, as silence does (step 5), rather than taking
+   it for v2.0; `ax25_negotiation.tla`'s `V22IsV22` holds it to that
+   (ukza-831.96.49).
 5. The XID unanswered `xid_max_retries` times (default 1, `xid-retries`
    in the port's `ax25` block) → silence is not refusal, so under `auto`
    the connection is made with SABM, the least a station can be asked

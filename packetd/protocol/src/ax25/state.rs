@@ -2264,6 +2264,9 @@ pub(crate) enum ConnectRequestResult {
     Sabm(SabmSent, Effects),
     /// SABME sent: a v2.2 link, at modulo 128 if the peer takes it.
     Sabme(SabmeSent, Effects),
+    /// Nothing sent: a station told to negotiate would not, and the
+    /// call is refused.
+    Refused(Disconnected, Effects),
 }
 
 /// Accept an incoming connection (shared by on_sabm and on_sabme).
@@ -2411,7 +2414,20 @@ fn ask_xid(ctx: &LinkContext, order: Order) -> Effects {
 
 /// What an unanswered, refused or unreadable negotiation leaves: the
 /// v2.0 defaults of section 6.3.2, and the connection made with SABM.
+/// Under `v22` the operator said the station negotiates, so one that
+/// refuses has refused the call (ukza-831.96.49); silence there is
+/// `XidSent::on_t1_expired`'s to fail.
 fn no_negotiation(ctx: &mut LinkContext) -> ConnectRequestResult {
+    if ctx.version == Version::V22 {
+        let effects = Effects {
+            timers: Timers::stop(TimerId::T1),
+            indications: vec![Indication::Disconnect {
+                remote: ctx.remote_id,
+            }],
+            ..Effects::EMPTY
+        };
+        return ConnectRequestResult::Refused(Disconnected, effects);
+    }
     ctx.settle(NegotiatedParams::v2_0_defaults());
     ConnectRequestResult::Sabm(
         SabmSent {
