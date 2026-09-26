@@ -664,6 +664,17 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "usrv-6so.187.125"]
+    fn an_email_recipient_needs_the_isp_gateway() {
+        let mut session = authenticated();
+        session.process_line("MAIL FROM:<sysop@n7lem>");
+        assert_eq!(
+            session.process_line("RCPT TO:<smtp/John.Doe@Example.com>"),
+            reply("550 Internet mail is not configured on this BBS")
+        );
+    }
+
+    #[test]
     fn rcpt_and_data_out_of_order_are_503() {
         let mut session = authenticated();
         assert_eq!(
