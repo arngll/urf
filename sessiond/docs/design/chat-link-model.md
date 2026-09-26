@@ -253,5 +253,6 @@ corrupt-frame check; CONVERS.
 | `LoseLink`, `LoseEnd`, `ReadClose`, `LinkDrop` | `LinkTask::bridge`, `Command::LinkDisconnected`, `link_disconnected`, `link_drop`, `tell_link_drop` |
 | `ExpireDup` | `dup_cache` and `DUP_TTL_SECS`, read for a message from a link |
 
-The code differs from the model in usrv-6so.189.39 through
-usrv-6so.189.51.
+usrv-6so.189.39 through usrv-6so.189.51, which were the code's
+differences from the model, are fixed; how usrv should break cycles is
+usrv-6so.189.52.
