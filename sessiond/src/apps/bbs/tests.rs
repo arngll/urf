@@ -702,3 +702,28 @@ async fn send_to_an_email_address_composes_one_when_the_isp_gateway_runs() {
         message::Destination::Email("John.Doe@Example.com".parse().unwrap())
     );
 }
+
+#[ignore = "usrv-6so.218.1"]
+#[tokio::test]
+async fn a_sysop_holds_and_releases_messages_as_linbpq_answers() {
+    let mut ui = make_sysop_ui();
+    compose(&mut ui, 1, "VK2DOT", "One", "body").await;
+    compose(&mut ui, 2, "VK2DOT", "Two", "body").await;
+    assert_eq!(say(&mut ui, "HOLD 1").await, said("Message #1 held\n"));
+    assert_eq!(
+        say(&mut ui, "HOLD 1,9").await,
+        said("Message #1 was already held\nMessage #9 not found\n")
+    );
+    assert_eq!(say(&mut ui, "UH 1 2").await, said("Message #1 Unheld\nMessage #2 was not held\n"));
+    assert_eq!(say(&mut ui, "HOLD 1-2").await, said("Message #1 held\nMessage #2 held\n"));
+    assert_eq!(say(&mut ui, "UH ALL").await, said("Message #1 Unheld\nMessage #2 Unheld\n"));
+    assert_eq!(say(&mut ui, "UH ALL").await, said("No messages.\n"));
+}
+
+#[ignore = "usrv-6so.218.1"]
+#[tokio::test]
+async fn a_user_who_is_not_the_sysop_has_no_hold_or_unhold() {
+    let mut ui = make_text_ui();
+    assert_eq!(say(&mut ui, "HOLD 1").await, said("*** Unknown command: HOLD\n"));
+    assert_eq!(say(&mut ui, "UH 1").await, said("*** Unknown command: UH\n"));
+}

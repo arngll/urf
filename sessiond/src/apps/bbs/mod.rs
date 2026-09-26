@@ -18,6 +18,7 @@ pub(crate) mod commands;
 pub(crate) mod controller;
 pub(crate) mod format;
 pub(crate) mod mode;
+pub(crate) mod sysop;
 
 pub(crate) use controller::{Bbs, Composition, KillResult, Outgoing, Read, SendResult};
 
@@ -135,7 +136,11 @@ impl TextUi {
         let bbs = Arc::new(Mutex::new(bbs));
         let context = BbsContext::new(bbs.clone(), identity);
         let parser = DefinitionsParser::new(bbs_definitions().clone(), context);
-        let stack = CommandStack::new(vec![Box::new(parser)]);
+        let mut stack = CommandStack::new(vec![Box::new(parser)]);
+        if bbs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_sysop() {
+            let sysop = DefinitionsParser::new(sysop::definitions().clone(), bbs.clone());
+            stack.push_front(Box::new(sysop));
+        }
         Self {
             bbs,
             own: own_definitions().clone(),

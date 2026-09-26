@@ -1,0 +1,14 @@
+binds "BbsSysopCommands"
+command "hold" category="Sysop" help="Hold messages" returns="text" {
+    args {
+        param "which" type="msglist" max=16 help="Which messages: numbers, or a selection"
+    }
+}
+command "unh*old" category="Sysop" help="Release held messages" returns="text" {
+    args {
+        param "which" type="msglist" max=16 help="Which messages, or ALL of those held" {
+            spcval "all" "[status H]"
+        }
+    }
+}
+abbrev "UH" "unhold"
