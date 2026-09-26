@@ -4,9 +4,7 @@
 //! G3RUH 9600), decodes with multiple L2 framings (HDLC, FX.25, IL2P)
 //! in parallel, and exposes frames via gRPC streaming.
 
-mod channel_access;
 mod collision;
-mod config;
 pub(crate) mod dcd;
 mod metrics;
 mod processing;
@@ -27,19 +25,9 @@ use tokio::sync::broadcast;
 
 use config::{DaemonConfig, ListenAddr, Port, TlsConfig};
 use telemetry::ChannelTelemetry;
+use timberwolf::{channel_access, config};
 use twaudio::backend::{AudioBackend, StreamConfig};
 use twaudio::cpal_backend::CpalBackend;
-
-impl From<config::Modulation> for modem_api::Modulation {
-    fn from(m: config::Modulation) -> Self {
-        match m {
-            config::Modulation::Afsk1200 => Self::Afsk1200,
-            config::Modulation::G3ruh9600 => Self::G3ruh9600,
-            config::Modulation::Qpsk => Self::Qpsk,
-            config::Modulation::Oqpsk => Self::Oqpsk,
-        }
-    }
-}
 
 /// Per-channel shared state accessible by the gRPC service.
 pub struct ChannelHandle {

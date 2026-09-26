@@ -1,0 +1,124 @@
+[package]
+name = "timberwolf-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+timberwolf = { path = ".." }
+twl2 = { path = "../l2" }
+twmodem = { path = "../modem" }
+
+# The fuzzers build with a nightly toolchain and sanitizer flags of
+# their own, so they are a workspace apart from the daemon's.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "hdlc"
+path = "fuzz_targets/hdlc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fx25"
+path = "fuzz_targets/fx25.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "il2p"
+path = "fuzz_targets/il2p.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rs"
+path = "fuzz_targets/rs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ieee802154"
+path = "fuzz_targets/ieee802154.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "chase"
+path = "fuzz_targets/chase.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "viterbi"
+path = "fuzz_targets/viterbi.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ldpc"
+path = "fuzz_targets/ldpc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "turbo"
+path = "fuzz_targets/turbo.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dsss"
+path = "fuzz_targets/dsss.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "afsk"
+path = "fuzz_targets/afsk.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "g3ruh"
+path = "fuzz_targets/g3ruh.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "psk"
+path = "fuzz_targets/psk.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "transmit"
+path = "fuzz_targets/transmit.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config"
+path = "fuzz_targets/config.rs"
+test = false
+doc = false
+bench = false

@@ -172,6 +172,17 @@ pub struct AfskPathConfig {
     pub phase_correction: f32,
 }
 
+impl From<Modulation> for modem_api::Modulation {
+    fn from(m: Modulation) -> Self {
+        match m {
+            Modulation::Afsk1200 => Self::Afsk1200,
+            Modulation::G3ruh9600 => Self::G3ruh9600,
+            Modulation::Qpsk => Self::Qpsk,
+            Modulation::Oqpsk => Self::Oqpsk,
+        }
+    }
+}
+
 /// Full modulation configuration for a channel.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ModulationConfig {
@@ -183,7 +194,7 @@ pub enum ModulationConfig {
 }
 
 impl ModulationConfig {
-    pub(crate) fn modem(&self) -> twmodem::channel::Modulation {
+    pub fn modem(&self) -> twmodem::channel::Modulation {
         match self {
             Self::Afsk1200(_) => twmodem::channel::Modulation::Afsk1200,
             Self::G3ruh9600 => twmodem::channel::Modulation::G3ruh9600,
