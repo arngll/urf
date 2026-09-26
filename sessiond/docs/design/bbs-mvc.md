@@ -56,6 +56,10 @@ Where LinBPQ's BBS has the command its name and replies are LinBPQ's
   failed`, as LinBPQ's `FWD BBSCALL NOW` does (usrv-6so.218.2).  The
   interval and flag forms of LinBPQ's `FWD` are not taken: they would
   change configuration from the prompt.
+- `FWD <partner> SEND <msglist>` queues the messages for the partner,
+  whatever routing decided, and says `Message #N queued for P` or
+  `not found` for each; LinBPQ does this by setting a message's
+  forward bits in its web editor (usrv-6so.218.3).
 
 ## Code Locations
 

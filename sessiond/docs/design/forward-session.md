@@ -66,6 +66,8 @@ The forward task responds to `ForwardCommand` variants:
   each partner's running session, and a timer tick or a new message
   does not start a second one to a partner already being forwarded to
   (usrv-6so.218.2).
+- `QueueFor` — queue messages for a partner by hand, the sysop's `FWD
+  <partner> SEND <msglist>` (usrv-6so.218.3)
 - `Reached`, `SessionEnded` — what a session reports back
 - `Offer`, `IsPartner`, `Partners`, `Partner` — what the BBS and the
   admin pages ask about partners
@@ -127,6 +129,8 @@ standard Handle pattern:
 - `run_housekeeping()` — a housekeeping run now
 - `forward_now(remote)` — call a partner now; answers started, already
   forwarding, not a partner, or failed
+- `queue_for(remote, msg_ids)` — queue messages for a partner; answers
+  per message, or that there is no such partner
 - `reached(remote)`, `session_ended(remote, destinations, outcome)` —
   what a session reports
 - `offer(remote)`, `is_partner(remote)` — what the BBS asks when a

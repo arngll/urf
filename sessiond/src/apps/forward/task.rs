@@ -366,7 +366,14 @@ impl ForwardTask {
         let mut queued = Vec::new();
         for &id in msg_ids {
             queued.push(match self.messages.get_header(id)? {
-                Some(header) if !header.killed => Queued::Queued(id),
+                Some(header) if !header.killed => {
+                    self.messages.enqueue_for_remotes(
+                        id,
+                        vec![remote.clone()],
+                        self.clock.now(),
+                    )?;
+                    Queued::Queued(id)
+                }
                 _ => Queued::NotFound(id),
             });
         }
@@ -852,7 +859,6 @@ mod tests {
         cancel.cancel();
     }
 
-    #[ignore = "usrv-6so.218.3"]
     #[tokio::test]
     async fn the_sysop_queues_messages_for_a_partner_by_hand() {
         use crate::types::config::ForwardRemoteConfig;

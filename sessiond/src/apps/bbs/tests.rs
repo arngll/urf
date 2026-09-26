@@ -733,7 +733,6 @@ async fn a_sysop_starts_forwarding_to_a_partner_now_as_linbpq_answers() {
     assert_eq!(say(&mut ui, "fwd k1abc now").await, said("BBS K1ABC not found\n"));
 }
 
-#[ignore = "usrv-6so.218.3"]
 #[tokio::test]
 async fn a_sysop_queues_messages_for_a_partner_by_hand() {
     let mut ui = make_sysop_ui();
