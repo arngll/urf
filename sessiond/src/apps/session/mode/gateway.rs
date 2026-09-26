@@ -10,7 +10,7 @@
 
 use crate::core::sessions::Sessions;
 use crate::core::transport::CircuitId;
-use crate::protocol::transport::{self, Circuit, Close, Reason, Received, Reset};
+use crate::protocol::transport::{self, Circuit, Close, Loss, Reason, Received, Reset};
 use crate::types::keys::SessionKey;
 
 use crate::apps::session::State;
@@ -111,7 +111,12 @@ impl GatewayMode {
                                 return None;
                             }
                         }
-                        Ok(Received::Lost(_)) => {}
+                        Ok(Received::Lost(loss)) => {
+                            if tty.send(&was_lost(&loss)).await.is_err() {
+                                log::debug!("gateway relay: tty.send error → None");
+                                return None;
+                            }
+                        }
                         Ok(Received::Closed(close)) => {
                             let _ = tty.send(&disconnected(&close)).await;
                             log::debug!("gateway relay: Disconnected → Node");
@@ -147,6 +152,10 @@ fn was_reset(reset: &Reset) -> String {
     format!("Reset {reset}\n")
 }
 
+fn was_lost(loss: &Loss) -> String {
+    format!("Data lost: {loss}\n")
+}
+
 #[async_trait]
 impl Mode for GatewayMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Next> {
@@ -180,7 +189,7 @@ mod tests {
 
     use crate::apps::session::Proven;
     use crate::apps::session::mock_io::MockIo;
-    use crate::protocol::transport::{Loss, LossReason, ResetReason, Sender, pair};
+    use crate::protocol::transport::{LossReason, ResetReason, Sender, pair};
     use crate::test_util::{Script, Scripted};
     use crate::types::station;
 
@@ -328,7 +337,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_loss_tells_the_operator_and_the_relay_goes_on() {
         let (mut mode, _far, script, _collected) = scripted();
         let mut io = MockIo::new();

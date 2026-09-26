@@ -831,7 +831,6 @@ async fn a_reset_the_engine_does_not_explain_is_the_engine_failing() {
 }
 
 #[tokio::test]
-#[ignore]
 async fn a_loss_on_a_circuit_is_read_as_one_and_the_circuit_goes_on() {
     let loss = Loss { reason: LossReason::BoundExceeded as i32, detail: "65537 bytes".to_owned() };
     let (double, _overheard) =
@@ -852,7 +851,6 @@ async fn a_loss_on_a_circuit_is_read_as_one_and_the_circuit_goes_on() {
 }
 
 #[tokio::test]
-#[ignore]
 async fn a_loss_the_engine_does_not_explain_is_the_engine_failing() {
     let loss = Loss { reason: LossReason::Unspecified as i32, detail: String::new() };
     let (double, _overheard) =

@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::core::session;
-use crate::protocol::transport::{self, Circuit, Reader, Received};
+use crate::protocol::transport::{Circuit, Reader, Received};
 use crate::types::{arngll, netrom, port, rose, station};
 use bytes::Bytes;
 
@@ -361,28 +361,10 @@ pub(crate) fn spawn_event_shim(
     let (event_tx, event_rx) = tokio::sync::mpsc::channel(64);
     tokio::spawn(async move {
         let _ = event_tx.send(SessionEvent::Connected).await;
-        loop {
-            match reader.recv().await {
-                Ok(Received::Data(data)) => {
-                    if event_tx.send(SessionEvent::Data(data)).await.is_err() {
-                        break;
-                    }
-                }
-                Ok(Received::Reset(reset)) => {
-                    if event_tx.send(SessionEvent::Reset(reset)).await.is_err() {
-                        break;
-                    }
-                }
-                Ok(Received::Lost(loss)) => {
-                    if event_tx.send(SessionEvent::Lost(loss)).await.is_err() {
-                        break;
-                    }
-                }
-                Ok(Received::Closed(close)) => {
-                    let _ = event_tx.send(SessionEvent::Disconnected(close)).await;
-                    break;
-                }
-                Err(transport::Error::Disconnected) => break,
+        while let Ok(received) = reader.recv().await {
+            let closed = matches!(received, Received::Closed(_));
+            if event_tx.send(SessionEvent::from(received)).await.is_err() || closed {
+                break;
             }
         }
     });

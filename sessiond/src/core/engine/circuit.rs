@@ -169,6 +169,12 @@ impl Reader for Stream {
                     Err(why) => engine_failed(why.to_string()),
                 }
             }
+            Ok(Some(FromEngine { message: Some(from_engine::Message::Loss(loss)) })) => {
+                match transport::Loss::try_from(&loss) {
+                    Ok(loss) => Received::Lost(loss),
+                    Err(why) => engine_failed(why.to_string()),
+                }
+            }
             Ok(Some(FromEngine { message: Some(from_engine::Message::Close(close)) })) => {
                 ended(&close)
             }

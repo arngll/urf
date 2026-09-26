@@ -314,8 +314,17 @@ the session's to decide whether it can go on: a gateway relay tells
 the operator and continues, a forwarding session cannot recover the
 transfer and ends it.
 
+Data the far end sent that the engine cannot read — a compressed
+batch that does not inflate, inflates past the engine's bound or is
+cut off, or segments that do not make a whole (AX.25 2.2 C6.3.2,
+error Z) — is discarded, and the stream says so with
+`Loss{ reason }`.  The link and the circuit stay up, and nothing
+says how many bytes were lost.  Each reader decides what it means,
+as for a reset: a gateway relay prints `Data lost` and continues, a radio
+user is asked to send it again, and a forwarding session ends.
+
 Reading a circuit yields what happened, not only bytes:
-`protocol::transport::Received` is `Data`, `Reset` or `Closed`,
+`protocol::transport::Received` is `Data`, `Reset`, `Lost` or `Closed`,
 each with what the engine said.  `Closed` names the reason — a
 `Normal` close is the far end hanging up, and an engine stream that
 fails or ends without a `Close` is `EngineFailure` with the detail

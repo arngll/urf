@@ -26,6 +26,18 @@ pub enum SessionEvent {
     Disconnected(crate::protocol::transport::Close),
 }
 
+impl From<crate::protocol::transport::Received> for SessionEvent {
+    fn from(received: crate::protocol::transport::Received) -> Self {
+        use crate::protocol::transport::Received;
+        match received {
+            Received::Data(data) => Self::Data(data),
+            Received::Reset(reset) => Self::Reset(reset),
+            Received::Lost(loss) => Self::Lost(loss),
+            Received::Closed(close) => Self::Disconnected(close),
+        }
+    }
+}
+
 /// How a session reached the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {

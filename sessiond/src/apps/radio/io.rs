@@ -53,7 +53,7 @@ impl tty::NetworkHandle for RadioNetworkHandle {
 pub(super) async fn radio_bridge(
     mut reader: Box<dyn Reader>,
     feed_tx: mpsc::Sender<Bytes>,
-    _tell: std::sync::Arc<dyn Tell>,
+    tell: std::sync::Arc<dyn Tell>,
 ) {
     // Anything but data — a close or our own disconnect — ends the bridge.
     loop {
@@ -66,7 +66,12 @@ pub(super) async fn radio_bridge(
             Ok(Received::Reset(reset)) => {
                 log::info!("radio session: link reset {reset}");
             }
-            Ok(Received::Lost(_)) => {}
+            Ok(Received::Lost(loss)) => {
+                log::warn!("radio session: data lost, {loss}");
+                if !tell.tell("*** Data lost; please send it again\n").await {
+                    break;
+                }
+            }
             Ok(Received::Closed(_)) | Err(_) => break,
         }
     }
@@ -121,7 +126,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn data_the_engine_lost_asks_the_user_to_send_it_again() {
         let (script, received) = mpsc::channel(4);
         let (feed_tx, mut feed_rx) = mpsc::channel(4);
