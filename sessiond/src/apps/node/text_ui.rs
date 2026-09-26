@@ -204,6 +204,13 @@ impl TextUi {
         }
     }
 
+    pub(crate) fn admit_sysop(&mut self) {
+        let sysop = super::definitions_parser::DefinitionsParser::<
+            super::sysop_commands::SysopCommands,
+        >::new(super::sysop_commands::definitions().clone(), self.sysop.clone());
+        self.stack.push_front(Box::new(sysop));
+    }
+
     // ── Sysop password ──────────────────────────────────────────
 
     /// On success, creates the sysop's definitions parser
@@ -230,14 +237,12 @@ impl TextUi {
         let mut said =
             vec![Response::Output(format!("SRP OK {}\n", hex::encode(&proven.server_proof)))];
         let sysop = self.auth.is_sysop(session.id.operator());
+        let admitted = session.proven.sysop();
         session.proven = if sysop { Proven::Sysop } else { Proven::Callsign };
         if sysop {
-            let sysop = super::definitions_parser::DefinitionsParser::<
-                super::sysop_commands::SysopCommands,
-            >::new(
-                super::sysop_commands::definitions().clone(), self.sysop.clone()
-            );
-            self.stack.push_front(Box::new(sysop));
+            if !admitted {
+                self.admit_sysop();
+            }
             said.push(Response::Output("Ok\n".into()));
         }
         said

@@ -59,8 +59,11 @@ pub(crate) fn factory(
         convers_configured: services.convers.is_some(),
         auth: auth.clone(),
     };
-    Box::new(move |_state| -> AppModeFuture {
-        let ui = wired.ui();
+    Box::new(move |state| -> AppModeFuture {
+        let mut ui = wired.ui();
+        if state.proven.sysop() {
+            ui.admit_sysop();
+        }
         Box::pin(async move { Ok(Box::new(LineMode::new(ui)) as Box<dyn Mode>) })
     })
 }
@@ -245,7 +248,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_session_that_proved_its_sysop_at_login_has_the_sysop_commands() {
         let (ts, _cancel) = spawn_station();
         let services = ServiceHandles::default();
