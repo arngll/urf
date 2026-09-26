@@ -2871,7 +2871,10 @@ whatever the session does: `Closed`, the last thing a link says.  Its
 slot is reserved when the session attaches, before any data can fill
 the channel, so it is sent without waiting on a session that has
 stopped reading and is never lost behind what that session has not
-read.
+read.  A slot for `Reset` is reserved with it: a link that goes down
+while a reset waits for room sends the reset there ahead of `Closed`,
+so a session never reads a close without having been told of every
+reset before it (the model's ResetHeard, ukza-831.101).
 
 The far end's DISC is the one close that waits for the session.  The
 frames the receive window held were acknowledged, so the teardown

@@ -2260,6 +2260,40 @@ fn a_reset_waits_behind_what_the_session_has_not_read() {
 }
 
 #[test]
+fn a_link_that_times_out_with_a_reset_waiting_tells_the_session_of_both() {
+    let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+
+    // The session reads nothing: Connected and seven frames fill its
+    // channel, and the peer starts the link over with no room left to
+    // say so.
+    for ns in 0..8u8 {
+        frame_tx.send(&i_frame(ns, &[b'0' + ns])).unwrap();
+        assert!(lt.process_one());
+    }
+    frame_tx.send(&sabm_frame()).unwrap();
+    assert!(lt.process_one());
+
+    // What the session writes goes out, and nobody answers it: the
+    // link times out while the Reset still waits (ukza-831.101).
+    session
+        .send(Pid::NoLayer3, Bytes::from_static(b"x"))
+        .unwrap();
+    lt.process_requests();
+    assert_eq!(i_frame_info(&port_rx), b"x");
+    let from = Instant::now();
+    for hour in 1..=11 {
+        lt.fire_expired_timers_at(from + Duration::from_secs(3600 * hour));
+    }
+    assert!(lt.finished());
+
+    // The session hears the reset before the close.
+    read_what_the_channel_took(&mut session);
+    assert_eq!(session.try_recv(), Some(Received::Reset(Reset::Remote)));
+    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Timeout)));
+    assert_eq!(session.try_recv(), None);
+}
+
+#[test]
 fn a_session_given_a_link_that_is_still_calling_waits_for_it_to_come_up() {
     // v2.0, so the peer's UA is the whole answer: a v2.2 link
     // defers its confirmation until XID settles.

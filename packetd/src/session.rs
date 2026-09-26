@@ -29,7 +29,10 @@
 //! One message is owed whatever the session does: `Closed`, the last
 //! thing a link says.  Its slot is reserved when the session attaches,
 //! before any data can fill the channel, so it is always there to be
-//! sent without waiting and never goes missing behind unread data.
+//! sent without waiting and never goes missing behind unread data.  So
+//! is a slot for a `Reset` the session had no room to hear when the
+//! link went down: it is told of the reset before the close
+//! (ukza-831.101).
 
 // The link thread is the only user until the session server lands
 // (ukza-7fy); the Session half is exercised by tests meanwhile.
@@ -128,8 +131,12 @@ pub(crate) struct Attachment {
     /// thread asks for a slot and leaves the rest in the receive
     /// window, which is what turns a slow session into RNR.
     up: tokio::sync::mpsc::Sender<Received>,
-    /// The slot `Closed` will take, reserved before anything else
-    /// could.  Dropped unused if the session goes first.
+    /// The slot a waiting `Reset` takes ahead of `Closed`, reserved
+    /// with it.  Dropped unused if the reset was heard before.
+    reset: tokio::sync::mpsc::OwnedPermit<Received>,
+    /// The slot `Closed` will take, reserved with the one for `Reset`
+    /// before anything else could.  Dropped unused if the session goes
+    /// first.
     closed: tokio::sync::mpsc::OwnedPermit<Received>,
     /// From the session.  Crossbeam, because the link thread's
     /// `select!` must wake on it alongside frames and timers.
@@ -155,16 +162,14 @@ pub(crate) struct Writer(crossbeam_channel::Sender<Request>);
 
 /// Connect a session to a link, returning an end for each.
 pub(crate) fn attach() -> (Attachment, Session) {
-    let (up_tx, up_rx) = tokio::sync::mpsc::channel(UP_CAPACITY + 1);
+    let (up_tx, up_rx) = tokio::sync::mpsc::channel(UP_CAPACITY + 2);
     let (down_tx, down_rx) = crossbeam_channel::bounded(DOWN_CAPACITY);
-    // A channel nobody has sent on has room for this.
-    let closed = up_tx
-        .clone()
-        .try_reserve_owned()
-        .unwrap_or_else(|_| unreachable!("a new channel has room for Closed"));
+    let reset = reserved(&up_tx);
+    let closed = reserved(&up_tx);
     (
         Attachment {
             up: up_tx,
+            reset,
             closed,
             down: down_rx,
         },
@@ -173,6 +178,14 @@ pub(crate) fn attach() -> (Attachment, Session) {
             down: down_tx,
         },
     )
+}
+
+/// A slot in the channel to a session that has just attached.
+fn reserved(up: &tokio::sync::mpsc::Sender<Received>) -> tokio::sync::mpsc::OwnedPermit<Received> {
+    // A channel nobody has sent on has room for what is reserved in it.
+    up.clone()
+        .try_reserve_owned()
+        .unwrap_or_else(|_| unreachable!("a new channel has room for its reserved slots"))
 }
 
 impl Attachment {
@@ -219,6 +232,15 @@ impl Attachment {
     /// A session that has already gone hears nothing, and there is
     /// nobody left to mind.
     pub(crate) fn send_closed(self, why: Closed) {
+        self.closed.send(Received::Closed(why));
+    }
+
+    /// Tell the session the link is gone, after the reset it had no
+    /// room to hear, if there is one.
+    pub(crate) fn send_closed_after(self, unheard: Option<Reset>, why: Closed) {
+        if let Some(reset) = unheard {
+            self.reset.send(Received::Reset(reset));
+        }
         self.closed.send(Received::Closed(why));
     }
 

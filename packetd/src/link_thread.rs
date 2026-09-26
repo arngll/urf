@@ -1424,14 +1424,16 @@ impl LinkThread {
         }
     }
 
-    /// Tell the session, and the router, the link is down, once.
+    /// Tell the session, and the router, the link is down, once: the
+    /// session after a reset it has not yet been told of
+    /// (ukza-831.101).
     fn close_session(&mut self, why: session::Closed) {
         self.session_connected = false;
-        self.pending.reset = None;
         self.pending.closed = None;
         self.queued.disconnect_when_sent = false;
+        let unheard = self.pending.reset.take();
         if let Some(attached) = self.session.take() {
-            attached.send_closed(why);
+            attached.send_closed_after(unheard, why);
         }
         self.close_owners(why);
         // Nothing left to send it to.
