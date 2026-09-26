@@ -9517,9 +9517,9 @@
     },
     {
       "code_lines": 26,
-      "cognitive_complexity": 4,
+      "cognitive_complexity": 6,
       "containing_type": "",
-      "cyclomatic_complexity": 4,
+      "cyclomatic_complexity": 5,
       "file": "apps/mod.rs",
       "name": "chat_mode_factory",
       "root": "src"
@@ -20605,9 +20605,9 @@
     },
     {
       "code_lines": 3,
-      "cognitive_complexity": 0,
+      "cognitive_complexity": 1,
       "containing_type": "impl Engine",
-      "cyclomatic_complexity": 1,
+      "cyclomatic_complexity": 2,
       "file": "chat/engine.rs",
       "name": "handle_ok",
       "root": "src"
@@ -26907,7 +26907,7 @@
       "code_lines": 76,
       "cognitive_complexity": 12,
       "containing_type": "",
-      "cyclomatic_complexity": 19,
+      "cyclomatic_complexity": 21,
       "file": "core/services/chat.rs",
       "name": "handle_command",
       "root": "src"
@@ -26988,7 +26988,7 @@
       "code_lines": 8,
       "cognitive_complexity": 2,
       "containing_type": "impl Handle",
-      "cyclomatic_complexity": 2,
+      "cyclomatic_complexity": 3,
       "file": "core/services/chat.rs",
       "name": "user_login",
       "root": "src"
@@ -27006,7 +27006,7 @@
       "code_lines": 39,
       "cognitive_complexity": 17,
       "containing_type": "impl LinkTask",
-      "cyclomatic_complexity": 8,
+      "cyclomatic_complexity": 10,
       "file": "core/services/chat.rs",
       "name": "run",
       "root": "src"
