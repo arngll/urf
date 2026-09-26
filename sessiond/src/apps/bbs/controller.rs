@@ -160,6 +160,10 @@ impl Bbs {
         &self.operator
     }
 
+    pub(crate) fn reaches(&self, dst: &message::Destination) -> bool {
+        !matches!(dst, message::Destination::Email(_)) || self.config.isp_gateway
+    }
+
     /// Where `O` reaches a person, when the station runs a talk
     /// service to reach one at.
     pub(crate) fn talks_at(&self) -> Option<&station::Id> {
@@ -726,6 +730,7 @@ pub(crate) mod tests_support {
             session_timeout: std::time::Duration::from_secs(300),
             sysop: crate::mail::sysop::Address::default(),
             password_hash: password_hash(),
+            isp_gateway: false,
         }
     }
 

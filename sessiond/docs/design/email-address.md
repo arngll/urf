@@ -18,6 +18,18 @@ in a `Recipient` or an `At`, the ISP gateway handed SMTP
 written.  Two addresses are equal when their local parts are equal and
 their domains are equal in any case.
 
+## How one is written
+
+As in LinBPQ, an email destination is written `SMTP:user@domain`
+(`BBSUtilities.c` 5683-5694, 5856-5867).  `SP SMTP:John.Doe@Example.com`
+at the BBS, or `SMTP:John.Doe@Example.com` in the webmail To field,
+is an email destination.  A bare `user@domain` is LinBPQ's TO@BBS:
+TO `USER` at BBS `DOMAIN`.
+
+A BBS with no ISP gateway refuses an email destination at SEND and in
+webmail compose, as LinBPQ does at SEND (5696-5700): the message could
+never leave.
+
 ## Where one goes
 
 LinBPQ stores an email destination with TO empty and the address in

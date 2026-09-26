@@ -456,7 +456,6 @@ fn each_refusal_answers_with_its_status() {
 }
 
 #[tokio::test]
-#[ignore = "usrv-6so.187.121"]
 async fn webmail_refuses_an_email_address_without_an_isp_gateway() {
     let (ts, router, cookie) = webmail_station("N7LEM", false);
     let (content_type, body) = build_multipart_body(&[

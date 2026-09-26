@@ -26,6 +26,7 @@ pub struct BbsConfig {
     /// says so rather than placing a call nothing takes.
     pub operator: Option<crate::types::station::Id>,
     pub password_hash: crate::identity::Params,
+    pub isp_gateway: bool,
 }
 
 impl Default for BbsConfig {
@@ -38,6 +39,7 @@ impl Default for BbsConfig {
             sysop: crate::mail::sysop::Address::default(),
             operator: None,
             password_hash: crate::identity::Params::DEFAULT,
+            isp_gateway: false,
         }
     }
 }
@@ -55,6 +57,7 @@ impl BbsConfig {
             sysop: crate::mail::sysop::Address::from_station_config(config),
             operator: mail.operator.clone(),
             password_hash: config.station.password_hash.clone(),
+            isp_gateway: config.isp.is_some(),
             ..Self::default()
         })
     }

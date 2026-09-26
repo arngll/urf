@@ -13,6 +13,9 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use winnow::ascii::Caseless;
+use winnow::error::ContextError;
+use winnow::prelude::*;
 
 use crate::types::email;
 use crate::types::station;
@@ -244,6 +247,16 @@ impl Default for Destination {
 }
 
 impl Destination {
+    pub(crate) fn parse(text: &str) -> Result<Self, email::NotAnAddress> {
+        let mut input = text;
+        let smtp: Result<&str, ContextError> = Caseless("SMTP:").parse_next(&mut input);
+        if smtp.is_ok() {
+            return Ok(Self::Email(input.parse()?));
+        }
+        let (to, at) = parse_to_at(text);
+        Ok(Self::Station { to, at })
+    }
+
     pub(crate) fn names(&self, station: &str) -> bool {
         matches!(self, Self::Station { to, .. } if to.is(station))
     }
@@ -1018,6 +1031,24 @@ mod selection_tests {
         let from = Sender::from("n7lem");
         assert!(from.is("n7lem"));
         assert_eq!(format!("{from:<6}|"), "N7LEM |");
+    }
+
+    #[test]
+    fn a_destination_is_an_email_address_after_smtp_and_to_at_bbs_otherwise() {
+        let email = |text: &str| Destination::Email(text.parse().unwrap());
+        assert_eq!(
+            Destination::parse("SMTP:John.Doe@Example.com"),
+            Ok(email("John.Doe@Example.com"))
+        );
+        assert_eq!(Destination::parse("smtp:a@b"), Ok(email("a@b")));
+        assert_eq!(
+            Destination::parse("user@example.com"),
+            Ok(crate::test_util::station("USER", "EXAMPLE.COM"))
+        );
+        assert_eq!(
+            Destination::parse("SMTP:nobody"),
+            Err("nobody".parse::<email::Address>().unwrap_err())
+        );
     }
 
     #[test]

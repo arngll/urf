@@ -542,6 +542,31 @@ async fn text_of(
     field.text().await.map_err(|source| ComposeError::Field { name, source })
 }
 
+fn addressed(to: &str, bbs: &Bbs) -> Result<message::Destination, String> {
+    let dst = message::Destination::parse(to).map_err(|e| e.to_string())?;
+    if matches!(&dst, message::Destination::Station { to, .. } if to.is_empty()) {
+        return Err("Recipient (To) is required".to_owned());
+    }
+    if !bbs.reaches(&dst) {
+        return Err("Internet mail is not configured on this BBS".to_owned());
+    }
+    Ok(dst)
+}
+
+fn guessed_kind(dst: &message::Destination) -> message::Type {
+    match dst {
+        // Heuristic fallback: short all-alpha → bulletin
+        message::Destination::Station { to, .. }
+            if to.len() <= 6
+                && to.chars().all(|c| c.is_ascii_uppercase())
+                && !to.contains(|c: char| c.is_ascii_digit() || c == '-') =>
+        {
+            message::Type::Bulletin
+        }
+        _ => message::Type::Personal,
+    }
+}
+
 async fn handle_compose_submit(
     State(state): State<WebMailState>,
     Mailbox { bbs, .. }: Mailbox,
@@ -555,38 +580,20 @@ async fn handle_compose_submit(
         }
     };
 
-    let (to, at_bbs) = message::parse_to_at(&fields.to);
+    let dst = match addressed(&fields.to, &bbs) {
+        Ok(dst) => dst,
+        Err(why) => return Ok(pages::page_error(&state.node_id, &why).into_response()),
+    };
     let subject = fields.subject;
     let body = fields.body;
     let bid = message::Bid::new(&fields.bid);
 
-    if to.is_empty() {
-        let call = &state.node_id;
-        return Ok(pages::page_error(call, "Recipient (To) is required").into_response());
-    }
-
     // Use the msg_type from the form, falling back to heuristic
-    let msg_type = fields.msg_type.unwrap_or_else(|| {
-        // Heuristic fallback: short all-alpha → bulletin
-        if to.len() <= 6
-            && to.chars().all(|c| c.is_ascii_uppercase())
-            && !to.contains(|c: char| c.is_ascii_digit() || c == '-')
-        {
-            message::Type::Bulletin
-        } else {
-            message::Type::Personal
-        }
-    });
+    let msg_type = fields.msg_type.unwrap_or_else(|| guessed_kind(&dst));
 
     let call = &state.node_id;
-    let outgoing = Outgoing {
-        kind: msg_type,
-        dst: message::Destination::Station { to, at: at_bbs },
-        bid,
-        subject,
-        body,
-        attachments: fields.attachments,
-    };
+    let outgoing =
+        Outgoing { kind: msg_type, dst, bid, subject, body, attachments: fields.attachments };
     match bbs.store(outgoing) {
         Ok(SendResult::Saved(_) | SendResult::Held(_)) => {
             if let Err(e) = bbs.forward().route_pending().await {

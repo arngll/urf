@@ -368,6 +368,31 @@ fn route(bound: &Invocation<'_>) -> Result<Option<message::At>, Diagnostic> {
     }
 }
 
+fn destination(bound: &Invocation<'_>) -> Result<message::Destination, Diagnostic> {
+    let to = bound.word("to")?;
+    let dst = message::Destination::parse(&to).map_err(|_| Diagnostic::BadValue {
+        verb: bound.verb.name.clone(),
+        place: "to".to_owned(),
+        expected: "an email address after SMTP:".to_owned(),
+        got: to,
+    })?;
+    match (dst, route(bound)?) {
+        (dst, None) => Ok(dst),
+        (message::Destination::Station { to, at: None }, at) => {
+            Ok(message::Destination::Station { to, at })
+        }
+        (_, Some(_)) => Err(Diagnostic::Usage(bound.verb.usage())),
+    }
+}
+
+fn send(bbs: &mut Bbs, kind: message::Type, dst: message::Destination) -> Evaluated {
+    if !bbs.reaches(&dst) {
+        return Evaluated::text("*** Internet mail is not configured on this BBS\n".to_owned());
+    }
+    bbs.compose(kind, dst);
+    Evaluated::nothing()
+}
+
 /// The messages a selection means, as ids: numbers as given, so a
 /// message that is not there or not the user's is answered for by
 /// number; anything else as the store answers it.
@@ -480,10 +505,7 @@ impl BbsCommands {
             Self::SetPassword(_) => Ok(Evaluated::text("Password updated.\n".to_owned())),
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
             Self::Operator => ask_operator(bbs, state),
-            Self::Send { kind, dst } => {
-                bbs.compose(kind, dst);
-                Ok(Evaluated::nothing())
-            }
+            Self::Send { kind, dst } => Ok(send(bbs, kind, dst)),
             Self::Read { which } => each_chosen(bbs, &which, |bbs, id| {
                 Ok(format::format_message(&bbs.read(id).map_err(|e| store_error(&e))?))
             }),
@@ -639,10 +661,7 @@ impl Bound for BbsCommands {
                 } else {
                     message::Type::Personal
                 },
-                dst: message::Destination::Station {
-                    to: bound.word("to")?.into(),
-                    at: route(bound)?,
-                },
+                dst: destination(bound)?,
             },
             "read" => Self::Read { which: selection(bound, "which")? },
             "kill" => Self::Kill { which: selection(bound, "which")? },

@@ -653,7 +653,6 @@ async fn the_sid_a_forward_session_announces_is_one_we_recognize() {
 }
 
 #[tokio::test]
-#[ignore = "usrv-6so.187.121"]
 async fn send_to_an_email_address_is_refused_without_an_isp_gateway() {
     let mut ui = make_text_ui();
     assert_eq!(
@@ -664,9 +663,23 @@ async fn send_to_an_email_address_is_refused_without_an_isp_gateway() {
 }
 
 #[tokio::test]
-#[ignore = "usrv-6so.187.121"]
 async fn send_to_user_at_domain_is_a_station_at_a_bbs() {
     let mut ui = make_text_ui();
     say(&mut ui, "SP user@example.com").await;
     assert_eq!(left_to_compose(&mut ui).dst, crate::test_util::station("USER", "EXAMPLE.COM"));
+}
+
+#[tokio::test]
+async fn send_to_an_email_address_composes_one_when_the_isp_gateway_runs() {
+    let t = controller::tests_support::bbs(
+        "N7LEM",
+        false,
+        BbsConfig { isp_gateway: true, ..make_bbs_config() },
+    );
+    let mut ui = TextUi::new(t.bbs, t.identity, Caller::User);
+    assert!(say(&mut ui, "SP SMTP:John.Doe@Example.com").await.is_empty());
+    assert_eq!(
+        left_to_compose(&mut ui).dst,
+        message::Destination::Email("John.Doe@Example.com".parse().unwrap())
+    );
 }
