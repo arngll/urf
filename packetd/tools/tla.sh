@@ -14,6 +14,8 @@
 #
 #   setsid nohup tools/tla.sh --run >/dev/null 2>&1 &
 #
+# TLC uses TLA_WORKERS threads (default 8), not every core: the
+# machine is shared with builds and other runs.
 # TLC keeps its state in a scratch directory, never docs/formal/states.
 # Emits JSON; exit 0 = clean, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
@@ -66,7 +68,7 @@ for config; do
   cfg=$(sha256sum <"$formal/$config" | cut -d' ' -f1)
   rm -rf "$scratch/states"
   start=$(date +%s)
-  (cd "$formal" && tlc -deadlock -workers auto -metadir "$scratch/states" \
+  (cd "$formal" && tlc -deadlock -workers "${TLA_WORKERS:-8}" -metadir "$scratch/states" \
      -config "$config" "$spec") >"$scratch/out" 2>&1
   status=$?
   seconds=$(($(date +%s) - start))
