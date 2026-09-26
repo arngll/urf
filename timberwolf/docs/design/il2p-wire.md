@@ -26,7 +26,11 @@ commands; other frame types derive command/response from the translated
 control. Source and destination C bits are complementary. Valid zero-length
 information fields still yield the complete reconstructed AX.25 packet.
 
-The [v0.6 specification](https://tarpn.net/t/il2p/il2p-specification_draft_v0-6.pdf)
+The specification PDF in `docs/il2p/` is Nino Carrillo's (KK4HEJ), copied
+from il2p-test commit 87145b8; it is distributed under the BSD-3-Clause
+license in `docs/il2p/LICENSE`.
+
+The [v0.6 specification](../il2p/il2p-specification_draft_v0-6.pdf)
 defines the processing order on pages 3–4 and 9. Published S, UI and I
 examples on pages 14–15 are literal decoder fixtures. Their optional
 trailing CRC bytes are omitted because this codec has no negotiated trailing
