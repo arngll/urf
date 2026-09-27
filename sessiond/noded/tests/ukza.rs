@@ -410,7 +410,7 @@ fn a_netrom_call_reaches_the_node_prompt_and_an_alias_reaches_the_chat() {
             "--seconds",
             "3",
         ],
-        "welcome to N7LEM chat",
+        "welcome to N7LEM-2 chat",
         "connected to LEMCHT",
         Duration::from_secs(40),
     );
