@@ -122,6 +122,31 @@ input and tracks edges with hold-time logic.
   shortest valid frame.  AFSK 1200: ~50ms.  G3RUH 9600: ~10ms.
   Overridable in KDL config.
 
+**What carrier detect means.** Dan's ruling (timberwolf-z1r.46): "CD
+means someone else is transmitting, or the RF channel is otherwise
+busy."  DCD is therefore channel-busy from others: energy above the
+ambient level whether or not it decodes, and never the channel's own
+transmission, which mutes the tracker (timberwolf-z1r.47).  This is
+wider than AX.25 2.2's C2a.1 and Dire Wolf, where busy is HDLC data
+detect: `dcd_change` and `hdlc_rec_data_detect_any` (hdlc_rec.c:764,
+825) set it from the PLL's run of on-time transitions
+(`pll_dcd_signal_transition2`, fsk_demod_state.h:515, with
+`DCD_THRESH_ON` 30 of 32), so a carrier that is not packet leaves the
+channel free there and busy here.
+
+The squelch compares the envelope with the noise floor.  From a cold
+start the meter measures the ambient level for 100 ms before it judges
+anything against it, so receiver noise present at start is not a busy
+channel.  The floor then falls toward a quieter envelope within half a
+second and rises toward a louder one over some fifty seconds, but it
+does not rise under a busy channel until the signal has lasted 60
+seconds: a transmission or a voice contact of up to a minute holds
+the channel busy until it ends, while a lasting rise in the receiver's
+noise is eventually taken for the new ambient level instead of keeping
+the transmitter off for good.  The envelope releases with a 10 ms time
+constant, so the channel is free within about 0.2 s of a signal
+stopping, hold time included.
+
 **Rationale for zero-latency assert:** Missing a real carrier is worse
 than hallucinating a brief one.  A false DCD assertion costs one deferred
 TX slot; a missed carrier causes a collision.  This follows the approach
