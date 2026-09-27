@@ -167,6 +167,16 @@ How this station is reached over NET/ROM.  The aliases services are
 advertised under are each service's own `address netrom`: a caller
 asking for `KZPAD` gets whichever service claimed it.
 
+The node answers NET/ROM circuits at `netrom.id`, or at `station.id`
+when there is no `netrom` block, advertised under the node service's
+`address netrom` alias.  ukza names the node in NODES by its own NET/ROM
+callsign and announces it only while something answers there (ukza-4y8),
+so the two must agree: a node at the station callsign needs nothing more
+in ukza, and a node at another ID, say `AB8PA-3`, needs ukza's `netrom`
+block `callsign "AB8PA-3"` and its NET/ROM ports named `AB8PA-3`.  The
+station callsign is then never advertised, since nothing answers it over
+NET/ROM (usrv-6so.227).
+
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `netrom.id` | station ID | required in the block | The station ID NET/ROM circuits are addressed to, when it is not `station.id`. |
