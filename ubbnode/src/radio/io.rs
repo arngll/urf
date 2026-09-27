@@ -119,6 +119,18 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_write_to_a_circuit_the_far_end_hung_up_sends_nothing() {
+        let (near, mut far) = pair(16);
+        let (sender, _reader) = near.split();
+        let paclen = Paclen::default();
+        paclen.set(std::num::NonZeroU16::new(4).unwrap());
+        let mut handle = RadioNetworkHandle::new(sender, paclen);
+        far.disconnect();
+        handle.write(b"hello world").await;
+        assert_eq!(far.recv().await, Ok(Received::Closed(Close::normal())));
+    }
+
     #[derive(Default)]
     struct Told(std::sync::Mutex<Vec<String>>);
 
