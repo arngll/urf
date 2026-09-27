@@ -322,6 +322,30 @@ fn a_broadcast_is_framed_at_the_smaller_of_the_ports_room_and_netroms() {
     );
 }
 
+/// NODES names the node by the callsign it is sent from, and a
+/// neighbor that hears it will place circuits there: so while nothing
+/// answers at the node's NET/ROM callsign, the node says nothing.
+#[test]
+#[ignore = "ukza-4y8"]
+fn a_node_nothing_answers_at_sends_no_nodes() {
+    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let (mut router, _small, _large, frames) = test_router();
+    router.broadcast();
+    assert_eq!(frames.try_iter().count(), 0, "nothing listens at NJ7P-1");
+
+    let (_listener, _calls) = router.switch.listeners().register(
+        crate::listener::Kind::Netrom,
+        crate::listener::Address::Station(call("NJ7P-1")),
+        crate::listener::Ports::Every,
+        std::num::NonZeroUsize::new(4).unwrap(),
+    );
+    router.broadcast();
+    assert!(
+        frames.try_iter().count() > 0,
+        "the node answers now, so it says so"
+    );
+}
+
 #[test]
 fn a_nodes_broadcast_is_split_to_fit_the_port_it_goes_out_on() {
     // What the port says beats what NET/ROM says, and it is the
