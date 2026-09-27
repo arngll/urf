@@ -57,8 +57,7 @@ impl std::str::FromStr for Id {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Bid(String);
 
 impl Bid {
@@ -90,8 +89,7 @@ impl fmt::Display for Bid {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct At(String);
 
 impl At {
@@ -121,20 +119,6 @@ impl std::ops::Deref for At {
 impl From<&station::Callsign> for At {
     fn from(call: &station::Callsign) -> Self {
         Self(call.to_string())
-    }
-}
-
-impl TryFrom<String> for At {
-    type Error = &'static str;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        Self::new(&text).ok_or("invalid BBS address")
-    }
-}
-
-impl From<At> for String {
-    fn from(at: At) -> Self {
-        at.0
     }
 }
 
@@ -303,8 +287,7 @@ pub(crate) fn parse_to_at(to: &str) -> (Recipient, Option<At>) {
     (call.into(), At::new(at))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "Columns", into = "Columns")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Destination {
     Station { to: Recipient, at: Option<At> },
     Email(email::Address),
@@ -340,7 +323,7 @@ impl Destination {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Columns {
     pub to: String,
     pub at: String,
@@ -362,12 +345,6 @@ impl fmt::Display for Destination {
             Self::Station { to, .. } => fmt::Display::fmt(to, f),
             Self::Email(address) => write!(f, "SMTP:{address}"),
         }
-    }
-}
-
-impl From<Destination> for Columns {
-    fn from(dst: Destination) -> Self {
-        dst.columns()
     }
 }
 
@@ -522,7 +499,7 @@ impl<'de> Deserialize<'de> for Status {
 }
 
 /// A file attachment descriptor stored in the message header.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Attachment {
     /// File name.
     pub name: String,
@@ -900,14 +877,6 @@ mod tests {
     }
 
     #[test]
-    fn attachment_serde_roundtrip() {
-        let att =
-            Attachment { name: "photo.jpg".into(), content_type: "image/jpeg".into(), size: 1024 };
-        let json = serde_json::to_string(&att).unwrap();
-        assert_eq!(serde_json::from_str::<Attachment>(&json).unwrap(), att);
-    }
-
-    #[test]
     fn header_read_and_forwarded() {
         let mut hdr =
             crate::test_util::header(1, Type::Personal, "A", "B", "", Timestamp::UNIX_EPOCH);
@@ -980,32 +949,6 @@ mod selection_tests {
         assert_eq!(At::new("vk2rza").as_deref(), Some("VK2RZA"), "upper case, as the wire has it");
         assert!(At::new("vk2rza").unwrap().is_named("VK2RZA"));
     }
-    #[test]
-    fn deserializing_an_at_normalizes_the_bbs_address() {
-        let at: At = serde_json::from_value(serde_json::json!(" w1aw.ct.usa.noam ")).unwrap();
-        assert_eq!(at.as_str(), "W1AW.CT.USA.NOAM");
-        assert_eq!(serde_json::to_value(at).unwrap(), serde_json::json!("W1AW.CT.USA.NOAM"));
-    }
-
-    #[test]
-    fn deserializing_an_at_refuses_absent_or_multiword_addresses() {
-        for text in ["", " ", "W1AW CT", "W1AW\tCT", "W1AW\nCT"] {
-            assert_eq!(
-                serde_json::from_value::<At>(serde_json::json!(text)).map_err(|e| e.to_string()),
-                Err("invalid BBS address".to_owned()),
-                "{text:?}"
-            );
-        }
-    }
-
-    proptest::proptest! {
-        #[test]
-        fn at_deserialization_agrees_with_construction(text in ".{0,80}") {
-            let decoded = serde_json::from_value::<At>(serde_json::json!(&text)).ok();
-            proptest::prop_assert_eq!(decoded, At::new(&text));
-        }
-    }
-
     #[test]
     fn a_recipient_is_the_word_written_in_upper_case_and_answers_to_any_case() {
         let to = Recipient::from(" vk2dot ");
