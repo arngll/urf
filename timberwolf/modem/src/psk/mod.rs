@@ -23,6 +23,7 @@ use crate::g3ruh::rrc_filter::RrcFilter;
 use crate::iq::{Iq, iq};
 use constellation::{Constellation, SoftSymbol, demap};
 use costas::CostasLoop;
+use gardner::GardnerTed;
 use timing::Recovery;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +56,67 @@ const TURN_ABOVE: f32 = std::f32::consts::PI / 8.0;
 /// be from the timing loop's before the loop is set to it.
 const SHIFT_ABOVE: f32 = 0.125;
 
+/// Gardner's loop bandwidth.  At the demodulator's 0.03 the loop swings
+/// the symbol period by some 0.7 samples a symbol at 30 samples a
+/// symbol and slips a symbol when a frame starts after IL2P's preamble,
+/// whose 0x55 octets are one repeated QPSK point and carry no timing.
+const GARDNER_BANDWIDTH: f32 = 0.01;
+
+/// A symbol timing detector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Detector {
+    /// Gardner's, from a midpoint sample between symbols.
+    Gardner,
+    /// Mueller and Muller's, from the decisions.
+    DecisionDirected,
+}
+
+/// Symbol timing recovery.
+enum Timing {
+    Gardner(GardnerTed),
+    DecisionDirected(Recovery),
+}
+
+impl Timing {
+    fn new(detector: Detector, samples_per_symbol: f32, bandwidth: f32) -> Self {
+        match detector {
+            Detector::Gardner => {
+                Self::Gardner(GardnerTed::new(samples_per_symbol, GARDNER_BANDWIDTH))
+            }
+            Detector::DecisionDirected => {
+                Self::DecisionDirected(Recovery::new(samples_per_symbol, bandwidth))
+            }
+        }
+    }
+
+    /// Feed one sample; a symbol at each decision instant.
+    fn push(&mut self, sample: Iq) -> Option<Iq> {
+        match self {
+            Self::Gardner(ted) => ted.push(sample),
+            Self::DecisionDirected(ted) => ted.push(sample),
+        }
+    }
+
+    /// How far, in samples, the next decision instant is from the
+    /// nearest of those `samples` after the sample pushed next, less or
+    /// plus whole symbols, when the loop takes a measured instant.
+    fn shift_to(&self, samples: f32) -> Option<f32> {
+        match self {
+            Self::Gardner(_) => None,
+            Self::DecisionDirected(ted) => Some(ted.shift_to(samples)),
+        }
+    }
+
+    /// Move the next decision instant to the nearest of those `samples`
+    /// after the sample pushed next, less or plus whole symbols.
+    fn align(&mut self, samples: f32) {
+        match self {
+            Self::Gardner(_) => {}
+            Self::DecisionDirected(ted) => ted.align(samples),
+        }
+    }
+}
+
 /// Builder for the O-QPSK/QPSK demodulator.
 pub struct OqpskDemodBuilder {
     symbol_rate: f32,
@@ -67,6 +129,7 @@ pub struct OqpskDemodBuilder {
     /// Costas loop bandwidth (normalized).
     costas_bw: f32,
     ted_bw: f32,
+    detector: Detector,
 }
 
 impl OqpskDemodBuilder {
@@ -80,6 +143,7 @@ impl OqpskDemodBuilder {
             rrc_taps: 65,
             costas_bw: 0.04,
             ted_bw: 0.03,
+            detector: Detector::DecisionDirected,
         }
     }
 
@@ -111,6 +175,12 @@ impl OqpskDemodBuilder {
         self
     }
 
+    /// Set the symbol timing detector.
+    pub fn detector(mut self, detector: Detector) -> Self {
+        self.detector = detector;
+        self
+    }
+
     /// Build the demodulator.
     pub fn build(self) -> OqpskDemod {
         let sps = self.sample_rate / self.symbol_rate;
@@ -130,7 +200,7 @@ impl OqpskDemodBuilder {
             ),
             costas: CostasLoop::new(Constellation::Qpsk, self.costas_bw),
             preamble: preamble::Preamble::new(sps),
-            ted: Recovery::new(sps, self.ted_bw),
+            ted: Timing::new(self.detector, sps, self.ted_bw),
             mode: self.mode,
             i_delay: delay::Delay::new(self.mode.delay(sps)),
             samples_per_symbol: sps,
@@ -154,7 +224,7 @@ pub struct OqpskDemod {
     costas: CostasLoop,
     /// The burst's carrier and timing, measured over each preamble.
     preamble: preamble::Preamble,
-    ted: Recovery,
+    ted: Timing,
     mode: Mode,
     i_delay: delay::Delay,
     samples_per_symbol: f32,
@@ -206,7 +276,9 @@ impl OqpskDemod {
                 .phase
                 .is_some_and(|phase| self.costas.turn_to(phase).abs() > TURN_ABOVE)
             || burst.instant.is_some_and(|instant| {
-                self.ted.shift_to(instant).abs() > SHIFT_ABOVE * self.samples_per_symbol
+                self.ted
+                    .shift_to(instant)
+                    .is_some_and(|shift| shift.abs() > SHIFT_ABOVE * self.samples_per_symbol)
             })
     }
 
@@ -507,10 +579,16 @@ mod acquisition {
             .collect()
     }
 
-    /// The demodulator's decisions on `bits` sent QPSK at 1600 symbols a
-    /// second, `offset_hz` off carrier from a carrier phase of `phase`
-    /// degrees, after `delay` samples of silence.
-    fn recover(bits: &[bool], offset_hz: f32, phase: f32, delay: usize) -> Vec<u8> {
+    /// The decisions of the demodulator timed by `detector` on `bits` sent
+    /// QPSK at 1600 symbols a second, `offset_hz` off carrier from a
+    /// carrier phase of `phase` degrees, after `delay` samples of silence.
+    fn recover(
+        detector: Detector,
+        bits: &[bool],
+        offset_hz: f32,
+        phase: f32,
+        delay: usize,
+    ) -> Vec<u8> {
         let modulation = Modulation::Psk {
             mode: Mode::Qpsk,
             symbol_rate: 1600.0,
@@ -526,7 +604,9 @@ mod acquisition {
                 sample * Iq::from_polar(1.0, phase.to_radians() + turn * n as f32)
             }))
             .collect();
-        OqpskDemod::qpsk(1600.0, 48000.0)
+        OqpskDemodBuilder::new(1600.0, 48000.0)
+            .detector(detector)
+            .build()
             .process(&received)
             .iter()
             .map(|soft| soft.bits)
@@ -549,9 +629,9 @@ mod acquisition {
 
     /// The carrier phases, every 15 degrees across the loop's 90-degree
     /// ambiguity, and for each the start delays of 0-29 samples, from
-    /// which the demodulator is not decoding a burst `offset_hz` off
-    /// carrier right under any rotation by symbol `LOCK`.
-    fn unlocked(offset_hz: f32) -> Vec<(u8, Vec<usize>)> {
+    /// which the demodulator timed by `detector` is not decoding a burst
+    /// `offset_hz` off carrier right under any rotation by symbol `LOCK`.
+    fn unlocked(detector: Detector, offset_hz: f32) -> Vec<(u8, Vec<usize>)> {
         let bits = bits();
         let sent = symbols(&bits);
         (0..90)
@@ -559,7 +639,8 @@ mod acquisition {
             .map(|phase| {
                 let delays = (0..30)
                     .filter(|&delay| {
-                        let recovered = recover(&bits, offset_hz, f32::from(phase), delay);
+                        let recovered =
+                            recover(detector, &bits, offset_hz, f32::from(phase), delay);
                         (0..4).all(|turns| locked(&recovered, &turned(&sent, turns), LOCK).is_err())
                     })
                     .collect();
@@ -571,21 +652,69 @@ mod acquisition {
 
     #[test]
     fn a_burst_on_carrier_locks_within_the_preamble_from_every_phase_and_start_sample() {
-        assert_eq!(unlocked(0.0), Vec::new());
+        assert_eq!(unlocked(Detector::DecisionDirected, 0.0), Vec::new());
     }
 
     #[test]
     fn a_burst_10_hz_off_carrier_locks_within_the_preamble() {
-        assert_eq!((unlocked(-10.0), unlocked(10.0)), (Vec::new(), Vec::new()));
+        assert_eq!(
+            (
+                unlocked(Detector::DecisionDirected, -10.0),
+                unlocked(Detector::DecisionDirected, 10.0)
+            ),
+            (Vec::new(), Vec::new())
+        );
     }
 
     #[test]
     fn a_burst_25_hz_off_carrier_locks_within_the_preamble() {
-        assert_eq!((unlocked(-25.0), unlocked(25.0)), (Vec::new(), Vec::new()));
+        assert_eq!(
+            (
+                unlocked(Detector::DecisionDirected, -25.0),
+                unlocked(Detector::DecisionDirected, 25.0)
+            ),
+            (Vec::new(), Vec::new())
+        );
     }
 
     #[test]
     fn a_burst_40_hz_off_carrier_locks_within_the_preamble() {
-        assert_eq!((unlocked(-40.0), unlocked(40.0)), (Vec::new(), Vec::new()));
+        assert_eq!(
+            (
+                unlocked(Detector::DecisionDirected, -40.0),
+                unlocked(Detector::DecisionDirected, 40.0)
+            ),
+            (Vec::new(), Vec::new())
+        );
+    }
+
+    #[test]
+    #[ignore = "timberwolf-z1r.54.2: Gardner's loop takes no measured instant and hangs on the flags"]
+    fn gardner_times_a_burst_on_carrier_from_every_phase_and_start_sample() {
+        assert_eq!(unlocked(Detector::Gardner, 0.0), Vec::new());
+    }
+
+    #[test]
+    #[ignore = "timberwolf-z1r.54.2: Gardner's loop takes no measured instant and hangs on the flags"]
+    fn gardner_times_a_burst_25_hz_off_carrier() {
+        assert_eq!(
+            (
+                unlocked(Detector::Gardner, -25.0),
+                unlocked(Detector::Gardner, 25.0)
+            ),
+            (Vec::new(), Vec::new())
+        );
+    }
+
+    #[test]
+    #[ignore = "timberwolf-z1r.54.2: Gardner's loop takes no measured instant and hangs on the flags"]
+    fn gardner_times_a_burst_40_hz_off_carrier() {
+        assert_eq!(
+            (
+                unlocked(Detector::Gardner, -40.0),
+                unlocked(Detector::Gardner, 40.0)
+            ),
+            (Vec::new(), Vec::new())
+        );
     }
 }
