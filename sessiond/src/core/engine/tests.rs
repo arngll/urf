@@ -1307,6 +1307,56 @@ async fn dropping_the_handle_ends_the_attachment() {
     assert_eq!(overheard.try_recv().ok(), None);
 }
 
+#[tokio::test]
+#[ignore = "usrv-6so.231: the backoff resets only when the handle is dropped"]
+async fn an_engine_lost_after_it_answered_is_tried_again_soonest() {
+    let (double, _overheard) =
+        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
+    double.refusing_accepts(u64::MAX);
+    let sessions = SessionsClient::new(dial(&serve(double).await));
+    let mut backoff = Backoff::new(FIRST_RETRY, LONGEST_RETRY);
+    backoff.next();
+    backoff.next();
+
+    let lost = attaching(sessions.clone(), &mut backoff).await;
+    assert_eq!(lost.map_err(|status| status.code()), Err(tonic::Code::Unavailable));
+    assert_eq!(backoff.next(), FIRST_RETRY);
+
+    let lost = attaching(sessions, &mut backoff).await;
+    assert_eq!(lost.map_err(|status| status.code()), Err(tonic::Code::Unavailable));
+    assert_eq!(backoff.next(), FIRST_RETRY);
+}
+
+#[tokio::test]
+async fn an_engine_that_never_answers_is_tried_again_ever_later() {
+    let nobody = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let address = nobody.local_addr().expect("the port just bound");
+    drop(nobody);
+    let address =
+        config::tnc::Address::parse(&format!("http://{address}")).expect("a well-formed address");
+    let sessions = SessionsClient::new(dial(&address));
+    let mut backoff = Backoff::new(FIRST_RETRY, LONGEST_RETRY);
+
+    let lost = attaching(sessions.clone(), &mut backoff).await;
+    assert_eq!(lost.map_err(|status| status.code()), Err(tonic::Code::Unavailable));
+    assert_eq!(backoff.next(), FIRST_RETRY);
+
+    let lost = attaching(sessions, &mut backoff).await;
+    assert_eq!(lost.map_err(|status| status.code()), Err(tonic::Code::Unavailable));
+    assert_eq!(backoff.next(), FIRST_RETRY * 2);
+}
+
+async fn attaching(sessions: Interface, backoff: &mut Backoff) -> Result<(), Box<tonic::Status>> {
+    let (monitor, _) = broadcast::channel(16);
+    let (datagrams, _) = broadcast::channel(16);
+    let feeds = Feeds { monitor, datagrams };
+    let ports = RwLock::new(BTreeMap::new());
+    let (arrived, _arrivals) = mpsc::unbounded_channel();
+    let recorder: Arc<dyn Router> = Arc::new(Recorder(arrived));
+    let (_router, mut router) = watch::channel(Some(recorder));
+    super::attach(sessions, &listeners(), &feeds, &ports, &mut router, backoff).await
+}
+
 #[test]
 fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
     use crate::types::config::services::{

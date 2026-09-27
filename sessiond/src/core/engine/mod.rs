@@ -572,10 +572,10 @@ async fn run(
     loop {
         let outcome = tokio::select! {
             () = detached.cancelled() => return,
-            outcome = attach(sessions.clone(), &listeners, &feeds, &ports, &mut router) => outcome,
+            outcome = attach(sessions.clone(), &listeners, &feeds, &ports, &mut router, &mut backoff) => outcome,
         };
         match outcome {
-            Ok(()) => backoff.reset(),
+            Ok(()) => return,
             Err(status) => log::warn!("the protocol engine is out of reach: {}", status.message()),
         }
         tokio::select! {
@@ -597,6 +597,7 @@ async fn attach(
     feeds: &Feeds,
     ports: &RwLock<BTreeMap<port::Num, transport::Port>>,
     router: &mut watch::Receiver<Option<Arc<dyn session::Router>>>,
+    backoff: &mut Backoff,
 ) -> Result<(), Box<tonic::Status>> {
     let reply = sessions.ports(PortsRequest {}).await.map_err(Box::new)?;
     let offered = address::offered(reply.get_ref());
@@ -617,7 +618,10 @@ async fn attach(
     let router = tokio::select! {
         router = wanted(router) => match router {
             Some(router) => router,
-            None => return Ok(()),
+            None => {
+                backoff.reset();
+                return Ok(());
+            }
         },
         over = watched(&mut watching) => return Err(over),
     };
