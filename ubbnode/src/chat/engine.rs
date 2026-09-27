@@ -1414,6 +1414,8 @@ impl Engine {
 mod tests {
     use super::*;
 
+    mod cycle;
+
     fn at(call: &str, node: &str) -> (station::Id, station::Id) {
         (station::Id::parse(call).unwrap(), station::Id::parse(node).unwrap())
     }
@@ -1674,6 +1676,75 @@ mod tests {
             vec![LinkId(0)]
         );
         assert!(!engine.users.contains_key(&at("G5NEW", "VK2RZA")));
+    }
+
+    #[test]
+    #[ignore = "usrv-6so.189.52: a loop closes the link it was heard on, whichever is later"]
+    fn a_node_heard_of_on_an_earlier_link_closes_the_later_link_it_was_known_on() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
+        heard(&mut engine, 1, protocol::frame_node_link(&id("VK2RZA"), &id("KB1XYZ"), None, ""));
+        drain(&mut rx0);
+
+        heard(&mut engine, 0, protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, ""));
+
+        assert_eq!(
+            drain(&mut rx1),
+            vec![
+                line("Link closed: KB1XYZ is now heard of by N7LEM through VK2DOT."),
+                Outbound::Close
+            ]
+        );
+        assert_eq!(drain(&mut rx0), vec![]);
+        assert_eq!(
+            engine.nodes[&id("KB1XYZ")].refs.keys().copied().collect::<Vec<_>>(),
+            vec![LinkId(1)]
+        );
+
+        engine.link_disconnected(LinkId(1));
+
+        assert_eq!(
+            drain(&mut rx0),
+            vec![
+                framed(protocol::frame_leave(&id("VK2RZA"), &id("G4ABC"), "Bob", "UK")),
+                framed(protocol::frame_node_unlink(&id("N7LEM"), &id("KB1XYZ"))),
+                framed(protocol::frame_node_unlink(&id("N7LEM"), &id("VK2RZA"))),
+            ]
+        );
+        assert!(!engine.nodes.contains_key(&id("KB1XYZ")));
+    }
+
+    #[test]
+    #[ignore = "usrv-6so.189.52: a lost link tells the others to forget a node still known"]
+    fn a_lost_link_does_not_unlink_a_node_still_known_on_another_link() {
+        let mut config = test_config_with_link();
+        config.links.push(LinkCfg { id: id("VK2RZA"), alias: None });
+        config.links.push(LinkCfg { id: id("G0CCC"), alias: None });
+        let mut engine = Engine::new(config);
+        let mut rxs: Vec<_> = (0..3)
+            .map(|link| {
+                let (tx, rx) = mpsc::channel(64);
+                engine.set_link_tx(LinkId(link), tx);
+                engine.link_connected(LinkId(link));
+                engine.link_message_received(LinkId(link), LinkMessage::Handshake("OK".into()));
+                rx
+            })
+            .collect();
+        heard(&mut engine, 0, protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, ""));
+        heard(&mut engine, 1, protocol::frame_join(&id("KB1XYZ"), &id("K5ZZZ"), "Zed", "TX"));
+        for rx in &mut rxs {
+            drain(rx);
+        }
+
+        engine.link_disconnected(LinkId(0));
+
+        assert_eq!(
+            drain(&mut rxs[2]),
+            vec![framed(protocol::frame_node_unlink(&id("N7LEM"), &id("VK2DOT")))]
+        );
+        assert_eq!(
+            engine.nodes.keys().cloned().collect::<Vec<_>>(),
+            vec![id("G0CCC"), id("KB1XYZ"), id("VK2RZA")]
+        );
     }
 
     #[test]
