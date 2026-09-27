@@ -69,6 +69,7 @@ pub(crate) enum Command {
     UserLogin {
         id: station::Id,
         name: String,
+        qth: String,
         tx: mpsc::Sender<String>,
         reply: oneshot::Sender<Result<(UserId, String), String>>,
     },
@@ -170,11 +171,12 @@ impl Handle {
         &self,
         id: station::Id,
         name: String,
+        qth: String,
         tx: mpsc::Sender<String>,
     ) -> Result<(UserId, String), ChatError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.cmd_tx
-            .send(Command::UserLogin { id, name, tx, reply: reply_tx })
+            .send(Command::UserLogin { id, name, qth, tx, reply: reply_tx })
             .await
             .map_err(|_| ChatError::Gone)?;
         reply_rx.await.map_err(|_| ChatError::Gone)?.map_err(ChatError::Refused)
@@ -635,8 +637,8 @@ async fn connect_link(
 /// Process a single `Command`.
 fn handle_command(engine: &mut Engine, force_notifiers: &[Arc<Notify>], cmd: Command) {
     match cmd {
-        Command::UserLogin { id, name, tx, reply } => {
-            let _ = reply.send(engine.user_login(&id, &name, tx));
+        Command::UserLogin { id, name, qth, tx, reply } => {
+            let _ = reply.send(engine.user_login(&id, &name, &qth, tx));
         }
 
         Command::UserLogout { user_id } => {
@@ -960,9 +962,11 @@ mod tests {
         *to_a.peer.lock().unwrap() = Some(a.clone());
         let id = |text: &str| station::Id::parse(text).unwrap();
         let (a_tx, mut a_rx) = mpsc::channel(64);
-        let (a_user, _) = a.user_login(id("KD8AAA"), "Al".to_string(), a_tx).await.unwrap();
+        let (a_user, _) =
+            a.user_login(id("KD8AAA"), "Al".to_string(), String::new(), a_tx).await.unwrap();
         let (b_tx, mut b_rx) = mpsc::channel(64);
-        let (b_user, _) = b.user_login(id("KD8BBB"), "Bo".to_string(), b_tx).await.unwrap();
+        let (b_user, _) =
+            b.user_login(id("KD8BBB"), "Bo".to_string(), String::new(), b_tx).await.unwrap();
 
         heard(&mut a_rx, "*** KD8BBB (AB8PB-2) has joined the chat\n").await;
         a.user_input(a_user, "hello from A".to_string()).await.unwrap();
@@ -1069,8 +1073,9 @@ mod tests {
         let (handle, _accept_rx) = spawn_test_chat(test_config(), cancel.clone());
 
         let (tx, _rx) = mpsc::channel(16);
-        let result =
-            handle.user_login(station::Id::parse("N7LEM").unwrap(), "Test".to_string(), tx).await;
+        let result = handle
+            .user_login(station::Id::parse("N7LEM").unwrap(), "Test".to_string(), String::new(), tx)
+            .await;
         let (user_id, welcome) = result.unwrap();
         assert_eq!(
             welcome,
@@ -1089,7 +1094,7 @@ mod tests {
 
         let (tx, mut rx) = mpsc::channel(16);
         let (user_id, _) = handle
-            .user_login(station::Id::parse("N7LEM").unwrap(), "Test".to_string(), tx)
+            .user_login(station::Id::parse("N7LEM").unwrap(), "Test".to_string(), String::new(), tx)
             .await
             .unwrap();
 
@@ -1105,9 +1110,15 @@ mod tests {
         let (handle, _accept_rx) = spawn_test_chat(test_config(), cancel.clone());
         let id = |s: &str| station::Id::parse(s).unwrap();
         let (radio_tx, mut radio_rx) = mpsc::channel(16);
-        let _ = handle.user_login(id("N7LEM"), "Test".to_string(), radio_tx).await.unwrap();
+        let _ = handle
+            .user_login(id("N7LEM"), "Test".to_string(), String::new(), radio_tx)
+            .await
+            .unwrap();
         let (other_tx, mut other_rx) = mpsc::channel(16);
-        let _ = handle.user_login(id("K1LOC"), "Loc".to_string(), other_tx).await.unwrap();
+        let _ = handle
+            .user_login(id("K1LOC"), "Loc".to_string(), String::new(), other_tx)
+            .await
+            .unwrap();
         assert_eq!(
             radio_rx.recv().await.as_deref(),
             Some("*** K1LOC (W1AW) has joined the chat\n")
@@ -1129,7 +1140,7 @@ mod tests {
 
         let (tx, _rx) = mpsc::channel(16);
         let _ = handle
-            .user_login(station::Id::parse("N7LEM").unwrap(), "Test".to_string(), tx)
+            .user_login(station::Id::parse("N7LEM").unwrap(), "Test".to_string(), String::new(), tx)
             .await
             .unwrap();
 
@@ -1235,7 +1246,7 @@ mod tests {
 
         let (tx, _rx) = mpsc::channel(16);
         let (user_id, _) = handle
-            .user_login(station::Id::parse("N7LEM").unwrap(), "Test".to_string(), tx)
+            .user_login(station::Id::parse("N7LEM").unwrap(), "Test".to_string(), String::new(), tx)
             .await
             .unwrap();
 
@@ -1257,7 +1268,7 @@ mod tests {
 
         let (tx, _rx) = mpsc::channel(16);
         let _ = handle
-            .user_login(station::Id::parse("N7LEM").unwrap(), "Test".to_string(), tx)
+            .user_login(station::Id::parse("N7LEM").unwrap(), "Test".to_string(), String::new(), tx)
             .await
             .unwrap();
 

@@ -133,7 +133,7 @@ pub fn app_modes(
         None => {}
     }
     if let Some(chat) = services.chat.clone() {
-        modes.register(Kind::Chat, chat_mode_factory(chat));
+        modes.register(Kind::Chat, chat_mode_factory(chat, stores.profiles.clone()));
     }
     if let Some(convers) = services.convers.clone() {
         modes.register(Kind::Convers, convers_mode_factory(convers.clone(), Entry::Node));
@@ -189,23 +189,27 @@ fn convers_mode_factory(convers: convers_service::Handle, entry: Entry) -> AppMo
 /// [`user_logout`](chat_service::Handle::user_logout) when the input
 /// channel closes (the `ChatMode` was dropped).  Returns `Err` when
 /// the chat task is gone.
-fn chat_mode_factory(chat: chat_service::Handle) -> AppModeFactory {
+fn chat_mode_factory(
+    chat: chat_service::Handle,
+    profiles: crate::store::profile::Handle,
+) -> AppModeFactory {
     use session::mode::chat::ChatMode;
     use tokio::sync::mpsc;
 
     Box::new(move |state| -> AppModeFuture {
         let chat = chat.clone();
+        let profiles = profiles.clone();
         let id = state.id.clone();
         Box::pin(async move {
             let (chat_tx, chat_rx) = mpsc::channel(CHAT_MESSAGE_CHANNEL_CAPACITY);
-            let (user_id, welcome) =
-                match chat.user_login(id.clone(), id.to_string(), chat_tx).await {
-                    Ok(joined) => joined,
-                    Err(chat_service::ChatError::Refused(why)) => return Err(why),
-                    Err(chat_service::ChatError::Gone) => {
-                        return Err(format!("{} is not available.\n", Kind::Chat));
-                    }
-                };
+            let (name, qth) = name_and_qth(&profiles, &id);
+            let (user_id, welcome) = match chat.user_login(id.clone(), name, qth, chat_tx).await {
+                Ok(joined) => joined,
+                Err(chat_service::ChatError::Refused(why)) => return Err(why),
+                Err(chat_service::ChatError::Gone) => {
+                    return Err(format!("{} is not available.\n", Kind::Chat));
+                }
+            };
 
             let (input_tx, mut input_rx) = mpsc::channel::<String>(CHAT_INPUT_CHANNEL_CAPACITY);
             tokio::spawn(async move {
@@ -219,6 +223,18 @@ fn chat_mode_factory(chat: chat_service::Handle) -> AppModeFactory {
             Ok(Box::new(ChatMode::new(chat_rx, input_tx, greeting)) as Box<dyn session::mode::Mode>)
         })
     })
+}
+
+fn name_and_qth(
+    profiles: &crate::store::profile::Handle,
+    id: &crate::types::station::Id,
+) -> (String, String) {
+    let profile = profiles.get(id.operator()).unwrap_or_else(|e| {
+        log::warn!("Chat {id}: reading the caller's profile: {e}");
+        None
+    });
+    let (name, qth) = profile.map(|profile| (profile.name, profile.qth)).unwrap_or_default();
+    if name.is_empty() { (id.to_string(), qth) } else { (name, qth) }
 }
 
 #[cfg(test)]
@@ -239,7 +255,6 @@ mod tests {
         chat.query_users().await.iter().any(|u| u.id == id("W1AW") && u.node == id(at))
     }
 
-    #[ignore = "usrv-6so.228"]
     #[tokio::test]
     async fn a_chat_user_joins_the_links_with_the_name_and_qth_of_their_profile() {
         let (ts, cancel) = spawn_station();
@@ -310,7 +325,7 @@ mod tests {
             tokio::task::yield_now().await;
         }
         let mut modes = AppModes::new();
-        modes.register(Kind::Chat, chat_mode_factory(chat.clone()));
+        modes.register(Kind::Chat, chat_mode_factory(chat.clone(), ts.profiles.clone()));
         let mut cache = Cache::new();
         let mut state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
         let maker = ts.maker();
