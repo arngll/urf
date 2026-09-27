@@ -833,7 +833,7 @@ impl Engine {
     /// Process OK response to our *RTL. Transition to Linked.
     fn handle_ok(&mut self, link_id: LinkId) {
         if self.neighbor_known(link_id) {
-            self.hang_up(link_id, Ending::Refused);
+            self.hang_up(link_id, Ending::Looped);
             return;
         }
         self.linked(link_id);
@@ -1065,7 +1065,7 @@ impl Engine {
 
     fn break_loop(&mut self, link_id: LinkId, why: &str) {
         log::warn!("Chat: {why}");
-        self.close_link(link_id, why, Ending::Refused);
+        self.close_link(link_id, why, Ending::Looped);
     }
 
     fn answer_leave(&self, origin_link: LinkId, frame: &Frame) -> bool {
@@ -1663,7 +1663,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.189.52: a link closed as a loop is not told to its task as one"]
     fn a_node_heard_of_on_a_second_link_is_a_loop_and_that_link_is_closed() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, .. } = linked_to_two();
         heard(&mut engine, 0, protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, ""));
@@ -1689,7 +1688,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.189.52: a link closed as a loop is not told to its task as one"]
     fn a_node_heard_of_on_an_earlier_link_closes_the_later_link_it_was_known_on() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
         heard(&mut engine, 1, protocol::frame_node_link(&id("VK2RZA"), &id("KB1XYZ"), None, ""));
@@ -1757,7 +1755,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.189.52: a link closed as a loop is not told to its task as one"]
     fn this_node_heard_of_on_a_link_is_a_loop_and_that_link_is_closed() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
 
@@ -2471,7 +2468,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.189.52: a link closed as a loop is not told to its task as one"]
     fn ok_from_a_node_that_became_known_meanwhile_drops_the_link() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
         engine.link_disconnected(LinkId(0));

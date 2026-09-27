@@ -60,6 +60,12 @@ const RETRY_BASE: std::time::Duration = std::time::Duration::from_secs(5);
 /// Maximum retry delay (cap for exponential backoff).
 const RETRY_CAP: std::time::Duration = std::time::Duration::from_secs(300);
 
+const LOOPED_FIRST: std::time::Duration = std::time::Duration::from_secs(60);
+
+const LOOPED_AT_MOST: std::time::Duration = std::time::Duration::from_secs(600);
+
+const STAYED_UP: std::time::Duration = std::time::Duration::from_secs(600);
+
 /// Capacity for per-link outbound message channels.
 const LINK_MSG_CHANNEL_CAPACITY: usize = 64;
 
@@ -358,6 +364,8 @@ async fn run_chat_task(
             answered,
             force_reconnect: force,
             backoff: Backoff::new(RETRY_BASE, RETRY_CAP),
+            looped: Backoff::new(LOOPED_FIRST, LOOPED_AT_MOST),
+            linked_at: None,
             rng: rand::rngs::StdRng::from_entropy(),
             outbox: VecDeque::new(),
         };
@@ -401,6 +409,8 @@ struct LinkTask {
     answered: mpsc::Receiver<Circuit>,
     force_reconnect: Arc<Notify>,
     backoff: Backoff,
+    looped: Backoff,
+    linked_at: Option<Instant>,
     rng: rand::rngs::StdRng,
     outbox: VecDeque<(Instant, LinkMessage)>,
 }
@@ -451,13 +461,17 @@ impl LinkTask {
                     Dialed::Stopped => Ended::Stopped,
                 },
             };
+            if self.linked_at.take().is_some_and(|at| at.elapsed() >= STAYED_UP) {
+                self.looped.reset();
+            }
             let wait = match ended {
                 Ended::Replaced(newer) => {
                     called = Some(newer);
                     continue;
                 }
                 Ended::Stopped => break,
-                Ended::Dropped | Ended::Looped => self.backoff.wait(),
+                Ended::Dropped => self.backoff.wait(),
+                Ended::Looped => self.looped.wait(),
             };
             called = self.back_off(wait).await;
             if self.cancel.is_cancelled() {
@@ -539,6 +553,7 @@ impl LinkTask {
                         Some(Outbound::Close(Ending::Looped)) => return Ended::Looped,
                         Some(Outbound::Linked) => {
                             self.backoff.reset();
+                            self.linked_at = Some(Instant::now());
                             if !self.drain_outbox(circuit).await {
                                 return Ended::Dropped;
                             }
@@ -1294,6 +1309,8 @@ mod tests {
             answered: mpsc::channel(1).1,
             force_reconnect: Arc::clone(force),
             backoff: Backoff::new(RETRY_BASE, RETRY_CAP),
+            looped: Backoff::new(LOOPED_FIRST, LOOPED_AT_MOST),
+            linked_at: None,
             rng: rand::rngs::StdRng::seed_from_u64(7),
             outbox: VecDeque::new(),
         }
@@ -1399,7 +1416,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[ignore = "usrv-6so.189.52: a link closed as a loop is dialed again as soon as a lost one"]
     async fn a_link_closed_as_a_loop_waits_a_minute_then_twice_as_long_each_time_up_to_ten() {
         let waits = dialed_after_each_loop(6, std::time::Duration::ZERO).await;
 
@@ -1407,7 +1423,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[ignore = "usrv-6so.189.52: a link closed as a loop is dialed again as soon as a lost one"]
     async fn a_link_that_stays_up_ten_minutes_starts_its_loop_wait_over() {
         let waits = dialed_after_each_loop(3, std::time::Duration::from_secs(600)).await;
 

@@ -59,6 +59,17 @@ The task owns:
   before `OK` counts as a failure.  See
   [chat-link-model.md](chat-link-model.md) on a simultaneous call.
 
+- **Loop wait** (a second `Backoff`): a link the engine closes as a
+  loop (`Outbound::Close(Ending::Looped)`: a node heard of on two
+  links, or `OK` from a node that became known meanwhile) waits a
+  minute, then twice as long each time, up to ten minutes, as CONVERS
+  does.  It starts over once a link stays linked ten minutes.  On a
+  triangle whose links come up at once, the ends that closed a link
+  wait while the node they cut off calls back after the usual 5
+  seconds, so the triangle settles into a tree rather than coming up
+  together again ([chat-link-model.md](chat-link-model.md), Breaking
+  loops).
+
 - **Inbound channel** (`mpsc::Receiver<Outbound>`): receives
   outbound messages from the engine via the chat task.  The engine
   calls `send_to_link` which sends on the corresponding

@@ -304,9 +304,14 @@ the one thing it names.
   not answer them; it takes the answers as news, as it takes any
   join or node link.
 - A closed link is not dialed again while its node is known, which
-  it is while the other way round the cycle stands, and the link
-  task's wait grows meanwhile (5 seconds, doubling to 5 minutes).
-  A triangle configured on purpose settles with one link down.
+  it is while the other way round the cycle stands. An end that
+  closed a link as a loop, or dropped it on `OK` because its node
+  became known meanwhile, waits a minute before asking, then twice
+  as long each time up to ten minutes, as CONVERS does
+  ([chat-link-tasks](/docs/design/chat-link-tasks.md)); an end that
+  only saw its link close waits the usual 5 seconds. A triangle
+  configured on purpose settles with one link down, or two if its
+  links came up at once, until the node cut off calls back.
 
 `cycle` and `cycle_reach` hold with `BreakLoops`.
 
