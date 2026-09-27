@@ -353,7 +353,11 @@ nothing left running.  A failing seed is a bead with its trace.
 touches in `protocol/`; a mutant the tests miss is a missing test, or
 an entry in `tools/mutants-allowed.json` with the reason it stands.
 `--run` mutates the whole crate (hours, detached) against
-`tools/mutants-baseline.json`.
+`tools/mutants-baseline.json`.  An entry in either names one mutant:
+its name less its line and column, and the line as it changes it
+(`tools/mutants.jq`, which `tools/mutants-test.sh` specifies and
+`verify-build.sh` runs), so an allow covers the mutant it argues for
+and no other.
 
 All emit compact JSON; exit 0 = clean, exit 2 = blocked.
 Each diagnostic: `{level, code, message, file, line, col, src, fix}`.

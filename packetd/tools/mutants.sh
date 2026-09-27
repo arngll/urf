@@ -15,8 +15,9 @@
 # `--rebaseline` records a whole run as the baseline, in a commit of
 # its own.
 #
-# A mutant is named as cargo-mutants names it, less its line and
-# column, so that edits elsewhere in a file do not rename it.
+# A mutant is named as tools/mutants.jq names it: cargo-mutants' name,
+# less its line and column, and the line as the mutant changes it.
+# tools/mutants-test.sh specifies it.
 # The Kani harnesses in proofs.rs files are not built by the tests, so
 # they are not mutated.
 # Emits JSON; exit 0 = clean, exit 2 = blocked.
@@ -43,7 +44,9 @@ status=$?
 
 names() {
   [ -f "$scratch/mutants.out/$1.txt" ] || { echo '[]'; return; }
-  sed -E 's/:[0-9]+:[0-9]+:/:/' "$scratch/mutants.out/$1.txt" | jq -R -s -c 'split("\n") | map(select(length > 0)) | sort'
+  jq -R -s -c -L tools --slurpfile mutants "$scratch/mutants.out/mutants.json" '
+    include "mutants"; split("\n") | map(select(length > 0)) | named($mutants[0]) | sort' \
+    "$scratch/mutants.out/$1.txt"
 }
 caught=$(names caught)
 missed=$(names missed)

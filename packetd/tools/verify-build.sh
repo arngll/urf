@@ -53,7 +53,7 @@ gate() {
 }
 
 {
-  for gate in metrics-test coverage-test tla-test proptests-test inventory-test quality-test test-test lint-test sim-test loom-test interop-test metrics tla proptests; do
+  for gate in metrics-test coverage-test tla-test mutants-test proptests-test inventory-test quality-test test-test lint-test sim-test loom-test interop-test metrics tla proptests; do
     gate "$gate" "tools/$gate.sh"
   done
   gate inline-tests tools/coverage.sh --inline-tests
@@ -98,6 +98,7 @@ gate() {
     inline_tests: gate("inline-tests"),
     tla: gate("tla"),
     tla_spec: gate("tla-test"),
+    mutants_spec: gate("mutants-test"),
     proptests: gate("proptests"),
     proptests_spec: gate("proptests-test"),
     inventory_spec: gate("inventory-test"),
@@ -120,6 +121,7 @@ gate() {
                   or .inline_tests.blocked != false
                   or .tla.blocked != false
                   or .tla_spec.blocked != false
+                  or .mutants_spec.blocked != false
                   or .proptests.blocked != false
                   or .proptests_spec.blocked != false
                   or .inventory_spec.blocked != false
