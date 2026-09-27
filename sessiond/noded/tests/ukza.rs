@@ -372,7 +372,12 @@ fn noded_attaches_to_its_engine_over_a_socket() {
 #[ignore = "stands a live ukza up: tools/interop.sh"]
 fn a_netrom_call_reaches_the_node_prompt_and_an_alias_reaches_the_chat() {
     let bin = Bins::from_env();
-    let stations = pair(bin, &netrom_block(""), &netrom_block(""));
+    let mut stations = Stations::new(bin);
+    let modem = stations.ether(&["2m"]);
+    let a = stations.ukza("N7LEM", "2m", &modem, &netrom_block(""));
+    let b = stations.ukza("VK2DOT", "2m", &modem, &netrom_block(""));
+    stations.noded(a);
+    stations.noded_as("VK2DOT", b, "", "");
     let (stdout, _) = stations.call_until(
         &[
             "N7LEM",
@@ -461,14 +466,16 @@ port "uhf" {{
             "    route \"N7LEM\" port=\"vhf\" quality=200 inp3=#true\n    route \"VK3XX\" port=\"uhf\" quality=200 inp3=#true"
         )
     );
-    stations.ukza_from("vk2dot", &b_config);
-    stations.ukza(
+    let b = stations.ukza_from("vk2dot", &b_config);
+    let c = stations.ukza(
         "VK3XX",
         "70cm",
         &modem,
         &netrom_block(r#"    route "VK2DOT" port="vhf" quality=200 inp3=#true"#),
     );
     stations.noded(a);
+    stations.noded_as("VK2DOT", b, "", "");
+    stations.noded_as("VK3XX", c, "", "");
 
     let (stdout, _) = stations.call_until(
         &[
