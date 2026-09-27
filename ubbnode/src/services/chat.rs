@@ -37,16 +37,10 @@ use bytes::Bytes;
 use rand::{Rng, SeedableRng};
 use tokio::sync::{Notify, mpsc, oneshot};
 
-use crate::chat::Config;
-use crate::chat::Engine;
-use crate::chat::HistoryRecord;
-use crate::chat::Life;
-use crate::chat::LinkId;
-use crate::chat::LinkMessage;
-use crate::chat::Outbound;
-use crate::chat::User;
-use crate::chat::UserId;
 use crate::chat::message::Topic;
+use crate::chat::{
+    Config, Ending, Engine, HistoryRecord, Life, LinkId, LinkMessage, Outbound, User, UserId,
+};
 use urf::backoff::Backoff;
 use urf::types::station;
 
@@ -421,6 +415,7 @@ enum Dialed {
 
 enum Ended {
     Dropped,
+    Looped,
     Stopped,
     Replaced(Circuit),
 }
@@ -456,15 +451,17 @@ impl LinkTask {
                     Dialed::Stopped => Ended::Stopped,
                 },
             };
-            match ended {
-                Ended::Replaced(newer) => called = Some(newer),
-                Ended::Stopped => break,
-                Ended::Dropped => {
-                    called = self.back_off().await;
-                    if self.cancel.is_cancelled() {
-                        break;
-                    }
+            let wait = match ended {
+                Ended::Replaced(newer) => {
+                    called = Some(newer);
+                    continue;
                 }
+                Ended::Stopped => break,
+                Ended::Dropped | Ended::Looped => self.backoff.wait(),
+            };
+            called = self.back_off(wait).await;
+            if self.cancel.is_cancelled() {
+                break;
             }
         }
     }
@@ -538,7 +535,8 @@ impl LinkTask {
 
                 outgoing = self.msg_rx.recv() => {
                     match outgoing {
-                        Some(Outbound::Close) => return Ended::Dropped,
+                        Some(Outbound::Close(Ending::Refused)) => return Ended::Dropped,
+                        Some(Outbound::Close(Ending::Looped)) => return Ended::Looped,
                         Some(Outbound::Linked) => {
                             self.backoff.reset();
                             if !self.drain_outbox(circuit).await {
@@ -582,8 +580,7 @@ impl LinkTask {
     }
 
     /// Sleep for backoff duration, buffering incoming messages.
-    async fn back_off(&mut self) -> Option<Circuit> {
-        let delay = self.backoff.wait();
+    async fn back_off(&mut self, delay: std::time::Duration) -> Option<Circuit> {
         let delay = delay + self.rng.gen_range(std::time::Duration::ZERO..=delay / 2);
         let deadline = Instant::now() + delay;
 
@@ -601,7 +598,7 @@ impl LinkTask {
 
                 msg = self.msg_rx.recv() => {
                     match msg {
-                        Some(Outbound::Close | Outbound::Linked) => {}
+                        Some(Outbound::Close(_) | Outbound::Linked) => {}
                         Some(Outbound::Message(m)) => {
                             if self.outbox.len() >= LINK_OUTBOX_CAPACITY {
                                 self.outbox.pop_front();
@@ -1269,13 +1266,6 @@ mod tests {
 
     use crate::chat::Outbound;
 
-    fn third_try() -> Backoff {
-        let mut backoff = Backoff::new(RETRY_BASE, RETRY_CAP);
-        backoff.wait();
-        backoff.wait();
-        backoff
-    }
-
     /// Helper: create a test LinkMessage.
     fn test_frame(text: &str) -> LinkMessage {
         let id = |text: &str| station::Id::parse(text).unwrap();
@@ -1383,6 +1373,47 @@ mod tests {
         cancel.cancel();
     }
 
+    async fn dialed_after_each_loop(dials: usize, up_for: std::time::Duration) -> Vec<u128> {
+        let (connector, mut accept_rx) = test_connector();
+        let (msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
+        let (cmd_tx, _cmd_rx) = dials_allowed();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let force = Arc::new(Notify::new());
+        tokio::spawn(link_task(connector, cmd_tx, &cancel, msg_rx, &force).run());
+
+        let mut waits = Vec::new();
+        let mut circuits = Vec::new();
+        let mut closed_at = None;
+        for _ in 0..dials {
+            let (_, far) = accept_rx.recv().await.unwrap();
+            waits.extend(closed_at.map(|at: Instant| at.elapsed().as_millis()));
+            circuits.push(far);
+            msg_tx.send(Outbound::Linked).await.unwrap();
+            tokio::task::yield_now().await;
+            tokio::time::advance(up_for).await;
+            msg_tx.send(Outbound::Close(Ending::Looped)).await.unwrap();
+            closed_at = Some(Instant::now());
+        }
+        cancel.cancel();
+        waits
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[ignore = "usrv-6so.189.52: a link closed as a loop is dialed again as soon as a lost one"]
+    async fn a_link_closed_as_a_loop_waits_a_minute_then_twice_as_long_each_time_up_to_ten() {
+        let waits = dialed_after_each_loop(6, std::time::Duration::ZERO).await;
+
+        assert_eq!(waits, vec![60_910, 138_426, 257_118, 610_205, 681_750]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[ignore = "usrv-6so.189.52: a link closed as a loop is dialed again as soon as a lost one"]
+    async fn a_link_that_stays_up_ten_minutes_starts_its_loop_wait_over() {
+        let waits = dialed_after_each_loop(3, std::time::Duration::from_secs(600)).await;
+
+        assert_eq!(waits, vec![60_910, 69_213]);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_close_ends_the_circuit_after_what_is_queued_ahead_of_it() {
         let (connector, mut accept_rx) = test_connector();
@@ -1395,7 +1426,7 @@ mod tests {
 
         let refused = "Link refused: VK2DOT is already known to W1AW.";
         msg_tx.send(Outbound::Message(LinkMessage::from(refused))).await.unwrap();
-        msg_tx.send(Outbound::Close).await.unwrap();
+        msg_tx.send(Outbound::Close(Ending::Refused)).await.unwrap();
         msg_tx.send(test_link_msg("after")).await.unwrap();
 
         assert_eq!(
@@ -1445,11 +1476,11 @@ mod tests {
         let force = Arc::new(Notify::new());
         let mut task = idle_task(&cancel, msg_rx, &force);
         msg_tx.send(test_link_msg("hello")).await.unwrap();
-        msg_tx.send(Outbound::Close).await.unwrap();
+        msg_tx.send(Outbound::Close(Ending::Refused)).await.unwrap();
         msg_tx.send(test_link_msg("world")).await.unwrap();
 
         let backoff = tokio::spawn(async move {
-            task.back_off().await;
+            task.back_off(RETRY_BASE).await;
             task.outbox
         });
         tokio::time::advance(std::time::Duration::from_secs(6)).await;
@@ -1473,7 +1504,7 @@ mod tests {
 
         // Start backoff on the first retry (5s delay).
         let backoff = tokio::spawn(async move {
-            task.back_off().await;
+            task.back_off(RETRY_BASE).await;
             (task.msg_rx, task.outbox)
         });
 
@@ -1496,11 +1527,11 @@ mod tests {
         let (_msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
-        let mut task = LinkTask { backoff: third_try(), ..idle_task(&cancel, msg_rx, &force) };
+        let mut task = idle_task(&cancel, msg_rx, &force);
 
         // Start backoff on the third retry (20s delay).
         let backoff = tokio::spawn(async move {
-            task.back_off().await;
+            task.back_off(4 * RETRY_BASE).await;
         });
 
         // Yield to let backoff start and register the notified future.
@@ -1529,7 +1560,7 @@ mod tests {
         }
 
         let backoff = tokio::spawn(async move {
-            task.back_off().await;
+            task.back_off(RETRY_BASE).await;
             task.outbox
         });
 

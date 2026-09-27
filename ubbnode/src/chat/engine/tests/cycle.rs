@@ -82,7 +82,7 @@ impl Network {
                             self.wires.entry((at, to)).or_default().push_back(Wire::Message(msg));
                         }
                         Outbound::Message(_) | Outbound::Linked => {}
-                        Outbound::Close => {
+                        Outbound::Close(_) => {
                             self.closed.push((at, to));
                             self.hang_up(at, to);
                         }
