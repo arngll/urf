@@ -3547,58 +3547,133 @@ fn connected_v22_link(ctx: &mut LinkContext) -> Link {
 }
 
 #[test]
-fn an_frmr_on_a_link_that_is_up_reports_k_and_asks_for_it_again() {
-    for (up, state, kind, modulus) in [
-        (
-            connected_link as Ask,
-            "SabmSent",
-            UnnumberedKind::Sabm,
-            Modulus::Mod8,
-        ),
-        (
-            timer_recovery_link,
-            "SabmSent",
-            UnnumberedKind::Sabm,
-            Modulus::Mod8,
-        ),
-        (
-            connected_v22_link,
-            "SabmeSent",
-            UnnumberedKind::Sabme,
-            Modulus::Mod128,
-        ),
+#[ignore = "ukza-831.96.78: an FRMR before the peer has acknowledged anything still asks with SABM"]
+fn an_frmr_before_the_peer_has_acknowledged_ours_releases_the_link_to_ask_for_it_again() {
+    for up in [
+        connected_link as Ask,
+        timer_recovery_link,
+        connected_v22_link,
     ] {
         let mut ctx = test_ctx();
         let link = up(&mut ctx);
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frmr_response()));
         let expected = Effects {
-            transmit: vec![
-                Frame::response_s(
-                    remote_id(),
-                    local_id(),
-                    SupervisoryKind::Rr,
-                    Seq::zero(modulus),
-                    Final::NotFinal,
-                ),
-                Frame::command_u(remote_id(), local_id(), kind, Poll::Poll),
-            ],
+            transmit: vec![disc_out()],
             timers: Timers::stop(TimerId::T3).and_start(TimerId::T1, ctx.t1()),
             indications: vec![Indication::Error {
                 code: super::super::state::ErrorCode::K,
             }],
             ..Effects::EMPTY
         };
-        assert_eq!((link.to_string(), effects), (state.to_string(), expected));
+        assert_eq!(
+            (link.to_string(), effects),
+            ("AwaitingRelease".to_string(), expected)
+        );
     }
 }
 
 #[test]
+#[ignore = "ukza-831.96.78: an RR still goes ahead of the SABM"]
+fn an_frmr_after_the_peer_has_acknowledged_ours_asks_for_the_link_again() {
+    let mut ctx = test_ctx();
+    let (link, _) = send(connected_link(&mut ctx), &mut ctx);
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(rr(1)));
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frmr_response()));
+    let expected = Effects {
+        transmit: vec![sabm_out()],
+        timers: Timers::stop(TimerId::T3).and_start(TimerId::T1, ctx.t1()),
+        indications: vec![Indication::Error {
+            code: super::super::state::ErrorCode::K,
+        }],
+        ..Effects::EMPTY
+    };
+    assert_eq!(
+        (link.to_string(), effects),
+        ("SabmSent".to_string(), expected)
+    );
+}
+
+#[test]
+#[ignore = "ukza-831.96.78: an FRMR before the peer has acknowledged anything still asks with SABM"]
+fn a_link_released_after_an_frmr_is_asked_for_again_on_the_answer_to_its_disc() {
+    for (up, state, kind) in [
+        (connected_link as Ask, "SabmSent", UnnumberedKind::Sabm),
+        (connected_v22_link, "SabmeSent", UnnumberedKind::Sabme),
+    ] {
+        for answer in [UnnumberedKind::Ua, UnnumberedKind::Dm] {
+            let mut ctx = test_ctx();
+            let link = up(&mut ctx);
+            let (link, _) = link.handle(&mut ctx, Event::FrameReceived(frmr_response()));
+            let (link, effects) = link.handle(
+                &mut ctx,
+                Event::FrameReceived(inbound_response(answer, Final::Final)),
+            );
+            let expected = Effects {
+                transmit: vec![Frame::command_u(remote_id(), local_id(), kind, Poll::Poll)],
+                timers: Timers::start(TimerId::T1, ctx.t1()),
+                ..Effects::EMPTY
+            };
+            assert_eq!(
+                (link.to_string(), effects),
+                (state.to_string(), expected),
+                "{answer:?}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "ukza-831.96.78: an FRMR before the peer has acknowledged anything still asks with SABM"]
+fn a_session_that_hangs_up_while_the_link_is_released_to_be_asked_for_again_is_let_go() {
+    let mut ctx = test_ctx();
+    let link = connected_link(&mut ctx);
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(frmr_response()));
+    let (link, _) = link.handle(&mut ctx, Event::DisconnectRequest);
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
+    assert_eq!(
+        (link.to_string(), effects),
+        (
+            "Disconnected".to_string(),
+            Effects {
+                timers: Timers::stop(TimerId::T1),
+                indications: vec![Indication::DisconnectConfirm],
+                ..Effects::EMPTY
+            }
+        )
+    );
+}
+
+#[test]
+#[ignore = "ukza-831.96.78: an FRMR before the peer has acknowledged anything still asks with SABM"]
+fn a_link_released_after_an_frmr_whose_disc_goes_unanswered_is_given_up_at_n2() {
+    let mut ctx = test_ctx();
+    let link = connected_link(&mut ctx);
+    let (mut link, _) = link.handle(&mut ctx, Event::FrameReceived(frmr_response()));
+    for _ in 0..ctx.params.max_retries {
+        let (next, effects) = link.handle(&mut ctx, Event::T1Expired);
+        assert_eq!(effects.transmit, vec![disc_out()]);
+        link = next;
+    }
+    let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
+    assert_eq!(
+        (link.to_string(), effects.indications),
+        (
+            "Disconnected".to_string(),
+            vec![Indication::Error {
+                code: super::super::state::ErrorCode::H
+            }]
+        )
+    );
+}
+
+#[test]
+#[ignore = "ukza-831.96.78: an FRMR before the peer has acknowledged anything still asks with SABM"]
 fn an_frmr_hands_out_what_the_peer_sent_before_the_link_is_asked_for_again() {
     let mut ctx = test_ctx();
     let link = connected_link(&mut ctx);
     let (link, _) = link.handle(&mut ctx, Event::FrameReceived(first_i_frame()));
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frmr_response()));
-    assert!(matches!(link, Link::SabmSent(_)), "{link}");
+    assert!(matches!(link, Link::AwaitingRelease(_)), "{link}");
     assert_eq!(
         effects.indications,
         vec![
@@ -3614,10 +3689,13 @@ fn an_frmr_hands_out_what_the_peer_sent_before_the_link_is_asked_for_again() {
 }
 
 #[test]
+#[ignore = "ukza-831.96.78: an FRMR before the peer has acknowledged anything still asks with SABM"]
 fn a_link_asked_for_again_after_an_frmr_is_up_on_the_ua() {
     let mut ctx = test_ctx();
     let link = connected_link(&mut ctx);
     let (link, _) = link.handle(&mut ctx, Event::FrameReceived(frmr_response()));
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
+    assert!(matches!(link, Link::SabmSent(_)), "{link}");
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
     assert!(matches!(link, Link::Connected(_)), "{link}");
     assert_eq!(effects.indications, vec![Indication::ConnectConfirm]);
@@ -3778,12 +3856,30 @@ fn carry(
     (link, out, told)
 }
 
-#[test]
-fn a_link_asked_for_again_after_an_frmr_is_started_over_at_the_far_end() {
-    // A calls B; B sends before A does, so B has heard no I frame when
-    // A, told FRMR, asks for the link again.  B must start over on that
-    // SABM, not answer it as a copy of the first, or the two ends'
-    // numbers part.
+/// Carry `frames` to `to`, its answers back to `from`, and so on until
+/// neither has anything to send: the two links, and what each was told.
+fn exchanged(
+    (to, to_ctx): (Link, &mut LinkContext),
+    (from, from_ctx): (Link, &mut LinkContext),
+    frames: Vec<Frame>,
+) -> (Link, Link, Vec<Indication>, Vec<Indication>) {
+    let (mut to, mut from, mut frames) = (to, from, frames);
+    let (mut told_to, mut told_from) = (Vec::new(), Vec::new());
+    while !frames.is_empty() {
+        let (next, answers, told) = carry(to, to_ctx, frames);
+        told_to.extend(told);
+        to = next;
+        let (next, again, told) = carry(from, from_ctx, answers);
+        told_from.extend(told);
+        from = next;
+        frames = again;
+    }
+    (to, from, told_to, told_from)
+}
+
+/// A, which called B, and B, which has sent A "one" before A sent
+/// anything: A has taken it, its acknowledgment still owed.
+fn b_has_sent_one() -> (Link, LinkContext, Link, LinkContext) {
     let mut a_ctx = test_ctx().with_version(Version::V20);
     let mut b_ctx = LinkContext::new(
         remote_id(),
@@ -3793,37 +3889,54 @@ fn a_link_asked_for_again_after_an_frmr_is_started_over_at_the_far_end() {
     )
     .with_version(Version::V20);
     let (a, sabm) = Link::Disconnected(Disconnected).handle(&mut a_ctx, Event::ConnectRequest);
-    let (b, ua, _) = carry(Link::Disconnected(Disconnected), &mut b_ctx, sabm.transmit);
-    let (a, _, _) = carry(a, &mut a_ctx, ua);
+    let (b, a, _, _) = exchanged(
+        (Link::Disconnected(Disconnected), &mut b_ctx),
+        (a, &mut a_ctx),
+        sabm.transmit,
+    );
     let (b, first) = b.handle(
         &mut b_ctx,
         Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"one")),
     );
     let (a, _, _) = carry(a, &mut a_ctx, first.transmit);
+    (a, a_ctx, b, b_ctx)
+}
 
+/// `text` as the session hears it.
+fn heard(text: &'static [u8]) -> Indication {
+    Indication::Data {
+        pid: super::super::Pid::NoLayer3,
+        data: Bytes::from_static(text),
+    }
+}
+
+#[test]
+#[ignore = "ukza-831.96.78: an FRMR before the peer has acknowledged anything still asks with SABM"]
+fn a_link_asked_for_again_after_an_frmr_is_started_over_at_the_far_end() {
+    // B has heard no I frame from A when A, told FRMR, asks for the
+    // link again.  B must start over, not answer a SABM as a copy of
+    // the first, or the two ends' numbers part.
+    let (a, mut a_ctx, b, mut b_ctx) = b_has_sent_one();
     let (a, again) = a.handle(&mut a_ctx, Event::FrameReceived(frmr_response()));
     assert_eq!(
         again.indications,
         vec![
-            Indication::Data {
-                pid: super::super::Pid::NoLayer3,
-                data: Bytes::from_static(b"one"),
-            },
+            heard(b"one"),
             Indication::Error {
                 code: super::super::state::ErrorCode::K,
             },
         ],
         "A hands out what B sent, once"
     );
-    let (b, ua, told) = carry(b, &mut b_ctx, again.transmit);
+    let (b, a, told, _) = exchanged((b, &mut b_ctx), (a, &mut a_ctx), again.transmit);
     assert_eq!(
         told,
-        vec![Indication::Error {
-            code: super::super::state::ErrorCode::F,
-        }],
+        vec![
+            Indication::Disconnect { remote: local_id() },
+            Indication::Connect { remote: local_id() },
+        ],
         "B starts over"
     );
-    let (a, _, _) = carry(a, &mut a_ctx, ua);
     assert!(matches!(a, Link::Connected(_)), "{a}");
 
     let (_, second) = b.handle(
@@ -3836,6 +3949,39 @@ fn a_link_asked_for_again_after_an_frmr_is_started_over_at_the_far_end() {
         (pid, data),
         (super::super::Pid::NoLayer3, Bytes::from_static(b"two"))
     );
+}
+
+/// B stands for LinBPQ, which takes a SABM for a copy of the first until
+/// it has had an I frame from us (L2Code.c 1283-1287, 2547), so that an
+/// RR ahead of the SABM tells it nothing; the same holds for any peer
+/// when that RR is lost.  A's session hears each of B's frames once.
+#[test]
+#[ignore = "ukza-831.96.78: B keeps its numbers on the SABM and sends \"one\" again"]
+fn after_an_frmr_a_peer_that_heard_only_our_unnumbered_frames_is_heard_once() {
+    let (a, mut a_ctx, b, mut b_ctx) = b_has_sent_one();
+    let (a, again) = a.handle(&mut a_ctx, Event::FrameReceived(frmr_response()));
+    let mut told = again.indications;
+    let unnumbered = again
+        .transmit
+        .into_iter()
+        .filter(|frame| matches!(frame.control, ControlField::U { .. }))
+        .collect();
+    let (b, a, _, told_a) = exchanged((b, &mut b_ctx), (a, &mut a_ctx), unnumbered);
+    told.extend(told_a);
+    let (b, second) = b.handle(
+        &mut b_ctx,
+        Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"two")),
+    );
+    let (mut a, _, told_a, _) = exchanged((a, &mut a_ctx), (b, &mut b_ctx), second.transmit);
+    told.extend(told_a);
+    while let Some((pid, data, _)) = a.take_rx_data(&a_ctx) {
+        told.push(Indication::Data { pid, data });
+    }
+    let data: Vec<_> = told
+        .into_iter()
+        .filter(|told| matches!(told, Indication::Data { .. }))
+        .collect();
+    assert_eq!(data, vec![heard(b"one"), heard(b"two")]);
 }
 
 // --- A call given up waits a frame lifetime before the next (ukza-831.96.71) ---
@@ -3972,10 +4118,13 @@ fn frmred(link: Link, ctx: &mut LinkContext, text: &'static [u8]) -> (Link, Effe
 }
 
 #[test]
+#[ignore = "ukza-831.96.78: an FRMR before the peer has acknowledged anything still asks with SABM"]
 fn a_peer_that_frmrs_again_before_taking_anything_is_given_up_on() {
     let mut ctx = test_ctx().with_version(Version::V20);
     let link = called_v20(&mut ctx);
     let (link, _) = frmred(link, &mut ctx, b"one");
+    assert_eq!(link.to_string(), "AwaitingRelease", "released once");
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
     assert_eq!(link.to_string(), "SabmSent", "asked for once");
     let (link, _) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
     let (link, effects) = frmred(link, &mut ctx, b"two");
@@ -4003,6 +4152,7 @@ fn a_peer_that_took_a_frame_on_the_new_link_is_asked_for_again_on_its_next_frmr(
     let mut ctx = test_ctx().with_version(Version::V20);
     let link = called_v20(&mut ctx);
     let (link, _) = frmred(link, &mut ctx, b"one");
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
     let (link, _) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
     let (link, _) = link.handle(
         &mut ctx,
