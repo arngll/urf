@@ -260,6 +260,27 @@ async fn read_and_kill_by_selection() {
     assert_eq!(say(&mut ui, "k [mine]").await, said("No messages.\n"));
 }
 
+#[ignore = "usrv-6so.221"]
+#[tokio::test]
+async fn read_kill_unkill_and_delivered_take_numbers_apart_as_linbpq_does() {
+    let mut ui = make_text_ui();
+    compose(&mut ui, 1, "VK2DOT", "One", "a").await;
+    compose(&mut ui, 2, "VK2DOT", "Two", "b").await;
+    compose(&mut ui, 3, "VK2DOT", "Three", "c").await;
+    let read = say(&mut ui, "R 2").await;
+    let [Response::Output(two)] = &read[..] else { panic!("{read:?}") };
+    assert_eq!(say(&mut ui, "K 1 3").await, said("Message 1 killed.\nMessage 3 killed.\n"));
+    assert_eq!(
+        say(&mut ui, "R 1 2 3").await,
+        said(&format!("Message 1 has been killed.\n{two}Message 3 has been killed.\n"))
+    );
+    assert_eq!(say(&mut ui, "UNK 1 3").await, said("Message 1 restored.\nMessage 3 restored.\n"));
+    assert_eq!(
+        say(&mut ui, "DELIV 1 2-3").await,
+        said("Message 1 is not traffic.\nMessage 2 is not traffic.\nMessage 3 is not traffic.\n")
+    );
+}
+
 #[tokio::test]
 async fn a_listing_lines_its_columns_up_under_the_header() {
     let mut ui = make_text_ui();
