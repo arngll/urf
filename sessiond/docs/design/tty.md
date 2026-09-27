@@ -52,9 +52,15 @@ Three actors, three handles:
      (prompts, mode changes) while a read is pending.
 
 The split mirrors Unix's separation of read/write on file
-descriptors and Tokio's `io::split()`.  The reader and writer
-share the same underlying command channel but enforce different
-borrowing constraints at compile time.
+descriptors and Tokio's `io::split()`.  The reader and writer share
+the command channel; reads go on a channel of their own, which only
+the reader sends on.  Between reads the task takes commands ahead of
+a read request, so an `unread` the reader sent before a `read` is in
+the buffer when that read starts.  During a read the task polls only
+the command channel, so no second read can arrive inside one: a
+reader whose read future was dropped keeps its reply receiver and
+resumes that read, rather than sending another.
+The two halves enforce different borrowing constraints at compile time.
 
 The TTY is the line editor.  There is no separate `LineEditor`
 struct — line editing (backspace, ^U, ^W, tab expansion, CR
@@ -79,6 +85,8 @@ The TTY task owns:
 - **`feed_rx: mpsc::Receiver<Bytes>`** — input from the network.
   The TTY pulls from this when it needs more data.
 - **`cmd_rx: mpsc::Receiver<Cmd>`** — commands from the session.
+- **`read_rx: mpsc::Receiver<ReadRequest>`** — reads from the
+  reader, one at a time.
 - **`network: impl NetworkHandle`** — output to the transport.
 
 No ring buffer.  The mpsc channel IS the input buffer.  The

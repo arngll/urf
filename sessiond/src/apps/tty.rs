@@ -100,6 +100,7 @@ impl LineEnding {
 /// enforced by `&mut self`.
 pub(crate) struct TtyReader {
     cmd_tx: mpsc::Sender<Cmd>,
+    read_tx: mpsc::Sender<ReadRequest>,
     pending: Option<oneshot::Receiver<Result<Read, Error>>>,
 }
 
@@ -113,11 +114,12 @@ pub(crate) struct TtyWriter {
     cmd_tx: mpsc::Sender<Cmd>,
 }
 
+struct ReadRequest {
+    max_size: usize,
+    reply: oneshot::Sender<Result<Read, Error>>,
+}
+
 enum Cmd {
-    Read {
-        max_size: usize,
-        reply: oneshot::Sender<Result<Read, Error>>,
-    },
     Write {
         data: Bytes,
         convert: bool,
@@ -142,8 +144,8 @@ impl TtyReader {
             Some(pending) => pending,
             None => {
                 let (tx, rx) = oneshot::channel();
-                self.cmd_tx
-                    .send(Cmd::Read { max_size, reply: tx })
+                self.read_tx
+                    .send(ReadRequest { max_size, reply: tx })
                     .await
                     .map_err(|_| Error::Disconnected)?;
                 self.pending.insert(rx)
@@ -255,10 +257,11 @@ pub(crate) fn spawn(
 ) -> (TtyReader, TtyWriter, mpsc::Sender<Bytes>) {
     let (cmd_tx, cmd_rx) = mpsc::channel(CMD_CHANNEL_CAP);
     let (feed_tx, feed_rx) = mpsc::channel::<Bytes>(FEED_CHANNEL_CAP);
+    let (read_tx, read_rx) = mpsc::channel(1);
 
-    tokio::spawn(run(config, network, cmd_rx, feed_rx));
+    tokio::spawn(run(config, network, cmd_rx, read_rx, feed_rx));
 
-    let reader = TtyReader { cmd_tx: cmd_tx.clone(), pending: None };
+    let reader = TtyReader { cmd_tx: cmd_tx.clone(), read_tx, pending: None };
     let writer = TtyWriter { cmd_tx };
 
     (reader, writer, feed_tx)
@@ -271,6 +274,7 @@ async fn run(
     config: Config,
     mut network: impl NetworkHandle,
     mut cmd_rx: mpsc::Receiver<Cmd>,
+    mut read_rx: mpsc::Receiver<ReadRequest>,
     mut feed_rx: mpsc::Receiver<Bytes>,
 ) {
     let mut state = TtyState {
@@ -281,35 +285,24 @@ async fn run(
         line_ending: config.line_ending,
     };
 
+    let mut reading = true;
     loop {
-        let Some(cmd) = cmd_rx.recv().await else { break };
-        match cmd {
-            Cmd::Read { max_size, reply } => {
-                if reply.is_closed() {
-                    // Caller dropped the read future (cancel-safety).
-                    // Skip — the caller will send a new Cmd::Read.
-                    continue;
-                }
-                let mut cur_max = max_size;
-                let mut cur_reply = reply;
-                loop {
-                    match do_read(&mut state, &mut network, &mut feed_rx, &mut cmd_rx, cur_max)
-                        .await
-                    {
-                        ReadOutcome::Done(result) => {
-                            let _ = cur_reply.send(result);
-                            break;
-                        }
-                        ReadOutcome::Replaced { max_size, reply } => {
-                            // Previous caller canceled; accept replacement.
-                            cur_max = max_size;
-                            cur_reply = reply;
-                        }
-                    }
-                }
+        tokio::select! {
+            biased;
+
+            cmd = cmd_rx.recv() => {
+                let Some(cmd) = cmd else { break };
+                handle_inline_cmd(&mut state, &mut network, cmd).await;
             }
-            other => {
-                handle_inline_cmd(&mut state, &mut network, other).await;
+
+            request = read_rx.recv(), if reading => {
+                let Some(ReadRequest { max_size, reply }) = request else {
+                    reading = false;
+                    continue;
+                };
+                let result =
+                    do_read(&mut state, &mut network, &mut feed_rx, &mut cmd_rx, max_size).await;
+                let _ = reply.send(result);
             }
         }
     }
@@ -345,15 +338,6 @@ struct TtyState {
     line_ending: LineEnding,
 }
 
-/// Outcome of a top-level read dispatched by [`run`].
-enum ReadOutcome {
-    /// The read completed (success or error).
-    Done(Result<Read, Error>),
-    /// The caller canceled the read (dropped the future in a
-    /// `tokio::select!`) and a replacement `Cmd::Read` arrived.
-    Replaced { max_size: usize, reply: oneshot::Sender<Result<Read, Error>> },
-}
-
 /// Dispatch a read based on current mode.
 ///
 /// Loops to re-dispatch when an inline mode switch occurs, avoiding
@@ -364,29 +348,24 @@ async fn do_read(
     feed_rx: &mut mpsc::Receiver<Bytes>,
     cmd_rx: &mut mpsc::Receiver<Cmd>,
     max_size: usize,
-) -> ReadOutcome {
+) -> Result<Read, Error> {
     loop {
         let result = match state.mode {
             Mode::Cooked => read_cooked(state, network, feed_rx, cmd_rx, max_size).await,
             Mode::Raw => read_raw(state, network, feed_rx, cmd_rx, max_size).await,
         };
         match result {
-            ReadInner::Done(r) => return ReadOutcome::Done(r),
+            ReadInner::Done(r) => return r,
             ReadInner::ModeChanged => {}
-            ReadInner::Replaced { max_size, reply } => {
-                return ReadOutcome::Replaced { max_size, reply };
-            }
         }
     }
 }
 
-/// Internal read result — either a completed read, a signal to
-/// re-dispatch due to an inline mode switch, or a replacement read
-/// (previous caller canceled via `tokio::select!`).
+/// Internal read result — either a completed read or a signal to
+/// re-dispatch due to an inline mode switch.
 enum ReadInner {
     Done(Result<Read, Error>),
     ModeChanged,
-    Replaced { max_size: usize, reply: oneshot::Sender<Result<Read, Error>> },
 }
 
 // ── Cooked read ──────────────────────────────────────────────────
@@ -429,9 +408,6 @@ async fn read_cooked(
                 match handle_inline_cmd(state, network, cmd).await {
                     InlineResult::Continue => {}
                     InlineResult::ModeChanged => return ReadInner::ModeChanged,
-                    InlineResult::NewRead { max_size, reply } => {
-                        return ReadInner::Replaced { max_size, reply };
-                    }
                 }
             }
 
@@ -604,9 +580,6 @@ async fn read_raw(
                 match handle_inline_cmd(state, network, cmd).await {
                     InlineResult::Continue => {}
                     InlineResult::ModeChanged => return ReadInner::ModeChanged,
-                    InlineResult::NewRead { max_size, reply } => {
-                        return ReadInner::Replaced { max_size, reply };
-                    }
                 }
             }
 
@@ -633,11 +606,6 @@ async fn read_raw(
 enum InlineResult {
     Continue,
     ModeChanged,
-    /// The previous read was canceled and a new one should replace it.
-    NewRead {
-        max_size: usize,
-        reply: oneshot::Sender<Result<Read, Error>>,
-    },
 }
 
 async fn handle_inline_cmd(
@@ -646,15 +614,6 @@ async fn handle_inline_cmd(
     cmd: Cmd,
 ) -> InlineResult {
     match cmd {
-        Cmd::Read { reply, max_size } => {
-            // A second read arrived while one is pending.  TtyReader
-            // takes &mut self, so this only happens when the previous
-            // read's future was dropped (canceled by tokio::select!).
-            // Accept the replacement — the old oneshot receiver is
-            // already gone, so the current do_read result will be
-            // silently discarded.
-            InlineResult::NewRead { max_size, reply }
-        }
         Cmd::Write { data, convert } => {
             write_to_network(state, network, &data, convert).await;
             InlineResult::Continue
