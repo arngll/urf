@@ -894,9 +894,10 @@ pub struct Asking<M: Asked> {
     /// with DISC.
     pub(crate) disconnect_requested: bool,
     /// This asks for a link again after the peer's FRMR on it (C4.4b's
-    /// establish data link).  The link it brings up is given up on, not
-    /// asked for again, if the peer FRMRs it before taking anything of
-    /// ours (ukza-831.96.78).
+    /// establish data link), at once or once the peer let the link go.
+    /// The link it brings up is given up on, not asked for again, if
+    /// the peer FRMRs it before taking anything of ours
+    /// (ukza-831.96.78).
     pub(crate) after_frmr: bool,
 }
 
@@ -929,6 +930,20 @@ pub(crate) type SabmeRefused = Asking<Refused>;
 pub struct AwaitingRelease {
     /// Disconnect attempts so far.
     pub(crate) retry_count: u8,
+    /// The modulus the link is asked for again at once the peer lets it
+    /// go, where it is released after an FRMR (ukza-831.96.78); none
+    /// where the session hung up.
+    pub(crate) recall: Option<Modulus>,
+}
+
+impl AwaitingRelease {
+    /// The first DISC, for a session that hung up.
+    pub(crate) fn new() -> Self {
+        Self {
+            retry_count: 0,
+            recall: None,
+        }
+    }
 }
 
 bitflags! {
@@ -1039,13 +1054,29 @@ pub struct Connected {
     pub(crate) flow: Busy,
     /// Its flags and counts, all clear when it comes up.
     pub(crate) conditions: Conditions,
-    /// This link was asked for again after the peer's FRMR, and the
-    /// peer has acknowledged no I frame of ours on it since: a second
-    /// FRMR now gives the link up rather than asking for it again, the
-    /// one thing that bounds a peer that FRMRs whatever we send
-    /// (ukza-831.96.78).  Unlike the conditions, it is set by how the
-    /// link came up.
-    pub(crate) reestablished: bool,
+    /// What the peer's acknowledgments show it has taken of ours on
+    /// this link.  Unlike the conditions, it starts from how the link
+    /// came up.
+    pub(crate) taken: Taken,
+}
+
+/// What the peer has taken of ours on a link that is up, as its
+/// acknowledgments show, which decides what an FRMR on the link does
+/// (ukza-831.96.78).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Taken {
+    /// Nothing, on a link made by a call or an answer.  The peer may
+    /// not hold the link: LinBPQ takes a SABM for a copy of the first
+    /// until it has had an I frame from us, and keeps its numbers.  An
+    /// FRMR releases the link and asks for it again.
+    Nothing,
+    /// Nothing, on a link asked for again after an FRMR.  Another FRMR
+    /// gives the link up rather than asking for it again, the one thing
+    /// that bounds a peer that FRMRs whatever we send.
+    NothingSinceFrmr,
+    /// An I frame: the peer holds the link, and an FRMR asks for it
+    /// again with SABM(E), which the peer starts over on.
+    Something,
 }
 
 /// A connected link's flags and counts, as AX.25's SDL keeps them
@@ -1097,7 +1128,7 @@ impl Connected {
             reject_mode,
             flow: Busy::empty(),
             conditions: Conditions::default(),
-            reestablished: false,
+            taken: Taken::Nothing,
         }
     }
 
@@ -1201,7 +1232,7 @@ impl Connected {
             // A frame got through in sequence: not a REJ storm, and
             // the peer has taken something on this link.
             self.conditions.rejects = 0;
-            self.reestablished = false;
+            self.taken = Taken::Something;
         }
         self.windows.tx.acknowledge_up_to(nr);
         if advanced && self.conditions.timed == Some(Timed::Frame) {
@@ -1720,7 +1751,7 @@ impl Connected {
             timers: Timers::stop(TimerId::T3).and_start(TimerId::T1, ctx.timing.t1()),
             ..Effects::EMPTY
         };
-        (AwaitingRelease { retry_count: 0 }, effects)
+        (AwaitingRelease::new(), effects)
     }
 
     /// The peer's DM while we are connected: it has no link with us,
@@ -1788,46 +1819,36 @@ impl Connected {
         (Disconnected, effects)
     }
 
-    /// The peer's FRMR: error K, and the link asked for again from the
-    /// top at the modulus it ran (C4.4b, C4.5b's establish data link).
-    /// T3 stops and T1 starts on the SABM(E).  What the receive window
-    /// held that the session had not taken goes to it first, the window
-    /// going with this state.
+    /// The peer's FRMR: error K, T3 stopped, and what the receive
+    /// window held that the session had not taken goes to it first, the
+    /// window going with this state.  What follows turns on what the
+    /// peer has [`Taken`] of ours.
     ///
-    /// An RR at V(R) goes ahead of the SABM(E).  A peer that has heard
-    /// no I or supervisory frame from us takes a SABM(E) of the link's
-    /// kind for our first, sent again because its UA was lost, and
-    /// keeps its numbers (ukza-831.57); the RR tells it we hold the
-    /// link, so it starts over with us (ukza-831.96.77).
+    /// A peer that has acknowledged an I frame of ours holds the link,
+    /// and it is asked for again from the top at the modulus it ran
+    /// (C4.4b, C4.5b's establish data link; 6.5): SABM or SABME.  One
+    /// that has not may take that SABM(E) for a copy of the first and
+    /// keep its numbers, as LinBPQ does until it has had an I frame from
+    /// us, whatever else it has heard (L2Code.c 1283-1287, 2547), and
+    /// then send again what we had taken: DISC goes, and the link is
+    /// asked for once the peer has let it go, both ends starting from
+    /// zero (ukza-831.96.78).  A link asked for again that the peer
+    /// FRMRs before taking anything of ours is given up.
     pub(crate) fn on_frmr(mut self, ctx: &LinkContext) -> ConnectRequestResult {
         let mut indications = self.undelivered();
         indications.push(Indication::Error { code: ErrorCode::K });
-        if self.reestablished {
-            return self.given_up(ctx, indications);
-        }
-        let rr = response_s(ctx, SupervisoryKind::Rr, self.windows.rx.vr());
-        let asked = |kind| {
-            let mut effects = ask(ctx, kind);
-            effects.timers = effects.timers.and_stop(TimerId::T3);
-            effects.indications = indications;
-            effects.transmit.insert(0, rr);
-            effects
-        };
-        match self.modulus() {
-            Modulus::Mod8 => ConnectRequestResult::Sabm(
-                SabmSent {
-                    after_frmr: true,
-                    ..SabmSent::new()
-                },
-                asked(UnnumberedKind::Sabm),
-            ),
-            Modulus::Mod128 => ConnectRequestResult::Sabme(
-                SabmeSent {
-                    after_frmr: true,
-                    ..SabmeSent::new()
-                },
-                asked(UnnumberedKind::Sabme),
-            ),
+        match self.taken {
+            Taken::Something => {
+                asked_again(ctx, self.modulus(), Timers::stop(TimerId::T3), indications)
+            }
+            Taken::Nothing => {
+                let modulus = self.modulus();
+                let (mut released, mut effects) = self.on_disconnect_request(ctx);
+                released.recall = Some(modulus);
+                effects.indications = indications;
+                ConnectRequestResult::Released(released, effects)
+            }
+            Taken::NothingSinceFrmr => self.given_up(ctx, indications),
         }
     }
 
@@ -2538,6 +2559,10 @@ pub(crate) enum ConnectRequestResult {
     /// The tentative SABME refused, waiting out T1 for a UA that
     /// would still make the link at modulo 128.
     SabmeRefused(SabmeRefused, Effects),
+    /// DISC sent after an FRMR on a link whose peer had acknowledged
+    /// nothing of ours: the link is asked for again once the peer lets
+    /// it go (ukza-831.96.78).
+    Released(AwaitingRelease, Effects),
     /// Nothing sent: the call is refused, by the peer or by a station
     /// told to negotiate that would not.
     Refused(Disconnected, Effects),
@@ -2662,6 +2687,41 @@ fn ask(ctx: &LinkContext, kind: UnnumberedKind) -> Effects {
         transmit: vec![command_u(ctx, kind)],
         timers: Timers::start(TimerId::T1, ctx.timing.t1()),
         ..Effects::EMPTY
+    }
+}
+
+/// Ask for a link again at `modulus` after the peer's FRMR on it: SABM
+/// or SABME, T1 started along with `timers`, and the session told
+/// `indications`.  The link it brings up is given up on, not asked for
+/// again, if the peer FRMRs it before taking anything of ours
+/// (ukza-831.96.78).
+fn asked_again(
+    ctx: &LinkContext,
+    modulus: Modulus,
+    timers: Timers,
+    indications: Vec<Indication>,
+) -> ConnectRequestResult {
+    let effects = |kind| Effects {
+        transmit: vec![command_u(ctx, kind)],
+        timers: timers.and_start(TimerId::T1, ctx.timing.t1()),
+        indications,
+        round_trip: RoundTrip::None,
+    };
+    match modulus {
+        Modulus::Mod8 => ConnectRequestResult::Sabm(
+            SabmSent {
+                after_frmr: true,
+                ..SabmSent::new()
+            },
+            effects(UnnumberedKind::Sabm),
+        ),
+        Modulus::Mod128 => ConnectRequestResult::Sabme(
+            SabmeSent {
+                after_frmr: true,
+                ..SabmeSent::new()
+            },
+            effects(UnnumberedKind::Sabme),
+        ),
     }
 }
 
@@ -2915,13 +2975,12 @@ impl<M: Asked> Asking<M> {
             return Reply::Asking(self, unasked_ua());
         }
         if self.disconnect_requested {
-            return Reply::Released(
-                AwaitingRelease { retry_count: 0 },
-                ask(ctx, UnnumberedKind::Disc),
-            );
+            return Reply::Released(AwaitingRelease::new(), ask(ctx, UnnumberedKind::Disc));
         }
         let (mut up, out) = came_up(ctx, M::MODULUS, None);
-        up.reestablished = self.after_frmr;
+        if self.after_frmr {
+            up.taken = Taken::NothingSinceFrmr;
+        }
         Reply::Up(up, out)
     }
 
@@ -3019,19 +3078,40 @@ impl<M: Asked> Asking<M> {
     }
 }
 
+/// What the answer to our DISC leaves.
+pub(crate) enum Released {
+    /// The link is down, the release confirmed.
+    Down(Disconnected, Effects),
+    /// The link released after an FRMR, asked for again
+    /// (ukza-831.96.78).
+    Recalled(ConnectRequestResult),
+}
+
 // ---------------------------------------------------------------------------
 // AwaitingRelease transitions (spec Appendix C4, state 2)
 // ---------------------------------------------------------------------------
 
 impl AwaitingRelease {
-    /// UA received — disconnect confirmed.
-    pub(crate) fn on_ua(self, _ctx: &LinkContext, _frame: &Frame) -> (Disconnected, Effects) {
-        self.release_confirmed()
+    /// UA or DM with F: the peer has let the link go.  A link released
+    /// after an FRMR is asked for again now, both ends starting from
+    /// zero (ukza-831.96.78); any other release is confirmed.
+    pub(crate) fn released(self, ctx: &LinkContext) -> Released {
+        if let Some(modulus) = self.recall {
+            Released::Recalled(asked_again(ctx, modulus, Timers::NONE, Vec::new()))
+        } else {
+            let (next, effects) = self.release_confirmed();
+            Released::Down(next, effects)
+        }
     }
 
-    /// DM received — peer already disconnected, same effect as UA.
-    pub(crate) fn on_dm(self, _ctx: &LinkContext, _frame: &Frame) -> (Disconnected, Effects) {
-        self.release_confirmed()
+    /// The session hangs up while the link is released to be asked for
+    /// again: it is not asked for again, and the answer to the DISC
+    /// confirms the release.
+    pub(crate) fn on_disconnect_request(self) -> Self {
+        Self {
+            recall: None,
+            ..self
+        }
     }
 
     /// DISC received — the peer hung up as we did, and our DISCs
@@ -3095,6 +3175,7 @@ impl AwaitingRelease {
         };
         let next = AwaitingRelease {
             retry_count: self.retry_count + 1,
+            ..self
         };
         Retry::Again(next, effects)
     }

@@ -3547,7 +3547,6 @@ fn connected_v22_link(ctx: &mut LinkContext) -> Link {
 }
 
 #[test]
-#[ignore = "ukza-831.96.78: an FRMR before the peer has acknowledged anything still asks with SABM"]
 fn an_frmr_before_the_peer_has_acknowledged_ours_releases_the_link_to_ask_for_it_again() {
     for up in [
         connected_link as Ask,
@@ -3573,7 +3572,6 @@ fn an_frmr_before_the_peer_has_acknowledged_ours_releases_the_link_to_ask_for_it
 }
 
 #[test]
-#[ignore = "ukza-831.96.78: an RR still goes ahead of the SABM"]
 fn an_frmr_after_the_peer_has_acknowledged_ours_asks_for_the_link_again() {
     let mut ctx = test_ctx();
     let (link, _) = send(connected_link(&mut ctx), &mut ctx);
@@ -3594,7 +3592,6 @@ fn an_frmr_after_the_peer_has_acknowledged_ours_asks_for_the_link_again() {
 }
 
 #[test]
-#[ignore = "ukza-831.96.78: an FRMR before the peer has acknowledged anything still asks with SABM"]
 fn a_link_released_after_an_frmr_is_asked_for_again_on_the_answer_to_its_disc() {
     for (up, state, kind) in [
         (connected_link as Ask, "SabmSent", UnnumberedKind::Sabm),
@@ -3623,7 +3620,6 @@ fn a_link_released_after_an_frmr_is_asked_for_again_on_the_answer_to_its_disc() 
 }
 
 #[test]
-#[ignore = "ukza-831.96.78: an FRMR before the peer has acknowledged anything still asks with SABM"]
 fn a_session_that_hangs_up_while_the_link_is_released_to_be_asked_for_again_is_let_go() {
     let mut ctx = test_ctx();
     let link = connected_link(&mut ctx);
@@ -3644,7 +3640,6 @@ fn a_session_that_hangs_up_while_the_link_is_released_to_be_asked_for_again_is_l
 }
 
 #[test]
-#[ignore = "ukza-831.96.78: an FRMR before the peer has acknowledged anything still asks with SABM"]
 fn a_link_released_after_an_frmr_whose_disc_goes_unanswered_is_given_up_at_n2() {
     let mut ctx = test_ctx();
     let link = connected_link(&mut ctx);
@@ -3667,7 +3662,6 @@ fn a_link_released_after_an_frmr_whose_disc_goes_unanswered_is_given_up_at_n2() 
 }
 
 #[test]
-#[ignore = "ukza-831.96.78: an FRMR before the peer has acknowledged anything still asks with SABM"]
 fn an_frmr_hands_out_what_the_peer_sent_before_the_link_is_asked_for_again() {
     let mut ctx = test_ctx();
     let link = connected_link(&mut ctx);
@@ -3689,7 +3683,6 @@ fn an_frmr_hands_out_what_the_peer_sent_before_the_link_is_asked_for_again() {
 }
 
 #[test]
-#[ignore = "ukza-831.96.78: an FRMR before the peer has acknowledged anything still asks with SABM"]
 fn a_link_asked_for_again_after_an_frmr_is_up_on_the_ua() {
     let mut ctx = test_ctx();
     let link = connected_link(&mut ctx);
@@ -3911,7 +3904,6 @@ fn heard(text: &'static [u8]) -> Indication {
 }
 
 #[test]
-#[ignore = "ukza-831.96.78: an FRMR before the peer has acknowledged anything still asks with SABM"]
 fn a_link_asked_for_again_after_an_frmr_is_started_over_at_the_far_end() {
     // B has heard no I frame from A when A, told FRMR, asks for the
     // link again.  B must start over, not answer a SABM as a copy of
@@ -3956,7 +3948,6 @@ fn a_link_asked_for_again_after_an_frmr_is_started_over_at_the_far_end() {
 /// RR ahead of the SABM tells it nothing; the same holds for any peer
 /// when that RR is lost.  A's session hears each of B's frames once.
 #[test]
-#[ignore = "ukza-831.96.78: B keeps its numbers on the SABM and sends \"one\" again"]
 fn after_an_frmr_a_peer_that_heard_only_our_unnumbered_frames_is_heard_once() {
     let (a, mut a_ctx, b, mut b_ctx) = b_has_sent_one();
     let (a, again) = a.handle(&mut a_ctx, Event::FrameReceived(frmr_response()));
@@ -4118,7 +4109,6 @@ fn frmred(link: Link, ctx: &mut LinkContext, text: &'static [u8]) -> (Link, Effe
 }
 
 #[test]
-#[ignore = "ukza-831.96.78: an FRMR before the peer has acknowledged anything still asks with SABM"]
 fn a_peer_that_frmrs_again_before_taking_anything_is_given_up_on() {
     let mut ctx = test_ctx().with_version(Version::V20);
     let link = called_v20(&mut ctx);

@@ -8,9 +8,9 @@
 
 use super::state::{
     Answered, Asked, Asking, AwaitingRelease, Busy, ConnectRequestResult, Connected, Dama,
-    Disconnected, Effects, ErrorCode, Indication, LinkContext, Refusal, Reply, Retry, RoundTrip,
-    SabmSent, SabmeRefused, SabmeSent, SabmeTried, Settling, TimerId, TimerRecovery, Timers,
-    Windows, XidAnswered, XidSent, XidSentT1Result, unasked_ua,
+    Disconnected, Effects, ErrorCode, Indication, LinkContext, Refusal, Released, Reply, Retry,
+    RoundTrip, SabmSent, SabmeRefused, SabmeSent, SabmeTried, Settling, TimerId, TimerRecovery,
+    Timers, Windows, XidAnswered, XidSent, XidSentT1Result, unasked_ua,
 };
 use super::{CommandResponse, ControlField, Frame, SupervisoryKind, UnnumberedKind};
 use bytes::Bytes;
@@ -35,6 +35,7 @@ fn asked(result: ConnectRequestResult) -> (Link, Effects) {
         ConnectRequestResult::Sabme(next, out) => (Link::SabmeSent(next), out),
         ConnectRequestResult::SabmeTried(next, out) => (Link::SabmeTried(next), out),
         ConnectRequestResult::SabmeRefused(next, out) => (Link::SabmeRefused(next), out),
+        ConnectRequestResult::Released(next, out) => (Link::AwaitingRelease(next), out),
         ConnectRequestResult::Refused(next, out) => (Link::Disconnected(next), out),
     }
 }
@@ -701,19 +702,12 @@ impl AwaitingRelease {
         match event {
             Event::FrameReceived(frame) => match frame.control {
                 ControlField::U {
-                    kind: UnnumberedKind::Ua,
+                    kind: UnnumberedKind::Ua | UnnumberedKind::Dm,
                     ..
-                } if frame.poll_final() => {
-                    let (next, out) = s.on_ua(ctx, &frame);
-                    (Link::Disconnected(next), out)
-                }
-                ControlField::U {
-                    kind: UnnumberedKind::Dm,
-                    ..
-                } if frame.poll_final() => {
-                    let (next, out) = s.on_dm(ctx, &frame);
-                    (Link::Disconnected(next), out)
-                }
+                } if frame.poll_final() => match s.released(ctx) {
+                    Released::Down(next, out) => (Link::Disconnected(next), out),
+                    Released::Recalled(result) => asked(result),
+                },
                 // A UA without F answers no DISC of ours, which went
                 // with P set: error D, and the wait goes on (C4.3).  A
                 // DM without F is sent unsolicited (6.3.6.3), and the
@@ -735,6 +729,10 @@ impl AwaitingRelease {
                 }
             },
             Event::T1Expired => retried(s.on_t1_expired(ctx), Link::AwaitingRelease),
+            Event::DisconnectRequest => (
+                Link::AwaitingRelease(s.on_disconnect_request()),
+                Effects::EMPTY,
+            ),
             event => unanswered(Link::AwaitingRelease(s), event),
         }
     }

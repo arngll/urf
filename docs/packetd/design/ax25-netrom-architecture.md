@@ -999,18 +999,37 @@ being outstanding on the new link.
 
 An FRMR on a link that is up, connected or recovering, is error K,
 and the link is asked for again from the top (C4.4b and C4.5b's
-establish data link, `Connected::on_frmr`): SABM at modulo 8 or
-SABME at 128, T3 stopped and T1 started, the new request's retry
-count at zero.  What the receive window held that the session had not
-taken is handed out first, as a DISC hands it out.  The UA that
-answers is the link confirmed a second time, which the link thread
-turns into a reset below.  It was ignored (ukza-831.96.24).  LinBPQ
-re-establishes the same way (`SDUFRM`), and Linux too
+establish data link, 6.5's resetting procedure, `Connected::on_frmr`):
+SABM at modulo 8 or SABME at 128, T3 stopped and T1 started, the new
+request's retry count at zero.  What the receive window held that the
+session had not taken is handed out first, as a DISC hands it out.
+The UA that answers is the link confirmed a second time, which the
+link thread turns into a reset below.  It was ignored (ukza-831.96.24).
+LinBPQ re-establishes the same way (`SDUFRM`), and Linux too
 (`ax25_std_in.c`, states 3 and 4).  JNOS2 does not, having folded the
 FRMR into the duplicate UA whose re-establishment it switched off to
 stop the firestorm its `lapb.c` describes; a duplicate UA here is
 error C and nothing else, so the two are not the same case.  The model
 has the transition as `PeerFrmrWhileConnected`.
+
+That SABM(E) goes only to a peer that has acknowledged an I frame of
+ours on the link (`Taken::Something`), which holds the link and starts
+over on it.  One that has not may take the SABM(E) for a copy of the
+first and keep its numbers, as LinBPQ does (see "A copy of the SABM(E)"
+below), so DISC goes instead, and once the peer answers it with UA or
+DM the link is asked for as a new one, both ends starting from zero
+(`AwaitingRelease::recall`, `AwaitingRelease::released`,
+ukza-831.96.78).  Every peer takes a DISC on an up link, LinBPQ in its
+FRMR state included (L2Code.c line 1100, ahead of every state check),
+and no peer keeps its numbers across one.  The cost is at the far
+end: its session hears a disconnect and a new connection where a
+reset would have left it in place, and a peer that called us, with
+nothing listening for a call back, answers the new SABM(E) with DM and
+the link is down.  LinBPQ closes its session on a reset anyway
+(`InformPartner` ahead of `L2SABM`, line 1291), so it sees no
+difference.  A session that hangs up meanwhile has the release
+confirmed and nothing asked for again, and N2 unanswered DISCs end the
+link with error H as they would any release.
 
 The link thread turns either reset -- error F, or the link
 confirmed a second time under a session -- into
@@ -3160,27 +3179,36 @@ acknowledged and sent nothing (ukza-831.57).  LinBPQ counts only an I
 frame, and that is too few: a peer that took our data, acknowledged
 it on arrival and was then told FRMR before its RR went out asked for
 the link again, had its SABM answered as a copy, and heard our data
-twice on the new link (ukza-831.96.77).  An RR counts too, and a link
-asked for again after an FRMR sends one at V(R) ahead of its SABM(E),
-so the far end knows it holds the link and starts over with it.
-LinBPQ does not count it: it sets `SESSACTIVE` only on an I frame
-(L2Code.c, `SDIFRM`, line 2547) and repeats the UA to a SABM while
-that is clear (lines 1283-1287), so a LinBPQ far end keeps its
-numbers when we ask for the link again before sending any I frame,
-and what it had sent us is delivered twice (ukza-831.96.78).  That
-stays a known limitation: no answer to it works without a
-LinBPQ-only trick or a hang-up.  `ax25_collision.tla` checks the rule
+twice on the new link (ukza-831.96.77).  An RR counts too.  LinBPQ
+does not count it: it sets `SESSACTIVE` only on an I frame (L2Code.c,
+`SDIFRM`, line 2547) and repeats the UA to a SABM while that is clear
+(lines 1283-1287), so a LinBPQ far end asked for the link again before
+it has had an I frame of ours keeps its numbers, and sends again what
+we had taken, which the session would hear twice.  An RR sent ahead
+of the SABM(E), which is how ukza told the far end it held the link
+until ukza-831.96.78, did not reach LinBPQ's rule, and reached no rule
+at all when it was lost.  So a link asked for again after an FRMR
+asks with SABM(E) only once the peer has acknowledged an I frame of
+ours, and otherwise releases the link with DISC and calls again, as
+the FRMR paragraph above has it; no station keeps its numbers across
+a DISC.  `link/tests.rs` has the peer that hears only the unnumbered
+frames, and the model has the rule as
+`AskedAgainOnlyWhenAcknowledged`, which
+`ax25_connected_frmr_unacknowledged.cfg`, asking at once, violates.
+`ax25_collision.tla` checks the rule
 as `NoStaleReset`, which fails without it
 (`ax25_collision_copies_reset.cfg`).  What a later reset does to
 copies from before it is not covered: the counts start again with the
 windows.
 
-In its own FRMR state LinBPQ is worse: it checks a SABM on an up link
+In its own FRMR state LinBPQ was worse: it checks a SABM on an up link
 (line 1249) before its FRMR
 state (line 1995): it answers UA, stays in that state and FRMRs our
 next I frame, and a link that asked for itself again on every FRMR
-would loop.  So a link asked for again after an FRMR remembers it
-(`Asking::after_frmr`, `Connected::reestablished`) until the peer
+would loop.  The DISC that now goes to a peer that has taken nothing
+of ours clears that state.  A link asked for again after an FRMR, by
+SABM(E) or by DISC and a new call, still remembers it
+(`Asking::after_frmr`, `Taken::NothingSinceFrmr`) until the peer
 acknowledges an I frame of ours on it, and an FRMR before then gives
 it up, as N2 expiries would: DISC goes, the session hears error K and
 then that the link failed (`Indication::Failed`, closed as a link

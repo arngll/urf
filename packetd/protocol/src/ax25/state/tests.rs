@@ -1228,22 +1228,11 @@ fn awaiting_t1_gives_up_at_n2() {
 // --- AwaitingRelease transitions ---
 
 #[test]
-fn awaiting_release_on_ua() {
+fn awaiting_release_answered_confirms_the_release() {
     let ctx = test_ctx();
-    let state = AwaitingRelease { retry_count: 0 };
-    let (next, effects) = state.on_ua(&ctx, &ua_frame());
-
-    assert_eq!(next, Disconnected);
-    assert_eq!(effects.timers, Timers::stop(TimerId::T1));
-    assert_eq!(effects.indications, vec![Indication::DisconnectConfirm]);
-}
-
-#[test]
-fn awaiting_release_on_dm() {
-    let ctx = test_ctx();
-    let state = AwaitingRelease { retry_count: 0 };
-    let (next, effects) = state.on_dm(&ctx, &dm_frame());
-
+    let Released::Down(next, effects) = AwaitingRelease::new().released(&ctx) else {
+        panic!("expected the release confirmed");
+    };
     assert_eq!(next, Disconnected);
     assert_eq!(effects.timers, Timers::stop(TimerId::T1));
     assert_eq!(effects.indications, vec![Indication::DisconnectConfirm]);
@@ -1253,7 +1242,7 @@ fn awaiting_release_on_dm() {
 fn awaiting_release_t1_retries() {
     let ctx = test_ctx();
     let t1 = ctx.timing.t1();
-    let state = AwaitingRelease { retry_count: 0 };
+    let state = AwaitingRelease::new();
     let result = state.on_t1_expired(&ctx);
 
     let Retry::Again(next, effects) = result else {
@@ -1279,6 +1268,7 @@ fn awaiting_release_t1_gives_up() {
     let ctx = test_ctx();
     let state = AwaitingRelease {
         retry_count: ctx.params.max_retries,
+        ..AwaitingRelease::new()
     };
     let result = state.on_t1_expired(&ctx);
 
@@ -2486,7 +2476,7 @@ fn connected_disconnect_request() {
     let conn = default_connected();
     let (state, effects) = conn.on_disconnect_request(&ctx);
 
-    assert_eq!(state, AwaitingRelease { retry_count: 0 });
+    assert_eq!(state, AwaitingRelease::new());
 
     // DISC command.
     let [ref disc] = effects.transmit[..] else {
