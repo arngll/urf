@@ -537,17 +537,14 @@ pub(crate) struct Attachment {
 /// Message status is represented as independent boolean attributes rather
 /// than a single overloaded character.  The display status (for BBS protocol
 /// compatibility) is computed by [`Header::status()`].
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Header {
     pub id: Id,
     pub msg_type: Type,
     pub from: Originator,
-    #[serde(flatten)]
     pub dst: Destination,
-    /// Bulletin ID for dup detection; a message has one once it is
-    /// proposed to a partner.
-    #[serde(with = "blank_or")]
-    pub bid: Option<Bid>,
+    /// Bulletin ID for dup detection.
+    pub bid: Bid,
     pub subject: String,
     pub body_length: usize,
     /// When the message was created.
@@ -557,19 +554,27 @@ pub(crate) struct Header {
     /// When all forward queue entries were cleared.
     pub forwarded_at: Option<Timestamp>,
     /// File attachments (empty for plain messages).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
 
     // -- Independent boolean attributes --
     /// Marked for deletion (reversible via unkill).
-    #[serde(default)]
     pub killed: bool,
     /// Sysop hold (reversible via unhold).
-    #[serde(default)]
     pub held: bool,
     /// NTS traffic confirmed delivered to final recipient.
-    #[serde(default)]
     pub delivered: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct New {
+    pub msg_type: Type,
+    pub from: Originator,
+    pub dst: Destination,
+    pub bid: Option<Bid>,
+    pub subject: String,
+    pub created: Timestamp,
+    pub attachments: Vec<Attachment>,
+    pub held: bool,
 }
 
 impl Header {
@@ -759,17 +764,7 @@ mod tests {
     use crate::test_util::who;
 
     fn personal(from: &str, to: &str) -> Header {
-        Header {
-            id: Id(1),
-            msg_type: Type::Personal,
-            from: from.into(),
-            dst: Destination::Station { to: to.into(), at: None },
-            bid: None,
-            subject: String::new(),
-            body_length: 0,
-            created: Timestamp::UNIX_EPOCH,
-            ..Default::default()
-        }
+        crate::test_util::header(1, Type::Personal, from, to, "", Timestamp::UNIX_EPOCH)
     }
 
     #[test]
@@ -888,35 +883,9 @@ mod tests {
     }
 
     #[test]
-    fn header_serde_roundtrip() {
-        let hdr = Header {
-            id: Id(42),
-            msg_type: Type::Personal,
-            from: "N7LEM".into(),
-            dst: Destination::Station { to: "VK2DOT".into(), at: None },
-            bid: None,
-            subject: "Hello".into(),
-            body_length: 12,
-            created: ts(1_700_000_000),
-            ..Default::default()
-        };
-        let json = serde_json::to_string(&hdr).unwrap();
-        assert_eq!(serde_json::from_str::<Header>(&json).unwrap(), hdr);
-    }
-
-    #[test]
     fn status_priority_order() {
-        let mut hdr = Header {
-            id: Id(1),
-            msg_type: Type::Personal,
-            from: "A".into(),
-            dst: Destination::Station { to: "B".into(), at: None },
-            bid: None,
-            subject: String::new(),
-            body_length: 0,
-            created: Timestamp::UNIX_EPOCH,
-            ..Default::default()
-        };
+        let mut hdr =
+            crate::test_util::header(1, Type::Personal, "A", "B", "", Timestamp::UNIX_EPOCH);
         assert_eq!(hdr.status(), Status::New);
         hdr.read_at = Some(ts(1_735_689_600));
         assert_eq!(hdr.status(), Status::Read);
@@ -939,81 +908,14 @@ mod tests {
     }
 
     #[test]
-    fn header_with_attachments() {
-        let hdr = Header {
-            id: Id(10),
-            msg_type: Type::Personal,
-            from: "N7LEM".into(),
-            dst: Destination::Station { to: "VK2DOT".into(), at: None },
-            bid: None,
-            subject: "With files".into(),
-            body_length: 50,
-            created: ts(1_700_000_000),
-            read_at: None,
-            forwarded_at: None,
-            attachments: vec![
-                Attachment { name: "doc.txt".into(), content_type: "text/plain".into(), size: 100 },
-                Attachment { name: "pic.png".into(), content_type: "image/png".into(), size: 2048 },
-            ],
-            killed: false,
-            held: false,
-            delivered: false,
-        };
-        let json = serde_json::to_string(&hdr).unwrap();
-        assert_eq!(serde_json::from_str::<Header>(&json).unwrap(), hdr);
-    }
-
-    #[test]
     fn header_read_and_forwarded() {
-        let hdr = Header {
-            id: Id(1),
-            msg_type: Type::Personal,
-            from: "A".into(),
-            dst: Destination::Station { to: "B".into(), at: None },
-            bid: None,
-            subject: String::new(),
-            body_length: 0,
-            created: Timestamp::UNIX_EPOCH,
-            read_at: Some(ts(1_735_689_600)),
-            forwarded_at: Some(ts(1_735_689_600)),
-            attachments: Vec::new(),
-            killed: false,
-            held: false,
-            delivered: false,
-        };
+        let mut hdr =
+            crate::test_util::header(1, Type::Personal, "A", "B", "", Timestamp::UNIX_EPOCH);
+        hdr.read_at = Some(ts(1_735_689_600));
+        hdr.forwarded_at = Some(ts(1_735_689_600));
         assert!(hdr.read());
         assert!(hdr.forwarded_at.is_some());
         assert_eq!(hdr.status(), Status::Forwarded);
-    }
-
-    #[test]
-    fn header_boolean_defaults() {
-        let json = r#"{"id":1,"msg_type":"P","from":"N7LEM","to":"VK2DOT","at":"","bid":"","subject":"Old","body_length":5,"created":"1970-01-01T00:00:00Z","read_at":null,"forwarded_at":null}"#;
-        let hdr: Header = serde_json::from_str(json).unwrap();
-        assert!(hdr.attachments.is_empty());
-        assert!(!hdr.read());
-        assert!(!hdr.killed);
-        assert!(!hdr.held);
-        assert!(!hdr.delivered);
-        assert_eq!(hdr.id, Id(1));
-        assert_eq!(hdr.status(), Status::New);
-    }
-
-    #[test]
-    fn empty_attachments_omitted() {
-        let hdr = Header {
-            id: Id(1),
-            msg_type: Type::Personal,
-            from: "A".into(),
-            dst: Destination::Station { to: "B".into(), at: None },
-            bid: None,
-            subject: String::new(),
-            body_length: 0,
-            created: Timestamp::UNIX_EPOCH,
-            ..Default::default()
-        };
-        let json = serde_json::to_string(&hdr).unwrap();
-        assert!(!json.contains("attachments"));
     }
 }
 
@@ -1056,11 +958,11 @@ mod selection_tests {
         );
     }
     #[test]
-    fn a_default_header_is_a_personal_message_with_nothing_filled_in() {
-        let header = Header::default();
-        assert_eq!(header.msg_type, Type::Personal);
-        assert_eq!(header.created, Timestamp::UNIX_EPOCH);
-        assert_eq!(header, Header { id: Id(0), ..Default::default() });
+    fn a_default_new_message_is_a_personal_message_with_nothing_filled_in() {
+        let new = New::default();
+        assert_eq!(new.msg_type, Type::Personal);
+        assert_eq!(new.created, Timestamp::UNIX_EPOCH);
+        assert_eq!(new.bid, None);
     }
     #[test]
     fn a_bid_is_the_partners_word_trimmed_or_nothing() {

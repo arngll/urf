@@ -764,8 +764,7 @@ mod tests {
         let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
         let w1aw_bbs = station::Id::parse("W1AW-1").unwrap();
-        let header = crate::test_util::header(
-            0,
+        let header = crate::test_util::new_message(
             message::Type::Personal,
             "N7LEM",
             "W1AW",
@@ -884,8 +883,7 @@ mod tests {
         );
         let local = messages
             .create_message(
-                crate::test_util::header(
-                    0,
+                crate::test_util::new_message(
                     message::Type::Personal,
                     "N7LEM",
                     "VK2DOT",
@@ -936,8 +934,7 @@ mod tests {
         );
         let waiting = messages
             .create_message(
-                crate::test_util::header(
-                    0,
+                crate::test_util::new_message(
                     message::Type::Personal,
                     "N7LEM",
                     "VK2DOT",
@@ -1139,8 +1136,7 @@ mod tests {
     ) {
         let reply = messages
             .create_message(
-                crate::test_util::header(
-                    0,
+                crate::test_util::new_message(
                     message::Type::Personal,
                     "KD8QQQ",
                     to,
@@ -1265,14 +1261,11 @@ mod tests {
         );
 
         // Create a message and enqueue it for W1AW.
-        let hdr = message::Header {
-            id: message::Id(0),
+        let hdr = message::New {
             msg_type: message::Type::Bulletin,
             from: "N7LEM".into(),
             dst: crate::test_util::station("WX", "WW"),
-            bid: None,
             subject: "Test".into(),
-            body_length: 4,
             created: Timestamp::UNIX_EPOCH,
             ..Default::default()
         };

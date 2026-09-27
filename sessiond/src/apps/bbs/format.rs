@@ -134,11 +134,15 @@ mod tests {
     fn a_message_says_whom_it_is_to_and_at_which_bbs_with_nothing_after() {
         let read = |at: &str| {
             let header = message::Header {
-                id: message::Id(1),
-                from: "KD8XYZ".into(),
                 dst: crate::test_util::station("KD8QQQ", at),
-                subject: "Hi".into(),
-                ..Default::default()
+                ..crate::test_util::header(
+                    1,
+                    message::Type::Personal,
+                    "KD8XYZ",
+                    "KD8QQQ",
+                    "Hi",
+                    jiff::Timestamp::UNIX_EPOCH,
+                )
             };
             format_message(&Read::Message(Box::new(super::super::controller::MessageContent {
                 header,

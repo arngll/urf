@@ -250,8 +250,7 @@ mod tests {
         let stored = ts
             .messages
             .create_message(
-                crate::test_util::header(
-                    1,
+                crate::test_util::new_message(
                     message::Type::Personal,
                     "VK2DOT",
                     "N7LEM",

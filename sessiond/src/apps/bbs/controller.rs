@@ -479,21 +479,15 @@ impl Bbs {
             FilterResult::Accept => false,
         };
 
-        let header = message::Header {
-            id: message::Id(0),
+        let header = message::New {
             msg_type,
             from: self.operator.as_str().into(),
             dst,
             bid,
             subject,
-            body_length: body.len(),
             created: now,
-            read_at: None,
-            forwarded_at: None,
             attachments: attachments.iter().map(crate::mail::Attachment::descriptor).collect(),
-            killed: false,
             held,
-            delivered: false,
         };
 
         let id = if attachments.is_empty() {

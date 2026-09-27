@@ -714,7 +714,14 @@ mod tests {
     }
 
     fn create_message(ts: &crate::apps::test_helpers::TestStation) -> message::Id {
-        ts.messages.create_message(test_header(0, "N7LEM", "W1AW", "Clock"), "text").unwrap()
+        let new = crate::test_util::new_message(
+            message::Type::Personal,
+            "N7LEM",
+            "W1AW",
+            "Clock",
+            jiff::Timestamp::constant(1_700_000_000, 0),
+        );
+        ts.messages.create_message(new, "text").unwrap()
     }
 
     fn read_at(

@@ -17,8 +17,7 @@ fn webmail_station(
 ) -> (crate::apps::test_helpers::TestStation, Router, String) {
     let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
     let header = |msg_type, to: &str, subject: &str| {
-        let mut header = crate::test_util::header(
-            0,
+        let mut header = crate::test_util::new_message(
             msg_type,
             "N7LEM",
             to,

@@ -209,7 +209,7 @@ impl HousekeepingConfig {
 
 pub(crate) struct Expiry {
     pub ids: Vec<message::Id>,
-    pub non_delivery_reports: Vec<(message::Header, String)>,
+    pub non_delivery_reports: Vec<(message::New, String)>,
 }
 
 pub(crate) fn expire(
@@ -232,7 +232,7 @@ pub(crate) fn expire(
     expiry
 }
 
-fn non_delivery_report(h: &message::Header, now: Timestamp) -> (message::Header, String) {
+fn non_delivery_report(h: &message::Header, now: Timestamp) -> (message::New, String) {
     let body = format!(
         "Non-delivery report:\n\
          Your message #{} to {} was not delivered.\n\

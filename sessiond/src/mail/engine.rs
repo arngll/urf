@@ -223,7 +223,7 @@ impl ForwardEngine {
                 from: header.from.clone(),
                 to: to.clone(),
                 at_bbs: at.clone().or_else(|| message::At::new(remote.operator().as_str())),
-                bid: header.bid.clone().ok_or(StoreError::NoBid(msg_id))?,
+                bid: header.bid.clone(),
                 size: body.len(),
             };
 
@@ -313,21 +313,15 @@ impl ForwardEngine {
             log::info!("Forwarded message from {from} to {dst} held: {why}");
         }
 
-        let header = message::Header {
-            id: message::Id(0),
+        let header = message::New {
             msg_type,
             from,
             dst,
             bid,
             subject,
-            body_length: body.len(),
             created: now,
-            read_at: None,
-            forwarded_at: None,
             attachments: attachments.iter().map(Attachment::descriptor).collect(),
-            killed: false,
             held: hold.is_some(),
-            delivered: false,
         };
 
         let id = if attachments.is_empty() {

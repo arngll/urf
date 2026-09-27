@@ -67,15 +67,15 @@ mod tests {
 
     fn make_header(id: message::Id, category: &str) -> message::Header {
         message::Header {
-            id,
-            msg_type: message::Type::Bulletin,
-            from: "N7LEM".into(),
-            dst: crate::test_util::station(category, ""),
-            bid: None,
-            subject: "Weather Report".into(),
             body_length: 120,
-            created: jiff::Timestamp::from_second(1_700_000_000).unwrap(),
-            ..Default::default()
+            ..crate::test_util::header(
+                id.0,
+                message::Type::Bulletin,
+                "N7LEM",
+                category,
+                "Weather Report",
+                jiff::Timestamp::from_second(1_700_000_000).unwrap(),
+            )
         }
     }
 

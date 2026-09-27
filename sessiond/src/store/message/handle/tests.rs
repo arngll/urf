@@ -12,14 +12,15 @@ fn test_store() -> Handle {
     Handle::open(Path::new(":memory:"), &crate::test_util::test_call()).unwrap()
 }
 
-fn make_header(to: &str, mt: message::Type) -> message::Header {
-    crate::test_util::header(0, mt, "N7LEM", to, "Test", Timestamp::constant(1_700_000_000, 0))
+fn make_message(to: &str, mt: message::Type) -> message::New {
+    crate::test_util::new_message(mt, "N7LEM", to, "Test", Timestamp::constant(1_700_000_000, 0))
 }
 
 #[test]
 fn new_message_all_attrs_false() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
+    let id =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     let h = store.get_header(id).unwrap().unwrap();
     assert!(!h.read());
     assert!(!h.killed);
@@ -32,7 +33,7 @@ fn new_message_all_attrs_false() {
 #[test]
 fn a_second_message_with_the_same_bid_is_refused_and_nothing_is_written() {
     let store = test_store();
-    let mut header = make_header("WX", message::Type::Bulletin);
+    let mut header = make_message("WX", message::Type::Bulletin);
     header.bid = crate::types::message::Bid::new("1_N7LEM");
     let first = store.create_message(header.clone(), "first").unwrap();
 
@@ -41,7 +42,7 @@ fn a_second_message_with_the_same_bid_is_refused_and_nothing_is_written() {
     assert_eq!(err.to_string(), "duplicate BID: 1_N7LEM");
     assert!(matches!(err, StoreError::DuplicateBid(bid) if bid.as_str() == "1_N7LEM"));
     assert_eq!(store.message_count().unwrap(), 1);
-    let mut again = make_header("WX", message::Type::Bulletin);
+    let mut again = make_message("WX", message::Type::Bulletin);
     again.bid = crate::types::message::Bid::new("2_N7LEM");
     assert_eq!(store.create_message(again, "third").unwrap(), message::Id(first.0 + 1));
 }
@@ -49,7 +50,8 @@ fn a_second_message_with_the_same_bid_is_refused_and_nothing_is_written() {
 #[test]
 fn mark_read_sets_read() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
+    let id =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     store.mark_read(id, at(1000)).unwrap();
     let h = store.get_header(id).unwrap().unwrap();
     assert!(h.read());
@@ -60,7 +62,7 @@ fn mark_read_sets_read() {
 #[test]
 fn mark_delivered_sets_delivered() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Traffic), "nts").unwrap();
+    let id = store.create_message(make_message("VK2DOT", message::Type::Traffic), "nts").unwrap();
     store.mark_delivered(id).unwrap();
     let h = store.get_header(id).unwrap().unwrap();
     assert!(h.delivered);
@@ -70,7 +72,8 @@ fn mark_delivered_sets_delivered() {
 #[test]
 fn kill_sets_killed() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
+    let id =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     store.kill_message(id).unwrap();
     let h = store.get_header(id).unwrap().unwrap();
     assert!(h.killed);
@@ -80,7 +83,8 @@ fn kill_sets_killed() {
 #[test]
 fn unkill_clears_killed() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
+    let id =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     store.kill_message(id).unwrap();
     assert!(store.get_header(id).unwrap().unwrap().killed);
     store.unkill_message(id).unwrap();
@@ -92,7 +96,8 @@ fn unkill_clears_killed() {
 #[test]
 fn hold_and_unhold() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
+    let id =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     store.hold_message(id).unwrap();
     assert!(store.get_header(id).unwrap().unwrap().held);
     assert_eq!(store.get_header(id).unwrap().unwrap().status(), message::Status::Held);
@@ -104,7 +109,8 @@ fn hold_and_unhold() {
 #[test]
 fn unhold_preserves_read() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
+    let id =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     store.mark_read(id, at(1000)).unwrap();
     store.hold_message(id).unwrap();
     store.unhold_message(id).unwrap();
@@ -116,7 +122,8 @@ fn unhold_preserves_read() {
 #[test]
 fn confirm_sent_sets_forwarded_at() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
+    let id =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r = remote("W1AW");
     store.enqueue_for_remotes(id, vec![r.clone()], at(500)).unwrap();
     store.confirm_sent(id, &r, at(2000)).unwrap();
@@ -128,7 +135,8 @@ fn confirm_sent_sets_forwarded_at() {
 #[test]
 fn read_and_forwarded_both_tracked() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
+    let id =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r = remote("W1AW");
     store.enqueue_for_remotes(id, vec![r.clone()], at(500)).unwrap();
     store.mark_read(id, at(1000)).unwrap();
@@ -143,7 +151,8 @@ fn read_and_forwarded_both_tracked() {
 #[test]
 fn killed_message_excluded_from_lists() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
+    let id =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     store.kill_message(id).unwrap();
     let list = store.list_for_user(&crate::test_util::who("VK2DOT"), message::Id(0), 100).unwrap();
     assert!(list.is_empty());
@@ -183,8 +192,8 @@ fn an_older_store_keeps_its_read_messages_read_when_the_flag_column_goes() {
 #[test]
 fn count_new_for_counts_the_unread() {
     let store = test_store();
-    let id1 = store.create_message(make_header("VK2DOT", message::Type::Personal), "a").unwrap();
-    let _id2 = store.create_message(make_header("VK2DOT", message::Type::Personal), "b").unwrap();
+    let id1 = store.create_message(make_message("VK2DOT", message::Type::Personal), "a").unwrap();
+    let _id2 = store.create_message(make_message("VK2DOT", message::Type::Personal), "b").unwrap();
     assert_eq!(store.count_new_for(&crate::test_util::who("VK2DOT")).unwrap(), 2);
     store.mark_read(id1, at(1000)).unwrap();
     assert_eq!(store.count_new_for(&crate::test_util::who("VK2DOT")).unwrap(), 1);
@@ -196,7 +205,8 @@ fn corrupt_msg_type_returns_error() {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("test.db");
     let store = Handle::open(&db_path, &crate::test_util::test_call()).unwrap();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
+    let id =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
 
     // Corrupt via a second connection.
     let conn = Connection::open(&db_path).unwrap();
@@ -216,7 +226,8 @@ fn corrupt_msg_type_returns_error() {
 #[test]
 fn purge_killed_removes_messages() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
+    let id =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     store.kill_message(id).unwrap();
     let (purged, _) = store.run_housekeeping(SignedDuration::from_hours(24), at(3000)).unwrap();
     assert_eq!(purged, vec![id]);
@@ -233,7 +244,8 @@ fn remote(call: &str) -> station::Id {
 #[test]
 fn enqueue_and_pending() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
+    let id =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
     let r2 = remote("VK2DOT");
     store.enqueue_for_remotes(id, vec![r1.clone(), r2.clone()], at(500)).unwrap();
@@ -246,7 +258,8 @@ fn enqueue_and_pending() {
 #[test]
 fn confirm_sent_last_sets_forwarded_at() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
+    let id =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
     let r2 = remote("VK2DOT");
     store.enqueue_for_remotes(id, vec![r1.clone(), r2.clone()], at(500)).unwrap();
@@ -263,7 +276,8 @@ fn confirm_sent_last_sets_forwarded_at() {
 #[test]
 fn confirm_sent_not_last_keeps_null() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
+    let id =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
     let r2 = remote("VK2DOT");
     store.enqueue_for_remotes(id, vec![r1.clone(), r2.clone()], at(500)).unwrap();
@@ -275,7 +289,8 @@ fn confirm_sent_not_last_keeps_null() {
 #[test]
 fn confirm_sent_killed_no_forwarded_at() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
+    let id =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
     store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
 
@@ -288,7 +303,7 @@ fn confirm_sent_killed_no_forwarded_at() {
 #[test]
 fn confirm_sent_delivered_no_forwarded_at() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Traffic), "nts").unwrap();
+    let id = store.create_message(make_message("VK2DOT", message::Type::Traffic), "nts").unwrap();
     let r1 = remote("W1AW");
     store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
 
@@ -301,7 +316,8 @@ fn confirm_sent_delivered_no_forwarded_at() {
 #[test]
 fn pending_excludes_killed() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
+    let id =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
     store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
     assert_eq!(store.pending_for_remote(&r1).unwrap(), vec![id]);
@@ -313,7 +329,8 @@ fn pending_excludes_killed() {
 #[test]
 fn pending_excludes_held() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
+    let id =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
     store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
     assert_eq!(store.pending_for_remote(&r1).unwrap(), vec![id]);
@@ -325,7 +342,7 @@ fn pending_excludes_held() {
 #[test]
 fn pending_excludes_delivered() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Traffic), "nts").unwrap();
+    let id = store.create_message(make_message("VK2DOT", message::Type::Traffic), "nts").unwrap();
     let r1 = remote("W1AW");
     store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
     assert_eq!(store.pending_for_remote(&r1).unwrap(), vec![id]);
@@ -337,7 +354,8 @@ fn pending_excludes_delivered() {
 #[test]
 fn unkill_restores_pending() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
+    let id =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
     store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
 
@@ -351,7 +369,8 @@ fn unkill_restores_pending() {
 #[test]
 fn unhold_restores_pending() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
+    let id =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
     store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
 
@@ -365,7 +384,8 @@ fn unhold_restores_pending() {
 #[test]
 fn confirm_sent_idempotent() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
+    let id =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
     store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
 
@@ -379,7 +399,8 @@ fn confirm_sent_idempotent() {
 #[test]
 fn read_does_not_affect_queue() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
+    let id =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
     let r2 = remote("VK2DOT");
     store.enqueue_for_remotes(id, vec![r1.clone(), r2.clone()], at(500)).unwrap();
@@ -393,7 +414,8 @@ fn read_does_not_affect_queue() {
 #[test]
 fn purge_deletes_queue_entries() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
+    let id =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
     store.enqueue_for_remotes(id, vec![r1.clone()], at(500)).unwrap();
 
@@ -412,7 +434,7 @@ fn purge_deletes_queue_entries() {
 #[test]
 fn d_command_marks_delivered() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Traffic), "nts").unwrap();
+    let id = store.create_message(make_message("VK2DOT", message::Type::Traffic), "nts").unwrap();
     let h = store.get_header(id).unwrap().unwrap();
     assert!(!h.delivered);
     assert_eq!(h.status(), message::Status::New);
@@ -430,7 +452,8 @@ fn d_command_marks_delivered() {
 #[test]
 fn full_lifecycle() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "hello").unwrap();
+    let id =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     let r1 = remote("W1AW");
     let r2 = remote("VK3XYZ");
 
@@ -464,8 +487,7 @@ fn full_lifecycle() {
 #[test]
 fn the_body_length_is_the_length_of_the_body_the_store_was_given() {
     let store = test_store();
-    let mut header = make_header("VK2DOT", message::Type::Personal);
-    header.body_length = 0;
+    let header = make_message("VK2DOT", message::Type::Personal);
     let id = store.create_message(header, "hello").unwrap();
     assert_eq!(store.get_header(id).unwrap().unwrap().body_length, 5);
     let listed =
@@ -478,7 +500,7 @@ fn an_email_destination_is_stored_with_no_to_and_the_address_at() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("messages.db");
     let store = Handle::open(&path, &crate::test_util::test_call()).unwrap();
-    let mut header = make_header("", message::Type::Personal);
+    let mut header = make_message("", message::Type::Personal);
     header.dst = message::Destination::Email("John.Doe@Example.com".parse().unwrap());
     let id = store.create_message(header.clone(), "hi").unwrap();
 
@@ -500,10 +522,10 @@ fn a_row_with_an_address_in_to_or_at_reads_as_an_email_destination() {
     Connection::open(&path)
         .unwrap()
         .execute_batch(
-            "INSERT INTO message_headers (id, msg_type, from_call, to_call, at_bbs, created) VALUES \
-                 (1, 'P', 'W1AW', 'USER@EXAMPLE.COM', '', '2023-11-14T22:13:20Z'), \
-                 (2, 'P', 'W1AW', 'N7LEM', 'OPERATOR@EXAMPLE.NET', '2023-11-14T22:13:20Z'), \
-                 (3, 'P', 'W1AW', 'N7LEM', 'NOAM', '2023-11-14T22:13:20Z');",
+            "INSERT INTO message_headers (id, msg_type, from_call, to_call, at_bbs, bid, created) VALUES \
+                 (1, 'P', 'W1AW', 'USER@EXAMPLE.COM', '', '1_N7LEM', '2023-11-14T22:13:20Z'), \
+                 (2, 'P', 'W1AW', 'N7LEM', 'OPERATOR@EXAMPLE.NET', '2_N7LEM', '2023-11-14T22:13:20Z'), \
+                 (3, 'P', 'W1AW', 'N7LEM', 'NOAM', '3_N7LEM', '2023-11-14T22:13:20Z');",
         )
         .unwrap();
 
@@ -521,8 +543,8 @@ fn a_row_with_an_address_in_to_or_at_reads_as_an_email_destination() {
 #[test]
 fn a_message_stored_without_a_bid_is_given_its_number_and_our_call_and_the_bid_is_known() {
     let store = test_store();
-    let id = store.create_message(make_header("VK2DOT", message::Type::Personal), "a").unwrap();
-    assert_eq!(store.get_header(id).unwrap().unwrap().bid, message::Bid::new("1_N7LEM"));
+    let id = store.create_message(make_message("VK2DOT", message::Type::Personal), "a").unwrap();
+    assert_eq!(store.get_header(id).unwrap().unwrap().bid.as_str(), "1_N7LEM");
     assert!(store.has_bid(&message::Bid::new("1_N7LEM").unwrap()).unwrap());
 }
 
@@ -531,9 +553,9 @@ fn a_store_that_has_messages_without_bids_gives_each_one_when_it_opens() {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("test.db");
     let store = Handle::open(&db_path, &crate::test_util::test_call()).unwrap();
-    let mut named = make_header("WX", message::Type::Bulletin);
+    let mut named = make_message("WX", message::Type::Bulletin);
     named.bid = message::Bid::new("5_W1AW");
-    store.create_message(make_header("VK2DOT", message::Type::Personal), "a").unwrap();
+    store.create_message(make_message("VK2DOT", message::Type::Personal), "a").unwrap();
     store.create_message(named, "b").unwrap();
     drop(store);
     let conn = Connection::open(&db_path).unwrap();
@@ -545,7 +567,7 @@ fn a_store_that_has_messages_without_bids_gives_each_one_when_it_opens() {
 
     let store = Handle::open(&db_path, &crate::test_util::test_call()).unwrap();
     let bid = |id| store.get_header(message::Id(id)).unwrap().unwrap().bid;
-    assert_eq!((bid(1), bid(2)), (message::Bid::new("1_N7LEM"), message::Bid::new("5_W1AW")));
+    assert_eq!((bid(1).as_str(), bid(2).as_str()), ("1_N7LEM", "5_W1AW"));
     assert!(store.has_bid(&message::Bid::new("1_N7LEM").unwrap()).unwrap());
     let without: i64 = conn
         .query_row("SELECT COUNT(*) FROM message_headers WHERE bid = ''", [], |row| row.get(0))
@@ -554,11 +576,30 @@ fn a_store_that_has_messages_without_bids_gives_each_one_when_it_opens() {
 }
 
 #[test]
+fn a_stored_row_whose_bid_is_blank_is_refused_as_corrupt() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("test.db");
+    let store = Handle::open(&db_path, &crate::test_util::test_call()).unwrap();
+    let id = store.create_message(make_message("VK2DOT", message::Type::Personal), "a").unwrap();
+    Connection::open(&db_path)
+        .unwrap()
+        .execute_batch("UPDATE message_headers SET bid = '' WHERE id = 1")
+        .unwrap();
+
+    let err = store.get_header(id).unwrap_err();
+
+    assert_eq!(
+        err.to_string(),
+        "database: Conversion error from type Text at index: 0, message 1 has no BID"
+    );
+}
+
+#[test]
 fn a_reroute_takes_back_what_was_routed_and_not_sent_and_leaves_the_rest() {
     let store = test_store();
     let old = station::Id::parse("N0OLD").unwrap();
     let create =
-        || store.create_message(make_header("VK2DOT", message::Type::Personal), "a").unwrap();
+        || store.create_message(make_message("VK2DOT", message::Type::Personal), "a").unwrap();
     let (queued, sent, killed, delivered, never, local) =
         (create(), create(), create(), create(), create(), create());
     for id in [queued, sent, killed] {

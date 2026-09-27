@@ -104,14 +104,11 @@ fn seed_message(
     subject: &str,
     body: &str,
 ) -> message::Id {
-    let hdr = message::Header {
-        id: message::Id(0),
+    let hdr = message::New {
         msg_type,
         from: from.into(),
         dst: crate::test_util::station(to, at),
-        bid: None,
         subject: subject.to_string(),
-        body_length: body.len(),
         created: Timestamp::now(),
         ..Default::default()
     };
@@ -726,8 +723,7 @@ async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
 async fn a_reply_to_an_email_sender_goes_to_the_address_as_written() {
     let (mut bbs, messages) = test_bbs("K1ABC");
     let from = "SMTP:john.wiseman@ntlworld.com";
-    let header = crate::test_util::header(
-        0,
+    let header = crate::test_util::new_message(
         message::Type::Personal,
         from,
         "K1ABC",
@@ -872,7 +868,7 @@ async fn the_bbs_stamps_and_ages_messages_by_the_clock_it_is_given() {
     let (mut bbs, messages) = test_bbs("K1ABC");
     let old = messages
         .create_message(
-            message::Header {
+            message::New {
                 msg_type: message::Type::Personal,
                 from: "W1AW".into(),
                 dst: crate::test_util::station("K1ABC", ""),

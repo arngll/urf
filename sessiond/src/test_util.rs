@@ -64,8 +64,33 @@ pub(crate) fn header(
     subject: &str,
     created: jiff::Timestamp,
 ) -> crate::types::message::Header {
+    let id = crate::types::message::Id(id);
     crate::types::message::Header {
-        id: crate::types::message::Id(id),
+        id,
+        msg_type,
+        from: from.into(),
+        dst: station(to, ""),
+        bid: crate::types::message::Bid::assigned(id, &test_call()),
+        subject: subject.into(),
+        body_length: 0,
+        created,
+        read_at: None,
+        forwarded_at: None,
+        attachments: Vec::new(),
+        killed: false,
+        held: false,
+        delivered: false,
+    }
+}
+
+pub(crate) fn new_message(
+    msg_type: crate::types::message::Type,
+    from: &str,
+    to: &str,
+    subject: &str,
+    created: jiff::Timestamp,
+) -> crate::types::message::New {
+    crate::types::message::New {
         msg_type,
         from: from.into(),
         dst: station(to, ""),

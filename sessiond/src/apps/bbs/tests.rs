@@ -260,12 +260,11 @@ async fn a_reply_takes_the_home_bbs_the_white_pages_give_the_sender() {
     placed_by_the_white_pages(&t, "VK2DOT", "VK2AAA");
     t.messages
         .create_message(
-            message::Header {
+            message::New {
                 msg_type: message::Type::Personal,
                 from: "VK2DOT".into(),
                 dst: crate::test_util::station("N7LEM", ""),
                 subject: "Hello".into(),
-                body_length: 2,
                 ..Default::default()
             },
             "Hi",
@@ -528,14 +527,11 @@ async fn reading_someone_elses_message_is_refused_in_words() {
         message_store::Handle::open(Path::new(":memory:"), &crate::test_util::test_call()).unwrap();
     let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
     let wp = wp::Handle::open(Path::new(":memory:")).unwrap();
-    let hdr = message::Header {
-        id: message::Id(0),
+    let hdr = message::New {
         msg_type: message::Type::Personal,
         from: "W1AW".into(),
         dst: crate::test_util::station("K1ABC", ""),
-        bid: None,
         subject: "Theirs".into(),
-        body_length: 6,
         created: jiff::Timestamp::UNIX_EPOCH,
         ..Default::default()
     };

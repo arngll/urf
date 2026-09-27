@@ -169,6 +169,16 @@ mod tests {
         header
     }
 
+    fn make_message(
+        msg_type: Type,
+        from: &str,
+        to: &str,
+        subject: &str,
+    ) -> crate::types::message::New {
+        let created = Timestamp::constant(1_709_568_000, 0);
+        crate::test_util::new_message(msg_type, from, to, subject, created)
+    }
+
     #[test]
     fn header_beacon_single_message() {
         let headers = vec![make_header(42, Type::Personal, "G8BPQ", "M0ABC", "Test msg")];
@@ -299,11 +309,9 @@ mod tests {
             &crate::test_util::test_call(),
         )
         .unwrap();
+        store.create_message(make_message(Type::Bulletin, "N7LEM", "WX", "Storm"), "rain").unwrap();
         store
-            .create_message(make_header(0, Type::Bulletin, "N7LEM", "WX", "Storm"), "rain")
-            .unwrap();
-        store
-            .create_message(make_header(0, Type::Personal, "N7LEM", "K1ABC", "Hi"), "hello")
+            .create_message(make_message(Type::Personal, "N7LEM", "K1ABC", "Hi"), "hello")
             .unwrap();
         let (sent, mut heard) = tokio::sync::mpsc::unbounded_channel();
         let config = MailBeaconConfig {
@@ -345,7 +353,7 @@ mod tests {
         )
         .unwrap();
         store
-            .create_message(make_header(0, Type::Personal, "N7LEM", "K1ABC", "Hi"), "hello")
+            .create_message(make_message(Type::Personal, "N7LEM", "K1ABC", "Hi"), "hello")
             .unwrap();
         let (sent, mut heard) = tokio::sync::mpsc::unbounded_channel();
         let config = MailBeaconConfig {

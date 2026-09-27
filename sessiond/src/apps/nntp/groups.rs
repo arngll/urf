@@ -73,20 +73,8 @@ mod tests {
     #[test]
     fn only_a_live_bulletin_is_an_article() {
         let header = |msg_type, killed| message::Header {
-            id: message::Id(1),
-            msg_type,
-            from: "W1AW".into(),
-            dst: crate::test_util::station("WX", ""),
-            bid: None,
-            subject: String::new(),
-            body_length: 0,
-            created: jiff::Timestamp::UNIX_EPOCH,
-            read_at: None,
-            forwarded_at: None,
-            attachments: Vec::new(),
             killed,
-            held: false,
-            delivered: false,
+            ..crate::test_util::header(1, msg_type, "W1AW", "WX", "", jiff::Timestamp::UNIX_EPOCH)
         };
         assert_eq!(category(&header(message::Type::Bulletin, false)), Some(&"WX".into()));
         assert_eq!(category(&header(message::Type::Bulletin, true)), None);
@@ -94,31 +82,25 @@ mod tests {
         assert_eq!(category(&header(message::Type::Traffic, false)), None);
     }
     fn make_bulletin(id: message::Id, category: &str) -> message::Header {
-        message::Header {
-            id,
-            msg_type: message::Type::Bulletin,
-            from: "N7LEM".into(),
-            dst: crate::test_util::station(category, ""),
-            bid: None,
-            subject: "Test".into(),
-            body_length: 0,
-            created: jiff::Timestamp::UNIX_EPOCH,
-            ..Default::default()
-        }
+        crate::test_util::header(
+            id.0,
+            message::Type::Bulletin,
+            "N7LEM",
+            category,
+            "Test",
+            jiff::Timestamp::UNIX_EPOCH,
+        )
     }
 
     fn make_personal(id: message::Id) -> message::Header {
-        message::Header {
-            id,
-            msg_type: message::Type::Personal,
-            from: "N7LEM".into(),
-            dst: crate::test_util::station("VK2DOT", ""),
-            bid: None,
-            subject: "Test".into(),
-            body_length: 0,
-            created: jiff::Timestamp::UNIX_EPOCH,
-            ..Default::default()
-        }
+        crate::test_util::header(
+            id.0,
+            message::Type::Personal,
+            "N7LEM",
+            "VK2DOT",
+            "Test",
+            jiff::Timestamp::UNIX_EPOCH,
+        )
     }
 
     #[test]

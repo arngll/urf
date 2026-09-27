@@ -243,6 +243,15 @@ mod tests {
             jiff::Timestamp::constant(1_700_000_000, 0),
         )
     }
+    fn test_message(from: &str, to: &str, subject: &str) -> message::New {
+        crate::test_util::new_message(
+            message::Type::Personal,
+            from,
+            to,
+            subject,
+            jiff::Timestamp::constant(1_700_000_000, 0),
+        )
+    }
 
     fn test_msg(id: u32) -> MailboxMessage {
         MailboxMessage {
@@ -442,7 +451,7 @@ mod tests {
         )
         .unwrap();
 
-        let hdr = test_header(0, "W1AW", "N7LEM", "Hello");
+        let hdr = test_message("W1AW", "N7LEM", "Hello");
         store.create_message(hdr, "body text").unwrap();
 
         let msgs = load_mailbox(&store, &who("N7LEM"), &Mailbox::Inbox).unwrap();
@@ -452,7 +461,6 @@ mod tests {
                 uid: NonZeroU32::MIN,
                 header: message::Header {
                     body_length: 9,
-                    bid: message::Bid::new("1_N7LEM"),
                     ..test_header(1, "W1AW", "N7LEM", "Hello")
                 },
                 deleted: false,
@@ -468,7 +476,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut hdr = test_header(0, "W1AW", "WX", "Weather report");
+        let mut hdr = test_message("W1AW", "WX", "Weather report");
         hdr.msg_type = message::Type::Bulletin;
         store.create_message(hdr, "wx data").unwrap();
 
@@ -480,7 +488,6 @@ mod tests {
                 header: message::Header {
                     msg_type: message::Type::Bulletin,
                     body_length: 7,
-                    bid: message::Bid::new("1_N7LEM"),
                     ..test_header(1, "W1AW", "WX", "Weather report")
                 },
                 deleted: false,
@@ -507,11 +514,11 @@ mod tests {
         )
         .unwrap();
 
-        let mut hdr = test_header(0, "W1AW", "WX", "Weather");
+        let mut hdr = test_message("W1AW", "WX", "Weather");
         hdr.msg_type = message::Type::Bulletin;
         store.create_message(hdr, "wx").unwrap();
 
-        let mut hdr = test_header(0, "W1AW", "DX", "DX spot");
+        let mut hdr = test_message("W1AW", "DX", "DX spot");
         hdr.msg_type = message::Type::Bulletin;
         store.create_message(hdr, "dx").unwrap();
 

@@ -340,7 +340,7 @@ mod tests {
         conn.post("WX".into(), "Clock".into(), "A bulletin".into(), "W1AW".into()).await.unwrap();
         let headers = ts.messages.all_headers().unwrap();
         assert_eq!(headers.len(), 1);
-        assert_eq!(headers[0].bid.as_ref().unwrap().as_str(), "N7LEM_NNTP_1700000000500");
+        assert_eq!(headers[0].bid.as_str(), "N7LEM_NNTP_1700000000500");
     }
 
     #[test]

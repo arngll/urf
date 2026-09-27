@@ -153,13 +153,12 @@ pub(crate) fn broadcast_message(
     to: &config::WpAddress,
     body: &str,
     now: Timestamp,
-) -> (message::Header, String) {
-    let header = message::Header {
+) -> (message::New, String) {
+    let header = message::New {
         msg_type: message::Type::Bulletin,
         from: from.into(),
         dst: message::Destination::Station { to: to.to.clone(), at: to.at.clone() },
         subject: "WP Update".into(),
-        body_length: body.len(),
         created: now,
         ..Default::default()
     };
@@ -420,12 +419,11 @@ mod tests {
 
         assert_eq!(
             header,
-            message::Header {
+            message::New {
                 msg_type: message::Type::Bulletin,
                 from: "N7LEM".into(),
                 dst: crate::test_util::station("WP", "W1AW"),
                 subject: "WP Update".into(),
-                body_length: body.len(),
                 created: ts(1000),
                 ..Default::default()
             }

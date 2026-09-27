@@ -23,11 +23,11 @@ impl Address {
         }
     }
 
-    pub(crate) fn housekeeping(&self, said: &str, now: Timestamp) -> (message::Header, String) {
+    pub(crate) fn housekeeping(&self, said: &str, now: Timestamp) -> (message::New, String) {
         self.notice("Housekeeping".to_owned(), said.to_owned(), now)
     }
 
-    fn notice(&self, subject: String, body: String, now: Timestamp) -> (message::Header, String) {
+    fn notice(&self, subject: String, body: String, now: Timestamp) -> (message::New, String) {
         let to = match self {
             Self::Mailbox => message::Recipient::from("SYSOP"),
             Self::Operator(operator) => message::Recipient::from(operator.as_str()),
@@ -41,15 +41,12 @@ pub(crate) fn from_system(
     subject: String,
     body: String,
     now: Timestamp,
-) -> (message::Header, String) {
-    let header = message::Header {
-        id: message::Id(0),
+) -> (message::New, String) {
+    let header = message::New {
         msg_type: message::Type::Personal,
         from: SYSTEM.into(),
         dst,
-        bid: None,
         subject,
-        body_length: body.len(),
         created: now,
         ..Default::default()
     };
@@ -60,10 +57,10 @@ impl Address {
     pub(crate) fn held(
         &self,
         id: message::Id,
-        held: &message::Header,
+        held: &message::New,
         why: Hold,
         now: Timestamp,
-    ) -> (message::Header, String) {
+    ) -> (message::New, String) {
         let body = format!(
             "Held message {id}: {why}\nFrom {} to {}: {}\n",
             held.from, held.dst, held.subject

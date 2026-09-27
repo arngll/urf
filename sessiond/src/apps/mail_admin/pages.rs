@@ -200,7 +200,7 @@ pub(crate) fn page_msg_detail(bbs_id: &station::Id, msg: &message::Header, body:
             @let columns = msg.dst.columns();
             tr { td { "To" } td { (columns.to) } }
             tr { td { "@" } td { (columns.at) } }
-            tr { td { "BID" } td { @if let Some(bid) = &msg.bid { (bid) } } }
+            tr { td { "BID" } td { (msg.bid) } }
             tr { td { "Subject" } td { (msg.subject) } }
             tr { td { "Size" } td { (msg.body_length) } }
             tr { td { "Created" } td { (crate::types::time::shown(msg.created)) } }

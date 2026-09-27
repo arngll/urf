@@ -14,7 +14,7 @@ use jiff::{SignedDuration, Timestamp};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::store::actor::DbActor;
-use crate::store::error::StoreError;
+use crate::store::error::{StoreError, corrupt};
 use crate::store::schema::MESSAGE_SCHEMA;
 use crate::types::message;
 use crate::types::station;
@@ -198,30 +198,30 @@ impl Handle {
 
     // -- Write ---------------------------------------------------------------
 
-    /// Create a new message with the given header and body text.
+    /// Create a new message with the given message and body text.
     ///
     /// The store assigns a [`message::Id`] and returns it.
     pub(crate) fn create_message(
         &self,
-        header: message::Header,
+        new: message::New,
         body: &str,
     ) -> Result<message::Id, StoreError> {
         let body = body.to_string();
         let bbs = self.bbs.clone();
-        self.db.call(move |conn| do_create_message(conn, &bbs, header, &body, &[]))
+        self.db.call(move |conn| do_create_message(conn, &bbs, new, &body, &[]))
     }
 
     /// Create a new message with attachments.
     pub(crate) fn create_message_with_attachments(
         &self,
-        header: message::Header,
+        new: message::New,
         body: &str,
         attachment_data: &[Vec<u8>],
     ) -> Result<message::Id, StoreError> {
         let body = body.to_string();
         let bbs = self.bbs.clone();
         let attachment_data = attachment_data.to_vec();
-        self.db.call(move |conn| do_create_message(conn, &bbs, header, &body, &attachment_data))
+        self.db.call(move |conn| do_create_message(conn, &bbs, new, &body, &attachment_data))
     }
 
     /// Mark a message as killed.
@@ -478,12 +478,16 @@ fn row_to_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Header> {
             )
         })?;
 
+    let bid_str: String = row.get("bid")?;
+    let bid =
+        message::Bid::new(&bid_str).ok_or_else(|| corrupt(format!("message {id} has no BID")))?;
+
     Ok(message::Header {
         id: message::Id(id),
         msg_type,
         from: row.get::<_, String>("from_call")?.into(),
         dst: message::Columns { to: row.get("to_call")?, at: row.get("at_bbs")? }.into(),
-        bid: message::Bid::new(&row.get::<_, String>("bid")?),
+        bid,
         subject: row.get("subject")?,
         body_length,
         created: parse_db_timestamp(&created_str)?,
@@ -540,18 +544,17 @@ fn do_next_id(conn: &Connection) -> Result<message::Id, StoreError> {
 fn do_create_message(
     conn: &Connection,
     bbs: &station::Id,
-    mut header: message::Header,
+    new: message::New,
     body: &str,
     attachment_data: &[Vec<u8>],
 ) -> Result<message::Id, StoreError> {
     let tx = conn.unchecked_transaction()?;
 
     let id = do_next_id(&tx)?;
-    header.id = id;
-    let bid = header.bid.get_or_insert_with(|| message::Bid::assigned(id, bbs));
+    let bid = new.bid.unwrap_or_else(|| message::Bid::assigned(id, bbs));
     tx.execute(
         "INSERT INTO msg_bids (bid, created) VALUES (?1, ?2)",
-        params![bid.as_str(), header.created.to_string()],
+        params![bid.as_str(), new.created.to_string()],
     )
     .map_err(|e| match e {
         rusqlite::Error::SqliteFailure(f, _)
@@ -563,38 +566,32 @@ fn do_create_message(
     })?;
 
     let id_val = i64::from(id.0);
-    let msg_type = header.msg_type.as_char().to_string();
-    let dst = header.dst.columns();
+    let msg_type = new.msg_type.as_char().to_string();
+    let dst = new.dst.columns();
 
     tx.execute(
         "INSERT INTO message_headers \
          (id, msg_type, from_call, to_call, at_bbs, bid, subject, \
-          body_length, created, read_at, forwarded_at, \
-          killed, held, delivered) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, \
-                 ?12, ?13, ?14)",
+          body_length, created, held) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             id_val,
             msg_type,
-            header.from.to_string(),
+            new.from.to_string(),
             dst.to,
             dst.at,
-            header.bid.as_ref().map_or("", message::Bid::as_str),
-            header.subject,
+            bid.as_str(),
+            new.subject,
             param_usize(body.len()),
-            header.created.to_string(),
-            header.read_at.map(|dt| dt.to_string()),
-            header.forwarded_at.map(|dt| dt.to_string()),
-            header.killed,
-            header.held,
-            header.delivered,
+            new.created.to_string(),
+            new.held,
         ],
     )?;
 
     tx.execute("INSERT INTO message_bodies (msg_id, body) VALUES (?1, ?2)", params![id_val, body])?;
 
     for (idx, data) in attachment_data.iter().enumerate() {
-        let att = header.attachments.get(idx).cloned().unwrap_or_else(|| message::Attachment {
+        let att = new.attachments.get(idx).cloned().unwrap_or_else(|| message::Attachment {
             name: format!("attachment_{idx}"),
             content_type: "application/octet-stream".to_string(),
             size: data.len(),

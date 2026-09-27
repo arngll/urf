@@ -625,8 +625,7 @@ mod tests {
     fn a_station_with_one_message_for_k1abc()
     -> (crate::apps::test_helpers::TestStation, message::Id) {
         let (station, _cancel) = crate::apps::test_helpers::spawn_station();
-        let header = crate::test_util::header(
-            0,
+        let header = crate::test_util::new_message(
             message::Type::Personal,
             "N7LEM",
             "K1ABC",

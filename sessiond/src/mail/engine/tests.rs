@@ -20,11 +20,11 @@ fn make_partner(call: &str, interval_secs: u64) -> ForwardRemoteConfig {
     }
 }
 
-fn make_header(id: message::Id, to: &str, at: &str, mt: message::Type) -> message::Header {
-    let mut header = crate::test_util::header(id.0, mt, "N7LEM", to, "Test", Timestamp::UNIX_EPOCH);
-    header.dst = crate::test_util::station(to, at);
-    header.body_length = 5;
-    header
+fn make_message(to: &str, at: &str, mt: message::Type) -> message::New {
+    message::New {
+        dst: crate::test_util::station(to, at),
+        ..crate::test_util::new_message(mt, "N7LEM", to, "Test", Timestamp::UNIX_EPOCH)
+    }
 }
 
 fn delivery(
@@ -132,7 +132,7 @@ fn route_new_message_sets_needed() {
     let engine = ForwardEngine::new(partners, id("TEST"));
 
     // Create a message in the store so it has a real ID
-    let hdr = make_header(message::Id(0), "WX", "WW", message::Type::Bulletin);
+    let hdr = make_message("WX", "WW", message::Type::Bulletin);
     let msg_id = store.create_message(hdr, "wx data").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
     engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
@@ -155,7 +155,7 @@ fn a_disabled_partner_is_neither_called_nor_routed_to_but_still_answered() {
 
     assert_eq!(engine.timer_tick(Duration::from_secs(60), ts(0)), Vec::<station::Id>::new());
     assert!(!engine.reverse_due(&id("W1AW"), ts(1000)));
-    let hdr = make_header(message::Id(0), "VK2DOT", "", message::Type::Personal);
+    let hdr = make_message("VK2DOT", "", message::Type::Personal);
     let msg_id = store.create_message(hdr, "body").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap();
     let queued =
@@ -175,7 +175,7 @@ fn a_message_with_no_home_bbs_is_proposed_at_the_partner() {
     let engine = ForwardEngine::new(partners, id("KZ2X"));
 
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
-    let hdr = make_header(message::Id(0), "VK2DOT", "", message::Type::Personal);
+    let hdr = make_message("VK2DOT", "", message::Type::Personal);
     let msg_id = store.create_message(hdr, "body").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
     engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
@@ -199,7 +199,7 @@ fn a_message_with_no_home_bbs_is_proposed_at_the_partners_callsign_without_its_s
     let engine = ForwardEngine::new(partners, id("KZ2X"));
 
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
-    let hdr = make_header(message::Id(0), "VK2DOT", "", message::Type::Personal);
+    let hdr = make_message("VK2DOT", "", message::Type::Personal);
     let msg_id = store.create_message(hdr, "body").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
     engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
@@ -221,7 +221,7 @@ fn build_tx_queue_reads_bodies() {
 
     // Create a message in the store
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
-    let hdr = make_header(message::Id(0), "WX", "WW", message::Type::Bulletin);
+    let hdr = make_message("WX", "WW", message::Type::Bulletin);
     let msg_id = store.create_message(hdr, "wx data").unwrap();
 
     // Route it
@@ -249,7 +249,7 @@ fn a_forwarded_body_starts_with_this_bbss_r_line_and_its_size_counts_it() {
         },
     );
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
-    let mut hdr = make_header(message::Id(0), "VK2DOT", "W1AW", message::Type::Personal);
+    let mut hdr = make_message("VK2DOT", "W1AW", message::Type::Personal);
     hdr.created = "2026-09-26T14:32:59Z".parse().unwrap();
     let msg_id = store.create_message(hdr, "Hello\n").unwrap();
     store.enqueue_for_remotes(msg_id, vec![id("W1AW")], ts(0)).unwrap();
@@ -268,7 +268,7 @@ fn build_tx_queue_reports_a_message_whose_body_is_gone() {
     let dir = TempDir::new().unwrap();
     let engine = ForwardEngine::new(vec![make_partner("W1AW", 60)], id("KZ2X"));
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
-    let hdr = make_header(message::Id(0), "WX", "WW", message::Type::Bulletin);
+    let hdr = make_message("WX", "WW", message::Type::Bulletin);
     let msg_id = store.create_message(hdr, "wx data").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
     engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
@@ -286,7 +286,7 @@ fn build_tx_queue_skips_killed() {
     let engine = ForwardEngine::new(partners, id("KZ2X"));
 
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
-    let hdr = make_header(message::Id(0), "WX", "WW", message::Type::Bulletin);
+    let hdr = make_message("WX", "WW", message::Type::Bulletin);
     let msg_id = store.create_message(hdr, "wx data").unwrap();
 
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
@@ -307,7 +307,7 @@ fn confirm_sent_clears_pending() {
     let engine = ForwardEngine::new(partners, id("TEST"));
 
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
-    let hdr = make_header(message::Id(0), "WX", "WW", message::Type::Bulletin);
+    let hdr = make_message("WX", "WW", message::Type::Bulletin);
     let msg_id = store.create_message(hdr, "wx data").unwrap();
 
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
@@ -529,7 +529,7 @@ fn receive_message_creates_in_store() {
     let hdr = store.get_header(id).unwrap().unwrap();
     assert_eq!(hdr.from.to_string(), "VK2DOT");
     assert_eq!(hdr.dst, crate::test_util::station("N7LEM", "NOAM"));
-    assert_eq!(hdr.bid.as_deref(), Some("BID123"));
+    assert_eq!(hdr.bid.as_str(), "BID123");
     assert!(store.has_bid(&message::Bid::new("BID123").unwrap()).unwrap());
 }
 
@@ -567,9 +567,7 @@ fn a_message_entered_here_and_proposed_back_is_declined() {
     let dir = TempDir::new().unwrap();
     let engine = ForwardEngine::new(vec![], id("KZ2X"));
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
-    store
-        .create_message(make_header(message::Id(0), "VK2DOT", "", message::Type::Personal), "a")
-        .unwrap();
+    store.create_message(make_message("VK2DOT", "", message::Type::Personal), "a").unwrap();
     let back = Proposal::Message(proposal::Message {
         format: Kind::Binary,
         msg_type: message::Type::Personal,
@@ -638,7 +636,7 @@ fn routing_names_the_partners_a_message_was_queued_for() {
     let mut partner = make_partner("W1AW", 60);
     partner.to_calls = vec!["N7LEM".into()];
     let engine = ForwardEngine::new(vec![partner, make_partner("VK2DOT", 60)], id("TEST"));
-    let hdr = make_header(message::Id(0), "N7LEM", "", message::Type::Personal);
+    let hdr = make_message("N7LEM", "", message::Type::Personal);
     let msg_id = store.create_message(hdr, "body").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
 
@@ -695,7 +693,7 @@ fn route_new_message_with_wp_fallback() {
     .unwrap();
 
     // Create a message in the store so it has a real ID
-    let hdr = make_header(message::Id(0), "VK2DOT", "", message::Type::Personal);
+    let hdr = make_message("VK2DOT", "", message::Type::Personal);
     let msg_id = store.create_message(hdr, "test").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
 
@@ -715,7 +713,7 @@ fn route_new_message_without_wp_no_match() {
     let engine = ForwardEngine::new(partners, id("TEST"));
 
     // Create a message in the store so it has a real ID
-    let hdr = make_header(message::Id(0), "VK2DOT", "", message::Type::Personal);
+    let hdr = make_message("VK2DOT", "", message::Type::Personal);
     let msg_id = store.create_message(hdr, "test").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
 
@@ -731,7 +729,7 @@ fn run_housekeeping_expires_old_messages() {
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
 
     // Create an old personal message
-    let mut hdr = make_header(message::Id(0), "VK2DOT", "NOAM", message::Type::Personal);
+    let mut hdr = make_message("VK2DOT", "NOAM", message::Type::Personal);
     hdr.created = ts(1000); // very old
     let msg_id = store.create_message(hdr, "old msg").unwrap();
 
@@ -795,7 +793,7 @@ fn expired_personal_messages_nobody_read_are_reported_undelivered() {
     let dir = TempDir::new().unwrap();
     let engine = ForwardEngine::new(vec![make_partner("W1AW", 60)], id("TEST"));
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
-    let mut hdr = make_header(message::Id(0), "VK2DOT", "NOAM", message::Type::Personal);
+    let mut hdr = make_message("VK2DOT", "NOAM", message::Type::Personal);
     hdr.created = ts(1000);
     let queued = store.create_message(hdr.clone(), "queued").unwrap();
     store.enqueue_for_remotes(queued, vec![id("W1AW")], ts(0)).unwrap();
@@ -820,7 +818,7 @@ fn run_housekeeping_keeps_young() {
     let engine = ForwardEngine::new(vec![], id("TEST"));
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
 
-    let mut hdr = make_header(message::Id(0), "VK2DOT", "NOAM", message::Type::Personal);
+    let mut hdr = make_message("VK2DOT", "NOAM", message::Type::Personal);
     hdr.created = ts(99_000); // recent
     store.create_message(hdr, "new msg").unwrap();
 
@@ -843,7 +841,7 @@ fn run_housekeeping_expires_bids() {
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
 
     // Manually insert old BIDs
-    let mut hdr = make_header(message::Id(0), "WX", "WW", message::Type::Bulletin);
+    let mut hdr = make_message("WX", "WW", message::Type::Bulletin);
     hdr.bid = crate::types::message::Bid::new("OLD_BID");
     hdr.created = ts(1000);
     store.create_message(hdr, "old").unwrap();
@@ -886,17 +884,17 @@ fn run_housekeeping_mixed_types() {
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
 
     // Old bulletin (should expire)
-    let mut hdr = make_header(message::Id(0), "WX", "WW", message::Type::Bulletin);
+    let mut hdr = make_message("WX", "WW", message::Type::Bulletin);
     hdr.created = ts(1000);
     store.create_message(hdr, "old bulletin").unwrap();
 
     // Young personal (should keep)
-    let mut hdr = make_header(message::Id(0), "VK2DOT", "NOAM", message::Type::Personal);
+    let mut hdr = make_message("VK2DOT", "NOAM", message::Type::Personal);
     hdr.created = ts(99_000);
     store.create_message(hdr, "new personal").unwrap();
 
     // Old traffic (should expire)
-    let mut hdr = make_header(message::Id(0), "DEST", "NOAM", message::Type::Traffic);
+    let mut hdr = make_message("DEST", "NOAM", message::Type::Traffic);
     hdr.created = ts(2000);
     store.create_message(hdr, "old traffic").unwrap();
 
@@ -923,17 +921,13 @@ fn auto_generate_bid() {
     let engine = ForwardEngine::new(vec![], id("KZ2X"));
     let dir = TempDir::new().unwrap();
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
-    let hdr = message::Header {
-        id: message::Id(0),
-        msg_type: message::Type::Personal,
-        from: "N7LEM".into(),
-        dst: crate::test_util::station("VK2DOT", ""),
-        bid: None,
-        subject: "Test".into(),
-        body_length: 5,
-        created: Timestamp::UNIX_EPOCH,
-        ..Default::default()
-    };
+    let hdr = crate::test_util::new_message(
+        message::Type::Personal,
+        "N7LEM",
+        "VK2DOT",
+        "Test",
+        Timestamp::UNIX_EPOCH,
+    );
     let msg_id = store.create_message(hdr, "hello").unwrap();
 
     // Enqueue via the store
@@ -1010,7 +1004,7 @@ fn a_housekeeping_run_reports_to_the_sysop_and_to_whoever_was_not_delivered_to()
     let engine = ForwardEngine::new(Vec::new(), id("N7LEM"));
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
 
-    let mut unread = make_header(message::Id(0), "VK2DOT", "NOAM", message::Type::Personal);
+    let mut unread = make_message("VK2DOT", "NOAM", message::Type::Personal);
     unread.from = "K1ABC".into();
     unread.subject = "are you there".into();
     unread.created = ts(100_000);

@@ -297,15 +297,9 @@ mod tests {
 
     fn make_header(msg_type: message::Type, from: &str, to: &str, at: &str) -> message::Header {
         message::Header {
-            id: message::Id(1),
-            msg_type,
-            from: from.into(),
             dst: crate::test_util::station(to, at),
-            bid: None,
-            subject: "Test".into(),
             body_length: 10,
-            created: Timestamp::UNIX_EPOCH,
-            ..Default::default()
+            ..crate::test_util::header(1, msg_type, from, to, "Test", Timestamp::UNIX_EPOCH)
         }
     }
 

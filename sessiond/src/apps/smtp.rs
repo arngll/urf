@@ -545,7 +545,7 @@ mod tests {
         assert_eq!(flow, ControlFlow::Continue(()));
         let headers = ts.messages.all_headers().unwrap();
         assert_eq!(headers.len(), 1);
-        assert_eq!(headers[0].bid.as_ref().unwrap().as_str(), "N7LEM_SMTP_1700000000500_0");
+        assert_eq!(headers[0].bid.as_str(), "N7LEM_SMTP_1700000000500_0");
     }
     #[test]
     fn a_received_messages_bid_names_the_station_the_millisecond_and_the_recipient() {
