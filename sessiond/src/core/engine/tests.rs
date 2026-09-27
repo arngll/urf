@@ -1308,7 +1308,6 @@ async fn dropping_the_handle_ends_the_attachment() {
 }
 
 #[tokio::test]
-#[ignore = "usrv-6so.231: the backoff resets only when the handle is dropped"]
 async fn an_engine_lost_after_it_answered_is_tried_again_soonest() {
     let (double, _overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);

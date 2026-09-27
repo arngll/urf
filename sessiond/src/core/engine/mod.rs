@@ -600,6 +600,7 @@ async fn attach(
     backoff: &mut Backoff,
 ) -> Result<(), Box<tonic::Status>> {
     let reply = sessions.ports(PortsRequest {}).await.map_err(Box::new)?;
+    backoff.reset();
     let offered = address::offered(reply.get_ref());
     log::info!("the protocol engine offers {} port(s)", offered.len());
     let requests = listeners.requests(&offered);
@@ -618,10 +619,7 @@ async fn attach(
     let router = tokio::select! {
         router = wanted(router) => match router {
             Some(router) => router,
-            None => {
-                backoff.reset();
-                return Ok(());
-            }
+            None => return Ok(()),
         },
         over = watched(&mut watching) => return Err(over),
     };
