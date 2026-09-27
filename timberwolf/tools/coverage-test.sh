@@ -3,7 +3,8 @@
 # build: a test runs the helper tools/channel.sh just built,
 # tools/decode.sh runs the decoder it just built, coverage reports the
 # helper's source and every workspace package, and an instrumented
-# helper and its profiles stay under the coverage target.
+# helper and its profiles stay under the coverage target, under
+# tools/coverage.sh and under a direct `cargo llvm-cov nextest` alike.
 # It runs this repo's channel.sh, decode.sh, coverage.sh and test.sh on
 # a fixture workspace with a root package and a testutil package whose
 # channel helper a test runs through channel.sh and whose decode helper
@@ -19,7 +20,7 @@ trap 'rm -rf "$fixture"' EXIT HUP INT TERM
 
 mkdir -p "$fixture/tools" "$fixture/src" "$fixture/testutil/src/bin" "$fixture/testutil/tests" \
   "$fixture/target/release" "$fixture/testdata/audio"
-cp tools/channel.sh tools/decode.sh tools/decode.jq \
+cp tools/channel.sh tools/decode.sh tools/decode.jq tools/helper-target.sh \
   tools/coverage.sh tools/coverage.jq tools/test.sh "$fixture/tools/"
 cat >"$fixture/Cargo.toml" <<'EOF'
 [package]
@@ -114,6 +115,16 @@ profiles=$(cd "$fixture" && find . -name '*.profraw' ! -path './target/llvm-cov-
 workspace=$(jq -c --argjson status "$?" '{status: $status, files: ([.files[]?.file] | sort)}' \
   "$fixture/workspace.json" 2>/dev/null || jq -Rsc '{error: .}' "$fixture/workspace.json")
 
+(cd "$fixture" && cargo llvm-cov nextest -p testutil >"$fixture/direct.log" 2>&1)
+direct=$?
+if cmp -s "$fixture/stale-channel" "$fixture/target/release/channel"; then
+  direct_planted=true
+else
+  direct_planted=false
+fi
+direct_profiles=$(cd "$fixture" && find . -name '*.profraw' ! -path './target/llvm-cov-target/*' \
+  | sed 's|^\./||' | sort | jq -Rsc 'split("\n") | map(select(length > 0))')
+
 after=$(cd "$fixture" && tools/test.sh 2>/dev/null)
 after=$(printf '%s' "$after" | tests "$?")
 root_profiles=$(cd "$fixture" && find . -maxdepth 1 -name '*.profraw' \
@@ -125,6 +136,8 @@ report=$(jq -nc --argjson plain "$plain" --argjson decode "$decode" \
   --argjson helpers "$helpers" --argjson planted "$planted" \
   --argjson profiles "$profiles" --argjson workspace "$workspace" \
   --argjson after "$after" \
+  --argjson direct "$direct" --argjson direct_planted "$direct_planted" \
+  --argjson direct_profiles "$direct_profiles" \
   --argjson root_profiles "$root_profiles" --argjson symbols "$symbols" '
   [
     {name: "a test runs the helper channel.sh just built",
@@ -149,6 +162,9 @@ report=$(jq -nc --argjson plain "$plain" --argjson decode "$decode" \
      got: $workspace,
      want: {status: 0, files: ["src/lib.rs", "testutil/src/bin/channel.rs",
                                "testutil/src/bin/decode.rs"]}},
+    {name: "a direct cargo llvm-cov nextest builds helpers only under its coverage target",
+     got: {status: $direct, planted: $direct_planted, profiles: $direct_profiles},
+     want: {status: 0, planted: true, profiles: []}},
     {name: "a test after coverage runs an uninstrumented helper and writes no profile",
      got: ($after + {root_profiles: $root_profiles, instrumented_symbols: $symbols}),
      want: {status: 0, blocked: false, passed: 1, failed: 0,

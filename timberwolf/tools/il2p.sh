@@ -41,6 +41,7 @@ if ! cc -O2 -w -I"$il2p_test/src" -o "$work/il2p-reference" tools/il2p-reference
     2> "$work/cc.log"; then
     blocked "il2p-test build failed: $(cat "$work/cc.log")"
 fi
+. tools/helper-target.sh
 if ! cargo build --release -q -p testutil --bin il2p-differential --message-format=json-render-diagnostics \
     > "$work/build.json" 2> "$work/build.log"; then
     blocked "differential build failed: $(cat "$work/build.log")"

@@ -68,10 +68,17 @@ testutil, and a plain run after coverage runs a helper without __llvm_prf
 symbols and leaves no profile in the root. tools/verify-build.sh runs it and
 blocks when it does not hold.
 
+A direct cargo llvm-cov nextest exports CARGO_LLVM_COV and its wrapper but
+no target directory. The gate scripts that build a helper (channel.sh,
+decode.sh, il2p.sh, rs.sh) source tools/helper-target.sh, which then points
+CARGO_TARGET_DIR at cargo-llvm-cov's own llvm-cov-target, so the
+instrumented helper and its profiles stay there as under coverage.sh. The
+fixture specifies it: after a direct run the planted target/release/channel
+is untouched and no profile lies outside target/llvm-cov-target.
+
 A checkout that ran coverage before this change may hold an instrumented
 target/release/channel that cargo still considers fresh. Remove it once with
-cargo clean --release -p testutil. A direct cargo llvm-cov nextest still
-builds helpers into target/release; timberwolf-z1r.34 tracks that.
+cargo clean --release -p testutil.
 
 ## Exact bounds
 

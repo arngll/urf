@@ -45,6 +45,7 @@ esac
 [ -f tools/decode-allowed.json ] || blocked 'missing tools/decode-allowed.json'
 snr=${MODEM_TEST_SNR:-/home/cross/reference/ninocarrillo/modem-test-snr}
 [ -f "$snr/decode.txt" ] || blocked "missing $snr/decode.txt"
+. tools/helper-target.sh
 if ! cargo build --release -q -p testutil --bin decode --message-format=json-render-diagnostics \
     > "$decode_tmp/build.json" 2> "$decode_tmp/build.log"; then
     blocked "decoder build failed: $(cat "$decode_tmp/build.log")"

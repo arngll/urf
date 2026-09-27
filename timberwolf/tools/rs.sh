@@ -36,6 +36,7 @@ if ! cc -O2 -w -I"$rs_test/rs/inc" -o "$work/rs-reference" tools/rs-reference.c 
     "$rs_test/rs/src/gf2.c" "$rs_test/rs/src/rs2.c" 2> "$work/cc.log"; then
     blocked "rs-test build failed: $(cat "$work/cc.log")"
 fi
+. tools/helper-target.sh
 if ! cargo build --release -q -p testutil --bin rs-differential --message-format=json-render-diagnostics \
     > "$work/build.json" 2> "$work/build.log"; then
     blocked "differential build failed: $(cat "$work/build.log")"

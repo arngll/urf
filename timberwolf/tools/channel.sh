@@ -27,6 +27,7 @@ case "$mode" in
     check|--rebaseline) [ "$#" -le 1 ] || blocked 'unexpected arguments' ;;
     *) blocked 'usage: channel.sh [--compare | --rebaseline]' ;;
 esac
+. tools/helper-target.sh
 if ! cargo build --release -q -p testutil --bin channel --message-format=json-render-diagnostics \
     > "$channel_tmp/build.json" 2> "$channel_tmp/build.log"; then
     blocked "channel build failed: $(cat "$channel_tmp/build.log")"
