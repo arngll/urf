@@ -67,6 +67,29 @@ impl CostasLoop {
         corrected
     }
 
+    /// How far, in radians, the loop's phase is from the nearest of
+    /// `phase` and its turns by the constellation's ambiguity.
+    pub(super) fn turn_to(&self, phase: f32) -> f32 {
+        let ambiguity = self.constellation.ambiguity();
+        let turn = phase - self.phase;
+        turn - ambiguity * (turn / ambiguity).round()
+    }
+
+    /// Take the carrier's phase as measured apart from the loop, `phase`
+    /// radians now within the constellation's ambiguity: of the phases
+    /// the ambiguity allows the loop takes the nearest its own, so a loop
+    /// already locked keeps its rotation.
+    pub(super) fn turn(&mut self, phase: f32) {
+        self.phase = wrap_phase(self.phase + self.turn_to(phase));
+    }
+
+    /// Take the carrier's frequency as measured apart from the loop,
+    /// `frequency` radians a sample.
+    pub(super) fn retune(&mut self, frequency: f32) {
+        self.freq = frequency;
+        self.integrator = frequency;
+    }
+
     pub(super) fn track(&mut self, symbol: Iq, samples_per_symbol: f32) {
         let error = self.phase_error(symbol);
         self.integrator += self.ki * error / samples_per_symbol;
@@ -142,6 +165,16 @@ mod tests {
             last.im,
             original.im
         );
+    }
+
+    #[test]
+    fn a_measured_phase_turns_the_loop_the_nearest_way() {
+        let mut costas = CostasLoop::new(Constellation::Qpsk, 0.04);
+        assert_eq!(costas.turn_to(0.25), 0.25);
+        assert_eq!(costas.turn_to(1.25), 1.25 - std::f32::consts::FRAC_PI_2);
+        assert_eq!(costas.turn_to(-3.0), -3.0 + std::f32::consts::PI);
+        costas.turn(1.25);
+        assert_eq!(costas.phase_estimate(), 1.25 - std::f32::consts::FRAC_PI_2);
     }
 
     #[test]

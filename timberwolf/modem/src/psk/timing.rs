@@ -29,6 +29,23 @@ impl Recovery {
         }
     }
 
+    /// How far, in samples, the loop's next decision instant is from the
+    /// nearest of those `samples` after the sample pushed next, less or
+    /// plus whole symbols.
+    pub(super) fn shift_to(&self, samples: f32) -> f32 {
+        let next = self.sps + self.correction - self.counter - 1.0;
+        let shift = samples - next;
+        shift - self.sps * (shift / self.sps).round()
+    }
+
+    /// Take a decision instant as measured apart from the loop, `samples`
+    /// after the sample pushed next, less or plus whole symbols: the loop
+    /// moves its next instant to the nearest such, so a loop already
+    /// locked keeps its count of symbols.
+    pub(super) fn align(&mut self, samples: f32) {
+        self.counter -= self.shift_to(samples);
+    }
+
     pub(super) fn push(&mut self, sample: Iq) -> Option<Iq> {
         self.counter += 1.0;
         let period = self.sps + self.correction;
@@ -60,6 +77,25 @@ fn error(previous: Iq, current: Iq) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A loop at 30 samples a symbol fed the samples 0, 1, 2 and so on,
+    /// so that each decision it interpolates is its instant.
+    fn ramp(recovery: &mut Recovery) -> Vec<f32> {
+        (0..70)
+            .filter_map(|n| recovery.push(iq(n as f32, 0.0)))
+            .map(|symbol| symbol.re)
+            .collect()
+    }
+
+    #[test]
+    fn a_loop_aligned_to_an_instant_decides_there() {
+        let mut recovery = Recovery::new(30.0, 0.0);
+        assert_eq!(recovery.shift_to(29.0), 0.0);
+        assert_eq!(recovery.shift_to(4.5), 5.5);
+        assert_eq!(recovery.shift_to(20.0), -9.0);
+        recovery.align(4.5);
+        assert_eq!(ramp(&mut recovery), [34.5, 64.5]);
+    }
 
     #[test]
     fn exact_decision_directed_errors() {

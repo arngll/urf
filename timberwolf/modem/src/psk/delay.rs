@@ -24,6 +24,52 @@ impl Delay {
     }
 }
 
+/// A delay line of whole samples.
+pub(super) struct Line<T> {
+    samples: Vec<T>,
+    /// The oldest sample's index, where the next one is written.
+    next: usize,
+}
+
+impl<T: Copy + Default> Line<T> {
+    /// A line `samples` long, at least one, holding silence.
+    pub(super) fn new(samples: usize) -> Self {
+        Self {
+            samples: vec![T::default(); samples.max(1)],
+            next: 0,
+        }
+    }
+
+    /// Take in `sample`; the sample taken in the line's length before it.
+    pub(super) fn push(&mut self, sample: T) -> T {
+        let oldest = std::mem::replace(&mut self.samples[self.next], sample);
+        self.next = (self.next + 1) % self.samples.len();
+        oldest
+    }
+
+    /// Whether the line has just taken in a whole length of samples
+    /// since it last had.
+    pub(super) fn wrapped(&self) -> bool {
+        self.next == 0
+    }
+
+    /// The samples the line holds, in no order.
+    pub(super) fn held(&self) -> &[T] {
+        &self.samples
+    }
+
+    /// The sample taken in `age` samples before the last one taken in,
+    /// which is `ago(0)`; `age` is less than the line's length.
+    pub(super) fn ago(&self, age: usize) -> T {
+        let len = self.samples.len();
+        self.samples[(self.next + len - 1 - age) % len]
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.samples.len()
+    }
+}
+
 #[cfg(test)]
 mod properties {
     use proptest::prelude::*;
@@ -42,6 +88,17 @@ mod properties {
 
     proptest! {
         #![proptest_config(strategy::config())]
+
+        #[test]
+        fn a_line_is_its_input_its_length_late(d in 1usize..=40, x in samples(0..=256)) {
+            let mut line = Line::new(d);
+            let delayed: Vec<f32> = x.iter().map(|&sample| line.push(sample)).collect();
+            let expected: Vec<f32> = (0..x.len() as isize).map(|n| at(&x, n - d as isize)).collect();
+            prop_assert_eq!(delayed, expected);
+            let held: Vec<f32> = (0..d.min(x.len())).map(|age| line.ago(age)).collect();
+            let expected: Vec<f32> = x.iter().rev().take(d).copied().collect();
+            prop_assert_eq!(held, expected);
+        }
 
         #[test]
         fn a_whole_delay_is_the_input_that_many_samples_late(d in 0usize..=40, x in samples(0..=256)) {

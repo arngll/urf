@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: ISC
+
+//! The carrier's frequency and phase and the symbol timing, measured
+//! over a preamble with no loop.
+//!
+//! On HDLC's flags the Costas and timing loops, acquiring together, can
+//! settle into a false lock: the constellation 45 degrees off and one
+//! symbol in four sampled early, each loop's error averaging zero over
+//! the flags' four-symbol pattern.  Some carrier phases lead there on
+//! carrier, and a carrier 25 Hz off at 1600 symbols a second from most
+//! starts.  So the demodulator measures the burst over its preamble and,
+//! where the loops are further from the measurement than tracking puts
+//! them, sets them to it, and they track from there.
+//!
+//! HDLC's flags, and IL2P's 0x55 octets, repeat every four QPSK symbols,
+//! so over a preamble the received signal repeats every four symbols
+//! but for the carrier's turn: r(n) = s(n)·e^(jωn) with s(n + P) = s(n)
+//! gives r(n)·conj(r(n - P)) = |s(n)|²·e^(jωP).  The phase of that
+//! product summed over a window is ωP, unambiguous while |ω|·P < π:
+//! 200 Hz at 1600 symbols a second.  The sum's magnitude against the sum
+//! of the products' magnitudes is near 1 only over such a repeating
+//! stretch, so it also says when the window holds a preamble.  The
+//! measurement is taken once a preamble, once the window has repeated
+//! for its whole length.
+//!
+//! The timing is Oerder and Meyr's: |r(n)|² has a line at the symbol
+//! rate whose phase is the decision instants', whatever the carrier.
+//! On a four-symbol pattern that line is the product of the pattern's
+//! two components at half the symbol rate, which are equal, so the
+//! pattern does not bias its phase; a pattern with no such component,
+//! as IL2P's one repeated point, has no timing in it, and the line's
+//! magnitude against the window's energy says so.
+//!
+//! The carrier's phase is the fourth power's: QPSK's points raised to
+//! the fourth power are all -1, so the sum of the window's decision
+//! samples raised to the fourth power, turned by the measured frequency
+//! to the present sample, has phase four times the carrier's plus π,
+//! which gives the carrier's within the constellation's 90-degree
+//! ambiguity.
+//!
+//! Design: [QPSK/I/Q Modem](../../../docs/design/qpsk-iq-modem.md)
+
+use std::f32::consts::{PI, TAU};
+
+use crate::iq::Iq;
+
+use super::delay::Line;
+
+/// The symbols a preamble's pattern repeats over.
+const PERIOD_SYMBOLS: f32 = 4.0;
+
+/// The symbols the measurement sums over.
+const WINDOW_SYMBOLS: f32 = 16.0;
+
+/// How nearly the window must repeat, as the sum's magnitude against
+/// the sum of the products' magnitudes, to be measured as a preamble;
+/// and how far it must fall again before the next preamble is.
+const REPEATING_ABOVE: f32 = 0.9;
+const ENDED_BELOW: f32 = 0.5;
+
+/// The least symbol-rate line in |r(n)|², against the window's energy,
+/// that times the symbols: HDLC's flags give 0.034 at 1600 symbols a
+/// second, IL2P's 0x55 octets none.
+const TIMED_ABOVE: f32 = 0.01;
+
+/// The least agreement of the decision samples' fourth powers, as their
+/// sum's magnitude against the sum of their magnitudes, that gives the
+/// carrier's phase.
+const AGREEING_ABOVE: f32 = 0.5;
+
+/// The fewest samples a symbol at which the symbol rate's line in
+/// |r(n)|² is measured: Oerder and Meyr's estimator needs four.
+const TIMED_SAMPLES_PER_SYMBOL: f32 = 4.0;
+
+/// A burst as measured over its preamble.
+pub(super) struct Acquisition {
+    /// The carrier's frequency, in radians a sample.
+    pub(super) frequency: f32,
+    /// The carrier's phase at the present sample, in radians, within
+    /// QPSK's 90-degree ambiguity, when the preamble's decision samples
+    /// agree on it.
+    pub(super) phase: Option<f32>,
+    /// The samples from the present one to the next decision instant,
+    /// when the preamble has timing in it.
+    pub(super) instant: Option<f32>,
+}
+
+pub(super) struct Preamble {
+    samples_per_symbol: f32,
+    /// The window's samples and the period before it.
+    samples: Line<Iq>,
+    /// The window's products r(n)·conj(r(n - P)).
+    products: Line<Iq>,
+    /// The sums of the window's products and of their magnitudes.
+    sum: Iq,
+    magnitude: f32,
+    /// Samples in a row the window has repeated.
+    repeated_for: usize,
+    /// Whether the next repeating stretch is measured.
+    armed: bool,
+}
+
+impl Preamble {
+    pub(super) fn new(samples_per_symbol: f32) -> Self {
+        let samples = |symbols: f32| (symbols * samples_per_symbol).round() as usize;
+        Self {
+            samples_per_symbol,
+            samples: Line::new(samples(WINDOW_SYMBOLS + PERIOD_SYMBOLS)),
+            products: Line::new(samples(WINDOW_SYMBOLS)),
+            sum: Iq::default(),
+            magnitude: 0.0,
+            repeated_for: 0,
+            armed: true,
+        }
+    }
+
+    /// Take in one filtered sample; the burst's measurement when it
+    /// completes a preamble.
+    pub(super) fn push(&mut self, sample: Iq) -> Option<Acquisition> {
+        self.samples.push(sample);
+        let product = sample * self.samples.ago(self.period()).conj();
+        let oldest = self.products.push(product);
+        self.sum += product - oldest;
+        self.magnitude += product.norm() - oldest.norm();
+        if self.products.wrapped() {
+            self.sum = self.products.held().iter().sum();
+            self.magnitude = self.products.held().iter().map(|p| p.norm()).sum();
+        }
+
+        let repeating = if self.magnitude > 0.0 {
+            self.sum.norm() / self.magnitude
+        } else {
+            0.0
+        };
+        self.repeated_for = if repeating > REPEATING_ABOVE {
+            self.repeated_for + 1
+        } else {
+            0
+        };
+        if self.armed && self.repeated_for >= self.products.len() {
+            self.armed = false;
+            return Some(self.measure());
+        }
+        if repeating < ENDED_BELOW {
+            self.armed = true;
+        }
+        None
+    }
+
+    /// The pattern's period, in samples.
+    fn period(&self) -> usize {
+        self.samples.len() - self.products.len()
+    }
+
+    fn measure(&self) -> Acquisition {
+        let frequency = self.sum.arg() / self.period() as f32;
+        if self.samples_per_symbol < TIMED_SAMPLES_PER_SYMBOL {
+            return Acquisition {
+                frequency,
+                phase: None,
+                instant: None,
+            };
+        }
+        let instant = self.instant();
+        Acquisition {
+            frequency,
+            phase: self.phase(frequency, instant.unwrap_or(0.0)),
+            instant,
+        }
+    }
+
+    /// The samples from the present one to the next decision instant.
+    fn instant(&self) -> Option<f32> {
+        let sps = self.samples_per_symbol;
+        let (line, energy) = (0..self.products.len())
+            .map(|age| (age as f32, self.samples.ago(age).norm_sqr()))
+            .fold((Iq::default(), 0.0), |(line, energy), (age, power)| {
+                (
+                    line + Iq::from_polar(power, TAU * age / sps),
+                    energy + power,
+                )
+            });
+        (line.norm() > TIMED_ABOVE * energy).then(|| (-line.arg() / TAU * sps).rem_euclid(sps))
+    }
+
+    /// The carrier's phase at the present sample, from the window's
+    /// decision instants, `instant` samples from the present one less
+    /// whole symbols, turned by `frequency` to the present, when their
+    /// fourth powers agree.
+    fn phase(&self, frequency: f32, instant: f32) -> Option<f32> {
+        let sps = self.samples_per_symbol;
+        let oldest = (self.products.len() - 1) as f32;
+        let (fourth, magnitude) = (1..)
+            .map(|symbols| symbols as f32 * sps - instant)
+            .take_while(|&age| age < oldest)
+            .map(|age| {
+                let newer = age.floor();
+                let weight = age - newer;
+                let point = self.samples.ago(newer as usize) * (1.0 - weight)
+                    + self.samples.ago(newer as usize + 1) * weight;
+                let point = point * Iq::from_polar(1.0, frequency * age);
+                let square = point * point;
+                square * square
+            })
+            .fold((Iq::default(), 0.0), |(sum, magnitude), fourth| {
+                (sum + fourth, magnitude + fourth.norm())
+            });
+        (fourth.norm() > AGREEING_ABOVE * magnitude).then(|| (fourth.arg() - PI) / 4.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f32::consts::FRAC_PI_2;
+
+    use super::*;
+    use crate::framing::{self, Framing};
+    use crate::g3ruh::rrc_filter::RrcFilter;
+    use crate::iq::iq;
+    use crate::psk::coding::Code;
+    use crate::psk::tx::Tx;
+
+    const SAMPLE_RATE: f32 = 48000.0;
+    /// Each RRC filter's delay, in samples.
+    const FILTER_DELAY: usize = 32;
+
+    /// The sample at which a preamble of `framing`, sent at `symbol_rate`
+    /// `offset_hz` off carrier from carrier phase `phase` after `delay`
+    /// samples of silence, is measured, and the measurement.
+    fn measure(
+        framing: Framing,
+        symbol_rate: f32,
+        offset_hz: f32,
+        phase: f32,
+        delay: usize,
+    ) -> (usize, Acquisition) {
+        let bits = framing::preamble(framing, 2.0 * f64::from(symbol_rate), None);
+        let mut tx = Tx::new(symbol_rate, SAMPLE_RATE, 0.25, 65, Code::None);
+        let mut sent = tx.modulate(&bits).to_vec();
+        sent.extend_from_slice(tx.finish());
+        let turn = TAU * offset_hz / SAMPLE_RATE;
+        let mut rrc_i = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
+        let mut rrc_q = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
+        let mut preamble = Preamble::new(SAMPLE_RATE / symbol_rate);
+        std::iter::repeat_n(Iq::default(), delay)
+            .chain(
+                sent.into_iter()
+                    .enumerate()
+                    .map(|(n, sample)| sample * Iq::from_polar(1.0, phase + turn * n as f32)),
+            )
+            .map(|sample| iq(rrc_i.process(sample.re), rrc_q.process(sample.im)))
+            .enumerate()
+            .find_map(|(n, sample)| preamble.push(sample).map(|burst| (n, burst)))
+            .expect("the preamble is measured")
+    }
+
+    #[test]
+    fn hdlc_flags_give_the_carrier_and_the_decision_instants() {
+        for (offset_hz, phase, delay) in [
+            (0.0, 0.0, 0),
+            (0.0, 1.0, 15),
+            (25.0, 0.5, 7),
+            (-40.0, 2.0, 22),
+        ] {
+            let (n, burst) = measure(Framing::Hdlc, 1600.0, offset_hz, phase, delay);
+            let turn = TAU * offset_hz / SAMPLE_RATE;
+            let carrier = phase + turn * (n - delay - FILTER_DELAY) as f32;
+            let error = burst.phase.expect("flags have a phase") - carrier;
+            let error = error - FRAC_PI_2 * (error / FRAC_PI_2).round();
+            let instant = (delay + 2 * FILTER_DELAY) as f32 - n as f32;
+            assert!(
+                (burst.frequency - turn).abs() < 1e-6,
+                "{offset_hz} Hz: {}",
+                burst.frequency
+            );
+            assert!(error.abs() < 1e-3, "{offset_hz} Hz: phase off by {error}");
+            assert!(
+                (burst.instant.expect("flags have timing") - instant.rem_euclid(30.0)).abs() < 1e-3,
+                "{offset_hz} Hz: instant {:?}",
+                burst.instant
+            );
+        }
+    }
+
+    #[test]
+    fn il2p_fill_gives_the_carrier_and_no_timing() {
+        let (n, burst) = measure(
+            Framing::Il2p(twl2::il2p::TrailingCrc::Absent),
+            1600.0,
+            25.0,
+            0.5,
+            0,
+        );
+        let turn = TAU * 25.0 / SAMPLE_RATE;
+        let carrier = 0.5 + turn * (n - FILTER_DELAY) as f32;
+        let error = burst.phase.expect("one repeated point has a phase") - carrier;
+        let error = error - FRAC_PI_2 * (error / FRAC_PI_2).round();
+        assert!((burst.frequency - turn).abs() < 1e-5, "{}", burst.frequency);
+        assert!(error.abs() < 1e-2, "phase off by {error}");
+        assert_eq!(burst.instant, None);
+    }
+
+    #[test]
+    fn three_samples_a_symbol_give_the_frequency_alone() {
+        let (_, burst) = measure(Framing::Hdlc, 16000.0, 250.0, 0.5, 0);
+        assert!(
+            (burst.frequency - TAU * 250.0 / SAMPLE_RATE).abs() < 2e-4,
+            "{}",
+            burst.frequency
+        );
+        assert_eq!((burst.phase, burst.instant), (None, None));
+    }
+}

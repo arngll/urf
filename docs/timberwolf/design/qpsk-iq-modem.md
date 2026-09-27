@@ -185,6 +185,61 @@ The Costas loop has a 4-fold phase ambiguity for QPSK (any 90° rotation
 of the constellation is valid). This is resolved by a known preamble
 or by differential encoding.
 
+### Preamble acquisition
+
+The Costas and timing loops acquire a burst together, and on HDLC's
+flags they can settle into a false lock: the constellation 45° off and
+one symbol in four sampled early, each loop's error averaging zero over
+the flags' four-symbol pattern (timberwolf-z1r.54.1).  Through Tx, RRC,
+Costas and the decision-directed timing loop at 1600 symbols a second,
+a clean burst on carrier from carrier phase 45° never locked within the
+128-symbol preamble from start samples 10-29 of 30, nor from 60° from
+10-20; 25 Hz off it failed from 6 to 23 start samples at every phase,
+and 40 Hz off from nearly all.  Gardner's detector, and timing taken
+ahead of the Costas loop, fell into the same lock.
+
+So `psk::preamble` measures the burst over its preamble with no loop,
+and the demodulator sets the loops to the measurement:
+
+- **Frequency.**  HDLC's flags and IL2P's 0x55 octets repeat every four
+  QPSK symbols, so the received signal r(n) repeats every P = 4 symbols
+  but for the carrier's turn, and the sum of r(n)·conj(r(n − P)) over a
+  16-symbol window has phase ωP, unambiguous within 200 Hz at 1600
+  symbols a second.  The sum's magnitude against the sum of the
+  products' magnitudes is near 1 only over such a stretch; once it has
+  stayed above 0.9 for a whole window the burst is measured, once until
+  it falls below 0.5 again.
+- **Timing.**  Oerder and Meyr's estimator: the phase of |r(n)|²'s line
+  at the symbol rate is the decision instants', whatever the carrier.
+  On a four-symbol pattern that line is the product of the pattern's two
+  equal components at half the symbol rate, so the pattern does not bias
+  it.  IL2P's one repeated point has none, and a line under 0.01 of the
+  window's energy (the flags give 0.034) gives no timing.  It needs four
+  samples a symbol, so at 16000 symbols a second (three) the burst's
+  frequency is all that is measured.
+- **Phase.**  The window's decision samples raised to the fourth power,
+  turned by the measured frequency to the present sample, have phase
+  four times the carrier's plus π, within QPSK's 90° ambiguity, taken
+  when their magnitudes agree to 0.5.
+
+The demodulator sets the loops only when one is further from the
+measurement than tracking puts it: the frequency 0.04 rad a symbol
+(10 Hz at 1600), the phase π/8 (half the false lock's 45°), or the
+instant an eighth of a symbol.  It turns the Costas loop to the nearest
+of the measured phase's four rotations and moves the timing loop to the
+nearest measured instant, so a loop already locked keeps its rotation
+and its count of symbols when a stretch of flags inside a frame (FX.25's
+fill, an LDPC codeword's systematic half) is measured again.  O-QPSK
+takes the frequency alone: its staggered rails leave |r(n)|² no line at
+the symbol rate and the decision samples no common instant.
+
+With it the burst locks within the preamble from every carrier phase
+and start sample at 0, ±10, ±25 and ±40 Hz.  Over the channel gate's
+PSK cases at 20 seeds it recovers 42919 frames where the loops alone
+recovered 42480: QPSK 1600 +211, O-QPSK 1600 +217, O-QPSK 16000 +11,
+QPSK 16000 unchanged; 60 cases better and 10 worse, each by one or two
+frames at 12 dB or below.
+
 ### Symbol timing recovery
 
 The receiver uses a Mueller–Muller detector after carrier correction and

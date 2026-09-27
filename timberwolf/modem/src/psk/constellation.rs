@@ -29,6 +29,11 @@ impl Constellation {
         1 << self.bits_per_symbol()
     }
 
+    /// The rotation, in radians, that maps the constellation onto itself.
+    pub fn ambiguity(self) -> f32 {
+        std::f32::consts::TAU / self.order() as f32
+    }
+
     /// Map a symbol index to a constellation point (unit energy).
     ///
     /// QPSK uses Gray coding: 00→(+1,+1), 01→(+1,-1), 10→(-1,+1), 11→(-1,-1).

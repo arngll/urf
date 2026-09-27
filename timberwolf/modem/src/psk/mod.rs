@@ -7,6 +7,7 @@
 //! by a soft-input FEC decoder (e.g. GPU Viterbi).
 
 mod delay;
+mod preamble;
 mod timing;
 
 pub mod coding;
@@ -38,6 +39,21 @@ impl Mode {
         }
     }
 }
+
+/// How far, in radians a symbol, the carrier's frequency measured over a
+/// preamble must be from the Costas loop's before the loop is set to it:
+/// 10 Hz at 1600 symbols a second, which the loop pulls in within the
+/// preamble by itself.
+const RETUNE_ABOVE: f32 = 0.04;
+
+/// How far, in radians, the carrier's phase measured over a preamble must
+/// be from the Costas loop's before the loop is set to it: half the 45
+/// degrees of the false lock on HDLC's flags.
+const TURN_ABOVE: f32 = std::f32::consts::PI / 8.0;
+
+/// How far, in symbols, the decision instant measured over a preamble must
+/// be from the timing loop's before the loop is set to it.
+const SHIFT_ABOVE: f32 = 0.125;
 
 /// Builder for the O-QPSK/QPSK demodulator.
 pub struct OqpskDemodBuilder {
@@ -113,6 +129,7 @@ impl OqpskDemodBuilder {
                 self.rrc_taps,
             ),
             costas: CostasLoop::new(Constellation::Qpsk, self.costas_bw),
+            preamble: preamble::Preamble::new(sps),
             ted: Recovery::new(sps, self.ted_bw),
             mode: self.mode,
             i_delay: delay::Delay::new(self.mode.delay(sps)),
@@ -135,6 +152,8 @@ pub struct OqpskDemod {
     rrc_q: RrcFilter,
     /// Costas loop for carrier/phase recovery.
     costas: CostasLoop,
+    /// The burst's carrier and timing, measured over each preamble.
+    preamble: preamble::Preamble,
     ted: Recovery,
     mode: Mode,
     i_delay: delay::Delay,
@@ -158,6 +177,50 @@ impl OqpskDemod {
             .build()
     }
 
+    /// Set the carrier and timing loops to the burst as measured over a
+    /// preamble, when `filtered` completes one and the loops are further
+    /// from it than their own tracking puts them.  O-QPSK takes the
+    /// frequency alone: its staggered rails give the measurement no
+    /// decision instant common to both.
+    fn acquire(&mut self, filtered: Iq) {
+        let Some(burst) = self.preamble.push(filtered) else {
+            return;
+        };
+        match self.mode {
+            Mode::Qpsk if self.is_off(&burst) => self.take(&burst),
+            Mode::Oqpsk if self.is_detuned(burst.frequency) => self.costas.retune(burst.frequency),
+            Mode::Qpsk | Mode::Oqpsk => {}
+        }
+    }
+
+    /// Whether the Costas loop's frequency is further from `frequency`
+    /// than the loop pulls in within a preamble.
+    fn is_detuned(&self, frequency: f32) -> bool {
+        (frequency - self.costas.freq_estimate()).abs() * self.samples_per_symbol > RETUNE_ABOVE
+    }
+
+    /// Whether either loop is further from `burst` than tracking puts it.
+    fn is_off(&self, burst: &preamble::Acquisition) -> bool {
+        self.is_detuned(burst.frequency)
+            || burst
+                .phase
+                .is_some_and(|phase| self.costas.turn_to(phase).abs() > TURN_ABOVE)
+            || burst.instant.is_some_and(|instant| {
+                self.ted.shift_to(instant).abs() > SHIFT_ABOVE * self.samples_per_symbol
+            })
+    }
+
+    /// Set the loops to `burst`.
+    fn take(&mut self, burst: &preamble::Acquisition) {
+        self.costas.retune(burst.frequency);
+        if let Some(phase) = burst.phase {
+            self.costas.turn(phase);
+        }
+        if let Some(instant) = burst.instant {
+            self.ted.align(instant);
+        }
+    }
+
     /// Process a chunk of complex baseband samples.
     ///
     /// Returns soft symbol decisions.  Collect these across calls
@@ -171,6 +234,7 @@ impl OqpskDemod {
             let filtered = iq(self.rrc_i.process(sample.re), self.rrc_q.process(sample.im));
 
             // Carrier/phase recovery.
+            self.acquire(filtered);
             let corrected = self.costas.correct(filtered);
 
             // Symbol timing recovery.
@@ -458,11 +522,9 @@ mod acquisition {
         };
         let turn = 2.0 * std::f32::consts::PI * offset_hz / 48000.0;
         let received: Vec<Iq> = std::iter::repeat_n(Iq::default(), delay)
-            .chain(
-                sent.into_iter()
-                    .enumerate()
-                    .map(|(n, sample)| sample * Iq::from_polar(1.0, phase.to_radians() + turn * n as f32)),
-            )
+            .chain(sent.into_iter().enumerate().map(|(n, sample)| {
+                sample * Iq::from_polar(1.0, phase.to_radians() + turn * n as f32)
+            }))
             .collect();
         OqpskDemod::qpsk(1600.0, 48000.0)
             .process(&received)
@@ -508,25 +570,21 @@ mod acquisition {
     }
 
     #[test]
-    #[ignore = "timberwolf-z1r.54.1: the carrier and timing loops settle into a false lock on the flags"]
     fn a_burst_on_carrier_locks_within_the_preamble_from_every_phase_and_start_sample() {
         assert_eq!(unlocked(0.0), Vec::new());
     }
 
     #[test]
-    #[ignore = "timberwolf-z1r.54.1: the carrier and timing loops settle into a false lock on the flags"]
     fn a_burst_10_hz_off_carrier_locks_within_the_preamble() {
         assert_eq!((unlocked(-10.0), unlocked(10.0)), (Vec::new(), Vec::new()));
     }
 
     #[test]
-    #[ignore = "timberwolf-z1r.54.1: the Costas loop acquires a carrier 25 Hz off too slowly"]
     fn a_burst_25_hz_off_carrier_locks_within_the_preamble() {
         assert_eq!((unlocked(-25.0), unlocked(25.0)), (Vec::new(), Vec::new()));
     }
 
     #[test]
-    #[ignore = "timberwolf-z1r.54.1: the Costas loop acquires a carrier 25 Hz off too slowly"]
     fn a_burst_40_hz_off_carrier_locks_within_the_preamble() {
         assert_eq!((unlocked(-40.0), unlocked(40.0)), (Vec::new(), Vec::new()));
     }
