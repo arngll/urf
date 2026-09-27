@@ -239,6 +239,55 @@ mod tests {
         chat.query_users().await.iter().any(|u| u.id == id("W1AW") && u.node == id(at))
     }
 
+    #[ignore = "usrv-6so.228"]
+    #[tokio::test]
+    async fn a_chat_user_joins_the_links_with_the_name_and_qth_of_their_profile() {
+        let (ts, cancel) = spawn_station();
+        let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
+        let chat = chat_service::spawn_chat_task(
+            crate::chat::Config {
+                enabled: true,
+                node_id: id("N7LEM"),
+                node_alias: None,
+                welcome_msg: String::new(),
+                links: vec![crate::chat::engine::LinkCfg { id: id("VK2DOT"), alias: None }],
+            },
+            std::sync::Arc::new(Double::answering(calls_tx)),
+            cancel.clone(),
+        );
+        let (_, mut far) = calls.recv().await.unwrap();
+        assert_eq!(far.recv().await, Ok(Received::Data(bytes::Bytes::from_static(b"*RTL\r"))));
+        far.send(bytes::Bytes::from_static(b"OK\r")).await.unwrap();
+        let mut profile =
+            crate::types::user::Profile::new(id("W1AW").operator(), jiff::Timestamp::UNIX_EPOCH);
+        profile.name = "Hiram".to_string();
+        profile.qth = "Hartford".to_string();
+        ts.profiles.put(profile).unwrap();
+        let services = ServiceHandles { chat: Some(chat), ..ServiceHandles::default() };
+        let modes = app_modes(
+            &ts.station_view(),
+            &ts.engine_handles(),
+            &ts.store_handles(),
+            &services,
+            &ts.auth,
+        );
+        let mut cache = Cache::new();
+        let mut state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
+        let maker = ts.maker();
+
+        let mut io = MockIo::with_input(vec!["/B"]);
+        let mode = cache
+            .get_or_create(&Next::Chat, &maker, &modes, &state, Some(Next::Node), io.tty())
+            .await;
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Next::Node));
+
+        assert_eq!(
+            far.recv().await,
+            Ok(Received::Data(bytes::Bytes::from_static(b"\x01JN7LEM W1AW Hiram Hartford\r")))
+        );
+        cancel.cancel();
+    }
+
     #[tokio::test]
     async fn chat_refused_while_the_callsign_is_elsewhere_is_admitted_once_it_leaves() {
         let (ts, cancel) = spawn_station();
