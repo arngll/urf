@@ -205,7 +205,9 @@ mod properties {
 
     /// The symbols of `bits`, two a symbol, the first the I bit.
     fn symbols(bits: &[bool]) -> Vec<u8> {
-        bits.as_chunks::<2>().0.iter()
+        bits.as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| u8::from(pair[0]) << 1 | u8::from(pair[1]))
             .collect()
     }
