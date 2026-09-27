@@ -4,6 +4,7 @@ use twl2::il2p::TrailingCrc;
 use twmodem::channel::receive::{Event, Psk};
 use twmodem::channel::{Modulation, Signal, Tx};
 use twmodem::framing::{self, Framing};
+use twmodem::iq::Iq;
 use twmodem::psk::Mode;
 use twmodem::psk::coding::Code;
 
@@ -23,8 +24,15 @@ fn frames() -> Vec<Vec<u8>> {
 }
 
 /// The frames the receiver decodes from each frame sent as a burst of
-/// its own, the bursts back to back with nothing in between.
-fn decoded(mode: Mode, symbol_rate: f32, coding: Code, framing: Framing) -> Vec<Vec<u8>> {
+/// its own, the bursts back to back with nothing in between, after `lead`
+/// samples of silence.
+fn decoded(
+    mode: Mode,
+    symbol_rate: f32,
+    coding: Code,
+    framing: Framing,
+    lead: usize,
+) -> Vec<Vec<u8>> {
     let modulation = Modulation::Psk {
         mode,
         symbol_rate,
@@ -32,19 +40,19 @@ fn decoded(mode: Mode, symbol_rate: f32, coding: Code, framing: Framing) -> Vec<
         coding,
     };
     let mut tx = Tx::new(modulation, SAMPLE_RATE);
-    let samples: Vec<_> = frames()
-        .iter()
-        .flat_map(|frame| {
-            let bits = framing::burst(
-                &framing::preamble(framing, modulation.bit_rate(), None),
-                &[framing::frame(frame, framing).unwrap()],
-                &framing::tail(framing, modulation.bit_rate(), None),
-            );
-            match tx.burst(&bits, framing) {
-                Signal::Iq(samples) => samples,
-                Signal::Real(_) => panic!("PSK transmits IQ"),
-            }
-        })
+    let bursts = frames().into_iter().flat_map(|frame| {
+        let bits = framing::burst(
+            &framing::preamble(framing, modulation.bit_rate(), None),
+            &[framing::frame(&frame, framing).unwrap()],
+            &framing::tail(framing, modulation.bit_rate(), None),
+        );
+        match tx.burst(&bits, framing) {
+            Signal::Iq(samples) => samples,
+            Signal::Real(_) => panic!("PSK transmits IQ"),
+        }
+    });
+    let samples: Vec<_> = std::iter::repeat_n(Iq::default(), lead)
+        .chain(bursts)
         .collect();
     let mut rx = Psk::new(mode, symbol_rate, SAMPLE_RATE, 0.25, coding, &[framing]);
     let mut decoded: Vec<Vec<u8>> = samples
@@ -70,11 +78,30 @@ fn a_clean_1600_symbol_a_second_channel_decodes_every_frame() {
                 Framing::Il2p(TrailingCrc::Absent),
             ] {
                 assert_eq!(
-                    decoded(mode, 1600.0, coding, framing),
+                    decoded(mode, 1600.0, coding, framing, 0),
                     frames(),
                     "{mode:?} {framing:?}"
                 );
             }
         }
     }
+}
+
+/// K=7 coding turns IL2P's 0x55 preamble into a tone under O-QPSK's
+/// stagger, so the loops end it a quarter turn off as often as not, and
+/// an O-QPSK quarter turn pairs each Q rail with the next symbol's I rail.
+#[test]
+#[ignore = "timberwolf-z1r.54.3: a quarter turn pairs the O-QPSK rails one rail off"]
+fn an_oqpsk_viterbi_il2p_channel_decodes_every_frame_from_every_start_sample() {
+    let short: Vec<(f32, usize)> = [(1600.0, 30), (16000.0, 3)]
+        .into_iter()
+        .flat_map(|(symbol_rate, samples_per_symbol)| {
+            (0..samples_per_symbol).map(move |lead| (symbol_rate, lead))
+        })
+        .filter(|&(symbol_rate, lead)| {
+            let framing = Framing::Il2p(TrailingCrc::Absent);
+            decoded(Mode::Oqpsk, symbol_rate, Code::ViterbiK7, framing, lead) != frames()
+        })
+        .collect();
+    assert_eq!(short, []);
 }
