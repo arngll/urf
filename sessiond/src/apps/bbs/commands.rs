@@ -33,16 +33,16 @@ pub(crate) enum BbsCommands {
         dst: message::Destination,
     },
     Read {
-        which: Selection,
+        which: Vec<Selection>,
     },
     Kill {
-        which: Selection,
+        which: Vec<Selection>,
     },
     Unkill {
-        which: Selection,
+        which: Vec<Selection>,
     },
     Delivered {
-        which: Selection,
+        which: Vec<Selection>,
     },
     List {
         which: Selection,
@@ -310,6 +310,22 @@ fn listed(bound: &Invocation<'_>) -> Result<Selection, Diagnostic> {
     Ok(which)
 }
 
+fn selections(bound: &Invocation<'_>, name: &str) -> Result<Vec<Selection>, Diagnostic> {
+    bound
+        .params_from(name)?
+        .iter()
+        .map(|value| match value {
+            Value::MsgList(which) => Ok(which.clone()),
+            other => Err(Diagnostic::BadValue {
+                verb: bound.verb.name.clone(),
+                place: name.to_owned(),
+                expected: ValueType::MsgList.expected().to_owned(),
+                got: other.to_string(),
+            }),
+        })
+        .collect()
+}
+
 fn selection_opt(bound: &Invocation<'_>, name: &str) -> Result<Option<Selection>, Diagnostic> {
     match bound.param(name)? {
         None => Ok(None),
@@ -407,10 +423,13 @@ fn chosen(bbs: &Bbs, which: &Selection) -> Result<Vec<message::Id>, Diagnostic> 
 
 fn each_chosen(
     bbs: &mut Bbs,
-    which: &Selection,
+    which: &[Selection],
     mut one: impl FnMut(&mut Bbs, message::Id) -> Result<String, Diagnostic>,
 ) -> Result<Evaluated, Diagnostic> {
-    let ids = chosen(bbs, which)?;
+    let mut ids = Vec::new();
+    for selection in which {
+        ids.extend(chosen(bbs, selection)?);
+    }
     if ids.is_empty() {
         return Ok(Evaluated::text("No messages.\n".to_owned()));
     }
@@ -556,17 +575,19 @@ impl BbsCommands {
                     }
                 }
             }
-            Self::Copy { which, to } => each_chosen(bbs, &which, |bbs, id| {
-                Ok(match bbs.copy_to(id, &to) {
-                    Ok(Taken::Got(sent)) => format::format_send_result(&sent),
-                    Ok(Taken::NotFound) => "No such message.\n".to_owned(),
-                    Ok(Taken::NotYours) => "That message is not yours.\n".to_owned(),
-                    Err(e) => {
-                        log::error!("BBS copy: {e}");
-                        "System error, please try again.\n".to_owned()
-                    }
+            Self::Copy { which, to } => {
+                each_chosen(bbs, std::slice::from_ref(&which), |bbs, id| {
+                    Ok(match bbs.copy_to(id, &to) {
+                        Ok(Taken::Got(sent)) => format::format_send_result(&sent),
+                        Ok(Taken::NotFound) => "No such message.\n".to_owned(),
+                        Ok(Taken::NotYours) => "That message is not yours.\n".to_owned(),
+                        Err(e) => {
+                            log::error!("BBS copy: {e}");
+                            "System error, please try again.\n".to_owned()
+                        }
+                    })
                 })
-            }),
+            }
             Self::Info(lookup) => look_up(bbs, lookup),
             Self::Select(which) => Ok(Evaluated::value(Value::MsgList(which))),
             Self::Since(DateSpec { year, month, day }) => {
@@ -659,10 +680,10 @@ impl Bound for BbsCommands {
                 },
                 dst: destination(bound)?,
             },
-            "read" => Self::Read { which: selection(bound, "which")? },
-            "kill" => Self::Kill { which: selection(bound, "which")? },
-            "unkill" => Self::Unkill { which: selection(bound, "which")? },
-            "delivered" => Self::Delivered { which: selection(bound, "which")? },
+            "read" => Self::Read { which: selections(bound, "which")? },
+            "kill" => Self::Kill { which: selections(bound, "which")? },
+            "unkill" => Self::Unkill { which: selections(bound, "which")? },
+            "delivered" => Self::Delivered { which: selections(bound, "which")? },
             "list" => Self::List { which: listed(bound)? },
             "categories" => Self::Categories,
             "info" => Self::Info(lookup(bound)?),
@@ -774,7 +795,7 @@ mod tests {
             "L[IST] [which] [/R[EVERSE]] [/L[AST]=int] [/TO=station] [/F[ROM]=station] \
              [/A[T]=word] [/P[ERSONAL]] [/B[ULLETIN]=word] [/T[RAFFIC]]"
         );
-        assert_eq!(defs.command("r").unwrap().usage(), "R[EAD] which");
+        assert_eq!(defs.command("r").unwrap().usage(), "R[EAD] which...");
         assert_eq!(defs.command("last").unwrap().usage(), "LAST n [of]");
         assert_eq!(defs.abbrev("lm"), Some("list [mine]"));
         assert_eq!(defs.abbrev("LN"), Some("list [status N]"));
@@ -824,10 +845,11 @@ mod tests {
 
     #[test]
     fn a_call_binds_to_its_typed_command() {
-        assert_eq!(bound("r 42"), BbsCommands::Read { which: ids(&[42]) });
-        assert_eq!(bound("k 1-3,7"), BbsCommands::Kill { which: ids(&[1, 2, 3, 7]) });
-        assert_eq!(bound("unk 4"), BbsCommands::Unkill { which: ids(&[4]) });
-        assert_eq!(bound("deliv 5"), BbsCommands::Delivered { which: ids(&[5]) });
+        assert_eq!(bound("r 42"), BbsCommands::Read { which: vec![ids(&[42])] });
+        assert_eq!(bound("k 1-3,7"), BbsCommands::Kill { which: vec![ids(&[1, 2, 3, 7])] });
+        assert_eq!(bound("k 1 2-3"), BbsCommands::Kill { which: vec![ids(&[1]), ids(&[2, 3])] });
+        assert_eq!(bound("unk 4"), BbsCommands::Unkill { which: vec![ids(&[4])] });
+        assert_eq!(bound("deliv 5"), BbsCommands::Delivered { which: vec![ids(&[5])] });
         assert_eq!(bound("quit"), BbsCommands::Bye);
         assert_eq!(bound("o"), BbsCommands::Operator, "O asks for a person, as JNOS has it");
         assert_eq!(bound("node"), BbsCommands::Node);

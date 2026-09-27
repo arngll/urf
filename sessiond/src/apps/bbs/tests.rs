@@ -126,7 +126,7 @@ fn the_definitions_name_the_fbb_set_with_its_abbreviations() {
     assert_eq!(bbs.abbrev("rm"), Some("read [and [mine] [status N]]"));
     assert_eq!(bbs.abbrev("km"), Some("kill [and [mine] [status Y]]"));
     assert_eq!(bbs.abbrev("ln"), Some("list [status N]"));
-    assert_eq!(bbs.command("r").unwrap().usage(), "R[EAD] which");
+    assert_eq!(bbs.command("r").unwrap().usage(), "R[EAD] which...");
     assert_eq!(bbs.command("and").unwrap().usage(), "AND a b");
     assert_eq!(bbs.command("older").unwrap().usage(), "OLDER days");
     assert_eq!(bbs.command("pa").unwrap().usage(), "PA[SSWORD] password");
@@ -238,7 +238,7 @@ async fn send_without_a_station_or_with_a_route_not_after_at_is_usage() {
 async fn read_and_kill_by_selection() {
     let mut ui = make_text_ui();
     assert_eq!(say(&mut ui, "R 42").await, said("Message not found.\n"));
-    assert_eq!(say(&mut ui, "R").await, said("*** Usage: R[EAD] which\n"));
+    assert_eq!(say(&mut ui, "R").await, said("*** Usage: R[EAD] which...\n"));
     assert_eq!(
         say(&mut ui, "R x").await,
         said("*** READ: which takes a message list, not \"x\"\n")
@@ -248,7 +248,7 @@ async fn read_and_kill_by_selection() {
     let [Response::Output(text)] = &read[..] else { panic!("{read:?}") };
     assert!(text.contains("Test subject") && text.contains("Test body"), "{text}");
     assert_eq!(say(&mut ui, "K 1").await, said("Message 1 killed.\n"));
-    assert_eq!(say(&mut ui, "k").await, said("*** Usage: K[ILL] which\n"));
+    assert_eq!(say(&mut ui, "k").await, said("*** Usage: K[ILL] which...\n"));
     compose(&mut ui, 2, "N7LEM", "Second", "body").await;
     compose(&mut ui, 3, "N7LEM", "Third", "body").await;
     let both = say(&mut ui, "r [list [mine]]").await;
@@ -260,7 +260,6 @@ async fn read_and_kill_by_selection() {
     assert_eq!(say(&mut ui, "k [mine]").await, said("No messages.\n"));
 }
 
-#[ignore = "usrv-6so.221"]
 #[tokio::test]
 async fn read_kill_unkill_and_delivered_take_numbers_apart_as_linbpq_does() {
     let mut ui = make_text_ui();

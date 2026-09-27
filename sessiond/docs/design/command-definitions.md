@@ -269,10 +269,11 @@ worth one: `all`, `new` (since the last listing), `mine`, `last n
 delivered), and `and`, `or` and `not` over selections.
 `date [days]` is worth a date, today or the day so many days from it,
 so `[since [date -7]]` is the last week's messages.
-`READ`, `KILL` and `LIST` take one, so `r [list [mine]]` and `k
-[older 30]` mean what they say; `LIST` is worth the messages it
-showed, a `Listed` selection whose rendering is the listing.  The
-LinBPQ spellings are abbreviations and bound commands over it: `LM`,
+`LIST` takes one, and `READ`, `KILL`, `UNKILL` and `DELIVERED` take up
+to sixteen, as LinBPQ's `R`, `K` and `D` take space-separated numbers,
+so `k 1 3 7-9`, `r [list [mine]]` and `k [older 30]` mean what they
+say; `LIST` is worth the messages it showed, a `Listed` selection whose
+rendering is the listing.  TheLinBPQ spellings are abbreviations and bound commands over it: `LM`,
 `LN` … `LK` by status, `L>`, `L<`, `L@`, `LL n`, `LP`, `LT`, `LB`,
 `RM` and `KM` (`docs/design/onair-audit.md`).  Numbers given
 outright are answered for by number, so `R 42` says the message is
