@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: ISC
 
-use super::{Mode, OqpskDemod, OqpskDemodBuilder, constellation::SoftSymbol};
+use super::{
+    Mode, OqpskDemod, OqpskDemodBuilder,
+    constellation::{Constellation, SoftSymbol, demap},
+};
 use crate::iq::{Iq, iq};
 
+const QUADRANTS: usize = 4;
+
 pub struct Quadrants {
-    demods: [OqpskDemod; 4],
+    demods: [OqpskDemod; QUADRANTS],
     rotated: Vec<Iq>,
+    restaggers: Restaggers,
 }
 
 impl Quadrants {
@@ -18,7 +24,13 @@ impl Quadrants {
                     .build()
             }),
             rotated: Vec::new(),
+            restaggers: Restaggers::new(mode),
         }
+    }
+
+    /// How many hypotheses `process` hands its consumer symbols for.
+    pub fn hypotheses(&self) -> usize {
+        QUADRANTS + self.restaggers.count()
     }
 
     pub fn process(&mut self, samples: &[Iq], mut consume: impl FnMut(usize, &[SoftSymbol])) {
@@ -31,7 +43,100 @@ impl Quadrants {
                     2 => -*sample,
                     _ => iq(sample.im, -sample.re),
                 }));
-            consume(quadrant, demod.process(&self.rotated));
+            self.restaggers
+                .emit(quadrant, demod.process(&self.rotated), &mut consume);
         }
+    }
+}
+
+/// O-QPSK's quarter-turn hypotheses.  A quarter turn exchanges the rails,
+/// so the loops lock with each symbol's Q rail paired with the next
+/// symbol's I rail; rotating the input does not undo that, re-pairing the
+/// rails does.
+struct Restaggers(Option<[Restagger; QUADRANTS]>);
+
+impl Restaggers {
+    fn new(mode: Mode) -> Self {
+        Self((mode == Mode::Oqpsk).then(Default::default))
+    }
+
+    fn count(&self) -> usize {
+        self.0.as_ref().map_or(0, |restaggers| restaggers.len())
+    }
+
+    /// Hand `consume` the quadrant's symbols, then, for O-QPSK, the same
+    /// symbols re-paired as hypothesis `QUADRANTS + quadrant`.
+    fn emit(
+        &mut self,
+        quadrant: usize,
+        symbols: &[SoftSymbol],
+        consume: &mut impl FnMut(usize, &[SoftSymbol]),
+    ) {
+        consume(quadrant, symbols);
+        if let Some(restaggers) = &mut self.0 {
+            consume(QUADRANTS + quadrant, restaggers[quadrant].repair(symbols));
+        }
+    }
+}
+
+/// Re-pairs O-QPSK rails one rail back: after a quarter turn the symbols
+/// are `(-Q[k-1], I[k])`, and each re-paired symbol is the previous
+/// symbol's Q rail with this symbol's I rail negated, `(I[k-1], Q[k-1])`.
+#[derive(Default)]
+struct Restagger {
+    previous_q: f32,
+    symbols: Vec<SoftSymbol>,
+}
+
+impl Restagger {
+    fn repair(&mut self, symbols: &[SoftSymbol]) -> &[SoftSymbol] {
+        self.symbols.clear();
+        for symbol in symbols {
+            let [i, q, _] = symbol.llr;
+            self.symbols
+                .push(demap(Constellation::Qpsk, iq(self.previous_q, -i)));
+            self.previous_q = q;
+        }
+        &self.symbols
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn symbol(i: f32, q: f32) -> SoftSymbol {
+        demap(Constellation::Qpsk, iq(i, q))
+    }
+
+    fn rails(symbols: &[SoftSymbol]) -> Vec<(f32, f32)> {
+        symbols.iter().map(|s| (s.llr[0], s.llr[1])).collect()
+    }
+
+    #[test]
+    fn a_quarter_turn_is_re_paired_one_rail_back() {
+        let turned = [symbol(-0.5, 1.0), symbol(-2.0, 3.0), symbol(4.0, -5.0)];
+        let mut restagger = Restagger::default();
+        assert_eq!(
+            rails(restagger.repair(&turned[..2])),
+            [(0.0, 0.5), (1.0, 2.0)]
+        );
+        assert_eq!(rails(restagger.repair(&turned[2..])), [(3.0, -4.0)]);
+        assert_eq!(
+            restagger.symbols.iter().map(|s| s.bits).collect::<Vec<_>>(),
+            [0b01]
+        );
+    }
+
+    #[test]
+    fn o_qpsk_adds_a_re_paired_hypothesis_to_each_quadrant() {
+        assert_eq!(
+            Quadrants::new(Mode::Qpsk, 1600.0, 48000.0, 0.25).hypotheses(),
+            4
+        );
+        assert_eq!(
+            Quadrants::new(Mode::Oqpsk, 1600.0, 48000.0, 0.25).hypotheses(),
+            8
+        );
     }
 }

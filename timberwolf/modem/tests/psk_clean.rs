@@ -87,21 +87,29 @@ fn a_clean_1600_symbol_a_second_channel_decodes_every_frame() {
     }
 }
 
+/// The start leads, one a sample through a symbol, at which an O-QPSK
+/// Viterbi IL2P channel at `symbol_rate` loses a frame.
+fn oqpsk_viterbi_il2p_short_leads(symbol_rate: f32, samples_per_symbol: usize) -> Vec<usize> {
+    let framing = Framing::Il2p(TrailingCrc::Absent);
+    (0..samples_per_symbol)
+        .filter(|&lead| {
+            decoded(Mode::Oqpsk, symbol_rate, Code::ViterbiK7, framing, lead) != frames()
+        })
+        .collect()
+}
+
 /// K=7 coding turns IL2P's 0x55 preamble into a tone under O-QPSK's
 /// stagger, so the loops end it a quarter turn off as often as not, and
 /// an O-QPSK quarter turn pairs each Q rail with the next symbol's I rail.
 #[test]
-#[ignore = "timberwolf-z1r.54.3: a quarter turn pairs the O-QPSK rails one rail off"]
 fn an_oqpsk_viterbi_il2p_channel_decodes_every_frame_from_every_start_sample() {
-    let short: Vec<(f32, usize)> = [(1600.0, 30), (16000.0, 3)]
-        .into_iter()
-        .flat_map(|(symbol_rate, samples_per_symbol)| {
-            (0..samples_per_symbol).map(move |lead| (symbol_rate, lead))
-        })
-        .filter(|&(symbol_rate, lead)| {
-            let framing = Framing::Il2p(TrailingCrc::Absent);
-            decoded(Mode::Oqpsk, symbol_rate, Code::ViterbiK7, framing, lead) != frames()
-        })
-        .collect();
-    assert_eq!(short, []);
+    assert_eq!(oqpsk_viterbi_il2p_short_leads(1600.0, 30), Vec::<usize>::new());
+}
+
+/// The loops slide along the tone through the preamble and settle as the
+/// sync word arrives.
+#[test]
+#[ignore = "timberwolf-z1r.54.4: the coded preamble's tone leaves the loops settling on the sync word"]
+fn an_oqpsk_viterbi_il2p_channel_decodes_every_frame_from_every_start_sample_at_16000() {
+    assert_eq!(oqpsk_viterbi_il2p_short_leads(16000.0, 3), Vec::<usize>::new());
 }

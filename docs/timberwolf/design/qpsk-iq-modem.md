@@ -312,20 +312,40 @@ and tail settings with no subsequent transmission.
 
 A QPSK Costas loop can lock at any of four quarter-turn phases.
 Receive composition evaluates the four fixed IQ rotations with independent
-demodulator and FEC/framing state. Rotation precedes O-QPSK alignment so
-exchanged I and Q components receive the appropriate timing treatment.
-All hypotheses use the same default recovery settings.
+demodulator and FEC/framing state. All hypotheses use the same default
+recovery settings.
+
+Rotating the input does not cover O-QPSK's quarter turn. A quarter turn
+exchanges the rails, and the receiver delays the I rail by half a symbol,
+so after a quarter turn the loops lock with each symbol's Q rail paired
+with the next symbol's I rail: the demodulator's symbols are
+`(-Q[k-1], I[k])`, a quarter turn in every rotated hypothesis alike.
+Uncoded, that stream is the sent bits one bit late with every I bit
+inverted; under the K=7 code it pairs no two bits of one code symbol.
+O-QPSK therefore adds, for each rotation, a hypothesis that re-pairs the
+rails one rail back, `(I[k-1], Q[k-1])` from the previous symbol's Q rail
+and this symbol's negated I rail: eight hypotheses in all. Which pairing
+the loops end a preamble in is not fixed: the K=7 code turns IL2P's 0x55
+octets into symbols alternating between `(1,1)` and `(0,0)`, and O-QPSK's
+stagger makes that the tone `exp(j*pi*t/T)`, which fixes only the carrier
+phase less `pi*tau/T` of the timing, so the loops slide along that line
+through the preamble and settle on either pairing (timberwolf-z1r.54.3).
+Settling garbles the first data symbols, IL2P's sync word, on every
+hypothesis; timberwolf-z1r.54.4 leaves that to the preamble
+timberwolf-z1r.38.2 chooses.
 
 A hypothesis only delivers frames after the existing protocol checks,
 including FCS. The daemon suppresses duplicate valid payloads through its
 existing frame emitter. Rejected hypotheses still contribute per-path
 failure observations, like AFSK diversity paths. This requires four PSK
-demodulators per configured PSK receive path; real-time cost is measured
-by the performance gate.
+demodulators per configured PSK receive path, and for O-QPSK eight FEC and
+framing paths; real-time cost is measured by the performance gate.
 
 Exact configured tests cover QPSK and O-QPSK at 1600 and 16000 symbols/s,
 all four rotations, and 1024-float and single-IQ-sample input chunks.
 They require one exact payload and reject a frame with a corrupted FCS.
+A clean O-QPSK Viterbi IL2P channel at 1600 symbols/s must decode every
+frame from each start sample through a symbol.
 No differential encoding or transmitter wire-format change is introduced.
 
 ### Viterbi decoder (optional FEC)

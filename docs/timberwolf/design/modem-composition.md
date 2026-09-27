@@ -16,7 +16,8 @@ Receivers accept real samples for AFSK and G3RUH and complex IQ for PSK.
 They own persistent demodulator, line decoder, FEC and frame decoder state.
 AFSK uses the same pipeline path specifications as the decode gate and daemon.
 PSK evaluates four fixed quadrant hypotheses with independent persistent
-FEC and frame state. It includes DSSS chip acquisition and the byte decoder
+FEC and frame state, and for O-QPSK the same four with their rails re-paired
+one rail back. It includes DSSS chip acquisition and the byte decoder
 when that framing is enabled. Processing a sample slice returns decoded or rejected frame events,
 without reading clocks or updating daemon telemetry.
 

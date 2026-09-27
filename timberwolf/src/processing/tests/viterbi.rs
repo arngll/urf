@@ -124,11 +124,11 @@ fn qpsk_acquires_the_literal_header_after_coded_flags() {
 
 #[test]
 fn oqpsk_acquires_the_literal_header_after_coded_flags() {
-    assert_eq!(acquired_header(Mode::Oqpsk, 16000.0), 1);
+    assert_eq!(acquired_header(Mode::Oqpsk, 16000.0), 2);
 }
 
 #[test]
 fn coded_header_control_at_1600_symbols_per_second() {
     assert_eq!(acquired_header(Mode::Qpsk, 1600.0), 1);
-    assert_eq!(acquired_header(Mode::Oqpsk, 1600.0), 1);
+    assert_eq!(acquired_header(Mode::Oqpsk, 1600.0), 2);
 }

@@ -8,7 +8,7 @@ use twl2::ieee802154::Ieee802154Decoder;
 
 pub struct Psk {
     demod: Quadrants,
-    paths: [Path; 4],
+    paths: Vec<Path>,
 }
 
 impl Psk {
@@ -20,16 +20,17 @@ impl Psk {
         coding: coding::Code,
         framings: &[Framing],
     ) -> Self {
-        Self {
-            demod: Quadrants::new(mode, symbol_rate, sample_rate, rrc_alpha),
-            paths: std::array::from_fn(|_| Path::new(coding, framings)),
-        }
+        let demod = Quadrants::new(mode, symbol_rate, sample_rate, rrc_alpha);
+        let paths = (0..demod.hypotheses())
+            .map(|_| Path::new(coding, framings))
+            .collect();
+        Self { demod, paths }
     }
 
     pub fn process(&mut self, samples: &[Iq]) -> Vec<Event> {
         let mut events = Vec::new();
-        self.demod.process(samples, |quadrant, soft| {
-            self.paths[quadrant].process(soft, &mut events);
+        self.demod.process(samples, |hypothesis, soft| {
+            self.paths[hypothesis].process(soft, &mut events);
         });
         events
     }
