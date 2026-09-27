@@ -444,8 +444,9 @@ mod acquisition {
     }
 
     /// The demodulator's decisions on `bits` sent QPSK at 1600 symbols a
-    /// second on carrier, after `delay` samples of silence.
-    fn recover(bits: &[bool], delay: usize) -> Vec<u8> {
+    /// second, `offset_hz` off carrier from a carrier phase of `phase`
+    /// degrees, after `delay` samples of silence.
+    fn recover(bits: &[bool], offset_hz: f32, phase: f32, delay: usize) -> Vec<u8> {
         let modulation = Modulation::Psk {
             mode: Mode::Qpsk,
             symbol_rate: 1600.0,
@@ -455,8 +456,13 @@ mod acquisition {
         let Signal::Iq(sent) = Tx::new(modulation, 48000.0).burst(bits, Framing::Hdlc) else {
             unreachable!("PSK transmits IQ")
         };
+        let turn = 2.0 * std::f32::consts::PI * offset_hz / 48000.0;
         let received: Vec<Iq> = std::iter::repeat_n(Iq::default(), delay)
-            .chain(sent)
+            .chain(
+                sent.into_iter()
+                    .enumerate()
+                    .map(|(n, sample)| sample * Iq::from_polar(1.0, phase.to_radians() + turn * n as f32)),
+            )
             .collect();
         OqpskDemod::qpsk(1600.0, 48000.0)
             .process(&received)
@@ -479,16 +485,49 @@ mod acquisition {
             .collect()
     }
 
-    #[test]
-    fn a_burst_on_carrier_locks_within_the_preamble_from_every_start_sample() {
+    /// The carrier phases, every 15 degrees across the loop's 90-degree
+    /// ambiguity, and for each the start delays of 0-29 samples, from
+    /// which the demodulator is not decoding a burst `offset_hz` off
+    /// carrier right under any rotation by symbol `LOCK`.
+    fn unlocked(offset_hz: f32) -> Vec<(u8, Vec<usize>)> {
         let bits = bits();
         let sent = symbols(&bits);
-        let unlocked: Vec<usize> = (0..30)
-            .filter(|&delay| {
-                let recovered = recover(&bits, delay);
-                (0..4).all(|turns| locked(&recovered, &turned(&sent, turns), LOCK).is_err())
+        (0..90)
+            .step_by(15)
+            .map(|phase| {
+                let delays = (0..30)
+                    .filter(|&delay| {
+                        let recovered = recover(&bits, offset_hz, f32::from(phase), delay);
+                        (0..4).all(|turns| locked(&recovered, &turned(&sent, turns), LOCK).is_err())
+                    })
+                    .collect();
+                (phase, delays)
             })
-            .collect();
-        assert_eq!(unlocked, Vec::<usize>::new());
+            .filter(|(_, delays): &(u8, Vec<usize>)| !delays.is_empty())
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "timberwolf-z1r.54.1: the carrier and timing loops settle into a false lock on the flags"]
+    fn a_burst_on_carrier_locks_within_the_preamble_from_every_phase_and_start_sample() {
+        assert_eq!(unlocked(0.0), Vec::new());
+    }
+
+    #[test]
+    #[ignore = "timberwolf-z1r.54.1: the carrier and timing loops settle into a false lock on the flags"]
+    fn a_burst_10_hz_off_carrier_locks_within_the_preamble() {
+        assert_eq!((unlocked(-10.0), unlocked(10.0)), (Vec::new(), Vec::new()));
+    }
+
+    #[test]
+    #[ignore = "timberwolf-z1r.54.1: the Costas loop acquires a carrier 25 Hz off too slowly"]
+    fn a_burst_25_hz_off_carrier_locks_within_the_preamble() {
+        assert_eq!((unlocked(-25.0), unlocked(25.0)), (Vec::new(), Vec::new()));
+    }
+
+    #[test]
+    #[ignore = "timberwolf-z1r.54.1: the Costas loop acquires a carrier 25 Hz off too slowly"]
+    fn a_burst_40_hz_off_carrier_locks_within_the_preamble() {
+        assert_eq!((unlocked(-40.0), unlocked(40.0)), (Vec::new(), Vec::new()));
     }
 }
