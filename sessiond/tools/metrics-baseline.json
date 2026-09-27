@@ -1,6 +1,6 @@
 {
   "analyzer": "rust-stats-generator 0.1.0",
-  "exact_clone_blocks": 46,
+  "exact_clone_blocks": 47,
   "functions": [
     {
       "code_lines": 9,
