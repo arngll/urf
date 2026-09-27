@@ -199,9 +199,18 @@ A positive error lengthens the next decision interval; a negative error
 shortens it. The controller linearly interpolates each decision sample.
 Its PI gains convert symbol units to samples using samples per symbol.
 
-QPSK at 10 or more samples a symbol (1600 symbols a second at 48 kHz)
-uses Gardner's detector instead, `e = Re((current - previous) *
-conj(midpoint))`, at a loop bandwidth of 0.01 (timberwolf-z1r.54). Over
+The integrator estimates period correction and is bounded to a quarter
+of the nominal period in either direction. The proportional correction
+applies to the next interval. The first symbol establishes history.
+
+Gardner's detector, `e = Re((current - previous) * conj(midpoint))`, in
+`psk::gardner`, was chosen for QPSK at 10 or more samples a symbol
+(1600 symbols a second at 48 kHz), at a loop bandwidth of 0.01
+(timberwolf-z1r.54), and is held off until timberwolf-z1r.54.2: on a
+burst that starts a third of a symbol off, the four-symbol pattern of
+HDLC's flags holds it at a false equilibrium through the whole
+preamble, where the decision-directed loop locks from every start
+sample, as the demodulator's acquisition test requires. Over
 the channel gate's QPSK 1600 cases it recovers 22059 frames at 20 seeds
 where the decision-directed loop recovers 21148, and 21847 with its own
 bandwidth narrowed to 0.01, so the detector and not only the narrower
@@ -216,9 +225,6 @@ controls (LDPC 80 to 0). O-QPSK keeps the decision-directed loop at
 every rate: with Gardner, O-QPSK 1600 IL2P lost a clean-control frame
 and 33 cases fell below their bounds, and timberwolf-z1r.38.2 settles
 the PSK IL2P preamble and O-QPSK's loop together.
-The integrator estimates period correction and is bounded to a quarter
-of the nominal period in either direction. The proportional correction
-applies to the next interval. The first symbol establishes history.
 
 The previous Gardner detector did not acquire the configured coded-flag
 preamble at 16000 symbols/s. On the fixed waveform, its mean timing error
@@ -425,7 +431,7 @@ code serves here, operating on complex samples instead of real.
 3. **Costas loop carrier recovery** — decision-directed PLL for phase
    tracking.
 
-4. **Symbol timing recovery** — Mueller–Muller TED on corrected complex samples; Gardner's for QPSK at 10 or more samples a symbol.
+4. **Symbol timing recovery** — Mueller–Muller TED on corrected complex samples.
 
 5. **Viterbi decoder** — K=7 rate-1/2, 64-state trellis, soft input.
    The existing GPU shader structure applies directly.
@@ -441,7 +447,7 @@ code serves here, operating on complex samples instead of real.
 
 - **RRC filter**: reuse `modem/src/g3ruh/rrc_filter.rs`, extend for
   complex samples or run two instances (I and Q independently).
-- **Timing recovery**: decision-directed Mueller–Muller loop in the modem crate, and Gardner's (`psk::gardner`) for QPSK at 1600 symbols a second.
+- **Timing recovery**: decision-directed Mueller–Muller loop in the modem crate; Gardner's (`psk::gardner`) waits on timberwolf-z1r.54.2.
 - **Viterbi**: the GPU compute shader (`gpu/src/viterbi_scrambler.wgsl`)
   is the wrong trellis (scrambler, not convolutional code), but the
   dispatch structure applies. New shader for the K=7 convolutional code.
