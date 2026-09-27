@@ -1,7 +1,9 @@
 {
   "chat_links.cfg": {"spec":"chat_links","expect":"holds"},
-  "chat_links_cycle.cfg": {"spec":"chat_links","expect":"violates","invariant":"PresenceAgreesWhenQuiet"},
-  "chat_links_cycle_reach.cfg": {"spec":"chat_links","expect":"violates","invariant":"ReachesItsTopic"},
+  "chat_links_cycle.cfg": {"spec":"chat_links","expect":"holds"},
+  "chat_links_cycle_no_break.cfg": {"spec":"chat_links","expect":"violates","invariant":"PresenceAgreesWhenQuiet"},
+  "chat_links_cycle_reach.cfg": {"spec":"chat_links","expect":"holds"},
+  "chat_links_cycle_reach_no_break.cfg": {"spec":"chat_links","expect":"violates","invariant":"ReachesItsTopic"},
   "chat_links_dup_expires.cfg": {"spec":"chat_links","expect":"violates","invariant":"NoMessageShownTwice"},
   "chat_links_flood.cfg": {"spec":"chat_links","expect":"violates","invariant":"NoMessageShownTwice"},
   "chat_links_flood_live.cfg": {"spec":"chat_links","expect":"violates","invariant":"EventuallyQuiet"},

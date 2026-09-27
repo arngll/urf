@@ -108,7 +108,13 @@ expiries, dials, and user moves (joins, leaves and topic changes).
 - `ReadOk(n, c)`, `ReadDisc(n, c)`: the caller reads `OK`, and drops
   the link if the node became known meanwhile, or links and sends its
   state; or it reads the refusal.
-- `ReadFrame(n, c)`: the gossip rules above.
+- `ReadFrame(n, c)`: the gossip rules above, and with `BreakLoops`,
+  usrv's loop rules (see Breaking loops, below): a node link for a
+  node already known on another circuit, or for the reader itself,
+  closes the circuit it came on in the same step; a leave for a user
+  known on another circuit, or here, is answered with the user; an
+  unlink for a node known on another circuit is answered with the
+  node.
 - `UserJoin`, `UserLeave`, `ChangeTopic`, `Say`: a local user.
 - `LoseLink(e)`: without `Race`, the link fails at both ends at once
   (bounded). Frames in flight are lost.
@@ -120,7 +126,10 @@ expiries, dials, and user moves (joins, leaves and topic changes).
   linked.
 - `Discard(n, c, k)`: an end drops a frame that arrives on a circuit it
   is not on.
-- `LinkDrop(n, c)`: one end runs `link_drop`.
+- `LinkDrop(n, c)`: one end runs `link_drop`. With `BreakLoops`, a
+  user learned on the lost circuit whose node is still known on
+  another is kept, on that circuit, rather than forgotten and told
+  gone.
 - `ExpireDup(n)`: a duplicate-list entry goes, as the 5 seconds run
   out or a newer entry evicts it (bounded).
 
@@ -176,9 +185,13 @@ shown twice (`dup_expires`). `chat_links_liveness.cfg` is the same
 cycle with no moves and three dials, and holds EventuallyQuiet, the one
 property it checks. `chat_links_tree.cfg` is a chain of three nodes
 with users at the ends who join as moves, three moves, four dials and
-up to two lost links, and holds every property. ReachesItsTopic and
-PresenceAgreesWhenQuiet hold on the chain and not on the cycle; see
-LinBPQ's limitations below.
+up to two lost links, and holds every property. `chat_links_cycle.cfg`
+and `chat_links_cycle_reach.cfg` are the cycle with a user at each node,
+one message, one move and four dials, checked for presence and for
+delivery; they hold with usrv's loop breaking, and without it they
+do not (see LinBPQ's limitations and Breaking loops, below). These
+configurations run with `BreakLoops`; the variants below keep it off
+unless they say otherwise.
 
 Each other configuration must violate what the manifest names.
 
@@ -190,8 +203,8 @@ Each other configuration must violate what the manifest names.
 | `same_text` | two messages from one user with the same text, on the chain | ReachesItsTopic |
 | `forget_neighbor_only` | usrv's `link_disconnected` before usrv-6so.189.41, on the chain: a lost link forgets only the neighbor's users and tells the others one unlink (usrv-6so.189.41) | PresenceAgreesWhenQuiet |
 | `topic_as_sender` | LinBPQ's `topic_xmit` in `state_tell`, on the chain (see below) | PresenceAgreesWhenQuiet |
-| `cycle` | nothing: the cycle checked for presence | PresenceAgreesWhenQuiet |
-| `cycle_reach` | nothing: the cycle checked for delivery | ReachesItsTopic |
+| `cycle_no_break` | `cycle` without `BreakLoops`: LinBPQ's window | PresenceAgreesWhenQuiet |
+| `cycle_reach_no_break` | `cycle_reach` without `BreakLoops` | ReachesItsTopic |
 | `race_keeps_state` | on `race` (below), an end that replaces a linked circuit answers the new one without `link_drop` | PresenceAgreesWhenQuiet |
 
 `chat_links_race.cfg` is the chain with `Race`: both ends of a link
@@ -231,8 +244,53 @@ the window before either end hears of the other's node, and then:
   toward the listener as well as on another, and the split horizon
   stops the relay toward the listener.
 
-Neither shows a message twice or keeps a frame circulating. How usrv
-should break cycles is a design question, usrv-6so.189.52.
+Neither shows a message twice or keeps a frame circulating.
+`cycle_no_break` and `cycle_reach_no_break` show this with
+`BreakLoops` off; usrv breaks the cycle instead (below).
+
+## Breaking loops
+
+usrv finds a cycle of links and breaks it (usrv-6so.189.52), as its
+CONVERS does ([convers](/docs/design/convers.md)) and as JNOS2 does
+(`convers.c` 2920-2941), rather than keep LinBPQ's window.
+`BreakLoops` is that behavior. The configurations that show one of
+LinBPQ's or an old usrv's quirks keep it off, so each still shows
+the one thing it names.
+
+- A cycle shows itself as a node heard of on two circuits: a node
+  link naming a node already known on another circuit and not on
+  this one, or naming the node that reads it. On a tree a node is
+  heard of only on the circuit toward it. The state a new link sends
+  names every node its sender knows, so a link that closes a cycle is
+  found when that state arrives.
+- The reader closes that circuit in the same step: it says why in a
+  line that does not start with `OK`, hangs up, and reads nothing
+  more from it. The far end sees the circuit close and runs
+  `link_drop`, as for any lost link, and so does a LinBPQ far end.
+- Closing one link of a cycle leaves every node connected, so
+  nothing ought to be forgotten. But the gossip passes on only what
+  is new, so what a node learned on the closed circuit it may have
+  heard nowhere else, and `link_drop` would forget it and tell its
+  other links to forget it too. Three rules make up for that:
+  - `link_drop` keeps a user whose node is still known on another
+    circuit, and moves the user to that circuit;
+  - a node told that a user left, when it knows that user on another
+    circuit or has the user here, answers with the user's node, join
+    and topic, and passes nothing on;
+  - a node told that a node is unlinked, when it knows that node on
+    another circuit, answers with a node link.
+
+  The answers go back on the circuit the stale frame came on, so a
+  node that forgot what it can still reach hears it again from the
+  neighbor that told it to forget. LinBPQ sends such frames and does
+  not answer them; it takes the answers as news, as it takes any
+  join or node link.
+- A closed link is not dialed again while its node is known, which
+  it is while the other way round the cycle stands, and the link
+  task's wait grows meanwhile (5 seconds, doubling to 5 minutes).
+  A triangle configured on purpose settles with one link down.
+
+`cycle` and `cycle_reach` hold with `BreakLoops`.
 
 ## Where usrv does not follow LinBPQ
 
