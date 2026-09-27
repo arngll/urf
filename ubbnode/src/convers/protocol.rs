@@ -386,6 +386,8 @@ impl Host {
 mod tests {
     use super::*;
 
+    mod properties;
+
     fn line(text: &str) -> Vec<u8> {
         let mut out = b"/".to_vec();
         out.extend_from_slice(&MARK);
