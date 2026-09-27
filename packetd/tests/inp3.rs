@@ -16,8 +16,8 @@ use tokio_stream::StreamExt;
 
 mod support;
 use support::{
-    Address, Ether, Station, Ukza, bins, client_at, listening, log_dir, netrom_listen, station,
-    tail, until_async,
+    Address, Ether, Station, Ukza, bins, client_at, listening, log_dir, netrom_listen,
+    node_answering, station, tail, until_async,
 };
 
 /// A station on the ether that does INP3, with timers a test can wait
@@ -88,7 +88,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         )
         .port("vhf", "2m"),
     );
-    let _b = Ukza::start(
+    let b = Ukza::start(
         &bins,
         &dir,
         "b",
@@ -132,6 +132,9 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         }),
     ));
     let _c_named = runtime.block_on(listening(&c_sessions, netrom_listen("VK3XX", "NODEC")));
+    // The middle node answers at its callsign, as a session daemon's
+    // node would, or it tells no RIFs (ukza-4y8).
+    let _b_node = runtime.block_on(node_answering(&b.sessions.url(), "VK2DOT"));
     let logs = || {
         format!(
             "A:\n{}\nB:\n{}\nC:\n{}",

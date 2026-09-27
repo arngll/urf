@@ -2449,7 +2449,16 @@ listener advertises for the node's callsign -- the `netrom` block's
 `callsign`, or the node's -- heads its NODES broadcasts and names it
 in its RIFs, and with none advertised they say a blank alias.  KZPAD
 is the name of a NET/ROM endpoint the session daemon serves, not a
-setting of the engine (Dan, 2026-09-15).  The `netrom`
+setting of the engine (Dan, 2026-09-15).  A node announces itself
+only while something answers at its callsign: what nothing listens
+for is not advertised (Dan, 2026-09-27, ukza-4y8).  NODES and RIFs
+name the node by that callsign and a neighbor places circuits there,
+so while no listener of any kind names it the router sends neither.
+A pure router therefore runs something at its callsign, as a session
+daemon's node does.  A station whose node answers at a callsign other
+than the station's sets the `netrom` block's `callsign` to it and
+names its NET/ROM ports the same, so that the station's own callsign
+is never the one advertised.  The `netrom`
 block: an optional `callsign`, the station ID the node's circuits and
 broadcasts name and that a circuit to it is dialled at, the node's own
 when unset, as ROSE has it; a far end decides what an arriving AX.25

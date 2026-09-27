@@ -26,7 +26,7 @@ use std::time::Duration;
 mod support;
 use support::{
     Ether, LogDir, Station, Ukza, bins, client_at, listening, log_dir, netrom_listen,
-    say_lines_and_hang_up, station, tail, until_async,
+    node_answering, say_lines_and_hang_up, station, tail, until_async,
 };
 use testkit::ukza::Bins;
 
@@ -299,7 +299,7 @@ netrom {{
                 r#"    route "VK2DOT" port="vhf" quality=200 inp3=#true"#,
             )),
     );
-    let _b = Ukza::start(
+    let b = Ukza::start(
         &bins,
         &dir,
         "b",
@@ -324,6 +324,10 @@ netrom {{
     let c_sessions = c.sessions.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
+    // The middle node and C's answer at their callsigns, as a session
+    // daemon's node would, or they announce nothing (ukza-4y8).
+    let _b_node = runtime.block_on(node_answering(&b.sessions.url(), "VK2DOT"));
+    let _c_node = runtime.block_on(node_answering(&c_sessions, "VK3XX"));
     let listener = runtime.block_on(listening(
         &a_sessions,
         usession::listen_request::Listen::Inp3(usession::Inp3Listen {

@@ -285,6 +285,14 @@ async fn netrom_engine_with(
             netrom: Some(tap_tx),
             rose: None,
         });
+    // The session daemon's node answers at the node's own callsign;
+    // a node nothing answers at announces nothing (ukza-4y8).
+    let _ = switch.listeners().register(
+        crate::listener::Kind::Netrom,
+        crate::listener::Address::Station(id(call)),
+        crate::listener::Ports::Every,
+        std::num::NonZeroUsize::new(4).unwrap(),
+    );
     let mgmt = switch.clone();
     std::thread::spawn(move || switch::run_management(&mgmt_rx, mgmt));
     let (router, _thread) = crate::router::start(crate::router::Setup {

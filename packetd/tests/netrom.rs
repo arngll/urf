@@ -24,7 +24,7 @@ use std::time::Duration;
 mod support;
 use support::{
     Address, Ether, LogDir, Station, Ukza, bins, client_at, listening, log_dir, netrom_listen,
-    say_and_hang_up, serve_netrom, station, tail, until_async,
+    node_answering, say_and_hang_up, serve_netrom, station, tail, until_async,
 };
 
 /// A ukza station that does NET/ROM on the given ports, with NODES
@@ -56,6 +56,9 @@ struct Nodes {
     runtime: tokio::runtime::Runtime,
     a_sessions: String,
     b_sessions: String,
+    /// A's node, serving N7LEM as NODEA, for a test to take.
+    a_node: Option<support::Listening>,
+    _b_node: support::Listening,
 }
 
 fn nodes() -> Nodes {
@@ -68,6 +71,11 @@ fn nodes() -> Nodes {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let a_sessions = a.sessions.url();
     let b_sessions = b.sessions.url();
+
+    // Each node answers at its callsign, as a session daemon's node
+    // would, or it announces nothing (ukza-4y8).
+    let a_node = runtime.block_on(listening(&a_sessions, netrom_listen("N7LEM", "NODEA")));
+    let b_node = runtime.block_on(node_answering(&b_sessions, "VK2DOT"));
 
     // B learns N7LEM from A's NODES within a few intervals.
     runtime.block_on(async {
@@ -99,21 +107,18 @@ fn nodes() -> Nodes {
         runtime,
         a_sessions,
         b_sessions,
+        a_node: Some(a_node),
+        _b_node: b_node,
     }
 }
 
 #[test]
 fn a_netrom_call_between_two_ukza_reaches_the_listener_and_answers() {
-    let nodes = nodes();
-    let (dir, runtime, a_sessions, b_sessions) = (
-        &nodes.dir,
-        &nodes.runtime,
-        &nodes.a_sessions,
-        &nodes.b_sessions,
-    );
+    let mut nodes = nodes();
+    let (dir, runtime, b_sessions) = (&nodes.dir, &nodes.runtime, &nodes.b_sessions);
 
     // A serves N7LEM over NET/ROM, answering the circuit with a greeting.
-    let listener = runtime.block_on(listening(a_sessions, netrom_listen("N7LEM", "NODEA")));
+    let listener = nodes.a_node.take().expect("A's node");
     let server = runtime.spawn(serve_netrom(
         listener,
         "hello from NODEA",
@@ -239,7 +244,7 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
     let bins = bins();
     let ether = Ether::start(&bins, &dir, &["2m", "70cm"]);
     let a = Ukza::start(&bins, &dir, "a", &vhf_node("N7LEM", &ether.at));
-    let _b = Ukza::start(
+    let b = Ukza::start(
         &bins,
         &dir,
         "b",
@@ -255,6 +260,10 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let a_sessions = a.sessions.url();
     let c_sessions = c.sessions.url();
+    // The middle node and C's answer at their callsigns, as a session
+    // daemon's node would, or they announce nothing (ukza-4y8).
+    let _b_node = runtime.block_on(node_answering(&b.sessions.url(), "VK2DOT"));
+    let _c_node = runtime.block_on(node_answering(&c_sessions, "VK3XX"));
     let logs = || {
         format!(
             "A:\n{}\nB:\n{}\nC:\n{}",

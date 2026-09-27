@@ -141,6 +141,21 @@ pub async fn listening_backlog(
     }
 }
 
+/// The session daemon's node as the engine sees it: a NET/ROM listener
+/// at the node's own callsign, advertising no alias.  A node nothing
+/// answers at announces nothing (ukza-4y8), so a station that is to be
+/// heard in NODES holds one of these for as long as it is.
+pub async fn node_answering(sessions: &str, call: &str) -> Listening {
+    listening(
+        sessions,
+        usession::listen_request::Listen::Netrom(usession::NetromListen {
+            station: Some(station(call)),
+            advertise: vec![],
+        }),
+    )
+    .await
+}
+
 /// A NET/ROM listener for `call`, advertised as `alias`.
 pub fn netrom_listen(call: &str, alias: &str) -> usession::listen_request::Listen {
     usession::listen_request::Listen::Netrom(usession::NetromListen {

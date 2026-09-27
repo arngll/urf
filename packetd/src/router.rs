@@ -774,6 +774,9 @@ impl Router {
 
     /// Tell a neighbor what the table has for it.
     fn tell_rifs(&mut self, via: Via<port::Id>, telling: Telling) {
+        if !self.answered() {
+            return;
+        }
         let rifs = self
             .table
             .rifs_for(via, telling, self.broadcast_paclen(via.port));
@@ -1215,8 +1218,23 @@ impl Router {
         }
     }
 
+    /// Whether anything answers at the node's NET/ROM callsign.
+    ///
+    /// NODES and RIFs name the node by that callsign, and a neighbor
+    /// that hears them places circuits there, so a node nothing
+    /// answers at announces nothing (usrv-6so.227).
+    fn answered(&self) -> bool {
+        self.switch
+            .listeners()
+            .answers_at(crate::listener::Address::Station(self.node))
+    }
+
     /// NODES on every port that does NET/ROM.
     fn broadcast(&mut self) {
+        if !self.answered() {
+            debug!(node = %self.node, "nothing answers at the node; no NODES");
+            return;
+        }
         let ports: Vec<port::Id> = self
             .ports
             .iter()

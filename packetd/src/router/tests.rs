@@ -326,7 +326,6 @@ fn a_broadcast_is_framed_at_the_smaller_of_the_ports_room_and_netroms() {
 /// neighbor that hears it will place circuits there: so while nothing
 /// answers at the node's NET/ROM callsign, the node says nothing.
 #[test]
-#[ignore = "ukza-4y8"]
 fn a_node_nothing_answers_at_sends_no_nodes() {
     let call = |s: &str| station::Id::try_from(s).expect("a station");
     let (mut router, _small, _large, frames) = test_router();
@@ -352,6 +351,12 @@ fn a_nodes_broadcast_is_split_to_fit_the_port_it_goes_out_on() {
     // frames on the air that must fit, not only the number the
     // splitter was handed.
     let (mut router, small, _large, frames) = test_router();
+    let _ = router.switch.listeners().register(
+        crate::listener::Kind::Netrom,
+        crate::listener::Address::Station(station::Id::try_from("NJ7P-1").expect("a station")),
+        crate::listener::Ports::Every,
+        std::num::NonZeroUsize::new(4).unwrap(),
+    );
     router.broadcast();
     let sent: std::vec::Vec<protocol::ax25::Frame> = frames
         .try_iter()
