@@ -409,9 +409,9 @@
     },
     {
       "code_lines": 11,
-      "cognitive_complexity": 2,
+      "cognitive_complexity": 3,
       "containing_type": "",
-      "cyclomatic_complexity": 5,
+      "cyclomatic_complexity": 6,
       "file": "apps/bbs/commands.rs",
       "name": "each_chosen",
       "root": "src"
