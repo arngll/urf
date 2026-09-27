@@ -2,7 +2,7 @@
 # interop.sh — build ukza, then run the #[ignore]d tests that stand a
 # live one up.  UKZA_SRC says where the ukza tree is.
 # Exit 0 = clean, exit 2 = blocked.
-cd "$(git rev-parse --show-toplevel)" || exit 1
+cd "$(dirname "$0")/.." || exit 1
 
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
 export NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1

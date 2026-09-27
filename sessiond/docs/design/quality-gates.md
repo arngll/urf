@@ -107,6 +107,9 @@ with its reason).
 `tools/test.sh --workspace` rather than repeating their steps, reports their
 output under `lint` and `tests`, and runs `tools/test-test.sh` and
 `tools/interop-test.sh` as blocking sections.
+Every tool finds the tree from its own path, not from git, so each runs in
+a jj workspace, which has a `.jj` directory and no `.git`; the fixtures of
+`tools/test-test.sh` and `tools/interop-test.sh` are such trees.
 
 ## Lint runs
 

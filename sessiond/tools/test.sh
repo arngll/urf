@@ -2,7 +2,7 @@
 # test.sh — build + test in one pass; emit JSON diagnostics and results.
 # Accepts optional args passed through to nextest (e.g., -p crate, filter).
 # Default: --workspace. Exit 0 = clean, exit 2 = blocked.
-cd "$(git rev-parse --show-toplevel)" || exit 1
+cd "$(dirname "$0")/.." || exit 1
 
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
 export NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1

@@ -3,7 +3,7 @@
 # for unused dependencies; emit a single JSON report.  A broken doc
 # link is a diagnostic like a clippy warning.
 # Exit 0 = clean, exit 2 = blocking issues found.
-cd "$(git rev-parse --show-toplevel)" || exit 1
+cd "$(dirname "$0")/.." || exit 1
 
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
 
