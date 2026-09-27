@@ -37705,9 +37705,9 @@
     },
     {
       "code_lines": 38,
-      "cognitive_complexity": 1,
+      "cognitive_complexity": 2,
       "containing_type": "",
-      "cyclomatic_complexity": 20,
+      "cyclomatic_complexity": 21,
       "file": "store/message/handle.rs",
       "name": "row_to_header",
       "root": "src"
