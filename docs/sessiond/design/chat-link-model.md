@@ -110,8 +110,10 @@ expiries, dials, and user moves (joins, leaves and topic changes).
   state; or it reads the refusal.
 - `ReadFrame(n, c)`: the gossip rules above, and with `BreakLoops`,
   usrv's loop rules (see Breaking loops, below): a node link for a
-  node already known on another circuit, or for the reader itself,
-  closes the circuit it came on in the same step; a leave for a user
+  node already known on another circuit closes, in the same step,
+  whichever of those circuits is the later link in callsign order,
+  and one for the reader itself closes the circuit it came on; a
+  leave for a user
   known on another circuit, or here, is answered with the user; an
   unlink for a node known on another circuit is answered with the
   node.
@@ -129,7 +131,8 @@ expiries, dials, and user moves (joins, leaves and topic changes).
 - `LinkDrop(n, c)`: one end runs `link_drop`. With `BreakLoops`, a
   user learned on the lost circuit whose node is still known on
   another is kept, on that circuit, rather than forgotten and told
-  gone.
+  gone, and a node still known on another circuit is not told
+  unlinked.
 - `ExpireDup(n)`: a duplicate-list entry goes, as the 5 seconds run
   out or a newer entry evicts it (bounded).
 
@@ -263,17 +266,32 @@ the one thing it names.
   heard of only on the circuit toward it. The state a new link sends
   names every node its sender knows, so a link that closes a cycle is
   found when that state arrives.
-- The reader closes that circuit in the same step: it says why in a
-  line that does not start with `OK`, hangs up, and reads nothing
-  more from it. The far end sees the circuit close and runs
-  `link_drop`, as for any lost link, and so does a LinBPQ far end.
+- The reader closes one of the two circuits in the same step, the
+  one that is the later link: links are ordered by the callsigns of
+  their two ends, the lesser first, so both ends of a link place it
+  alike. On a triangle whose three links come up at once, every node
+  finds the loop; closing the circuit each heard it on would close
+  all three, while the later link is the same link seen from both of
+  its ends, so at most two close, and the node they cut off calls
+  one of the others again. A node that closes the circuit the node was
+  known on learns nothing from the one it was heard on: counting it
+  there, where the far end may be about to forget it, leaves two
+  nodes each believing the other reaches it. A node link naming the
+  reader closes the
+  circuit it came on, as the reader cannot tell which of its other
+  links the name went out on.
+- Closing says why in a line that does not start with `OK`, hangs
+  up, and reads nothing more from that circuit. The far end sees the
+  circuit close and runs `link_drop`, as for any lost link, and so
+  does a LinBPQ far end.
 - Closing one link of a cycle leaves every node connected, so
   nothing ought to be forgotten. But the gossip passes on only what
   is new, so what a node learned on the closed circuit it may have
   heard nowhere else, and `link_drop` would forget it and tell its
   other links to forget it too. Three rules make up for that:
   - `link_drop` keeps a user whose node is still known on another
-    circuit, and moves the user to that circuit;
+    circuit, and moves the user to that circuit, and does not tell
+    its other links that such a node is unlinked;
   - a node told that a user left, when it knows that user on another
     circuit or has the user here, answers with the user's node, join
     and topic, and passes nothing on;

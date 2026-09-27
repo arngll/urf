@@ -144,12 +144,22 @@ Retold(st, n, u) ==
 
 HeardElsewhere(st, n, c, u) == st.users[n][u].via \notin {"none", c}
 
+Order == <<n1, n2, n3, n4>>
+Rank(x) == CHOOSE i \in 1..Len(Order) : Order[i] = x
+
+EdgeKey(a, b) == IF Rank(a) < Rank(b) THEN <<Rank(a), Rank(b)>> ELSE <<Rank(b), Rank(a)>>
+Later(e, f) == e[1] > f[1] \/ (e[1] = f[1] /\ e[2] > f[2])
+
+Broken(st, n, c, x) ==
+    LET ends == {c} \cup {d \in Node : st.cn[n][x][d] > 0}
+    IN CHOOSE d \in ends : \A e \in ends : ~Later(EdgeKey(n, e), EdgeKey(n, d))
+
+Looped(st, n, c, x) == [st EXCEPT !.loops = @ \cup {Broken(st, n, c, x)}]
+
 Gossip(st, n, c, f) ==
     IF c \in st.loops THEN st
     ELSE IF BreakLoops /\ f.k = "L" /\ HeardElsewhere(st, n, c, f.y)
     THEN Tell(st, n, c, Retold(st, n, f.y))
-    ELSE IF BreakLoops /\ f.k = "N" /\ f.y = n
-    THEN [st EXCEPT !.loops = @ \cup {c}]
     ELSE IF f.x = n \/ ~KnownIn(st, n, f.x) THEN st
     ELSE CASE f.k = "J" ->
                 LET new == st.users[n][f.y].via = "none"
@@ -172,11 +182,12 @@ Gossip(st, n, c, f) ==
                     s == Relay(st, n, c, f, change)
                 IN IF change THEN [s EXCEPT !.users[n][f.y].topic = f.t] ELSE s
            [] f.k = "N" ->
+                IF BreakLoops /\ f.y = n THEN [st EXCEPT !.loops = @ \cup {c}] ELSE
                 LET new == ~KnownIn(st, n, f.y)
                     s == Relay(st, n, c, f, new)
                 IN IF new THEN [s EXCEPT !.cn[n][f.y][c] = @ + 1]
                    ELSE IF BreakLoops /\ st.cn[n][f.y][c] = 0
-                   THEN [s EXCEPT !.loops = @ \cup {c}]
+                   THEN Looped(s, n, c, f.y)
                    ELSE s
            [] f.k = "Q" ->
                 LET here == KnownIn(st, n, f.y) /\ st.cn[n][f.y][c] > 0
@@ -198,15 +209,17 @@ Commit(st, from, o) ==
     /\ Receive(from, o, st.out)
 
 Settle(st, n, c) ==
-    LET broke == c \in st.loops
-        k == on[<<n, c>>]
-        o == IF broke THEN [on EXCEPT ![<<n, c>>] = "none"] ELSE on
+    LET shut == {d \in st.loops : d = c \/ side[<<n, d>>] = "Linked"}
+        o == [e \in Dir |-> IF e[1] = n /\ e[2] \in shut THEN "none" ELSE on[e]]
         ch == Put(o, [chan EXCEPT ![In(n, c)] = Tail(@)], st.out)
     IN /\ cn' = st.cn
        /\ users' = st.users
        /\ on' = o
-       /\ side' = [side EXCEPT ![<<n, c>>] = IF broke THEN "Lost" ELSE "Linked"]
-       /\ chan' = IF broke THEN [ch EXCEPT ![Out(n, c, k)] = @ \o <<Close>>] ELSE ch
+       /\ side' = [e \in Dir |-> CASE e[1] = n /\ e[2] \in shut -> "Lost"
+                                   [] e = <<n, c>> -> "Linked"
+                                   [] OTHER -> side[e]]
+       /\ chan' = [x \in Ckt |-> IF x[1][1] = n /\ x[1][2] \in shut /\ x[2] = on[x[1]]
+                                 THEN ch[x] \o <<Close>> ELSE ch[x]]
 
 Disturb == disturbed' = [m \in Msg |-> disturbed[m] \/ (m \in said /\ ~Quiet)]
 
@@ -283,8 +296,6 @@ Answer(n, c) ==
                /\ Commit(LinkUp(n, c, "OK"), Called(n, c), o)
     /\ UNCHANGED <<users, dups, ghost, counters>>
 
-Order == <<n1, n2, n3, n4>>
-Rank(x) == CHOOSE i \in 1..Len(Order) : Order[i] = x
 
 Replace(n, c) ==
     LET k == on[<<n, c>>]
@@ -397,9 +408,10 @@ LinkDrop(n, c) ==
                 THEN {u \in User : Home[u] = c /\ users[n][u].via # "none"}
                 ELSE heardOn \ kept
         heard == {x \in Node : cn[n][x][c] > 0}
+        StillKnown(x) == BreakLoops /\ \E d \in Node \ {c} : cn[n][x][d] > 0
         leaves(d) == LET s == SeqOf({u \in gone : cn[n][Home[u]][d] = 0})
                      IN [i \in 1..Len(s) |-> Leave(Home[s[i]], s[i])]
-        unlinks(d) == LET s == SeqOf({x \in heard : cn[n][x][d] = 0})
+        unlinks(d) == LET s == SeqOf({x \in heard : cn[n][x][d] = 0 /\ ~StillKnown(x)})
                       IN [i \in 1..Len(s) |-> NodeUnlink(n, s[i])]
         out == [d \in Dir |->
                     IF d[1] = n /\ Linked(n, d[2])
