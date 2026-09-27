@@ -1579,6 +1579,138 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn a_node_heard_of_on_a_second_link_is_a_loop_and_that_link_is_closed() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, .. } = linked_to_two();
+        heard(&mut engine, 0, protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, ""));
+        drain(&mut rx1);
+
+        heard(&mut engine, 1, protocol::frame_node_link(&id("VK2RZA"), &id("KB1XYZ"), None, ""));
+        heard(&mut engine, 1, protocol::frame_join(&id("VK2RZA"), &id("G5NEW"), "Ann", "UK"));
+
+        assert_eq!(
+            drain(&mut rx1),
+            vec![
+                line("Link closed: KB1XYZ is already known to N7LEM through VK2DOT."),
+                Outbound::Close
+            ]
+        );
+        assert_eq!(drain(&mut rx0), vec![]);
+        assert_eq!(drain(&mut local), Vec::<String>::new());
+        assert_eq!(
+            engine.nodes[&id("KB1XYZ")].refs.keys().copied().collect::<Vec<_>>(),
+            vec![LinkId(0)]
+        );
+        assert!(!engine.users.contains_key(&at("G5NEW", "VK2RZA")));
+    }
+
+    #[test]
+    #[ignore]
+    fn this_node_heard_of_on_a_link_is_a_loop_and_that_link_is_closed() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
+
+        heard(&mut engine, 1, protocol::frame_node_link(&id("VK2RZA"), &id("N7LEM"), None, ""));
+
+        assert_eq!(
+            drain(&mut rx1),
+            vec![
+                line("Link closed: N7LEM is this node, heard of through VK2RZA."),
+                Outbound::Close
+            ]
+        );
+        assert_eq!(drain(&mut rx0), vec![]);
+    }
+
+    #[test]
+    #[ignore]
+    fn a_leave_for_a_user_heard_on_another_link_is_answered_with_that_user() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, .. } = linked_to_two();
+
+        heard(&mut engine, 1, protocol::frame_leave(&id("VK2DOT"), &id("W1AW"), "Hiram", "CT"));
+
+        assert_eq!(
+            drain(&mut rx1),
+            vec![
+                framed(protocol::frame_node_link(
+                    &id("N7LEM"),
+                    &id("VK2DOT"),
+                    Some(&netrom::Alias::parse("RAZOR").unwrap()),
+                    ""
+                )),
+                framed(protocol::frame_join(&id("VK2DOT"), &id("W1AW"), "Hiram", "CT")),
+                framed(protocol::frame_topic(&id("VK2DOT"), &id("W1AW"), "General")),
+            ]
+        );
+        assert_eq!(drain(&mut rx0), vec![]);
+        assert_eq!(drain(&mut local), Vec::<String>::new());
+        assert_eq!(engine.users[&at("W1AW", "VK2DOT")].via, Via::Link(LinkId(0)));
+    }
+
+    #[test]
+    #[ignore]
+    fn a_leave_for_a_user_here_is_answered_with_that_user() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
+
+        heard(&mut engine, 1, protocol::frame_leave(&id("N7LEM"), &id("K1LOC"), "Loc", ""));
+
+        assert_eq!(
+            drain(&mut rx1),
+            vec![
+                framed(protocol::frame_join(&id("N7LEM"), &id("K1LOC"), "Loc", "")),
+                framed(protocol::frame_topic(&id("N7LEM"), &id("K1LOC"), "General")),
+            ]
+        );
+        assert_eq!(drain(&mut rx0), vec![]);
+        assert!(engine.users.contains_key(&at("K1LOC", "N7LEM")));
+    }
+
+    #[test]
+    #[ignore]
+    fn an_unlink_for_a_node_known_on_another_link_is_answered_with_that_node() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
+
+        heard(&mut engine, 1, protocol::frame_node_unlink(&id("VK2RZA"), &id("VK2DOT")));
+
+        assert_eq!(
+            drain(&mut rx1),
+            vec![framed(protocol::frame_node_link(
+                &id("N7LEM"),
+                &id("VK2DOT"),
+                Some(&netrom::Alias::parse("RAZOR").unwrap()),
+                ""
+            ))]
+        );
+        assert_eq!(drain(&mut rx0), vec![]);
+        assert!(engine.nodes.contains_key(&id("VK2DOT")));
+    }
+
+    #[test]
+    #[ignore]
+    fn a_lost_link_keeps_a_user_whose_node_is_known_on_another_link() {
+        let Linked2 { mut engine, links: [mut rx0, _], mut local, .. } = linked_to_two();
+        heard(&mut engine, 1, protocol::frame_join(&id("VK2DOT"), &id("K2BBB"), "Bea", "NY"));
+        drain(&mut rx0);
+        drain(&mut local);
+
+        engine.link_disconnected(LinkId(1));
+
+        assert_eq!(
+            drain(&mut rx0),
+            vec![
+                framed(protocol::frame_leave(&id("VK2RZA"), &id("G4ABC"), "Bob", "UK")),
+                framed(protocol::frame_node_unlink(&id("N7LEM"), &id("VK2RZA"))),
+            ]
+        );
+        assert_eq!(drain(&mut local), vec!["*** G4ABC has left (link lost)\n".to_string()]);
+        assert_eq!(
+            engine.users.keys().cloned().collect::<Vec<_>>(),
+            vec![at("K1LOC", "N7LEM"), at("K2BBB", "VK2DOT"), at("W1AW", "VK2DOT")]
+        );
+        assert_eq!(engine.users[&at("K2BBB", "VK2DOT")].via, Via::Link(LinkId(0)));
+        assert_eq!(engine.nodes[&id("VK2DOT")].refs.get(&LinkId(0)).map(|n| n.get()), Some(3));
+    }
+
+    #[test]
     fn user_login_success() {
         let mut engine = Engine::new(test_config());
         let (tx, _rx) = mpsc::channel(16);
