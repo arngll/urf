@@ -782,7 +782,7 @@ impl Engine {
         let heard: Vec<station::Id> = self
             .nodes
             .values()
-            .filter(|node| node.known_on(lost))
+            .filter(|node| node.known_on(lost) && node.other_link(lost).is_none())
             .map(|node| node.id.clone())
             .collect();
         self.tell_link_drop(gone.values(), &heard);
@@ -1015,9 +1015,7 @@ impl Engine {
 
         let Ok(remote_id) = station::Id::parse(remote_node_str) else { return };
         if remote_id == self.config.node_id || self.nodes.contains_key(&remote_id) {
-            if let Some(why) = self.loop_through(origin_link, &remote_id) {
-                self.break_loop(origin_link, &why);
-            }
+            self.heard_again(origin_link, &remote_id);
             return;
         }
 
@@ -1035,23 +1033,44 @@ impl Engine {
             .map_or_else(String::new, |link| self.config.links[link.config_index].id.to_string())
     }
 
-    fn loop_through(&self, link_id: LinkId, heard_of: &station::Id) -> Option<String> {
+    fn edge(&self, link_id: LinkId) -> Option<(&station::Id, &station::Id)> {
+        let neighbor = &self.config.links[self.find_link(link_id)?.config_index].id;
+        let here = &self.config.node_id;
+        Some(if here < neighbor { (here, neighbor) } else { (neighbor, here) })
+    }
+
+    fn heard_again(&mut self, heard_on: LinkId, heard_of: &station::Id) {
         if *heard_of == self.config.node_id {
-            return Some(format!(
+            let why = format!(
                 "Link closed: {heard_of} is this node, heard of through {}.",
-                self.neighbor(link_id)
-            ));
+                self.neighbor(heard_on)
+            );
+            return self.break_loop(heard_on, &why);
         }
-        let known = self.nodes.get(heard_of)?;
-        if known.known_on(link_id) {
-            return None;
+        let Some(known) = self.nodes.get(heard_of).filter(|node| !node.known_on(heard_on)) else {
+            return;
+        };
+        let Some(other) = known.other_link(heard_on) else { return };
+        let later = known
+            .refs
+            .keys()
+            .fold(heard_on, |later, link| if self.edge(*link) > self.edge(later) { *link } else { later });
+        if later == heard_on {
+            let why = format!(
+                "Link closed: {heard_of} is already known to {} through {}.",
+                self.config.node_id,
+                self.neighbor(other)
+            );
+            return self.break_loop(heard_on, &why);
         }
-        let other = known.other_link(link_id)?;
-        Some(format!(
-            "Link closed: {heard_of} is already known to {} through {}.",
-            self.config.node_id,
-            self.neighbor(other)
-        ))
+        if self.find_link(later).is_some_and(|link| link.life.is_linked()) {
+            let why = format!(
+                "Link closed: {heard_of} is now heard of by {} through {}.",
+                self.config.node_id,
+                self.neighbor(heard_on)
+            );
+            self.break_loop(later, &why);
+        }
     }
 
     fn break_loop(&mut self, link_id: LinkId, why: &str) {
@@ -1679,7 +1698,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.189.52: a loop closes the link it was heard on, whichever is later"]
     fn a_node_heard_of_on_an_earlier_link_closes_the_later_link_it_was_known_on() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
         heard(&mut engine, 1, protocol::frame_node_link(&id("VK2RZA"), &id("KB1XYZ"), None, ""));
@@ -1714,7 +1732,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-6so.189.52: a lost link tells the others to forget a node still known"]
     fn a_lost_link_does_not_unlink_a_node_still_known_on_another_link() {
         let mut config = test_config_with_link();
         config.links.push(LinkCfg { id: id("VK2RZA"), alias: None });

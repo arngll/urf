@@ -197,7 +197,6 @@ fn in_the_window() -> Network {
 }
 
 #[test]
-#[ignore = "usrv-6so.189.52: every node closes the link it heard the loop on"]
 fn three_links_up_at_once_close_only_the_later_link_at_each_node() {
     let network = at_once();
 
@@ -206,7 +205,6 @@ fn three_links_up_at_once_close_only_the_later_link_at_each_node() {
 }
 
 #[test]
-#[ignore = "usrv-6so.189.52: two links up in the window each close the link they heard the loop on"]
 fn two_links_up_in_the_window_close_the_later_links_and_leave_a_tree() {
     let network = in_the_window();
 
