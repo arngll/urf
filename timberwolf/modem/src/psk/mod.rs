@@ -22,6 +22,7 @@ use crate::g3ruh::rrc_filter::RrcFilter;
 use crate::iq::{Iq, iq};
 use constellation::{Constellation, SoftSymbol, demap};
 use costas::CostasLoop;
+use gardner::GardnerTed;
 use timing::Recovery;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +36,42 @@ impl Mode {
         match self {
             Self::Qpsk => 0.0,
             Self::Oqpsk => samples_per_symbol / 2.0,
+        }
+    }
+}
+
+/// The fewest samples a symbol at which Gardner's detector times QPSK;
+/// below it, and for O-QPSK, the decision-directed detector does.
+const GARDNER_MIN_SAMPLES_PER_SYMBOL: f32 = 10.0;
+
+/// Gardner's loop bandwidth.  At the demodulator's 0.03 the loop swings
+/// the symbol period by some 0.7 samples a symbol at 30 samples a
+/// symbol and slips a symbol when a frame starts after IL2P's preamble,
+/// whose 0x55 octets are one repeated QPSK point and carry no timing.
+pub(crate) const GARDNER_BANDWIDTH: f32 = 0.01;
+
+/// Symbol timing recovery.
+enum Timing {
+    /// Gardner's detector, which needs a midpoint sample between symbols.
+    Gardner(GardnerTed),
+    /// The decision-directed Mueller-Muller detector.
+    DecisionDirected(Recovery),
+}
+
+impl Timing {
+    fn new(mode: Mode, samples_per_symbol: f32, bandwidth: f32) -> Self {
+        if mode == Mode::Qpsk && samples_per_symbol >= GARDNER_MIN_SAMPLES_PER_SYMBOL {
+            Self::Gardner(GardnerTed::new(samples_per_symbol, GARDNER_BANDWIDTH))
+        } else {
+            Self::DecisionDirected(Recovery::new(samples_per_symbol, bandwidth))
+        }
+    }
+
+    /// Feed one sample; a symbol at each decision instant.
+    fn push(&mut self, sample: Iq) -> Option<Iq> {
+        match self {
+            Self::Gardner(ted) => ted.push(sample),
+            Self::DecisionDirected(ted) => ted.push(sample),
         }
     }
 }
@@ -113,7 +150,7 @@ impl OqpskDemodBuilder {
                 self.rrc_taps,
             ),
             costas: CostasLoop::new(Constellation::Qpsk, self.costas_bw),
-            ted: Recovery::new(sps, self.ted_bw),
+            ted: Timing::new(self.mode, sps, self.ted_bw),
             mode: self.mode,
             i_delay: delay::Delay::new(self.mode.delay(sps)),
             samples_per_symbol: sps,
@@ -135,7 +172,7 @@ pub struct OqpskDemod {
     rrc_q: RrcFilter,
     /// Costas loop for carrier/phase recovery.
     costas: CostasLoop,
-    ted: Recovery,
+    ted: Timing,
     mode: Mode,
     i_delay: delay::Delay,
     samples_per_symbol: f32,
@@ -242,6 +279,19 @@ mod tests {
         (0..num_samples)
             .map(|k| iq(rrc_i.process(up_i[k]), rrc_q.process(up_q[k])))
             .collect()
+    }
+
+    #[test]
+    fn gardner_times_qpsk_at_1600_symbols_a_second_and_decisions_time_the_rest() {
+        let timing = |mode, rate| match OqpskDemodBuilder::new(rate, 48000.0).mode(mode).build().ted
+        {
+            Timing::Gardner(_) => "gardner",
+            Timing::DecisionDirected(_) => "decision-directed",
+        };
+        assert_eq!(timing(Mode::Qpsk, 1600.0), "gardner");
+        assert_eq!(timing(Mode::Oqpsk, 1600.0), "decision-directed");
+        assert_eq!(timing(Mode::Qpsk, 16000.0), "decision-directed");
+        assert_eq!(timing(Mode::Oqpsk, 16000.0), "decision-directed");
     }
 
     #[test]

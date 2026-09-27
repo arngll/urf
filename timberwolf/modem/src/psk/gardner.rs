@@ -181,3 +181,84 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::framing::{self, Framing};
+    use crate::iq::iq;
+    use crate::psk::constellation::{Constellation, demap};
+    use crate::strategy::{self, Clock, locked};
+
+    /// The roll-off of the PSK pulse, the demodulator's default RRC
+    /// filters together.
+    const ROLLOFF: f64 = 0.25;
+    /// Samples a symbol at 1600 symbols a second and 48 kHz.
+    const SAMPLES_PER_SYMBOL: f32 = 30.0;
+    /// The symbols of HDLC's 32-flag preamble at two bits a symbol: the
+    /// loop must be locked by the time it ends.
+    const LOCK: usize = 128;
+    /// The largest rate error the loop holds, as a fraction of the symbol rate.
+    const RATE_ERROR: f64 = 0.001;
+
+    /// The symbols of `bits`, two a symbol, the first the I bit.
+    fn symbols(bits: &[bool]) -> Vec<u8> {
+        bits.as_chunks::<2>().0.iter()
+            .map(|pair| u8::from(pair[0]) << 1 | u8::from(pair[1]))
+            .collect()
+    }
+
+    /// The loop's decisions on `symbols` sent QPSK from `phase` of a
+    /// symbol before its decision instant, `rate_error` fast.
+    fn recover(symbols: &[u8], phase: f64, rate_error: f64) -> Vec<u8> {
+        let clock = Clock {
+            samples_per_symbol: f64::from(SAMPLES_PER_SYMBOL),
+            phase,
+            rate_error,
+        };
+        let points: Vec<Iq> = symbols
+            .iter()
+            .map(|&s| Constellation::Qpsk.map(s))
+            .collect();
+        let i: Vec<f32> = points.iter().map(|p| p.re).collect();
+        let q: Vec<f32> = points.iter().map(|p| p.im).collect();
+        let mut ted = GardnerTed::new(SAMPLES_PER_SYMBOL, crate::psk::GARDNER_BANDWIDTH);
+        clock
+            .raised_cosine(&i, ROLLOFF)
+            .into_iter()
+            .zip(clock.raised_cosine(&q, ROLLOFF))
+            .filter_map(|(i, q)| ted.push(iq(i, q)))
+            .map(|symbol| demap(Constellation::Qpsk, symbol).bits)
+            .collect()
+    }
+
+    /// HDLC's 32 flags, then `data`.
+    fn burst(data: &[bool]) -> Vec<u8> {
+        let mut bits = framing::preamble(Framing::Hdlc, 3200.0, None);
+        bits.extend_from_slice(data);
+        symbols(&bits)
+    }
+
+    #[test]
+    fn the_loop_locks_within_the_preamble_from_the_half_symbol_point() {
+        let data: Vec<bool> = (0..600).map(|i| (i * 7 + 3) % 11 < 5).collect();
+        let sent = burst(&data);
+        assert_eq!(locked(&recover(&sent, 0.5, 0.0), &sent, LOCK), Ok(()));
+    }
+
+    proptest! {
+        #![proptest_config(strategy::config())]
+
+        #[test]
+        fn the_loop_locks_within_the_preamble_from_any_phase(
+            phase in 0.0f64..1.0,
+            rate_error in -RATE_ERROR..=RATE_ERROR,
+            data in prop::collection::vec(any::<bool>(), 600),
+        ) {
+            let sent = burst(&data);
+            prop_assert_eq!(locked(&recover(&sent, phase, rate_error), &sent, LOCK), Ok(()));
+        }
+    }
+}

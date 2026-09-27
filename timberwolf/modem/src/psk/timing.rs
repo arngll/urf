@@ -84,9 +84,9 @@ mod properties {
     const BANDWIDTH: f32 = 0.03;
     /// The largest rate error the loop holds, as a fraction of the symbol rate.
     const RATE_ERROR: f64 = 0.005;
-    /// Symbols the loop takes to lock.
     /// The 1010 preamble ahead of the data, in symbols.
     const PREAMBLE: usize = 64;
+    /// Symbols the loop takes to lock.
     const LOCK: usize = PREAMBLE + 32;
 
     fn level(bit: bool) -> f32 {
