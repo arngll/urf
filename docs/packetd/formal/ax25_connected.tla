@@ -99,7 +99,7 @@ CONSTANTS
     MaxWindowSize,      \* Upper bound for model checking (1..Modulus-1)
     MaxRetries,         \* N2: max retransmission attempts
     MaxFrames,          \* Bound on total events (for finite model)
-    MaxDecompressBuf,   \* Max compressed fragments before overflow reset
+    MaxDecompressBuf,   \* Max compressed fragments before the batch is lost
     AnswersCrossingDisc, \* Whether AwaitingRelease answers the peer's DISC
                         \* (ukza-831.97); FALSE is what it did before
     BoundReestablish    \* Whether a link asked for again after an FRMR is
@@ -190,7 +190,7 @@ VARIABLES
     peer_vs, peer_va,       \* Peer environment
     \* Compression state
     decompress_buf,         \* Count of accumulated CompressedMore fragments
-    compression_resets,     \* Count of resets caused by compression errors
+    compression_losses,     \* Count of compressed batches lost with the link up
     peer_in_batch,          \* Peer is mid-compressed-batch (well-behaved tracking)
     delivered, total_events,
     last_consumed           \* The PID of the frame the session took last, or "None"
@@ -206,7 +206,7 @@ vars == <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
           flow_state, reject_exception, rejected_at,
           link_state, retry_count, rejects, disconnect_requested, disc_owed, reestablishes,
           peer_vs, peer_va,
-          decompress_buf, compression_resets, peer_in_batch,
+          decompress_buf, compression_losses, peer_in_batch,
           delivered, total_events, last_consumed>>
 
 \* ================================================================
@@ -339,7 +339,7 @@ Init ==
     /\ reestablishes = 0
     /\ peer_vs = 0  /\ peer_va = 0
     /\ decompress_buf = 0
-    /\ compression_resets = 0
+    /\ compression_losses = 0
     /\ peer_in_batch = FALSE
     /\ delivered = 0  /\ total_events = 0
     /\ last_consumed = "None"
@@ -367,7 +367,7 @@ SendData ==
                     window_size, flow_state, reject_vars,
                     link_state, retry_count,
                     peer_vs, peer_va,
-                    decompress_buf, compression_resets, peer_in_batch,
+                    decompress_buf, compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes>>
 
@@ -388,7 +388,7 @@ PeerAcks ==
                         window_size, reject_vars,
                         link_state, retry_count,
                         peer_vs, peer_va,
-                        decompress_buf, compression_resets, peer_in_batch,
+                        decompress_buf, compression_losses, peer_in_batch,
                         delivered, last_consumed>>
     /\ UNCHANGED <<disconnect_requested, disc_owed>>
 
@@ -419,7 +419,7 @@ PeerRej ==
                     window_size, reject_vars,
                     link_state, retry_count,
                     peer_vs, peer_va,
-                    decompress_buf, compression_resets, peer_in_batch,
+                    decompress_buf, compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<disconnect_requested, disc_owed>>
 
@@ -435,7 +435,7 @@ PeerSendsRnr ==
                     window_size, reject_vars,
                     link_state, retry_count,
                     peer_vs, peer_va,
-                    decompress_buf, compression_resets, peer_in_batch,
+                    decompress_buf, compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes>>
 
@@ -455,7 +455,7 @@ PeerPolls ==
                     window_size, flow_state, reject_vars,
                     link_state, retry_count,
                     peer_vs, peer_va,
-                    decompress_buf, compression_resets, peer_in_batch,
+                    decompress_buf, compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes>>
 
@@ -494,7 +494,7 @@ PeerSendsIFrame(wb) ==
        /\ UNCHANGED <<tx_high, outbox_i, outbox_rr, outbox_other,
                        recv_read, recv_head, window_size,
                        link_state, retry_count,
-                       decompress_buf, compression_resets,
+                       decompress_buf, compression_losses,
                        delivered, last_consumed>>
     /\ UNCHANGED <<disconnect_requested, disc_owed>>
 
@@ -514,7 +514,7 @@ PeerLosesFrame(wb) ==
                     recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_vars,
                     link_state, retry_count,
-                    peer_va, decompress_buf, compression_resets,
+                    peer_va, decompress_buf, compression_losses,
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes>>
 
@@ -525,7 +525,7 @@ PeerLosesFrame(wb) ==
 \* accumulated (CompressedMore), or triggers batch completion
 \* (CompressedFinal).  A batch cut off by a Normal frame, piled up
 \* past MaxDecompressBuf, or that fails to inflate at its
-\* CompressedFinal is discarded and counted in compression_resets;
+\* CompressedFinal is discarded and counted in compression_losses;
 \* the link stays up (AX.25 2.2 C6.3.2), and a Normal frame that cut
 \* one off is delivered.  A well-behaved peer's (wb) batches
 \* always inflate.
@@ -557,14 +557,14 @@ SessionConsumes(wb) ==
                /\ AdvanceRecv
                /\ delivered' = delivered + 1
                /\ UNCHANGED <<link_state, decompress_buf,
-                               compression_resets>>
+                               compression_losses>>
 
            \* Normal frame while accumulating: the batch is cut off
            \* and lost, and the frame is delivered.  The link stays.
         [] pid = "Normal" /\ decompress_buf > 0 ->
                /\ AdvanceRecv
                /\ delivered' = delivered + 1
-               /\ compression_resets' = compression_resets + 1
+               /\ compression_losses' = compression_losses + 1
                /\ decompress_buf' = 0
                /\ UNCHANGED link_state
 
@@ -573,13 +573,13 @@ SessionConsumes(wb) ==
                /\ AdvanceRecv
                /\ decompress_buf' = decompress_buf + 1
                /\ UNCHANGED <<link_state, delivered,
-                               compression_resets>>
+                               compression_losses>>
 
            \* CompressedMore but overflow: the batch is lost.  The
            \* link stays.
         [] pid = "CompressedMore" /\ decompress_buf >= MaxDecompressBuf ->
                /\ AdvanceRecv
-               /\ compression_resets' = compression_resets + 1
+               /\ compression_losses' = compression_losses + 1
                /\ decompress_buf' = 0
                /\ UNCHANGED <<link_state, delivered>>
 
@@ -590,9 +590,9 @@ SessionConsumes(wb) ==
                /\ AdvanceRecv
                /\ decompress_buf' = 0
                /\ \/ /\ delivered' = delivered + 1
-                     /\ UNCHANGED compression_resets
+                     /\ UNCHANGED compression_losses
                   \/ /\ ~wb
-                     /\ compression_resets' = compression_resets + 1
+                     /\ compression_losses' = compression_losses + 1
                      /\ UNCHANGED delivered
                /\ UNCHANGED link_state
 
@@ -619,7 +619,7 @@ PushRR ==
                     window_size, flow_state, reject_vars,
                     link_state, retry_count,
                     peer_vs, peer_va,
-                    decompress_buf, compression_resets, peer_in_batch,
+                    decompress_buf, compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes>>
 
@@ -636,7 +636,7 @@ PushREJ ==
                     window_size, flow_state, reject_vars,
                     link_state, retry_count,
                     peer_vs, peer_va,
-                    decompress_buf, compression_resets, peer_in_batch,
+                    decompress_buf, compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes>>
 
@@ -652,7 +652,7 @@ DrainOutbox ==
                     window_size, flow_state, reject_vars,
                     link_state, retry_count,
                     peer_vs, peer_va,
-                    decompress_buf, compression_resets, peer_in_batch,
+                    decompress_buf, compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes>>
 
@@ -673,7 +673,7 @@ Enquire ==
                     recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_vars,
                     peer_vs, peer_va,
-                    decompress_buf, compression_resets, peer_in_batch,
+                    decompress_buf, compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes>>
 
@@ -717,7 +717,7 @@ T1Expired ==
                     recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_vars,
                     peer_vs, peer_va,
-                    compression_resets, peer_in_batch,
+                    compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes>>
 
@@ -750,7 +750,7 @@ FinalResponse ==
                     recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, reject_vars,
                     peer_vs, peer_va,
-                    decompress_buf, compression_resets, peer_in_batch,
+                    decompress_buf, compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<disconnect_requested, disc_owed>>
 
@@ -790,7 +790,7 @@ XidNegotiate ==
     /\ UNCHANGED <<recv_read, flow_state, reject_vars,
                     link_state, retry_count,
                     peer_vs, peer_va,
-                    compression_resets, peer_in_batch,
+                    compression_losses, peer_in_batch,
                     delivered, outbox_i, outbox_rr, outbox_other, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes>>
 
@@ -828,7 +828,7 @@ ConnectRequest ==
                     recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_vars,
                     peer_vs, peer_va,
-                    decompress_buf, compression_resets, peer_in_batch,
+                    decompress_buf, compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed>>
     /\ reestablishes' = 0
@@ -843,7 +843,7 @@ PeerSabmWhileDisconnected ==
     /\ peer_vs' = 0  /\ peer_va' = 0
     /\ peer_in_batch' = FALSE
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<compression_resets, delivered>>
+    /\ UNCHANGED <<compression_losses, delivered>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed>>
     /\ reestablishes' = 0
 
@@ -859,7 +859,7 @@ PeerUaWhileAwaiting ==
     /\ peer_vs' = 0  /\ peer_va' = 0
     /\ peer_in_batch' = FALSE
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<compression_resets, delivered>>
+    /\ UNCHANGED <<compression_losses, delivered>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes>>
 
 \* AwaitingConnection: peer responds DM -> back to Disconnected.
@@ -874,7 +874,7 @@ PeerDmWhileAwaiting ==
                     window_size, flow_state, reject_vars,
                     retry_count,
                     peer_vs, peer_va,
-                    decompress_buf, compression_resets, peer_in_batch,
+                    decompress_buf, compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disc_owed, reestablishes>>
     /\ disconnect_requested' = FALSE
@@ -895,7 +895,7 @@ AwaitingT1Expired ==
                     recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_vars,
                     peer_vs, peer_va,
-                    decompress_buf, compression_resets, peer_in_batch,
+                    decompress_buf, compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disc_owed, reestablishes>>
 
@@ -914,7 +914,7 @@ HangUpWhileAwaiting ==
                     window_size, flow_state, reject_vars,
                     link_state, retry_count,
                     peer_vs, peer_va,
-                    decompress_buf, compression_resets, peer_in_batch,
+                    decompress_buf, compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disc_owed, reestablishes>>
 
@@ -933,7 +933,7 @@ PeerUaWhileHungUp ==
                     recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_vars,
                     peer_vs, peer_va,
-                    decompress_buf, compression_resets, peer_in_batch,
+                    decompress_buf, compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disc_owed, reestablishes>>
 
@@ -950,7 +950,7 @@ PeerCommandWhileAwaiting ==
                     window_size, flow_state, reject_vars,
                     link_state, retry_count,
                     peer_vs, peer_va,
-                    decompress_buf, compression_resets, peer_in_batch,
+                    decompress_buf, compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes>>
 
@@ -968,7 +968,7 @@ DisconnectRequest ==
                     recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_vars,
                     peer_vs, peer_va,
-                    compression_resets, peer_in_batch,
+                    compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes>>
 
@@ -987,7 +987,7 @@ PeerDiscWhileConnected ==
                     window_size, flow_state, reject_vars,
                     retry_count,
                     peer_vs, peer_va,
-                    compression_resets, peer_in_batch,
+                    compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes>>
 
@@ -1005,7 +1005,7 @@ PeerDmWhileConnected ==
                     window_size, flow_state, reject_vars,
                     retry_count,
                     peer_vs, peer_va,
-                    compression_resets, peer_in_batch,
+                    compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes>>
 
@@ -1024,7 +1024,7 @@ PeerSabmeRefused ==
                     window_size, flow_state, reject_vars,
                     retry_count,
                     peer_vs, peer_va,
-                    compression_resets, peer_in_batch,
+                    compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes>>
 
@@ -1050,7 +1050,7 @@ PeerFrmrWhileConnected ==
                     recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_vars,
                     peer_vs, peer_va,
-                    compression_resets, peer_in_batch,
+                    compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed>>
 
@@ -1069,7 +1069,7 @@ PeerSabmWhileConnected ==
     /\ peer_vs' = 0  /\ peer_va' = 0
     /\ peer_in_batch' = FALSE
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<compression_resets, delivered>>
+    /\ UNCHANGED <<compression_losses, delivered>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed>>
     /\ reestablishes' = 0
 
@@ -1085,7 +1085,7 @@ PeerResponseWhileRelease ==
                     window_size, flow_state, reject_vars,
                     retry_count,
                     peer_vs, peer_va,
-                    decompress_buf, compression_resets, peer_in_batch,
+                    decompress_buf, compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes>>
 
@@ -1102,7 +1102,7 @@ PeerCommandWhileRelease ==
                     window_size, flow_state, reject_vars,
                     link_state, retry_count,
                     peer_vs, peer_va,
-                    decompress_buf, compression_resets, peer_in_batch,
+                    decompress_buf, compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes>>
 
@@ -1121,7 +1121,7 @@ PeerDiscWhileRelease ==
                     window_size, flow_state, reject_vars,
                     link_state, retry_count,
                     peer_vs, peer_va,
-                    decompress_buf, compression_resets, peer_in_batch,
+                    decompress_buf, compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested, reestablishes>>
 
@@ -1140,7 +1140,7 @@ ReleaseT1Expired ==
                     recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_vars,
                     peer_vs, peer_va,
-                    decompress_buf, compression_resets, peer_in_batch,
+                    decompress_buf, compression_losses, peer_in_batch,
                     delivered, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes>>
 
@@ -1224,7 +1224,7 @@ TypeOK ==
     /\ peer_vs \in 0..(Modulus - 1)
     /\ peer_va \in 0..(Modulus - 1)
     /\ decompress_buf \in Nat
-    /\ compression_resets \in Nat
+    /\ compression_losses \in Nat
     /\ peer_in_batch \in BOOLEAN
     /\ delivered \in Nat
     /\ total_events \in Nat
@@ -1339,12 +1339,12 @@ NoPartialDelivery ==
         /\ HeadPid \in {"Normal", "CompressedFinal"}]_vars
 
 \* 3. A Normal frame taken inside a batch loses the batch, counted in
-\* compression_resets, and is delivered itself; the link stays up
+\* compression_losses, and is delivered itself; the link stays up
 \* (AX.25 2.2 C6.3.2).
 InterleavingLosesTheBatch ==
     [][SessionConsumes(FALSE) /\ HeadPid = "Normal" /\ decompress_buf > 0 =>
         /\ link_state' = link_state
-        /\ compression_resets' = compression_resets + 1
+        /\ compression_losses' = compression_losses + 1
         /\ delivered' = delivered + 1
         /\ decompress_buf' = 0]_vars
 
@@ -1380,7 +1380,7 @@ RecoveryEndsAcknowledged ==
 \* whose peer sends no Normal frame inside a batch and whose batches
 \* inflate, with a bound no batch within MaxFrames events can reach
 \* (ax25_compress_well_behaved.cfg).
-WellBehavedNoReset == compression_resets = 0
+WellBehavedNoLoss == compression_losses = 0
 
 \* ================================================================
 \* Reachability witnesses
@@ -1393,23 +1393,23 @@ WellBehavedNoReset == compression_resets = 0
 
 \* Trace 1: a compressed batch is delivered (ax25_compress_batch.cfg).
 Trace1_NoBatchDelivery ==
-    ~(last_consumed = "CompressedFinal" /\ compression_resets = 0)
+    ~(last_consumed = "CompressedFinal" /\ compression_losses = 0)
 
 \* Trace 2: a Normal frame inside a batch loses the batch, and the link
 \* stays up (ax25_compress_interleave.cfg).
-Trace2_NoInterleavingReset ==
-    ~(compression_resets > 0 /\ last_consumed = "Normal" /\ ActiveLink)
+Trace2_NoInterleavingLoss ==
+    ~(compression_losses > 0 /\ last_consumed = "Normal" /\ ActiveLink)
 
 \* Trace 3: a batch past the bound is lost, and the link stays up
 \* (ax25_compress_overflow.cfg).
-Trace3_NoOverflowReset ==
-    ~(compression_resets > 0 /\ last_consumed = "CompressedMore"
+Trace3_NoOverflowLoss ==
+    ~(compression_losses > 0 /\ last_consumed = "CompressedMore"
       /\ ActiveLink)
 
 \* Trace 4: the link goes down mid-batch, which leaves decompress_buf
 \* empty (DecompressBufClearWhenInactive) (ax25_compress_disconnect.cfg).
 Trace4_DisconnectClearsDecompressBuf ==
-    ~(link_state = "Disconnected" /\ compression_resets = 0
+    ~(link_state = "Disconnected" /\ compression_losses = 0
       /\ last_consumed = "CompressedMore")
 
 \* ================================================================

@@ -1257,7 +1257,7 @@ batch and whose batches inflate (`WellBehavedSpec`).  It states 1
 (`NoPartialDelivery`), 3 (`InterleavingLosesTheBatch`: the batch is
 counted lost, the Normal frame delivered, and the link stays up), 5
 (`DecompressBufBounded`), 7 (`DecompressBufClearWhenInactive`) and 10
-(`WellBehavedNoReset`, in `ax25_compress_well_behaved.cfg`), and the
+(`WellBehavedNoLoss`, in `ax25_compress_well_behaved.cfg`), and the
 paths the Rust tests `tla_trace1` to `tla_trace4` replay each have a
 configuration that expects TLC to reach them.  2, 4, 6, 8 and 9 are
 the code's and its tests': the model's peer never sends a frame

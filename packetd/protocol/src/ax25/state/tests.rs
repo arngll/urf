@@ -3250,7 +3250,7 @@ fn tla_trace1b_single_frame_compressed() {
 ///   State 3: PeerSendsIFrame(N(S)=0, PID=CompressedMore)
 ///   State 4: SessionConsumes → decompress_buf=1
 ///   State 5: PeerSendsIFrame(N(S)=1, PID=Normal)
-///   State 6: SessionConsumes → compression_resets=1, delivered=1,
+///   State 6: SessionConsumes → compression_losses=1, delivered=1,
 ///            link_state=Connected
 ///
 /// Concrete: CompressedMore then Normal — the batch is lost and the
@@ -3305,7 +3305,7 @@ fn tla_trace2_interleaving_loses_the_batch() {
 ///   State 5: PeerSendsIFrame(N(S)=1, PID=CompressedMore) → buf=2
 ///   State 6: SessionConsumes → decompress_buf=2
 ///   State 7: PeerSendsIFrame(N(S)=2, PID=CompressedMore) → buf=3 → OVERFLOW
-///   State 8: SessionConsumes → compression_resets=1, Connected
+///   State 8: SessionConsumes → compression_losses=1, Connected
 ///
 /// Concrete: too many CompressedMore without a terminating
 /// CompressedFinal — overflow bound hit, the batch is lost.
