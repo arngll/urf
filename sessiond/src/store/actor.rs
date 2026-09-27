@@ -197,4 +197,23 @@ mod tests {
             "the timer task waited {woke_after:?} behind a database call"
         );
     }
+
+    #[test]
+    #[ignore]
+    fn a_store_closing_on_one_thread_while_another_opens_it_does_not_deadlock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for _ in 0..500 {
+                let db = DbActor::open(&path, "", "test-race").unwrap();
+                db.call(|conn| conn.execute_batch("CREATE TABLE IF NOT EXISTS t (x INTEGER)"))
+                    .unwrap();
+                drop(db);
+                drop(Connection::open(&path).unwrap());
+            }
+            let _ = done_tx.send(());
+        });
+        assert_eq!(done_rx.recv_timeout(std::time::Duration::from_secs(60)), Ok(()));
+    }
 }
