@@ -29,7 +29,7 @@ fn z_kills_the_runner() {
     std::process::Command::new("kill").args(["-KILL", &runner]).status().unwrap();
 }
 EOF
-git -C "$fixture" init -q
+mkdir "$fixture/.jj"
 
 run() {
   got=$(cd "$fixture" && UKZA_SRC="$fixture" \

@@ -45,7 +45,7 @@ fn z_kills_the_runner() {
 }
 EOF
 printf '[profile.default]\nfail-fast = "sometimes"\n' >"$fixture/bad.toml"
-git -C "$fixture" init -q
+mkdir "$fixture/.jj"
 
 run() {
   got=$(cd "$fixture" && timeout 300 env CARGO_TARGET_DIR="$fixture/target" \
