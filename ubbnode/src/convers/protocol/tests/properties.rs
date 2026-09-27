@@ -45,7 +45,6 @@ fn message() -> impl Strategy<Value = Host> {
 }
 
 #[test]
-#[ignore = "usrv-6so.189.3: CONVERS codec specification"]
 fn leading_separators_are_not_text() {
     assert_eq!(
         host(&line("CMSG n7lem 3   hello  there  \r")),
@@ -61,7 +60,6 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
-    #[ignore = "usrv-6so.189.3: CONVERS codec specification"]
     fn host_round_trip(original in message()) {
         let encoded = original.encode();
         let decoded = host(&encoded);
@@ -70,13 +68,11 @@ proptest! {
     }
 
     #[test]
-    #[ignore = "usrv-6so.189.3: CONVERS codec specification"]
     fn host_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
         let _ = host(&input);
     }
 
     #[test]
-    #[ignore = "usrv-6so.189.3: CONVERS codec specification"]
     fn marked_host_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
         let mut bytes = b"/".to_vec();
         bytes.extend_from_slice(&MARK);
@@ -85,7 +81,6 @@ proptest! {
     }
 
     #[test]
-    #[ignore = "usrv-6so.189.3: CONVERS codec specification"]
     fn user_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
         let _ = user(&String::from_utf8_lossy(&input));
     }
