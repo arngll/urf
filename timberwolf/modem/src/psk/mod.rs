@@ -379,6 +379,30 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "timberwolf-z1r.54.2: the decision-directed loop times every mode and rate"]
+    fn gardner_times_qpsk_at_1600_symbols_a_second_and_decisions_time_the_rest() {
+        let detector =
+            |mode, rate| match OqpskDemodBuilder::new(rate, 48000.0).mode(mode).build().ted {
+                Timing::Gardner(_) => Detector::Gardner,
+                Timing::DecisionDirected(_) => Detector::DecisionDirected,
+            };
+        assert_eq!(
+            [
+                detector(Mode::Qpsk, 1600.0),
+                detector(Mode::Oqpsk, 1600.0),
+                detector(Mode::Qpsk, 16000.0),
+                detector(Mode::Oqpsk, 16000.0),
+            ],
+            [
+                Detector::Gardner,
+                Detector::DecisionDirected,
+                Detector::DecisionDirected,
+                Detector::DecisionDirected,
+            ]
+        );
+    }
+
+    #[test]
     fn demod_clean_qpsk() {
         let sym_rate = 1600.0;
         let samp_rate = 48000.0;
