@@ -81,18 +81,23 @@ blocking sections alongside the Rust checks.
 
 `.config/nextest.toml` turns off nextest's fail-fast, so every tool that
 runs nextest runs the whole suite after a failure, and a red report counts
-and lists every test. `tools/test.sh` records nextest's exit status under
-`nextest`, with the last lines of its standard error when the status is not
+and lists every test. It also terminates a test that runs an hour (sixty
+periods of 60 seconds), so a hung test fails the run with its name instead
+of hanging it; the slowest real tests, the ABTP handshake properties, have
+taken 20 minutes on a loaded machine. `tools/test.sh` records nextest's exit
+status under`nextest`, with the last lines of its standard error when the status is not
 zero, and blocks when that status is not zero or when no test passed or
 failed. `tools/test-test.sh` runs `tools/test.sh` on a fixture crate with one
 passing and two failing tests, one thread at a time, and requires passed 1,
 failed 2, both failures listed and nextest status 100. It also requires a
 blocked report with nextest's status for a filter that matches nothing (4), a
 config nextest rejects (96, with the reason as the last line of its standard
-error) and a nextest killed after one test passed (137, passed 1).
+error), a nextest killed after one test passed (137, passed 1), and a hung
+test, run with the configuration's period cut to one second and its limit
+to two, terminated and listed as the one failure (100).
 `tools/test.sh` lists under `not_run` each test binary with tests it
-ignored, and how many; `tools/test-test.sh` requires the fixture's one
-ignored test there.
+ignored, and how many; `tools/test-test.sh` requires the fixture's two
+ignored tests there.
 `tools/interop.sh` records nextest's status the same way and blocks on it;
 `tools/interop-test.sh` runs it on a fixture crate whose `ukza` test binary
 holds a passing ignored test and one that kills nextest after it, and
