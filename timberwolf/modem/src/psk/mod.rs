@@ -99,11 +99,11 @@ impl Timing {
 
     /// How far, in samples, the next decision instant is from the
     /// nearest of those `samples` after the sample pushed next, less or
-    /// plus whole symbols, when the loop takes a measured instant.
-    fn shift_to(&self, samples: f32) -> Option<f32> {
+    /// plus whole symbols.
+    fn shift_to(&self, samples: f32) -> f32 {
         match self {
-            Self::Gardner(_) => None,
-            Self::DecisionDirected(ted) => Some(ted.shift_to(samples)),
+            Self::Gardner(ted) => ted.shift_to(samples),
+            Self::DecisionDirected(ted) => ted.shift_to(samples),
         }
     }
 
@@ -111,7 +111,7 @@ impl Timing {
     /// after the sample pushed next, less or plus whole symbols.
     fn align(&mut self, samples: f32) {
         match self {
-            Self::Gardner(_) => {}
+            Self::Gardner(ted) => ted.align(samples),
             Self::DecisionDirected(ted) => ted.align(samples),
         }
     }
@@ -276,9 +276,7 @@ impl OqpskDemod {
                 .phase
                 .is_some_and(|phase| self.costas.turn_to(phase).abs() > TURN_ABOVE)
             || burst.instant.is_some_and(|instant| {
-                self.ted
-                    .shift_to(instant)
-                    .is_some_and(|shift| shift.abs() > SHIFT_ABOVE * self.samples_per_symbol)
+                self.ted.shift_to(instant).abs() > SHIFT_ABOVE * self.samples_per_symbol
             })
     }
 
@@ -689,13 +687,11 @@ mod acquisition {
     }
 
     #[test]
-    #[ignore = "timberwolf-z1r.54.2: Gardner's loop takes no measured instant and hangs on the flags"]
     fn gardner_times_a_burst_on_carrier_from_every_phase_and_start_sample() {
         assert_eq!(unlocked(Detector::Gardner, 0.0), Vec::new());
     }
 
     #[test]
-    #[ignore = "timberwolf-z1r.54.2: Gardner's loop takes no measured instant and hangs on the flags"]
     fn gardner_times_a_burst_25_hz_off_carrier() {
         assert_eq!(
             (
@@ -707,7 +703,6 @@ mod acquisition {
     }
 
     #[test]
-    #[ignore = "timberwolf-z1r.54.2: Gardner's loop takes no measured instant and hangs on the flags"]
     fn gardner_times_a_burst_40_hz_off_carrier() {
         assert_eq!(
             (

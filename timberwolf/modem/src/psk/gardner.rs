@@ -62,6 +62,25 @@ impl GardnerTed {
         }
     }
 
+    /// How far, in samples, the loop's next decision instant is from the
+    /// nearest of those `samples` after the sample pushed next, less or
+    /// plus whole symbols.
+    pub(super) fn shift_to(&self, samples: f32) -> f32 {
+        let next = self.sps + self.period_correction - self.counter - 1.0;
+        let shift = samples - next;
+        shift - self.sps * (shift / self.sps).round()
+    }
+
+    /// Take a decision instant as measured apart from the loop, `samples`
+    /// after the sample pushed next, less or plus whole symbols: the loop
+    /// moves its next instant to the nearest such, so a loop already
+    /// locked keeps its count of symbols.  A midpoint the move skips past
+    /// is not taken for this symbol.
+    pub(super) fn align(&mut self, samples: f32) {
+        self.counter -= self.shift_to(samples);
+        self.have_midpoint = self.counter >= (self.sps + self.period_correction) / 2.0;
+    }
+
     /// Push one input sample.  Returns `Some(symbol)` at decision instants.
     pub fn push(&mut self, sample: Iq) -> Option<Iq> {
         self.counter += 1.0;
@@ -135,6 +154,20 @@ mod tests {
         }
 
         output
+    }
+
+    #[test]
+    fn a_loop_aligned_to_an_instant_decides_there() {
+        let mut ted = GardnerTed::new(30.0, 0.0);
+        assert_eq!(ted.shift_to(29.0), 0.0);
+        assert_eq!(ted.shift_to(4.5), 5.5);
+        assert_eq!(ted.shift_to(20.0), -9.0);
+        ted.align(4.5);
+        let decided: Vec<f32> = (0..70)
+            .filter_map(|n| ted.push(iq(n as f32, 0.0)))
+            .map(|symbol| symbol.re)
+            .collect();
+        assert_eq!(decided, [34.5, 64.5]);
     }
 
     #[test]
