@@ -3,8 +3,9 @@
 # SIM_FIRST (default 0), of the deterministic simulation in src/sim_tests.rs,
 # each a run of two or three stations over a faulty channel, checked for its
 # properties.  A seed runs the same way every time, so a failure names
-# its seed, and SIM_FIRST=<seed> SIM_SEEDS=1 runs it alone; SIM_TRACE=1
-# shows each frame as it is sent and heard (with tools/test.sh, whose
+# its seed, and SIM_FIRST=<seed> SIM_SEEDS=1 runs it alone; every seed a
+# multiple of 50 runs twice, and blocks unless it runs the same way;
+# SIM_TRACE=1 shows each frame as it is sent and heard (with tools/test.sh, whose
 # report quotes the failing test's output).
 # A tools/test.sh that exits nonzero blocks, and one that emits no
 # report says so under `error`.

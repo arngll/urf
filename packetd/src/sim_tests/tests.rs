@@ -92,6 +92,19 @@ fn check(seed: u64, outcome: &Outcome) -> Result<(), String> {
     Ok(())
 }
 
+/// How often tools/sim.sh runs a seed twice: every seed a multiple of
+/// it.
+const SAMPLE: u64 = 50;
+
+/// What must hold of a seed run again: it ran the same way.
+fn repeated(seed: u64, first: &Outcome, again: &Outcome) -> Result<(), String> {
+    if first.trace == again.trace {
+        Ok(())
+    } else {
+        Err(format!("seed {seed}: ran otherwise the second time"))
+    }
+}
+
 #[test]
 fn a_clean_channel_carries_everything_both_ways_and_leaves_nothing_behind() {
     let outcome = run(7, clean(50));
@@ -110,14 +123,37 @@ fn a_clean_channel_carries_everything_both_ways_and_leaves_nothing_behind() {
 
 #[test]
 fn a_seed_runs_the_same_way_every_time() {
-    let first = run(3, faulty(40));
-    let again = run(3, faulty(40));
-    assert_eq!(first.trace, again.trace);
-    assert_eq!(first.heard, again.heard);
-    assert_ne!(
-        first.trace,
-        run(4, faulty(40)).trace,
-        "another seed runs otherwise"
+    for plan in [
+        faulty(40),
+        faulty_netrom(40),
+        faulty_rose(40),
+        faulty_rose_transit(40),
+    ] {
+        let protocol = plan.protocol;
+        let first = run(3, plan);
+        let again = run(3, plan);
+        assert_eq!(first.trace, again.trace, "{protocol:?}");
+        assert_eq!(first.heard, again.heard, "{protocol:?}");
+        assert_ne!(
+            first.trace,
+            run(4, plan).trace,
+            "another seed runs otherwise, {protocol:?}"
+        );
+    }
+}
+
+#[test]
+fn a_seed_that_runs_otherwise_the_second_time_is_named() {
+    let first = run(3, clean(1));
+    let again = run(3, clean(1));
+    assert_eq!(repeated(3, &first, &again), Ok(()));
+    let otherwise = Outcome {
+        trace: first.trace ^ 1,
+        ..run(3, clean(1))
+    };
+    assert_eq!(
+        repeated(3, &first, &otherwise),
+        Err("seed 3: ran otherwise the second time".to_string())
     );
 }
 
@@ -133,7 +169,9 @@ fn the_first_seeds_hold() {
 /// The seeds tools/sim.sh asks for: SIM_FIRST (default 0) and the
 /// SIM_SEEDS after it (default 500), each run as an AX.25 link, as a
 /// NET/ROM circuit, as a ROSE call and as a ROSE call switched through
-/// a third station.  A failure names its seed and the protocol.
+/// a third station, and each of every [`SAMPLE`]th seed's runs again
+/// to see that it runs the same way.  A failure names its seed and the
+/// protocol.
 #[test]
 #[ignore = "tools/sim.sh runs the seeds"]
 fn seeds() {
@@ -145,17 +183,20 @@ fn seeds() {
     };
     let first = number("SIM_FIRST", 0);
     for seed in first..first + number("SIM_SEEDS", 500) {
-        if let Err(failure) = check(seed, &run(seed, faulty(40))) {
-            panic!("{failure} (AX.25)");
-        }
-        if let Err(failure) = check(seed, &run(seed, faulty_netrom(40))) {
-            panic!("{failure} (NET/ROM)");
-        }
-        if let Err(failure) = check(seed, &run(seed, faulty_rose(40))) {
-            panic!("{failure} (ROSE)");
-        }
-        if let Err(failure) = check(seed, &run(seed, faulty_rose_transit(40))) {
-            panic!("{failure} (ROSE transit)");
+        for (plan, protocol) in [
+            (faulty(40), "AX.25"),
+            (faulty_netrom(40), "NET/ROM"),
+            (faulty_rose(40), "ROSE"),
+            (faulty_rose_transit(40), "ROSE transit"),
+        ] {
+            let outcome = run(seed, plan);
+            let held = check(seed, &outcome).and_then(|()| match seed % SAMPLE {
+                0 => repeated(seed, &outcome, &run(seed, plan)),
+                _ => Ok(()),
+            });
+            if let Err(failure) = held {
+                panic!("{failure} ({protocol})");
+            }
         }
     }
 }

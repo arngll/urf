@@ -86,7 +86,8 @@ drawn through the same injection the simulation seeds.
   tests do.
 - `tools/sim.sh`: runs the seeds, 500 by default, and blocks naming the
   first failing seed; a seed run twice gives the same trace, which the
-  gate checks on a sample.
+  gate checks on a sample: every seed a multiple of 50 runs each call
+  twice.
 
 ## Properties per seed
 
@@ -124,8 +125,9 @@ comes up and the call goes to NJ7P as its next alternative.  A
 NET/ROM or ROSE run ends by waiting for the call to be over, each end
 told and nothing left switched through a station or held for a
 clear's confirmation, stopping the routers or the ROSE threads, which
-lets their links go, and waiting for quiet.  A failure names its seed
-and the protocol,
+lets their links go, and waiting for quiet.  Every seed a multiple of
+50 runs each call again, and fails unless it runs the same way.  A
+failure names its seed and the protocol,
 `SIM_FIRST=<seed> SIM_SEEDS=1` runs that seed alone, and
 `SIM_TRACE=1` shows every frame each station sends and hears, with
 the time.  Each frame is read at the modulus of its link, found by

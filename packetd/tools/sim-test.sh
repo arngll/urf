@@ -1,7 +1,7 @@
 #!/bin/sh
 # sim-test.sh — specification for tools/sim.sh: a tools/test.sh that
-# exits nonzero with no report blocks, and says so, and a clean report
-# passes.  It runs this repo's sim.sh beside a tools/test.sh that
+# exits nonzero with no report blocks, and says so; a clean report
+# passes; and a failing seed is named.  It runs this repo's sim.sh beside a tools/test.sh that
 # prints $REPORT and exits $STATUS.
 # Emits JSON; exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
@@ -21,10 +21,13 @@ run() {
     '{status: $status, report: ($got | fromjson? // {error: $got})}'
 }
 silent=$(run 1 '')
+failed=$(run 2 '{"errors": [], "blocked": true, "nextest": {"status": 100},
+  "tests": {"passed": 0, "failed": 1, "ignored": 0, "failures": [{"stdout":
+  "thread panicked:\nseed 17: ran otherwise the second time (ROSE)\n"}]}}')
 clean=$(run 0 '{"errors": [], "blocked": false, "nextest": {"status": 0},
   "tests": {"passed": 1, "failed": 0, "ignored": 0, "failures": []}}')
 
-report=$(jq -nc --argjson silent "$silent" --argjson clean "$clean" '
+report=$(jq -nc --argjson silent "$silent" --argjson clean "$clean" --argjson failed "$failed" '
   [
     {name: "a test.sh that exits nonzero with no report blocks",
      got: $silent,
@@ -36,7 +39,15 @@ report=$(jq -nc --argjson silent "$silent" --argjson clean "$clean" '
      want: {status: 0,
             report: {first: 0, seeds: 500, errors: [],
                      nextest: {status: 0}, failure: null, ran: 1,
-                     blocked: false}}}
+                     blocked: false}}},
+    {name: "a failing seed is named",
+     got: $failed,
+     want: {status: 2,
+            report: {first: 0, seeds: 500, errors: [],
+                     nextest: {status: 100},
+                     failure: {seed: "17",
+                               why: "ran otherwise the second time (ROSE)"},
+                     ran: 1, blocked: true}}}
   ]
   | map(select(.got != .want) | {name, got, want}) as $failures
   | {cases: length, failed: ($failures | length), failures: $failures,
