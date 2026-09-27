@@ -333,13 +333,13 @@ corrupt-frame check; CONVERS.
 | `Dial` | `LinkTask::dial` asks `Engine::may_dial` (`Command::MayDial`), which refuses while the link's node is known, then `connect_link`, and `Engine::link_connected` sends `*RTL` |
 | `Answer`, `Replace`, `Decline` | `ServiceRouter::answer_chat_link` and `Handle::answer` hand a circuit from a configured link's node to its link task; while the task's own call waits for `OK`, `Engine::may_replace` (`Command::MayReplace`) says whether it yields, and the task declines the new circuit if not; otherwise it replaces its circuit, and `Engine::link_answered` runs `link_disconnected` (`link_drop`) on a link that was not idle, then `handle_rtl` refuses a known node (`close_link`) or answers `OK`, `linked` and a keepalive |
 | `ReadOk` | `handle_ok`: `hang_up` if the node became known, else `linked` and `state_tell` |
-| `ReadFrame` | `process_control_frame` (the drop of a frame from our own node or one not known), `handle_data_frame`, `handle_join_frame`, `handle_leave_frame`, `handle_topic_frame`, `handle_node_link_frame`, `handle_node_unlink_frame`, `relay` (to every other linked link on which the frame's node is not known); `cn` is `Node::refs` and a user's circuit is `User::via` |
+| `ReadFrame` | `process_control_frame` (the drop of a frame from our own node or one not known), `handle_data_frame`, `handle_join_frame`, `handle_leave_frame`, `handle_topic_frame`, `handle_node_link_frame` (with `loop_through` and `break_loop` for a node heard of on a second link), `handle_node_unlink_frame` (answering an unlink for a node known on another link with `node_link_frame`), `answer_leave` (a leave for a user known on another link or here), `relay` (to every other linked link on which the frame's node is not known); `cn` is `Node::refs` and a user's circuit is `User::via` |
 | `UserJoin`, `UserLeave` | `user_login`, `user_logout`, `publish_message` |
 | `ChangeTopic` | `cmd_topic` |
 | `Say` | `user_input`, `show`, `text_tell_topic`, `send_to_links_where` with `interested` |
-| `LoseLink`, `LoseEnd`, `ReadClose`, `LinkDrop` | `LinkTask::bridge`, `Command::LinkDisconnected`, `link_disconnected`, `link_drop`, `tell_link_drop` |
+| `LoseLink`, `LoseEnd`, `ReadClose`, `LinkDrop` | `LinkTask::bridge`, `Command::LinkDisconnected`, `link_disconnected`, `link_drop` (which keeps a user whose node is known on another link, by `Node::other_link`), `tell_link_drop`; a frame from a link that is not linked is not read (`link_message_received`) |
 | `ExpireDup` | `dup_cache` and `DUP_TTL_SECS`, read for a message from a link |
 
 usrv-6so.189.39 through usrv-6so.189.51, which were the code's
-differences from the model, are fixed; how usrv should break cycles is
-usrv-6so.189.52.
+differences from the model, are fixed, and usrv-6so.189.52 is the
+loop breaking above.

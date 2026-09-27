@@ -95,6 +95,10 @@ impl Node {
         self.refs.contains_key(&link)
     }
 
+    pub(crate) fn other_link(&self, than: LinkId) -> Option<LinkId> {
+        self.refs.keys().copied().find(|link| *link != than)
+    }
+
     pub(crate) fn refer(&mut self, link: LinkId) {
         self.refs.entry(link).and_modify(|n| *n = n.saturating_add(1)).or_insert(NonZeroU32::MIN);
     }

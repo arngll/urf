@@ -682,7 +682,8 @@ impl Engine {
     /// The bridge task handles `\r`-delimited reassembly and parsing;
     /// the engine receives pre-parsed [`LinkMessage`] values.
     pub(crate) fn link_message_received(&mut self, link_id: LinkId, msg: LinkMessage) {
-        if self.find_link(link_id).is_some_and(|link| link.life.is_answering()) {
+        let Some(life) = self.find_link(link_id).map(|link| link.life) else { return };
+        if life.is_answering() {
             self.answering(link_id, &msg);
             return;
         }
@@ -693,9 +694,10 @@ impl Engine {
             LinkMessage::Handshake(_) => {
                 // Unknown handshake text — ignore.
             }
-            LinkMessage::Frame(frame) => {
+            LinkMessage::Frame(frame) if life.is_linked() => {
                 self.process_control_frame(link_id, &frame);
             }
+            LinkMessage::Frame(_) => {}
         }
     }
 
@@ -763,10 +765,20 @@ impl Engine {
     }
 
     fn link_drop(&mut self, lost: LinkId) {
-        let (gone, kept): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut self.users)
+        let (from_lost, kept): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut self.users)
             .into_iter()
             .partition(|(_, user)| user.via == Via::Link(lost));
         self.users = kept;
+        let mut moved = Vec::new();
+        let mut gone = BTreeMap::new();
+        for (key, user) in from_lost {
+            match self.nodes.get(&user.node).and_then(|node| node.other_link(lost)) {
+                Some(link) => moved.push((key, link, user)),
+                None => {
+                    gone.insert(key, user);
+                }
+            }
+        }
         let heard: Vec<station::Id> = self
             .nodes
             .values()
@@ -778,6 +790,10 @@ impl Engine {
             node.refs.remove(&lost);
             !node.refs.is_empty()
         });
+        for (key, link, user) in moved {
+            self.refer(&user.node, link);
+            self.users.insert(key, User { via: Via::Link(link), ..user });
+        }
         for user in gone.values() {
             let msg = format!("*** {} has left (link lost)\n", user.id);
             self.text_tell_topic(&user.topic, &user.id, &msg);
@@ -866,6 +882,9 @@ impl Engine {
     // ========================================================================
 
     fn process_control_frame(&mut self, origin_link: LinkId, frame: &Frame) {
+        if frame.frame_type == FrameType::Leave && self.answer_leave(origin_link, frame) {
+            return;
+        }
         // Loop prevention: ignore frames where node == our_node
         if frame.node == self.config.node_id || !self.nodes.contains_key(&frame.node) {
             return;
@@ -996,6 +1015,9 @@ impl Engine {
 
         let Ok(remote_id) = station::Id::parse(remote_node_str) else { return };
         if remote_id == self.config.node_id || self.nodes.contains_key(&remote_id) {
+            if let Some(why) = self.loop_through(origin_link, &remote_id) {
+                self.break_loop(origin_link, &why);
+            }
             return;
         }
 
@@ -1008,11 +1030,68 @@ impl Engine {
             .refer(origin_link);
     }
 
+    fn neighbor(&self, link_id: LinkId) -> String {
+        self.find_link(link_id)
+            .map_or_else(String::new, |link| self.config.links[link.config_index].id.to_string())
+    }
+
+    fn loop_through(&self, link_id: LinkId, heard_of: &station::Id) -> Option<String> {
+        if *heard_of == self.config.node_id {
+            return Some(format!(
+                "Link closed: {heard_of} is this node, heard of through {}.",
+                self.neighbor(link_id)
+            ));
+        }
+        let known = self.nodes.get(heard_of)?;
+        if known.known_on(link_id) {
+            return None;
+        }
+        let other = known.other_link(link_id)?;
+        Some(format!(
+            "Link closed: {heard_of} is already known to {} through {}.",
+            self.config.node_id,
+            self.neighbor(other)
+        ))
+    }
+
+    fn break_loop(&mut self, link_id: LinkId, why: &str) {
+        log::warn!("Chat: {why}");
+        self.close_link(link_id, why);
+    }
+
+    fn answer_leave(&self, origin_link: LinkId, frame: &Frame) -> bool {
+        let Some(msg) = Message::parse(frame) else { return false };
+        let Some(user) = self.users.get(&(msg.origin, msg.node)) else { return false };
+        if user.via == Via::Link(origin_link) {
+            return false;
+        }
+        if let Some(node) = self.nodes.get(&user.node) {
+            self.send_to_link(origin_link, &self.node_link_frame(node));
+        }
+        let join = protocol::frame_join(&user.node, &user.id, &user.name, &user.qth);
+        self.send_to_link(origin_link, &join);
+        let topic = protocol::frame_topic(&user.node, &user.id, user.topic.as_str());
+        self.send_to_link(origin_link, &topic);
+        true
+    }
+
+    fn node_link_frame(&self, node: &Node) -> Frame {
+        protocol::frame_node_link(
+            &self.config.node_id,
+            &node.id,
+            node.alias.as_ref(),
+            node.version.as_deref().unwrap_or(""),
+        )
+    }
+
     fn handle_node_unlink_frame(&mut self, origin_link: LinkId, frame: &Frame) {
         let Some(Ok(remote)) = frame.fields.first().map(|node| station::Id::parse(node)) else {
             return;
         };
         if !self.known_on(&remote, origin_link) {
+            if let Some(node) = self.nodes.get(&remote) {
+                self.send_to_link(origin_link, &self.node_link_frame(node));
+            }
             return;
         }
 
@@ -1078,13 +1157,7 @@ impl Engine {
     fn state_tell(&self, link_id: LinkId) {
         // Send id_link for each known node
         for node in self.nodes.values().filter(|node| !node.known_on(link_id)) {
-            let frame = protocol::frame_node_link(
-                &self.config.node_id,
-                &node.id,
-                node.alias.as_ref(),
-                node.version.as_deref().unwrap_or(""),
-            );
-            self.send_to_link(link_id, &frame);
+            self.send_to_link(link_id, &self.node_link_frame(node));
         }
 
         // Send id_join + id_topic for each known user
@@ -1579,7 +1652,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_node_heard_of_on_a_second_link_is_a_loop_and_that_link_is_closed() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, .. } = linked_to_two();
         heard(&mut engine, 0, protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, ""));
@@ -1605,7 +1677,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn this_node_heard_of_on_a_link_is_a_loop_and_that_link_is_closed() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
 
@@ -1622,7 +1693,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_leave_for_a_user_heard_on_another_link_is_answered_with_that_user() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, .. } = linked_to_two();
 
@@ -1647,7 +1717,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_leave_for_a_user_here_is_answered_with_that_user() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
 
@@ -1665,7 +1734,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn an_unlink_for_a_node_known_on_another_link_is_answered_with_that_node() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
 
@@ -1685,7 +1753,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_lost_link_keeps_a_user_whose_node_is_known_on_another_link() {
         let Linked2 { mut engine, links: [mut rx0, _], mut local, .. } = linked_to_two();
         heard(&mut engine, 1, protocol::frame_join(&id("VK2DOT"), &id("K2BBB"), "Bea", "NY"));
