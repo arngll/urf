@@ -199,7 +199,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_store_closing_on_one_thread_while_another_opens_it_does_not_deadlock() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test.db");
