@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use super::{HEADER_DATA_BYTES, Il2pError, TrailingCrc};
 

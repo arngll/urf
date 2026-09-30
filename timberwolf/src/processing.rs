@@ -133,7 +133,7 @@ pub fn run_channel(
     framings: Vec<config::Framing>,
     sample_rate: u32,
     audio_rx: crossbeam_channel::Receiver<Arc<[f32]>>,
-    frame_tx: broadcast::Sender<proto::Frame>,
+    frame_tx: broadcast::Sender<modem_api::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
     shutdown: Arc<AtomicBool>,
 ) {
@@ -194,7 +194,7 @@ fn run_afsk_pipeline(
     custom_paths: &[config::AfskPathConfig],
     sample_rate: u32,
     audio_rx: crossbeam_channel::Receiver<Arc<[f32]>>,
-    frame_tx: broadcast::Sender<proto::Frame>,
+    frame_tx: broadcast::Sender<modem_api::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
     shutdown: Arc<AtomicBool>,
 ) {
@@ -233,7 +233,7 @@ fn run_afsk_pipeline(
             events,
             Heard {
                 modulation: config::Modulation::Afsk1200,
-                proto_mod: proto::Modulation::Afsk1200,
+                proto_mod: modem_api::Modulation::Afsk1200,
                 sig_rms,
                 noise_rms,
                 timestamp_ns,
@@ -250,7 +250,7 @@ fn run_g3ruh(
     framings: Vec<config::Framing>,
     sample_rate: u32,
     audio_rx: crossbeam_channel::Receiver<Arc<[f32]>>,
-    frame_tx: broadcast::Sender<proto::Frame>,
+    frame_tx: broadcast::Sender<modem_api::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
     shutdown: Arc<AtomicBool>,
 ) {
@@ -284,7 +284,7 @@ fn run_g3ruh(
             events,
             Heard {
                 modulation,
-                proto_mod: proto::Modulation::G3ruh9600,
+                proto_mod: modem_api::Modulation::G3ruh9600,
                 sig_rms,
                 noise_rms,
                 timestamp_ns,
@@ -305,7 +305,7 @@ fn run_psk(
     mode: twmodem::psk::Mode,
     mod_type: config::Modulation,
     audio_rx: crossbeam_channel::Receiver<Arc<[f32]>>,
-    frame_tx: broadcast::Sender<proto::Frame>,
+    frame_tx: broadcast::Sender<modem_api::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
     shutdown: Arc<AtomicBool>,
 ) {
@@ -329,7 +329,7 @@ fn run_psk(
         psk_config.fec.into(),
         &framings,
     );
-    let proto_mod: proto::Modulation = mod_type.into();
+    let proto_mod: modem_api::Modulation = mod_type.into();
     let mut emitter = FrameEmitter::new(channel_id.clone(), frame_tx, shared_telemetry.clone());
     let mut iq_buf = vec![Iq::default(); CHUNK_SIZE * 2];
 
@@ -370,22 +370,22 @@ fn run_psk(
     }
 }
 
-fn framing_name(f: proto::Framing) -> &'static str {
+fn framing_name(f: modem_api::Framing) -> &'static str {
     match f {
-        proto::Framing::Hdlc => "Hdlc",
-        proto::Framing::Fx25 => "Fx25",
-        proto::Framing::Il2p => "Il2p",
-        proto::Framing::Ieee802154 => "Ieee802154",
+        modem_api::Framing::Hdlc => "Hdlc",
+        modem_api::Framing::Fx25 => "Fx25",
+        modem_api::Framing::Il2p => "Il2p",
+        modem_api::Framing::Ieee802154 => "Ieee802154",
         _ => "Unknown",
     }
 }
 
-fn modulation_name(m: proto::Modulation) -> &'static str {
+fn modulation_name(m: modem_api::Modulation) -> &'static str {
     match m {
-        proto::Modulation::Afsk1200 => "Afsk1200",
-        proto::Modulation::G3ruh9600 => "G3ruh9600",
-        proto::Modulation::Qpsk => "Qpsk",
-        proto::Modulation::Oqpsk => "Oqpsk",
+        modem_api::Modulation::Afsk1200 => "Afsk1200",
+        modem_api::Modulation::G3ruh9600 => "G3ruh9600",
+        modem_api::Modulation::Qpsk => "Qpsk",
+        modem_api::Modulation::Oqpsk => "Oqpsk",
         _ => "Unknown",
     }
 }
@@ -402,7 +402,7 @@ pub fn run_reader(
     mut audio_in: Box<dyn AudioInput>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
     dcd_active: Arc<AtomicBool>,
-    dcd_tx: broadcast::Sender<crate::proto::DcdEvent>,
+    dcd_tx: broadcast::Sender<crate::modem_api::DcdEvent>,
     audio_outs: Vec<crossbeam_channel::Sender<Arc<[f32]>>>,
     hw_channels: u16,
     shutdown: Arc<AtomicBool>,
@@ -464,7 +464,7 @@ pub fn run_reader(
             let timestamp_ns = start_time.elapsed().as_nanos() as i64;
             // SNR from telemetry (just written with same snapshot values).
             let snr_db = shared_telemetry.lock().unwrap().snr_db();
-            let _ = dcd_tx.send(crate::proto::DcdEvent {
+            let _ = dcd_tx.send(crate::modem_api::DcdEvent {
                 channel: channel_id.clone(),
                 carrier_detected,
                 signal_rms: snapshot.signal_rms,
@@ -487,7 +487,7 @@ pub fn run_reader(
 #[derive(Debug, Clone, Copy)]
 struct Heard {
     modulation: config::Modulation,
-    proto_mod: proto::Modulation,
+    proto_mod: modem_api::Modulation,
     sig_rms: f64,
     noise_rms: f64,
     timestamp_ns: i64,
@@ -497,7 +497,7 @@ struct Heard {
 /// metrics, telemetry batching, and broadcast.
 struct FrameEmitter {
     channel_id: String,
-    frame_tx: broadcast::Sender<proto::Frame>,
+    frame_tx: broadcast::Sender<modem_api::Frame>,
     recent: RecentFrames,
     last_frame_ns: i64,
     collision_det: crate::collision::CollisionDetector,
@@ -509,7 +509,7 @@ struct FrameEmitter {
 impl FrameEmitter {
     fn new(
         channel_id: String,
-        frame_tx: broadcast::Sender<proto::Frame>,
+        frame_tx: broadcast::Sender<modem_api::Frame>,
         shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
     ) -> Self {
         Self {
@@ -525,7 +525,7 @@ impl FrameEmitter {
     }
 
     /// Emit a decoded frame, deduplicating by content hash.
-    fn emit(&mut self, framing: proto::Framing, data: Bytes, rs_corrections: usize, heard: Heard) {
+    fn emit(&mut self, framing: modem_api::Framing, data: Bytes, rs_corrections: usize, heard: Heard) {
         let Heard {
             proto_mod: modulation,
             sig_rms,
@@ -564,12 +564,12 @@ impl FrameEmitter {
             0.0
         };
 
-        let _ = self.frame_tx.send(proto::Frame {
+        let _ = self.frame_tx.send(modem_api::Frame {
             channel: self.channel_id.clone(),
             framing: framing.into(),
             modulation: modulation.into(),
             payload: data.to_vec(),
-            signal: Some(proto::SignalReport {
+            signal: Some(modem_api::SignalReport {
                 level: sig_rms as f32,
                 noise_floor: noise_rms as f32,
                 snr_db: snr_db as f32,
@@ -676,7 +676,7 @@ mod tests {
 
         let telem = Arc::new(Mutex::new(ChannelTelemetry::new()));
         let dcd_active = Arc::new(AtomicBool::new(false));
-        let (dcd_tx, mut dcd_rx) = broadcast::channel::<crate::proto::DcdEvent>(64);
+        let (dcd_tx, mut dcd_rx) = broadcast::channel::<crate::modem_api::DcdEvent>(64);
         let shutdown = Arc::new(AtomicBool::new(false));
 
         // No demod consumers — just testing the reader's DCD output.

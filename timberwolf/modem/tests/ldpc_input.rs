@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use twmodem::fec::ldpc::{LDPCCode, decode};
 

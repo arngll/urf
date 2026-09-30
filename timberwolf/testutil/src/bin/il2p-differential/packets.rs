@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Seeded random AX.25 packets, labeled by how IL2P encoders treat them.
 

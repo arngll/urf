@@ -66,7 +66,7 @@ report=$(jq -nc -L tools '
             generated: null, distinct: null, depth: null}},
 
     {name: "a config names its properties",
-     got: ["\\* SPDX-License-Identifier: MIT",
+     got: ["\\* SPDX-License-Identifier: ISC",
            "CONSTANTS",
            "    Batch = 2",
            "SPECIFICATION Spec",

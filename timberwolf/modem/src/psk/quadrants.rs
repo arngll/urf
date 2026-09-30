@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use super::{Mode, OqpskDemod, OqpskDemodBuilder, constellation::SoftSymbol};
 use crate::iq::{Iq, iq};

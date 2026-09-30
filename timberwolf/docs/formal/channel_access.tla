@@ -1,5 +1,5 @@
 ---- MODULE channel_access ----
-\* SPDX-License-Identifier: MIT
+\* SPDX-License-Identifier: ISC
 \*
 \* Transmit arbitration on one radio channel (timberwolf-z1r.11): carrier
 \* detect, p-persistent CSMA, PTT with TXDELAY and TXTAIL, full duplex,

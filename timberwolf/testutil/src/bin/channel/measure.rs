@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use super::matrix::{Case, Framing, Modem, Profile};
 use rand_chacha::{

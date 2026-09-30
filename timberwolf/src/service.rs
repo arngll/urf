@@ -26,28 +26,28 @@ use tonic::{Request, Response, Status};
 use crate::ChannelMap;
 use crate::config;
 use crate::proto;
-use crate::proto::modem_server::Modem;
+use crate::modem_api::modem_server::Modem;
 use crate::tx::{TxRequest, TxResult};
 
 /// The gRPC service implementation.
 pub struct ModemService {
-    frame_tx: broadcast::Sender<proto::Frame>,
+    frame_tx: broadcast::Sender<modem_api::Frame>,
     channels: Arc<ChannelMap>,
 }
 
 impl ModemService {
-    pub fn new(frame_tx: broadcast::Sender<proto::Frame>, channels: Arc<ChannelMap>) -> Self {
+    pub fn new(frame_tx: broadcast::Sender<modem_api::Frame>, channels: Arc<ChannelMap>) -> Self {
         Self { frame_tx, channels }
     }
 }
 
 #[tonic::async_trait]
 impl Modem for ModemService {
-    type ReceiveFramesStream = Pin<Box<dyn Stream<Item = Result<proto::Frame, Status>> + Send>>;
+    type ReceiveFramesStream = Pin<Box<dyn Stream<Item = Result<modem_api::Frame, Status>> + Send>>;
 
     async fn receive_frames(
         &self,
-        _req: Request<proto::ReceiveRequest>,
+        _req: Request<modem_api::ReceiveRequest>,
     ) -> Result<Response<Self::ReceiveFramesStream>, Status> {
         let rx = self.frame_tx.subscribe();
         let stream = broadcast_to_stream(rx, "ReceiveFrames");
@@ -56,41 +56,41 @@ impl Modem for ModemService {
 
     async fn transmit(
         &self,
-        req: Request<proto::TransmitRequest>,
-    ) -> Result<Response<proto::TransmitResponse>, Status> {
+        req: Request<modem_api::TransmitRequest>,
+    ) -> Result<Response<modem_api::TransmitResponse>, Status> {
         let inner = req.into_inner();
 
         let channel = &inner.channel;
         let handle = match self.channels.get(channel) {
             Some(h) => h,
             None => {
-                return Ok(Response::new(proto::TransmitResponse {
+                return Ok(Response::new(modem_api::TransmitResponse {
                     accepted: false,
                     error: format!("unknown channel: '{}'", channel),
                 }));
             }
         };
 
-        let modulation = match proto::Modulation::try_from(inner.modulation) {
-            Ok(proto::Modulation::Afsk1200) => config::Modulation::Afsk1200,
-            Ok(proto::Modulation::G3ruh9600) => config::Modulation::G3ruh9600,
-            Ok(proto::Modulation::Qpsk) => config::Modulation::Qpsk,
-            Ok(proto::Modulation::Oqpsk) => config::Modulation::Oqpsk,
+        let modulation = match modem_api::Modulation::try_from(inner.modulation) {
+            Ok(modem_api::Modulation::Afsk1200) => config::Modulation::Afsk1200,
+            Ok(modem_api::Modulation::G3ruh9600) => config::Modulation::G3ruh9600,
+            Ok(modem_api::Modulation::Qpsk) => config::Modulation::Qpsk,
+            Ok(modem_api::Modulation::Oqpsk) => config::Modulation::Oqpsk,
             _ => {
-                return Ok(Response::new(proto::TransmitResponse {
+                return Ok(Response::new(modem_api::TransmitResponse {
                     accepted: false,
                     error: "unknown modulation".into(),
                 }));
             }
         };
 
-        let framing = match proto::Framing::try_from(inner.framing) {
-            Ok(proto::Framing::Hdlc) => config::Framing::Hdlc,
-            Ok(proto::Framing::Fx25) => config::Framing::Fx25,
-            Ok(proto::Framing::Il2p) => config::Framing::Il2p,
-            Ok(proto::Framing::Ieee802154) => config::Framing::Ieee802154,
+        let framing = match modem_api::Framing::try_from(inner.framing) {
+            Ok(modem_api::Framing::Hdlc) => config::Framing::Hdlc,
+            Ok(modem_api::Framing::Fx25) => config::Framing::Fx25,
+            Ok(modem_api::Framing::Il2p) => config::Framing::Il2p,
+            Ok(modem_api::Framing::Ieee802154) => config::Framing::Ieee802154,
             _ => {
-                return Ok(Response::new(proto::TransmitResponse {
+                return Ok(Response::new(modem_api::TransmitResponse {
                     accepted: false,
                     error: "unknown framing".into(),
                 }));
@@ -107,7 +107,7 @@ impl Modem for ModemService {
         };
 
         if handle.tx_sender.send(tx_req).is_err() {
-            return Ok(Response::new(proto::TransmitResponse {
+            return Ok(Response::new(modem_api::TransmitResponse {
                 accepted: false,
                 error: "channel processing thread not running".into(),
             }));
@@ -115,15 +115,15 @@ impl Modem for ModemService {
 
         // Await the processing thread's reply.
         match reply_rx.await {
-            Ok(TxResult::Accepted) => Ok(Response::new(proto::TransmitResponse {
+            Ok(TxResult::Accepted) => Ok(Response::new(modem_api::TransmitResponse {
                 accepted: true,
                 error: String::new(),
             })),
-            Ok(TxResult::Error(e)) => Ok(Response::new(proto::TransmitResponse {
+            Ok(TxResult::Error(e)) => Ok(Response::new(modem_api::TransmitResponse {
                 accepted: false,
                 error: e,
             })),
-            Err(_) => Ok(Response::new(proto::TransmitResponse {
+            Err(_) => Ok(Response::new(modem_api::TransmitResponse {
                 accepted: false,
                 error: "processing thread dropped reply".into(),
             })),
@@ -132,11 +132,11 @@ impl Modem for ModemService {
 
     async fn get_channel_stats(
         &self,
-        req: Request<proto::ChannelStatsRequest>,
-    ) -> Result<Response<proto::ChannelStatsResponse>, Status> {
+        req: Request<modem_api::ChannelStatsRequest>,
+    ) -> Result<Response<modem_api::ChannelStatsResponse>, Status> {
         let filter = &req.get_ref().channel;
 
-        let channels: Vec<proto::ChannelStats> = self
+        let channels: Vec<modem_api::ChannelStats> = self
             .channels
             .iter()
             .filter(|(id, _)| filter.is_empty() || *id == filter)
@@ -148,14 +148,14 @@ impl Modem for ModemService {
             })
             .collect();
 
-        Ok(Response::new(proto::ChannelStatsResponse { channels }))
+        Ok(Response::new(modem_api::ChannelStatsResponse { channels }))
     }
 
-    type WatchDcdStream = Pin<Box<dyn Stream<Item = Result<proto::DcdEvent, Status>> + Send>>;
+    type WatchDcdStream = Pin<Box<dyn Stream<Item = Result<modem_api::DcdEvent, Status>> + Send>>;
 
     async fn watch_dcd(
         &self,
-        req: Request<proto::DcdRequest>,
+        req: Request<modem_api::DcdRequest>,
     ) -> Result<Response<Self::WatchDcdStream>, Status> {
         let channel = &req.get_ref().channel;
         let handle = self
@@ -176,8 +176,8 @@ impl Modem for ModemService {
 
     async fn get_dcd(
         &self,
-        req: Request<proto::DcdRequest>,
-    ) -> Result<Response<proto::DcdEvent>, Status> {
+        req: Request<modem_api::DcdRequest>,
+    ) -> Result<Response<modem_api::DcdEvent>, Status> {
         let channel = &req.get_ref().channel;
         let handle = self
             .channels
@@ -189,39 +189,39 @@ impl Modem for ModemService {
 
     async fn list_channels(
         &self,
-        _req: Request<proto::ListChannelsRequest>,
-    ) -> Result<Response<proto::ListChannelsResponse>, Status> {
+        _req: Request<modem_api::ListChannelsRequest>,
+    ) -> Result<Response<modem_api::ListChannelsResponse>, Status> {
         let channels = self
             .channels
             .values()
             .map(|handle| {
                 let ch = &handle.config;
-                proto::ChannelInfo {
+                modem_api::ChannelInfo {
                     channel: ch.id.clone(),
                     audio_device: ch.device.clone(),
                     sample_rate: ch.sample_rate,
                     modulations: ch
                         .modulations
                         .iter()
-                        .map(|m| i32::from(proto::Modulation::from(m.modulation_type())))
+                        .map(|m| i32::from(modem_api::Modulation::from(m.modulation_type())))
                         .collect(),
                     framing: ch
                         .framings
                         .iter()
-                        .map(|&f| i32::from(proto::Framing::from(f)))
+                        .map(|&f| i32::from(modem_api::Framing::from(f)))
                         .collect(),
                 }
             })
             .collect();
 
-        Ok(Response::new(proto::ListChannelsResponse { channels }))
+        Ok(Response::new(modem_api::ListChannelsResponse { channels }))
     }
 }
 
 /// Build a DcdEvent from current channel state.
-fn current_dcd_event(handle: &crate::ChannelHandle, channel: &str) -> proto::DcdEvent {
+fn current_dcd_event(handle: &crate::ChannelHandle, channel: &str) -> modem_api::DcdEvent {
     let t = handle.telemetry.lock().unwrap_or_else(|e| e.into_inner());
-    proto::DcdEvent {
+    modem_api::DcdEvent {
         channel: channel.into(),
         carrier_detected: handle.is_dcd_active(),
         signal_rms: t.signal_rms,
@@ -237,19 +237,19 @@ fn build_channel_stats(
     t: &crate::telemetry::ChannelTelemetry,
     ptt_active: bool,
     dcd_active: bool,
-) -> proto::ChannelStats {
+) -> modem_api::ChannelStats {
     let frame_counts = t
         .frame_counts
         .iter()
-        .map(|(key, count)| proto::FrameCount {
-            framing: i32::from(proto::Framing::from(key.framing)),
-            modulation: i32::from(proto::Modulation::from(key.modulation)),
+        .map(|(key, count)| modem_api::FrameCount {
+            framing: i32::from(modem_api::Framing::from(key.framing)),
+            modulation: i32::from(modem_api::Modulation::from(key.modulation)),
             decoded: count.decoded,
             failed: count.failed,
         })
         .collect();
 
-    proto::ChannelStats {
+    modem_api::ChannelStats {
         channel: channel_id.into(),
         frame_counts,
         rs_corrections_total: t.rs_corrections_total,
@@ -279,11 +279,11 @@ mod tests {
     /// Build a minimal ModemService with one channel for testing.
     fn test_service() -> (
         ModemService,
-        broadcast::Sender<proto::DcdEvent>,
+        broadcast::Sender<modem_api::DcdEvent>,
         Arc<AtomicBool>,
     ) {
         let (frame_tx, _) = broadcast::channel(16);
-        let (dcd_tx, _) = broadcast::channel::<proto::DcdEvent>(64);
+        let (dcd_tx, _) = broadcast::channel::<modem_api::DcdEvent>(64);
         let dcd_active = Arc::new(AtomicBool::new(false));
 
         let mut channels: crate::ChannelMap = HashMap::new();
@@ -319,7 +319,7 @@ mod tests {
 
         // Initially false.
         let resp = svc
-            .get_dcd(Request::new(proto::DcdRequest {
+            .get_dcd(Request::new(modem_api::DcdRequest {
                 channel: "test-ch".into(),
             }))
             .await
@@ -330,7 +330,7 @@ mod tests {
         // Set active.
         dcd_active.store(true, Ordering::Relaxed);
         let resp = svc
-            .get_dcd(Request::new(proto::DcdRequest {
+            .get_dcd(Request::new(modem_api::DcdRequest {
                 channel: "test-ch".into(),
             }))
             .await
@@ -343,7 +343,7 @@ mod tests {
     async fn get_dcd_unknown_channel() {
         let (svc, _, _) = test_service();
         let result = svc
-            .get_dcd(Request::new(proto::DcdRequest {
+            .get_dcd(Request::new(modem_api::DcdRequest {
                 channel: "bogus".into(),
             }))
             .await;
@@ -355,7 +355,7 @@ mod tests {
         let (svc, _dcd_tx, _dcd_active) = test_service();
 
         let resp = svc
-            .watch_dcd(Request::new(proto::DcdRequest {
+            .watch_dcd(Request::new(modem_api::DcdRequest {
                 channel: "test-ch".into(),
             }))
             .await
@@ -373,7 +373,7 @@ mod tests {
         let (svc, dcd_tx, _dcd_active) = test_service();
 
         let resp = svc
-            .watch_dcd(Request::new(proto::DcdRequest {
+            .watch_dcd(Request::new(modem_api::DcdRequest {
                 channel: "test-ch".into(),
             }))
             .await
@@ -384,7 +384,7 @@ mod tests {
         let _ = stream.next().await.unwrap().unwrap();
 
         // Send an edge.
-        let _ = dcd_tx.send(proto::DcdEvent {
+        let _ = dcd_tx.send(modem_api::DcdEvent {
             channel: "test-ch".into(),
             carrier_detected: true,
             signal_rms: 0.5,
@@ -402,7 +402,7 @@ mod tests {
     async fn watch_dcd_unknown_channel() {
         let (svc, _, _) = test_service();
         let result = svc
-            .watch_dcd(Request::new(proto::DcdRequest {
+            .watch_dcd(Request::new(modem_api::DcdRequest {
                 channel: "bogus".into(),
             }))
             .await;
@@ -418,7 +418,7 @@ mod tests {
         dcd_active.store(true, Ordering::Relaxed);
 
         let resp = svc
-            .get_channel_stats(Request::new(proto::ChannelStatsRequest {
+            .get_channel_stats(Request::new(modem_api::ChannelStatsRequest {
                 channel: "test-ch".into(),
             }))
             .await

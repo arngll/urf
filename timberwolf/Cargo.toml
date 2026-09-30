@@ -1,35 +1,35 @@
-[workspace]
-members = ["modem", "l2", "audio", "gpu", "testutil"]
-
 [package]
 name = "timberwolf"
 version = "0.1.0"
 edition = "2024"
+license = "ISC"
 
 [dependencies]
 twaudio = { path = "audio" }
 twmodem = { path = "modem" }
 twl2 = { path = "l2" }
-tonic = { version = "0.12", features = ["tls"] }
-prost = "0.13"
-tokio = { version = "1", features = ["full"] }
-tokio-stream = { version = "0.1", features = ["sync"] }
-clap = { version = "4", features = ["derive"] }
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-anyhow = "1"
-opentelemetry = { version = "0.31", features = ["metrics"] }
-opentelemetry_sdk = { version = "0.31", features = ["metrics", "rt-tokio"] }
-opentelemetry-otlp = { version = "0.31", features = ["metrics", "grpc-tonic"] }
-dns-lookup = "3"
+
 serialport = "4"
 linux-embedded-hal = "0.4"
 embedded-hal = "1"
-futures = "0.3"
-bytes = "1"
 crossbeam-channel = "0.5"
-humantime = "2"
-kdl = "6"
+
+tonic.workspace = true
+prost.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+anyhow.workspace = true
+opentelemetry.workspace = true
+opentelemetry_sdk.workspace = true
+opentelemetry-otlp.workspace = true
+dns-lookup.workspace = true
+futures.workspace = true
+bytes.workspace = true
+humantime.workspace = true
+kdl.workspace = true
 
 [build-dependencies]
 tonic-build = "0.12"

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-wgpu = "25"
+wgpu = "30"
 pollster = "0.4"
 bytemuck = { version = "1", features = ["derive"] }
 twmodem = { path = "../modem" }

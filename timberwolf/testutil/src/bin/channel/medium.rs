@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use super::{impairment, matrix::Case};
 use twmodem::{channel::Signal, iq::Iq};

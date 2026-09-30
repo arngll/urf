@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! il2p-test's coder, driven through tools/il2p-reference.c.
 

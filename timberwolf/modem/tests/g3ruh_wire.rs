@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use twmodem::g3ruh::{rrc_filter::RrcFilter, tx::G3ruh9600Tx};
 

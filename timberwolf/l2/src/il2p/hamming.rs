@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Hamming(7,4) coding of IL2P's optional trailing CRC-16.
 //!

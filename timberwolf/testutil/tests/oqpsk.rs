@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use twl2::{hdlc::HdlcDecoder, hdlc_encode::hdlc_encode};
 use twmodem::iq::{Iq, iq};

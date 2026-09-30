@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use super::*;
 use twmodem::psk::{Mode, tx::Tx};
@@ -52,7 +52,7 @@ fn receive(signal: &[f32], chunk: usize) -> Vec<Vec<u8>> {
     );
     let mut frames = Vec::new();
     while let Ok(frame) = frame_rx.try_recv() {
-        assert_eq!(frame.framing, proto::Framing::Ieee802154 as i32);
+        assert_eq!(frame.framing, modem_api::Framing::Ieee802154 as i32);
         frames.push(frame.payload);
     }
     frames

@@ -36,7 +36,7 @@ pub mod proto {
     tonic::include_proto!("modem");
 }
 
-impl From<config::Modulation> for proto::Modulation {
+impl From<config::Modulation> for modem_api::Modulation {
     fn from(m: config::Modulation) -> Self {
         match m {
             config::Modulation::Afsk1200 => Self::Afsk1200,
@@ -47,7 +47,7 @@ impl From<config::Modulation> for proto::Modulation {
     }
 }
 
-impl From<config::Framing> for proto::Framing {
+impl From<config::Framing> for modem_api::Framing {
     fn from(f: config::Framing) -> Self {
         match f {
             config::Framing::Hdlc => Self::Hdlc,
@@ -67,7 +67,7 @@ pub struct ChannelHandle {
     /// The tracker lives on the reader thread; this lets gRPC handlers
     /// read DCD state without touching the broadcast channel.
     pub dcd_active: Arc<AtomicBool>,
-    pub dcd_tx: broadcast::Sender<proto::DcdEvent>,
+    pub dcd_tx: broadcast::Sender<modem_api::DcdEvent>,
     pub tx_sender: std::sync::mpsc::Sender<tx::TxRequest>,
 }
 
@@ -105,7 +105,7 @@ struct Args {
 
 /// Build a tonic server (with optional TLS) and add the modem service.
 fn build_router(
-    frame_tx: broadcast::Sender<proto::Frame>,
+    frame_tx: broadcast::Sender<modem_api::Frame>,
     channels: Arc<ChannelMap>,
     tls: &Option<TlsConfig>,
 ) -> Result<tonic::transport::server::Router> {
@@ -130,7 +130,7 @@ fn build_router(
     }
 
     let svc = service::ModemService::new(frame_tx, channels);
-    Ok(server.add_service(proto::modem_server::ModemServer::new(svc)))
+    Ok(server.add_service(modem_api::modem_server::ModemServer::new(svc)))
 }
 
 /// Resolve a host and port/service name to a socket address via getaddrinfo.
@@ -271,7 +271,7 @@ async fn main() -> Result<()> {
         };
 
         let dcd_active = Arc::new(AtomicBool::new(false));
-        let (dcd_tx, _) = broadcast::channel::<proto::DcdEvent>(64);
+        let (dcd_tx, _) = broadcast::channel::<modem_api::DcdEvent>(64);
 
         channels.insert(
             ch.id.clone(),

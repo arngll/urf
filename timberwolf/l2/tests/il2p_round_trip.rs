@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use proptest::prelude::*;
 use twl2::il2p::{Il2pDecoder, TrailingCrc};

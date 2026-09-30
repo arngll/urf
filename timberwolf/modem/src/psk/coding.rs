@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use super::constellation::SoftSymbol;
 use super::viterbi::{ConvEncoder, Stream};

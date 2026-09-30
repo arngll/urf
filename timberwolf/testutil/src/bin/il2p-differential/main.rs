@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Differential test of timberwolf's IL2P coder against KK4HEJ's il2p-test.
 //!

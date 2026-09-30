@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use serde_json::{Value, json};
 use std::collections::BTreeMap;

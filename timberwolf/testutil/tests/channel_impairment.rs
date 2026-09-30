@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 #[path = "../src/bin/channel/impairment.rs"]
 mod impairment;

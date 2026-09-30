@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 // A line-oriented front end to KK4HEJ's il2p-test coder, linked against
 // its sources from the reference tree by tools/il2p.sh.  Each input line

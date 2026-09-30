@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use twl2::fx25_encode::fx25_encode;
 use twl2::hdlc_encode::hdlc_encode;

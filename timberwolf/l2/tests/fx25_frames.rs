@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use twl2::fx25::{Fx25Decoder, Fx25Error};
 use twl2::rs::RsCodec;

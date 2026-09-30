@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use twl2::il2p::{Il2pDecoder, Il2pFrame, TrailingCrc};
 use twl2::il2p_encode::il2p_encode;

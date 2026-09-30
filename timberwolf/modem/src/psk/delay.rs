@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 pub(super) struct Delay {
     samples: Vec<f32>,

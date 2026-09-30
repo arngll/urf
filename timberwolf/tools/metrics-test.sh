@@ -59,17 +59,17 @@ mod runtime { fn kept() {} }
 mod inline { fn excluded_inline() {} }
 #[cfg(test)]
 #[allow(dead_code)]
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 mod decorated { fn excluded_decorated() {} }
 #[test]
 #[allow(dead_code)]
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 fn excluded_function() {}
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 #[allow(dead_code)]
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 mod hidden_a;
 #[cfg(test)]
 mod hidden_b;
