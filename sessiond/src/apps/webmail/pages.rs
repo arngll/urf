@@ -1,0 +1,745 @@
+// SPDX-License-Identifier: MIT
+
+//! HTML page generators for the WebMail interface.
+//!
+//! All functions are pure: they take data and return `Markup`.
+//! Uses maud compile-time templates with automatic escaping.
+
+use crate::types::{message, station};
+use maud::{DOCTYPE, Markup, PreEscaped, html};
+
+use crate::apps::http::{link, style};
+
+/// When a message was created, or a dash where the store never said.
+pub(crate) fn date(at: jiff::Timestamp) -> String {
+    if at == jiff::Timestamp::UNIX_EPOCH {
+        return "---".to_owned();
+    }
+    crate::types::time::shown(at)
+}
+
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    strum::EnumString,
+    strum::IntoStaticStr,
+    strum::Display,
+    strum::VariantArray,
+)]
+pub(crate) enum ListFilter {
+    #[default]
+    #[strum(serialize = "")]
+    All,
+    P,
+    B,
+    T,
+    Mine,
+    #[strum(serialize = "toMe")]
+    ToMe,
+    #[strum(serialize = "fromMe")]
+    FromMe,
+}
+
+impl<'de> serde::Deserialize<'de> for ListFilter {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Ok(text.parse().unwrap_or_default())
+    }
+}
+
+impl ListFilter {
+    pub(crate) fn admits(self, h: &message::Header, caller: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::B => h.msg_type == message::Type::Bulletin,
+            Self::P => h.msg_type == message::Type::Personal,
+            Self::T => h.msg_type == message::Type::Traffic,
+            Self::Mine => h.from.is(caller) || h.dst.names(caller),
+            Self::ToMe => h.dst.names(caller),
+            Self::FromMe => h.from.is(caller),
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::P => "Personal",
+            Self::B => "Bulletins",
+            Self::T => "Traffic",
+            Self::Mine => "Mine",
+            Self::ToMe => "To Me",
+            Self::FromMe => "From Me",
+        }
+    }
+}
+
+/// Module-specific CSS rules for WebMail pages.
+const EXTRA_CSS: &str = r#"
+table { width: 100%; }
+form { margin: 10px 0; }
+label { display: block; margin: 8px 0 2px; font-weight: bold; }
+input[type="text"], input[type="password"] {
+    padding: 4px; font-family: monospace; font-size: 14px; width: 300px;
+}
+textarea { font-family: monospace; font-size: 14px; width: 100%; }
+input[type="submit"] {
+    margin-top: 10px; padding: 6px 16px; font-size: 14px; cursor: pointer;
+}
+.error { color: #c00; font-weight: bold; margin: 10px 0; }
+.pager { margin: 10px 0; }
+.pager a { margin-right: 10px; }
+.msg-body { white-space: pre-wrap; background: #fff; padding: 10px;
+    border: 1px solid #ccc; margin: 10px 0; font-family: monospace; }
+.attachments { margin: 10px 0; }
+.attachments a { display: block; margin: 2px 0; }
+"#;
+
+/// Navigation bar for authenticated webmail pages.
+fn webmail_nav(node_id: &station::Id) -> Markup {
+    html! {
+        div.nav {
+            strong { (node_id) " WebMail" }
+            " | "
+            a href="/webmail/list" { "Inbox" }
+            a href="/webmail/compose" { "Compose" }
+            a href="/" { "Back to Node" }
+            a href="/webmail/logout" { "Logout" }
+        }
+    }
+}
+
+/// Wrap body content in a full WebMail HTML page.
+fn page(title: &str, node_id: &station::Id, body: &Markup) -> Markup {
+    page_with_refresh(title, node_id, body, false)
+}
+
+/// Wrap body content with optional auto-refresh meta tag (5-minute interval).
+fn page_with_refresh(
+    title: &str,
+    node_id: &station::Id,
+    body: &Markup,
+    auto_refresh: bool,
+) -> Markup {
+    html! {
+        (DOCTYPE)
+        html {
+            head {
+                title { (node_id) " - WebMail - " (title) }
+                @if auto_refresh {
+                    meta http-equiv="refresh" content="300";
+                }
+                style { (PreEscaped(style::BASE_CSS)) (PreEscaped(EXTRA_CSS)) }
+                script src="https://unpkg.com/htmx.org@2.0.4"
+                    integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+"
+                    crossorigin="anonymous" {}
+            }
+            body {
+                (webmail_nav(node_id))
+                (body)
+                script src="/webmail/webscript.js" {}
+            }
+        }
+    }
+}
+
+/// Login page with callsign and password fields.
+pub(crate) fn page_login(node_id: &station::Id, error: Option<&str>) -> Markup {
+    html! {
+        (DOCTYPE)
+        html {
+            head {
+                title { (node_id) " - WebMail Login" }
+                style { (PreEscaped(style::BASE_CSS)) (PreEscaped(EXTRA_CSS)) }
+            }
+            body {
+                div.nav {
+                    strong { (node_id) " WebMail" }
+                    " | "
+                    a href="/" { "Back to Node" }
+                }
+                h2 { "WebMail Login" }
+                @if let Some(msg) = error {
+                    p.error { (msg) }
+                }
+                form method="POST" action="/webmail/login" {
+                    label { "Callsign:" }
+                    input type="text" name="call" required autofocus;
+                    label { "Password:" }
+                    input type="password" name="password" required;
+                    br;
+                    input type="submit" value="Login";
+                }
+            }
+        }
+    }
+}
+
+/// Paginated message list page.
+///
+/// `headers` is the slice of messages to show on this page.
+/// `page_num` is the current page number (1-based).
+/// `total` is the total number of pages.
+/// `filter` is the current search/filter string (shown in the UI).
+/// `type_filter` is the current type filter (B/P/T/Mine/toMe/fromMe or empty for all).
+pub(crate) fn page_list(
+    node_id: &station::Id,
+    headers: &[&message::Header],
+    page_num: u32,
+    total: u32,
+    filter: &str,
+    type_filter: ListFilter,
+) -> Markup {
+    let body = html! {
+        h2 { "Messages" }
+        div id="message-list" {
+            (list_content(headers, page_num, total, filter, type_filter))
+        }
+    };
+
+    page_with_refresh("Messages", node_id, &body, true)
+}
+
+/// List content partial: type tabs, filter, table, and pager.
+///
+/// Returned as the full page body on initial load, and as an htmx
+/// partial on subsequent requests (swapped into `#message-list`).
+pub(crate) fn list_content(
+    headers: &[&message::Header],
+    page_num: u32,
+    total: u32,
+    filter: &str,
+    type_filter: ListFilter,
+) -> Markup {
+    let tab =
+        |kind: ListFilter| link("/webmail/list", &[("type", kind.into()), ("filter", filter)]);
+    let page = |n: u32| {
+        link(
+            "/webmail/list",
+            &[("page", &n.to_string()), ("filter", filter), ("type", type_filter.into())],
+        )
+    };
+    html! {
+        div.type-tabs style="margin:8px 0;" {
+            @for &kind in <ListFilter as strum::VariantArray>::VARIANTS {
+                @if kind == type_filter {
+                    strong { "[" (kind.label()) "]" }
+                    " "
+                } @else {
+                    a href=(tab(kind))
+                        hx-get=(tab(kind))
+                        hx-target="#message-list"
+                        hx-push-url="true" { (kind.label()) }
+                    " "
+                }
+            }
+        }
+        form method="GET" action="/webmail/list"
+            hx-get="/webmail/list"
+            hx-target="#message-list"
+            hx-push-url="true" {
+            input type="hidden" name="type" value=(type_filter);
+            input type="text" name="filter" value=(filter) placeholder="Filter by call...";
+            input type="submit" value="Filter";
+        }
+        table {
+            tr {
+                th { "ID" } th { "Type" } th { "Status" } th { "From" }
+                th { "To" } th { "Subject" } th { "Date" } th {}
+            }
+            @if headers.is_empty() {
+                tr { td colspan="8" { "(no messages)" } }
+            } @else {
+                @for h in headers {
+                    tr id=(format!("msg-{}", h.id)) {
+                        td { a href=(format!("/webmail/read/{}", h.id)) { (h.id) } }
+                        td { (h.msg_type) }
+                        td { (h.status()) }
+                        td { (h.from) }
+                        td { (h.dst) }
+                        td { a href=(format!("/webmail/read/{}", h.id)) { (h.subject) } }
+                        td { (date(h.created)) }
+                        td {
+                            button hx-post=(format!("/webmail/delete/{}", h.id))
+                                hx-target=(format!("#msg-{}", h.id))
+                                hx-swap="outerHTML"
+                                hx-confirm=(format!("Delete message #{}?", h.id))
+                                style="font-size:12px;cursor:pointer;" { "Del" }
+                        }
+                    }
+                }
+            }
+        }
+        @if total > 1 {
+            div.pager {
+                @if page_num > 1 {
+                    a href=(page(page_num - 1))
+                        hx-get=(page(page_num - 1))
+                        hx-target="#message-list"
+                        hx-push-url="true" {
+                        "Previous"
+                    }
+                }
+                (format!(" Page {} of {} ", page_num, total))
+                @if page_num < total {
+                    a href=(page(page_num + 1))
+                        hx-get=(page(page_num + 1))
+                        hx-target="#message-list"
+                        hx-push-url="true" {
+                        "Next"
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Message reading page with prev/next navigation links.
+pub(crate) fn page_read(
+    node_id: &station::Id,
+    header: &message::Header,
+    body: &str,
+    attachments: &[String],
+    prev_id: Option<message::Id>,
+    next_id: Option<message::Id>,
+) -> Markup {
+    let confirm_msg = format!("return confirm('Delete message #{}?')", header.id);
+
+    let content = html! {
+        h2 { "Message #" (header.id) }
+        table {
+            tr { td { strong { "From" } } td { (header.from) } }
+            tr { td { strong { "To" } } td { (header.dst) } }
+            tr { td { strong { "Subject" } } td { (header.subject) } }
+            tr { td { strong { "Type" } } td { (header.msg_type) } }
+            tr { td { strong { "Status" } } td { (header.status()) } }
+            tr { td { strong { "Date" } } td { (date(header.created)) } }
+        }
+        div.msg-body { (body) }
+        @if !attachments.is_empty() {
+            div.attachments {
+                h3 { "Attachments" }
+                @for (i, name) in attachments.iter().enumerate() {
+                    a href=(format!("/webmail/attachment/{}/{}", header.id, i)) { (name) }
+                }
+            }
+        }
+        @if let Some(pid) = prev_id {
+            a href=(format!("/webmail/read/{}", pid)) {
+                (PreEscaped("&#x25C0;")) " Previous"
+            }
+            " | "
+        }
+        a href=(format!("/webmail/reply/{}", header.id)) { "Reply" }
+        " | "
+        a href=(format!("/webmail/forward/{}", header.id)) { "Forward" }
+        " | "
+        a href=(format!("/webmail/display-text/{}", header.id)) { "Display as Text" }
+        " | "
+        form method="POST" action=(format!("/webmail/delete/{}", header.id)) style="display:inline" {
+            input type="submit" value="Delete" onclick=(PreEscaped(&confirm_msg));
+        }
+        " | "
+        a href="/webmail/list" { "Back to list" }
+        @if let Some(nid) = next_id {
+            " | "
+            a href=(format!("/webmail/read/{}", nid)) {
+                "Next " (PreEscaped("&#x25B6;"))
+            }
+        }
+    };
+
+    page("Read Message", node_id, &content)
+}
+
+/// Compose / reply page.
+pub(crate) fn page_compose(
+    node_id: &station::Id,
+    to: &str,
+    subject: &str,
+    body: &str,
+    reply_id: Option<message::Id>,
+    msg_type: message::Type,
+    bid: &str,
+) -> Markup {
+    let content = html! {
+        h2 { "Compose Message" }
+        form method="POST" action="/webmail/compose" enctype="multipart/form-data" {
+            @if let Some(id) = reply_id {
+                input type="hidden" name="reply_id" value=(id);
+            }
+            label { "Type:" }
+            select name="msg_type" {
+                option value="P" selected[msg_type == message::Type::Personal] { "Personal" }
+                option value="B" selected[msg_type == message::Type::Bulletin] { "Bulletin" }
+                option value="T" selected[msg_type == message::Type::Traffic] { "NTS Traffic" }
+            }
+            label { "To:" }
+            input type="text" name="to" value=(to) required;
+            label { "Subject:" }
+            input type="text" name="subject" value=(subject);
+            label { "BID (for bulletins):" }
+            input type="text" name="bid" value=(bid);
+            label { "Body:" }
+            textarea name="body" rows="15" cols="80" { (body) }
+            label { "Attachments:" }
+            input type="file" name="attachment" multiple;
+            br;
+            input type="submit" value="Send";
+        }
+        a href="/webmail/list" { "Cancel" }
+    };
+
+    page("Compose", node_id, &content)
+}
+
+/// Error page.
+pub(crate) fn page_error(node_id: &station::Id, msg: &str) -> Markup {
+    let body = html! {
+        h2 { "Error" }
+        p.error { (msg) }
+        a href="/webmail/list" { "Back to list" }
+    };
+    page("Error", node_id, &body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::{header, test_call};
+
+    const ON: jiff::Timestamp = jiff::Timestamp::constant(1_705_276_800, 0);
+
+    #[test]
+    fn login_page_contains_form() {
+        let html = page_login(&test_call(), None).into_string();
+        assert!(html.contains("WebMail Login"));
+        assert!(html.contains("<form"));
+        assert!(html.contains("name=\"call\""));
+        assert!(html.contains("name=\"password\""));
+        assert!(html.contains("N7LEM"));
+    }
+
+    #[test]
+    fn login_page_shows_error() {
+        let html = page_login(&test_call(), Some("Bad password")).into_string();
+        assert!(html.contains("Bad password"));
+        assert!(html.contains("class=\"error\""));
+    }
+
+    #[test]
+    fn list_page_empty() {
+        let html = page_list(&test_call(), &[], 1, 1, "", ListFilter::All).into_string();
+        assert!(html.contains("(no messages)"));
+        assert!(html.contains("Messages"));
+    }
+
+    #[test]
+    fn list_page_with_messages() {
+        let headers = [
+            header(1, message::Type::Personal, "N7LEM", "VK2DOT", "Hello", ON),
+            header(2, message::Type::Bulletin, "W1AW", "WX", "Weather", ON),
+        ];
+        let html =
+            page_list(&test_call(), &headers.iter().collect::<Vec<_>>(), 1, 1, "", ListFilter::All)
+                .into_string();
+        assert!(html.contains("N7LEM"));
+        assert!(html.contains("VK2DOT"));
+        assert!(html.contains("Hello"));
+        assert!(html.contains("/webmail/read/1"));
+        assert!(html.contains("Weather"));
+    }
+
+    #[test]
+    fn list_page_pagination() {
+        let html = page_list(&test_call(), &[], 2, 5, "", ListFilter::All).into_string();
+        assert!(html.contains("Page 2 of 5"));
+        assert!(html.contains("Previous"));
+        assert!(html.contains("Next"));
+    }
+
+    #[test]
+    fn list_page_first_page_no_previous() {
+        let html = page_list(&test_call(), &[], 1, 3, "", ListFilter::All).into_string();
+        assert!(!html.contains("Previous"));
+        assert!(html.contains("Next"));
+    }
+
+    #[test]
+    fn list_page_last_page_no_next() {
+        let html = page_list(&test_call(), &[], 3, 3, "", ListFilter::All).into_string();
+        assert!(html.contains("Previous"));
+        assert!(!html.contains("Next"));
+    }
+
+    #[test]
+    fn read_page_shows_header() {
+        let header = header(42, message::Type::Personal, "N7LEM", "VK2DOT", "Test Subject", ON);
+        let html = page_read(&test_call(), &header, "Hello, world!", &[], None, None).into_string();
+        assert!(html.contains("Message #42"));
+        assert!(html.contains("Test Subject"));
+        assert!(html.contains("Hello, world!"));
+        assert!(html.contains("/webmail/reply/42"));
+    }
+
+    #[test]
+    fn read_page_with_attachments() {
+        let header = header(10, message::Type::Personal, "N7LEM", "VK2DOT", "With file", ON);
+        let attachments = vec!["document.pdf".to_string(), "photo.jpg".to_string()];
+        let html =
+            page_read(&test_call(), &header, "body text", &attachments, None, None).into_string();
+        assert!(html.contains("Attachments"));
+        assert!(html.contains("document.pdf"));
+        assert!(html.contains("photo.jpg"));
+        assert!(html.contains("/webmail/attachment/10/0"));
+        assert!(html.contains("/webmail/attachment/10/1"));
+    }
+
+    #[test]
+    fn compose_page_empty() {
+        let html =
+            page_compose(&test_call(), "", "", "", None, message::Type::Personal, "").into_string();
+        assert!(html.contains("Compose Message"));
+        assert!(html.contains("name=\"to\""));
+        assert!(html.contains("name=\"subject\""));
+        assert!(html.contains("name=\"body\""));
+        assert!(html.contains("name=\"msg_type\""));
+        assert!(html.contains("type=\"file\""));
+        assert!(html.contains("multipart/form-data"));
+    }
+
+    #[test]
+    fn compose_page_reply_prefilled() {
+        let html = page_compose(
+            &test_call(),
+            "VK2DOT",
+            "Re: Hello",
+            "quoted text",
+            Some(message::Id(5)),
+            message::Type::Personal,
+            "",
+        )
+        .into_string();
+        assert!(html.contains("value=\"VK2DOT\""));
+        assert!(html.contains("value=\"Re: Hello\""));
+        assert!(html.contains("quoted text"));
+        assert!(html.contains("name=\"reply_id\" value=\"5\""));
+    }
+
+    #[test]
+    fn error_page_shows_message() {
+        let html = page_error(&test_call(), "Something went wrong").into_string();
+        assert!(html.contains("Something went wrong"));
+        assert!(html.contains("Error"));
+        assert!(html.contains("class=\"error\""));
+    }
+
+    #[test]
+    fn compose_page_with_type_and_bid() {
+        let html = page_compose(
+            &test_call(),
+            "WX",
+            "Bulletin",
+            "",
+            None,
+            message::Type::Bulletin,
+            "N7LEM_WX001",
+        )
+        .into_string();
+        assert!(html.contains("selected>Bulletin"));
+        assert!(html.contains("name=\"msg_type\""));
+        assert!(html.contains("N7LEM_WX001"));
+        assert!(html.contains("name=\"bid\""));
+    }
+
+    #[test]
+    fn read_page_with_nav_links() {
+        let header = header(42, message::Type::Personal, "N7LEM", "VK2DOT", "Test", ON);
+        let html = page_read(
+            &test_call(),
+            &header,
+            "body",
+            &[],
+            Some(message::Id(41)),
+            Some(message::Id(43)),
+        )
+        .into_string();
+        assert!(html.contains("/webmail/read/41"));
+        assert!(html.contains("/webmail/read/43"));
+        assert!(html.contains("Previous"));
+        assert!(html.contains("Next"));
+    }
+
+    #[test]
+    fn read_page_no_prev_link() {
+        let header = header(1, message::Type::Personal, "N7LEM", "VK2DOT", "First", ON);
+        let html =
+            page_read(&test_call(), &header, "body", &[], None, Some(message::Id(2))).into_string();
+        assert!(!html.contains("Previous"));
+        assert!(html.contains("Next"));
+    }
+
+    #[test]
+    fn read_page_delete_confirm() {
+        let header = header(99, message::Type::Personal, "N7LEM", "VK2DOT", "Del test", ON);
+        let html = page_read(&test_call(), &header, "body", &[], None, None).into_string();
+        assert!(html.contains("confirm("));
+        assert!(html.contains("Delete message #99"));
+    }
+
+    #[test]
+    fn html_escaping_in_pages() {
+        let header = header(
+            1,
+            message::Type::Personal,
+            "<script>alert('xss')</script>",
+            "A&B",
+            "Test\"subject",
+            ON,
+        );
+        let html = page_read(&test_call(), &header, "<b>bold</b>", &[], None, None).into_string();
+        assert!(html.contains("&lt;SCRIPT&gt;"), "{html}");
+        assert!(html.contains("A&amp;B"));
+        assert!(html.contains("Test&quot;subject"));
+        assert!(html.contains("&lt;b&gt;bold&lt;/b&gt;"));
+    }
+
+    #[test]
+    fn list_page_type_filter_tabs() {
+        let html = page_list(&test_call(), &[], 1, 1, "", ListFilter::B).into_string();
+        assert!(html.contains("<strong>[Bulletins]</strong>"));
+        assert!(html.contains(">All</a>"));
+        assert!(html.contains(">Personal</a>"));
+    }
+
+    #[test]
+    fn list_page_type_filter_all_selected() {
+        let html = page_list(&test_call(), &[], 1, 1, "", ListFilter::All).into_string();
+        assert!(html.contains("<strong>[All]</strong>"));
+        assert!(html.contains(">Bulletins</a>"));
+        assert!(html.contains(">Personal</a>"));
+    }
+
+    #[test]
+    fn list_page_preserves_type_in_pager() {
+        let html = page_list(&test_call(), &[], 2, 5, "", ListFilter::P).into_string();
+        assert!(html.contains("type=P"));
+    }
+
+    #[test]
+    fn list_page_preserves_type_in_filter_form() {
+        let html = page_list(&test_call(), &[], 1, 1, "", ListFilter::Mine).into_string();
+        assert!(html.contains("name=\"type\" value=\"Mine\""));
+    }
+
+    #[test]
+    fn webscript_js_included() {
+        let html = page_list(&test_call(), &[], 1, 1, "", ListFilter::All).into_string();
+        assert!(html.contains("webscript.js"));
+    }
+
+    #[test]
+    fn compose_page_has_file_input() {
+        let html =
+            page_compose(&test_call(), "", "", "", None, message::Type::Personal, "").into_string();
+        assert!(html.contains("type=\"file\""));
+        assert!(html.contains("multipart/form-data"));
+        assert!(html.contains("multiple"));
+    }
+
+    #[test]
+    fn read_page_has_forward_link() {
+        let header = header(42, message::Type::Personal, "N7LEM", "VK2DOT", "Test", ON);
+        let html = page_read(&test_call(), &header, "body", &[], None, None).into_string();
+        assert!(html.contains("/webmail/forward/42"));
+        assert!(html.contains("Forward"));
+    }
+
+    #[test]
+    fn read_page_has_display_text_link() {
+        let header = header(42, message::Type::Personal, "N7LEM", "VK2DOT", "Test", ON);
+        let html = page_read(&test_call(), &header, "body", &[], None, None).into_string();
+        assert!(html.contains("/webmail/display-text/42"));
+        assert!(html.contains("Display as Text"));
+    }
+
+    #[test]
+    fn list_page_has_auto_refresh_meta() {
+        let html = page_list(&test_call(), &[], 1, 1, "", ListFilter::All).into_string();
+        assert!(html.contains("http-equiv=\"refresh\""));
+        assert!(html.contains("content=\"300\""));
+    }
+
+    #[test]
+    fn list_page_includes_htmx() {
+        let html = page_list(&test_call(), &[], 1, 1, "", ListFilter::All).into_string();
+        assert!(html.contains("htmx.org"));
+    }
+
+    #[test]
+    fn list_page_has_htmx_attributes() {
+        let html = page_list(&test_call(), &[], 2, 5, "N7LEM", ListFilter::P).into_string();
+        assert!(html.contains("hx-get="));
+        assert!(html.contains("hx-target=\"#message-list\""));
+        assert!(html.contains("hx-push-url=\"true\""));
+    }
+
+    #[test]
+    fn list_content_is_partial() {
+        let html = list_content(&[], 1, 1, "", ListFilter::All).into_string();
+        // Partial: no DOCTYPE, no <html>, no <head>
+        assert!(!html.contains("<!DOCTYPE"));
+        assert!(!html.contains("<html>"));
+        // But contains the table
+        assert!(html.contains("<table>"));
+        assert!(html.contains("(no messages)"));
+    }
+
+    #[test]
+    fn list_content_has_inline_delete() {
+        let headers = [header(7, message::Type::Personal, "N7LEM", "VK2DOT", "Test", ON)];
+        let html = list_content(&headers.iter().collect::<Vec<_>>(), 1, 1, "", ListFilter::All)
+            .into_string();
+        assert!(html.contains("hx-post=\"/webmail/delete/7\""));
+        assert!(html.contains("hx-confirm="));
+        assert!(html.contains("id=\"msg-7\""));
+    }
+    #[test]
+    fn the_pager_and_the_tabs_keep_a_filter_that_looks_like_a_query() {
+        let html = list_content(&[], 2, 3, "a&type=B", ListFilter::P).into_string();
+        for expected in [
+            "href=\"/webmail/list?page=1&amp;filter=a%26type%3DB&amp;type=P\"",
+            "hx-get=\"/webmail/list?page=3&amp;filter=a%26type%3DB&amp;type=P\"",
+            "href=\"/webmail/list?type=B&amp;filter=a%26type%3DB\"",
+        ] {
+            assert!(html.contains(expected), "{expected}\n{html}");
+        }
+    }
+    #[test]
+    fn a_date_is_shown_in_utc_or_as_a_dash_where_the_store_never_said() {
+        assert_eq!(date(jiff::Timestamp::UNIX_EPOCH), "---");
+        assert_eq!(date(ON), "2024-01-15 00:00");
+        assert_eq!(date(jiff::Timestamp::constant(86_400, 0)), "1970-01-02 00:00");
+    }
+    #[test]
+    fn a_list_filter_is_read_as_the_pages_spell_it_and_written_back_the_same() {
+        for (spelled, filter) in [
+            ("", ListFilter::All),
+            ("B", ListFilter::B),
+            ("P", ListFilter::P),
+            ("T", ListFilter::T),
+            ("Mine", ListFilter::Mine),
+            ("toMe", ListFilter::ToMe),
+            ("fromMe", ListFilter::FromMe),
+        ] {
+            let read: ListFilter = serde_json::from_value(serde_json::json!(spelled)).unwrap();
+            assert_eq!(read, filter, "{spelled}");
+            assert_eq!(<&str>::from(filter), spelled);
+        }
+        let read: ListFilter = serde_json::from_value(serde_json::json!("nonsense")).unwrap();
+        assert_eq!(read, ListFilter::All);
+    }
+}

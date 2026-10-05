@@ -1,0 +1,617 @@
+//! IL2P (Improved Layer 2 Protocol) decoder.
+//!
+//! IL2P wraps AX.25 frames in a scrambled, Reed-Solomon coded envelope:
+//!
+//! ```text
+//! [Sync Word (3 bytes)] [Header (15 bytes)] [Payload blocks with RS parity] [CRC (4 bytes)]
+//! ```
+//!
+//! The 24-bit sync word (0xF15E48) triggers reception. The header (13 data
+//! + 2 RS parity bytes) identifies the payload format and byte count. The
+//!   payload is segmented into near-equal blocks, each independently scrambled
+//!   and RS-protected with 16 parity symbols.  The Hamming-coded CRC is
+//!   optional; both stations must agree on it.
+//!
+//! Detection: a 24-bit shift register watches the bit stream for the sync
+//! word within 1-bit Hamming distance. The header RS code uses fcr=0,
+//! prim=1, nroots=2; payload blocks use fcr=0, prim=1, nroots=16.
+//!
+//! Design: [IL2P wire decoding](../../docs/design/il2p-wire.md)
+
+pub(crate) mod hamming;
+pub(crate) mod header;
+
+use bytes::Bytes;
+use header::HeaderInfo;
+
+use crate::fcs::crc16_hdlc;
+use crate::rs::RsCodec;
+
+/// IL2P sync word: 0xF15E48, transmitted MSB first (24 bits).
+pub(crate) const SYNC_WORD: u32 = 0xF15E48;
+
+/// Maximum Hamming distance for sync word detection.
+const MAX_SYNC_HAMMING_DISTANCE: u32 = 1;
+
+/// RS parity symbols per header block.
+pub(crate) const HEADER_NROOTS: usize = 2;
+
+/// RS parity symbols per payload block.
+pub(crate) const PAYLOAD_NROOTS: usize = 16;
+
+/// Header data bytes (before RS parity).
+pub(crate) const HEADER_DATA_BYTES: usize = 13;
+
+/// Total header bytes on the wire (data + parity).
+pub(crate) const HEADER_WIRE_BYTES: usize = HEADER_DATA_BYTES + HEADER_NROOTS;
+
+/// Maximum payload byte count from the 10-bit field.
+pub(crate) const MAX_PAYLOAD_BYTES: usize = 1023;
+
+/// Maximum data bytes per payload RS block.
+const MAX_BLOCK_DATA: usize = 239;
+
+/// Errors from IL2P decoding.
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum Il2pError {
+    #[error("invalid IL2P header")]
+    InvalidHeader,
+    #[error("header RS decode failed")]
+    HeaderRsFailed,
+    #[error("payload RS decode failed on block {block}")]
+    PayloadRsFailed { block: usize },
+    #[error("trailing CRC does not match the corrected packet")]
+    CrcMismatch,
+}
+
+/// Whether IL2P packets end with the Hamming-coded CRC-16 that v0.6 makes
+/// optional.  Both stations must agree on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrailingCrc {
+    Absent,
+    Present,
+}
+
+/// A decoded IL2P frame.
+#[derive(Debug, Clone)]
+pub struct Il2pFrame {
+    /// The decoded payload bytes (AX.25 frame content).
+    pub data: Bytes,
+    /// Total RS symbol corrections across header and payload blocks.
+    pub rs_corrections: usize,
+}
+
+impl crate::DecodedFrame for Il2pFrame {
+    fn data(&self) -> &[u8] {
+        &self.data
+    }
+    fn rs_corrections(&self) -> usize {
+        self.rs_corrections
+    }
+}
+/// IL2P TX scrambler: LFSR x^9 + x^4 + 1, Galois configuration.
+///
+/// Ported from Direwolf's `scramble_bit`. The TX scrambler has a 5-bit
+/// pipeline delay: the first 5 output bits must be discarded, and 5
+/// flush bits are appended after the data.
+pub(crate) fn scramble_block(input: &[u8], output: &mut [u8]) {
+    assert_eq!(input.len(), output.len());
+    let mut state: i32 = 0x00F; // INIT_TX_LSFR
+
+    output.fill(0);
+
+    let mut skipping = true;
+    let mut ob = 0usize; // output byte index
+    let mut om = 0x80u8; // output bit mask
+
+    for (ib, &byte) in input.iter().enumerate() {
+        let mut im = 0x80u8;
+        while im != 0 {
+            let in_bit = if byte & im != 0 { 1 } else { 0 };
+            // Scramble bit (from Direwolf).
+            let out_bit = ((state >> 4) ^ state) & 1;
+            state = ((((in_bit ^ state) & 1) << 9) | (state ^ ((state & 1) << 4))) >> 1;
+
+            // Skip first 5 output bits (pipeline delay).
+            if ib == 0 && im == 0x04 {
+                skipping = false;
+            }
+            if !skipping {
+                if out_bit != 0 {
+                    output[ob] |= om;
+                }
+                om >>= 1;
+                if om == 0 {
+                    om = 0x80;
+                    ob += 1;
+                }
+            }
+            im >>= 1;
+        }
+    }
+
+    // Flush 5 extra bits.
+    for _ in 0..5 {
+        let out_bit = ((state >> 4) ^ state) & 1;
+        state = ((state & 1) << 9 | (state ^ ((state & 1) << 4))) >> 1;
+        if out_bit != 0 {
+            output[ob] |= om;
+        }
+        om >>= 1;
+        if om == 0 {
+            om = 0x80;
+            ob += 1;
+        }
+    }
+}
+
+/// IL2P RX descrambler: inverse of the TX scrambler.
+///
+/// No pipeline delay — output is immediate.
+pub(crate) fn descramble_block(input: &[u8], output: &mut [u8]) {
+    assert_eq!(input.len(), output.len());
+    let mut state: i32 = 0x1F0; // INIT_RX_LSFR
+
+    output.fill(0);
+
+    for (b, &byte) in input.iter().enumerate() {
+        let mut m = 0x80u8;
+        while m != 0 {
+            let in_bit = if byte & m != 0 { 1 } else { 0 };
+            // Descramble bit (from Direwolf).
+            let out_bit = (in_bit ^ state) & 1;
+            state = ((state >> 1) | ((in_bit & 1) << 8)) ^ ((in_bit & 1) << 3);
+
+            if out_bit != 0 {
+                output[b] |= m;
+            }
+            m >>= 1;
+        }
+    }
+}
+
+/// Payload block layout: how bytes are distributed across RS blocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BlockLayout {
+    /// Number of large blocks (each has `small_block_size + 1` data bytes).
+    pub(crate) large_block_count: usize,
+    /// Number of small blocks (each has `small_block_size` data bytes).
+    pub(crate) small_block_count: usize,
+    /// Data bytes in each small block.
+    pub(crate) small_block_size: usize,
+}
+
+impl BlockLayout {
+    /// Compute the block layout for a given payload byte count.
+    ///
+    /// Returns `None` if `payload_bytes` is zero.
+    pub(crate) fn compute(payload_bytes: usize) -> Option<Self> {
+        if payload_bytes == 0 {
+            return None;
+        }
+
+        let block_count = payload_bytes.div_ceil(MAX_BLOCK_DATA);
+        let small_block_size = payload_bytes / block_count;
+        let large_block_count = payload_bytes - block_count * small_block_size;
+        let small_block_count = block_count - large_block_count;
+
+        Some(Self {
+            large_block_count,
+            small_block_count,
+            small_block_size,
+        })
+    }
+
+    /// Large block data size.
+    pub(crate) fn large_block_size(&self) -> usize {
+        self.small_block_size + 1
+    }
+
+    /// Data bytes in each block, in wire order: large blocks first.
+    pub(crate) fn sizes(&self) -> impl Iterator<Item = usize> + use<> {
+        let large = std::iter::repeat_n(self.large_block_size(), self.large_block_count);
+        large.chain(std::iter::repeat_n(
+            self.small_block_size,
+            self.small_block_count,
+        ))
+    }
+
+    /// Total wire bytes for all payload blocks (data + parity).
+    pub(crate) fn total_wire_bytes(&self) -> usize {
+        let large_wire = self.large_block_count * (self.large_block_size() + PAYLOAD_NROOTS);
+        let small_wire = self.small_block_count * (self.small_block_size + PAYLOAD_NROOTS);
+        large_wire + small_wire
+    }
+}
+
+/// IL2P decoder state machine.
+///
+/// Watches the bit stream for the 24-bit sync word, then collects the
+/// RS-protected header and payload blocks. Descrambles and RS-decodes
+/// each block to recover the original frame.
+pub struct Il2pDecoder {
+    /// 24-bit shift register for sync word detection.
+    shift_reg: u32,
+    /// True if the sync word was detected with inverted polarity.
+    inverted: bool,
+    crc: TrailingCrc,
+    /// The bytes following a sync word being collected, and which part of
+    /// the packet they are; `None` while hunting for the sync word.
+    collecting: Option<(Octets, Section)>,
+}
+
+/// A part of an IL2P packet the decoder collects whole before decoding it.
+enum Section {
+    Header,
+    Payload {
+        header: HeaderInfo,
+        layout: BlockLayout,
+        header_rs_corrections: usize,
+    },
+    Crc(Il2pFrame),
+}
+
+/// Bytes assembled MSB first until a known count has arrived.
+struct Octets {
+    bytes: Vec<u8>,
+    count: usize,
+    current: u8,
+    bits: u8,
+}
+
+impl Octets {
+    fn new(count: usize) -> Self {
+        Self {
+            bytes: Vec::with_capacity(count),
+            count,
+            current: 0,
+            bits: 0,
+        }
+    }
+
+    /// Add one bit, returning the bytes once the last has arrived.
+    fn push(&mut self, bit: bool) -> Option<Vec<u8>> {
+        self.current = (self.current << 1) | u8::from(bit);
+        self.bits += 1;
+        if self.bits < 8 {
+            return None;
+        }
+        self.bits = 0;
+        self.bytes.push(self.current);
+        (self.bytes.len() == self.count).then(|| std::mem::take(&mut self.bytes))
+    }
+}
+
+/// RS-correct one shortened block and descramble its data into `data`,
+/// returning the symbols corrected.  A correction of the implicit leading
+/// zeros fails the block.
+fn correct(rs: &RsCodec, block: &[u8], data: &mut [u8]) -> Option<usize> {
+    let mut codeword = [0u8; 255];
+    let pad = codeword.len() - block.len();
+    codeword[pad..].copy_from_slice(block);
+    let corrections = rs.decode(&mut codeword).ok()?;
+    let (padding, corrected) = codeword.split_at(pad);
+    if padding.iter().any(|&byte| byte != 0) {
+        return None;
+    }
+    descramble_block(&corrected[..data.len()], data);
+    Some(corrections)
+}
+
+/// Reassemble the packet from its header and RS-corrected payload blocks.
+fn reassemble(
+    header: HeaderInfo,
+    layout: BlockLayout,
+    wire: &[u8],
+    header_rs_corrections: usize,
+) -> Result<Il2pFrame, Il2pError> {
+    let rs = RsCodec::new(PAYLOAD_NROOTS, 0, 1);
+    let mut packet = header.prefix();
+    let mut rs_corrections = header_rs_corrections;
+    let mut blocks = wire;
+    for (block, size) in layout.sizes().enumerate() {
+        let (encoded, rest) = blocks.split_at(size + PAYLOAD_NROOTS);
+        blocks = rest;
+        let start = packet.len();
+        packet.resize(start + size, 0);
+        rs_corrections += correct(&rs, encoded, &mut packet[start..])
+            .ok_or(Il2pError::PayloadRsFailed { block })?;
+    }
+    Ok(Il2pFrame {
+        data: Bytes::from(packet),
+        rs_corrections,
+    })
+}
+
+/// The frame, if its trailing CRC confirms it.  Frames RS decoded without
+/// correction need no confirmation, as in il2p-test.
+fn confirm(frame: Il2pFrame, wire: &[u8]) -> Result<Option<Il2pFrame>, Il2pError> {
+    if frame.rs_corrections == 0 || hamming::decode(wire) == crc16_hdlc(&frame.data) {
+        Ok(Some(frame))
+    } else {
+        Err(Il2pError::CrcMismatch)
+    }
+}
+
+impl Il2pDecoder {
+    pub fn new(crc: TrailingCrc) -> Self {
+        Self {
+            shift_reg: 0,
+            inverted: false,
+            crc,
+            collecting: None,
+        }
+    }
+
+    /// Feed one bit (MSB first). Returns a decoded frame when a complete
+    /// IL2P packet is received and all RS blocks decode successfully.
+    pub fn push_bit(&mut self, raw_bit: bool) -> Result<Option<Il2pFrame>, Il2pError> {
+        let Some((mut octets, section)) = self.collecting.take() else {
+            self.hunt(raw_bit);
+            return Ok(None);
+        };
+        let Some(wire) = octets.push(raw_bit ^ self.inverted) else {
+            self.collecting = Some((octets, section));
+            return Ok(None);
+        };
+        match section {
+            Section::Header => self.process_header(&wire),
+            Section::Payload {
+                header,
+                layout,
+                header_rs_corrections,
+            } => self.finish(reassemble(header, layout, &wire, header_rs_corrections)?),
+            Section::Crc(frame) => confirm(frame, &wire),
+        }
+    }
+
+    /// Watch for the sync word, in either polarity (some FM radios invert
+    /// the audio signal).
+    fn hunt(&mut self, bit: bool) {
+        self.shift_reg = ((self.shift_reg << 1) | u32::from(bit)) & 0xFF_FFFF;
+        let normal = (self.shift_reg ^ SYNC_WORD).count_ones() <= MAX_SYNC_HAMMING_DISTANCE;
+        let inverted =
+            ((!self.shift_reg & 0xFF_FFFF) ^ SYNC_WORD).count_ones() <= MAX_SYNC_HAMMING_DISTANCE;
+        if normal || inverted {
+            self.inverted = inverted && !normal;
+            self.collecting = Some((Octets::new(HEADER_WIRE_BYTES), Section::Header));
+        }
+    }
+
+    /// RS-decode the header, extract payload info, and collect what follows.
+    fn process_header(&mut self, wire: &[u8]) -> Result<Option<Il2pFrame>, Il2pError> {
+        let rs = RsCodec::new(HEADER_NROOTS, 0, 1);
+        let mut data = [0u8; HEADER_DATA_BYTES];
+        let header_rs_corrections =
+            correct(&rs, wire, &mut data).ok_or(Il2pError::HeaderRsFailed)?;
+        let header = header::parse(&data, self.crc)?;
+        let Some(layout) = BlockLayout::compute(header.payload_byte_count) else {
+            return self.finish(Il2pFrame {
+                data: Bytes::from(header.prefix()),
+                rs_corrections: header_rs_corrections,
+            });
+        };
+        let section = Section::Payload {
+            header,
+            layout,
+            header_rs_corrections,
+        };
+        self.collecting = Some((Octets::new(layout.total_wire_bytes()), section));
+        Ok(None)
+    }
+
+    /// Emit a reassembled frame, or first collect its trailing CRC.
+    fn finish(&mut self, frame: Il2pFrame) -> Result<Option<Il2pFrame>, Il2pError> {
+        match self.crc {
+            TrailingCrc::Absent => Ok(Some(frame)),
+            TrailingCrc::Present => {
+                self.collecting = Some((Octets::new(hamming::WIRE_BYTES), Section::Crc(frame)));
+                Ok(None)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // -- Sync word detection --
+
+    #[test]
+    fn sync_word_exact_detection() {
+        let mut decoder = Il2pDecoder::new(TrailingCrc::Absent);
+
+        // Feed 24 bits of the sync word, MSB first.
+        // SYNC_WORD = 0xF15E48 = 0b1111_0001_0101_1110_0100_1000
+        let bits = (0..24)
+            .rev()
+            .map(|i| (SYNC_WORD >> i) & 1 == 1)
+            .collect::<Vec<_>>();
+
+        for (idx, &bit) in bits.iter().enumerate() {
+            let result = decoder.push_bit(bit).unwrap();
+            assert!(result.is_none(), "unexpected frame at bit {idx}");
+        }
+
+        // After feeding 24 bits, the decoder should have transitioned
+        // to CollectHeader state.
+        assert!(
+            matches!(decoder.collecting, Some((_, Section::Header))),
+            "expected CollectHeader state after sync word"
+        );
+    }
+
+    #[test]
+    fn sync_word_one_bit_error() {
+        // Flip each bit position and verify detection still works.
+        for flip_pos in 0..24 {
+            let mut decoder = Il2pDecoder::new(TrailingCrc::Absent);
+            let corrupted = SYNC_WORD ^ (1 << flip_pos);
+
+            let bits = (0..24)
+                .rev()
+                .map(|i| (corrupted >> i) & 1 == 1)
+                .collect::<Vec<_>>();
+
+            for &bit in &bits {
+                let _ = decoder.push_bit(bit);
+            }
+
+            assert!(
+                matches!(decoder.collecting, Some((_, Section::Header))),
+                "failed to detect sync word with bit {flip_pos} flipped"
+            );
+        }
+    }
+
+    #[test]
+    fn sync_word_two_bit_error_rejected() {
+        // Two-bit errors should NOT be detected (distance > 1).
+        let mut decoder = Il2pDecoder::new(TrailingCrc::Absent);
+        let corrupted = SYNC_WORD ^ 0x03; // flip bits 0 and 1
+
+        let bits = (0..24)
+            .rev()
+            .map(|i| (corrupted >> i) & 1 == 1)
+            .collect::<Vec<_>>();
+
+        for &bit in &bits {
+            let _ = decoder.push_bit(bit);
+        }
+
+        assert!(
+            decoder.collecting.is_none(),
+            "should reject sync word with 2-bit error"
+        );
+    }
+
+    // -- Scrambler --
+
+    #[test]
+    fn scrambler_round_trip() {
+        let original = [0x00, 0xFF, 0x55, 0xAA, 0x12, 0x34, 0x56, 0x78];
+        let mut scrambled = [0u8; 8];
+        scramble_block(&original, &mut scrambled);
+
+        assert_ne!(
+            &scrambled[..],
+            &original[..],
+            "scrambler should modify data"
+        );
+
+        let mut recovered = [0u8; 8];
+        descramble_block(&scrambled, &mut recovered);
+
+        assert_eq!(
+            &recovered[..],
+            &original[..],
+            "RX descramble should recover original data"
+        );
+    }
+
+    #[test]
+    fn scrambler_independent_blocks() {
+        let data = [0x42; 10];
+
+        let mut out1 = [0u8; 10];
+        descramble_block(&data, &mut out1);
+
+        let mut out2 = [0u8; 10];
+        descramble_block(&data, &mut out2);
+
+        assert_eq!(out1, out2, "same initial state + same data = same output");
+    }
+
+    // -- Block layout computation --
+
+    #[test]
+    fn block_layout_zero_payload() {
+        assert!(BlockLayout::compute(0).is_none());
+    }
+
+    #[test]
+    fn block_layout_single_block() {
+        // 100 bytes fits in one block.
+        let layout = BlockLayout::compute(100).unwrap();
+        assert_eq!(layout.large_block_count, 0);
+        assert_eq!(layout.small_block_count, 1);
+        assert_eq!(layout.small_block_size, 100);
+        assert_eq!(layout.total_wire_bytes(), 100 + PAYLOAD_NROOTS);
+    }
+
+    #[test]
+    fn block_layout_exact_one_block() {
+        // 239 bytes = exactly one full block.
+        let layout = BlockLayout::compute(239).unwrap();
+        assert_eq!(layout.large_block_count, 0);
+        assert_eq!(layout.small_block_count, 1);
+        assert_eq!(layout.small_block_size, 239);
+    }
+
+    #[test]
+    fn block_layout_two_blocks_even() {
+        // 478 = 2 * 239: two equal blocks.
+        let layout = BlockLayout::compute(478).unwrap();
+        assert_eq!(layout.large_block_count, 0);
+        assert_eq!(layout.small_block_count, 2);
+        assert_eq!(layout.small_block_size, 239);
+        assert_eq!(layout.total_wire_bytes(), 2 * (239 + PAYLOAD_NROOTS));
+    }
+
+    #[test]
+    fn block_layout_two_blocks_uneven() {
+        // 240 bytes = 2 blocks: one large (120+1=121), one small (120-1=119)... no.
+        // block_count = ceil(240/239) = 2
+        // small_block_size = 240 / 2 = 120
+        // large_block_count = 240 - 2*120 = 0
+        // Actually that's even. Let's try 241.
+        // block_count = ceil(241/239) = 2
+        // small = 241/2 = 120
+        // large_count = 241 - 2*120 = 1
+        // small_count = 2 - 1 = 1
+        // So: 1 large block of 121, 1 small block of 120.
+        let layout = BlockLayout::compute(241).unwrap();
+        assert_eq!(layout.large_block_count, 1);
+        assert_eq!(layout.small_block_count, 1);
+        assert_eq!(layout.small_block_size, 120);
+        assert_eq!(layout.large_block_size(), 121);
+        assert_eq!(
+            layout.total_wire_bytes(),
+            (121 + PAYLOAD_NROOTS) + (120 + PAYLOAD_NROOTS)
+        );
+    }
+
+    #[test]
+    fn block_layout_max_payload() {
+        // 1023 bytes: ceil(1023/239) = 5 blocks.
+        // small = 1023/5 = 204
+        // large_count = 1023 - 5*204 = 1023 - 1020 = 3
+        // small_count = 5 - 3 = 2
+        let layout = BlockLayout::compute(1023).unwrap();
+        assert_eq!(layout.large_block_count, 3);
+        assert_eq!(layout.small_block_count, 2);
+        assert_eq!(layout.small_block_size, 204);
+        assert_eq!(layout.large_block_size(), 205);
+        // Verify total data.
+        let total_data = layout.large_block_count * layout.large_block_size()
+            + layout.small_block_count * layout.small_block_size;
+        assert_eq!(total_data, 1023);
+    }
+
+    #[test]
+    fn block_layout_three_blocks() {
+        // 500 bytes: ceil(500/239) = 3 blocks.
+        // small = 500/3 = 166
+        // large_count = 500 - 3*166 = 500 - 498 = 2
+        // small_count = 3 - 2 = 1
+        let layout = BlockLayout::compute(500).unwrap();
+        assert_eq!(layout.large_block_count, 2);
+        assert_eq!(layout.small_block_count, 1);
+        assert_eq!(layout.small_block_size, 166);
+        assert_eq!(layout.large_block_size(), 167);
+        let total_data = layout.large_block_count * layout.large_block_size()
+            + layout.small_block_count * layout.small_block_size;
+        assert_eq!(total_data, 500);
+    }
+}

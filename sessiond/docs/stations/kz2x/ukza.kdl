@@ -1,0 +1,136 @@
+// KZ2X — the protocol engine.
+//
+// ukza owns the links: AX.25 on each port, NET/ROM and INP3 between
+// nodes, ROSE where an X.121 number is called, and the session
+// interface usrv and noded reach it over.  It knows nothing about
+// axpad, ttylinkd or APRS; those are noded's, and they arrive here
+// as circuits addressed to the callsigns noded listens for.
+//
+// A port has no callsign of its own: the station is KZ2X, and that
+// is what ukza puts on a frame it originates.  The post gives each
+// port one because axports is the kernel AX.25 interface list, where
+// an interface needs an address the way a NIC needs a MAC.
+//
+// A port is numbered by where it stands in this file, so vhf0 is
+// port 1 and kw1u is port 5; everything that names a port names it.
+
+node {
+    callsign "KZ2X"
+    hamaddr "KZ2X"
+}
+
+sessions {
+    address unix "/run/ukza/sessions.sock"
+}
+
+// The radio, over timberwolf's socket: one modem, two channels.
+modem "tw" {
+    address unix "/run/timberwolf/modem.sock"
+}
+
+// AXUDP, where ax25ipd was.  udp0 reaches the other Internet-connected
+// packet stations; udp1 is the loopback the post keeps for testing.
+modem "udp0" {
+    address url "http://127.0.0.1:10093"
+}
+modem "udp1" {
+    address url "http://127.0.0.1:10094"
+}
+
+// AXTCP to KW1U: the same AX.25 encapsulation over a stream rather
+// than datagrams, which keeps working through a NAT and leaves the
+// ordering and retransmission to TCP instead of to AX.25 over a
+// lossy path.  This end connects, as LinBPQ's TCP-Master does:
+//
+//     axudp --listen 127.0.0.1:10095 --tcp-connect kw1u=<host>:<port>
+//
+// The host and port are KW1U's to give; fill them in before running.
+modem "tcp" {
+    address url "http://127.0.0.1:10095"
+}
+
+port "vhf0" {
+    modem "tw"
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+    quality 200
+}
+
+// 144.390.  noded's APRS service beacons, igates and digipeats here;
+// nothing answers a connect, so its quality is the floor.
+port "vhf1" {
+    modem "tw"
+    channel "aprs"
+    modulation "AFSK1200"
+    framing "HDLC"
+    quality 10
+}
+
+port "udp0" {
+    modem "udp0"
+    channel "peers"
+    modulation "AFSK1200"
+    framing "HDLC"
+    quality 200
+}
+
+port "udp1" {
+    modem "udp1"
+    channel "loopback"
+    modulation "AFSK1200"
+    framing "HDLC"
+    quality 200
+}
+
+// The AXTCP link to KW1U.
+port "kw1u" {
+    modem "tcp"
+    channel "kw1u"
+    modulation "AFSK1200"
+    framing "HDLC"
+    quality 200
+}
+
+netrom {
+    quality 200
+    // Seconds.  LinBPQ's NODESINTERVAL is minutes, so a neighbor
+    // saying 5 there means 300 here.  obsolescence-init counts OUR
+    // broadcasts, so a route lives 6 x 300 s unheard.
+    broadcast-interval 300
+    ttl 7
+    min-quality 10
+    max-destinations 200
+    obsolescence-init 6
+    window-size 4
+
+    // The neighbors over AXUDP.  A configured route is locked: it
+    // survives an interval with nothing heard, which a learned one
+    // does not.  inp3=#true on the ones that speak it, which adds a
+    // measured round trip and a hop count to what NET/ROM's quality
+    // alone would say.
+    route "KA5D-7" port="udp0" quality=200 inp3=#true
+    route "HB1BBS" port="udp0" quality=200
+    route "KY2D" port="udp0" quality=200
+    route "N3HYM" port="udp0" quality=200
+    route "KW1U" port="kw1u" quality=200 inp3=#true
+
+    inp3 {
+        max-hops 4
+        max-rtt 90
+        rtt-interval 300
+        rtt-timeout 10
+        rtt-retries 2
+        negative-delay 30
+        positive-delay 300
+        rif-interval 900
+    }
+}
+
+// ROSE, where a caller gives an X.121 number rather than a callsign.
+// 2403 is the DNIC; the rest is the station's own number.  A
+// route sends everything beginning with a prefix to one neighbor.
+rose {
+    address "2403110100"
+    route "2403110" via="KA5D-7" port="udp0"
+}

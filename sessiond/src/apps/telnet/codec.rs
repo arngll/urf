@@ -1,0 +1,327 @@
+// SPDX-License-Identifier: MIT
+
+//! Telnet stream wrapper using the `nectar` crate for RFC 854 IAC handling.
+//!
+//! [`TelnetStream`] wraps an `AsyncRead + AsyncWrite` stream, splitting it
+//! into independent read/write halves framed with `nectar::TelnetCodec`.
+//! The codec operates in character mode, producing [`TelnetEvent::Character`]
+//! for each byte.  Line assembly, echo, and backspace are handled locally.
+//!
+//! Fields are `pub` to allow disjoint borrowing in `tokio::select!` blocks.
+
+use futures_util::StreamExt;
+use futures_util::sink::SinkExt;
+use nectar::event::TelnetEvent;
+use nectar::option::TelnetOption;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio_util::codec::{FramedRead, FramedWrite};
+
+use crate::apps::tty;
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum Error {
+    #[error("connection closed")]
+    Closed,
+    #[error(transparent)]
+    Telnet(#[from] nectar::error::TelnetError),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
+/// Maximum line length accepted from a telnet client.
+const MAX_LINE_LENGTH: usize = 4096;
+
+/// Telnet stream wrapper — manages IAC negotiation, echo, and line input.
+///
+/// Splits the underlying stream into independent read/write halves for
+/// use in concurrent `select!` loops.
+pub(crate) struct TelnetStream<S: AsyncRead + AsyncWrite + Unpin> {
+    /// Framed reader decoding telnet events from the client.
+    pub reader: FramedRead<tokio::io::ReadHalf<S>, nectar::TelnetCodec>,
+    /// Framed writer encoding telnet events to the client.
+    pub writer: FramedWrite<tokio::io::WriteHalf<S>, nectar::TelnetCodec>,
+    /// Whether the server is responsible for echoing input back.
+    pub echo: bool,
+    /// Accumulates characters until a CR completes the line.
+    pub line_buf: Vec<u8>,
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
+    /// Wrap a stream, splitting it into independent read/write halves.
+    ///
+    /// Both halves use `nectar::TelnetCodec` in character mode
+    /// (`message_mode = false`) so that each byte arrives as a separate
+    /// [`TelnetEvent::Character`].
+    pub(crate) fn new(stream: S) -> Self {
+        let (read_half, write_half) = tokio::io::split(stream);
+
+        let mut read_codec = nectar::TelnetCodec::new(MAX_LINE_LENGTH);
+        read_codec.message_mode = false;
+
+        let mut write_codec = nectar::TelnetCodec::new(MAX_LINE_LENGTH);
+        write_codec.message_mode = false;
+
+        Self {
+            reader: FramedRead::new(read_half, read_codec),
+            writer: FramedWrite::new(write_half, write_codec),
+            echo: true,
+            line_buf: Vec::with_capacity(256),
+        }
+    }
+
+    /// Send initial telnet negotiation: WILL ECHO + WILL SGA.
+    pub(crate) async fn negotiate(&mut self) -> Result<(), Error> {
+        self.writer.send(TelnetEvent::Will(TelnetOption::Echo)).await?;
+        self.writer.send(TelnetEvent::Will(TelnetOption::SuppressGoAhead)).await?;
+        Ok(())
+    }
+
+    /// Handle a telnet negotiation event.
+    ///
+    /// Accepts `DO ECHO` and `DO SGA` (options the server offered via
+    /// `WILL` during [`negotiate`](Self::negotiate)), updates echo state
+    /// on `DONT ECHO`, and rejects any unsolicited option requests.
+    pub(crate) async fn answer(&mut self, event: &TelnetEvent) -> Result<(), Error> {
+        match event {
+            TelnetEvent::Do(TelnetOption::Echo) => self.echo = true,
+            TelnetEvent::Dont(TelnetOption::Echo) => self.echo = false,
+            TelnetEvent::Do(TelnetOption::SuppressGoAhead) => {}
+            TelnetEvent::Do(opt) => {
+                self.writer.send(TelnetEvent::Wont(*opt)).await?;
+            }
+            TelnetEvent::Will(opt) => {
+                self.writer.send(TelnetEvent::Dont(*opt)).await?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Read a single line from the telnet client (CR-terminated).
+    ///
+    /// Characters are echoed back to the client when echo is active.
+    /// Backspace (0x08, 0x7F) erases the last character.
+    pub(crate) async fn read_line(&mut self) -> Result<String, Error> {
+        self.line_buf.clear();
+        loop {
+            let event = self.reader.next().await.ok_or(Error::Closed)??;
+
+            match event {
+                TelnetEvent::Character(ch) => {
+                    if let Some(line) = self.typed(ch, self.echo).await? {
+                        return Ok(line);
+                    }
+                }
+                other => self.answer(&other).await?,
+            }
+        }
+    }
+
+    /// Read a password (no echo). Only sends CR+LF when the line completes.
+    pub(crate) async fn read_password(&mut self) -> Result<String, Error> {
+        self.line_buf.clear();
+        loop {
+            let event = self.reader.next().await.ok_or(Error::Closed)??;
+
+            match event {
+                TelnetEvent::Character(ch) => {
+                    if let Some(line) = self.typed(ch, false).await? {
+                        // Send CR+LF so the cursor advances after Enter.
+                        self.write_raw(b"\r\n").await?;
+                        return Ok(line);
+                    }
+                }
+                other => self.answer(&other).await?,
+            }
+        }
+    }
+
+    /// Write raw bytes to the client without CR/LF conversion.
+    pub(crate) async fn write_raw(&mut self, data: &[u8]) -> Result<(), Error> {
+        use tokio::io::AsyncWriteExt;
+        let mut escaped = Vec::with_capacity(data.len());
+        for &byte in data {
+            escaped.push(byte);
+            if byte == 0xFF {
+                escaped.push(0xFF);
+            }
+        }
+        self.writer.flush().await?;
+        self.writer.get_mut().write_all(&escaped).await?;
+        Ok(())
+    }
+
+    /// Process a single telnet character: accumulate, echo, handle editing.
+    ///
+    /// Delegates line editing to `tty::process_byte` and sends echo bytes
+    /// via the telnet writer.  Returns `Some(line)` when CR is received,
+    /// completing the line.
+    async fn typed(&mut self, ch: u8, echo: bool) -> Result<Option<String>, Error> {
+        // Enforce max line length — silently ignore appends beyond the
+        // limit, but still allow editing commands (backspace, ^U, ^W).
+        if self.line_buf.len() >= MAX_LINE_LENGTH
+            && !matches!(ch, 0x08 | 0x7F | 0x15 | 0x17 | 0x0D | 0x0A | 0x00)
+        {
+            return Ok(None);
+        }
+
+        let mut echo_buf = Vec::new();
+        tty::process_byte(&mut self.line_buf, ch, &mut echo_buf, tty::LineEnding::CrLf);
+
+        if echo && !echo_buf.is_empty() {
+            self.write_raw(&echo_buf).await?;
+        }
+
+        // process_byte appends \n as a line-complete sentinel on CR.
+        if self.line_buf.last() == Some(&b'\n') {
+            let line_len = self.line_buf.len() - 1;
+            let line = String::from_utf8_lossy(&self.line_buf[..line_len]).to_string();
+            self.line_buf.clear();
+            Ok(Some(line))
+        } else {
+            Ok(None)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn read_line_basic() {
+        let (client, server) = tokio::io::duplex(1024);
+        let mut ts = TelnetStream::new(server);
+
+        // Write some characters + CR from the "client" side.
+        let (mut client_read, mut client_write) = tokio::io::split(client);
+        tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            // Send raw bytes (no IAC framing needed for plain chars).
+            client_write.write_all(b"hello\r").await.unwrap();
+        });
+
+        let line = ts.read_line().await.unwrap();
+        assert_eq!(line, "hello");
+
+        // Check echo was sent back.
+        let mut echo_buf = vec![0u8; 256];
+        use tokio::io::AsyncReadExt;
+        let n = tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            client_read.read(&mut echo_buf),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let echo = String::from_utf8_lossy(&echo_buf[..n]);
+        assert_eq!(echo, "hello\r\n");
+    }
+
+    #[tokio::test]
+    async fn read_password_no_echo() {
+        let (client, server) = tokio::io::duplex(1024);
+        let mut ts = TelnetStream::new(server);
+
+        let (mut client_read, mut client_write) = tokio::io::split(client);
+        tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            client_write.write_all(b"secret\r").await.unwrap();
+        });
+
+        let line = ts.read_password().await.unwrap();
+        assert_eq!(line, "secret");
+
+        // Only CR+LF should be echoed, not the password characters.
+        let mut echo_buf = vec![0u8; 256];
+        use tokio::io::AsyncReadExt;
+        let n = tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            client_read.read(&mut echo_buf),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let echo = String::from_utf8_lossy(&echo_buf[..n]);
+        assert_eq!(echo, "\r\n");
+    }
+
+    #[tokio::test]
+    async fn backspace_handling() {
+        let (client, server) = tokio::io::duplex(1024);
+        let mut ts = TelnetStream::new(server);
+
+        let (_client_read, mut client_write) = tokio::io::split(client);
+        tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            // Type "hellp", backspace, "o", CR → "hello"
+            client_write.write_all(b"hellp\x08o\r").await.unwrap();
+        });
+
+        let line = ts.read_line().await.unwrap();
+        assert_eq!(line, "hello");
+    }
+
+    #[tokio::test]
+    async fn a_typed_multibyte_character_is_echoed_whole() {
+        let (client, server) = tokio::io::duplex(1024);
+        let mut ts = TelnetStream::new(server);
+        let (mut client_read, mut client_write) = tokio::io::split(client);
+        tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            client_write.write_all("caf\u{e9}\r".as_bytes()).await.unwrap();
+        });
+
+        assert_eq!(ts.read_line().await.unwrap(), "caf\u{e9}");
+
+        use tokio::io::AsyncReadExt;
+        let mut echo = vec![0u8; 256];
+        let n = tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            client_read.read(&mut echo),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(&echo[..n], "caf\u{e9}\r\n".as_bytes());
+    }
+
+    #[tokio::test]
+    async fn dont_echo_turns_the_echo_off_in_any_phase() {
+        let (client, server) = tokio::io::duplex(1024);
+        let mut ts = TelnetStream::new(server);
+        let (_client_read, mut client_write) = tokio::io::split(client);
+        tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            client_write.write_all(&[255, 254, 1, b'h', b'i', b'\r']).await.unwrap();
+        });
+
+        assert_eq!(ts.read_line().await.unwrap(), "hi");
+        assert!(!ts.echo, "IAC DONT ECHO was answered");
+        ts.answer(&TelnetEvent::Do(TelnetOption::Echo)).await.unwrap();
+        assert!(ts.echo);
+    }
+
+    #[tokio::test]
+    async fn negotiate_sends_will_echo_sga() {
+        let (client, server) = tokio::io::duplex(1024);
+        let mut ts = TelnetStream::new(server);
+
+        ts.negotiate().await.unwrap();
+        drop(ts);
+
+        use tokio::io::AsyncReadExt;
+        let mut buf = vec![0u8; 64];
+        let (mut client_read, _) = tokio::io::split(client);
+        let n =
+            tokio::time::timeout(std::time::Duration::from_millis(100), client_read.read(&mut buf))
+                .await
+                .unwrap()
+                .unwrap();
+
+        // Should contain IAC WILL ECHO and IAC WILL SGA.
+        let data = &buf[..n];
+        assert!(data.windows(3).any(|w| w == [255, 251, 1])); // IAC WILL ECHO
+        assert!(data.windows(3).any(|w| w == [255, 251, 3])); // IAC WILL SGA
+    }
+}

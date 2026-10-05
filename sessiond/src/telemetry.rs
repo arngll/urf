@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: MIT
+
+//! Telemetry initialization, shared by the usrv and noded binaries.
+//!
+//! Sets up a `tracing` subscriber pipeline that replaces `env_logger`.
+//! A [`tracing_log::LogTracer`] bridges existing `log` macro call sites
+//! into the tracing ecosystem, so library crates need no migration.
+//!
+//! Configuration is read from [`TelemetryConfig`] (parsed from the KDL
+//! config file).  Environment variables override config file values:
+//!
+//! - `OTEL_EXPORTER_OTLP_ENDPOINT` overrides [`TelemetryConfig::otlp_endpoint`]
+//! - `OTEL_SERVICE_NAME` overrides [`TelemetryConfig::service_name`]
+//! - `RUST_LOG` overrides [`TelemetryConfig::log_filter`] when it
+//!   parses; an invalid value is reported on stderr and skipped, and
+//!   an invalid `log_filter` falls back to `info` the same way —
+//!   never silently.
+//!
+//! When an OTLP endpoint is configured (via config or env var), trace
+//! spans and log records are exported via OTLP/gRPC.  Otherwise only
+//! formatted console output is produced.
+//!
+//! The returned [`TelemetryGuard`] performs RAII shutdown of the
+//! OpenTelemetry providers when dropped.
+
+use crate::types::config::TelemetryConfig;
+use opentelemetry::trace::TracerProvider as _;
+use opentelemetry_otlp::WithExportConfig as _;
+use opentelemetry_sdk::logs::SdkLoggerProvider;
+use opentelemetry_sdk::trace::SdkTracerProvider;
+use tracing_subscriber::EnvFilter;
+use tracing_subscriber::layer::SubscriberExt as _;
+use tracing_subscriber::util::SubscriberInitExt as _;
+
+/// RAII guard that shuts down OpenTelemetry providers on drop.
+///
+/// Hold this in `main()` until the process exits.
+pub struct TelemetryGuard {
+    tracer_provider: Option<SdkTracerProvider>,
+    logger_provider: Option<SdkLoggerProvider>,
+}
+
+impl Drop for TelemetryGuard {
+    fn drop(&mut self) {
+        if let Some(tp) = self.tracer_provider.take()
+            && let Err(e) = tp.shutdown()
+        {
+            eprintln!("OpenTelemetry tracer shutdown error: {e}");
+        }
+        if let Some(lp) = self.logger_provider.take()
+            && let Err(e) = lp.shutdown()
+        {
+            eprintln!("OpenTelemetry logger shutdown error: {e}");
+        }
+    }
+}
+
+/// Telemetry initialization errors.
+#[derive(Debug, thiserror::Error)]
+pub enum TelemetryError {
+    #[error("failed to initialize tracing subscriber: {0}")]
+    Subscriber(#[from] tracing_subscriber::util::TryInitError),
+
+    #[error("failed to create OTLP exporter: {0}")]
+    Exporter(#[from] opentelemetry_otlp::ExporterBuildError),
+}
+
+/// Choose the tracing filter directives: `RUST_LOG` wins when it
+/// parses, then the config file's `log_filter`, then `info`.  Invalid
+/// sources produce a warning instead of being silently skipped.
+fn choose_filter(rust_log: Option<&str>, config_filter: &str) -> (String, Vec<String>) {
+    let mut warnings = Vec::new();
+    if let Some(env) = rust_log {
+        if EnvFilter::try_new(env).is_ok() {
+            return (env.to_string(), warnings);
+        }
+        warnings.push(format!("RUST_LOG {env:?} is not a valid filter; ignoring it"));
+    }
+    if EnvFilter::try_new(config_filter).is_ok() {
+        return (config_filter.to_string(), warnings);
+    }
+    warnings.push(format!(
+        "config log_filter {config_filter:?} is not a valid filter; defaulting to \"info\""
+    ));
+    ("info".to_string(), warnings)
+}
+
+/// Initialize the telemetry pipeline.
+///
+/// Reads settings from `config`, with environment variable overrides:
+/// - `RUST_LOG` overrides `config.log_filter` (when it parses; an
+///   invalid value is reported on stderr and skipped)
+/// - `OTEL_EXPORTER_OTLP_ENDPOINT` overrides `config.otlp_endpoint`
+/// - `OTEL_SERVICE_NAME` overrides `config.service_name`
+pub fn init(binary: &str, config: &TelemetryConfig) -> Result<TelemetryGuard, TelemetryError> {
+    // Best-effort: if a global logger is already set, the bridge is
+    // unavailable but tracing itself still works fine.
+    let _ = tracing_log::LogTracer::init();
+
+    let (directives, warnings) =
+        choose_filter(std::env::var("RUST_LOG").ok().as_deref(), &config.log_filter);
+    for warning in &warnings {
+        // The subscriber is not installed yet — stderr is all we have.
+        eprintln!("telemetry: {warning}");
+    }
+    let filter = EnvFilter::new(directives);
+
+    let fmt_layer = tracing_subscriber::fmt::layer().with_target(true).with_thread_ids(false);
+
+    // Env var overrides config file for OTLP endpoint.
+    let otlp_endpoint =
+        std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT").ok().or_else(|| config.otlp_endpoint.clone());
+
+    if let Some(endpoint) = otlp_endpoint {
+        // Env var overrides config file for service name.
+        let service_name = std::env::var("OTEL_SERVICE_NAME")
+            .ok()
+            .or_else(|| config.service_name.clone())
+            .unwrap_or_else(|| binary.to_owned());
+        let service_version = env!("CARGO_PKG_VERSION");
+
+        let resource = opentelemetry_sdk::Resource::builder()
+            .with_service_name(service_name)
+            .with_attribute(opentelemetry::KeyValue::new("service.version", service_version))
+            .build();
+
+        // Trace exporter via OTLP/gRPC
+        let span_exporter = opentelemetry_otlp::SpanExporter::builder()
+            .with_tonic()
+            .with_endpoint(&endpoint)
+            .build()?;
+
+        let tracer_provider = SdkTracerProvider::builder()
+            .with_resource(resource.clone())
+            .with_batch_exporter(span_exporter)
+            .build();
+
+        let tracer = tracer_provider.tracer("usrv");
+        let otel_trace_layer = tracing_opentelemetry::layer().with_tracer(tracer);
+
+        // Log exporter via OTLP/gRPC
+        let log_exporter = opentelemetry_otlp::LogExporter::builder()
+            .with_tonic()
+            .with_endpoint(&endpoint)
+            .build()?;
+
+        let logger_provider = SdkLoggerProvider::builder()
+            .with_resource(resource)
+            .with_batch_exporter(log_exporter)
+            .build();
+
+        let otel_log_layer = opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge::new(
+            &logger_provider,
+        );
+
+        tracing_subscriber::registry()
+            .with(filter)
+            .with(fmt_layer)
+            .with(otel_trace_layer)
+            .with(otel_log_layer)
+            .try_init()?;
+
+        log::info!("OpenTelemetry export enabled to {endpoint}");
+
+        Ok(TelemetryGuard {
+            tracer_provider: Some(tracer_provider),
+            logger_provider: Some(logger_provider),
+        })
+    } else {
+        tracing_subscriber::registry().with(filter).with(fmt_layer).try_init()?;
+
+        Ok(TelemetryGuard { tracer_provider: None, logger_provider: None })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::choose_filter;
+
+    #[test]
+    fn valid_rust_log_wins() {
+        let (directives, warnings) = choose_filter(Some("debug,hyper=warn"), "info");
+        assert_eq!(directives, "debug,hyper=warn");
+        assert_eq!(warnings, Vec::<String>::new());
+    }
+
+    #[test]
+    fn invalid_rust_log_warns_and_falls_back_to_config() {
+        let (directives, warnings) = choose_filter(Some("no%such=filter=x"), "usrv=debug");
+        assert_eq!(directives, "usrv=debug");
+        assert_eq!(
+            warnings,
+            vec!["RUST_LOG \"no%such=filter=x\" is not a valid filter; ignoring it".to_string()]
+        );
+    }
+
+    #[test]
+    fn unset_rust_log_uses_config() {
+        let (directives, warnings) = choose_filter(None, "warn");
+        assert_eq!(directives, "warn");
+        assert_eq!(warnings, Vec::<String>::new());
+    }
+
+    #[test]
+    fn both_invalid_warns_twice_and_defaults_to_info() {
+        let (directives, warnings) = choose_filter(Some("=bad="), "=also=bad=");
+        assert_eq!(directives, "info");
+        assert_eq!(
+            warnings,
+            vec![
+                "RUST_LOG \"=bad=\" is not a valid filter; ignoring it".to_string(),
+                "config log_filter \"=also=bad=\" is not a valid filter; defaulting to \"info\""
+                    .to_string(),
+            ]
+        );
+    }
+}

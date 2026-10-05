@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: MIT
+
+//! TLS support for internet-facing servers.
+//!
+//! Provides certificate loading from PEM files and self-signed certificate
+//! generation via `rcgen`. The [`TlsState`] wrapper around a
+//! [`tokio_rustls::TlsAcceptor`] is cloneable and shared across all servers.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use rustls::ServerConfig;
+use rustls_pki_types::pem::PemObject;
+use rustls_pki_types::{CertificateDer, PrivateKeyDer};
+use tokio::net::TcpStream;
+use tokio_rustls::TlsAcceptor;
+use tokio_rustls::server::TlsStream;
+
+use crate::types::config;
+
+/// Errors arising from TLS configuration.
+#[derive(Debug, thiserror::Error)]
+pub enum TlsError {
+    /// Certificate file not found.
+    #[error("TLS certificate file not found: {0}")]
+    CertNotFound(String),
+
+    /// Private key file not found.
+    #[error("TLS private key file not found: {0}")]
+    KeyNotFound(String),
+
+    /// PEM parsing error.
+    #[error("PEM parsing error: {0}")]
+    Pem(#[from] rustls_pki_types::pem::Error),
+
+    /// No certificates found in PEM file.
+    #[error("no certificates found in PEM file")]
+    NoCerts,
+
+    /// No private key found in PEM file.
+    #[error("no private key found in PEM file")]
+    NoKey,
+
+    /// Rustls configuration error.
+    #[error("TLS configuration error: {0}")]
+    Rustls(#[from] rustls::Error),
+
+    /// Certificate generation error.
+    #[error("certificate generation error: {0}")]
+    CertGen(#[from] rcgen::Error),
+
+    /// The generated key pair did not serialize as a private key.
+    #[error("the generated key is not a private key: {0}")]
+    KeyDer(&'static str),
+}
+
+pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum HandshakeError {
+    #[error("TLS handshake failed: {0}")]
+    Failed(#[from] std::io::Error),
+    #[error("TLS handshake took longer than {0:?}")]
+    TimedOut(Duration),
+}
+
+pub(crate) async fn accept_within(
+    acceptor: &TlsAcceptor,
+    stream: TcpStream,
+    within: Duration,
+) -> Result<TlsStream<TcpStream>, HandshakeError> {
+    match tokio::time::timeout(within, acceptor.accept(stream)).await {
+        Ok(done) => done.map_err(HandshakeError::Failed),
+        Err(_) => Err(HandshakeError::TimedOut(within)),
+    }
+}
+
+/// Shared TLS state wrapping a [`TlsAcceptor`].
+///
+/// Cloning is cheap — the inner `ServerConfig` is behind an `Arc`.
+#[derive(Clone)]
+pub struct TlsState {
+    acceptor: TlsAcceptor,
+}
+
+impl std::fmt::Debug for TlsState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TlsState").finish_non_exhaustive()
+    }
+}
+
+impl TlsState {
+    /// Returns a reference to the inner [`TlsAcceptor`].
+    pub(crate) fn acceptor(&self) -> &TlsAcceptor {
+        &self.acceptor
+    }
+}
+
+/// Load a certificate chain and private key from PEM files.
+pub fn load_from_pem(cert_path: &Path, key_path: &Path) -> Result<TlsState, TlsError> {
+    if !cert_path.exists() {
+        return Err(TlsError::CertNotFound(cert_path.display().to_string()));
+    }
+    if !key_path.exists() {
+        return Err(TlsError::KeyNotFound(key_path.display().to_string()));
+    }
+
+    let certs: Vec<CertificateDer<'static>> =
+        CertificateDer::pem_file_iter(cert_path)?.collect::<Result<Vec<_>, _>>()?;
+
+    if certs.is_empty() {
+        return Err(TlsError::NoCerts);
+    }
+
+    let key = PrivateKeyDer::from_pem_file(key_path)?;
+
+    build_tls_state(certs, key)
+}
+
+/// Generate a self-signed certificate for the given hostname.
+pub(crate) fn generate_self_signed(hostname: &str) -> Result<TlsState, TlsError> {
+    let mut params = rcgen::CertificateParams::new(vec![hostname.to_string()])?;
+    params.distinguished_name.push(rcgen::DnType::CommonName, hostname);
+
+    let key_pair = rcgen::KeyPair::generate()?;
+    let cert = params.self_signed(&key_pair)?;
+
+    let cert_der = CertificateDer::from(cert.der().to_vec());
+    let key_der = PrivateKeyDer::try_from(key_pair.serialize_der()).map_err(TlsError::KeyDer)?;
+
+    build_tls_state(vec![cert_der], key_der)
+}
+
+/// Build a [`TlsState`] from a certificate chain and private key.
+fn build_tls_state(
+    certs: Vec<CertificateDer<'static>>,
+    key: PrivateKeyDer<'static>,
+) -> Result<TlsState, TlsError> {
+    let config = ServerConfig::builder().with_no_client_auth().with_single_cert(certs, key)?;
+
+    Ok(TlsState { acceptor: TlsAcceptor::from(Arc::new(config)) })
+}
+
+/// The TLS state the configuration asks for: `None` when it asks for
+/// none.
+pub fn resolve(tls: Option<&config::Tls>, hostname: &str) -> Result<Option<TlsState>, TlsError> {
+    match tls {
+        Some(config::Tls::Pem { cert, key }) => Ok(Some(load_from_pem(cert, key)?)),
+        Some(config::Tls::SelfSigned) => Ok(Some(generate_self_signed(hostname)?)),
+        None => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generate_self_signed_produces_valid_state() {
+        let state = generate_self_signed("testnode").unwrap();
+        let _clone = state.clone();
+    }
+
+    #[test]
+    fn load_from_pem_errors_on_missing_cert() {
+        let err =
+            load_from_pem(Path::new("/nonexistent/cert.pem"), Path::new("/nonexistent/key.pem"));
+        assert!(matches!(err, Err(TlsError::CertNotFound(_))));
+    }
+
+    #[test]
+    fn load_from_pem_errors_on_missing_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let cert = dir.path().join("cert.pem");
+        std::fs::write(&cert, "dummy").unwrap();
+        let err = load_from_pem(&cert, Path::new("/nonexistent/key.pem"));
+        assert!(matches!(err, Err(TlsError::KeyNotFound(_))));
+    }
+
+    #[test]
+    fn resolve_returns_none_when_unconfigured() {
+        let result = resolve(None, "test").unwrap();
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn resolve_self_signed_generates_a_certificate() {
+        let result = resolve(Some(&config::Tls::SelfSigned), "testnode").unwrap();
+        assert!(result.is_some());
+    }
+
+    #[tokio::test]
+    async fn tls_handshake_over_duplex() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let state = generate_self_signed("localhost").unwrap();
+        let acceptor = state.acceptor().clone();
+
+        let (client_io, server_io) = tokio::io::duplex(4096);
+
+        // Server: accept TLS then echo.
+        let server_task = tokio::spawn(async move {
+            let mut tls_stream = acceptor.accept(server_io).await.unwrap();
+            let mut buf = [0u8; 64];
+            let n = tls_stream.read(&mut buf).await.unwrap();
+            assert_eq!(&buf[..n], b"hello");
+            tls_stream.write_all(b"world").await.unwrap();
+        });
+
+        // Client: connect with a permissive verifier (self-signed).
+        let connector = testing::trust_anything();
+        let domain = rustls_pki_types::ServerName::try_from("localhost").unwrap();
+        let mut client_stream = connector.connect(domain, client_io).await.unwrap();
+
+        client_stream.write_all(b"hello").await.unwrap();
+        let mut buf = [0u8; 64];
+        let n = client_stream.read(&mut buf).await.unwrap();
+        assert_eq!(&buf[..n], b"world");
+
+        server_task.await.unwrap();
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use std::sync::Arc;
+
+    use rustls_pki_types::CertificateDer;
+    use tokio_rustls::TlsConnector;
+
+    pub(crate) fn trust_anything() -> TlsConnector {
+        let config = rustls::ClientConfig::builder()
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(NoVerify))
+            .with_no_client_auth();
+        TlsConnector::from(Arc::new(config))
+    }
+
+    /// Certificate verifier that accepts all certificates (testing only).
+    #[derive(Debug)]
+    struct NoVerify;
+
+    impl rustls::client::danger::ServerCertVerifier for NoVerify {
+        fn verify_server_cert(
+            &self,
+            _end_entity: &CertificateDer<'_>,
+            _intermediates: &[CertificateDer<'_>],
+            _server_name: &rustls_pki_types::ServerName<'_>,
+            _ocsp_response: &[u8],
+            _now: rustls_pki_types::UnixTime,
+        ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+            Ok(rustls::client::danger::ServerCertVerified::assertion())
+        }
+
+        fn verify_tls12_signature(
+            &self,
+            _message: &[u8],
+            _cert: &CertificateDer<'_>,
+            _dss: &rustls::DigitallySignedStruct,
+        ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+        }
+
+        fn verify_tls13_signature(
+            &self,
+            _message: &[u8],
+            _cert: &CertificateDer<'_>,
+            _dss: &rustls::DigitallySignedStruct,
+        ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+        }
+
+        fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+            rustls::crypto::aws_lc_rs::default_provider()
+                .signature_verification_algorithms
+                .supported_schemes()
+        }
+    }
+}

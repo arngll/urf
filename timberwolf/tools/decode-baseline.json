@@ -1,0 +1,290 @@
+{
+  "wa8lmf01": {
+    "sha256": "c87aa5423e75c3f8b69b64abe4bb727124efd460b5a98da6e2f06de2f50844ae",
+    "counts": {
+      "multi": 831,
+      "path-0": 800,
+      "path-1": 801,
+      "path-2": 824,
+      "path-3": 817,
+      "path-4": 749,
+      "path-5": 787
+    }
+  },
+  "wa8lmf02": {
+    "sha256": "7a57698a65c70344b91dc5e510e5c24f9e469e300f07f1963fa892d2dc1c1e61",
+    "counts": {
+      "multi": 792,
+      "path-0": 475,
+      "path-1": 481,
+      "path-2": 489,
+      "path-3": 566,
+      "path-4": 780,
+      "path-5": 790
+    }
+  },
+  "wa8lmf03": {
+    "sha256": "54d6b87ac92a7be2585df179408ca23d102685dae0e159f3d5721b05aa53e4a9",
+    "counts": {
+      "multi": 1,
+      "path-0": 1,
+      "path-1": 1,
+      "path-2": 1,
+      "path-3": 1,
+      "path-4": 1,
+      "path-5": 1
+    }
+  },
+  "wa8lmf04": {
+    "sha256": "f9a319123c03abcb736dc6daa0dd5b48612d3e1dfa1965604eaa44a240a190fb",
+    "counts": {
+      "multi": 96,
+      "path-0": 87,
+      "path-1": 87,
+      "path-2": 95,
+      "path-3": 89,
+      "path-4": 78,
+      "path-5": 86
+    }
+  },
+  "wa8lmf05": {
+    "sha256": "f5ba6ea17bc7abe38e5f44baa50ba7f7ed0d3cbfdf9f3b99aa9fc4ab49b14799",
+    "counts": {
+      "multi": 0,
+      "path-0": 0,
+      "path-1": 0,
+      "path-2": 0,
+      "path-3": 0,
+      "path-4": 0,
+      "path-5": 0
+    }
+  },
+  "wa8lmf06": {
+    "sha256": "dd6f83044c8865eabb142d735fcbde2769d5c1a1e31dc4b68f664550a6f0a06c",
+    "counts": {
+      "multi": 0,
+      "path-0": 0,
+      "path-1": 0,
+      "path-2": 0,
+      "path-3": 0,
+      "path-4": 0,
+      "path-5": 0
+    }
+  },
+  "wa8lmf07": {
+    "sha256": "48526e42a61176e02a950f43dc7016bc44b62ba66a7d818e74ee514ca8f5e0d8",
+    "counts": {
+      "multi": 0,
+      "path-0": 0,
+      "path-1": 0,
+      "path-2": 0,
+      "path-3": 0,
+      "path-4": 0,
+      "path-5": 0
+    }
+  },
+  "afsk_1200_ax25_00dB": {
+    "sha256": "795d1eae2357ea3ca4acbe383a8f81d1bb94452131cf1b32ed449ab4e2a33318",
+    "counts": {
+      "multi": 0,
+      "path-0": 0,
+      "path-1": 0,
+      "path-2": 0,
+      "path-3": 0,
+      "path-4": 0,
+      "path-5": 0
+    }
+  },
+  "afsk_1200_ax25_01dB": {
+    "sha256": "718f61037bd7e7a1a253abdbfb09d45e5cbf6e68fc2a28795ff56f16971a16cc",
+    "counts": {
+      "multi": 0,
+      "path-0": 0,
+      "path-1": 0,
+      "path-2": 0,
+      "path-3": 0,
+      "path-4": 0,
+      "path-5": 0
+    }
+  },
+  "afsk_1200_ax25_02dB": {
+    "sha256": "5a6d76d40b8bbe506a614b32ca29ce39fe40ebeec4183350659fdbc238056b77",
+    "counts": {
+      "multi": 0,
+      "path-0": 0,
+      "path-1": 0,
+      "path-2": 0,
+      "path-3": 0,
+      "path-4": 0,
+      "path-5": 0
+    }
+  },
+  "afsk_1200_ax25_03dB": {
+    "sha256": "1ca0db8edf44a7c5b0e0034417dc72e060ab484e3d3f3c735b4cff7ccf16e1f8",
+    "counts": {
+      "multi": 0,
+      "path-0": 0,
+      "path-1": 0,
+      "path-2": 0,
+      "path-3": 0,
+      "path-4": 0,
+      "path-5": 0
+    }
+  },
+  "afsk_1200_ax25_04dB": {
+    "sha256": "0436e94ddf863dc614f28b43d72ae3f4383ca1707a5aaa2ef823c029b32e71d0",
+    "counts": {
+      "multi": 0,
+      "path-0": 0,
+      "path-1": 0,
+      "path-2": 0,
+      "path-3": 0,
+      "path-4": 0,
+      "path-5": 0
+    }
+  },
+  "afsk_1200_ax25_05dB": {
+    "sha256": "18c991c7a2f5b5bf083556a1705e8782e2326b2a565661bbe639c33041b18cbf",
+    "counts": {
+      "multi": 11,
+      "path-0": 1,
+      "path-1": 0,
+      "path-2": 9,
+      "path-3": 3,
+      "path-4": 0,
+      "path-5": 0
+    }
+  },
+  "afsk_1200_ax25_06dB": {
+    "sha256": "e934ce677b5da01f3f907fc007aca31f4dfa92e6e2784f83af75f923500ffab0",
+    "counts": {
+      "multi": 48,
+      "path-0": 6,
+      "path-1": 6,
+      "path-2": 29,
+      "path-3": 24,
+      "path-4": 0,
+      "path-5": 1
+    }
+  },
+  "afsk_1200_ax25_07dB": {
+    "sha256": "f2c691aa7544e5b54396e579bc83ebe9188fac7f99a6a3c073f87b3b1be7831f",
+    "counts": {
+      "multi": 96,
+      "path-0": 35,
+      "path-1": 33,
+      "path-2": 71,
+      "path-3": 74,
+      "path-4": 2,
+      "path-5": 5
+    }
+  },
+  "afsk_1200_ax25_08dB": {
+    "sha256": "bd1a0a0bbf7b07f36aea3611f6250f12a510fc83c6e8e1d524a8c683ccf4c5c2",
+    "counts": {
+      "multi": 100,
+      "path-0": 73,
+      "path-1": 71,
+      "path-2": 92,
+      "path-3": 94,
+      "path-4": 21,
+      "path-5": 36
+    }
+  },
+  "afsk_1200_ax25_09dB": {
+    "sha256": "ccd9aea7d3f7a52824569317d7c69d48384dd2eebbe434f9aeee003b05921ef7",
+    "counts": {
+      "multi": 100,
+      "path-0": 92,
+      "path-1": 86,
+      "path-2": 99,
+      "path-3": 97,
+      "path-4": 50,
+      "path-5": 60
+    }
+  },
+  "afsk_1200_ax25_10dB": {
+    "sha256": "19b468181549f5bbf76a1934a1e76c7bfbc8c599e5e9af34f0816ccfd814a3cf",
+    "counts": {
+      "multi": 100,
+      "path-0": 98,
+      "path-1": 97,
+      "path-2": 99,
+      "path-3": 100,
+      "path-4": 89,
+      "path-5": 86
+    }
+  },
+  "afsk_1200_ax25_11dB": {
+    "sha256": "4ef47634a2c6d7d35f2af198228783c23254a421fe33ca13fb1c461a9295134e",
+    "counts": {
+      "multi": 100,
+      "path-0": 97,
+      "path-1": 97,
+      "path-2": 100,
+      "path-3": 99,
+      "path-4": 99,
+      "path-5": 98
+    }
+  },
+  "afsk_1200_ax25_12dB": {
+    "sha256": "d349f5f4248b1e3f32230842f6f73baf6aff935f4f48c9c819360ba63783be0f",
+    "counts": {
+      "multi": 100,
+      "path-0": 98,
+      "path-1": 98,
+      "path-2": 100,
+      "path-3": 100,
+      "path-4": 98,
+      "path-5": 99
+    }
+  },
+  "afsk_1200_ax25_13dB": {
+    "sha256": "45707f4ed2e2f0f444386211c6b5a272a3685c0a7bd5e78029ddb017f3f0ff0a",
+    "counts": {
+      "multi": 100,
+      "path-0": 100,
+      "path-1": 100,
+      "path-2": 99,
+      "path-3": 98,
+      "path-4": 100,
+      "path-5": 99
+    }
+  },
+  "afsk_1200_ax25_14dB": {
+    "sha256": "b37a3a5f8025b1f2f1e5ca3a74340be74f5b8a2976283ff808c2b033537a0c97",
+    "counts": {
+      "multi": 100,
+      "path-0": 100,
+      "path-1": 100,
+      "path-2": 100,
+      "path-3": 100,
+      "path-4": 100,
+      "path-5": 100
+    }
+  },
+  "afsk_1200_ax25_15dB": {
+    "sha256": "5603b0666d3310027dcd19bd5cc214c21f8b9d90139fa4b4303377270487f099",
+    "counts": {
+      "multi": 100,
+      "path-0": 100,
+      "path-1": 100,
+      "path-2": 99,
+      "path-3": 98,
+      "path-4": 99,
+      "path-5": 100
+    }
+  },
+  "afsk_1200_ax25": {
+    "sha256": "db7921951c68d37be5a1fd230eda3020d2b2e1c979db25b911c33af998b7d1a8",
+    "counts": {
+      "multi": 100,
+      "path-0": 100,
+      "path-1": 100,
+      "path-2": 100,
+      "path-3": 100,
+      "path-4": 100,
+      "path-5": 100
+    }
+  }
+}

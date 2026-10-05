@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: ISC
+
+use super::*;
+use twaudio::backend::{AudioInput, loopback_pair};
+
+#[test]
+fn ieee802154_request_spreads_every_byte_before_modulation() {
+    let modulation = ModulationConfig::Oqpsk(config::PskConfig {
+        symbol_rate: 16000.0,
+        rrc_alpha: 0.25,
+        fec: config::FecType::None,
+        baseband: config::BasebandMode::Direct,
+    });
+    let sequences: [u32; 34] = [
+        0xd9c3522e, 0xd9c3522e, 0xd9c3522e, 0xd9c3522e, 0xd9c3522e, 0xd9c3522e, 0xd9c3522e,
+        0xd9c3522e, 0x9c3522ed, 0x7b8c9607, 0x77b8c960, 0xd9c3522e, 0xed9c3522, 0x22ed9c35,
+        0x2ed9c352, 0x22ed9c35, 0x22ed9c35, 0x22ed9c35, 0x522ed9c3, 0x22ed9c35, 0x3522ed9c,
+        0x22ed9c35, 0xc3522ed9, 0x22ed9c35, 0x9c3522ed, 0x22ed9c35, 0x8c96077b, 0x22ed9c35,
+        0xb8c96077, 0x22ed9c35, 0xb8c96077, 0x2ed9c352, 0xed9c3522, 0x77b8c960,
+    ];
+    let chips: Vec<bool> = sequences
+        .iter()
+        .flat_map(|word| (0..32).map(move |bit| word & (1 << bit) != 0))
+        .collect();
+    let expected = build_encoders(std::slice::from_ref(&modulation), 48000.0)
+        .remove(&Modulation::Oqpsk)
+        .unwrap()
+        .encode_frame(&chips, config::Framing::Ieee802154);
+    let (output, mut input) = loopback_pair(4096);
+    let (requests, receiver) = std::sync::mpsc::channel();
+    let (reply, mut response) = tokio::sync::oneshot::channel();
+    requests
+        .send(TxRequest {
+            payload: bytes::Bytes::from_static(b"123456789"),
+            framing: config::Framing::Ieee802154,
+            modulation: Modulation::Oqpsk,
+            reply,
+        })
+        .unwrap();
+    drop(requests);
+    run_tx(
+        Transmitting {
+            channel_id: "dsss-test".into(),
+            modulations: vec![modulation],
+            sample_rate: 48000,
+            tx_delay: None,
+            tx_tail: None,
+        },
+        Box::new(output),
+        Box::new(crate::ptt::NoOpPtt),
+        Arc::new(AtomicBool::new(false)),
+        receiver,
+    );
+    assert!(matches!(response.try_recv().unwrap(), TxResult::Accepted));
+    let mut actual = vec![0.0; 4096];
+    let received = input.read(&mut actual);
+    actual.truncate(received);
+    assert_eq!(actual.len(), 3396);
+    assert_eq!(actual, expected);
+}

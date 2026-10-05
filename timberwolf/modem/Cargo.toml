@@ -1,0 +1,23 @@
+[package]
+name = "twmodem"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+thiserror = "2"
+bytes = "1"
+twl2 = { path = "../l2" }
+labrador-ldpc = "1.2"
+num-complex = "0.4"
+pulp = "0.22"
+
+[dev-dependencies]
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[[bench]]
+name = "afsk"
+harness = false
+
+[[bench]]
+name = "g3ruh"
+harness = false

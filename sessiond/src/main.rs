@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: MIT
+
+//! Entry point for the usrv session daemon.
+//!
+//! Design: [session-daemon](/docs/design/session-daemon.md)
+
+use anyhow::Context as _;
+
+use usrv::config::schema::Owner;
+use usrv::config::summary::summary;
+use usrv::config::{Command, Invocation};
+use usrv::types::station;
+
+fn engine_state(sc: &station::Config) -> String {
+    match &sc.tnc {
+        Some(engine) => format!("engine at {}", engine.address),
+        None => "protocol engine not attached".to_owned(),
+    }
+}
+
+fn check(invocation: &Invocation) -> anyhow::Result<()> {
+    for line in summary(&*invocation.load()?) {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    // Parse config before telemetry so config-file settings take effect.
+    // Errors go to stderr via anyhow — no logger needed yet.
+    let invocation = Invocation::parse(std::env::args().skip(1), "usrv.kdl", Owner::Daemon)?;
+
+    let signals = match invocation.command {
+        Command::Run => {
+            usrv::shutdown::Signals::register().context("Failed to install signal handlers")?
+        }
+        Command::Check => return check(&invocation),
+        Command::AddSysop(_) => anyhow::bail!("--add-sysop is noded's: noded --add-sysop CALL"),
+    };
+    let sc = invocation.load()?;
+    let sc: &station::Config = &sc;
+
+    let _telemetry = usrv::telemetry::init("usrv", &sc.telemetry)?;
+
+    let my_id = sc.station.id.clone();
+
+    log::info!("usrv daemon starting");
+    log::info!("Station: {my_id}");
+
+    let cancel = tokio_util::sync::CancellationToken::new();
+    if let Some(sessions) = &sc.sessions {
+        let identities =
+            usrv::identity::store::Handle::open(&usrv::store::db_path(sc, "identity.db")?)?;
+        let identity = usrv::identity::Local::new(identities);
+        let auth = usrv::apps::auth::AuthService::new(usrv::apps::auth::Config::from(sc), identity);
+        usrv::apps::terminals::serve(
+            usrv::apps::terminals::Service::new(auth),
+            &sessions.address,
+            cancel.child_token(),
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!("cannot serve sessions on {}: {e}", sessions.address))?;
+    }
+
+    // ── Main loop: shutdown coordination only ───────────────────────
+
+    log::info!("usrv daemon up: {my_id} — {}", engine_state(sc));
+    signals.received().await;
+    log::info!("Shutdown signal received");
+    cancel.cancel();
+
+    log::info!("Shutdown complete.");
+    Ok(())
+}

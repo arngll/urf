@@ -1,0 +1,28 @@
+[package]
+name = "testutil"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rand_chacha = "0.9"
+rand_distr = "0.5"
+rustfft = "6.4"
+protocol = { path = "../../packetd/protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+hound = "3"
+twaudio = { path = "../audio" }
+twmodem = { path = "../modem" }
+twl2 = { path = "../l2" }
+twgpu = { path = "../gpu" }
+
+[dev-dependencies]
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[[bench]]
+name = "telemetry"
+harness = false
+
+[[bench]]
+name = "latency"
+harness = false

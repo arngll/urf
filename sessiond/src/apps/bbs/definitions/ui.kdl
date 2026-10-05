@@ -1,0 +1,7 @@
+binds "BbsUiCommands"
+command "h*elp" category="BBS" help="Show this help" {
+    args {
+        param "command" type="word" min=0 help="The command to say more about"
+    }
+}
+abbrev "?" "help"

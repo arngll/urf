@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "timberwolf",
+  "project_id": "e826ef7c-83d5-44eb-9ba3-e9d9321de092"
+}

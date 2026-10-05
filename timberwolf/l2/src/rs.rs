@@ -1,0 +1,416 @@
+#![allow(clippy::needless_range_loop)]
+//! Reed-Solomon GF(2^8) encoder/decoder with configurable fcr.
+//!
+//! Uses `gf256` for Galois field arithmetic. Implements the systematic
+//! RS encoder and Berlekamp-Massey + Forney decoder with configurable
+//! first consecutive root (fcr) and primitive element step (prim).
+//!
+//! FX.25 and CCSDS use fcr=1, prim=1. IL2P uses fcr=0, prim=1.
+//! All over GF(2^8) with primitive polynomial 0x11d.
+
+use gf256::gf::gf256;
+
+/// RS(255, 255-nroots) codec with configurable generator polynomial.
+pub struct RsCodec {
+    /// Number of check symbols.
+    nroots: usize,
+    /// Generator polynomial coefficients in GF(2^8), length nroots+1.
+    /// genpoly[0] is the constant term.
+    genpoly: Vec<gf256>,
+    /// First consecutive root index.
+    fcr: u8,
+    /// Step between consecutive roots.
+    prim: u8,
+}
+
+impl RsCodec {
+    /// Create an RS(255, 255-nroots) codec.
+    ///
+    /// Generator polynomial has roots at alpha^(fcr), alpha^(fcr+prim),
+    /// ..., alpha^(fcr + (nroots-1)*prim).
+    pub fn new(nroots: usize, fcr: u8, prim: u8) -> Self {
+        assert!(nroots > 0 && nroots < 255);
+        let genpoly = Self::build_genpoly(nroots, fcr, prim);
+        Self {
+            nroots,
+            genpoly,
+            fcr,
+            prim,
+        }
+    }
+
+    /// FX.25 / CCSDS standard: fcr=1, prim=1.
+    pub fn fx25(nroots: usize) -> Self {
+        Self::new(nroots, 1, 1)
+    }
+
+    /// Build the generator polynomial.
+    ///
+    /// G(x) = prod_{i=0}^{nroots-1} (x - alpha^(fcr + i*prim))
+    fn build_genpoly(nroots: usize, fcr: u8, prim: u8) -> Vec<gf256> {
+        let mut g = vec![gf256::new(0); nroots + 1];
+        g[0] = gf256::new(1);
+
+        for i in 0..nroots {
+            // Multiply g by (x - alpha^(fcr + i*prim)).
+            let root = gf256::GENERATOR.pow(fcr.wrapping_add((i as u8).wrapping_mul(prim)));
+
+            // Shift up and add.
+            for j in (1..=i + 1).rev() {
+                g[j] = g[j - 1] - root * g[j];
+            }
+            g[0] = gf256::new(0) - root * g[0];
+        }
+
+        g
+    }
+
+    /// Encode: compute nroots parity bytes for the given data.
+    ///
+    /// `data` can be up to 255-nroots bytes (shortened codes use fewer).
+    /// Returns a Vec of nroots parity bytes.
+    ///
+    /// The full codeword on the wire is: [data | zero_fill | parity],
+    /// 255 bytes total.
+    pub fn encode(&self, data: &[u8]) -> Vec<u8> {
+        let k = 255 - self.nroots;
+        assert!(data.len() <= k, "data too long for RS({}, {})", 255, k);
+
+        // Build the full k-byte data field: [data | zero_fill].
+        let mut full_data = vec![0u8; k];
+        full_data[..data.len()].copy_from_slice(data);
+
+        // Systematic encoding: LFSR division by generator polynomial.
+        let mut parity = vec![gf256::new(0); self.nroots];
+
+        // Standard LFSR systematic encoder.
+        // genpoly[nroots] is the leading coefficient (should be 1).
+        // The parity shift register holds the running remainder.
+        // LFSR encoder matching Phil Karn / Direwolf convention:
+        // feedback from bb[0], shift left, genpoly in reverse order.
+        for &d in &full_data {
+            let feedback = gf256::new(d) + parity[0];
+            if feedback != gf256::new(0) {
+                for j in 1..self.nroots {
+                    parity[j] += feedback * self.genpoly[self.nroots - j];
+                }
+            }
+            // Shift left.
+            parity.copy_within(1.., 0);
+            if feedback != gf256::new(0) {
+                parity[self.nroots - 1] = feedback * self.genpoly[0];
+            } else {
+                parity[self.nroots - 1] = gf256::new(0);
+            }
+        }
+
+        parity.iter().map(|g| u8::from(*g)).collect()
+    }
+
+    /// Decode a 255-byte codeword in-place.
+    ///
+    /// Layout: [data (255-nroots bytes)] [parity (nroots bytes)].
+    /// For shortened codes: [data | zero_fill | parity].
+    ///
+    /// Returns the number of corrected symbol errors, or Err if
+    /// the codeword has too many errors to correct.
+    pub fn decode(&self, block: &mut [u8; 255]) -> Result<usize, RsError> {
+        let nn = 255usize;
+        let nroots = self.nroots;
+
+        // Step 1: Compute syndromes.
+        let mut syndromes = vec![gf256::new(0); nroots];
+        for i in 0..nroots {
+            let root =
+                gf256::GENERATOR.pow(self.fcr.wrapping_add((i as u8).wrapping_mul(self.prim)));
+            let mut s = gf256::new(0);
+            for j in 0..nn {
+                s = s * root + gf256::new(block[j]);
+            }
+            syndromes[i] = s;
+        }
+
+        // All zero syndromes = no errors.
+        if syndromes.iter().all(|&s| s == gf256::new(0)) {
+            return Ok(0);
+        }
+
+        // Step 2: Berlekamp-Massey algorithm.
+        // Find the error locator polynomial sigma(x).
+        let mut sigma = vec![gf256::new(0); nroots + 1]; // sigma(x)
+        sigma[0] = gf256::new(1);
+        let mut b = vec![gf256::new(0); nroots + 1]; // auxiliary poly
+        b[0] = gf256::new(1);
+        let mut l = 0usize;
+        let mut b_delta = gf256::new(1); // discrepancy when b was last updated
+
+        for n in 0..nroots {
+            // Discrepancy.
+            let mut delta = syndromes[n];
+            for i in 1..=l {
+                delta += sigma[i] * syndromes[n - i];
+            }
+
+            // Multiply b by x (shift right).
+            b.rotate_right(1);
+            b[0] = gf256::new(0);
+
+            if delta != gf256::new(0) {
+                let scale = delta / b_delta;
+
+                if 2 * l <= n {
+                    // Update both sigma and b.
+                    let old_sigma = sigma.clone();
+                    for j in 0..=nroots {
+                        sigma[j] += scale * b[j];
+                    }
+                    // b = old_sigma / delta (will be scaled by next delta)
+                    b = old_sigma;
+                    b_delta = delta;
+                    l = n + 1 - l;
+                } else {
+                    // Only update sigma.
+                    for j in 0..=nroots {
+                        sigma[j] += scale * b[j];
+                    }
+                }
+            }
+        }
+
+        let num_errors = sigma.iter().rposition(|&s| s != gf256::new(0)).unwrap_or(0);
+        if num_errors == 0 || num_errors > nroots / 2 {
+            return Err(RsError::TooManyErrors);
+        }
+
+        // Step 3: Chien search — evaluate sigma at alpha^(-i) for each position.
+        let mut error_pos = Vec::with_capacity(num_errors);
+        for i in 0..nn {
+            let x = gf256::GENERATOR.pow((nn - i) as u8);
+            let mut val = sigma[0];
+            let mut x_pow = x;
+            for j in 1..=num_errors {
+                val += sigma[j] * x_pow;
+                x_pow *= x;
+            }
+            if val == gf256::new(0) {
+                // Map Chien search position to codeword index.
+                // The syndrome evaluation uses Horner form where block[0]
+                // is the highest-degree coefficient.
+                error_pos.push(nn - 1 - i);
+            }
+        }
+
+        if error_pos.len() != num_errors {
+            return Err(RsError::TooManyErrors);
+        }
+
+        // Step 4: Forney algorithm.
+        // Omega(x) = S(x) * sigma(x) mod x^nroots.
+        let mut omega = vec![gf256::new(0); nroots];
+        for i in 0..nroots {
+            omega[i] = syndromes[i];
+            for j in 1..=i.min(num_errors) {
+                omega[i] += sigma[j] * syndromes[i - j];
+            }
+        }
+
+        for &pos in &error_pos {
+            // X_j = alpha^(nn-1-pos), so X_j^{-1} = alpha^(pos+1).
+            let xi_inv = gf256::GENERATOR.pow((pos + 1) as u8);
+
+            // Evaluate omega(xi_inv).
+            let mut num = omega[0];
+            let mut xi_pow = xi_inv;
+            for k in 1..nroots {
+                num += omega[k] * xi_pow;
+                xi_pow *= xi_inv;
+            }
+
+            // Evaluate sigma'(xi_inv) — formal derivative.
+            // sigma'(x) = sigma_1 + 2*sigma_2*x + 3*sigma_3*x^2 + ...
+            // In GF(2^m), 2=0, so only odd-index terms survive.
+            let mut den = gf256::new(0);
+            let mut xi_pow = gf256::new(1);
+            for j in (1..=num_errors).step_by(2) {
+                den += sigma[j] * xi_pow;
+                xi_pow *= xi_inv * xi_inv; // x^(j+2-j) = x^2 each step
+            }
+
+            if den == gf256::new(0) {
+                return Err(RsError::TooManyErrors);
+            }
+
+            #[cfg(test)]
+            eprintln!(
+                "  pos={pos}: num={:02x}, den={:02x}, scale will be applied",
+                u8::from(num),
+                u8::from(den)
+            );
+
+            // Error value: e_i = xi^(1-fcr) * Omega(xi_inv) / sigma'(xi_inv)
+            // X_j = alpha^(nn-1-pos).
+            let xi = gf256::GENERATOR.pow((nn - 1 - pos) as u8);
+            let scale = if self.fcr <= 1 {
+                xi.pow(1u8.wrapping_sub(self.fcr))
+            } else {
+                gf256::new(1) / xi.pow(self.fcr - 1)
+            };
+            let error_val = scale * num / den;
+
+            block[pos] = u8::from(gf256::new(block[pos]) + error_val);
+        }
+
+        Ok(num_errors)
+    }
+}
+
+/// RS decode error.
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum RsError {
+    #[error("too many errors to correct")]
+    TooManyErrors,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encode_decode_no_errors() {
+        let rs = RsCodec::fx25(16);
+
+        // Test various data patterns.
+        for pattern in [0xAA_u8, 0x55, 0x01, 0x00, 0xFF] {
+            let data = [pattern; 239];
+            let parity = rs.encode(&data);
+            assert_eq!(parity.len(), 16);
+
+            let mut block = [0u8; 255];
+            block[..239].copy_from_slice(&data);
+            block[239..].copy_from_slice(&parity);
+
+            let errors = rs
+                .decode(&mut block)
+                .unwrap_or_else(|e| panic!("pattern 0x{pattern:02x}: {e}"));
+            assert_eq!(errors, 0, "pattern 0x{pattern:02x}");
+        }
+    }
+
+    #[test]
+    fn encode_decode_single_error() {
+        let rs = RsCodec::fx25(16);
+        let data = [0x55_u8; 239];
+        let parity = rs.encode(&data);
+
+        let mut block = [0u8; 255];
+        block[..239].copy_from_slice(&data);
+        block[239..].copy_from_slice(&parity);
+
+        // Corrupt one byte.
+        let corrupt_pos = 100;
+        let original_val = block[corrupt_pos];
+        block[corrupt_pos] ^= 0xFF;
+        let corrupted_val = block[corrupt_pos];
+
+        let errors = rs.decode(&mut block).expect("should correct");
+        eprintln!(
+            "errors={errors}, pos[100]: was 0x{original_val:02x}, corrupted to 0x{corrupted_val:02x}, now 0x{:02x}",
+            block[corrupt_pos]
+        );
+        assert!(errors > 0, "Should report at least 1 error");
+        assert_eq!(
+            block[corrupt_pos], original_val,
+            "Position {corrupt_pos} not corrected: expected 0x{original_val:02x}, got 0x{:02x}",
+            block[corrupt_pos]
+        );
+    }
+
+    #[test]
+    fn mixed_data_pattern() {
+        // Specific pattern that previously failed: non-zero followed by zeros.
+        let rs = RsCodec::fx25(16);
+        let mut data = [0u8; 239];
+        for i in 0..128 {
+            data[i] = 0x33;
+        }
+        let parity = rs.encode(&data);
+
+        let mut block = [0u8; 255];
+        block[..239].copy_from_slice(&data);
+        block[239..].copy_from_slice(&parity);
+
+        // Check syndromes manually.
+        eprintln!("parity: {:02x?}", &parity[..4]);
+
+        // Manually compute syndrome 0: evaluate codeword at alpha^1.
+        let root = gf256::GENERATOR.pow(1u8);
+        let mut s0 = gf256::new(0);
+        for j in 0..255 {
+            s0 = s0 * root + gf256::new(block[j]);
+        }
+        eprintln!("syndrome[0] = {:02x} (should be 00)", u8::from(s0));
+
+        let err = rs.decode(&mut block);
+        assert!(err.is_ok(), "Mixed pattern should decode: {err:?}");
+    }
+
+    #[test]
+    fn shortened_with_error() {
+        let rs = RsCodec::fx25(16);
+        let short_data = [0x42_u8; 128];
+        let parity = rs.encode(&short_data);
+
+        let mut block = [0u8; 255];
+        block[..128].copy_from_slice(&short_data);
+        block[239..].copy_from_slice(&parity);
+
+        // Corrupt 3 bytes in the data region.
+        block[10] ^= 0xFF;
+        block[50] ^= 0xAA;
+        block[120] ^= 0x55;
+
+        let errors = rs.decode(&mut block).expect("should correct 3 errors");
+        assert_eq!(errors, 3);
+        assert_eq!(&block[..128], &short_data);
+    }
+
+    #[test]
+    fn max_correctable_errors() {
+        let rs = RsCodec::fx25(16);
+        let data = [0x77_u8; 239];
+        let parity = rs.encode(&data);
+
+        let mut block = [0u8; 255];
+        block[..239].copy_from_slice(&data);
+        block[239..].copy_from_slice(&parity);
+
+        // Corrupt 8 bytes (max correctable for 16 check bytes).
+        for i in 0..8 {
+            block[i * 30] ^= 0xFF;
+        }
+
+        let errors = rs.decode(&mut block).expect("should correct 8 errors");
+        assert_eq!(errors, 8);
+        assert_eq!(&block[..239], &data);
+    }
+
+    #[test]
+    fn genpoly_has_correct_roots() {
+        let rs = RsCodec::fx25(16);
+
+        // The generator polynomial should evaluate to zero at each root.
+        for i in 0..16u32 {
+            let root = gf256::GENERATOR.pow(1 + i as u8); // fcr=1, prim=1
+            let mut val = gf256::new(0);
+            for (j, &coeff) in rs.genpoly.iter().enumerate() {
+                val += coeff * root.pow(j as u8);
+            }
+            assert_eq!(
+                val,
+                gf256::new(0),
+                "Generator polynomial should be zero at root alpha^{}",
+                1 + i
+            );
+        }
+    }
+}

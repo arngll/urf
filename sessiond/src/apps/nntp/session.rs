@@ -1,0 +1,694 @@
+// SPDX-License-Identifier: MIT
+
+//! NNTP session state machine — pure logic, no I/O.
+//!
+//! Implements a minimal NNTP server (RFC 3977) for accessing BBS bulletins
+//! as newsgroups.
+//!
+//! ## Supported commands
+//!
+//! GROUP, LISTGROUP, ARTICLE, HEAD, BODY, STAT, LIST, XOVER, XHDR,
+//! NEWGROUPS, DATE, POST, AUTHINFO USER/PASS, MODE READER, QUIT.
+
+use jiff::Timestamp;
+
+use crate::types::{message, station};
+
+/// NNTP session states.
+#[derive(Debug, PartialEq)]
+pub(crate) enum State {
+    /// Connected, not yet authenticated.
+    Connected,
+    /// Authenticated with a callsign.
+    Authenticated { operator: station::Callsign },
+}
+
+/// Which parts of an article to fetch.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ArticleParts {
+    /// Full article (HEAD + BODY).
+    Full,
+    /// Headers only.
+    Head,
+    /// Body only.
+    Body,
+}
+
+/// Actions produced by the NNTP session for the caller to handle.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Response {
+    /// Send a reply line to the client.
+    Reply(String),
+    /// Send a multi-line response (caller adds "." terminator).
+    MultiLine(Vec<String>),
+    /// Verify credentials with the server wiring layer.
+    VerifyAuth { call: station::Callsign, password: String },
+    /// Fetch a newsgroup (populate article list).
+    FetchGroup(message::Recipient),
+    /// Fetch an article (caller retrieves and formats).
+    FetchArticle { msg_id: message::Id, parts: ArticleParts, article_num: usize },
+    /// Fetch the overview of the articles numbered `low..=high` in
+    /// the selected group; the numbers are the group's, as GROUP
+    /// reported them, not message ids.
+    FetchXover { category: message::Recipient, low: usize, high: usize },
+    /// Post a bulletin message.
+    PostMessage {
+        category: message::Recipient,
+        subject: String,
+        body: String,
+        from: message::Sender,
+    },
+    /// List active groups.
+    ListActive,
+    /// Fetch new articles since a date (NEWNEWS command).
+    FetchNewNews { wildmat: String, since: Timestamp },
+    /// Close the connection.
+    Close,
+}
+
+/// An NNTP session state machine.
+pub(crate) struct Session {
+    state: State,
+    /// Node callsign (used in greeting).
+    node_id: station::Id,
+    /// Currently selected group.
+    current_group: Option<message::Recipient>,
+    /// Current article number within the group.
+    current_article: Option<usize>,
+    /// Message IDs for the current group (set by caller after FetchGroup).
+    article_ids: Vec<message::Id>,
+    /// Lines collected during POST.
+    post: Option<(station::Callsign, Vec<String>)>,
+    /// Username from AUTHINFO USER (waiting for PASS).
+    pending_user: Option<station::Callsign>,
+}
+
+impl Session {
+    pub(crate) fn new(node_id: station::Id) -> Self {
+        Self {
+            state: State::Connected,
+            node_id,
+            current_group: None,
+            current_article: None,
+            article_ids: Vec::new(),
+            post: None,
+            pending_user: None,
+        }
+    }
+
+    /// Get the current state.
+    #[cfg(test)]
+    pub(crate) fn state(&self) -> &State {
+        &self.state
+    }
+
+    /// The category of the currently selected group.
+    pub(crate) fn current_group(&self) -> Option<&message::Recipient> {
+        self.current_group.as_ref()
+    }
+
+    /// Set the article IDs for the current group (called after FetchGroup).
+    pub(crate) fn set_article_ids(&mut self, ids: Vec<message::Id>) {
+        self.article_ids = ids;
+        if !self.article_ids.is_empty() {
+            self.current_article = Some(1);
+        }
+    }
+
+    /// Called when a client connects. Returns the greeting.
+    pub(crate) fn on_connect(&self) -> Vec<Response> {
+        vec![Response::Reply(format!("200 {} noded NNTP Service Ready (posting ok)", self.node_id))]
+    }
+
+    /// Process one line of input from the client.
+    pub(crate) fn process_line(&mut self, line: &str, now: Timestamp) -> Vec<Response> {
+        // Handle POST data collection
+        if let Some((operator, mut lines)) = self.post.take() {
+            if line.trim() == "." {
+                return Self::finish_post(&operator, &lines);
+            }
+            lines.push(crate::mail::wire::unstuffed(line).to_owned());
+            self.post = Some((operator, lines));
+            return Vec::new();
+        }
+
+        let (cmd, rest) = crate::apps::serve::command_and_args(line);
+        let (arg1, arg2) = rest.split_once(' ').unwrap_or((rest, ""));
+
+        match cmd.as_str() {
+            "MODE" => {
+                if arg1.eq_ignore_ascii_case("READER") {
+                    vec![Response::Reply(format!("200 {} reader mode", self.node_id))]
+                } else {
+                    vec![Response::Reply("501 Unknown MODE".into())]
+                }
+            }
+            "AUTHINFO" => self.handle_authinfo(arg1, arg2),
+            "GROUP" => self.handle_group(arg1),
+            "LISTGROUP" => self.handle_listgroup(arg1),
+            "ARTICLE" => self.handle_article(arg1, ArticleParts::Full),
+            "HEAD" => self.handle_article(arg1, ArticleParts::Head),
+            "BODY" => self.handle_article(arg1, ArticleParts::Body),
+            "STAT" => self.handle_stat(arg1),
+            "LIST" => vec![Response::ListActive],
+            "XOVER" => self.handle_xover(arg1),
+            "XHDR" => self.handle_xhdr(arg1, arg2),
+            "NEWNEWS" => Self::handle_newnews(arg1, arg2, now),
+            "NEWGROUPS" => {
+                // Always return the full list — groups are created dynamically from
+                // message categories, so date filtering isn't applicable.
+                vec![Response::ListActive]
+            }
+            "DATE" => {
+                let timestamp = format_nntp_date(now);
+                vec![Response::Reply(format!("111 {timestamp}"))]
+            }
+            "POST" => self.handle_post(),
+            "QUIT" => vec![Response::Reply("205 Goodbye".into()), Response::Close],
+            _ => vec![Response::Reply("500 Unknown command".into())],
+        }
+    }
+
+    fn handle_authinfo(&mut self, subcmd: &str, value: &str) -> Vec<Response> {
+        let subcmd_upper = subcmd.to_ascii_uppercase();
+        match subcmd_upper.as_str() {
+            "USER" => {
+                let Ok(call) = station::Callsign::new(value) else {
+                    return vec![Response::Reply(format!("501 {value} is not a callsign"))];
+                };
+                self.pending_user = Some(call);
+                vec![Response::Reply("381 Password required".into())]
+            }
+            "PASS" => {
+                let Some(call) = self.pending_user.take() else {
+                    return vec![Response::Reply(
+                        "482 Authentication commands issued out of sequence".into(),
+                    )];
+                };
+                // Return VerifyAuth for the server wiring to check credentials.
+                // The caller must then call confirm_auth() with the result.
+                vec![Response::VerifyAuth { call, password: value.to_string() }]
+            }
+            _ => vec![Response::Reply("501 Unknown AUTHINFO command".into())],
+        }
+    }
+
+    /// Confirm or reject authentication after VerifyAuth.
+    pub(crate) fn confirm_auth(&mut self, proved: Option<&station::Callsign>) -> Vec<Response> {
+        match proved {
+            Some(operator) => {
+                self.state = State::Authenticated { operator: operator.clone() };
+                vec![Response::Reply("281 Authentication accepted".into())]
+            }
+            None => vec![Response::Reply("481 Authentication rejected".into())],
+        }
+    }
+
+    fn handle_group(&mut self, group_name: &str) -> Vec<Response> {
+        if group_name.is_empty() {
+            return vec![Response::Reply("501 Group name required".into())];
+        }
+        self.select_group(group_name)
+    }
+
+    fn article(&mut self, arg: &str) -> Result<(usize, message::Id), Response> {
+        if self.current_group.is_none() {
+            return Err(Response::Reply("412 No newsgroup selected".into()));
+        }
+        let article_num = if arg.is_empty() { self.current_article } else { arg.parse().ok() };
+        let Some((article_num, &msg_id)) =
+            article_num.and_then(|num| Some((num, self.article_ids.get(num.checked_sub(1)?)?)))
+        else {
+            return Err(Response::Reply("423 No such article number".into()));
+        };
+        self.current_article = Some(article_num);
+        Ok((article_num, msg_id))
+    }
+
+    fn handle_article(&mut self, arg: &str, parts: ArticleParts) -> Vec<Response> {
+        match self.article(arg) {
+            Ok((article_num, msg_id)) => {
+                vec![Response::FetchArticle { msg_id, parts, article_num }]
+            }
+            Err(refused) => vec![refused],
+        }
+    }
+
+    fn handle_stat(&mut self, arg: &str) -> Vec<Response> {
+        match self.article(arg) {
+            Ok((article_num, msg_id)) => vec![Response::Reply(format!(
+                "223 {article_num} {} article exists",
+                crate::mail::rfc822::message_id(msg_id, &self.node_id),
+            ))],
+            Err(refused) => vec![refused],
+        }
+    }
+
+    fn handle_xover(&self, range: &str) -> Vec<Response> {
+        let Some(category) = self.current_group.clone() else {
+            return vec![Response::Reply("412 No newsgroup selected".into())];
+        };
+
+        // Parse range: "1-10" or "1-" or just "1"
+        let (low, high) = match range.split_once('-') {
+            Some((lo, hi)) => (
+                lo.parse().unwrap_or(0),
+                if hi.is_empty() { usize::MAX } else { hi.parse().unwrap_or(usize::MAX) },
+            ),
+            None if range.is_empty() => (0, usize::MAX),
+            None => {
+                let n = range.parse().unwrap_or(0);
+                (n, n)
+            }
+        };
+
+        vec![Response::FetchXover { category, low, high }]
+    }
+
+    fn handle_post(&mut self) -> Vec<Response> {
+        let State::Authenticated { operator } = &self.state else {
+            return vec![Response::Reply("480 Authentication required".into())];
+        };
+        self.post = Some((operator.clone(), Vec::new()));
+        vec![Response::Reply("340 Send article to be posted".into())]
+    }
+
+    fn handle_listgroup(&mut self, group_arg: &str) -> Vec<Response> {
+        if group_arg.is_empty() {
+            return if let Some(group) = self.current_group.clone() {
+                vec![Response::FetchGroup(group)]
+            } else {
+                vec![Response::Reply("412 No newsgroup selected".into())]
+            };
+        }
+
+        self.select_group(group_arg)
+    }
+
+    fn select_group(&mut self, name: &str) -> Vec<Response> {
+        let Some(category) = super::groups::group_to_category(&name.to_ascii_lowercase()) else {
+            return vec![Response::Reply("411 No such newsgroup".into())];
+        };
+        self.current_group = Some(category.clone());
+        self.current_article = None;
+        self.article_ids.clear();
+        vec![Response::FetchGroup(category)]
+    }
+
+    fn handle_xhdr(&self, header: &str, _range: &str) -> Vec<Response> {
+        if self.current_group.is_none() {
+            return vec![Response::Reply("412 No newsgroup selected".into())];
+        }
+        vec![
+            Response::Reply(format!("221 Header follows for {header}")),
+            Response::MultiLine(Vec::new()),
+        ]
+    }
+
+    fn finish_post(operator: &station::Callsign, lines: &[String]) -> Vec<Response> {
+        let raw = lines.join("\r\n");
+        let article = mail_parser::MessageParser::default().parse(&raw);
+        let newsgroups = article
+            .as_ref()
+            .and_then(|article| article.header("Newsgroups"))
+            .and_then(mail_parser::HeaderValue::as_text)
+            .unwrap_or_default()
+            .trim();
+        let crate::mail::rfc822::Content { subject, body, .. } = article.as_ref().map_or_else(
+            || crate::mail::rfc822::Content::unparsed(&raw),
+            crate::mail::rfc822::Content::of,
+        );
+
+        let category = super::groups::group_to_category(newsgroups)
+            .unwrap_or_else(|| message::Recipient::from(newsgroups));
+
+        vec![Response::PostMessage { category, subject, body, from: operator.as_str().into() }]
+    }
+
+    /// NEWNEWS wildmat date time — list article IDs newer than date/time.
+    fn handle_newnews(wildmat: &str, date_time: &str, now: Timestamp) -> Vec<Response> {
+        if wildmat.is_empty() || date_time.is_empty() {
+            return vec![Response::Reply("501 Syntax: NEWNEWS wildmat date time".into())];
+        }
+        // date_time is "YYYYMMDD HHMMSS" or "YYMMDD HHMMSS" (combined from splitn)
+        let (date_str, time_str) = date_time.split_once(' ').unwrap_or((date_time, "000000"));
+        let since = parse_nntp_datetime(date_str, time_str, now).unwrap_or(Timestamp::UNIX_EPOCH);
+        vec![Response::FetchNewNews { wildmat: wildmat.to_string(), since }]
+    }
+}
+
+/// Convert a timestamp to NNTP DATE format: YYYYMMDDHHMMSS.
+fn format_nntp_date(at: Timestamp) -> String {
+    crate::types::time::utc(at, "%Y%m%d%H%M%S")
+}
+
+/// Parse NNTP date/time arguments into a [`Timestamp`].
+///
+/// Handles both YYMMDD HHMMSS and YYYYMMDD HHMMSS formats (RFC 3977).
+/// The `date_str` is "YYMMDD" or "YYYYMMDD" and `time_str` is "HHMMSS".
+fn parse_nntp_datetime(date_str: &str, time_str: &str, now: Timestamp) -> Option<Timestamp> {
+    let date = match date_str.len() {
+        8 => date_str.to_owned(),
+        6 => {
+            let this_year = now.to_zoned(jiff::tz::TimeZone::UTC).year();
+            let yy = date_str.get(..2)?.parse::<i16>().ok()?;
+            let century = this_year / 100 * 100;
+            let year = if yy <= this_year % 100 { century + yy } else { century - 100 + yy };
+            format!("{year:04}{}", date_str.get(2..)?)
+        }
+        _ => return None,
+    };
+    if time_str.len() != 6 {
+        return None;
+    }
+    let at = jiff::civil::DateTime::strptime("%Y%m%d%H%M%S", format!("{date}{time_str}")).ok()?;
+    Some(at.to_zoned(jiff::tz::TimeZone::UTC).ok()?.timestamp())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::who;
+
+    fn reply(text: &str) -> Vec<Response> {
+        vec![Response::Reply(text.to_owned())]
+    }
+
+    const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+
+    fn make_session() -> Session {
+        let s = Session::new(station::Id::parse("N7LEM").unwrap());
+        s.on_connect();
+        s
+    }
+
+    fn make_auth_session() -> Session {
+        let mut s = make_session();
+        assert_eq!(s.process_line("AUTHINFO USER sysop", NOW), reply("381 Password required"));
+        assert_eq!(
+            s.process_line("AUTHINFO PASS secret", NOW),
+            vec![Response::VerifyAuth { call: who("SYSOP"), password: "secret".into() }]
+        );
+        assert_eq!(s.confirm_auth(Some(&who("SYSOP"))), reply("281 Authentication accepted"));
+        s
+    }
+
+    fn make_group_session() -> Session {
+        let mut s = make_session();
+        assert_eq!(s.process_line("GROUP bbs.wx", NOW), vec![Response::FetchGroup("WX".into())]);
+        s.set_article_ids(vec![message::Id(10), message::Id(20), message::Id(30)]);
+        s
+    }
+
+    #[test]
+    fn the_greeting_names_the_node_and_mode_reader_answers_200() {
+        let mut session = Session::new(station::Id::parse("N7LEM").unwrap());
+        assert_eq!(session.on_connect(), reply("200 N7LEM noded NNTP Service Ready (posting ok)"));
+        assert_eq!(session.process_line("MODE READER", NOW), reply("200 N7LEM reader mode"));
+        assert_eq!(session.process_line("MODE STREAM", NOW), reply("501 Unknown MODE"));
+    }
+
+    #[test]
+    fn a_group_outside_the_bbs_hierarchy_is_no_such_newsgroup() {
+        let mut session = make_session();
+        for command in ["GROUP alt.test", "LISTGROUP alt.test", "GROUP bbs."] {
+            assert_eq!(
+                session.process_line(command, NOW),
+                reply("411 No such newsgroup"),
+                "{command}"
+            );
+            assert_eq!(session.process_line("XOVER 1-10", NOW), reply("412 No newsgroup selected"));
+        }
+    }
+
+    #[test]
+    fn group_selects_a_group_by_its_lowercased_name() {
+        let mut session = make_session();
+        assert_eq!(
+            session.process_line("GROUP BBS.WX", NOW),
+            vec![Response::FetchGroup("WX".into())]
+        );
+        assert_eq!(session.current_group().map(|c| c.as_str()), Some("WX"));
+        assert_eq!(session.process_line("GROUP", NOW), reply("501 Group name required"));
+    }
+
+    #[test]
+    fn article_head_and_body_name_the_message_by_its_number_in_the_group() {
+        let mut session = make_group_session();
+        assert_eq!(
+            session.process_line("ARTICLE 2", NOW),
+            vec![Response::FetchArticle {
+                msg_id: message::Id(20),
+                parts: ArticleParts::Full,
+                article_num: 2
+            }]
+        );
+        assert_eq!(
+            session.process_line("HEAD 1", NOW),
+            vec![Response::FetchArticle {
+                msg_id: message::Id(10),
+                parts: ArticleParts::Head,
+                article_num: 1
+            }]
+        );
+        assert_eq!(
+            session.process_line("BODY 3", NOW),
+            vec![Response::FetchArticle {
+                msg_id: message::Id(30),
+                parts: ArticleParts::Body,
+                article_num: 3
+            }]
+        );
+        assert_eq!(session.process_line("ARTICLE 99", NOW), reply("423 No such article number"));
+    }
+
+    #[test]
+    fn without_a_group_there_is_no_article_to_name() {
+        let mut session = make_session();
+        for command in ["ARTICLE 1", "STAT 1", "LISTGROUP", "XHDR subject 1-10"] {
+            assert_eq!(
+                session.process_line(command, NOW),
+                reply("412 No newsgroup selected"),
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn naming_an_article_makes_it_the_current_one() {
+        let mut session = make_group_session();
+        session.process_line("ARTICLE 2", NOW);
+        assert_eq!(session.process_line("STAT", NOW), reply("223 2 <20@n7lem> article exists"));
+        session.process_line("STAT 99", NOW);
+        assert_eq!(session.process_line("STAT", NOW), reply("223 2 <20@n7lem> article exists"));
+    }
+
+    #[test]
+    fn stat_says_the_article_exists_with_its_message_id() {
+        let mut session = make_group_session();
+        assert_eq!(session.process_line("STAT 2", NOW), reply("223 2 <20@n7lem> article exists"));
+    }
+
+    #[test]
+    fn list_and_newgroups_list_every_active_group() {
+        let mut session = make_session();
+        assert_eq!(session.process_line("LIST", NOW), vec![Response::ListActive]);
+        assert_eq!(
+            session.process_line("NEWGROUPS 20240101 000000", NOW),
+            vec![Response::ListActive]
+        );
+    }
+
+    #[test]
+    fn xover_asks_for_the_range_the_client_named() {
+        let mut session = make_group_session();
+        assert_eq!(
+            session.process_line("XOVER 1-10", NOW),
+            vec![Response::FetchXover { category: "WX".into(), low: 1, high: 10 }]
+        );
+        assert_eq!(
+            session.process_line("XOVER 5-", NOW),
+            vec![Response::FetchXover { category: "WX".into(), low: 5, high: usize::MAX }]
+        );
+    }
+
+    #[test]
+    fn post_needs_a_login_and_then_collects_the_article_up_to_the_dot() {
+        let mut session = make_session();
+        assert_eq!(session.process_line("POST", NOW), reply("480 Authentication required"));
+
+        let mut session = make_auth_session();
+        assert_eq!(session.process_line("POST", NOW), reply("340 Send article to be posted"));
+        for line in ["Newsgroups: bbs.wx", "Subject: Weather Report", "", "Sunny skies today"] {
+            assert_eq!(session.process_line(line, NOW), Vec::new(), "{line:?}");
+        }
+        assert_eq!(
+            session.process_line(".", NOW),
+            vec![Response::PostMessage {
+                category: "WX".into(),
+                subject: "Weather Report".into(),
+                body: "Sunny skies today".into(),
+                from: "SYSOP".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_folded_subject_is_one_line() {
+        let mut session = make_auth_session();
+        session.process_line("POST", NOW);
+        for line in ["Newsgroups: bbs.wx", "Subject: Weather", " Report", "", "Sunny skies today"] {
+            session.process_line(line, NOW);
+        }
+        assert_eq!(
+            session.process_line(".", NOW),
+            vec![Response::PostMessage {
+                category: "WX".into(),
+                subject: "Weather Report".into(),
+                body: "Sunny skies today".into(),
+                from: "SYSOP".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn authinfo_asks_for_the_password_and_has_the_pair_verified() {
+        let mut session = make_session();
+        assert_eq!(
+            session.process_line("AUTHINFO USER myuser", NOW),
+            reply("381 Password required")
+        );
+        assert_eq!(
+            session.process_line("AUTHINFO PASS mypass", NOW),
+            vec![Response::VerifyAuth { call: who("MYUSER"), password: "mypass".into() }]
+        );
+        assert_eq!(
+            session.confirm_auth(Some(&who("MYUSER"))),
+            reply("281 Authentication accepted")
+        );
+        assert_eq!(*session.state(), State::Authenticated { operator: who("MYUSER") });
+        assert_eq!(
+            session.process_line("AUTHINFO FROB x", NOW),
+            reply("501 Unknown AUTHINFO command")
+        );
+    }
+
+    #[test]
+    fn a_login_the_station_refuses_is_481() {
+        let mut session = make_session();
+        session.process_line("AUTHINFO USER myuser", NOW);
+        assert_eq!(
+            session.process_line("AUTHINFO PASS badpass", NOW),
+            vec![Response::VerifyAuth { call: who("MYUSER"), password: "badpass".into() }]
+        );
+        assert_eq!(session.confirm_auth(None), reply("481 Authentication rejected"));
+        assert_eq!(*session.state(), State::Connected);
+    }
+
+    #[test]
+    fn quit_closes_and_an_unknown_command_is_500() {
+        let mut session = make_session();
+        assert_eq!(session.process_line("BOGUS", NOW), reply("500 Unknown command"));
+        assert_eq!(
+            session.process_line("QUIT", NOW),
+            vec![Response::Reply("205 Goodbye".into()), Response::Close]
+        );
+    }
+
+    #[test]
+    fn date_answers_the_clock_it_is_given() {
+        let mut session = make_session();
+        assert_eq!(session.process_line("DATE", NOW), reply("111 20231114221320"));
+    }
+
+    #[test]
+    fn listgroup_names_the_selected_group_or_selects_the_one_given() {
+        let mut session = make_group_session();
+        assert_eq!(session.process_line("LISTGROUP", NOW), vec![Response::FetchGroup("WX".into())]);
+        let mut session = make_session();
+        assert_eq!(
+            session.process_line("LISTGROUP bbs.dx", NOW),
+            vec![Response::FetchGroup("DX".into())]
+        );
+        assert_eq!(session.current_group().map(|c| c.as_str()), Some("DX"));
+    }
+
+    #[test]
+    fn xhdr_answers_an_empty_header_list() {
+        let mut session = make_group_session();
+        assert_eq!(
+            session.process_line("XHDR subject 1-10", NOW),
+            vec![
+                Response::Reply("221 Header follows for subject".into()),
+                Response::MultiLine(Vec::new()),
+            ]
+        );
+    }
+
+    #[test]
+    fn format_nntp_date_epoch() {
+        assert_eq!(format_nntp_date(Timestamp::UNIX_EPOCH), "19700101000000");
+    }
+
+    fn utc(y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> Timestamp {
+        jiff::civil::date(y as i16, mo as i8, d as i8)
+            .at(h as i8, mi as i8, s as i8, 0)
+            .to_zoned(jiff::tz::TimeZone::UTC)
+            .unwrap()
+            .timestamp()
+    }
+
+    #[test]
+    fn parse_nntp_datetime_reads_four_and_two_digit_years() {
+        let now = utc(2026, 9, 23, 0, 0, 0);
+        assert_eq!(
+            parse_nntp_datetime("20240615", "123000", now).unwrap(),
+            utc(2024, 6, 15, 12, 30, 0)
+        );
+        assert_eq!(
+            parse_nntp_datetime("240615", "000000", now).unwrap(),
+            utc(2024, 6, 15, 0, 0, 0)
+        );
+        assert_eq!(parse_nntp_datetime("990101", "000000", now).unwrap(), utc(1999, 1, 1, 0, 0, 0));
+        assert_eq!(
+            parse_nntp_datetime("260101", "000000", now).unwrap(),
+            utc(2026, 1, 1, 0, 0, 0),
+            "a two digit year up to this one is this century (RFC 3977 section 7.3.2)"
+        );
+        assert_eq!(
+            parse_nntp_datetime("270101", "000000", now).unwrap(),
+            utc(1927, 1, 1, 0, 0, 0),
+            "and one past it is the century before"
+        );
+        assert_eq!(parse_nntp_datetime("2024061", "123000", now), None);
+        assert_eq!(parse_nntp_datetime("20240615", "1230", now), None);
+    }
+
+    #[test]
+    fn newnews_asks_for_what_is_newer_than_the_date_given() {
+        let mut session = make_session();
+        assert_eq!(
+            session.process_line("NEWNEWS bbs.* 20240101 000000", NOW),
+            vec![Response::FetchNewNews {
+                wildmat: "bbs.*".into(),
+                since: utc(2024, 1, 1, 0, 0, 0)
+            }]
+        );
+        assert_eq!(
+            session.process_line("NEWNEWS", NOW),
+            reply("501 Syntax: NEWNEWS wildmat date time")
+        );
+    }
+    #[test]
+    fn a_user_that_is_not_a_callsign_is_501_and_a_password_before_a_user_is_482() {
+        let mut session = make_session();
+        assert_eq!(
+            session.process_line("AUTHINFO USER first.last", NOW),
+            reply("501 first.last is not a callsign")
+        );
+        assert_eq!(
+            session.process_line("AUTHINFO PASS x", NOW),
+            reply("482 Authentication commands issued out of sequence")
+        );
+    }
+}

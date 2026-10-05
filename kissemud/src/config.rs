@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: MIT
+
+//! What a utncemud is told: the engine it speaks to, and the TNCs it
+//! presents.
+//!
+//! ```kdl
+//! daemon {
+//!     address unix "/run/ukza/sessions.sock"
+//! }
+//! tnc_emu_port {
+//!     id "N7LEM-7"
+//!     pty_path "/run/utncemud/tnc0"
+//!     streams 4
+//! }
+//! ```
+
+use std::fmt;
+use std::path::PathBuf;
+
+use protocol::station;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Config {
+    /// The engine's session interface, as `engine::dial` takes it:
+    /// `unix:/path` or `http://host:port`.
+    pub(crate) daemon: String,
+    pub(crate) ports: Vec<Port>,
+}
+
+/// One emulated TNC.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Port {
+    pub(crate) enabled: bool,
+    pub(crate) pty_path: PathBuf,
+    pub(crate) streams: Streams,
+    /// The station the TNC identifies as and answers calls to;
+    /// `MYCALL` at the TNC changes it.
+    pub(crate) id: station::Id,
+}
+
+/// How many channels a TNC offers: one to twenty-six, lettered A-Z.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Streams(u8);
+
+impl Streams {
+    pub(crate) const MAX: u8 = 26;
+
+    pub(crate) fn new(count: u8) -> Option<Self> {
+        (1..=Self::MAX).contains(&count).then_some(Self(count))
+    }
+
+    pub(crate) fn get(self) -> u8 {
+        self.0
+    }
+}
+
+impl Default for Streams {
+    fn default() -> Self {
+        Self(1)
+    }
+}
+
+impl fmt::Display for Streams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub(crate) enum Error {
+    #[error("{0}")]
+    Kdl(String),
+    #[error("missing {0}")]
+    Missing(String),
+    #[error("{key} = {value:?}: {reason}")]
+    Invalid { key: String, value: String, reason: String },
+}
+
+fn invalid(key: &str, value: impl fmt::Display, reason: &str) -> Error {
+    Error::Invalid { key: key.to_owned(), value: value.to_string(), reason: reason.to_owned() }
+}
+
+/// The first argument of the child `key` of `block`, as text.
+fn text<'a>(block: &'a kdl::KdlDocument, key: &str) -> Option<&'a str> {
+    block.get(key).and_then(|n| n.get(0)).and_then(|v| v.as_string())
+}
+
+impl Config {
+    pub(crate) fn parse(input: &str) -> Result<Self, Error> {
+        let doc: kdl::KdlDocument =
+            input.parse().map_err(|e: kdl::KdlError| Error::Kdl(e.to_string()))?;
+        let daemon = doc
+            .get("daemon")
+            .and_then(|n| n.children())
+            .ok_or_else(|| Error::Missing("daemon".into()))?;
+        let address =
+            daemon.get("address").ok_or_else(|| Error::Missing("daemon.address".into()))?;
+        let kind = address.get(0).and_then(|v| v.as_string()).unwrap_or_default();
+        let value = address.get(1).and_then(|v| v.as_string()).unwrap_or_default();
+        let daemon = match kind {
+            "unix" if !value.is_empty() => format!("unix:{value}"),
+            "url" if !value.is_empty() => value.to_owned(),
+            _ => {
+                return Err(invalid(
+                    "daemon.address",
+                    kind,
+                    "expected unix \"/path\" or url \"http://host:port\"",
+                ));
+            }
+        };
+        let ports = doc
+            .nodes()
+            .iter()
+            .filter(|n| n.name().value() == "tnc_emu_port")
+            .map(|n| Port::parse(n.children().unwrap_or(&kdl::KdlDocument::new())))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self { daemon, ports })
+    }
+}
+
+impl Port {
+    fn parse(block: &kdl::KdlDocument) -> Result<Self, Error> {
+        let enabled = match block.get("enabled").and_then(|n| n.get(0)) {
+            None => true,
+            Some(v) => v
+                .as_bool()
+                .ok_or_else(|| invalid("tnc_emu_port enabled", v, "expected #true or #false"))?,
+        };
+        let pty_path = match text(block, "pty_path") {
+            None => return Err(Error::Missing("tnc_emu_port pty_path".into())),
+            Some("") => return Err(invalid("tnc_emu_port pty_path", "", "expected a path")),
+            Some(path) => PathBuf::from(path),
+        };
+        let streams = match block.get("streams").and_then(|n| n.get(0)) {
+            None => Streams::default(),
+            Some(v) => {
+                let n = v.as_integer().ok_or_else(|| {
+                    invalid("tnc_emu_port streams", v, "expected a count from 1 to 26")
+                })?;
+                u8::try_from(n).ok().and_then(Streams::new).ok_or_else(|| {
+                    invalid("tnc_emu_port streams", n, "expected a count from 1 to 26")
+                })?
+            }
+        };
+        let id = match text(block, "id") {
+            None => return Err(Error::Missing("tnc_emu_port id".into())),
+            Some(id) => station::Id::try_from(id)
+                .map_err(|e| invalid("tnc_emu_port id", id, &e.to_string()))?,
+        };
+        Ok(Self { enabled, pty_path, streams, id })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DAEMON: &str = "daemon {\n    address unix \"/run/ukza/sessions.sock\"\n}\n";
+
+    fn parse(ports: &str) -> Result<Config, Error> {
+        Config::parse(&format!("{DAEMON}{ports}"))
+    }
+
+    fn error(ports: &str) -> String {
+        parse(ports).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn a_config_names_the_engine_and_the_tncs_it_presents() {
+        let config = parse(
+            "tnc_emu_port {\n    id \"N7LEM-7\"\n    pty_path \"/dev/tnc0\"\n    streams 4\n}\ntnc_emu_port {\n    id \"N7LEM-8\"\n    pty_path \"/dev/tnc1\"\n    enabled #false\n}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            config,
+            Config {
+                daemon: "unix:/run/ukza/sessions.sock".into(),
+                ports: vec![
+                    Port {
+                        enabled: true,
+                        pty_path: "/dev/tnc0".into(),
+                        streams: Streams::new(4).unwrap(),
+                        id: station::Id::try_from("N7LEM-7").unwrap(),
+                    },
+                    Port {
+                        enabled: false,
+                        pty_path: "/dev/tnc1".into(),
+                        streams: Streams::default(),
+                        id: station::Id::try_from("N7LEM-8").unwrap(),
+                    },
+                ],
+            }
+        );
+    }
+
+    #[test]
+    fn the_engine_is_reached_by_a_socket_or_a_url() {
+        let url =
+            Config::parse("daemon {\n    address url \"http://127.0.0.1:60052\"\n}\n").unwrap();
+        assert_eq!(url.daemon, "http://127.0.0.1:60052");
+        assert_eq!(url.ports, []);
+        assert_eq!(
+            Config::parse("daemon {\n    address tcp \"127.0.0.1\" 60052\n}\n")
+                .unwrap_err()
+                .to_string(),
+            "daemon.address = \"tcp\": expected unix \"/path\" or url \"http://host:port\""
+        );
+        assert_eq!(Config::parse("tnc_emu_port {}\n").unwrap_err().to_string(), "missing daemon");
+    }
+
+    #[test]
+    fn a_tnc_offers_one_to_twenty_six_streams() {
+        assert_eq!(Streams::new(0), None);
+        assert_eq!(Streams::new(1).map(Streams::get), Some(1));
+        assert_eq!(Streams::new(26).map(Streams::get), Some(26));
+        assert_eq!(Streams::new(27), None);
+        assert_eq!(Streams::default().get(), 1);
+        let port = |streams: &str| {
+            error(&format!(
+                "tnc_emu_port {{ id \"N7LEM-7\"; pty_path \"/dev/tnc0\"; streams {streams} }}"
+            ))
+        };
+        assert_eq!(port("0"), "tnc_emu_port streams = \"0\": expected a count from 1 to 26");
+        assert_eq!(port("27"), "tnc_emu_port streams = \"27\": expected a count from 1 to 26");
+        assert_eq!(port("300"), "tnc_emu_port streams = \"300\": expected a count from 1 to 26");
+    }
+
+    #[test]
+    fn a_tnc_names_its_pty_and_its_id() {
+        assert_eq!(error("tnc_emu_port { id \"N7LEM-7\" }"), "missing tnc_emu_port pty_path");
+        assert_eq!(error("tnc_emu_port { pty_path \"/dev/tnc0\" }"), "missing tnc_emu_port id");
+        assert_eq!(
+            error("tnc_emu_port { id \"N7LEM-7\"; pty_path \"\" }"),
+            "tnc_emu_port pty_path = \"\": expected a path"
+        );
+    }
+}

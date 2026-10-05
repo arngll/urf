@@ -1,0 +1,455 @@
+# QPSK / I/Q Modem Design
+
+## Overview
+
+Add a PSK modem to timberwolf that handles QPSK and O-QPSK (and
+potentially higher-order constellations) over a flat baseband channel.
+The modem works natively in complex (I/Q) baseband. The audio crate
+provides two adapter paths: direct I/Q for baseband-connected radios,
+and carrier-modulated real audio for sound card setups.
+
+This also lays the groundwork for 802.15.4 O-QPSK and future
+higher-order modulations (8-PSK, 16-QAM).
+
+## Motivation
+
+- G3RUH 9600 is the fastest standard mode: 9.6 kbps, no FEC.
+- QPSK at 16 kbaud with rate-1/2 FEC gives ~15 kbps net — 50% faster
+  with better error resilience.
+- 802.15.4 uses O-QPSK — we need this demod for 6LoWPAN/ARNGLL.
+- The regulatory constraint on 2m is 19.2 kbaud symbol rate and 20 kHz
+  occupied bandwidth.
+
+## Target configurations
+
+| Config | Symbol rate | Modulation | FEC | Net throughput |
+|--------|-----------|------------|-----|---------------|
+| PSK-16 | 16 kbaud | QPSK | rate-1/2 K=7 | ~15 kbps |
+| PSK-24 | 16 kbaud | QPSK | rate-3/4 | ~24 kbps |
+| PSK-32 | 16 kbaud | QPSK | none | 32 kbps |
+| PSK-48 | 16 kbaud | 8-PSK | rate-1/2 K=7 | ~24 kbps |
+| 802.15.4 | 2 Mchip/s (62.5 ksym) | O-QPSK+DSSS | - | 250 kbps |
+
+The 802.15.4 case is different (DSSS spreading at chip rate, not raw
+symbols) but shares the O-QPSK demod core.
+
+## Architecture
+
+### Modem core: complex baseband
+
+The PSK modem works entirely in complex (I/Q) samples. It never sees
+a carrier — that's the audio adapter's job.
+
+```
+RX pipeline:
+  I/Q samples → RRC matched filter (complex)
+              → carrier/phase recovery (Costas loop)
+              → symbol timing recovery
+              → constellation demapper → soft symbols
+                                            │
+                                   ┌────────┴────────┐
+                              Viterbi decode     direct to L2
+                              (if FEC enabled)
+                                   │
+                                L2 framing
+
+TX pipeline:
+  L2 frame → [FEC encode] → constellation mapper
+           → RRC pulse shaping (complex)
+           → I/Q output
+```
+
+### I/Q sample type
+
+```rust
+#[derive(Debug, Clone, Copy)]
+pub struct IqSample {
+    pub i: f32,
+    pub q: f32,
+}
+```
+
+The modem's process method:
+
+```rust
+impl PskDemod {
+    /// Process complex baseband samples. Returns soft symbol decisions.
+    pub fn process(&mut self, samples: &[IqSample]) -> Vec<SoftSymbol>;
+}
+```
+
+### QPSK / O-QPSK unification
+
+O-QPSK delays Q by half a symbol relative to I. Both transmitter and
+receiver select `psk::Mode::Qpsk` or `psk::Mode::Oqpsk`; the daemon
+maps its modulation configuration to that mode at both boundaries.
+
+The shared transmitter applies the delay to shaped Q samples. The receiver
+delays carrier-corrected I by the same amount before decision-directed timing recovery,
+so the decision sample contains the I and Q components of the same symbol.
+QPSK uses zero delay. Delay state persists across input chunks and starts
+with zeros.
+
+At an odd number of samples per symbol, half a symbol falls between samples.
+The delay uses linear interpolation: for delay D = k + f, output at n is
+(1-f) x[n-k] + f x[n-k-1]. Thus the configured 3-sample symbol uses a
+1.5-sample delay rather than rounding to one or two samples.
+
+Configured-transmitter regressions check the exact unchanged I waveform
+and interpolated Q delay at 3, 4 and 30 samples per symbol, including
+chunk boundaries. Receiver regressions independently stagger a QPSK
+waveform by 15 samples at 30 samples per symbol and require the literal
+AX.25 frame, including when input arrives one sample at a time. A direct
+transmitter-to-receiver regression also checks waveform equality with the
+independent reference and exact decoded bytes.
+
+### DSSS transmit boundary
+
+For IEEE 802.15.4 framing, the TX thread expands every encoded byte into
+64 chips using the modem DSSS codec before O-QPSK modulation. This includes
+the preamble, SFD, length, payload and FCS. Each byte sends its low nibble
+first; each nibble selects a 32-chip sequence. Other framings retain their
+existing bit serialization and flag preambles.
+
+The transmit regression captures the actual request through in-memory audio
+and compares every sample with modulation of literal chip words. It checks
+spreading and ordering under the current framing codec; it does not certify
+IEEE over-air interoperability. DSSS receive acquisition and soft-chip sign
+handling are specified separately in timberwolf-z1r.17.
+
+### DSSS receive acquisition
+
+The modem DSSS receiver retains a sliding 32-chip window. During acquisition,
+each of the 32 possible chip phases tracks preamble zero nibbles followed
+by delimiter nibbles 7 and A. After acquiring the delimiter, the receiver
+emits a start event and combines successive low/high nibbles into bytes at
+the acquired phase. It does not restart acquisition inside an active frame.
+
+The daemon converts demapper LLRs by negation: the demapper uses positive
+for zero, while the despreader uses positive for one. Confidence magnitude
+is preserved. A start event initializes byte framing; the caller-owned
+frame buffer persists across bytes and audio chunks. A completed frame or
+a framing/FCS error resets chip acquisition for the next frame.
+
+Regressions assert exact frame bytes through the actual receive path at
+all 32 initial chip offsets and all three sample phases at 16 ksymbols/s,
+including chunks containing one I/Q sample. Modem tests separately check
+literal byte events, reset at a different chip phase, and no output for
+silence or a preamble without its delimiter.
+
+### Constellation demapper
+
+Maps I/Q samples to symbol decisions. For QPSK, this is quadrant
+detection. The demapper outputs soft decisions (distance from decision
+boundary) for Viterbi:
+
+```rust
+pub enum Constellation {
+    Bpsk,
+    Qpsk,
+    Psk8,
+}
+
+pub struct SoftSymbol {
+    /// Hard decision: bit values for this symbol.
+    pub bits: u8,
+    /// Number of valid bits (1 for BPSK, 2 for QPSK, 3 for 8-PSK).
+    pub num_bits: u8,
+    /// Soft reliability per bit (log-likelihood ratio or distance metric).
+    pub confidence: [f32; 3],
+}
+```
+
+### Carrier recovery
+
+PSK requires coherent detection — the receiver must track the carrier
+phase. For audio-passband use, the carrier is at ~1700 Hz. For direct
+baseband, the carrier is nominally at DC but may have residual offset.
+
+**Costas loop** (decision-directed PLL): standard approach for PSK.
+Uses the constellation decisions to estimate phase error, feeds a
+loop filter that tracks the carrier. Works for QPSK and 8-PSK.
+
+For QPSK, the phase error estimator is:
+```
+e = Im(received * conj(decided))
+```
+
+The oscillator advances at the input sample rate. Constellation decisions
+update its phase and frequency only when timing recovery emits a symbol.
+Pulse-shape transitions between symbols are not constellation points. The
+frequency correction divides the symbol-rate integral update by samples
+per symbol, so the oscillator frequency remains in radians per sample.
+
+The Costas loop has a 4-fold phase ambiguity for QPSK (any 90° rotation
+of the constellation is valid). This is resolved by a known preamble
+or by differential encoding.
+
+### Symbol timing recovery
+
+The receiver uses a Mueller–Muller detector after carrier correction and
+O-QPSK component alignment. With component-wise sign decisions `d(y)`,
+the timing error is:
+
+```
+e = Re(conj(d(previous)) * current - conj(d(current)) * previous)
+```
+
+A positive error lengthens the next decision interval; a negative error
+shortens it. The controller linearly interpolates each decision sample.
+Its PI gains convert symbol units to samples using samples per symbol.
+The integrator estimates period correction and is bounded to a quarter
+of the nominal period in either direction. The proportional correction
+applies to the next interval. The first symbol establishes history.
+
+The previous Gardner detector did not acquire the configured coded-flag
+preamble at 16000 symbols/s. On the fixed waveform, its mean timing error
+had multiple zero crossings within a symbol interval, and the live loop
+drifted through the header despite zero imposed frequency or clock offset.
+The decision-directed detector uses the constellation information available
+after carrier correction. The configured bandwidths, pulse shape, preamble
+and transmitted bits remain unchanged.
+
+[The MathWorks symbol synchronizer reference](https://www.mathworks.com/help/comm/ref/comm.symbolsynchronizer-system-object.html)
+defines this detector and describes its narrowband suitability and carrier
+recovery requirement. Tests check literal detector errors, the exact HDLC
+address header after coded flags, and the existing complete-frame cases.
+
+The exact-frame regressions exercise clean QPSK, a 0.3-radian phase offset
+with frequency offsets of -0.0002, 0 and +0.0002 radians per sample, all
+30 initial sample phases at 1600 symbols/s and 48000 samples/s, and
+single-sample input chunks. Both recovery loops remain enabled. Each
+case must recover the literal AX.25 frame through the HDLC FCS check.
+
+### LDPC TC512 framing
+
+The explicit PSK coding choice is uncoded, Viterbi K=7, or LDPC TC512.
+The daemon maps configuration to the same modem coding choice for TX and
+RX. LDPC uses the existing Labrador codec with 256 information bits and
+512 codeword bits.
+
+Timberwolf's local LDPC stream places the 64-bit marker
+`034776C7272895B0` before each codeword. Marker, data and parity bytes
+are sent MSB first. Each transmit call partitions its L2 bit stream into
+256-bit blocks and zero-pads its final partial block. A 64-zero-bit tail
+provides additional channel symbols for pulse-shaping delay without starting
+a new codeword. Consecutive transmissions therefore reacquire their own
+leading markers. Empty input
+emits nothing. L2 framing determines the payload boundaries after decoding.
+
+The receiver hunts a complete marker, then collects exactly 512 bits.
+It does not interpret marker patterns inside a codeword. The existing
+bit-flipping decoder gets at most 100 iterations; a converged codeword
+emits its 256 information bits, and a failed codeword emits none.
+Both outcomes return to marker acquisition. Acquisition and partial-block
+storage persist across audio chunks. The rolling 64-bit marker history
+also advances during codeword collection and survives its completion.
+After a symbol slip, a codeword can consume the opening bits of the next
+marker. Preserving those bits permits the exact complete marker to be
+recognized as its remaining bits arrive. A marker inside a codeword never
+restarts collection; the receiver only accepts markers while searching.
+
+The byte-oriented LDPC decoder checks the exact codeword length for the
+selected code before calling Labrador. Empty, truncated and oversized inputs
+return None, as do codewords for which decoding does not converge. Malformed
+input is a decoding failure rather than an assertion failure. This boundary
+applies to every supported TC and TM code.
+
+This is a local stream format using the TC512 code and the LDPC start
+sequence from [CCSDS 231.0-B-4](https://ccsds.org/Pubs/231x0b4e1.pdf);
+it does not establish CCSDS link interoperability. The exact codeword
+regression uses the 0-through-31 data and fixed parity fixture published
+in Labrador LDPC 1.2.1's encoder tests. Receiver regressions assert literal
+HDLC frame bytes across blocks and single-IQ-sample chunks for QPSK and
+O-QPSK. The longer-chunk tests cover 1600 and 16000 symbols/s.
+
+### Transmission boundaries
+
+PSK modulation accepts streaming bit slices. It retains the RRC filter and
+O-QPSK stagger state between calls, and its output length remains the number
+of symbols times samples per symbol. Ending a packet is a separate operation.
+
+At a packet boundary, `Tx::finish` emits the pending zero-input filter
+response before the daemon completes audio output and releases PTT. It
+processes `tap_count - 1 + ceil(stagger_samples)` input samples, enough to
+empty both the pulse-shaping filter and Q delay. It emits nothing before
+the first symbol or after a completed drain until new symbols arrive.
+The drain introduces no protocol bits, extra flags or receiver-only padding.
+
+The previous packet path stopped after the last symbol's input samples.
+That truncated the physical pulse response; a later transmission could expose
+the pending samples, making only the final frame disappear in a clean run.
+A literal 65-tap impulse response now checks the complete waveform and
+repeated bursts. Configured finite-packet tests check QPSK/O-QPSK with
+uncoded and Viterbi HDLC/FX.25/IL2P, plus O-QPSK DSSS, using default lead
+and tail settings with no subsequent transmission.
+
+### Quadrant ambiguity
+
+A QPSK Costas loop can lock at any of four quarter-turn phases.
+Receive composition evaluates the four fixed IQ rotations with independent
+demodulator and FEC/framing state. Rotation precedes O-QPSK alignment so
+exchanged I and Q components receive the appropriate timing treatment.
+All hypotheses use the same default recovery settings.
+
+A hypothesis only delivers frames after the existing protocol checks,
+including FCS. The daemon suppresses duplicate valid payloads through its
+existing frame emitter. Rejected hypotheses still contribute per-path
+failure observations, like AFSK diversity paths. This requires four PSK
+demodulators per configured PSK receive path; real-time cost is measured
+by the performance gate.
+
+Exact configured tests cover QPSK and O-QPSK at 1600 and 16000 symbols/s,
+all four rotations, and 1024-float and single-IQ-sample input chunks.
+They require one exact payload and reject a frame with a corrupted FCS.
+No differential encoding or transmitter wire-format change is introduced.
+
+### Viterbi decoder (optional FEC)
+
+Rate-1/2, constraint length K=7 convolutional code (64-state trellis).
+Same code as Voyager, widely used in amateur satellite work.
+
+- Generator polynomials: G1=0x79, G2=0x5B (octal 171, 133)
+- 64 states — trivial on CPU, also fits the GPU shader
+- Soft-input Viterbi using the demapper's confidence values
+- Puncturing for rate-3/4: delete every other parity bit
+
+The Viterbi sits between the demapper and L2. If FEC is disabled,
+the demapper's hard decisions go directly to L2.
+
+Live reception retains the 64 path metrics and a 35-row survivor ring
+across input chunks. Each received LLR pair advances the trellis and
+normalizes metrics against the best state. The first 35 pairs produce no
+output; thereafter each pair produces one bit from a traceback starting at
+the current best state. Empty chunks leave all decoder state unchanged.
+Memory use is independent of burst length.
+
+The complete-block decoder remains available for callers that know block
+boundaries. Live audio chunks are not codeword boundaries and never reset
+the streaming decoder. [Continuous Viterbi decoding](https://www.mathworks.com/help/comm/ref/vitdec.html)
+requires this state persistence and has an explicit traceback delay.
+
+Literal wire-vector tests require identical delayed bits for chunks of
+1, 7, 31 and 128 symbols, including empty calls between chunks. Configured
+QPSK and O-QPSK tests require exact FCS-validated frames at 1600 and 16000
+symbols/s, including single-IQ-sample chunks at the higher rate.
+
+## Audio crate: two paths
+
+The audio crate adapts between the I/Q modem and the physical audio
+interface.
+
+### Direct baseband path
+
+For radios with direct modulator/discriminator access, or SDR:
+
+```
+RX: audio device → I/Q samples → modem
+TX: modem → I/Q samples → audio device
+```
+
+If the sound card is stereo, I maps to left channel, Q to right.
+If the radio provides a complex baseband interface (SDR), this is
+native.
+
+### Audio passband path
+
+For standard sound cards and radio audio jacks:
+
+```
+RX: real audio → mix down with NCO at carrier freq → complex baseband → modem
+TX: modem → complex baseband → mix up with NCO → real audio
+```
+
+The carrier frequency is configurable (default ~1700 Hz for
+center of voice passband). The NCO (numerically controlled oscillator)
+is a simple sine/cosine pair.
+
+This is the same approach as V.26 QPSK over telephone lines.
+
+### Path selection
+
+The audio crate's channel config specifies which path:
+
+```kdl
+channel "vhf-psk" {
+    audio-in "hw:1,0"
+    audio-out "hw:1,0"
+    sample-rate 48000
+    modulation "qpsk-16k"
+    baseband "direct"     // or "audio-carrier" with carrier-freq 1700
+}
+```
+
+## Occupied bandwidth
+
+With RRC pulse shaping at rolloff alpha:
+
+```
+BW = symbol_rate × (1 + alpha)
+```
+
+At 16 kbaud:
+- alpha=0.25: BW = 20.0 kHz (fills the 20 kHz limit exactly)
+- alpha=0.20: BW = 19.2 kHz (small margin)
+- alpha=0.50: BW = 24.0 kHz (exceeds limit)
+
+The RRC filter is already implemented in the G3RUH modem. The same
+code serves here, operating on complex samples instead of real.
+
+## Implementation plan
+
+1. **IqSample type and complex RRC filter** — extend existing RRC to
+   operate on complex samples (apply independently to I and Q).
+
+2. **QPSK constellation mapper/demapper** — quadrant map, soft output.
+
+3. **Costas loop carrier recovery** — decision-directed PLL for phase
+   tracking.
+
+4. **Symbol timing recovery** — Mueller–Muller TED on corrected complex samples.
+
+5. **Viterbi decoder** — K=7 rate-1/2, 64-state trellis, soft input.
+   The existing GPU shader structure applies directly.
+
+6. **Audio carrier mixer** — NCO-based up/down conversion for the
+   audio passband path.
+
+7. **O-QPSK mode** — Q offset parameter in the timing recovery.
+
+8. **802.15.4 variant** — DSSS spreading/despreading on top of O-QPSK.
+
+## Relation to existing code
+
+- **RRC filter**: reuse `modem/src/g3ruh/rrc_filter.rs`, extend for
+  complex samples or run two instances (I and Q independently).
+- **Timing recovery**: decision-directed Mueller–Muller loop in the modem crate.
+- **Viterbi**: the GPU compute shader (`gpu/src/viterbi_scrambler.wgsl`)
+  is the wrong trellis (scrambler, not convolutional code), but the
+  dispatch structure applies. New shader for the K=7 convolutional code.
+- **Pipeline DAG**: the existing `modem/src/pipeline.rs` handles AFSK
+  fan-out. PSK would be a separate pipeline (different sample type),
+  but the spec-driven architecture applies.
+- **L2 framing**: all existing framers (HDLC, FX.25, IL2P, 802.15.4)
+  work unchanged — they consume bits, not samples.
+
+## Open questions
+
+- **Differential encoding**: QPSK has a 4-fold phase ambiguity. DQPSK
+  (differential QPSK) resolves this by encoding data in phase changes
+  rather than absolute phase. Adds ~2 dB SNR penalty. Alternative:
+  use a known sync word (like IL2P) for initial phase resolution.
+
+- **Preamble design**: the carrier PLL and symbol timing need a known
+  sequence to lock. A standard QPSK preamble is alternating symbols
+  (e.g., +1+j, -1-j, +1+j, ...) which gives both carrier and timing
+  transitions. Length depends on loop bandwidth.
+
+- **Interoperability**: there's no standard amateur QPSK mode at
+  16 kbaud. This would be a timberwolf-specific mode. Interop is only
+  with other timberwolf instances (or anything implementing the same
+  spec). This is fine for a private network.
+
+- **SDR integration**: if the radio is an SDR, the audio crate's
+  carrier mixer is redundant — the SDR provides I/Q natively. Support
+  both paths.

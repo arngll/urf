@@ -1,0 +1,90 @@
+// The KDL schema for a command definitions file, in the KDL Schema
+// language (kdl-org/kdl, SCHEMA-SPEC.md).  A definitions file is a
+// sequence of `command` nodes and `abbrev` nodes.
+//
+// Design: docs/design/command-definitions.md
+
+document {
+    info {
+        title "Command definitions" lang="en"
+        description "One command per node: its name with its least truncation, what it returns, its arguments and the constraints over them; and abbreviations."
+        author "Dan Cross"
+    }
+
+    node "command" {
+        // The name, with `*` at its least truncation: "l*ist"; no `*` means the whole name.
+        value { type "string"; min 1; max 1 }
+        prop "help" { type "string" }
+        prop "category" { type "string" }
+        // A type name, or #null for a command with no value.
+        prop "returns" {
+            type "string" "null"
+            enum "int" "word" "text" "station" "date" "msglist" "bool" "command"
+        }
+        prop "exits" { type "boolean" }
+        // The operation a call is bound to; the name in lower case when absent.
+        prop "bind" { type "string" }
+        children {
+            node "help" { max 1; value { type "string"; min 1; max 1 } }
+            node "args" {
+                max 1
+                children {
+                    node "param" { ref "(param)" }
+                    node "qual" { ref "(qual)" }
+                    node "exclusive" {
+                        children {
+                            node "qual" { ref "(qual)" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    node "abbrev" {
+        // The abbreviation and what it stands for: "SP" "send /personal".
+        value { type "string"; min 2; max 2 }
+    }
+
+    node "binds" {
+        // The command set the file binds: "BbsCommands".
+        value { type "string"; min 1; max 1 }
+    }
+
+    definitions {
+    // A positional parameter.
+    node "param" id="param" {
+        value { type "string"; min 1; max 1 }
+        prop "type" {
+            type "string"
+            enum "int" "word" "text" "station" "date" "msglist" "bool" "command"
+        }
+        prop "default" { type "string" "number" "boolean" }
+        prop "min" { type "number" }
+        prop "max" { type "number" }
+        prop "range" { type "string" }
+        prop "help" { type "string" }
+        children {
+            node "help" { max 1; value { type "string"; min 1; max 1 } }
+            node "values" { max 1; value { type "string"; min 1 } }
+            node "spcval" { value { type "string"; min 2; max 2 } }
+        }
+    }
+
+    // A qualifier, `/name` on the line, with its own least truncation.
+    node "qual" id="qual" {
+        value { type "string"; min 1; max 1 }
+        prop "type" {
+            type "string"
+            enum "int" "word" "text" "station" "date" "msglist" "bool" "command"
+        }
+        prop "default" { type "string" "number" "boolean" }
+        prop "range" { type "string" }
+        prop "help" { type "string" }
+        children {
+            node "help" { max 1; value { type "string"; min 1; max 1 } }
+            node "values" { max 1; value { type "string"; min 1 } }
+        }
+    }
+    }
+}

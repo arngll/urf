@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: ISC
+
+use twl2::il2p::{Il2pDecoder, Il2pFrame, TrailingCrc};
+use twl2::il2p_encode::il2p_encode;
+
+fn bytes(hex: &str) -> Vec<u8> {
+    hex.as_bytes()
+        .chunks_exact(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+        .collect()
+}
+
+fn receive(wire: &[u8]) -> (Vec<Il2pFrame>, usize) {
+    receive_with(wire, TrailingCrc::Absent)
+}
+
+fn receive_with(wire: &[u8], crc: TrailingCrc) -> (Vec<Il2pFrame>, usize) {
+    let mut decoder = Il2pDecoder::new(crc);
+    let mut frames = Vec::new();
+    let mut errors = 0;
+    for byte in wire {
+        for bit in (0..8).rev() {
+            match decoder.push_bit(byte & (1 << bit) != 0) {
+                Ok(Some(frame)) => frames.push(frame),
+                Ok(None) => {}
+                Err(_) => errors += 1,
+            }
+        }
+    }
+    (frames, errors)
+}
+
+const S_FRAME: &str = "f15e4826574d57f1d2a8f06af27bad23bdc0";
+const UI_FRAME: &str = "f15e486aea9cc20111fc141fda6ef25391bd";
+const I_FRAME: &str =
+    "f15e4826136d028cfefbe8aa942d6a3443353c699f0c755a38a17fa5dad8f6ea57373db12ab0de44a820d0";
+
+#[test]
+fn published_v06_s_ui_and_i_frames_reconstruct_complete_ax25_packets() {
+    for (wire, expected) in [
+        (S_FRAME, "968264888aaee4969668908a946f81"),
+        (UI_FRAME, "86a24040404060969668908a94ff03f0"),
+        (
+            I_FRAME,
+            "968264888aaee4969668908a9465b8cf303132333435363738",
+        ),
+    ] {
+        let (frames, errors) = receive(&bytes(wire));
+        assert_eq!(errors, 0, "{wire}");
+        assert_eq!(frames.len(), 1, "{wire}");
+        assert_eq!(frames[0].data.as_ref(), bytes(expected));
+        assert_eq!(frames[0].rs_corrections, 0);
+    }
+}
+
+#[test]
+fn each_header_symbol_is_corrected_before_descrambling() {
+    for index in 3..18 {
+        let mut wire = bytes(UI_FRAME);
+        wire[index] ^= 0x5a;
+        let (frames, errors) = receive(&wire);
+        assert_eq!(errors, 0, "symbol {index}");
+        assert_eq!(frames.len(), 1, "symbol {index}");
+        assert_eq!(
+            frames[0].data.as_ref(),
+            bytes("86a24040404060969668908a94ff03f0")
+        );
+        assert_eq!(frames[0].rs_corrections, 1);
+    }
+}
+
+#[test]
+fn transparent_transmit_header_matches_independent_polynomial_division() {
+    let packet = bytes("86a24040404060969668908a94ff0320");
+    let encoded = il2p_encode(&packet, TrailingCrc::Absent).unwrap();
+    assert_eq!(
+        &encoded[..18],
+        bytes("f15e480f70b36f43984826747de0ff8771f6")
+    );
+    let (frames, errors) = receive(&encoded);
+    assert_eq!(errors, 0);
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0].data.as_ref(), packet);
+    assert_eq!(frames[0].rs_corrections, 0);
+}
+
+#[test]
+fn invalid_transparent_headers_reject_and_resume_sync_hunting() {
+    for invalid in [
+        "f15e480f70b36f439848aebc97381dd3ca89",
+        "f15e480e6122baf25ce0ff87b859b7a16b5d",
+    ] {
+        let mut wire = bytes(invalid);
+        wire.extend(bytes(UI_FRAME));
+        let (frames, errors) = receive(&wire);
+        assert_eq!(errors, 1, "{invalid}");
+        assert_eq!(frames.len(), 1, "{invalid}");
+        assert_eq!(
+            frames[0].data.as_ref(),
+            bytes("86a24040404060969668908a94ff03f0")
+        );
+    }
+}
+
+const S_PACKET: &str = "968264888aaee4969668908a946f81";
+const UI_PACKET: &str = "86a24040404060969668908a94ff03f0";
+const I_PACKET: &str = "968264888aaee4969668908a9465b8cf303132333435363738";
+const S_FRAME_CRC: &str = "f15e4826574d57f1d2a8f06af27bad23bdc07f001d2b";
+const UI_FRAME_CRC: &str = "f15e486aea9cc20111fc141fda6ef25391bd476c5454";
+const I_FRAME_CRC: &str = "f15e4826136d028cfefbe8aa942d6a3443353c699f0c755a38a17fa5dad8f6ea57373db12ab0de44a820d01d5a2b38";
+
+#[test]
+fn published_v06_examples_decode_with_their_trailing_crc() {
+    for (wire, expected) in [
+        (S_FRAME_CRC, S_PACKET),
+        (UI_FRAME_CRC, UI_PACKET),
+        (I_FRAME_CRC, I_PACKET),
+    ] {
+        let (frames, errors) = receive_with(&bytes(wire), TrailingCrc::Present);
+        assert_eq!(errors, 0, "{wire}");
+        assert_eq!(frames.len(), 1, "{wire}");
+        assert_eq!(frames[0].data.as_ref(), bytes(expected));
+        assert_eq!(frames[0].rs_corrections, 0);
+    }
+}
+
+#[test]
+fn published_v06_examples_encode_byte_for_byte() {
+    for (packet, wire) in [
+        (S_PACKET, S_FRAME_CRC),
+        (UI_PACKET, UI_FRAME_CRC),
+        (I_PACKET, I_FRAME_CRC),
+    ] {
+        assert_eq!(
+            il2p_encode(&bytes(packet), TrailingCrc::Present).unwrap(),
+            bytes(wire),
+            "{packet}"
+        );
+    }
+}
+
+fn corrupt(wire: &str, edits: &[(usize, u8)]) -> Vec<u8> {
+    let mut wire = bytes(wire);
+    for &(index, value) in edits {
+        wire[index] = value;
+    }
+    wire
+}
+
+#[test]
+fn trailing_crc_decides_only_packets_that_needed_correction() {
+    let payload_error = (21, 0x00);
+    let crc_bit_error = (43, 0x5d);
+    let crc_word_error = (43, 0x1e);
+    for (edits, accepted) in [
+        (vec![crc_word_error], true),
+        (vec![payload_error, crc_bit_error], true),
+        (vec![payload_error, crc_word_error], false),
+    ] {
+        let (frames, errors) = receive_with(&corrupt(I_FRAME_CRC, &edits), TrailingCrc::Present);
+        let received: Vec<_> = frames.iter().map(|frame| frame.data.to_vec()).collect();
+        if accepted {
+            assert_eq!((received, errors), (vec![bytes(I_PACKET)], 0), "{edits:?}");
+        } else {
+            assert_eq!((received, errors), (vec![], 1), "{edits:?}");
+        }
+    }
+}
+
+// Reference encodings below come from tools/il2p-reference.c linked
+// against il2p-test commit 87145b8.
+const SIXBIT_PACKET: &str = "825a84408640e0969668908a946f03f06869";
+const SIXBIT_TYPE_1: &str =
+    "f15e4868f67e964ce8960051555a2541f88661c5a0fa9f619341a1e417ccb5403ac83c7700257f6c";
+const SIXBIT_TYPE_0: &str = "f15e480f70b36f43984826747d68376dbb9685c42413b4d7f42e67299d9d828622cdd3bb73bc8265077cbd27984cbe5c881e98f300257f6c";
+const L3_PACKET: &str = "968264888aaee4969668908a9465b8103132";
+const L3_TYPE_1: &str =
+    "f15e4826574d1395e3a0f468d1d0ceaf63663d7b84054079e47a0b794edb59434c543db81d1d625a";
+const L3_TYPE_0: &str = "f15e480f70b36f43984826747d68376dbb96904ea948a4b7c34307927e50b74ab629be0d6851f9b3d28c0cab02f87f54e2012d531d1d625a";
+const DAMA_PACKET: &str = "86a24040404060969668908a94ff03c341";
+const DAMA_TYPE_1: &str =
+    "f15e486aaef8b76d60d622632b00289287074ad515a89a42071f6a853d955356f580d5132b3613";
+const DAMA_TYPE_0: &str = "f15e480f70b36f43984826747de0774fab6c8175a09995d7f42e67299d9d821ff30a62df68bf7daffea4d82083bf43ff4d8e26132b3613";
+const LAYER_3_20_PACKET: &str = "968264888aaee4969668908a9465b8203132";
+const LAYER_3_20_TYPE_0: &str = "f15e480f70b36f43984826747d68376dbb96904ea948a4b7c34307927e50b74ab61a952adb98dcd32e70340f7272b03b75a822a4252b3854";
+
+#[test]
+fn reference_type_1_headers_decode_to_their_packets() {
+    for (wire, packet) in [
+        (SIXBIT_TYPE_1, SIXBIT_PACKET),
+        (L3_TYPE_1, L3_PACKET),
+        (DAMA_TYPE_1, DAMA_PACKET),
+    ] {
+        let (frames, errors) = receive_with(&bytes(wire), TrailingCrc::Present);
+        let received: Vec<_> = frames.iter().map(|frame| frame.data.to_vec()).collect();
+        assert_eq!((received, errors), (vec![bytes(packet)], 0), "{wire}");
+    }
+}
+
+#[test]
+fn headers_decoders_read_differently_go_untranslated() {
+    for (packet, wire) in [
+        (SIXBIT_PACKET, SIXBIT_TYPE_0),
+        (L3_PACKET, L3_TYPE_0),
+        (DAMA_PACKET, DAMA_TYPE_0),
+        (LAYER_3_20_PACKET, LAYER_3_20_TYPE_0),
+    ] {
+        assert_eq!(
+            il2p_encode(&bytes(packet), TrailingCrc::Present).unwrap(),
+            bytes(wire),
+            "{packet}"
+        );
+    }
+}
+
+// A 1% bit error channel damaged this packet's Type 0 header past its RS
+// code's reach; the correction differs from the sent header outside the
+// byte count.  il2p-test decodes it, relying on the trailing CRC.
+const MISCORRECTED_PACKET: &str = "8a92b4404040e6869c6ea240407950201fd66ffe7488062c963943c1971b91ee1cb1fbfe2dd6fdda1b267194d692d0015da103201f86f66e4f96b034c04b7fa2c120";
+const MISCORRECTED_HEADER: &str = "f15e484f70b36f431080446475e4bbc088308d8eb984cecb301f658422761ad9a69afd7f234bef87be12b42147132c49270d4ef9161461f9989fae147e4f0102765f8ac8e9487c7f3a5604d94811ddfe66fe5bb680bbe037dc33098ca5f091e5278772f12513711d";
+
+#[test]
+fn trailing_crc_confirms_headers_corrected_outside_the_byte_count() {
+    let wire = bytes(MISCORRECTED_HEADER);
+    let (frames, _) = receive_with(&wire, TrailingCrc::Present);
+    let received: Vec<_> = frames.iter().map(|frame| frame.data.to_vec()).collect();
+    assert_eq!(received, vec![bytes(MISCORRECTED_PACKET)]);
+    assert_eq!(receive_with(&wire, TrailingCrc::Absent).0.len(), 0);
+}

@@ -1,0 +1,320 @@
+// SPDX-License-Identifier: MIT
+
+use crate::types::config::services::{Address, ServicesConfig, TcpBinding};
+use crate::types::config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security};
+use crate::types::station;
+
+pub fn summary(sc: &station::Config) -> Vec<String> {
+    let mut out = station_lines(sc);
+    if let Some(svc) = &sc.services {
+        out.extend(listener_lines(svc));
+        if let Some(mail) = &svc.bbs {
+            out.extend(bbs_lines(mail));
+        }
+    }
+    if let Some(mail) = sc.mail() {
+        out.extend(mail.forward_remotes.iter().filter(|p| p.enabled).map(partner));
+    }
+    if let Some(svc) = &sc.services {
+        out.extend(program_lines(svc));
+    }
+    if let Some(aprs) = sc.aprs() {
+        out.push(format!("aprs: at {}", aprs.address));
+    }
+    if let Some(isp) = &sc.isp {
+        out.push(isp_line(isp));
+    }
+    if sc.services.as_ref().is_some_and(|s| s.upnp.is_some()) {
+        out.push("upnp: on".to_string());
+    }
+    out
+}
+
+fn station_lines(sc: &station::Config) -> Vec<String> {
+    let mut out = vec![format!("station: {}", sc.station.id)];
+    out.push(match &sc.tnc {
+        Some(tnc) => format!("tnc: {}", tnc.address),
+        None => "tnc: not attached".to_string(),
+    });
+    if let Some(sessions) = &sc.sessions {
+        out.push(format!("sessions: {}", sessions.address));
+    }
+    if let Some(daemon) = &sc.daemon {
+        out.push(format!("daemon: {}", daemon.address));
+    }
+    match &sc.tls {
+        Some(crate::types::config::Tls::SelfSigned) => {
+            out.push("tls: self-signed certificate".to_string());
+        }
+        Some(crate::types::config::Tls::Pem { cert, key }) => {
+            out.push(format!("tls: {} with key {}", cert.display(), key.display()));
+        }
+        None => {}
+    }
+    out.extend(password_hash(&sc.station.password_hash));
+    out
+}
+
+fn password_hash(params: &crate::identity::Params) -> Option<String> {
+    (*params != crate::identity::Params::DEFAULT).then(|| {
+        format!(
+            "password_hash: memory_kib {}, passes {}, lanes {}",
+            params.m_cost(),
+            params.t_cost(),
+            params.p_cost()
+        )
+    })
+}
+
+fn bound(name: &str, tcp: Option<&[TcpBinding]>) -> Option<String> {
+    tcp.map(|tcp| format!("{name}: {}", bindings(tcp)))
+}
+
+fn listener_lines(svc: &ServicesConfig) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(node) = &svc.node {
+        out.push(format!("node: answers at {}", addresses(&node.address)));
+    }
+    out.extend(
+        [
+            bound("telnet", svc.telnet.as_ref().map(|s| &*s.tcp)),
+            bound("ssh", svc.ssh.as_ref().map(|s| &*s.tcp)),
+            bound("http", svc.http.as_ref().map(|s| &*s.tcp)),
+            bound("finger", svc.finger.as_ref().map(|s| &*s.tcp)),
+        ]
+        .into_iter()
+        .flatten(),
+    );
+    out
+}
+
+fn bbs_lines(mail: &MailConfig) -> Vec<String> {
+    let mut out = Vec::new();
+    if !mail.address.is_empty() {
+        out.push(format!("bbs: answers at {}", addresses(&mail.address)));
+    }
+    out.extend(
+        [
+            bound("smtp", mail.listeners.smtp.as_ref().map(|s| &*s.tcp)),
+            bound("pop3", mail.listeners.pop3.as_ref().map(|s| &*s.tcp)),
+            bound("nntp", mail.listeners.nntp.as_ref().map(|s| &*s.tcp)),
+            bound("imap", mail.listeners.imap.as_ref().map(|s| &*s.tcp)),
+        ]
+        .into_iter()
+        .flatten(),
+    );
+    if let Some(ftp) = &mail.listeners.ftp {
+        let (lo, hi) = ftp.passive_ports;
+        out.push(format!("ftp: {} (passive {lo}-{hi})", bindings(&ftp.tcp)));
+    }
+    if let Some(abtp) = &mail.abtp {
+        out.push(format!("abtp: answers at {}", addresses(&abtp.address)));
+    }
+    out
+}
+
+fn program_lines(svc: &ServicesConfig) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(chat) = &svc.chat {
+        out.push(format!("chat: answers at {}", addresses(&chat.address)));
+    }
+    if let Some(convers) = &svc.convers {
+        let where_at = if convers.address.is_empty() {
+            "the node prompt".to_owned()
+        } else {
+            addresses(&convers.address)
+        };
+        out.push(format!("convers: answers at {where_at}"));
+    }
+    out.extend(bound("relay", svc.relay.as_ref().map(|s| &*s.tcp)));
+    for spawn in &svc.spawn {
+        let command = std::iter::once(spawn.program.to_string())
+            .chain(spawn.args.iter().map(|arg| arg.to_string_lossy().into_owned()))
+            .collect::<Vec<_>>()
+            .join(" ");
+        out.push(format!(
+            "spawn {}: {command}, answers at {}",
+            spawn.name,
+            addresses(&spawn.address)
+        ));
+    }
+    for beacon in &svc.beacons {
+        let from = beacon.from.as_ref().map_or_else(String::new, |call| format!(" as {call}"));
+        let on = if beacon.ports.is_empty() {
+            "every port".to_owned()
+        } else {
+            format!("port {}", beacon.ports.join(", "))
+        };
+        out.push(format!(
+            "beacon {}: to {}{from} on {on} every {}",
+            beacon.name,
+            beacon.to,
+            crate::types::duration::friendly(beacon.every)
+        ));
+    }
+    out
+}
+
+fn isp_line(isp: &crate::types::config::IspConfig) -> String {
+    let mut parts = Vec::new();
+    if let Some(smtp) = &isp.smtp {
+        parts.push(format!("smtp {}:{} ({})", smtp.host, smtp.port, security(smtp.security)));
+    }
+    if let Some(pop3) = &isp.pop3 {
+        parts.push(format!("pop3 {}:{} ({})", pop3.host, pop3.port, security(pop3.security)));
+    }
+    format!("isp: {}", parts.join(", "))
+}
+
+fn bindings(tcp: &[TcpBinding]) -> String {
+    tcp.iter()
+        .map(|b| match &b.tls {
+            Some(_) => format!("{} (tls)", b.addr),
+            None => b.addr.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn addresses(address: &[Address]) -> String {
+    address.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+}
+
+fn partner(p: &ForwardRemoteConfig) -> String {
+    let id = &p.id;
+    let protocol = match &p.abtp {
+        Some(abtp) => match &abtp.id {
+            Some(call) => format!("ABTP at {call}"),
+            None => "ABTP".to_string(),
+        },
+        None => "FBB".to_string(),
+    };
+    let via = match &p.via {
+        ForwardVia::Netrom => "NET/ROM".to_string(),
+        ForwardVia::Ax25 { port, via } if via.is_empty() => format!("AX.25 port {port}"),
+        ForwardVia::Ax25 { port, via } => format!(
+            "AX.25 port {port} via {}",
+            via.iter().map(ToString::to_string).collect::<Vec<_>>().join(",")
+        ),
+    };
+    let timer = match p.fwd_interval {
+        Some(interval) => format!("every {}", crate::types::duration::friendly(interval)),
+        None => "on no timer".to_owned(),
+    };
+    format!("forward: {id} {timer} by {protocol} over {via}")
+}
+
+fn security(s: Security) -> &'static str {
+    match s {
+        Security::None => "plain",
+        Security::StartTls => "starttls",
+        Security::Tls => "tls",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::parse_kdl_station_config;
+
+    fn lines(kdl: &str) -> Vec<String> {
+        summary(&parse_kdl_station_config(kdl).unwrap().into_config())
+    }
+
+    #[test]
+    fn the_summary_names_everything_that_would_run() {
+        let got = lines(
+            r#"
+station {
+    id "N7LEM"
+}
+tls {
+    auto_cert #true
+}
+tnc {
+    address url "http://127.0.0.1:9100"
+}
+services {
+    aprs { address url "http://127.0.0.1:60053" }
+    node { address netrom "LEM" quality=200 }
+    upnp {}
+    telnet { address tcp "127.0.0.1" 8010; address tcp "::1" 8010 }
+    ssh { address tcp "*" 8022 }
+    http { address tcp "*" 8080 }
+    finger { address tcp "127.0.0.1" 79 }
+    bbs {
+        address ax25 "N7LEM-1"
+        address netrom "LEMBBS" quality=200
+        smtp { address tcp "127.0.0.1" 2525 }
+        ftp { address tcp "127.0.0.1" 2121; passive_ports 50000 50100 }
+        abtp { address ax25 "N7LEM-3" }
+        forward_remote {
+            id "VK2DOT"
+            fwd_interval 600
+            ax25 port="vhf0"
+            abtp password="s3cret" id="VK2DOT-3"
+        }
+        forward_remote {
+            id "W1AW"
+        }
+    }
+    chat {
+        address ax25 "N7LEM-2"
+        address netrom "LEMCHT" quality=255
+    }
+    convers {
+        channel "wx" 3
+    }
+    relay { address tcp "127.0.0.1" 8772 }
+    spawn "WX" {
+        command "/usr/local/bin/wx" "--raw"
+        address ax25 "N7LEM-4"
+    }
+}
+isp {
+    smtp_host "smtp.example.net"
+    smtp_port 587
+    pop3_host "pop.example.net"
+    pop3_port 995
+    account_name "n7lem"
+}
+"#,
+        );
+        assert_eq!(
+            got,
+            [
+                "station: N7LEM",
+                "tnc: http://127.0.0.1:9100",
+                "tls: self-signed certificate",
+                "node: answers at LEM (quality 200)",
+                "telnet: 127.0.0.1:8010, [::1]:8010",
+                "ssh: [::]:8022",
+                "http: [::]:8080",
+                "finger: 127.0.0.1:79",
+                "bbs: answers at N7LEM-1, LEMBBS (quality 200)",
+                "smtp: 127.0.0.1:2525",
+                "ftp: 127.0.0.1:2121 (passive 50000-50100)",
+                "abtp: answers at N7LEM-3",
+                "forward: VK2DOT every 10m by ABTP at VK2DOT-3 over AX.25 port vhf0",
+                "forward: W1AW every 1h by FBB over NET/ROM",
+                "chat: answers at N7LEM-2, LEMCHT (quality 255)",
+                "convers: answers at the node prompt",
+                "relay: 127.0.0.1:8772",
+                "spawn WX: /usr/local/bin/wx --raw, answers at N7LEM-4",
+                "aprs: at http://127.0.0.1:60053",
+                "isp: smtp smtp.example.net:587 (starttls), pop3 pop.example.net:995 (tls)",
+                "upnp: on",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_daemon_config_summarises_its_own_sections() {
+        let got = lines(
+            r#"
+station { id "N7LEM" }
+"#,
+        );
+        assert_eq!(got, ["station: N7LEM", "tnc: not attached"]);
+    }
+}

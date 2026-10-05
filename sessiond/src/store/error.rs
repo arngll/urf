@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT
+
+//! Uniform error type for all store operations.
+
+use std::io;
+
+use crate::types::message;
+
+/// Uniform error type for all store operations.
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    /// An IO error occurred during a file or network operation.
+    #[error("IO error: {0}")]
+    Io(#[from] io::Error),
+
+    /// A database-level error (SQLite, etc.).
+    #[error("database: {0}")]
+    Database(#[from] rusqlite::Error),
+
+    #[error("the store's thread is gone")]
+    Gone,
+
+    #[error("message {0} not found")]
+    NotFound(message::Id),
+
+    #[error("message {id} has no attachment {index}")]
+    NoAttachment { id: message::Id, index: usize },
+
+    #[error("next id {wanted} is not past the highest id in use, {max}")]
+    NextIdTaken { wanted: message::Id, max: message::Id },
+
+    #[error("message {0} has no BID")]
+    NoBid(message::Id),
+
+    /// A message with this BID is already known.
+    #[error("duplicate BID: {0}")]
+    DuplicateBid(message::Bid),
+}
+
+pub(crate) fn corrupt(what: String) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, what.into())
+}

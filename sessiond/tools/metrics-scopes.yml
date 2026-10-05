@@ -1,0 +1,52 @@
+id: function
+language: Rust
+rule:
+  any:
+    - kind: function_item
+    - kind: function_signature_item
+      inside:
+        kind: trait_item
+        stopBy: end
+  has:
+    field: name
+    pattern: $NAME
+---
+id: module
+language: Rust
+rule:
+  kind: mod_item
+  has:
+    field: name
+    pattern: $NAME
+---
+id: trait
+language: Rust
+rule:
+  kind: trait_item
+  has:
+    field: name
+    pattern: $NAME
+---
+id: impl
+language: Rust
+rule:
+  kind: impl_item
+  has:
+    field: type
+    pattern: $SELF
+  not:
+    has:
+      field: trait
+      pattern: $TRAIT
+---
+id: trait_impl
+language: Rust
+rule:
+  kind: impl_item
+  all:
+    - has:
+        field: type
+        pattern: $SELF
+    - has:
+        field: trait
+        pattern: $TRAIT

@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: MIT
+
+//! The Aprs service noded speaks to, over the task's handle.
+
+use tonic::{Request, Response, Status};
+use uaprsd::pb;
+use uaprsd::pb::aprs_server::{Aprs, AprsServer};
+
+use crate::task::Handle;
+
+pub(crate) struct Service {
+    handle: Handle,
+}
+
+impl Service {
+    pub(crate) fn server(handle: Handle) -> AprsServer<Self> {
+        AprsServer::new(Self { handle })
+    }
+}
+
+fn gone(_: crate::task::Gone) -> Status {
+    Status::unavailable("the APRS task is gone")
+}
+
+#[tonic::async_trait]
+impl Aprs for Service {
+    async fn stations(
+        &self,
+        _: Request<pb::StationsRequest>,
+    ) -> Result<Response<pb::StationsReply>, Status> {
+        let stations = self.handle.stations().await.map_err(gone)?;
+        Ok(Response::new(pb::StationsReply {
+            stations: stations.iter().map(pb::StationRecord::from).collect(),
+        }))
+    }
+
+    async fn station(
+        &self,
+        request: Request<pb::StationRequest>,
+    ) -> Result<Response<pb::StationReply>, Status> {
+        let station = self.handle.station(&request.into_inner().call).await.map_err(gone)?;
+        Ok(Response::new(pb::StationReply {
+            station: station.as_ref().map(pb::StationRecord::from),
+        }))
+    }
+
+    async fn messages_pending(
+        &self,
+        _: Request<pb::MessagesPendingRequest>,
+    ) -> Result<Response<pb::MessagesPendingReply>, Status> {
+        let pending = self.handle.messages_pending().await.map_err(gone)?;
+        Ok(Response::new(pb::MessagesPendingReply { pending: pending as u64 }))
+    }
+
+    async fn send_message(
+        &self,
+        request: Request<pb::SendMessageRequest>,
+    ) -> Result<Response<pb::SendMessageReply>, Status> {
+        let pb::SendMessageRequest { addressee, text } = request.into_inner();
+        let number = self.handle.send_message(addressee, text).await.map_err(gone)?;
+        Ok(Response::new(pb::SendMessageReply { number }))
+    }
+}

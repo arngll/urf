@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: MIT
+
+//! Hierarchical addresses: the areas an @BBS names, widest first.
+//!
+//! Design: [mail-routing](/docs/design/mail-routing.md)
+
+pub(crate) mod tables;
+
+const WORLD: &str = "WW";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Address {
+    elements: Vec<String>,
+    local: bool,
+}
+
+enum Names {
+    World,
+    Continent(String),
+    Country(String),
+    List,
+}
+
+fn names(area: &str, four_char_continents: bool) -> Names {
+    if area == WORLD || area == "WWW" {
+        return Names::World;
+    }
+    if let Some(continent) = continent_named(area, four_char_continents) {
+        return Names::Continent(continent);
+    }
+    match tables::continent_of(area).and_then(|two| continent_named(two, four_char_continents)) {
+        Some(continent) => Names::Country(continent),
+        None => Names::List,
+    }
+}
+
+fn continent_named(area: &str, four_char_continents: bool) -> Option<String> {
+    tables::CONTINENTS.iter().find(|continent| continent.four == area || continent.two == area).map(
+        |continent| if four_char_continents { continent.four } else { continent.two }.to_owned(),
+    )
+}
+
+fn areas(text: &str) -> Vec<String> {
+    text.split('.')
+        .map(|area| area.trim().to_ascii_uppercase())
+        .filter(|area| !area.is_empty())
+        .collect()
+}
+
+impl Address {
+    pub(crate) fn world() -> Self {
+        Self { elements: vec![WORLD.to_owned()], local: false }
+    }
+
+    pub(crate) fn of_message(at: &str, four_char_continents: bool) -> Option<Self> {
+        let mut said = areas(at);
+        let last = said.pop()?;
+        let (widest, local) = match names(&last, four_char_continents) {
+            Names::World => (Vec::new(), false),
+            Names::Continent(continent) => (vec![continent], false),
+            Names::Country(continent) => (vec![continent, last], false),
+            Names::List => (vec![last], true),
+        };
+        Some(Self::of(said, widest, local))
+    }
+
+    pub(crate) fn of_route(text: &str, four_char_continents: bool) -> Option<Self> {
+        let mut said = areas(text);
+        let last = said.pop()?;
+        let widest = match names(&last, four_char_continents) {
+            Names::World => Vec::new(),
+            Names::Continent(continent) => vec![continent],
+            Names::Country(continent) => vec![continent, last],
+            Names::List => vec![last],
+        };
+        Some(Self::of(said, widest, false))
+    }
+
+    fn of(said: Vec<String>, widest: Vec<String>, local: bool) -> Self {
+        let mut elements = Vec::with_capacity(said.len() + widest.len() + 1);
+        if !local {
+            elements.push(WORLD.to_owned());
+        }
+        elements.extend(widest);
+        elements.extend(said.into_iter().rev());
+        Self { elements, local }
+    }
+
+    pub(crate) fn elements(&self) -> &[String] {
+        &self.elements
+    }
+
+    pub(crate) fn at_bbs(&self) -> &str {
+        self.elements.last().map_or("", String::as_str)
+    }
+
+    pub(crate) fn is_local(&self) -> bool {
+        self.local
+    }
+
+    pub(crate) fn covers(&self, other: &Self) -> bool {
+        self.elements.len() <= other.elements.len()
+            && self.elements.iter().zip(&other.elements).all(|(ours, theirs)| ours == theirs)
+    }
+}
+
+impl std::fmt::Display for Address {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let areas = self.elements.iter().skip(usize::from(!self.local)).rev();
+        for (n, area) in areas.enumerate() {
+            if n > 0 {
+                f.write_str(".")?;
+            }
+            f.write_str(area)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn elements(at: &str, four_char_continents: bool) -> Vec<String> {
+        Address::of_message(at, four_char_continents).unwrap().elements().to_vec()
+    }
+
+    fn route(text: &str) -> Address {
+        Address::of_route(text, false).unwrap()
+    }
+
+    #[test]
+    fn an_address_that_names_a_country_or_a_continent_reaches_the_world() {
+        assert_eq!(
+            elements("VK2DOT.NSW.AUS", false),
+            ["WW", "OC", "AUS", "NSW", "VK2DOT"],
+            "AUS is a country, and its continent and the world complete it"
+        );
+        assert_eq!(
+            elements("VK2DOT.NSW.AUS.OC", false),
+            ["WW", "OC", "AUS", "NSW", "VK2DOT"],
+            "the same address, said in full but for the world"
+        );
+        assert_eq!(elements("GBR", false), ["WW", "EU", "GBR"]);
+        assert_eq!(elements("WW", false), ["WW"]);
+        assert_eq!(elements("ALL.WWW", false), ["WW", "ALL"], "WWW is the world by another name");
+        assert_eq!(Address::of_message("", false), None, "no BBS is no address");
+    }
+
+    #[test]
+    fn a_continent_is_said_the_way_the_operator_asks() {
+        assert_eq!(elements("N7LEM.#AZ.USA.NOAM", false), ["WW", "NA", "USA", "#AZ", "N7LEM"]);
+        assert_eq!(elements("N7LEM.#AZ.USA.NOAM", true), ["WW", "NOAM", "USA", "#AZ", "N7LEM"]);
+        assert_eq!(
+            elements("N7LEM.#AZ.USA", true),
+            ["WW", "NOAM", "USA", "#AZ", "N7LEM"],
+            "the country's continent in the same form"
+        );
+        assert_eq!(
+            Address::of_route("USA.NA", true).unwrap().elements(),
+            ["WW", "NOAM", "USA"],
+            "a route says its continent that way too"
+        );
+    }
+
+    #[test]
+    fn an_address_no_table_knows_is_a_local_distribution_list() {
+        let local = Address::of_message("#DEUTSCH", false).unwrap();
+        assert_eq!(local.elements(), ["#DEUTSCH"]);
+        assert_eq!(local.at_bbs(), "#DEUTSCH");
+        assert!(local.is_local());
+
+        let known = Address::of_message("VK2DOT.NSW.AUS", false).unwrap();
+        assert_eq!(known.at_bbs(), "VK2DOT");
+        assert!(!known.is_local());
+    }
+
+    #[test]
+    fn an_address_covers_what_is_under_it() {
+        let europe = route("EU");
+        let britain = route("GBR.EU");
+        let box_23 = route("#23.GBR.EU");
+        let germany = route("DEU.EU");
+
+        assert!(europe.covers(&box_23), "a box in Britain is in Europe");
+        assert!(europe.covers(&britain));
+        assert!(britain.covers(&box_23));
+        assert!(europe.covers(&europe), "an area holds itself");
+        assert!(!britain.covers(&europe), "Europe is not in Britain");
+        assert!(!germany.covers(&britain));
+        assert!(!britain.covers(&germany));
+
+        let list = Address::of_message("#DEUTSCH", false).unwrap();
+        assert!(!europe.covers(&list), "a local list says nowhere it is, so no area holds it");
+    }
+
+    #[test]
+    fn an_address_is_written_most_specific_first_without_the_world() {
+        assert_eq!(route("AB8PA.MI.USA.NA").to_string(), "AB8PA.MI.USA.NA");
+        assert_eq!(
+            Address::of_route("AB8PA.MI.USA", true).unwrap().to_string(),
+            "AB8PA.MI.USA.NOAM"
+        );
+        assert_eq!(route("WW").to_string(), "");
+    }
+
+    #[test]
+    fn a_route_is_read_under_the_world_however_it_is_written() {
+        assert_eq!(route("GBR.EU").elements(), ["WW", "EU", "GBR"]);
+        assert_eq!(route("EU").elements(), ["WW", "EU"]);
+        assert_eq!(
+            route("GBR").elements(),
+            ["WW", "EU", "GBR"],
+            "a route that names a country names its continent too"
+        );
+        assert_eq!(
+            route("GBR.EU.WW").elements(),
+            ["WW", "EU", "GBR"],
+            "a route that says the world says it once"
+        );
+        assert_eq!(route("ww").elements(), ["WW"]);
+        assert_eq!(route(" GBR . EU ").elements(), ["WW", "EU", "GBR"]);
+        assert_eq!(Address::of_route("", false), None);
+    }
+}

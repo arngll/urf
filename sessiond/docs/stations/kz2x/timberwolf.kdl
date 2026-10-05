@@ -1,0 +1,49 @@
+// KZ2X — the software modem.
+//
+// Two radios, each on a DigiRig Mobile: the interface presents one
+// USB sound card and one USB serial port, and PTT is RTS on that
+// serial port.  The SignaLinks this replaced keyed on VOX, which is
+// why the tx-delay below is nothing like the 213 ms default: a rig
+// keyed over RTS needs only enough lead to open the transmitter.
+//
+// Check the device names against `arecord -l` and `ls /dev/serial/by-id/`
+// on the machine: a DigiRig enumerates in whatever order it is
+// plugged in, so name it by its by-id path rather than /dev/ttyUSB0.
+
+server {
+    listen {
+        unix "/run/timberwolf/modem.sock"
+    }
+}
+
+// 2 m, 145.090 MHz — the node's packet channel.
+channel "2m" {
+    device "hw:CARD=Device,DEV=0"
+    sample-rate 48000
+    modulation {
+        afsk1200
+    }
+    ptt {
+        serial-rts "/dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_2m-if00-port0"
+    }
+    tx-delay "120ms"
+    tx-tail "30ms"
+    framing "hdlc" "fx25" "il2p"
+}
+
+// 2 m, 144.390 MHz — APRS.  One framing: everything on the national
+// APRS channel is plain HDLC, and offering FX.25 or IL2P here would
+// only spend air time.
+channel "aprs" {
+    device "hw:CARD=Device_1,DEV=0"
+    sample-rate 48000
+    modulation {
+        afsk1200
+    }
+    ptt {
+        serial-rts "/dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_aprs-if00-port0"
+    }
+    tx-delay "120ms"
+    tx-tail "30ms"
+    framing "hdlc"
+}

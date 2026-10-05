@@ -1,0 +1,203 @@
+binds "BbsCommands"
+command "b*ye" category="BBS" help="Disconnect" exits=#true
+command "qui*t" category="BBS" help="Disconnect" bind="bye" exits=#true
+command "ex*it" category="BBS" help="Disconnect" bind="bye" exits=#true
+command "node" category="BBS" help="Return to the node"
+command "ch*at" category="BBS" help="Go to chat"
+command "o*perator" category="BBS" help="Ask for a person" returns="text"
+command "v*ersion" category="BBS" help="Software version" returns="text"
+command "u*sers" category="BBS" help="Active sessions" returns="text"
+command "s*end" category="Mail" bind="send" {
+    help "Send a message: personal to a station, a bulletin to a category, or traffic"
+    args {
+        param "to" type="word" help="The station, or the bulletin category"
+        param "route" type="text" min=0 help="@ bbs"
+        exclusive {
+            qual "p*ersonal" type="bool" default=#true
+            qual "b*ulletin" type="bool" default=#false
+            qual "t*raffic" type="bool" default=#false
+        }
+    }
+}
+abbrev "SP" "send /personal"
+abbrev "SB" "send /bulletin"
+abbrev "ST" "send /traffic"
+command "reply" category="Mail" help="Reply to a message" returns="text" {
+    args {
+        param "which" type="msglist" help="The message to reply to"
+    }
+}
+command "copy" category="Mail" help="Copy messages to another station" returns="text" {
+    args {
+        param "which" type="msglist" help="The messages to copy"
+        param "call" type="station" help="The station to copy them to"
+    }
+}
+abbrev "SR" "reply"
+abbrev "SC" "copy"
+command "r*ead" category="Mail" help="Read messages" returns="text" {
+    args {
+        param "which" type="msglist" max=16 help="Which messages: numbers, or a selection"
+    }
+}
+command "k*ill" category="Mail" help="Kill messages" returns="text" {
+    args {
+        param "which" type="msglist" max=16 help="Which messages: numbers, or a selection"
+    }
+}
+command "unk*ill" category="Mail" help="Restore killed messages" returns="text" {
+    args {
+        param "which" type="msglist" max=16 help="Which messages: numbers, or a selection"
+    }
+}
+command "deliv*ered" category="Mail" help="Mark traffic delivered" returns="text" {
+    args {
+        param "which" type="msglist" max=16 help="Which messages: numbers, or a selection"
+    }
+}
+command "l*ist" category="Mail" help="List messages" returns="msglist" {
+    args {
+        param "which" type="msglist" min=0 help="Which messages; those since your last listing when not given"
+        qual "r*everse" type="bool" default=#false help="Newest first"
+        qual "l*ast" type="int" help="Only the last so many"
+        qual "to" type="station" help="Only messages to a station"
+        qual "f*rom" type="station" help="Only messages from a station"
+        qual "a*t" type="word" help="Only messages for a BBS"
+        exclusive {
+            qual "p*ersonal" type="bool" default=#false help="Only personal messages"
+            qual "b*ulletin" type="word" min=0 help="Only bulletins, of one category when named"
+            qual "t*raffic" type="bool" default=#false help="Only traffic"
+        }
+    }
+}
+command "lc" category="Mail" help="List the bulletin categories on offer" bind="categories" returns="text"
+abbrev "LR" "list /reverse"
+abbrev "LP" "list /personal"
+abbrev "LT" "list /traffic"
+abbrev "LB" "list /bulletin"
+abbrev "LL" "list /last"
+abbrev "L>" "list /to"
+abbrev "L<" "list /from"
+abbrev "L@" "list /at"
+abbrev "LM" "list [mine]"
+abbrev "LN" "list [status N]"
+abbrev "LY" "list [status Y]"
+abbrev "LF" "list [status F]"
+abbrev "LD" "list [status D]"
+abbrev "LH" "list [status H]"
+abbrev "LK" "list [status K]"
+abbrev "RM" "read [and [mine] [status N]]"
+abbrev "KM" "kill [and [mine] [status Y]]"
+command "all" category="Selections" help="Every message you may see" bind="select-all" returns="msglist"
+command "new" category="Selections" help="Messages since the last listing" bind="select-new" returns="msglist"
+command "mine" category="Selections" help="Messages to you" bind="select-mine" returns="msglist"
+command "last" category="Selections" help="The last so many of a selection" returns="msglist" {
+    args {
+        param "n" type="int" range="1..1000"
+        param "of" type="msglist" default="[all]"
+    }
+}
+command "older" category="Selections" help="Messages older than so many days" returns="msglist" {
+    args {
+        param "days" type="int" range="1..36500"
+    }
+}
+command "since" category="Selections" help="Messages on or after a date" returns="msglist" {
+    args {
+        param "date" type="date"
+    }
+}
+command "date" category="Selections" help="Today, or so many days from it" returns="date" {
+    args {
+        param "days" type="int" default=0 range="-36500..36500"
+    }
+}
+command "from" category="Selections" help="Messages from a station" returns="msglist" {
+    args {
+        param "call" type="station"
+    }
+}
+command "to" category="Selections" help="Messages to a station" returns="msglist" {
+    args {
+        param "call" type="station"
+    }
+}
+command "at" category="Selections" help="Messages for a BBS" returns="msglist" {
+    args {
+        param "bbs" type="word"
+    }
+}
+command "personal" category="Selections" help="Personal messages" returns="msglist"
+command "traffic" category="Selections" help="Traffic" returns="msglist"
+command "status" category="Selections" help="Messages in a status: N unread, Y read, F forwarded, H held, K killed, D delivered" returns="msglist" {
+    args {
+        param "code" type="word" {
+            values "N" "Y" "F" "H" "K" "D" "n" "y" "f" "h" "k" "d"
+        }
+    }
+}
+command "bul*letins" category="Selections" help="Bulletins, of one category when given" returns="msglist" {
+    args {
+        param "category" type="word" min=0
+    }
+}
+command "and" category="Selections" help="Messages in both selections" returns="msglist" {
+    args {
+        param "a" type="msglist"
+        param "b" type="msglist"
+    }
+}
+command "or" category="Selections" help="Messages in either selection" returns="msglist" {
+    args {
+        param "a" type="msglist"
+        param "b" type="msglist"
+    }
+}
+command "not" category="Selections" help="Messages outside a selection" returns="msglist" {
+    args {
+        param "a" type="msglist"
+    }
+}
+command "n*ame" category="Profile" help="Show or set your name" returns="text" {
+    args {
+        param "name" type="text" min=0
+    }
+}
+command "ho*mebbs" category="Profile" help="Show or set your home BBS" returns="text" {
+    args {
+        param "bbs" type="word" min=0
+    }
+}
+command "q*th" category="Profile" help="Show or set your QTH" returns="text" {
+    args {
+        param "location" type="text" min=0
+    }
+}
+command "z*ip" category="Profile" help="Show or set your postal code" returns="text" {
+    args {
+        param "code" type="word" min=0
+    }
+}
+command "pa*ssword" category="Profile" help="Set your password" returns="text" {
+    args {
+        param "password" type="text"
+    }
+}
+command "pr*ofile" category="Profile" help="View your profile" returns="text"
+command "i*nfo" category="Profile" help="Look a station up in the White Pages" returns="text" {
+    args {
+        param "call" type="station" min=0 help="The station to look up"
+        qual "a*t" type="word" help="Stations whose home BBS is this one"
+        qual "z*ip" type="word" help="Stations in this postal code"
+        qual "h*ome" type="word" help="Stations whose home BBS is in this area"
+    }
+}
+abbrev "I@" "info /at"
+abbrev "IZ" "info /zip"
+abbrev "IH" "info /home"
+command "dd" category="Files" help="DIDADIT download" bind="download" returns="text" {
+    args {
+        param "file" type="word"
+    }
+}
+command "ddu" category="Files" help="DIDADIT upload" bind="upload" returns="text"

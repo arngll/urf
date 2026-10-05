@@ -1,0 +1,65 @@
+// Timberwolf packet radio modem daemon — example configuration.
+//
+// Copy to /etc/timberwolf/config.kdl and adjust for your station.
+
+server {
+    listen {
+        // TCP listener for remote clients (e.g. grpcurl).
+        tcp "127.0.0.1" 50051
+        // Unix domain socket for local clients (preferred).
+        unix "/run/timberwolf/modem.sock"
+    }
+    // Uncomment to enable TLS (required for non-localhost TCP).
+    // tls {
+    //     cert "/etc/timberwolf/server.crt"
+    //     key "/etc/timberwolf/server.key"
+    //     // Uncomment for mutual TLS (client certificates).
+    //     // client-ca "/etc/timberwolf/ca.crt"
+    // }
+
+    // Uncomment to enable OpenTelemetry metrics export.
+    // Configure via OTEL_EXPORTER_OTLP_ENDPOINT env var.
+    // telemetry #true
+}
+
+// VHF channel: 1200 baud AFSK (standard 2m packet).
+// Runs all three framings simultaneously — HDLC, FX.25, IL2P.
+channel "vhf" {
+    device "default"
+    sample-rate 44100
+    modulation {
+        afsk1200
+    }
+    // How long to key up before a frame and hold after it, Direwolf's
+    // TXDELAY and TXTAIL.  Left out, the channel sends the 32 and 4
+    // HDLC flags it always did -- 213ms and 27ms at 1200 baud.  A rig
+    // keyed over CAT or RTS needs less lead than one on VOX.
+    // tx-delay "120ms"
+    // tx-tail "30ms"
+    framing "hdlc" "fx25" "il2p"
+}
+
+// UHF channel: 9600 baud G3RUH (70cm high-speed packet).
+// channel "uhf" {
+//     device "hw:2,0"
+//     sample-rate 48000
+//     modulation {
+//         g3ruh9600
+//     }
+//     framing "hdlc" "il2p"
+// }
+
+// PSK channel: QPSK at 16 kbaud with Viterbi FEC via sound card.
+// channel "psk" {
+//     device "hw:1,0"
+//     sample-rate 48000
+//     modulation {
+//         qpsk {
+//             symbol-rate 16000
+//             rrc-alpha 0.25
+//             fec "viterbi-k7"
+//             baseband "carrier" 1700
+//         }
+//     }
+//     framing "hdlc"
+// }

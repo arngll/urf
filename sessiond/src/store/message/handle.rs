@@ -1,0 +1,919 @@
+// SPDX-License-Identifier: MIT
+
+//! SQLite-backed message store using [`DbActor`] closure-dispatch.
+//!
+//! All mutable state — the [`rusqlite::Connection`] — lives on a dedicated
+//! OS thread owned by the [`DbActor`].  Callers interact through [`Handle`],
+//! which dispatches closures to the actor via `call()` (request-reply),
+//! propagating errors structurally.
+
+use crate::store::{column_usize, param_usize};
+use std::path::Path;
+
+use jiff::{SignedDuration, Timestamp};
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::store::actor::DbActor;
+use crate::store::error::StoreError;
+use crate::store::schema::MESSAGE_SCHEMA;
+use crate::types::message;
+use crate::types::station;
+
+// ---------------------------------------------------------------------------
+// Handle — the public API
+// ---------------------------------------------------------------------------
+
+/// Channel-based handle to the message store actor thread.
+///
+/// All methods take `&self`; the [`DbActor`] sender is `Clone + Send + Sync`.
+/// Dropping every clone of a `Handle` closes the channel and causes
+/// the actor thread to exit.
+#[derive(Clone)]
+pub struct Handle {
+    bbs: station::Id,
+    db: DbActor,
+}
+
+impl Handle {
+    /// Open (or create) a SQLite message store at `path` and spawn the
+    /// actor thread that owns the connection.
+    pub(crate) fn open(path: &Path, bbs: &station::Id) -> Result<Self, StoreError> {
+        let db = DbActor::open(path, MESSAGE_SCHEMA, "msg-store")?;
+        let handle = Self { db, bbs: bbs.clone() };
+        handle.add_routed_at()?;
+        handle.drop_read()?;
+        handle.give_every_message_a_bid()?;
+        Ok(handle)
+    }
+
+    /// Give a store written before routing was recorded the column for
+    /// it, with every message in it already considered.
+    ///
+    /// `CREATE TABLE IF NOT EXISTS` leaves an older table as it found
+    /// it, so the column has to be added on the way past.  Messages
+    /// that predate it were routed or not under the old rules and
+    /// cannot be reconsidered now -- their partners may have had them
+    /// already -- so they count as done.
+    fn add_routed_at(&self) -> Result<(), StoreError> {
+        self.db.call(|conn| {
+            let present: bool = conn
+                .prepare(
+                    "SELECT 1 FROM pragma_table_info('message_headers') WHERE name = 'routed_at'",
+                )
+                .and_then(|mut stmt| stmt.exists([]))?;
+            if !present {
+                conn.execute_batch(
+                    "ALTER TABLE message_headers ADD COLUMN routed_at TEXT;\n\
+                     UPDATE message_headers SET routed_at = created WHERE routed_at IS NULL;",
+                )?;
+            }
+            // After the column either way: a partial index naming it
+            // cannot be in the schema batch, which runs against a table
+            // that may predate it.
+            conn.execute_batch(
+                "CREATE INDEX IF NOT EXISTS message_headers_unrouted \
+                     ON message_headers (id) WHERE routed_at IS NULL;",
+            )?;
+            Ok::<(), rusqlite::Error>(())
+        })
+    }
+
+    fn give_every_message_a_bid(&self) -> Result<(), StoreError> {
+        let bbs = self.bbs.to_string();
+        self.db.call(move |conn| {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute(
+                "UPDATE message_headers SET bid = id || '_' || ?1 WHERE bid = '' OR bid IS NULL",
+                params![bbs],
+            )?;
+            tx.execute(
+                "INSERT OR IGNORE INTO msg_bids (bid, created) \
+                 SELECT bid, created FROM message_headers",
+                [],
+            )?;
+            tx.commit()
+        })
+    }
+
+    fn drop_read(&self) -> Result<(), StoreError> {
+        self.db.call(|conn| {
+            let present: bool = conn
+                .prepare("SELECT 1 FROM pragma_table_info('message_headers') WHERE name = 'read'")
+                .and_then(|mut stmt| stmt.exists([]))?;
+            if present {
+                conn.execute_batch(
+                    "UPDATE message_headers SET read_at = created WHERE read = 1 AND read_at IS NULL;\n\
+                     ALTER TABLE message_headers DROP COLUMN read;",
+                )?;
+            }
+            Ok::<(), rusqlite::Error>(())
+        })
+    }
+
+    // -- Routing -------------------------------------------------------------
+
+    pub(crate) fn queued(&self) -> Result<std::collections::HashSet<message::Id>, StoreError> {
+        self.db.call(|conn| {
+            let mut stmt = conn.prepare("SELECT DISTINCT msg_id FROM send_queue")?;
+            let ids =
+                stmt.query_map([], |row| row.get::<_, u32>(0))?.collect::<Result<Vec<u32>, _>>()?;
+            Ok::<_, rusqlite::Error>(ids.into_iter().map(message::Id).collect())
+        })
+    }
+
+    pub(crate) fn unroute_unsent(&self) -> Result<Vec<message::Id>, StoreError> {
+        self.db.call(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            let ids = {
+                let mut stmt = tx.prepare(
+                    "SELECT id FROM message_headers WHERE routed_at IS NOT NULL \
+                     AND forwarded_at IS NULL AND killed = 0 AND delivered = 0 ORDER BY id",
+                )?;
+                stmt.query_map([], |row| row.get::<_, u32>(0))?.collect::<Result<Vec<u32>, _>>()?
+            };
+            for &id in &ids {
+                tx.execute("DELETE FROM send_queue WHERE msg_id = ?1", params![i64::from(id)])?;
+                tx.execute(
+                    "UPDATE message_headers SET routed_at = NULL WHERE id = ?1",
+                    params![i64::from(id)],
+                )?;
+            }
+            tx.commit()?;
+            Ok::<_, rusqlite::Error>(ids.into_iter().map(message::Id).collect())
+        })
+    }
+
+    /// Messages the forward engine has not yet considered, oldest first.
+    pub(crate) fn unrouted(&self) -> Result<Vec<message::Id>, StoreError> {
+        self.db.call(|conn| {
+            let mut stmt =
+                conn.prepare("SELECT id FROM message_headers WHERE routed_at IS NULL ORDER BY id")?;
+            let ids =
+                stmt.query_map([], |row| row.get::<_, u32>(0))?.collect::<Result<Vec<u32>, _>>()?;
+            Ok::<_, rusqlite::Error>(ids.into_iter().map(message::Id).collect())
+        })
+    }
+
+    /// Queue a message for each remote and record that it was
+    /// considered, in one transaction.
+    ///
+    /// The two together or neither: a message queued but not marked
+    /// would be queued again on the next scan, and one marked but not
+    /// queued would never be sent (usrv-3gx).
+    pub(crate) fn enqueue_and_mark_routed(
+        &self,
+        msg_id: message::Id,
+        remotes: Vec<station::Id>,
+        now: Timestamp,
+    ) -> Result<(), StoreError> {
+        self.db.call(move |conn| {
+            let tx = conn.unchecked_transaction()?;
+            let now = now.to_string();
+            for remote in &remotes {
+                tx.execute(
+                    "INSERT OR IGNORE INTO send_queue (remote_id, msg_id, created) \
+                     VALUES (?1, ?2, ?3)",
+                    params![remote.to_string(), i64::from(msg_id.0), now],
+                )?;
+            }
+            tx.execute(
+                "UPDATE message_headers SET routed_at = ?1 WHERE id = ?2",
+                params![now, i64::from(msg_id.0)],
+            )?;
+            tx.commit()
+        })
+    }
+
+    /// Run periodic maintenance (purge killed messages, expire old BIDs)
+    /// in one transaction.
+    ///
+    /// Returns the purged messages and the number of expired BIDs.
+    pub(crate) fn run_housekeeping(
+        &self,
+        bid_max_age: SignedDuration,
+        now: Timestamp,
+    ) -> Result<(Vec<message::Id>, usize), StoreError> {
+        self.db.call(move |conn| do_run_housekeeping(conn, bid_max_age, now))
+    }
+
+    // -- Write ---------------------------------------------------------------
+
+    /// Create a new message with the given header and body text.
+    ///
+    /// The store assigns a [`message::Id`] and returns it.
+    pub(crate) fn create_message(
+        &self,
+        header: message::Header,
+        body: &str,
+    ) -> Result<message::Id, StoreError> {
+        let body = body.to_string();
+        let bbs = self.bbs.clone();
+        self.db.call(move |conn| do_create_message(conn, &bbs, header, &body, &[]))
+    }
+
+    /// Create a new message with attachments.
+    pub(crate) fn create_message_with_attachments(
+        &self,
+        header: message::Header,
+        body: &str,
+        attachment_data: &[Vec<u8>],
+    ) -> Result<message::Id, StoreError> {
+        let body = body.to_string();
+        let bbs = self.bbs.clone();
+        let attachment_data = attachment_data.to_vec();
+        self.db.call(move |conn| do_create_message(conn, &bbs, header, &body, &attachment_data))
+    }
+
+    /// Mark a message as killed.
+    pub(crate) fn kill_message(&self, id: message::Id) -> Result<(), StoreError> {
+        self.db.call(move |conn| do_kill_message(conn, id))
+    }
+
+    /// Place a message on hold (sysop action).
+    pub(crate) fn hold_message(&self, id: message::Id) -> Result<(), StoreError> {
+        self.db.call(move |conn| do_hold(conn, id))
+    }
+
+    /// Release a held message.
+    pub(crate) fn unhold_message(&self, id: message::Id) -> Result<(), StoreError> {
+        self.db.call(move |conn| do_unhold(conn, id))
+    }
+
+    /// Mark a message as read by its recipient.
+    pub(crate) fn mark_read(&self, id: message::Id, now: Timestamp) -> Result<(), StoreError> {
+        self.db.call(move |conn| {
+            let now = now.to_string();
+            conn.execute(
+                "UPDATE message_headers SET read_at = ?1 WHERE id = ?2",
+                params![now, i64::from(id.0)],
+            )
+            .map(|_| ())
+        })
+    }
+
+    pub(crate) fn mark_unread(&self, id: message::Id) -> Result<(), StoreError> {
+        self.db.call(move |conn| {
+            conn.execute(
+                "UPDATE message_headers SET read_at = NULL WHERE id = ?1",
+                params![i64::from(id.0)],
+            )
+            .map(|_| ())
+        })
+    }
+
+    /// Mark a message as delivered (NTS confirmed delivery).
+    pub(crate) fn mark_delivered(&self, id: message::Id) -> Result<(), StoreError> {
+        self.db.call(move |conn| {
+            conn.execute(
+                "UPDATE message_headers SET delivered = 1 WHERE id = ?1 AND killed = 0",
+                params![i64::from(id.0)],
+            )
+            .map(|_| ())
+        })
+    }
+
+    /// Reverse a kill, restoring the message to its prior state.
+    pub(crate) fn unkill_message(&self, id: message::Id) -> Result<(), StoreError> {
+        self.db.call(move |conn| do_unkill(conn, id))
+    }
+
+    /// Kill multiple messages by ID.
+    pub(crate) fn kill_by_ids(&self, ids: &[message::Id]) -> Result<(), StoreError> {
+        let ids = ids.to_vec();
+        self.db.call(move |conn| do_kill_by_ids(conn, &ids))
+    }
+
+    /// Override the next message ID counter.
+    ///
+    /// Rejects values that would collide with existing IDs.
+    pub(crate) fn set_next_id(&self, id: message::Id) -> Result<(), StoreError> {
+        self.db.call(move |conn| do_set_next_id(conn, id))
+    }
+
+    // -- Read ----------------------------------------------------------------
+
+    /// Retrieve a single message header by ID.
+    pub(crate) fn get_header(
+        &self,
+        id: message::Id,
+    ) -> Result<Option<message::Header>, StoreError> {
+        self.db.call(move |conn| do_get_header(conn, id))
+    }
+
+    /// Read the body text of a message.
+    pub(crate) fn read_body(&self, id: message::Id) -> Result<String, StoreError> {
+        self.db.call(move |conn| do_read_body(conn, id))
+    }
+
+    /// Read raw attachment data.
+    pub(crate) fn read_attachment(
+        &self,
+        msg_id: message::Id,
+        index: usize,
+    ) -> Result<Vec<u8>, StoreError> {
+        self.db.call(move |conn| do_read_attachment(conn, msg_id, index))
+    }
+
+    /// List personal messages for a user, starting after `since_id`, up to `limit`.
+    pub(crate) fn list_for_user(
+        &self,
+        operator: &station::Callsign,
+        since_id: message::Id,
+        limit: usize,
+    ) -> Result<Vec<message::Header>, StoreError> {
+        let call = operator.to_string();
+        self.db.call(move |conn| do_list_for_user(conn, &call, since_id, limit))
+    }
+
+    /// List bulletins in a category, starting after `since_id`, up to `limit`.
+    pub(crate) fn list_bulletins(
+        &self,
+        category: &str,
+        since_id: message::Id,
+        limit: usize,
+    ) -> Result<Vec<message::Header>, StoreError> {
+        let category = category.to_string();
+        self.db.call(move |conn| do_list_bulletins(conn, &category, since_id, limit))
+    }
+
+    /// List all messages starting after `since_id`, up to `limit`.
+    pub(crate) fn list_all(
+        &self,
+        since_id: message::Id,
+        limit: usize,
+    ) -> Result<Vec<message::Header>, StoreError> {
+        self.db.call(move |conn| do_list_all(conn, since_id, limit))
+    }
+
+    /// Count unread personal messages for a user.
+    pub(crate) fn count_new_for(&self, call: &station::Callsign) -> Result<usize, StoreError> {
+        let call = call.to_string();
+        self.db.call(move |conn| do_count_new_for(conn, &call))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn forget_bids_for_tests(&self) -> Result<(), StoreError> {
+        self.db.call(|conn| conn.execute_batch("DROP TABLE msg_bids"))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn drop_body_for_tests(&self, id: message::Id) -> Result<(), StoreError> {
+        self.db.call(move |conn| {
+            conn.execute("DELETE FROM message_bodies WHERE msg_id = ?1", params![i64::from(id.0)])
+                .map(|_| ())
+        })
+    }
+
+    /// Check whether a BID already exists.
+    pub(crate) fn has_bid(&self, bid: &message::Bid) -> Result<bool, StoreError> {
+        let bid = bid.to_string();
+        self.db.call(move |conn| do_has_bid(conn, &bid))
+    }
+
+    /// Return the total number of live (non-killed) messages.
+    pub(crate) fn message_count(&self) -> Result<usize, StoreError> {
+        self.db.call(do_message_count)
+    }
+
+    pub(crate) fn bulletins_since(
+        &self,
+        id: message::Id,
+    ) -> Result<Vec<message::Header>, StoreError> {
+        self.db.call(move |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT * FROM message_headers \
+                 WHERE id > ?1 AND msg_type = 'B' AND killed = 0 AND held = 0 ORDER BY id ASC",
+            )?;
+            let rows = stmt.query_map(params![i64::from(id.0)], row_to_header)?;
+            rows.collect::<Result<Vec<_>, _>>()
+        })
+    }
+
+    pub(crate) fn who_has_unread(&self) -> Result<Vec<message::Recipient>, StoreError> {
+        self.db.call(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT DISTINCT to_call FROM message_headers \
+                 WHERE msg_type = 'P' AND read_at IS NULL AND killed = 0 AND held = 0 ORDER BY to_call",
+            )?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0).map(message::Recipient::from))?;
+            rows.collect::<Result<Vec<_>, _>>()
+        })
+    }
+
+    /// Return all message headers (owned).
+    pub(crate) fn all_headers(&self) -> Result<Vec<message::Header>, StoreError> {
+        self.db.call(do_all_headers)
+    }
+
+    /// Return the next message ID that will be assigned.
+    pub(crate) fn next_id(&self) -> Result<message::Id, StoreError> {
+        self.db.call(do_next_id)
+    }
+
+    // -- Send queue ----------------------------------------------------------
+
+    /// Add a message to the send queue for the given remotes.
+    pub(crate) fn enqueue_for_remotes(
+        &self,
+        msg_id: message::Id,
+        remotes: Vec<station::Id>,
+        now: Timestamp,
+    ) -> Result<(), StoreError> {
+        self.db.call(move |conn| do_enqueue_for_remotes(conn, msg_id, &remotes, now))
+    }
+
+    /// Confirm successful delivery of a message to a remote.
+    ///
+    /// Deletes the queue entry.  If no queue entries remain for this message,
+    /// atomically sets `forwarded_at` (unless killed or delivered).
+    pub(crate) fn confirm_sent(
+        &self,
+        msg_id: message::Id,
+        remote: &station::Id,
+        now: Timestamp,
+    ) -> Result<(), StoreError> {
+        let remote = remote.clone();
+        self.db.call(move |conn| do_confirm_sent(conn, msg_id, &remote, now))
+    }
+
+    /// Return message IDs pending delivery for a remote.
+    ///
+    /// Excludes killed, held, and delivered messages.
+    pub(crate) fn pending_for_remote(
+        &self,
+        remote: &station::Id,
+    ) -> Result<Vec<message::Id>, StoreError> {
+        let remote = remote.clone();
+        self.db.call(move |conn| do_pending_for_remote(conn, &remote))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// SQL helpers
+// ---------------------------------------------------------------------------
+
+use crate::store::parse_db_timestamp;
+
+/// Map a rusqlite row to a [`message::Header`].
+///
+/// Attachment metadata is _not_ loaded here; callers must populate it
+/// separately via [`load_attachments`].
+fn row_to_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Header> {
+    let id: u32 = row.get("id")?;
+    let msg_type_str: String = row.get("msg_type")?;
+    let body_length = column_usize(row.get("body_length")?)?;
+    let created_str: String = row.get("created")?;
+    let read_at_str: Option<String> = row.get("read_at")?;
+    let forwarded_at_str: Option<String> = row.get("forwarded_at")?;
+    let killed: bool = row.get("killed")?;
+    let held: bool = row.get("held")?;
+    let delivered: bool = row.get("delivered")?;
+
+    let msg_type =
+        msg_type_str.chars().next().and_then(message::Type::from_char).ok_or_else(|| {
+            rusqlite::Error::FromSqlConversionFailure(
+                1,
+                rusqlite::types::Type::Text,
+                format!("invalid message type: {msg_type_str:?}").into(),
+            )
+        })?;
+
+    Ok(message::Header {
+        id: message::Id(id),
+        msg_type,
+        from: row.get::<_, String>("from_call")?.into(),
+        dst: message::Columns { to: row.get("to_call")?, at: row.get("at_bbs")? }.into(),
+        bid: message::Bid::new(&row.get::<_, String>("bid")?),
+        subject: row.get("subject")?,
+        body_length,
+        created: parse_db_timestamp(&created_str)?,
+        read_at: read_at_str.as_deref().map(parse_db_timestamp).transpose()?,
+        forwarded_at: forwarded_at_str.as_deref().map(parse_db_timestamp).transpose()?,
+        attachments: Vec::new(),
+        killed,
+        held,
+        delivered,
+    })
+}
+
+fn load_attachments(
+    conn: &Connection,
+    msg_id: message::Id,
+) -> Result<Vec<message::Attachment>, StoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT name, content_type, size FROM attachments \
+             WHERE msg_id = ?1 ORDER BY idx",
+    )?;
+
+    let rows = stmt.query_map(params![i64::from(msg_id.0)], |row| {
+        Ok(message::Attachment {
+            name: row.get(0)?,
+            content_type: row.get(1)?,
+            size: column_usize(row.get(2)?)?,
+        })
+    })?;
+
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+fn do_next_id(conn: &Connection) -> Result<message::Id, StoreError> {
+    // Check the meta table first.
+    let from_meta: Option<String> = conn
+        .query_row("SELECT value FROM meta WHERE key = 'next_id'", [], |row| row.get(0))
+        .optional()?;
+
+    if let Some(val) = from_meta
+        && let Ok(n) = val.parse::<u32>()
+    {
+        return Ok(message::Id(n));
+    }
+
+    // Fall back to max(id) + 1.
+    let max_id: u32 =
+        conn.query_row("SELECT COALESCE(MAX(id), 0) FROM message_headers", [], |row| row.get(0))?;
+
+    Ok(message::Id(max_id + 1))
+}
+
+// -- Transactional write operations -----------------------------------------
+
+fn do_create_message(
+    conn: &Connection,
+    bbs: &station::Id,
+    mut header: message::Header,
+    body: &str,
+    attachment_data: &[Vec<u8>],
+) -> Result<message::Id, StoreError> {
+    let tx = conn.unchecked_transaction()?;
+
+    let id = do_next_id(&tx)?;
+    header.id = id;
+    let bid = header.bid.get_or_insert_with(|| message::Bid::assigned(id, bbs));
+    tx.execute(
+        "INSERT INTO msg_bids (bid, created) VALUES (?1, ?2)",
+        params![bid.as_str(), header.created.to_string()],
+    )
+    .map_err(|e| match e {
+        rusqlite::Error::SqliteFailure(f, _)
+            if f.code == rusqlite::ErrorCode::ConstraintViolation =>
+        {
+            StoreError::DuplicateBid(bid.clone())
+        }
+        e => StoreError::Database(e),
+    })?;
+
+    let id_val = i64::from(id.0);
+    let msg_type = header.msg_type.as_char().to_string();
+    let dst = header.dst.columns();
+
+    tx.execute(
+        "INSERT INTO message_headers \
+         (id, msg_type, from_call, to_call, at_bbs, bid, subject, \
+          body_length, created, read_at, forwarded_at, \
+          killed, held, delivered) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, \
+                 ?12, ?13, ?14)",
+        params![
+            id_val,
+            msg_type,
+            header.from.to_string(),
+            dst.to,
+            dst.at,
+            header.bid.as_ref().map_or("", message::Bid::as_str),
+            header.subject,
+            param_usize(body.len()),
+            header.created.to_string(),
+            header.read_at.map(|dt| dt.to_string()),
+            header.forwarded_at.map(|dt| dt.to_string()),
+            header.killed,
+            header.held,
+            header.delivered,
+        ],
+    )?;
+
+    tx.execute("INSERT INTO message_bodies (msg_id, body) VALUES (?1, ?2)", params![id_val, body])?;
+
+    for (idx, data) in attachment_data.iter().enumerate() {
+        let att = header.attachments.get(idx).cloned().unwrap_or_else(|| message::Attachment {
+            name: format!("attachment_{idx}"),
+            content_type: "application/octet-stream".to_string(),
+            size: data.len(),
+        });
+        tx.execute(
+            "INSERT INTO attachments (msg_id, idx, name, content_type, size) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id_val, param_usize(idx), att.name, att.content_type, param_usize(att.size)],
+        )?;
+
+        tx.execute(
+            "INSERT INTO attachment_data (msg_id, idx, data) VALUES (?1, ?2, ?3)",
+            params![id_val, param_usize(idx), data.as_slice()],
+        )?;
+    }
+
+    // Advance next_id.
+    let new_next = id.0 + 1;
+    tx.execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES ('next_id', ?1)",
+        params![new_next.to_string()],
+    )?;
+
+    tx.commit()?;
+
+    Ok(id)
+}
+
+fn do_kill_message(conn: &Connection, id: message::Id) -> Result<(), StoreError> {
+    let changed = conn
+        .execute("UPDATE message_headers SET killed = 1 WHERE id = ?1", params![i64::from(id.0)])?;
+    if changed == 0 {
+        return Err(StoreError::NotFound(id));
+    }
+    Ok(())
+}
+
+fn do_hold(conn: &Connection, id: message::Id) -> Result<(), StoreError> {
+    conn.execute("UPDATE message_headers SET held = 1 WHERE id = ?1", params![i64::from(id.0)])?;
+    Ok(())
+}
+
+fn do_unhold(conn: &Connection, id: message::Id) -> Result<(), StoreError> {
+    conn.execute("UPDATE message_headers SET held = 0 WHERE id = ?1", params![i64::from(id.0)])?;
+    Ok(())
+}
+
+fn do_unkill(conn: &Connection, id: message::Id) -> Result<(), StoreError> {
+    conn.execute("UPDATE message_headers SET killed = 0 WHERE id = ?1", params![i64::from(id.0)])?;
+    Ok(())
+}
+
+fn do_kill_by_ids(conn: &Connection, ids: &[message::Id]) -> Result<(), StoreError> {
+    let tx = conn.unchecked_transaction()?;
+
+    for &id in ids {
+        tx.execute(
+            "UPDATE message_headers SET killed = 1 WHERE id = ?1",
+            params![i64::from(id.0)],
+        )?;
+    }
+
+    tx.commit()?;
+    Ok(())
+}
+
+fn purge_killed_within(tx: &Connection) -> Result<Vec<message::Id>, StoreError> {
+    let ids: Vec<message::Id> = {
+        let mut stmt = tx.prepare("SELECT id FROM message_headers WHERE killed = 1")?;
+        stmt.query_map([], |row| Ok(message::Id(row.get(0)?)))?.collect::<Result<Vec<_>, _>>()?
+    };
+
+    for &id in &ids {
+        let id_val = i64::from(id.0);
+        tx.execute("DELETE FROM send_queue WHERE msg_id = ?1", params![id_val])?;
+        tx.execute("DELETE FROM attachment_data WHERE msg_id = ?1", params![id_val])?;
+        tx.execute("DELETE FROM attachments WHERE msg_id = ?1", params![id_val])?;
+        tx.execute("DELETE FROM message_bodies WHERE msg_id = ?1", params![id_val])?;
+        tx.execute("DELETE FROM message_headers WHERE id = ?1", params![id_val])?;
+    }
+    Ok(ids)
+}
+
+fn do_expire_bids(
+    conn: &Connection,
+    max_age: SignedDuration,
+    now: Timestamp,
+) -> Result<usize, StoreError> {
+    let cutoff = (now - max_age).to_string();
+    let count = conn.execute("DELETE FROM msg_bids WHERE created < ?1", params![cutoff])?;
+    Ok(count)
+}
+
+fn do_run_housekeeping(
+    conn: &Connection,
+    bid_max_age: SignedDuration,
+    now: Timestamp,
+) -> Result<(Vec<message::Id>, usize), StoreError> {
+    let tx = conn.unchecked_transaction()?;
+    let purged = purge_killed_within(&tx)?;
+    let expired = do_expire_bids(&tx, bid_max_age, now)?;
+    tx.commit()?;
+    Ok((purged, expired))
+}
+
+fn do_set_next_id(conn: &Connection, id: message::Id) -> Result<(), StoreError> {
+    // Reject if the requested ID would collide with existing messages.
+    let max_id: u32 =
+        conn.query_row("SELECT COALESCE(MAX(id), 0) FROM message_headers", [], |row| row.get(0))?;
+
+    if id.0 <= max_id {
+        return Err(StoreError::NextIdTaken { wanted: id, max: message::Id(max_id) });
+    }
+
+    conn.execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES ('next_id', ?1)",
+        params![id.0.to_string()],
+    )?;
+
+    Ok(())
+}
+
+// -- Read operations --------------------------------------------------------
+
+fn do_get_header(
+    conn: &Connection,
+    id: message::Id,
+) -> Result<Option<message::Header>, StoreError> {
+    let row = conn
+        .query_row(
+            "SELECT * FROM message_headers WHERE id = ?1",
+            params![i64::from(id.0)],
+            row_to_header,
+        )
+        .optional()?;
+
+    match row {
+        Some(mut header) => {
+            header.attachments = load_attachments(conn, id)?;
+            Ok(Some(header))
+        }
+        None => Ok(None),
+    }
+}
+
+fn do_read_body(conn: &Connection, id: message::Id) -> Result<String, StoreError> {
+    conn.query_row(
+        "SELECT body FROM message_bodies WHERE msg_id = ?1",
+        params![i64::from(id.0)],
+        |row| row.get(0),
+    )
+    .optional()?
+    .ok_or(StoreError::NotFound(id))
+}
+
+fn do_read_attachment(
+    conn: &Connection,
+    msg_id: message::Id,
+    index: usize,
+) -> Result<Vec<u8>, StoreError> {
+    conn.query_row(
+        "SELECT data FROM attachment_data WHERE msg_id = ?1 AND idx = ?2",
+        params![msg_id.0, param_usize(index)],
+        |row| row.get(0),
+    )
+    .optional()?
+    .ok_or(StoreError::NoAttachment { id: msg_id, index })
+}
+
+fn do_list_for_user(
+    conn: &Connection,
+    call: &str,
+    since_id: message::Id,
+    limit: usize,
+) -> Result<Vec<message::Header>, StoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT * FROM message_headers \
+             WHERE to_call = ?1 AND msg_type = 'P' AND killed = 0 AND id > ?2 \
+             ORDER BY id ASC LIMIT ?3",
+    )?;
+
+    let rows =
+        stmt.query_map(params![call, i64::from(since_id.0), param_usize(limit)], row_to_header)?;
+
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+fn do_list_bulletins(
+    conn: &Connection,
+    category: &str,
+    since_id: message::Id,
+    limit: usize,
+) -> Result<Vec<message::Header>, StoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT * FROM message_headers \
+             WHERE to_call = ?1 AND msg_type = 'B' AND killed = 0 AND id > ?2 \
+             ORDER BY id ASC LIMIT ?3",
+    )?;
+
+    let rows = stmt
+        .query_map(params![category, i64::from(since_id.0), param_usize(limit)], row_to_header)?;
+
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+fn do_list_all(
+    conn: &Connection,
+    since_id: message::Id,
+    limit: usize,
+) -> Result<Vec<message::Header>, StoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT * FROM message_headers \
+             WHERE killed = 0 AND id > ?1 ORDER BY id ASC LIMIT ?2",
+    )?;
+
+    let rows = stmt.query_map(params![i64::from(since_id.0), param_usize(limit)], row_to_header)?;
+
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+fn do_count_new_for(conn: &Connection, call: &str) -> rusqlite::Result<usize> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM message_headers \
+         WHERE to_call = ?1 AND msg_type = 'P' AND read_at IS NULL AND killed = 0",
+        params![call],
+        |row| row.get::<_, i64>(0).and_then(column_usize),
+    )
+}
+
+fn do_has_bid(conn: &Connection, bid: &str) -> rusqlite::Result<bool> {
+    conn.query_row("SELECT 1 FROM msg_bids WHERE bid = ?1", params![bid], |_| Ok(()))
+        .optional()
+        .map(|opt| opt.is_some())
+}
+
+fn do_message_count(conn: &Connection) -> rusqlite::Result<usize> {
+    conn.query_row("SELECT COUNT(*) FROM message_headers WHERE killed = 0", [], |row| {
+        row.get::<_, i64>(0).and_then(column_usize)
+    })
+}
+
+// -- Send queue operations ---------------------------------------------------
+
+fn do_enqueue_for_remotes(
+    conn: &Connection,
+    msg_id: message::Id,
+    remotes: &[station::Id],
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    let tx = conn.unchecked_transaction()?;
+    let now = now.to_string();
+    for remote in remotes {
+        tx.execute(
+            "INSERT OR IGNORE INTO send_queue (remote_id, msg_id, created) \
+             VALUES (?1, ?2, ?3)",
+            params![remote.to_string(), i64::from(msg_id.0), now],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+fn do_confirm_sent(
+    conn: &Connection,
+    msg_id: message::Id,
+    remote: &station::Id,
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    let tx = conn.unchecked_transaction()?;
+
+    tx.execute(
+        "DELETE FROM send_queue WHERE remote_id = ?1 AND msg_id = ?2",
+        params![remote.to_string(), i64::from(msg_id.0)],
+    )?;
+
+    let remaining: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM send_queue WHERE msg_id = ?1",
+        params![i64::from(msg_id.0)],
+        |row| row.get(0),
+    )?;
+
+    if remaining == 0 {
+        let now = now.to_string();
+        tx.execute(
+            "UPDATE message_headers SET forwarded_at = ?1 \
+             WHERE id = ?2 AND forwarded_at IS NULL AND killed = 0 AND delivered = 0",
+            params![now, i64::from(msg_id.0)],
+        )?;
+    }
+
+    tx.commit()?;
+    Ok(())
+}
+
+fn do_pending_for_remote(
+    conn: &Connection,
+    remote: &station::Id,
+) -> Result<Vec<message::Id>, StoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT sq.msg_id FROM send_queue sq \
+             JOIN message_headers mh ON sq.msg_id = mh.id \
+             WHERE sq.remote_id = ?1 \
+               AND mh.killed = 0 \
+               AND mh.held = 0 \
+               AND mh.delivered = 0",
+    )?;
+
+    let rows = stmt.query_map(params![remote.to_string()], |row| Ok(message::Id(row.get(0)?)))?;
+
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+fn do_all_headers(conn: &Connection) -> Result<Vec<message::Header>, StoreError> {
+    let mut stmt = conn.prepare("SELECT * FROM message_headers ORDER BY id ASC")?;
+
+    let rows = stmt.query_map([], row_to_header)?;
+
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+#[cfg(test)]
+mod tests;

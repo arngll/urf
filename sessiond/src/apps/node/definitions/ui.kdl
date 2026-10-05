@@ -1,0 +1,12 @@
+binds "UiCommands"
+command "h*elp" category="Info" help="Display available commands" {
+    args {
+        param "command" type="word" min=0 help="The command to say more about"
+    }
+}
+command "?" category="Info" help="List the command names" bind="names" {
+    args {
+        param "command" type="word" min=0 help="The command to say more about"
+    }
+}
+command "pass*word" category="Session" help="Authenticate as sysop"

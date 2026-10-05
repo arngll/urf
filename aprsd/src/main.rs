@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: MIT
+
+//! uaprsd — APRS on ukza's session interface: a digipeater, an IGate,
+//! beacons and messaging, serving what it hears to noded.
+
+mod is_client;
+mod serve;
+mod task;
+
+use anyhow::Context;
+use tokio_util::sync::CancellationToken;
+use uaprsd::config::Daemon;
+use uaprsd::engine::Engine;
+use usession::sessions_client::SessionsClient;
+
+fn main() -> anyhow::Result<()> {
+    let path = std::env::args().nth(1).context("usage: uaprsd <config.kdl>")?;
+    let text = std::fs::read_to_string(&path).with_context(|| format!("reading {path}"))?;
+    let config = Daemon::parse(&text).with_context(|| format!("parsing {path}"))?;
+
+    let _ = tracing_log::LogTracer::init();
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .init();
+
+    let runtime = tokio::runtime::Runtime::new()?;
+    runtime.block_on(run(config))
+}
+
+/// A client of the engine at `address`: `unix:/path`, or the URL of
+/// its TCP listener.
+async fn dial(
+    address: &str,
+) -> Result<SessionsClient<tonic::transport::Channel>, tonic::transport::Error> {
+    let channel = match address.strip_prefix("unix:") {
+        Some(path) => {
+            let path = std::path::PathBuf::from(path);
+            tonic::transport::Endpoint::from_static("http://unix.socket")
+                .connect_with_connector(tower::service_fn(move |_: tonic::transport::Uri| {
+                    let path = path.clone();
+                    async move {
+                        tokio::net::UnixStream::connect(path)
+                            .await
+                            .map(hyper_util::rt::TokioIo::new)
+                    }
+                }))
+                .await?
+        }
+        None => tonic::transport::Endpoint::from_shared(address.to_owned())?.connect().await?,
+    };
+    Ok(SessionsClient::new(channel))
+}
+
+async fn run(config: Daemon) -> anyhow::Result<()> {
+    let mut sessions = dial(&config.engine)
+        .await
+        .with_context(|| format!("reaching the engine at {}", config.engine))?;
+    let offered: Vec<String> = sessions
+        .ports(usession::PortsRequest {})
+        .await
+        .context("asking the engine for its ports")?
+        .into_inner()
+        .ports
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    let engine = Engine::for_service(&config.aprs, &offered);
+    tracing::info!(
+        "APRS as {} on ports {:?} through {}",
+        config.aprs.id,
+        engine.config().ports,
+        config.engine
+    );
+
+    let cancel = CancellationToken::new();
+    let uplink = config.aprs.igate.as_ref().map(|igate| {
+        (
+            is_client::IsClientConfig {
+                host: igate.host.clone(),
+                port: igate.port,
+                id: config.aprs.id.clone(),
+                passcode: igate.passcode,
+                filter: igate.filter.clone(),
+            },
+            tokio::sync::mpsc::channel(64),
+        )
+    });
+    let handle = task::spawn(
+        engine,
+        sessions,
+        uplink.as_ref().map(|(_, (tx, _))| tx.clone()),
+        cancel.child_token(),
+    );
+    if let Some((cfg, (_, rx))) = uplink {
+        tracing::info!("APRS-IS: client connecting to {}:{}", cfg.host, cfg.port);
+        is_client::spawn_is_client(cfg, handle.is_lines(), rx, cancel.child_token());
+    }
+
+    let listener = tokio::net::TcpListener::bind(config.serve)
+        .await
+        .with_context(|| format!("binding {} for noded", config.serve))?;
+    let at = listener.local_addr().unwrap_or(config.serve);
+    tracing::info!("uaprsd is serving noded on {at}");
+    let serving = tonic::transport::Server::builder()
+        .add_service(serve::Service::server(handle))
+        .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener));
+
+    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .context("installing the SIGTERM handler")?;
+    tokio::select! {
+        result = serving => result.context("serving noded")?,
+        _ = tokio::signal::ctrl_c() => {}
+        _ = sigterm.recv() => {}
+    }
+    tracing::info!("shutdown signal received");
+    cancel.cancel();
+    Ok(())
+}

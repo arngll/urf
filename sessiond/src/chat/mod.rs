@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT
+
+//! Chat system for noded.
+//!
+//! Multi-user chat with inter-node linking via NETROM L4,
+//! gossip-protocol message relay, and duplicate suppression.
+
+pub(crate) mod engine;
+pub(crate) mod message;
+pub(crate) mod protocol;
+pub(crate) mod types;
+
+pub use engine::Config;
+pub(crate) use engine::Engine;
+pub(crate) use protocol::{LinkMessage, Outbound};
+pub(crate) use types::{HistoryRecord, Life, LinkId, User, UserId};

@@ -1,0 +1,265 @@
+//! L1 ambient state telemetry.
+//!
+//! Tracks PHY-level operational statistics for remote diagnostics
+//! and adaptive protocol decisions.  Structured to map directly to
+//! the `ChannelStats` proto message.
+
+use std::collections::HashMap;
+use std::time::Instant;
+
+use crate::config;
+
+/// Key for per-(framing, modulation) frame counters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FrameKey {
+    pub framing: config::Framing,
+    pub modulation: config::Modulation,
+}
+
+/// Decoded/failed counts for one (framing, modulation) pair.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FrameCount {
+    pub decoded: u64,
+    pub failed: u64,
+}
+
+/// Windowed inter-frame arrival time tracker.
+///
+/// Maintains a circular buffer of the most recent inter-frame intervals
+/// and computes percentiles on demand.
+struct InterFrameTracker {
+    /// Recent intervals in nanoseconds.
+    buf: Vec<i64>,
+    /// Next write position in the circular buffer.
+    pos: usize,
+    /// Number of intervals recorded (may exceed buf capacity).
+    total: u64,
+    /// Time of the last frame.
+    last: Option<Instant>,
+}
+
+impl InterFrameTracker {
+    fn new(window: usize) -> Self {
+        Self {
+            buf: Vec::with_capacity(window),
+            pos: 0,
+            total: 0,
+            last: None,
+        }
+    }
+
+    fn record(&mut self, now: Instant) {
+        if let Some(last) = self.last {
+            let interval_ns = now.duration_since(last).as_nanos() as i64;
+            if self.buf.len() < self.buf.capacity() {
+                self.buf.push(interval_ns);
+            } else {
+                self.buf[self.pos] = interval_ns;
+            }
+            self.pos = (self.pos + 1) % self.buf.capacity();
+            self.total += 1;
+        }
+        self.last = Some(now);
+    }
+
+    /// Compute a percentile (0.0–1.0) over the current window.
+    /// Returns 0 if no data.
+    fn percentile(&self, p: f64) -> i64 {
+        if self.buf.is_empty() {
+            return 0;
+        }
+        let mut sorted = self.buf.clone();
+        sorted.sort_unstable();
+        let idx = ((p * (sorted.len() - 1) as f64).round()) as usize;
+        sorted[idx.min(sorted.len() - 1)]
+    }
+
+    fn window_size(&self) -> u64 {
+        self.buf.len() as u64
+    }
+}
+
+/// Per-channel telemetry state.
+pub struct ChannelTelemetry {
+    /// Frame counts per (framing, modulation) pair.
+    pub frame_counts: HashMap<FrameKey, FrameCount>,
+    /// Total RS symbol corrections across all framings.
+    pub rs_corrections_total: u64,
+    /// Signal RMS level (linear).
+    pub signal_rms: f64,
+    /// Noise floor RMS level (linear).
+    pub noise_rms: f64,
+    /// Channel duty cycle (0.0–1.0).
+    pub occupancy: f64,
+    /// Detected collisions.
+    pub collisions: u64,
+    /// When this channel started.
+    start_time: Instant,
+    /// Windowed inter-frame timing.
+    timing: InterFrameTracker,
+}
+
+/// Default window size for inter-frame timing (last 256 frames).
+const TIMING_WINDOW: usize = 256;
+
+impl ChannelTelemetry {
+    pub fn new() -> Self {
+        Self {
+            frame_counts: HashMap::new(),
+            rs_corrections_total: 0,
+            signal_rms: 0.0,
+            noise_rms: 0.0,
+            occupancy: 0.0,
+            collisions: 0,
+            start_time: Instant::now(),
+            timing: InterFrameTracker::new(TIMING_WINDOW),
+        }
+    }
+
+    /// Record a successfully decoded frame.
+    pub fn record_frame(
+        &mut self,
+        framing: config::Framing,
+        modulation: config::Modulation,
+        rs_corrections: usize,
+    ) {
+        let key = FrameKey {
+            framing,
+            modulation,
+        };
+        self.frame_counts.entry(key).or_default().decoded += 1;
+        self.rs_corrections_total += rs_corrections as u64;
+        self.timing.record(Instant::now());
+    }
+
+    /// Record a failed frame decode attempt.
+    pub fn record_failure(&mut self, framing: config::Framing, modulation: config::Modulation) {
+        let key = FrameKey {
+            framing,
+            modulation,
+        };
+        self.frame_counts.entry(key).or_default().failed += 1;
+    }
+
+    /// Channel uptime in nanoseconds.
+    pub fn uptime_ns(&self) -> i64 {
+        self.start_time.elapsed().as_nanos() as i64
+    }
+
+    /// Inter-frame arrival time p50 in nanoseconds.
+    pub fn inter_frame_p50_ns(&self) -> i64 {
+        self.timing.percentile(0.50)
+    }
+
+    /// Inter-frame arrival time p95 in nanoseconds.
+    pub fn inter_frame_p95_ns(&self) -> i64 {
+        self.timing.percentile(0.95)
+    }
+
+    /// Inter-frame arrival time p99 in nanoseconds.
+    pub fn inter_frame_p99_ns(&self) -> i64 {
+        self.timing.percentile(0.99)
+    }
+
+    /// Number of frames in the timing window.
+    pub fn inter_frame_window(&self) -> u64 {
+        self.timing.window_size()
+    }
+
+    /// Estimated SNR in dB (signal_rms / noise_rms).
+    pub fn snr_db(&self) -> f64 {
+        if self.signal_rms > 0.0 && self.noise_rms > 0.0 {
+            20.0 * (self.signal_rms / self.noise_rms).log10()
+        } else {
+            0.0
+        }
+    }
+}
+
+impl Default for ChannelTelemetry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_count_keyed_by_pair() {
+        let mut t = ChannelTelemetry::new();
+        t.record_frame(config::Framing::Hdlc, config::Modulation::Afsk1200, 0);
+        t.record_frame(config::Framing::Hdlc, config::Modulation::Afsk1200, 0);
+        t.record_frame(config::Framing::Hdlc, config::Modulation::G3ruh9600, 0);
+        t.record_failure(config::Framing::Fx25, config::Modulation::Afsk1200);
+
+        let hdlc_afsk = t.frame_counts[&FrameKey {
+            framing: config::Framing::Hdlc,
+            modulation: config::Modulation::Afsk1200,
+        }];
+        assert_eq!(hdlc_afsk.decoded, 2);
+        assert_eq!(hdlc_afsk.failed, 0);
+
+        let hdlc_g3ruh = t.frame_counts[&FrameKey {
+            framing: config::Framing::Hdlc,
+            modulation: config::Modulation::G3ruh9600,
+        }];
+        assert_eq!(hdlc_g3ruh.decoded, 1);
+
+        let fx25_afsk = t.frame_counts[&FrameKey {
+            framing: config::Framing::Fx25,
+            modulation: config::Modulation::Afsk1200,
+        }];
+        assert_eq!(fx25_afsk.decoded, 0);
+        assert_eq!(fx25_afsk.failed, 1);
+    }
+
+    #[test]
+    fn rs_corrections_accumulate() {
+        let mut t = ChannelTelemetry::new();
+        t.record_frame(config::Framing::Fx25, config::Modulation::Afsk1200, 3);
+        t.record_frame(config::Framing::Fx25, config::Modulation::Afsk1200, 5);
+        assert_eq!(t.rs_corrections_total, 8);
+    }
+
+    #[test]
+    fn percentile_empty() {
+        let t = ChannelTelemetry::new();
+        assert_eq!(t.inter_frame_p50_ns(), 0);
+        assert_eq!(t.inter_frame_p95_ns(), 0);
+        assert_eq!(t.inter_frame_p99_ns(), 0);
+        assert_eq!(t.inter_frame_window(), 0);
+    }
+
+    #[test]
+    fn percentile_ordering() {
+        let mut t = ChannelTelemetry::new();
+        // Record frames with small sleeps to create intervals.
+        for _ in 0..10 {
+            t.record_frame(config::Framing::Hdlc, config::Modulation::Afsk1200, 0);
+            std::thread::sleep(std::time::Duration::from_micros(100));
+        }
+        // p50 <= p95 <= p99.
+        assert!(t.inter_frame_p50_ns() <= t.inter_frame_p95_ns());
+        assert!(t.inter_frame_p95_ns() <= t.inter_frame_p99_ns());
+        assert!(t.inter_frame_window() > 0);
+    }
+
+    #[test]
+    fn snr_db_calculation() {
+        let mut t = ChannelTelemetry::new();
+        t.signal_rms = 1.0;
+        t.noise_rms = 0.1;
+        let snr = t.snr_db();
+        // 20 * log10(10) = 20.0
+        assert!((snr - 20.0).abs() < 0.01, "snr={}", snr);
+    }
+
+    #[test]
+    fn uptime_advances() {
+        let t = ChannelTelemetry::new();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        assert!(t.uptime_ns() > 0);
+    }
+}

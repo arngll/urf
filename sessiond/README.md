@@ -1,0 +1,73 @@
+# usrv and noded
+
+A packet radio station in two daemons over one library, descended from
+`ubpq-rs` and from G8BPQ's LinBPQ.  Both speak to
+[ukza](../ukza), the protocol engine, over its session interface
+([usession](../usession)); neither touches a modem or a frame.
+
+| Binary | What it is |
+|--------|------------|
+| `usrv` | The session daemon: it serves the session interface to applications, listens for telnet and SSH callers, logs them in against the identity database, and hands each caller on as a circuit, the way ukza hands on a radio caller. |
+| `noded` | The node: the command interface, the BBS and its mail forwarding (FBB and ABTP), chat, the web pages, and the internet mail servers. |
+| `ttylinkd` | Keyboard to keyboard: an operator's terminal answering calls to the talk address. |
+
+The library (`src/`) holds what they share: the configuration, the
+stores, the mail engine, the session modes, the TTY, and the client
+of the session interface.  APRS and the TNC emulator are daemons of
+their own beside this repository, [uaprsd](../uaprsd) and
+[utncemud](../utncemud); the node reads uaprsd's station database
+for its APRS pages and commands.
+
+## Building and testing
+
+The tools emit JSON and exit 0 when clean, 2 when blocked.
+
+```sh
+tools/check.sh          # compile
+tools/test.sh           # build and test the workspace
+tools/verify-build.sh   # format, clippy, doc, test: run before every commit
+tools/interop.sh        # build ukza and run the live tests against it
+```
+
+`tools/verify-build.sh` names the test binaries it did not run; those
+are the live ones, and only `tools/interop.sh` runs them.
+
+## Configuration
+
+`usrv` reads `usrv.kdl` and `noded` reads `noded.kdl`, or the path
+given on the command line; both use one schema, and each binary
+refuses the sections it does not run.  `ttylinkd` reads a file of
+its own.  `docs/config.md` is the reference, key by key, and is held
+to the schema by the tests; `docs/stations/` holds worked
+configurations.  `usrv --check` and `noded --check` read a file,
+report every error, and otherwise print what would run.
+
+## Design
+
+The design documents say why the code is the way it is; read them
+before changing what they govern.
+
+* `docs/design/session-daemon.md`: the split into a session daemon
+  and an application, and the interface between them.
+* `docs/design/session-interface.md` and `session-wiring.md`: how a
+  circuit reaches a session, and how a session reaches the engine.
+* `docs/design/session-modes.md`, `tty.md`, `command-definitions.md`
+  and `composable-commands.md`: what a session is, its terminal, and
+  its command language.
+* `docs/design/bbs-mvc.md`, `mail-routing.md`, `mail-filters.md`,
+  `forward-session.md`, `abtp-wiring.md` and `white-pages.md`: the
+  BBS and its mail.
+* `docs/design/authentication.md`: identities, roles and the ways in.
+* `docs/design/services-config.md`, `config-schema.md` and
+  `config-isomorphism.md`: the configuration model.
+* `docs/design/keyboard-to-keyboard.md`: ttylinkd.
+* `docs/design/service-daemons.md`: why APRS and the TNC emulator
+  live beside this repository, and MQTT monitoring in ukza.
+* `docs/design/monitor.md`, `convers.md`, `chat-link-tasks.md`,
+  `http-terminal.md`: the monitor, convers, chat and the web terminal.
+* `docs/design/scope.md`, `extraction.md`, `salvage-audit.md`,
+  `onair-audit.md`: what is in scope, and where the code came from.
+
+## License
+
+MIT.  See `LICENSE`.

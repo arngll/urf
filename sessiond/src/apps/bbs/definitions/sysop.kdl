@@ -1,0 +1,24 @@
+binds "BbsSysopCommands"
+command "hold" category="Sysop" help="Hold messages" returns="text" {
+    args {
+        param "which" type="msglist" max=16 help="Which messages: numbers, or a selection"
+    }
+}
+command "unh*old" category="Sysop" help="Release held messages" returns="text" {
+    args {
+        param "which" type="msglist" max=16 help="Which messages, or ALL of those held" {
+            spcval "all" "[status H]"
+        }
+    }
+}
+abbrev "UH" "unhold"
+command "fwd" category="Sysop" help="Forward to a partner now, or queue messages for it" returns="text" {
+    args {
+        param "partner" type="station" help="The partner, by its callsign"
+        param "action" type="word" help="NOW, or SEND and the messages" {
+            values "now" "send"
+        }
+        param "which" type="msglist" min=0 max=16 help="With SEND, which messages"
+    }
+}
+command "reroute*msgs" category="Sysop" help="Route again the messages not yet sent" bind="reroute" returns="text"

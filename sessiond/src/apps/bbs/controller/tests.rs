@@ -1,0 +1,905 @@
+// SPDX-License-Identifier: MIT
+
+use super::*;
+use std::path::Path;
+
+fn test_stores() -> (message_store::Handle, profile::Handle, crate::store::wp::Handle) {
+    let messages =
+        message_store::Handle::open(Path::new(":memory:"), &crate::test_util::test_call()).unwrap();
+    let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
+    let wp = crate::store::wp::Handle::open(Path::new(":memory:")).unwrap();
+    (messages, profiles, wp)
+}
+
+fn test_config() -> BbsConfig {
+    tests_support::bbs_config()
+}
+
+/// A BBS with a live forward task behind it, one partner
+/// configured, and nothing to connect to.
+///
+/// The task is real, so a send goes through the same create-and-route
+/// the daemon does and a test can ask the store what was queued.
+fn test_bbs(call: &str) -> (Bbs, message_store::Handle) {
+    test_bbs_as(call, false)
+}
+
+fn who(text: &str) -> station::Callsign {
+    station::Callsign::of(text).unwrap()
+}
+
+fn test_bbs_as(call: &str, sysop: bool) -> (Bbs, message_store::Handle) {
+    let t = tests_support::bbs(call, sysop, test_config());
+    (t.bbs, t.messages)
+}
+
+#[tokio::test]
+async fn a_held_message_is_noticed_to_sysop_or_to_the_station_callsign() {
+    for (to_the_call, noticed) in [(false, "SYSOP"), (true, "N7LEM")] {
+        let mut station = crate::test_util::test_config_with_bbs();
+        let mail = station.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap();
+        mail.filters.bad_words = vec!["spam".into()];
+        mail.sys_messages_to_sysop = to_the_call;
+        let t = tests_support::bbs(
+            "KZ2X",
+            false,
+            BbsConfig {
+                data_dir: test_config().data_dir,
+                ..BbsConfig::from_station_config(&station).unwrap()
+            },
+        );
+        let bbs = t.bbs;
+
+        let held = bbs
+            .store(Outgoing::text(
+                message::Type::Personal,
+                crate::test_util::station("VK2DOT", ""),
+                "Offer",
+                "cheap spam",
+            ))
+            .unwrap();
+
+        assert!(matches!(held, SendResult::Held(message::Id(1))), "{held:?}");
+        let notice = t.messages.get_header(message::Id(2)).unwrap().expect("a notice");
+        assert_eq!(
+            (notice.from, notice.dst, notice.subject.as_str()),
+            ("SYSTEM".into(), crate::test_util::station(noticed, ""), "Held message 1")
+        );
+        assert_eq!(
+            t.messages.read_body(message::Id(2)).unwrap(),
+            "Held message 1: a hold filter matched\nFrom KZ2X to VK2DOT: Offer\n"
+        );
+    }
+}
+
+#[tokio::test]
+async fn new_is_what_came_after_the_last_listing_even_in_a_later_session() {
+    let (messages, profiles, wp) = test_stores();
+    let hadr = tests_support::hadr();
+    let mail = || Mail {
+        messages: messages.clone(),
+        profiles: profiles.clone(),
+        wp: wp.clone(),
+        forward: tests_support::forward_for(&messages, &profiles, &wp, &hadr),
+        config: test_config(),
+        clock: Clock::fixed(tests_support::NOW),
+    };
+    let subjects =
+        |headers: Vec<message::Header>| headers.into_iter().map(|h| h.subject).collect::<Vec<_>>();
+    seed_message(&messages, message::Type::Bulletin, "W1AW", "WX", "", "Weather", "wx");
+    let mut first = Bbs::new(who("N7LEM"), false, mail()).unwrap();
+    assert_eq!(subjects(first.list(&message::Selection::New).unwrap()), ["Weather"]);
+    drop(first);
+    seed_message(&messages, message::Type::Bulletin, "W1AW", "DX", "", "Spots", "dx");
+    let mut later = Bbs::new(who("N7LEM"), false, mail()).unwrap();
+    assert_eq!(subjects(later.list(&message::Selection::New).unwrap()), ["Spots"]);
+}
+
+fn seed_message(
+    store: &message_store::Handle,
+    msg_type: message::Type,
+    from: &str,
+    to: &str,
+    at: &str,
+    subject: &str,
+    body: &str,
+) -> message::Id {
+    let hdr = message::Header {
+        id: message::Id(0),
+        msg_type,
+        from: from.into(),
+        dst: crate::test_util::station(to, at),
+        bid: None,
+        subject: subject.to_string(),
+        body_length: body.len(),
+        created: Timestamp::now(),
+        ..Default::default()
+    };
+    store.create_message(hdr, body).unwrap()
+}
+
+// ── Constructor ──────────────────────────────────────────
+
+#[tokio::test]
+async fn new_uppercases_callsign() {
+    let (bbs, _) = test_bbs("n7lem");
+    assert_eq!(bbs.call(), "N7LEM");
+}
+
+#[tokio::test]
+async fn a_sysop_is_whoever_the_caller_said_is_one() {
+    let (bbs, _) = test_bbs_as("sysop", true);
+    assert!(bbs.is_sysop());
+}
+
+#[tokio::test]
+async fn non_sysop() {
+    let (bbs, _) = test_bbs("N7LEM");
+    assert!(!bbs.is_sysop());
+}
+
+// ── list_all ─────────────────────────────────────────────
+
+#[tokio::test]
+async fn list_all_empty() {
+    let (mut bbs, _) = test_bbs("N7LEM");
+    let headers = bbs.list(&message::Selection::All).unwrap();
+    assert!(headers.is_empty());
+}
+
+#[tokio::test]
+async fn list_all_returns_non_killed() {
+    let (mut bbs, store) = test_bbs("N7LEM");
+    seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "Hello", "hi");
+    seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "", "Weather", "wx");
+
+    let headers = bbs.list(&message::Selection::All).unwrap();
+    assert_eq!(headers.len(), 2);
+}
+
+#[tokio::test]
+async fn list_all_with_limit() {
+    let (mut bbs, store) = test_bbs("N7LEM");
+    for i in 0..5 {
+        seed_message(
+            &store,
+            message::Type::Bulletin,
+            "W1AW",
+            "WX",
+            "",
+            &format!("msg {i}"),
+            "body",
+        );
+    }
+    let headers =
+        bbs.list(&message::Selection::Last(3, Box::new(message::Selection::All))).unwrap();
+    assert_eq!(headers.len(), 3);
+    // Should return the LAST 3.
+    assert_eq!(headers[0].subject, "msg 2");
+}
+
+// ── list_mine ────────────────────────────────────────────
+
+#[tokio::test]
+async fn list_mine_filters_by_user() {
+    let (mut bbs, store) = test_bbs("N7LEM");
+    seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "For me", "hi");
+    seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "Not mine", "hi");
+
+    let headers = bbs.list(&message::Selection::Mine).unwrap();
+    assert_eq!(headers.len(), 1);
+    assert_eq!(headers[0].subject, "For me");
+}
+
+#[tokio::test]
+async fn mail_reaches_the_operator_whatever_ssid_they_arrive_on() {
+    let (mut bbs, store) = test_bbs("N7LEM-7");
+    seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "For me", "hi");
+    seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "Not mine", "hi");
+
+    let headers = bbs.list(&message::Selection::Mine).unwrap();
+    assert_eq!(
+        headers.iter().map(|h| h.subject.as_str()).collect::<Vec<_>>(),
+        ["For me"],
+        "an SSID says which station an operator called from, not who they are"
+    );
+}
+
+// ── read ─────────────────────────────────────────────────
+
+#[tokio::test]
+async fn read_message() {
+    let (mut bbs, store) = test_bbs("N7LEM");
+    let id =
+        seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "Hello", "body text");
+
+    let Read::Message(content) = bbs.read(id).unwrap() else { panic!() };
+    assert_eq!(content.header.subject, "Hello");
+    assert_eq!(content.body, "body text");
+}
+
+#[tokio::test]
+async fn read_nonexistent() {
+    let (mut bbs, _) = test_bbs("N7LEM");
+    assert_eq!(bbs.read(message::Id(999)).unwrap(), Read::NotFound);
+}
+
+#[tokio::test]
+async fn someone_elses_personal_message_is_neither_shown_nor_listed() {
+    let (mut bbs, store) = test_bbs("N7LEM");
+    let theirs =
+        seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "Theirs", "secret");
+    seed_message(&store, message::Type::Personal, "N7LEM", "K1ABC", "", "Mine out", "hi");
+    seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "Mine in", "hi");
+    seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "WW", "Weather", "wx");
+
+    assert_eq!(bbs.read(theirs).unwrap(), Read::NotYours);
+    let subjects =
+        |headers: Vec<message::Header>| headers.into_iter().map(|h| h.subject).collect::<Vec<_>>();
+    assert_eq!(
+        subjects(bbs.list(&message::Selection::All).unwrap()),
+        ["Mine out", "Mine in", "Weather"]
+    );
+    assert_eq!(subjects(bbs.list(&message::Selection::To("K1ABC".into())).unwrap()), ["Mine out"]);
+    assert_eq!(
+        subjects(bbs.list(&message::Selection::From("W1AW".into())).unwrap()),
+        ["Mine in", "Weather"]
+    );
+    assert_eq!(
+        subjects(bbs.list(&message::Selection::At(message::At::new("WW").unwrap())).unwrap()),
+        ["Weather"]
+    );
+}
+
+#[tokio::test]
+async fn the_sysop_reads_and_lists_everything() {
+    let (mut bbs, store) = test_bbs_as("SYSOP", true);
+    let theirs =
+        seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "Theirs", "secret");
+
+    let Read::Message(content) = bbs.read(theirs).unwrap() else { panic!() };
+    assert_eq!(content.body, "secret");
+    assert_eq!(bbs.list(&message::Selection::All).unwrap().len(), 1);
+    assert_eq!(bbs.list(&message::Selection::To("K1ABC".into())).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn read_personal_marks_read() {
+    let (mut bbs, store) = test_bbs("N7LEM");
+    let id = seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "Hello", "body");
+
+    bbs.read(id).unwrap();
+    let hdr = store.get_header(id).unwrap().unwrap();
+    assert!(hdr.read());
+}
+
+// ── kill ─────────────────────────────────────────────────
+
+#[tokio::test]
+async fn kill_own_message() {
+    let (bbs, store) = test_bbs("N7LEM");
+    let id = seed_message(&store, message::Type::Personal, "N7LEM", "W1AW", "", "Mine", "body");
+
+    let result = bbs.kill(id).unwrap();
+    assert!(matches!(result, KillResult::Killed(killed_id) if killed_id == id));
+}
+
+#[tokio::test]
+async fn another_operators_message_is_the_sysops_to_kill_and_not_ours() {
+    let (bbs, store) = test_bbs("N7LEM");
+    let id = seed_message(&store, message::Type::Personal, "VK2DOT", "W1AW", "", "Theirs", "body");
+    assert!(matches!(bbs.kill(id).unwrap(), KillResult::NotYours));
+    assert!(!store.get_header(id).unwrap().unwrap().killed);
+
+    let (sysop, store) = test_bbs_as("N7LEM", true);
+    let id = seed_message(&store, message::Type::Personal, "VK2DOT", "W1AW", "", "Theirs", "body");
+    assert!(matches!(sysop.kill(id).unwrap(), KillResult::Killed(k) if k == id));
+    assert!(store.get_header(id).unwrap().unwrap().killed);
+}
+
+#[tokio::test]
+async fn a_killed_message_is_listed_by_status_k_and_by_nothing_else() {
+    let (mut sysop, store) = test_bbs_as("N7LEM", true);
+    let kept = seed_message(&store, message::Type::Personal, "VK2DOT", "W1AW", "", "Kept", "body");
+    let killed =
+        seed_message(&store, message::Type::Personal, "VK2DOT", "W1AW", "", "Killed", "body");
+    assert!(matches!(sysop.kill(killed).unwrap(), KillResult::Killed(_)));
+
+    let ids = |headers: Vec<message::Header>| headers.iter().map(|h| h.id).collect::<Vec<_>>();
+    assert_eq!(
+        ids(sysop.list(&message::Selection::Status(message::Status::Killed)).unwrap()),
+        vec![killed]
+    );
+    assert_eq!(ids(sysop.list(&message::Selection::All).unwrap()), vec![kept]);
+}
+
+#[tokio::test]
+async fn a_killed_message_is_restored_by_its_owner_and_not_by_another() {
+    let (bbs, store) = test_bbs("N7LEM");
+    let mine = seed_message(&store, message::Type::Personal, "N7LEM", "W1AW", "", "Mine", "body");
+    store.kill_message(mine).unwrap();
+    assert!(matches!(bbs.unkill(mine).unwrap(), UnkillResult::Unkilled(k) if k == mine));
+    assert!(!store.get_header(mine).unwrap().unwrap().killed);
+
+    let theirs =
+        seed_message(&store, message::Type::Personal, "VK2DOT", "W1AW", "", "Theirs", "body");
+    store.kill_message(theirs).unwrap();
+    assert!(matches!(bbs.unkill(theirs).unwrap(), UnkillResult::NotYours));
+    assert!(store.get_header(theirs).unwrap().unwrap().killed);
+}
+
+#[tokio::test]
+async fn traffic_is_delivered_by_its_addressee_and_nothing_else_is() {
+    let (bbs, store) = test_bbs("N7LEM");
+    let traffic =
+        seed_message(&store, message::Type::Traffic, "W1AW", "N7LEM", "", "QTC 1", "body");
+    assert!(matches!(bbs.deliver(traffic).unwrap(), DeliverResult::Delivered(d) if d == traffic));
+    assert!(store.get_header(traffic).unwrap().unwrap().delivered);
+
+    let personal = seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "Hi", "body");
+    assert!(matches!(bbs.deliver(personal).unwrap(), DeliverResult::NotTraffic));
+
+    let others =
+        seed_message(&store, message::Type::Traffic, "W1AW", "VK2DOT", "", "QTC 2", "body");
+    assert!(matches!(bbs.deliver(others).unwrap(), DeliverResult::NotYours));
+    assert!(!store.get_header(others).unwrap().unwrap().delivered);
+}
+// ── send ─────────────────────────────────────────────────
+
+#[tokio::test]
+async fn send_personal_accepted() {
+    let (bbs, _) = test_bbs("N7LEM");
+    let result = bbs
+        .store(Outgoing::text(
+            message::Type::Personal,
+            crate::test_util::station("W1AW", ""),
+            "Hello",
+            "body text",
+        ))
+        .unwrap();
+    assert!(matches!(result, SendResult::Saved(_)));
+}
+
+#[tokio::test]
+async fn send_rejected_by_filter() {
+    let mut config = test_config();
+    config.filters.rej_to = vec!["BANNED".to_string()];
+    let bbs = tests_support::bbs("N7LEM", false, config).bbs;
+
+    let result = bbs
+        .store(Outgoing::text(
+            message::Type::Personal,
+            crate::test_util::station("BANNED", ""),
+            "Hello",
+            "body",
+        ))
+        .unwrap();
+    assert!(matches!(result, SendResult::Rejected));
+}
+
+#[tokio::test]
+async fn send_held_by_filter() {
+    let mut config = test_config();
+    config.filters.hold_to = vec!["SUSPECT".to_string()];
+    let bbs = tests_support::bbs("N7LEM", false, config).bbs;
+
+    let result = bbs
+        .store(Outgoing::text(
+            message::Type::Personal,
+            crate::test_util::station("SUSPECT", ""),
+            "Hello",
+            "body",
+        ))
+        .unwrap();
+    assert!(matches!(result, SendResult::Held(_)));
+}
+
+/// A message composed here is offered to the partner it is
+/// addressed for, not merely stored.
+///
+/// This is what usrv-3gx was: the BBS created the message straight
+/// in the store, the send queue stayed empty, and the forward timer
+/// found nothing to send for ever.
+#[tokio::test]
+async fn a_message_sent_here_is_queued_for_its_partner() {
+    let (bbs, store) = test_bbs("N7LEM");
+    let partner = crate::types::station::Id::try_from("W1AW").unwrap();
+    assert!(
+        store.pending_for_remote(&partner).unwrap().is_empty(),
+        "nothing is queued before the send"
+    );
+
+    let result = bbs
+        .store(Outgoing::text(
+            message::Type::Personal,
+            crate::test_util::station("W1AW", ""),
+            "Hello",
+            "body text",
+        ))
+        .unwrap();
+    let SendResult::Saved(id) = result else {
+        panic!("expected the message to be saved, got {result:?}");
+    };
+    bbs.forward().route_pending().await.unwrap();
+
+    assert_eq!(
+        store.pending_for_remote(&partner).unwrap(),
+        vec![id],
+        "the message this station composed is queued for W1AW"
+    );
+}
+
+/// A message nobody rang the doorbell for is still routed, because
+/// the store remembers that it has not been considered.
+///
+/// This is what the doorbell buys over routing at the call site: a
+/// producer that forgets, or a daemon that died between storing and
+/// routing, costs the delay until the next scan rather than the
+/// message.
+#[tokio::test]
+async fn a_message_stored_behind_the_forward_task_is_routed_on_the_next_scan() {
+    let (messages, profiles, wp) = test_stores();
+    let forward = tests_support::forward_for(&messages, &profiles, &wp, &tests_support::hadr());
+    let partner = crate::types::station::Id::try_from("W1AW").unwrap();
+
+    // Straight into the store, as any other producer might, with
+    // nothing told about it.
+    let id = seed_message(
+        &messages,
+        message::Type::Personal,
+        "N7LEM",
+        "W1AW",
+        "",
+        "Unannounced",
+        "body",
+    );
+    assert!(
+        messages.pending_for_remote(&partner).unwrap().is_empty(),
+        "nothing is queued while nobody has looked"
+    );
+
+    assert_eq!(forward.route_pending().await.unwrap(), 1, "one to consider");
+    assert_eq!(
+        messages.pending_for_remote(&partner).unwrap(),
+        vec![id],
+        "the scan found it and queued it"
+    );
+
+    // And it is not weighed twice.
+    assert_eq!(forward.route_pending().await.unwrap(), 0);
+}
+
+/// And one for nobody in particular is stored and queued nowhere.
+#[tokio::test]
+async fn a_message_for_a_local_user_is_queued_for_no_one() {
+    let (bbs, store) = test_bbs("N7LEM");
+    let partner = crate::types::station::Id::try_from("W1AW").unwrap();
+
+    let result = bbs
+        .store(Outgoing::text(
+            message::Type::Personal,
+            crate::test_util::station("N7LEM", ""),
+            "To myself",
+            "body",
+        ))
+        .unwrap();
+    assert!(matches!(result, SendResult::Saved(_)));
+    assert!(
+        store.pending_for_remote(&partner).unwrap().is_empty(),
+        "a message for a local user goes to no partner"
+    );
+}
+
+// ── count_new ────────────────────────────────────────────
+
+#[tokio::test]
+async fn count_new_messages() {
+    let (bbs, store) = test_bbs("N7LEM");
+    seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "Unread", "body");
+
+    let count = bbs.count_new().unwrap();
+    assert_eq!(count, 1);
+}
+
+// ── message_count ────────────────────────────────────────
+
+#[tokio::test]
+async fn message_count() {
+    let (bbs, store) = test_bbs("N7LEM");
+    seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "Hello", "body");
+    seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "", "Weather", "body");
+
+    assert_eq!(bbs.message_count().unwrap(), 2);
+}
+
+// ── list_bulletins ───────────────────────────────────────
+
+#[tokio::test]
+async fn list_bulletins_by_category() {
+    let (mut bbs, store) = test_bbs("N7LEM");
+    seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "", "Rain", "body");
+    seed_message(&store, message::Type::Bulletin, "W1AW", "DX", "", "DX spot", "body");
+
+    let headers = bbs.list(&message::Selection::Bulletins(Some("WX".into()))).unwrap();
+    assert_eq!(headers.len(), 1);
+    assert_eq!(headers[0].subject, "Rain");
+}
+
+// ── list_from ────────────────────────────────────────────
+
+#[tokio::test]
+async fn list_from_filters_by_sender() {
+    let (mut bbs, store) = test_bbs("N7LEM");
+    seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "From W1AW", "body");
+    seed_message(&store, message::Type::Personal, "K1ABC", "N7LEM", "", "From K1ABC", "body");
+
+    let headers = bbs.list(&message::Selection::From("W1AW".into())).unwrap();
+    assert_eq!(headers.len(), 1);
+    assert_eq!(headers[0].from.to_string(), "W1AW");
+}
+
+// ── list_to ──────────────────────────────────────────────
+
+#[tokio::test]
+async fn list_to_filters_by_recipient() {
+    let (mut bbs, store) = test_bbs("N7LEM");
+    seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "To me", "body");
+    seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "To them", "body");
+
+    let headers = bbs.list(&message::Selection::To("N7LEM".into())).unwrap();
+    assert_eq!(headers.len(), 1);
+    assert_eq!(headers[0].subject, "To me");
+}
+
+// ── list_at_bbs ──────────────────────────────────────────
+
+#[tokio::test]
+async fn list_at_bbs() {
+    let (mut bbs, store) = test_bbs("N7LEM");
+    seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "NOAM", "At NOAM", "body");
+    seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "EUR", "At EUR", "body");
+
+    let headers = bbs.list(&message::Selection::At(message::At::new("NOAM").unwrap())).unwrap();
+    assert_eq!(headers.len(), 1);
+    assert_eq!(headers[0].subject, "At NOAM");
+}
+
+// ── profile operations ───────────────────────────────────
+
+#[tokio::test]
+async fn view_profile() {
+    let (bbs, _) = test_bbs("N7LEM");
+    let profile = bbs.view_profile().unwrap();
+    assert_eq!(profile.call.as_str(), "N7LEM");
+}
+
+#[tokio::test]
+async fn set_name() {
+    let (bbs, _) = test_bbs("N7LEM");
+    bbs.set_name("Dan Cross").unwrap();
+    let profile = bbs.view_profile().unwrap();
+    assert_eq!(profile.name, "Dan Cross");
+}
+
+#[tokio::test]
+async fn set_homebbs() {
+    let (bbs, _) = test_bbs("N7LEM");
+    bbs.set_homebbs(&message::At::new("N7LEM.#WA.USA.NOAM").unwrap()).unwrap();
+    let profile = bbs.view_profile().unwrap();
+    assert_eq!(profile.homebbs, message::At::new("N7LEM.#WA.USA.NOAM"));
+}
+
+#[tokio::test]
+async fn the_home_bbs_a_user_sets_is_kept_while_the_white_pages_are_not_broadcast() {
+    let (messages, profiles, wp) = test_stores();
+    let bbs = Bbs::new(
+        who("N7LEM"),
+        false,
+        Mail {
+            messages: messages.clone(),
+            profiles: profiles.clone(),
+            wp: wp.clone(),
+            forward: tests_support::forward_for(&messages, &profiles, &wp, &tests_support::hadr()),
+            config: test_config(),
+            clock: Clock::fixed(tests_support::NOW),
+        },
+    )
+    .unwrap();
+    bbs.set_homebbs(&message::At::new("N7LEM.#WA.USA.NOAM").unwrap()).unwrap();
+    assert_eq!(wp.lookup_homebbs(&who("N7LEM")).unwrap(), message::At::new("N7LEM.#WA.USA.NOAM"));
+}
+
+#[tokio::test]
+async fn set_qth() {
+    let (bbs, _) = test_bbs("N7LEM");
+    bbs.set_qth("Seattle, WA").unwrap();
+    let profile = bbs.view_profile().unwrap();
+    assert_eq!(profile.qth, "Seattle, WA");
+}
+
+#[tokio::test]
+async fn set_zip() {
+    let (bbs, _) = test_bbs("N7LEM");
+    bbs.set_zip("98101").unwrap();
+    let profile = bbs.view_profile().unwrap();
+    assert_eq!(profile.zip, "98101");
+}
+
+#[tokio::test]
+async fn the_bbs_names_each_bulletin_category_and_how_much_is_in_it() {
+    let (bbs, _messages) = test_bbs("K1ABC");
+    for (to, subject) in
+        [("ALL", "a notice"), ("ALL", "another notice"), ("SALE", "a radio"), ("NOAM", "a net")]
+    {
+        bbs.store(Outgoing::text(
+            message::Type::Bulletin,
+            crate::test_util::station(to, ""),
+            subject,
+            "body",
+        ))
+        .unwrap();
+    }
+    bbs.store(Outgoing::text(
+        message::Type::Personal,
+        crate::test_util::station("K1ABC", ""),
+        "hello",
+        "body",
+    ))
+    .unwrap();
+
+    assert_eq!(
+        bbs.categories().unwrap(),
+        vec![("ALL".to_owned(), 2), ("NOAM".to_owned(), 1), ("SALE".to_owned(), 1)],
+        "categories come in order, personal mail is not one of them"
+    );
+}
+
+#[tokio::test]
+async fn a_reversed_listing_shows_the_newest_first() {
+    let (mut bbs, _messages) = test_bbs("K1ABC");
+    for subject in ["first", "second", "third"] {
+        bbs.store(Outgoing::text(
+            message::Type::Personal,
+            crate::test_util::station("K1ABC", ""),
+            subject,
+            "body",
+        ))
+        .unwrap();
+    }
+    let forwards: Vec<String> =
+        bbs.list(&message::Selection::All).unwrap().into_iter().map(|h| h.subject).collect();
+    assert_eq!(forwards, ["first", "second", "third"]);
+
+    let backwards: Vec<String> = bbs
+        .list(&message::Selection::Reversed(Box::new(message::Selection::All)))
+        .unwrap()
+        .into_iter()
+        .map(|h| h.subject)
+        .collect();
+    assert_eq!(backwards, ["third", "second", "first"]);
+}
+
+#[tokio::test]
+async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
+    let (mut bbs, _messages) = test_bbs("K1ABC");
+    bbs.store(Outgoing::text(
+        message::Type::Personal,
+        crate::test_util::station("K1ABC", ""),
+        "a question",
+        "body",
+    ))
+    .unwrap();
+    let sent = bbs.select(&message::Selection::All).unwrap();
+    let id = sent[0].id;
+
+    let Taken::Got((composing, None)) = bbs.reply_to(id).unwrap() else {
+        panic!("the message is there")
+    };
+    assert_eq!(
+        composing,
+        Composition {
+            kind: message::Type::Personal,
+            dst: crate::test_util::station("K1ABC", ""),
+            subject: Some("Re: a question".to_owned()),
+        }
+    );
+
+    bbs.store(Outgoing::text(
+        message::Type::Personal,
+        crate::test_util::station("K1ABC", ""),
+        "Re: a question",
+        "body",
+    ))
+    .unwrap();
+    let again = bbs.select(&message::Selection::All).unwrap();
+    let Taken::Got((replied, None)) = bbs.reply_to(again[1].id).unwrap() else {
+        panic!("there too")
+    };
+    assert_eq!(
+        replied.subject,
+        Some("Re: a question".to_owned()),
+        "a reply to a reply does not stack up Re:"
+    );
+}
+
+#[tokio::test]
+async fn a_reply_to_an_email_sender_goes_to_the_address_as_written() {
+    let (mut bbs, messages) = test_bbs("K1ABC");
+    let from = "SMTP:john.wiseman@ntlworld.com";
+    let header = crate::test_util::header(
+        0,
+        message::Type::Personal,
+        from,
+        "K1ABC",
+        "hello",
+        tests_support::NOW,
+    );
+    let id = messages.create_message(header, "body").unwrap();
+
+    let Taken::Got((composing, None)) = bbs.reply_to(id).unwrap() else {
+        panic!("the message is there")
+    };
+    assert_eq!(composing.dst.to_string(), from);
+}
+
+#[tokio::test]
+async fn a_copy_goes_to_another_station_word_for_word() {
+    let (mut bbs, _messages) = test_bbs("K1ABC");
+    bbs.store(Outgoing::text(
+        message::Type::Personal,
+        crate::test_util::station("K1ABC", ""),
+        "a notice",
+        "the body\nof it",
+    ))
+    .unwrap();
+    let id = bbs.select(&message::Selection::All).unwrap()[0].id;
+
+    bbs.copy_to(id, &station::Id::parse("VK2DOT").unwrap()).unwrap();
+
+    let all = bbs.select(&message::Selection::All).unwrap();
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[1].dst, crate::test_util::station("VK2DOT", ""));
+    assert_eq!(all[1].subject, "a notice");
+    assert_eq!(all[1].from.to_string(), "K1ABC", "a copy is sent by whoever copied it");
+    let Read::Message(read) = bbs.read(all[1].id).unwrap() else { panic!("a copy is a message") };
+    assert_eq!(read.body, "the body\nof it");
+}
+
+#[tokio::test]
+async fn the_directory_answers_by_callsign_by_home_bbs_and_by_area() {
+    use crate::store::Query;
+    let (messages, profiles, wp) = test_stores();
+    let known = |call: &str, homebbs: &str, zip: &str| {
+        wp.update(
+            &station::Callsign::new(call).unwrap(),
+            crate::types::wp::Type::User,
+            &crate::types::wp::UpdateInfo {
+                homebbs: message::At::new(homebbs),
+                zip: Some(zip.into()),
+                ..Default::default()
+            },
+            jiff::Timestamp::UNIX_EPOCH,
+        )
+        .unwrap();
+    };
+    known("K1ABC", "W1AW.CT.USA.NOAM", "06111");
+    known("N7LEM", "W1AW.CT.USA.NOAM", "98101");
+    known("VK2DOT", "VK2AAA.NSW.AUS.OC", "2000");
+
+    let forward = tests_support::forward_for(&messages, &profiles, &wp, &tests_support::hadr());
+    let bbs = Bbs::new(
+        who("K1ABC"),
+        false,
+        Mail {
+            messages,
+            profiles,
+            wp,
+            forward,
+            config: test_config(),
+            clock: Clock::fixed(tests_support::NOW),
+        },
+    )
+    .unwrap();
+
+    let calls = |found: Vec<Known>| -> Vec<String> {
+        found.into_iter().map(|k| k.call.to_string()).collect()
+    };
+    assert_eq!(
+        bbs.wp.lookup(&station::Callsign::new("K1ABC").unwrap()).unwrap().unwrap().first_zip,
+        "06111"
+    );
+    assert!(bbs.wp.lookup(&station::Callsign::new("K9ZZZ").unwrap()).unwrap().is_none());
+    assert_eq!(
+        calls(
+            bbs.known_by(&Query::HomeBbs(message::At::new("W1AW.CT.USA.NOAM").unwrap())).unwrap()
+        ),
+        ["K1ABC", "N7LEM"],
+        "the whole home BBS names the stations at it"
+    );
+    assert_eq!(
+        calls(bbs.known_by(&Query::HomeBbs(message::At::new("W1AW").unwrap())).unwrap()),
+        ["K1ABC", "N7LEM"],
+        "and so does the BBS callsign alone"
+    );
+    assert!(
+        bbs.known_by(&Query::HomeBbs(message::At::new("USA.NOAM").unwrap())).unwrap().is_empty(),
+        "an area is not a home BBS: /AT asks for one BBS"
+    );
+    assert_eq!(
+        calls(bbs.known_by(&Query::Area("USA.NOAM".into())).unwrap()),
+        ["K1ABC", "N7LEM"],
+        "/HOME asks for an area"
+    );
+    assert_eq!(
+        calls(bbs.known_by(&Query::Area("OC".into())).unwrap()),
+        ["VK2DOT"],
+        "a continent is an area like any other"
+    );
+    assert_eq!(calls(bbs.known_by(&Query::Zip("2000".into())).unwrap()), ["VK2DOT"]);
+    assert!(bbs.known_by(&Query::Zip("99999".into())).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_directory_answers_from_profiles_before_the_white_pages() {
+    use crate::store::Query;
+    let (messages, profiles, wp) = test_stores();
+    let forward = tests_support::forward_for(&messages, &profiles, &wp, &tests_support::hadr());
+    let bbs = Bbs::new(
+        who("K1ABC"),
+        false,
+        Mail {
+            messages,
+            profiles,
+            wp,
+            forward,
+            config: test_config(),
+            clock: Clock::fixed(tests_support::NOW),
+        },
+    )
+    .unwrap();
+    bbs.set_homebbs(&message::At::new("KZ2X").unwrap()).unwrap();
+    bbs.set_name("Dan").unwrap();
+
+    let found = bbs.known_by(&Query::HomeBbs(message::At::new("KZ2X").unwrap())).unwrap();
+    assert_eq!(found.len(), 1, "the station said so itself: {found:?}");
+    assert_eq!(found[0].call.as_str(), "K1ABC");
+    assert_eq!(found[0].name, "Dan");
+    assert_eq!(found[0].source, Source::Profile);
+}
+
+#[tokio::test]
+async fn the_bbs_stamps_and_ages_messages_by_the_clock_it_is_given() {
+    let (mut bbs, messages) = test_bbs("K1ABC");
+    let old = messages
+        .create_message(
+            message::Header {
+                msg_type: message::Type::Personal,
+                from: "W1AW".into(),
+                dst: crate::test_util::station("K1ABC", ""),
+                subject: "long ago".into(),
+                created: tests_support::NOW - jiff::SignedDuration::from_hours(24 * 40),
+                ..Default::default()
+            },
+            "old",
+        )
+        .unwrap();
+    bbs.store(Outgoing::text(
+        message::Type::Personal,
+        crate::test_util::station("K1ABC", ""),
+        "today",
+        "new",
+    ))
+    .unwrap();
+
+    let all = bbs.select(&message::Selection::All).unwrap();
+    assert_eq!(all[1].created, tests_support::NOW, "stored at the clock's moment");
+    let aged: Vec<_> =
+        bbs.select(&message::Selection::OlderThan(30)).unwrap().iter().map(|h| h.id).collect();
+    assert_eq!(aged, [old]);
+    assert!(matches!(bbs.read(old).unwrap(), Read::Message(_)));
+    assert_eq!(
+        messages.get_header(old).unwrap().unwrap().read_at,
+        Some(tests_support::NOW),
+        "read at the clock's moment"
+    );
+}

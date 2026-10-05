@@ -1,0 +1,518 @@
+// SPDX-License-Identifier: MIT
+
+//! ABTP session state machine and transfer context.
+//!
+//! An [`AbtpSession`] manages the lifecycle of an authenticated transfer:
+//!
+//! 1. **Init**: SRP-6a key exchange derives the shared HMAC session key.
+//! 2. **Ready**: Both sides authenticated; ready to begin transfers.
+//! 3. **Sending** / **Receiving**: Data frames in flight.
+//! 4. **Closed**: Transfer complete or error.
+//!
+//! The session is sans-IO: it produces [`Action`] values that the caller
+//! must execute (send bytes, write to disk, etc.).
+
+use std::collections::{BTreeMap, VecDeque};
+use winnow::binary::{le_u16, le_u32, le_u64, length_take, u8 as byte};
+use winnow::error::ContextError;
+use winnow::prelude::*;
+
+use super::frame::{self, Direction, Frame, FrameHeader, Kind, TransferType};
+use crate::types::abtp::Key;
+
+// ---------------------------------------------------------------------------
+// Session state
+// ---------------------------------------------------------------------------
+
+/// ABTP session state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum State {
+    /// Authenticated and ready for transfers.
+    Ready,
+    /// Actively sending data frames.
+    Sending,
+    /// Actively receiving data frames.
+    Receiving,
+}
+
+/// Transfer metadata for file or stream transfers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Transfer {
+    /// Transfer type.
+    pub transfer_type: TransferType,
+    /// Transfer direction from our perspective.
+    pub direction: Direction,
+    /// Filename (for file transfers).
+    pub filename: String,
+    /// Total size in bytes (0 if unknown / streaming).
+    pub total_size: u64,
+    /// CRC-32 of the complete transfer data (for integrity verification).
+    pub crc32: u32,
+    /// Whether payload compression is enabled.
+    pub compressed: bool,
+}
+
+impl Transfer {
+    /// Encode transfer metadata for an INIT frame payload.
+    ///
+    /// Binary format:
+    /// ```text
+    /// [1B type][1B direction][1B compressed][4B crc32 LE][8B total_size LE]
+    /// [2B filename_len LE][N filename UTF-8]
+    /// ```
+    pub(crate) fn encode(&self) -> Vec<u8> {
+        let name_bytes = self.filename.as_bytes();
+        let name_len = name_bytes.len().min(u16::MAX as usize);
+        let mut buf = Vec::with_capacity(17 + name_len);
+        buf.push(self.transfer_type as u8);
+        buf.push(self.direction as u8);
+        buf.push(u8::from(self.compressed));
+        buf.extend_from_slice(&self.crc32.to_le_bytes());
+        buf.extend_from_slice(&self.total_size.to_le_bytes());
+        buf.extend_from_slice(&u16::try_from(name_len).unwrap_or(u16::MAX).to_le_bytes());
+        buf.extend_from_slice(&name_bytes[..name_len]);
+        buf
+    }
+
+    /// Decode transfer metadata from an INIT frame payload.
+    ///
+    /// Returns `None` if the payload is too short or contains invalid
+    /// enum values.
+    pub(crate) fn decode_init(data: &[u8]) -> Option<Self> {
+        let mut input = data;
+        let (transfer_type, direction, compressed, crc32, total_size, name) = (
+            byte::<_, ContextError>.verify_map(|b| TransferType::try_from(b).ok()),
+            byte.verify_map(|b| Direction::try_from(b).ok()),
+            byte.map(|b| b != 0),
+            le_u32,
+            le_u64,
+            length_take(le_u16),
+        )
+            .parse_next(&mut input)
+            .ok()?;
+        let filename = String::from_utf8_lossy(name).into_owned();
+        Some(Self { transfer_type, direction, filename, total_size, crc32, compressed })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Actions (sans-IO output)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+enum Stage {
+    Ready,
+    Sending(Transfer),
+    Receiving(Transfer),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Sent {
+    pub frames: usize,
+    pub crc32: Option<u32>,
+}
+
+/// A buffered out-of-order frame (payload + flags).
+#[derive(Debug, Clone)]
+struct BufferedFrame {
+    payload: Vec<u8>,
+    is_eot: bool,
+}
+
+pub(crate) const WINDOW: u16 = 64;
+
+pub(crate) const RETX_CACHE: usize = 2 * WINDOW as usize;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum Error {
+    #[error(transparent)]
+    Frame(#[from] frame::FrameError),
+    #[error("the session is {actual:?}, not {expected:?}")]
+    WrongState { expected: State, actual: State },
+    #[error("malformed frame: {0}")]
+    Malformed(String),
+    #[error("no transfer to answer")]
+    NoTransfer,
+}
+
+/// An action the session wants the caller to perform.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Action {
+    /// Send a frame to the peer (already HMAC-signed, needs COBS framing).
+    SendFrame(Vec<u8>),
+    /// Deliver received payload data to the application.
+    DeliverPayload(Vec<u8>),
+    /// Transfer complete — provide the final CRC-32 for verification.
+    TransferComplete {
+        crc32: u32,
+    },
+    /// An inbound transfer has been requested (INIT frame received).
+    ///
+    /// The caller should inspect the transfer metadata and call
+    /// [`AbtpSession::begin_receive`] to accept.  Data frames arriving
+    /// before `begin_receive` are silently dropped.
+    TransferRequested(Transfer),
+    Acknowledged {
+        crc32: u32,
+    },
+    Refused(String),
+}
+
+// ---------------------------------------------------------------------------
+// Session
+// ---------------------------------------------------------------------------
+
+/// An ABTP session managing authenticated frame exchange.
+///
+/// The session is sans-IO: call [`AbtpSession::receive_frame`] with decoded
+/// frame bytes, and call [`AbtpSession::send_data`] to enqueue outgoing
+/// data.  The session produces [`Action`] values that the caller must
+/// execute.
+pub(crate) struct AbtpSession {
+    stage: Stage,
+    /// HMAC-SHA256 session key derived from SRP-6a.
+    session_key: Key,
+    answering: Option<TransferType>,
+    /// Next sequence number to send.
+    next_seq: u16,
+    /// Sent frames keyed by sequence number (for retransmission).
+    sent_frames: VecDeque<(u16, Vec<u8>)>,
+    /// Received out-of-order frames keyed by sequence number.
+    received_frames: BTreeMap<u16, BufferedFrame>,
+    /// Next expected receive sequence number.
+    next_expected_seq: u16,
+    /// Running CRC-32 of received data.
+    rx_crc: crc32fast::Hasher,
+    /// Running CRC-32 of sent data.
+    tx_crc: crc32fast::Hasher,
+    /// Pending actions for the caller.
+    actions: Vec<Action>,
+}
+
+impl AbtpSession {
+    /// Create a new session with the given SRP-derived session key.
+    ///
+    /// The session starts in [`State::Ready`] (SRP exchange is assumed to
+    /// have already completed externally).
+    pub(crate) fn new(session_key: &Key) -> Self {
+        Self {
+            stage: Stage::Ready,
+            session_key: session_key.clone(),
+            answering: None,
+            next_seq: 0,
+            sent_frames: VecDeque::new(),
+            received_frames: BTreeMap::new(),
+            next_expected_seq: 0,
+            rx_crc: crc32fast::Hasher::new(),
+            tx_crc: crc32fast::Hasher::new(),
+            actions: Vec::new(),
+        }
+    }
+
+    /// Current session state.
+    pub(crate) fn state(&self) -> State {
+        match self.stage {
+            Stage::Ready => State::Ready,
+            Stage::Sending(_) => State::Sending,
+            Stage::Receiving(_) => State::Receiving,
+        }
+    }
+
+    /// Drain pending actions.
+    pub(crate) fn drain_actions(&mut self) -> Vec<Action> {
+        std::mem::take(&mut self.actions)
+    }
+
+    // -----------------------------------------------------------------------
+    // Sending
+    // -----------------------------------------------------------------------
+
+    /// Send an INIT frame to request a transfer.
+    ///
+    /// Encodes the transfer metadata and queues an INIT-flagged frame
+    /// as [`Action::SendFrame`].  The session remains in [`State::Ready`]
+    /// until [`begin_send`](Self::begin_send) is called.
+    pub(crate) fn send_init(&mut self, transfer: &Transfer) -> Result<(), Error> {
+        self.expect(State::Ready)?;
+        let payload = transfer.encode();
+        let header = FrameHeader {
+            kind: Kind::Init,
+            direction: transfer.direction,
+            transfer_type: transfer.transfer_type,
+            seq: 0,
+            retx_index: 0,
+        };
+        let frame = Frame { header, payload };
+        let encoded = frame.encode(&self.session_key);
+        self.actions.push(Action::SendFrame(encoded));
+        Ok(())
+    }
+
+    /// Begin a new transfer as the sender.
+    pub(crate) fn begin_send(&mut self, transfer: Transfer) -> Result<(), Error> {
+        self.expect(State::Ready)?;
+        self.answering = Some(transfer.transfer_type);
+        self.stage = Stage::Sending(transfer);
+        self.next_seq = 0;
+        self.sent_frames.clear();
+        self.tx_crc = crc32fast::Hasher::new();
+        Ok(())
+    }
+
+    /// Enqueue a data payload for transmission.
+    ///
+    /// The payload is split into frames, HMAC-signed, and queued as
+    /// [`Action::SendFrame`] actions.  Returns the number of frames produced
+    /// and, on the last send, the CRC-32 of everything sent.
+    pub(crate) fn send_data(&mut self, data: &[u8], is_last: bool) -> Result<Sent, Error> {
+        let Stage::Sending(transfer) = &self.stage else {
+            return Err(Error::WrongState { expected: State::Sending, actual: self.state() });
+        };
+        let (direction, transfer_type, compressed) =
+            (transfer.direction, transfer.transfer_type, transfer.compressed);
+
+        self.tx_crc.update(data);
+        let mut count = 0;
+
+        let chunks: Vec<&[u8]> =
+            if data.is_empty() { vec![&[]] } else { data.chunks(frame::MAX_PAYLOAD_LEN).collect() };
+        for (index, chunk) in chunks.iter().enumerate() {
+            let is_final_chunk = index + 1 == chunks.len();
+            let seq = self.next_seq;
+            self.next_seq = self.next_seq.wrapping_add(1);
+
+            let frame = Frame {
+                header: FrameHeader {
+                    kind: Kind::Data { eot: is_final_chunk && is_last, compressed },
+                    direction,
+                    transfer_type,
+                    seq,
+                    retx_index: 0,
+                },
+                payload: chunk.to_vec(),
+            };
+
+            let encoded = frame.encode(&self.session_key);
+            self.sent_frames.push_back((seq, encoded.clone()));
+            if self.sent_frames.len() > RETX_CACHE {
+                self.sent_frames.pop_front();
+            }
+            self.actions.push(Action::SendFrame(encoded));
+            count += 1;
+        }
+
+        let crc32 = is_last.then(|| {
+            self.stage = Stage::Ready;
+            self.tx_crc.clone().finalize()
+        });
+
+        Ok(Sent { frames: count, crc32 })
+    }
+
+    // -----------------------------------------------------------------------
+    // Receiving
+    // -----------------------------------------------------------------------
+
+    /// Begin receiving a transfer.
+    pub(crate) fn begin_receive(&mut self, transfer: Transfer) -> Result<(), Error> {
+        self.expect(State::Ready)?;
+        self.answering = Some(transfer.transfer_type);
+        self.stage = Stage::Receiving(transfer);
+        self.next_expected_seq = 0;
+        self.received_frames.clear();
+        self.rx_crc = crc32fast::Hasher::new();
+        Ok(())
+    }
+
+    /// Process a received frame (raw bytes, after COBS decoding).
+    ///
+    /// Verifies the HMAC, delivers in-order payloads via
+    /// [`Action::DeliverPayload`], and buffers out-of-order frames.
+    pub(crate) fn receive_frame(&mut self, data: &[u8]) -> Result<(), Error> {
+        let decoded = Frame::decode(data, &self.session_key)?;
+
+        let is_eot = match decoded.header.kind {
+            Kind::Retransmit => return self.handle_retransmit_request(&decoded.payload),
+            Kind::Ack => {
+                let crc32 = <[u8; 4]>::try_from(decoded.payload.as_slice()).map_err(|_| {
+                    Error::Malformed(format!(
+                        "ACK holds {} bytes, not a CRC-32",
+                        decoded.payload.len()
+                    ))
+                })?;
+                self.actions.push(Action::Acknowledged { crc32: u32::from_le_bytes(crc32) });
+                return Ok(());
+            }
+            Kind::Nak => {
+                let reason = String::from_utf8_lossy(&decoded.payload).into_owned();
+                self.actions.push(Action::Refused(reason));
+                return Ok(());
+            }
+            // INIT frame in Ready state: decode transfer metadata and
+            // notify the caller.  The caller decides whether to accept
+            // (by calling `begin_receive`).
+            Kind::Init => {
+                self.expect(State::Ready)?;
+                if let Some(transfer) = Transfer::decode_init(&decoded.payload) {
+                    self.answering = Some(transfer.transfer_type);
+                    self.actions.push(Action::TransferRequested(transfer));
+                }
+                return Ok(());
+            }
+            Kind::Data { eot, .. } => eot,
+        };
+
+        // Only process data frames in Receiving state.
+        if self.state() != State::Receiving {
+            return Ok(());
+        }
+
+        let seq = decoded.header.seq;
+        let ahead = seq.wrapping_sub(self.next_expected_seq);
+
+        if ahead == 0 {
+            // In-order delivery.
+            self.deliver_payload(&decoded.payload);
+            self.next_expected_seq = self.next_expected_seq.wrapping_add(1);
+
+            let mut saw_eot = is_eot;
+
+            // Deliver any buffered subsequent frames.
+            while let Some(buffered) = self.received_frames.remove(&self.next_expected_seq) {
+                self.deliver_payload(&buffered.payload);
+                if buffered.is_eot {
+                    saw_eot = true;
+                }
+                self.next_expected_seq = self.next_expected_seq.wrapping_add(1);
+            }
+
+            if saw_eot {
+                let crc = self.rx_crc.clone().finalize();
+                self.actions.push(Action::TransferComplete { crc32: crc });
+                self.stage = Stage::Ready;
+            }
+        } else if ahead <= WINDOW {
+            // Out-of-order: buffer for later.
+            self.received_frames.insert(seq, BufferedFrame { payload: decoded.payload, is_eot });
+            if is_eot {
+                self.request_retransmit(seq)?;
+            }
+        } else if ahead < 0x8000 {
+            self.request_retransmit(seq.wrapping_add(1))?;
+        }
+        // Duplicate (seq < next_expected_seq) — silently ignore.
+
+        Ok(())
+    }
+
+    /// Build a retransmit request for missing frames.
+    ///
+    /// Scans from `next_expected_seq` up to `up_to_seq` and returns the
+    /// missing sequence numbers.  If there are gaps, a retransmit request
+    /// frame is queued as an [`Action::SendFrame`].
+    pub(crate) fn request_retransmit(&mut self, up_to_seq: u16) -> Result<Vec<u16>, Error> {
+        let Stage::Receiving(transfer) = &self.stage else {
+            return Err(Error::WrongState { expected: State::Receiving, actual: self.state() });
+        };
+        let transfer_type = transfer.transfer_type;
+        let mut missing = Vec::new();
+        let mut seq = self.next_expected_seq;
+        while seq != up_to_seq {
+            if !self.received_frames.contains_key(&seq) {
+                missing.push(seq);
+            }
+            seq = seq.wrapping_add(1);
+        }
+
+        if !missing.is_empty() {
+            let payload = frame::encode_retransmit_request(&missing);
+            let frame = Frame {
+                header: FrameHeader {
+                    kind: Kind::Retransmit,
+                    direction: Direction::Pull,
+                    transfer_type,
+                    seq: 0,
+                    retx_index: self.next_expected_seq,
+                },
+                payload,
+            };
+            let encoded = frame.encode(&self.session_key);
+            self.actions.push(Action::SendFrame(encoded));
+        }
+
+        Ok(missing)
+    }
+
+    pub(crate) fn acknowledge(&mut self, crc32: u32) -> Result<(), Error> {
+        self.expect(State::Ready)?;
+        self.answer(Kind::Ack, crc32.to_le_bytes().to_vec())
+    }
+
+    pub(crate) fn refuse(&mut self, reason: &str) -> Result<(), Error> {
+        match self.stage {
+            Stage::Ready => {}
+            Stage::Receiving(_) => {
+                self.received_frames.clear();
+                self.stage = Stage::Ready;
+            }
+            Stage::Sending(_) => {
+                return Err(Error::WrongState {
+                    expected: State::Receiving,
+                    actual: State::Sending,
+                });
+            }
+        }
+        self.answer(Kind::Nak, reason.as_bytes().to_vec())
+    }
+
+    fn answer(&mut self, kind: Kind, payload: Vec<u8>) -> Result<(), Error> {
+        let transfer_type = self.answering.ok_or(Error::NoTransfer)?;
+        let frame = Frame {
+            header: FrameHeader {
+                kind,
+                direction: Direction::Pull,
+                transfer_type,
+                seq: 0,
+                retx_index: 0,
+            },
+            payload,
+        };
+        self.actions.push(Action::SendFrame(frame.encode(&self.session_key)));
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------
+    // Internal helpers
+    // -----------------------------------------------------------------------
+
+    fn expect(&self, expected: State) -> Result<(), Error> {
+        if self.state() == expected {
+            Ok(())
+        } else {
+            Err(Error::WrongState { expected, actual: self.state() })
+        }
+    }
+
+    fn deliver_payload(&mut self, payload: &[u8]) {
+        if !payload.is_empty() {
+            self.rx_crc.update(payload);
+            self.actions.push(Action::DeliverPayload(payload.to_vec()));
+        }
+    }
+
+    fn handle_retransmit_request(&mut self, payload: &[u8]) -> Result<(), Error> {
+        for seq in frame::decode_retransmit_request(payload)? {
+            if let Some((_, frame_data)) = self.sent_frames.iter().find(|(sent, _)| *sent == seq) {
+                self.actions.push(Action::SendFrame(frame_data.clone()));
+            }
+        }
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests;

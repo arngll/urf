@@ -1,0 +1,2 @@
+binds "MailCommands"
+command "bb*s" category="Mail" help="Enter the BBS"

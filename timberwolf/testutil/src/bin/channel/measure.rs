@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: ISC
+
+use super::matrix::{Case, Framing, Modem, Profile};
+use rand_chacha::{
+    ChaCha8Rng,
+    rand_core::{RngCore, SeedableRng},
+};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use twmodem::channel::{Modulation, Signal, Tx, receive};
+use twmodem::framing;
+use twmodem::psk::Mode;
+
+fn modulation(profile: Profile) -> Modulation {
+    match profile.modem {
+        Modem::Afsk => Modulation::Afsk1200,
+        Modem::G3ruh => Modulation::G3ruh9600,
+        Modem::Psk { mode, rate } => Modulation::Psk {
+            mode,
+            symbol_rate: rate as f32,
+            rrc_alpha: 0.25,
+            coding: profile.coding,
+        },
+        Modem::Dsss => Modulation::Psk {
+            mode: Mode::Oqpsk,
+            symbol_rate: 16000.0,
+            rrc_alpha: 0.25,
+            coding: profile.coding,
+        },
+    }
+}
+
+fn framing(profile: Profile) -> framing::Framing {
+    match profile.framing {
+        Framing::Hdlc => framing::Framing::Hdlc,
+        Framing::Fx25 => framing::Framing::Fx25,
+        Framing::Il2p => framing::Framing::Il2p,
+        Framing::Ieee802154 => framing::Framing::Ieee802154,
+    }
+}
+
+enum Receiver {
+    Afsk(receive::Afsk),
+    G3ruh(receive::G3ruh),
+    Psk(receive::Psk),
+}
+
+impl Receiver {
+    fn new(profile: Profile) -> Self {
+        let framings = [framing(profile)];
+        match modulation(profile) {
+            Modulation::Afsk1200 => Self::Afsk(receive::Afsk::new(
+                &twmodem::pipeline::afsk_diversity_specs(48000.0),
+                48000.0,
+                &framings,
+            )),
+            Modulation::G3ruh9600 => Self::G3ruh(receive::G3ruh::new(48000.0, &framings)),
+            Modulation::Psk {
+                mode,
+                symbol_rate,
+                rrc_alpha,
+                coding,
+            } => Self::Psk(receive::Psk::new(
+                mode,
+                symbol_rate,
+                48000.0,
+                rrc_alpha,
+                coding,
+                &framings,
+            )),
+        }
+    }
+
+    fn process(&mut self, signal: &Signal) -> Result<Vec<receive::Event>, String> {
+        match (self, signal) {
+            (Self::Afsk(rx), Signal::Real(samples)) => Ok(samples
+                .chunks(1024)
+                .flat_map(|chunk| rx.process(chunk))
+                .collect()),
+            (Self::G3ruh(rx), Signal::Real(samples)) => Ok(samples
+                .chunks(1024)
+                .flat_map(|chunk| rx.process(chunk))
+                .collect()),
+            (Self::Psk(rx), Signal::Iq(samples)) => Ok(samples
+                .chunks(1024)
+                .flat_map(|chunk| rx.process(chunk))
+                .collect()),
+            _ => Err("transmit and receive sample domains disagree".into()),
+        }
+    }
+}
+
+fn frames() -> Vec<Vec<u8>> {
+    let mut rng = ChaCha8Rng::seed_from_u64(42);
+    (0..4)
+        .map(|index| {
+            let mut frame =
+                b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0".to_vec();
+            frame.push(index);
+            let mut payload = [0; 31];
+            rng.fill_bytes(&mut payload);
+            frame.extend(payload);
+            frame
+        })
+        .collect()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn waveform(tx: &mut Tx, frames: &[Vec<u8>], profile: Profile) -> Result<Signal, String> {
+    let mut bursts = frames
+        .iter()
+        .map(|frame| tx.encode(frame, framing(profile), None, None));
+    let mut signal = bursts.next().ok_or("no transmitted frames")??;
+    for burst in bursts {
+        match (&mut signal, burst?) {
+            (Signal::Real(samples), Signal::Real(next)) => samples.extend(next),
+            (Signal::Iq(samples), Signal::Iq(next)) => samples.extend(next),
+            _ => return Err("transmit sample domain changed between frames".into()),
+        }
+    }
+    Ok(signal)
+}
+
+pub(super) fn run(case: Case) -> Result<Value, String> {
+    let frames = frames();
+    let sent: Vec<_> = frames.iter().map(|frame| hex(frame)).collect();
+    let mut tx = Tx::new(modulation(case.profile), 48000.0);
+    let mut rx = Receiver::new(case.profile);
+    let signal = super::medium::apply(waveform(&mut tx, &frames, case.profile)?, case);
+    let decoded: BTreeSet<_> = rx
+        .process(&signal)?
+        .into_iter()
+        .filter_map(|event| match event {
+            receive::Event::Decoded { payload, .. } => Some(hex(&payload)),
+            receive::Event::Rejected(_) => None,
+        })
+        .collect();
+    Ok(json!({"parameters":case.parameters(), "sent":sent, "decoded":decoded}))
+}
