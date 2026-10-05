@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Design: [command-definitions](/docs/design/command-definitions.md)
 

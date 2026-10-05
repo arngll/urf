@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! FBB (F6FBB) BBS forwarding wire protocol codec.
 //!

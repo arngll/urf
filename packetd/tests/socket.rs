@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! A modem on the same host is reached over a Unix domain socket:
 //! the ether listens on a path, and two ukza name it in their modem
@@ -34,7 +34,7 @@ fn a_call_goes_between_two_ukza_on_a_modem_at_a_socket_path() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
         &a_sessions,
-        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
             station: Some(station("N7LEM")),
             ports: vec![],
         }),
@@ -43,7 +43,7 @@ fn a_call_goes_between_two_ukza_on_a_modem_at_a_socket_path() {
         listener,
         "hello over the socket",
         "hello from the caller",
-        usession::Protocol::Ax25,
+        packet_api::Protocol::Ax25,
         Some("vhf"),
         None,
     ));
@@ -100,7 +100,7 @@ fn the_session_interface_is_served_on_a_socket_path() {
     let ports = runtime.block_on(async {
         let mut client = client_at(&a.sessions.url()).await;
         client
-            .ports(usession::PortsRequest {})
+            .ports(packet_api::PortsRequest {})
             .await
             .unwrap()
             .into_inner()
@@ -109,7 +109,7 @@ fn the_session_interface_is_served_on_a_socket_path() {
     assert_eq!(
         ports,
         [
-            usession::Port {
+            packet_api::Port {
                 name: "vhf".into(),
                 station: Some(station("N7LEM")),
                 modem: "tw".into(),
@@ -118,7 +118,7 @@ fn the_session_interface_is_served_on_a_socket_path() {
             // The loopback, where a call to an address this station
             // answers at is served.  No modem and no channel: it is
             // the one port nothing is transmitted on.
-            usession::Port {
+            packet_api::Port {
                 name: "LOCAL".into(),
                 station: Some(station("N7LEM")),
                 modem: String::new(),

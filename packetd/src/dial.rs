@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Dialling a tonic service: `http://host:port`, or `unix:/path` for
 //! a socket on this host.  The `call` binary and the tests reach the

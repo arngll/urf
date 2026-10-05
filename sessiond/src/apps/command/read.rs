@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Read: a line to a tree, and nothing else.  The first word names a
 //! command; its definition says what each piece is, which piece is a

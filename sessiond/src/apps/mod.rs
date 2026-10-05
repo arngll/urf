@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Application layer for noded.
 //!
@@ -78,7 +78,7 @@ pub struct ServiceHandles {
     pub forward: Option<ForwardHandle>,
     pub chat: Option<chat_service::Handle>,
     pub convers: Option<convers_service::Handle>,
-    pub aprs: Option<uaprsd::client::Client>,
+    pub aprs: Option<aprsd::client::Client>,
     pub bbs_config: Option<BbsConfig>,
 }
 

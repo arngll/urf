@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Two stations whose radio is one TCP connection.
 //!
@@ -57,7 +57,7 @@ fn a_call_crosses_two_axudp_peered_over_tcp() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
         &a.sessions.url(),
-        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
             station: Some(station("N7LEM")),
             ports: vec![],
         }),
@@ -131,7 +131,7 @@ fn a_kiss_host_on_axudp_is_answered_by_the_station_behind_it() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _listener = runtime.block_on(listening(
         &ukza.sessions.url(),
-        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
             station: Some(station("N7LEM")),
             ports: vec![],
         }),

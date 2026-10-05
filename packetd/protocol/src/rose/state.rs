@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! One ROSE virtual call, from CALL REQUEST to CLEAR CONFIRMATION.
 //!

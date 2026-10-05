@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use jiff::Timestamp;
 use mail_builder::headers::Header;

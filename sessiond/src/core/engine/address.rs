@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The session interface's addresses, in usrv's terms.
 //!
@@ -18,7 +18,7 @@
 use std::collections::BTreeMap;
 
 use thiserror::Error;
-use usession::{
+use packet_api::{
     Address, Ax25Endpoint, CircuitStatus, Destination, Endpoint, Established, Failed,
     FailureReason, HamAddress, ListenerStatus, MonitoredFrame, Neighbor, NetromEndpoint,
     PortsReply, Protocol, RoseEndpoint, RoutesReply, Station, StatusReply, X121, address, endpoint,
@@ -162,10 +162,10 @@ fn ham(address: Option<&HamAddress>, what: &'static str) -> Result<arngll::Addre
         .map_err(|source| Error::NotAHam { address: address.clone(), source })
 }
 
-impl TryFrom<&usession::Message> for Datagram {
+impl TryFrom<&packet_api::Message> for Datagram {
     type Error = Error;
 
-    fn try_from(received: &usession::Message) -> Result<Self, Error> {
+    fn try_from(received: &packet_api::Message) -> Result<Self, Error> {
         let port = received.port.clone().into();
         let at = at_unix_ms(received.at_unix_ms)?;
         let payload = bytes::Bytes::from(received.payload.clone());
@@ -196,60 +196,60 @@ impl TryFrom<&usession::Message> for Datagram {
 }
 
 fn relay(
-    arngll: &usession::ArngllDatagram,
+    arngll: &packet_api::ArngllDatagram,
 ) -> Result<Option<(arngll::Address, arngll::Direction)>, Error> {
     let Some(relay) = arngll.relay.as_ref() else { return Ok(None) };
-    let direction = match usession::Direction::try_from(arngll.direction) {
-        Ok(usession::Direction::Inbound) => arngll::Direction::Inbound,
-        Ok(usession::Direction::Outbound) => arngll::Direction::Outbound,
-        Ok(usession::Direction::Unspecified) => return Err(Error::Absent("direction")),
+    let direction = match packet_api::Direction::try_from(arngll.direction) {
+        Ok(packet_api::Direction::Inbound) => arngll::Direction::Inbound,
+        Ok(packet_api::Direction::Outbound) => arngll::Direction::Outbound,
+        Ok(packet_api::Direction::Unspecified) => return Err(Error::Absent("direction")),
         Err(_) => return Err(Error::Direction(arngll.direction)),
     };
     Ok(Some((ham(Some(relay), "relay")?, direction)))
 }
 
-impl TryFrom<&usession::Reset> for crate::protocol::transport::Reset {
+impl TryFrom<&packet_api::Reset> for crate::protocol::transport::Reset {
     type Error = Error;
 
-    fn try_from(reset: &usession::Reset) -> Result<Self, Error> {
-        let reason = match usession::ResetReason::try_from(reset.reason) {
-            Ok(usession::ResetReason::Remote) => crate::protocol::transport::ResetReason::Remote,
-            Ok(usession::ResetReason::Unspecified) => return Err(Error::Absent("reset reason")),
+    fn try_from(reset: &packet_api::Reset) -> Result<Self, Error> {
+        let reason = match packet_api::ResetReason::try_from(reset.reason) {
+            Ok(packet_api::ResetReason::Remote) => crate::protocol::transport::ResetReason::Remote,
+            Ok(packet_api::ResetReason::Unspecified) => return Err(Error::Absent("reset reason")),
             Err(_) => return Err(Error::ResetReason(reset.reason)),
         };
         Ok(Self { reason, detail: reset.detail.clone() })
     }
 }
 
-impl TryFrom<&usession::Loss> for crate::protocol::transport::Loss {
+impl TryFrom<&packet_api::Loss> for crate::protocol::transport::Loss {
     type Error = Error;
 
-    fn try_from(loss: &usession::Loss) -> Result<Self, Error> {
+    fn try_from(loss: &packet_api::Loss) -> Result<Self, Error> {
         use crate::protocol::transport::LossReason;
-        let reason = match usession::LossReason::try_from(loss.reason) {
-            Ok(usession::LossReason::Decompression) => LossReason::Decompression,
-            Ok(usession::LossReason::BoundExceeded) => LossReason::BoundExceeded,
-            Ok(usession::LossReason::Interleaved) => LossReason::Interleaved,
-            Ok(usession::LossReason::Reassembly) => LossReason::Reassembly,
-            Ok(usession::LossReason::Unspecified) => return Err(Error::Absent("loss reason")),
+        let reason = match packet_api::LossReason::try_from(loss.reason) {
+            Ok(packet_api::LossReason::Decompression) => LossReason::Decompression,
+            Ok(packet_api::LossReason::BoundExceeded) => LossReason::BoundExceeded,
+            Ok(packet_api::LossReason::Interleaved) => LossReason::Interleaved,
+            Ok(packet_api::LossReason::Reassembly) => LossReason::Reassembly,
+            Ok(packet_api::LossReason::Unspecified) => return Err(Error::Absent("loss reason")),
             Err(_) => return Err(Error::LossReason(loss.reason)),
         };
         Ok(Self { reason, detail: loss.detail.clone() })
     }
 }
 
-impl TryFrom<&usession::Close> for crate::protocol::transport::Close {
+impl TryFrom<&packet_api::Close> for crate::protocol::transport::Close {
     type Error = Error;
 
-    fn try_from(close: &usession::Close) -> Result<Self, Error> {
+    fn try_from(close: &packet_api::Close) -> Result<Self, Error> {
         use crate::protocol::transport::Reason;
-        let reason = match usession::CloseReason::try_from(close.reason) {
-            Ok(usession::CloseReason::Normal) => Reason::Normal,
-            Ok(usession::CloseReason::RemoteBusy) => Reason::RemoteBusy,
-            Ok(usession::CloseReason::Timeout) => Reason::Timeout,
-            Ok(usession::CloseReason::LinkFailure) => Reason::LinkFailure,
-            Ok(usession::CloseReason::EngineShutdown) => Reason::EngineShutdown,
-            Ok(usession::CloseReason::Unspecified) => return Err(Error::Absent("close reason")),
+        let reason = match packet_api::CloseReason::try_from(close.reason) {
+            Ok(packet_api::CloseReason::Normal) => Reason::Normal,
+            Ok(packet_api::CloseReason::RemoteBusy) => Reason::RemoteBusy,
+            Ok(packet_api::CloseReason::Timeout) => Reason::Timeout,
+            Ok(packet_api::CloseReason::LinkFailure) => Reason::LinkFailure,
+            Ok(packet_api::CloseReason::EngineShutdown) => Reason::EngineShutdown,
+            Ok(packet_api::CloseReason::Unspecified) => return Err(Error::Absent("close reason")),
             Err(_) => return Err(Error::CloseReason(close.reason)),
         };
         Ok(Self { reason, detail: close.detail.clone() })

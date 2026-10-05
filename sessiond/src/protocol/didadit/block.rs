@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! DIDADIT block encoding, decoding, and CRC-16.
 //!

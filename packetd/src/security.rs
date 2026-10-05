@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! A port's ARNGLL security: the keys it shares, its own frame counter
 //! reserved ahead in a file, and the counters its peers have used

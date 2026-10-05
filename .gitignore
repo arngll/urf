@@ -1,0 +1,28 @@
+
+# Rust build artifacts
+/target/
+
+# Dolt database files (added by bd init)
+.dolt/
+*.db
+
+# Beads jolt cache
+.beads/jolt/
+
+# Reference PDFs (large binary files)
+/docs/packetd/*.pdf
+!/docs/packetd/netrom1.pdf
+
+# Serena MCP
+.serena/
+# TLC's state dumps and result locks
+/docs/*/formal/states/
+/docs/*/formal/results.json.lock
+
+# Beads / Dolt files (added by bd init)
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*
+
+# Per-machine Claude Code permissions; only settings.json is shared
+.claude/settings.local.json

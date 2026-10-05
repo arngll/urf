@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The config parser's worked examples: every stanza parsed from KDL text, and every refusal named.
 
@@ -458,7 +458,7 @@ modem "tw" {{
     let cfg = Config::parse(&config("address tcp \"::1\" 60052", url)).unwrap();
     assert_eq!(
         cfg.sessions,
-        ukza::listen::Listen::Tcp("[::1]:60052".parse().unwrap())
+        packetd::listen::Listen::Tcp("[::1]:60052".parse().unwrap())
     );
     assert_eq!(
         cfg.modems["tw"].address,
@@ -471,7 +471,7 @@ modem "tw" {{
     .unwrap();
     assert_eq!(
         cfg.sessions,
-        ukza::listen::Listen::Unix("/run/ukza/sessions.sock".into())
+        packetd::listen::Listen::Unix("/run/ukza/sessions.sock".into())
     );
     assert_eq!(
         cfg.modems["tw"].address,

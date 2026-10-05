@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Parses a [`KdlDocument`] into a [`station::Config`].
 //!

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Interop against LinBPQ, the switch these protocols came from.
 //!
@@ -416,7 +416,7 @@ fn bulk_to_linbpq_fills_the_window_over_and_over() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
         &pair.sessions,
-        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
             station: Some(station("N7LEM")),
             ports: vec![],
         }),
@@ -522,7 +522,7 @@ fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
         &pair.sessions,
-        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
             station: Some(station("N7LEM")),
             ports: vec![],
         }),
@@ -604,7 +604,7 @@ fn linbpq_hangs_up_first_and_the_session_ends() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
         &pair.sessions,
-        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
             station: Some(station("N7LEM")),
             ports: vec![],
         }),
@@ -652,7 +652,7 @@ fn a_call_from_linbpq_reaches_a_listener_on_ukza() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
         &pair.sessions,
-        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
             station: Some(station("N7LEM")),
             ports: vec![],
         }),
@@ -727,7 +727,7 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
             },
             async || {
                 let routes = client
-                    .routes(usession::RoutesRequest {})
+                    .routes(packet_api::RoutesRequest {})
                     .await
                     .unwrap()
                     .into_inner();
@@ -879,7 +879,7 @@ fn a_call_linbpq_digipeats_reaches_a_node_behind_it() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
         &trio.answerer,
-        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
             station: Some(station("VK2DOT")),
             ports: std::vec![],
         }),
@@ -1011,7 +1011,7 @@ fn a_call_linbpq_digipeats_reaches_the_station_behind_it() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
         &trio.answerer,
-        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
             station: Some(station("VK2DOT")),
             ports: vec![],
         }),

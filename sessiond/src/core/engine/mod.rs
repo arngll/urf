@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The protocol engine, attached.
 //!
@@ -19,7 +19,7 @@
 //!
 //! The wire messages stay at this boundary: `address` converts them
 //! to and from usrv's parsed types, `circuit` moves one circuit's
-//! bytes, and nothing outside this module names a `usession` message.
+//! bytes, and nothing outside this module names a `packet_api` message.
 
 pub(crate) mod address;
 mod circuit;
@@ -32,9 +32,9 @@ use bytes::Bytes;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
-use usession::sessions_client::SessionsClient;
-use usession::{
-    Advertisement, Alias, Ax25Datagram, Ax25Listen, CloseListenerRequest, Established, Inbound,
+use packet_api::packet_client::PacketClient;
+use packet_api::{
+    Advertisement, Alias, Ax25Datagram, Ax25Listen, CloseRequest, Established, Inbound,
     Inp3Listen, ListenRequest, MonitorRequest, NetromListen, Outbound, PortsRequest,
     RecvMsgRequest, RoseListen, RoutesRequest, SendMsgRequest, StatusRequest, Take, event, inbound,
     listen_request, outbound, send_msg_request,
@@ -77,7 +77,7 @@ const HEARTBEAT: Duration = Duration::from_secs(30);
 
 const WINDOW: u32 = 16 * 1024;
 
-type Interface = SessionsClient<tonic::transport::Channel>;
+type Interface = PacketClient<tonic::transport::Channel>;
 
 /// How many accepts to keep outstanding on each listener.
 ///
@@ -335,15 +335,15 @@ impl Listeners {
             requests.into_iter().map(|request| Wanted { request, service: None }).collect();
         for telnet in &self.telnet {
             let request = ListenRequest {
-                listen: Some(listen_request::Listen::Telnet(usession::TelnetListen {
-                    address: Some(usession::Socket { address: telnet.address.to_string() }),
+                listen: Some(listen_request::Listen::Telnet(packet_api::TelnetListen {
+                    address: Some(packet_api::Socket { address: telnet.address.to_string() }),
                     tls: telnet.tls.as_ref().map(|tls| match tls {
-                        Tls::Files { cert, key } => usession::Tls {
+                        Tls::Files { cert, key } => packet_api::Tls {
                             cert: cert.display().to_string(),
                             key: key.display().to_string(),
                         },
                         Tls::SelfSigned => {
-                            usession::Tls { cert: String::new(), key: String::new() }
+                            packet_api::Tls { cert: String::new(), key: String::new() }
                         }
                     }),
                     srp: telnet.srp,
@@ -355,8 +355,8 @@ impl Listeners {
         }
         for ssh in &self.ssh {
             let request = ListenRequest {
-                listen: Some(listen_request::Listen::Ssh(usession::SshListen {
-                    address: Some(usession::Socket { address: ssh.address.to_string() }),
+                listen: Some(listen_request::Listen::Ssh(packet_api::SshListen {
+                    address: Some(packet_api::Socket { address: ssh.address.to_string() }),
                     host_key: ssh
                         .host_key
                         .as_ref()
@@ -429,7 +429,7 @@ impl Attached {
         monitor: broadcast::Sender<MonitorFrame>,
         datagrams: broadcast::Sender<Datagram>,
     ) -> Self {
-        let sessions = SessionsClient::new(dial(address));
+        let sessions = PacketClient::new(dial(address));
         let ports = Arc::new(RwLock::new(BTreeMap::new()));
         let (router, waiting) = watch::channel(None);
         let detached = CancellationToken::new();
@@ -453,7 +453,7 @@ impl Attached {
         let mut stream = self
             .sessions
             .clone()
-            .connect(requests)
+            .dial(requests)
             .await
             .map_err(|status| EngineError::Failed(status.message().to_owned()))?
             .into_inner();
@@ -505,7 +505,7 @@ impl Connector for Attached {
             addressing: Some(send_msg_request::Addressing::Ax25(Ax25Datagram {
                 src: Some((&src).into()),
                 dst: Some((&dst).into()),
-                via: path.iter().map(usession::Station::from).collect(),
+                via: path.iter().map(packet_api::Station::from).collect(),
                 pid: None,
             })),
             payload: payload.into(),
@@ -628,7 +628,7 @@ async fn attach(
     let outcome = answer(&mut sessions, requests, &mut watching, &router, &mut registered).await;
     let _ = tokio::time::timeout(CLEANUP_TIMEOUT, async {
         for listener in registered {
-            let _ = sessions.close_listener(CloseListenerRequest { listener }).await;
+            let _ = sessions.hangup(CloseRequest { listener }).await;
         }
     })
     .await;
@@ -837,7 +837,7 @@ fn describe(request: &ListenRequest) -> String {
 }
 
 /// A station as it would be written down.
-fn called(station: &usession::Station) -> String {
+fn called(station: &packet_api::Station) -> String {
     station::Id::try_from(station).map_or_else(|_| station.callsign.clone(), |id| id.to_string())
 }
 

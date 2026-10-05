@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! utncemud — a TNC where there is none: TNC2 command mode on a PTY,
 //! its calls placed and answered through ukza's session interface.

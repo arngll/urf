@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The daemon's health follows its modem, and a modem that comes
 //! back takes its links down with it.
@@ -27,7 +27,7 @@ mod support;
 use support::{
     Address, Ether, Station, Ukza, bins, dial, listening, log_dir, station, tail, tried_async,
 };
-use testkit::ukza::Bins;
+use testkit::packetd::Bins;
 
 /// A ukza station on the ether's 2m channel with short link timers.
 fn station_on(callsign: &str, modem: &Address) -> Station {
@@ -121,7 +121,7 @@ fn a_link_comes_down_when_its_modem_comes_back() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
         &a_sessions,
-        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
             station: Some(station("N7LEM")),
             ports: vec![],
         }),
@@ -147,7 +147,7 @@ fn a_link_comes_down_when_its_modem_comes_back() {
     let closed_by = runtime.block_on(async {
         let mut taken = listener.accept().await;
         while let Some(Ok(msg)) = taken.circuit.next().await {
-            if matches!(msg.message, Some(usession::from_engine::Message::Data(_))) {
+            if matches!(msg.message, Some(packet_api::from_engine::Message::Data(_))) {
                 break;
             }
         }
@@ -157,7 +157,7 @@ fn a_link_comes_down_when_its_modem_comes_back() {
         let restarted = Instant::now();
         let closed = tokio::time::timeout(Duration::from_secs(60), async {
             while let Some(Ok(msg)) = taken.circuit.next().await {
-                if let Some(usession::from_engine::Message::Close(close)) = msg.message {
+                if let Some(packet_api::from_engine::Message::Close(close)) = msg.message {
                     return Some(close);
                 }
             }

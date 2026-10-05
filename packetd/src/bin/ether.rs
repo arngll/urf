@@ -8,7 +8,7 @@
     clippy::struct_excessive_bools,
     clippy::needless_pass_by_value
 )]
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! A modem with no radio in it.
 //!
@@ -57,13 +57,11 @@ use tokio::sync::{broadcast, watch};
 use tokio_stream::{Stream, StreamExt};
 use tonic::{Request, Response, Status};
 
-pub mod modem {
-    tonic::include_proto!("modem");
-}
+pub use modem_api as modem;
 
 use listen::{Connection, Listen, connection_of};
-use ukza::fault::Impairments;
-use ukza::listen;
+use packetd::fault::Impairments;
+use packetd::listen;
 #[path = "../modems.rs"]
 mod modems;
 use modems::{CHANNEL_DEPTH, accepted, carrier_event, every_channel, named, refused};
@@ -529,6 +527,9 @@ impl Modem for Ether {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // The bridge for crates that log through `log`, installed by hand:
+    // the workspace builds tracing-subscriber without `tracing-log`.
+    let _ = tracing_log::LogTracer::init();
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();

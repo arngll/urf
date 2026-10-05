@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! A NET/ROM frame as it sits in an AX.25 I-frame under PID 0xCF: the
 //! network header, the transport header, and what follows.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! SRP-6a (Secure Remote Password) authentication.
 //!
@@ -67,7 +67,7 @@ pub struct Registration {
 /// # Examples
 ///
 /// ```
-/// use usrv::types::crypto::srp;
+/// use sessiond::types::crypto::srp;
 ///
 /// let reg = srp::register(&mut rand::thread_rng(), b"N7LEM", b"s3cret");
 /// assert_eq!(reg.salt.len(), 32);
@@ -106,7 +106,7 @@ pub enum AuthError {
 /// # Usage
 ///
 /// ```rust
-/// use usrv::types::crypto::srp::{self, ServerSession, ClientSession};
+/// use sessiond::types::crypto::srp::{self, ServerSession, ClientSession};
 ///
 /// let mut rng = rand::thread_rng();
 ///

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use testkit::ukza::{Bins, Ether, Station, Ukza};
+use testkit::packetd::{Bins, Ether, Station, Ukza};
 use testkit::{log_dir, write_file};
 
 fn raw(terminal: &std::fs::File) {
@@ -39,8 +39,8 @@ fn a_caller_reaches_the_program_at_the_emulated_tnc() {
     let bins = Bins::from_env();
     let dir = log_dir();
     let ether = Ether::start(&bins, &dir, &["2m"]);
-    let answering = Ukza::start(&bins, &dir, &Station::new("N7LEM", &ether.url).port("vhf", "2m"));
-    let calling = Ukza::start(&bins, &dir, &Station::new("W1AW", &ether.url).port("vhf", "2m"));
+    let answering = Ukza::start(&bins, &dir, "n7lem", &Station::new("N7LEM", &ether.at).port("vhf", "2m"));
+    let calling = Ukza::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
 
     let pty = dir.join("tnc0");
     let config = write_file(
@@ -61,7 +61,7 @@ tnc_emu_port {{
         ),
     );
     let utncemud = testkit::process::spawn_with(
-        Path::new(env!("CARGO_BIN_EXE_utncemud")),
+        Path::new(env!("CARGO_BIN_EXE_kissemud")),
         &[config.to_str().unwrap()],
         &dir.join("utncemud.log"),
         &[("RUST_LOG", "debug")],

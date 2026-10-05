@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Two stations, N7LEM and NJ7P, or three with VK3XX between them,
 //! each a switch with one port, their ports joined by air that loses,
@@ -28,7 +28,7 @@ use protocol::hamaddr::HamAddr;
 use protocol::netrom::routing::Via;
 use protocol::rose::address::RoseAddress;
 use protocol::station;
-use ukza::fault::{Impairments, draw};
+use packetd::fault::{Impairments, draw};
 
 use crate::config::{NetromConfig, PortNetrom, StaticRoute};
 use crate::link_thread::{LinkThread, Woke};

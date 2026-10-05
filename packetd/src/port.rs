@@ -442,8 +442,8 @@ pub(crate) struct Port {
 /// How a station was last heard: the modulation and framing the
 /// modem reported, unknown where it did not say.
 struct Heard {
-    modulation: crate::modem::Modulation,
-    framing: crate::modem::Framing,
+    modulation: modem_api::Modulation,
+    framing: modem_api::Framing,
 }
 
 /// How often to check the shutdown flag when the select loop is idle.
@@ -456,7 +456,7 @@ const HEARD_STATIONS: NonZeroUsize = NonZeroUsize::new(256).unwrap();
 // Construction
 // ---------------------------------------------------------------------------
 
-impl From<Modulation> for crate::modem::Modulation {
+impl From<Modulation> for modem_api::Modulation {
     fn from(m: Modulation) -> Self {
         match m {
             Modulation::Afsk1200 => Self::Afsk1200,
@@ -467,7 +467,7 @@ impl From<Modulation> for crate::modem::Modulation {
     }
 }
 
-impl From<Framing> for crate::modem::Framing {
+impl From<Framing> for modem_api::Framing {
     fn from(f: Framing) -> Self {
         match f {
             Framing::Hdlc => Self::Hdlc,
@@ -522,11 +522,9 @@ impl Port {
     /// memory alone; a frame that is not AX.25 has no station to
     /// remember.  The oldest station is forgotten when the memory is
     /// full.
-    fn note_heard(&mut self, frame: &crate::modem::Frame) {
+    fn note_heard(&mut self, frame: &modem_api::Frame) {
         let (modulation, framing) = (frame.modulation(), frame.framing());
-        if modulation == crate::modem::Modulation::Unknown
-            && framing == crate::modem::Framing::Unknown
-        {
+        if modulation == modem_api::Modulation::Unknown && framing == modem_api::Framing::Unknown {
             return;
         }
         let Ok(addressed) = protocol::ax25::Addressed::parse(&frame.payload) else {
@@ -544,8 +542,8 @@ impl Port {
     /// How to send `bytes`: the way the station it is addressed to
     /// was last heard, and the port's own choice for whatever that
     /// left unsaid or for a station never heard.
-    fn how_to_send(&self, bytes: &[u8]) -> (crate::modem::Modulation, crate::modem::Framing) {
-        use crate::modem::{Framing as Wire, Modulation as Mod};
+    fn how_to_send(&self, bytes: &[u8]) -> (modem_api::Modulation, modem_api::Framing) {
+        use modem_api::{Framing as Wire, Modulation as Mod};
         let heard = protocol::ax25::Addressed::parse(bytes)
             .ok()
             .and_then(|addressed| self.heard.peek(addressed.dst_id()));

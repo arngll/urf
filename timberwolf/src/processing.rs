@@ -61,7 +61,6 @@ use twmodem::iq::Iq;
 use twmodem::pipeline::{CondSpec, CorrSpec, PathSpec, TimingSpec, afsk_diversity_specs};
 
 use crate::config;
-use crate::proto;
 use crate::telemetry::ChannelTelemetry;
 
 const CHUNK_SIZE: usize = 1024;
@@ -402,7 +401,7 @@ pub fn run_reader(
     mut audio_in: Box<dyn AudioInput>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
     dcd_active: Arc<AtomicBool>,
-    dcd_tx: broadcast::Sender<crate::modem_api::DcdEvent>,
+    dcd_tx: broadcast::Sender<modem_api::DcdEvent>,
     audio_outs: Vec<crossbeam_channel::Sender<Arc<[f32]>>>,
     hw_channels: u16,
     shutdown: Arc<AtomicBool>,
@@ -464,7 +463,7 @@ pub fn run_reader(
             let timestamp_ns = start_time.elapsed().as_nanos() as i64;
             // SNR from telemetry (just written with same snapshot values).
             let snr_db = shared_telemetry.lock().unwrap().snr_db();
-            let _ = dcd_tx.send(crate::modem_api::DcdEvent {
+            let _ = dcd_tx.send(modem_api::DcdEvent {
                 channel: channel_id.clone(),
                 carrier_detected,
                 signal_rms: snapshot.signal_rms,
@@ -525,7 +524,13 @@ impl FrameEmitter {
     }
 
     /// Emit a decoded frame, deduplicating by content hash.
-    fn emit(&mut self, framing: modem_api::Framing, data: Bytes, rs_corrections: usize, heard: Heard) {
+    fn emit(
+        &mut self,
+        framing: modem_api::Framing,
+        data: Bytes,
+        rs_corrections: usize,
+        heard: Heard,
+    ) {
         let Heard {
             proto_mod: modulation,
             sig_rms,
@@ -568,7 +573,7 @@ impl FrameEmitter {
             channel: self.channel_id.clone(),
             framing: framing.into(),
             modulation: modulation.into(),
-            payload: data.to_vec(),
+            payload: data,
             signal: Some(modem_api::SignalReport {
                 level: sig_rms as f32,
                 noise_floor: noise_rms as f32,
@@ -676,7 +681,7 @@ mod tests {
 
         let telem = Arc::new(Mutex::new(ChannelTelemetry::new()));
         let dcd_active = Arc::new(AtomicBool::new(false));
-        let (dcd_tx, mut dcd_rx) = broadcast::channel::<crate::modem_api::DcdEvent>(64);
+        let (dcd_tx, mut dcd_rx) = broadcast::channel::<modem_api::DcdEvent>(64);
         let shutdown = Arc::new(AtomicBool::new(false));
 
         // No demod consumers — just testing the reader's DCD output.

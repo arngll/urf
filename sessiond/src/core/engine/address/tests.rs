@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use super::*;
 use crate::types::rose;
-use usession::HamAddress;
+use packet_api::HamAddress;
 
 fn id(s: &str) -> station::Id {
     station::Id::parse(s).unwrap()
@@ -221,7 +221,7 @@ fn a_rose_call_arrives_with_the_numbers_at_each_end() {
 #[test]
 fn a_terminal_circuit_names_its_sockets_and_the_callsign_that_logged_in() {
     let socket = |text: &str| Address {
-        address: Some(address::Address::Socket(usession::Socket { address: text.to_owned() })),
+        address: Some(address::Address::Socket(packet_api::Socket { address: text.to_owned() })),
     };
     for (wire, protocol) in [
         (Protocol::Telnet, transport::Protocol::Telnet),
@@ -296,9 +296,9 @@ fn a_circuit_that_names_no_caller_is_an_error() {
 fn the_routing_tables_read_back_in_usrvs_terms_and_drop_what_they_cannot_name() {
     let reply = RoutesReply {
         destinations: vec![
-            usession::Destination {
+            packet_api::Destination {
                 station: Some(station("VK3XYZ", 0)),
-                alias: Some(usession::Alias { alias: "MELB".into() }),
+                alias: Some(packet_api::Alias { alias: "MELB".into() }),
                 neighbor: Some(station("VK2DOT", 2)),
                 quality: 192,
                 obsolescence: 6,
@@ -306,9 +306,9 @@ fn the_routing_tables_read_back_in_usrvs_terms_and_drop_what_they_cannot_name() 
                 hops: None,
                 rtt_ms: None,
             },
-            usession::Destination {
+            packet_api::Destination {
                 station: Some(station("VK4QQQ", 0)),
-                alias: Some(usession::Alias { alias: String::new() }),
+                alias: Some(packet_api::Alias { alias: String::new() }),
                 neighbor: Some(station("VK2DOT", 2)),
                 quality: 250,
                 obsolescence: 0,
@@ -316,9 +316,9 @@ fn the_routing_tables_read_back_in_usrvs_terms_and_drop_what_they_cannot_name() 
                 hops: Some(2),
                 rtt_ms: Some(1230),
             },
-            usession::Destination {
+            packet_api::Destination {
                 station: Some(station("VK2ABC", 0)),
-                alias: Some(usession::Alias { alias: String::new() }),
+                alias: Some(packet_api::Alias { alias: String::new() }),
                 neighbor: Some(station("VK2DOT", 2)),
                 quality: 0,
                 obsolescence: 6,
@@ -328,13 +328,13 @@ fn the_routing_tables_read_back_in_usrvs_terms_and_drop_what_they_cannot_name() 
             },
         ],
         neighbors: vec![
-            usession::Neighbor {
+            packet_api::Neighbor {
                 station: Some(station("VK2DOT", 2)),
                 port: "vhf0".to_owned(),
                 quality: 192,
                 locked: true,
             },
-            usession::Neighbor {
+            packet_api::Neighbor {
                 station: None,
                 port: "vhf0".to_owned(),
                 quality: 192,
@@ -378,7 +378,7 @@ fn the_routing_tables_read_back_in_usrvs_terms_and_drop_what_they_cannot_name() 
 
 #[test]
 fn an_inp3_route_says_both_its_hops_and_its_time_or_is_not_one() {
-    let route = |hops: Option<u32>, rtt_ms: Option<u32>| usession::Destination {
+    let route = |hops: Option<u32>, rtt_ms: Option<u32>| packet_api::Destination {
         station: Some(station("VK4QQQ", 0)),
         alias: None,
         neighbor: Some(station("VK2DOT", 2)),
@@ -425,7 +425,7 @@ fn every_address_family_the_engine_names_has_a_parsed_form() {
 fn the_engines_status_reads_back_in_usrvs_terms_and_drops_what_it_cannot_name() {
     let reply = StatusReply {
         listeners: vec![
-            usession::ListenerStatus {
+            packet_api::ListenerStatus {
                 listener: 1,
                 protocol: Protocol::Ax25 as i32,
                 address: Some(at("N7LEM", 0)),
@@ -433,7 +433,7 @@ fn the_engines_status_reads_back_in_usrvs_terms_and_drops_what_it_cannot_name() 
                 backlog: 4,
                 pending: 1,
             },
-            usession::ListenerStatus {
+            packet_api::ListenerStatus {
                 listener: 2,
                 protocol: Protocol::Rose as i32,
                 address: None,
@@ -441,7 +441,7 @@ fn the_engines_status_reads_back_in_usrvs_terms_and_drops_what_it_cannot_name() 
                 backlog: 4,
                 pending: 0,
             },
-            usession::ListenerStatus {
+            packet_api::ListenerStatus {
                 listener: 3,
                 protocol: Protocol::Unspecified as i32,
                 address: None,
@@ -451,7 +451,7 @@ fn the_engines_status_reads_back_in_usrvs_terms_and_drops_what_it_cannot_name() 
             },
         ],
         circuits: vec![
-            usession::CircuitStatus {
+            packet_api::CircuitStatus {
                 circuit_id: 7,
                 protocol: Protocol::Ax25 as i32,
                 remote: Some(at("VK2DOT", 2)),
@@ -461,7 +461,7 @@ fn the_engines_status_reads_back_in_usrvs_terms_and_drops_what_it_cannot_name() 
                 inbound: true,
                 user: None,
             },
-            usession::CircuitStatus {
+            packet_api::CircuitStatus {
                 circuit_id: 8,
                 protocol: Protocol::Netrom as i32,
                 remote: None,
@@ -508,9 +508,9 @@ fn the_engines_status_reads_back_in_usrvs_terms_and_drops_what_it_cannot_name() 
 
 #[test]
 fn a_received_datagram_has_its_addressing_port_payload_and_time() {
-    let ui = usession::Message {
+    let ui = packet_api::Message {
         port: "vhf0".to_owned(),
-        addressing: Some(message::Addressing::Ax25(usession::Ax25Datagram {
+        addressing: Some(message::Addressing::Ax25(packet_api::Ax25Datagram {
             src: Some(station("W1AW", 0)),
             dst: Some(station("APRS", 0)),
             via: vec![station("WIDE1", 1)],
@@ -531,8 +531,8 @@ fn a_received_datagram_has_its_addressing_port_payload_and_time() {
             at: jiff::Timestamp::from_millisecond(1_800_000_000_000).unwrap(),
         }
     );
-    let unsaid = usession::Message {
-        addressing: Some(message::Addressing::Ax25(usession::Ax25Datagram {
+    let unsaid = packet_api::Message {
+        addressing: Some(message::Addressing::Ax25(packet_api::Ax25Datagram {
             src: Some(station("W1AW", 0)),
             dst: Some(station("NODES", 0)),
             via: Vec::new(),
@@ -541,8 +541,8 @@ fn a_received_datagram_has_its_addressing_port_payload_and_time() {
         ..ui.clone()
     };
     assert_eq!(Datagram::try_from(&unsaid).unwrap_err(), Error::Absent("PID"));
-    let not_a_byte = usession::Message {
-        addressing: Some(message::Addressing::Ax25(usession::Ax25Datagram {
+    let not_a_byte = packet_api::Message {
+        addressing: Some(message::Addressing::Ax25(packet_api::Ax25Datagram {
             src: Some(station("W1AW", 0)),
             dst: Some(station("NODES", 0)),
             via: Vec::new(),
@@ -551,13 +551,13 @@ fn a_received_datagram_has_its_addressing_port_payload_and_time() {
         ..ui.clone()
     };
     assert_eq!(Datagram::try_from(&not_a_byte).unwrap_err(), Error::Pid(0x100));
-    let arngll = usession::Message {
+    let arngll = packet_api::Message {
         port: "vhf1".to_owned(),
-        addressing: Some(message::Addressing::Arngll(usession::ArngllDatagram {
+        addressing: Some(message::Addressing::Arngll(packet_api::ArngllDatagram {
             src: Some(HamAddress { address: "N7LEM/1".into() }),
             dst: Some(HamAddress { address: "VK2DOT".into() }),
             relay: None,
-            direction: usession::Direction::Unspecified as i32,
+            direction: packet_api::Direction::Unspecified as i32,
         })),
         payload: b"hi".to_vec(),
         at_unix_ms: 1_800_000_000_000,
@@ -573,15 +573,15 @@ fn a_received_datagram_has_its_addressing_port_payload_and_time() {
             at: jiff::Timestamp::from_millisecond(1_800_000_000_000).unwrap(),
         }
     );
-    let unaddressed = usession::Message { addressing: None, ..ui };
+    let unaddressed = packet_api::Message { addressing: None, ..ui };
     assert_eq!(Datagram::try_from(&unaddressed).unwrap_err(), Error::Absent("addressing"));
 }
 
 #[test]
 fn an_arngll_message_names_its_relay_and_which_way_it_was_going() {
-    let through = |direction: i32| usession::Message {
+    let through = |direction: i32| packet_api::Message {
         port: "vhf1".to_owned(),
-        addressing: Some(message::Addressing::Arngll(usession::ArngllDatagram {
+        addressing: Some(message::Addressing::Arngll(packet_api::ArngllDatagram {
             src: Some(HamAddress { address: "N7LEM".into() }),
             dst: Some(HamAddress { address: "VK2DOT".into() }),
             relay: Some(HamAddress { address: "VK3XX".into() }),
@@ -590,7 +590,7 @@ fn an_arngll_message_names_its_relay_and_which_way_it_was_going() {
         payload: b"hi".to_vec(),
         at_unix_ms: 1_800_000_000_000,
     };
-    let sent_on = Datagram::try_from(&through(usession::Direction::Outbound as i32)).unwrap();
+    let sent_on = Datagram::try_from(&through(packet_api::Direction::Outbound as i32)).unwrap();
     assert_eq!(
         sent_on,
         Datagram::Arngll {
@@ -603,13 +603,13 @@ fn an_arngll_message_names_its_relay_and_which_way_it_was_going() {
         }
     );
     let Datagram::Arngll { relay, .. } =
-        Datagram::try_from(&through(usession::Direction::Inbound as i32)).unwrap()
+        Datagram::try_from(&through(packet_api::Direction::Inbound as i32)).unwrap()
     else {
         panic!("an ARNGLL datagram");
     };
     assert_eq!(relay.map(|(_, direction)| direction), Some(arngll::Direction::Inbound));
     assert_eq!(
-        Datagram::try_from(&through(usession::Direction::Unspecified as i32)).unwrap_err(),
+        Datagram::try_from(&through(packet_api::Direction::Unspecified as i32)).unwrap_err(),
         Error::Absent("direction")
     );
     assert_eq!(Datagram::try_from(&through(7)).unwrap_err(), Error::Direction(7));
@@ -625,7 +625,7 @@ fn a_monitored_frame_is_the_bytes_the_port_the_direction_and_the_time() {
         frame: vec![0x9c, 0x6e, 0x98, 0x8a, 0x9a, 0x40, 0x60],
         at_unix_ms: 1_800_000_000_500,
         transmitted: false,
-        protocol: usession::FrameProtocol::Ax25 as i32,
+        protocol: packet_api::FrameProtocol::Ax25 as i32,
     };
     assert_eq!(
         MonitorFrame::try_from(&heard).unwrap(),
@@ -640,7 +640,7 @@ fn a_monitored_frame_is_the_bytes_the_port_the_direction_and_the_time() {
 
 #[test]
 fn usrv_numbers_the_ports_by_the_order_the_engine_reports_them() {
-    let wire = |name: &str, station| usession::Port {
+    let wire = |name: &str, station| packet_api::Port {
         name: name.into(),
         station,
         modem: "tw".into(),
@@ -648,9 +648,9 @@ fn usrv_numbers_the_ports_by_the_order_the_engine_reports_them() {
     };
     let reply = PortsReply {
         ports: vec![
-            wire("70cm", Some(usession::Station { callsign: "N7LEM".into(), ssid: 2 })),
+            wire("70cm", Some(packet_api::Station { callsign: "N7LEM".into(), ssid: 2 })),
             wire("2m", None),
-            wire("bad", Some(usession::Station { callsign: "not a call".into(), ssid: 0 })),
+            wire("bad", Some(packet_api::Station { callsign: "not a call".into(), ssid: 0 })),
         ],
     };
     let described = |num: u16, name: &str, station: Option<&str>| transport::Port {
@@ -676,7 +676,7 @@ proptest::proptest! {
     #[test]
     fn an_offered_port_name_reaches_the_wire_unchanged(name in ".{0,40}") {
         let ports = offered(&PortsReply {
-            ports: vec![usession::Port {
+            ports: vec![packet_api::Port {
                 name: name.clone(), station: None, modem: "tw".into(), channel: "ch0".into(),
             }],
         });
@@ -705,12 +705,12 @@ fn an_arrival_says_whether_the_caller_proved_the_callsign() {
         protocol: Protocol::Telnet as i32,
         port: None,
         remote: Some(Address {
-            address: Some(address::Address::Socket(usession::Socket {
+            address: Some(address::Address::Socket(packet_api::Socket {
                 address: "127.0.0.1:40000".to_owned(),
             })),
         }),
         local: Some(Address {
-            address: Some(address::Address::Socket(usession::Socket {
+            address: Some(address::Address::Socket(packet_api::Socket {
                 address: "127.0.0.1:8010".to_owned(),
             })),
         }),

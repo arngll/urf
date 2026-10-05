@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use crate::types::config::services::{Address, ServicesConfig, TcpBinding};
 use crate::types::config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security};

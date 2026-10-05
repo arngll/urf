@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Where a service is served: a TCP address, or a Unix domain socket
 //! for a client on the same host.  The modem binaries listen for ukza

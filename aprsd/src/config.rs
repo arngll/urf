@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! APRS configuration types.
 
@@ -201,7 +201,7 @@ impl std::fmt::Display for Passcode {
     }
 }
 
-/// What a uaprsd is told: the engine it hears through, where it
+/// What a aprsd is told: the engine it hears through, where it
 /// serves noded, and the `aprs` stanza.
 ///
 /// ```kdl

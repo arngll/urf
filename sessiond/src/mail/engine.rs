@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Forward engine — scheduling, TX queue building, and remote management.
 //!

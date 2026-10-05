@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

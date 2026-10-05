@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Geographic calculations: distance, bearing, Maidenhead grid locator.
 //!

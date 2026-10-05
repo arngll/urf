@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 pub(crate) struct Continent {
     pub four: &'static str,

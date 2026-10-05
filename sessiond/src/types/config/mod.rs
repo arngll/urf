@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Configuration data types for the noded node.
 //!
@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use crate::types::message;
 use crate::types::{port, station};
-pub(crate) use uaprsd::types::Position;
+pub(crate) use aprsd::types::Position;
 
 /// Per-sender/recipient/BBS lifetime override for bulletin housekeeping.
 ///

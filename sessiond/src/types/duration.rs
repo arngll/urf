@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 /// Format a `std::time::Duration` as a friendly human-readable string (e.g. `1d`, `2h 30m`).
 pub fn friendly(d: std::time::Duration) -> String {

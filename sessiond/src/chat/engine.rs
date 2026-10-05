@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Chat engine — owns all chat state and implements the chat protocol.
 //!

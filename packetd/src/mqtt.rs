@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The monitor's MQTT publisher: every frame the station hears or
 //! sends, as a JSON trace and as the raw frame, and a status beacon

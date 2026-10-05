@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The switch's worked examples: frames routed, links admitted, digipeated and torn down, over test ports.
 

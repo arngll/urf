@@ -1,9 +1,8 @@
 [package]
-name = "utncemud"
+name = "kissemud"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
-license = "MIT"
+license = "ISC"
 description = "A TNC emulator: TNC2 command mode on a PTY, speaking ukza's session interface"
 
 [dependencies]
@@ -11,15 +10,15 @@ anyhow = "1"
 hyper-util = { version = "0.1", features = ["tokio"] }
 kdl = "6"
 nix = { version = "0.31", features = ["fs", "term"] }
-protocol = { path = "../ukza/protocol" }
+protocol = { path = "../packetd/protocol" }
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
-tonic = "0.12"
+tonic.workspace = true
 tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-usession = { path = "../usession" }
+tracing-subscriber.workspace = true
+packet-api = { workspace = true }
 
 [dev-dependencies]
-testkit = { path = "../ukza/testkit" }
+testkit = { path = "../packetd/testkit" }

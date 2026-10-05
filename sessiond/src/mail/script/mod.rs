@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Connect script system — multi-hop connections, time bands, retry logic.
 //!

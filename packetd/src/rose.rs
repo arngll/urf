@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! ROSE in the daemon: the owner of PID 0x01.
 //!

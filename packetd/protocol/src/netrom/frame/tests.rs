@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use super::*;
 use crate::netrom::header::{Family, NodeAddress, Opcode};

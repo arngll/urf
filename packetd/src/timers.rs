@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The timers a thread keeps for many machines at once: by deadline,
 //! with the way back from a timer to its deadline, so one can be

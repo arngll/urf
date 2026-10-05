@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! A child process that dies with the test and keeps what it said.
 
@@ -34,9 +34,9 @@ pub struct ChildGuard {
 
 /// Spawn `program` with what it logs kept in `log`, so a failure can
 /// say what the program saw.  `RUST_LOG` is what `UKZA_TEST_LOG` says,
-/// or ukza and ether at debug.
+/// or packetd and ether at debug.
 pub fn spawn(program: &Path, args: &[&str], log: &Path) -> ChildGuard {
-    let level = std::env::var("UKZA_TEST_LOG").unwrap_or_else(|_| "ukza=debug,ether=debug".into());
+    let level = std::env::var("UKZA_TEST_LOG").unwrap_or_else(|_| "packetd=debug,ether=debug".into());
     spawn_with(program, args, log, &[("RUST_LOG", &level)])
 }
 

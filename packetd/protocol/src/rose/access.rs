@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! ROSE user access by digipeater path: a user's TNC names a ROSE
 //! switch as a digipeater and the called address in the fields after

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! A station: its addressing, and its configuration.
 //!
@@ -38,7 +38,7 @@ pub enum Error {
 /// A validated AX.25 callsign: 1–6 uppercase ASCII alphanumeric characters.
 ///
 /// ```
-/// # use usrv::types::station::Callsign;
+/// # use sessiond::types::station::Callsign;
 /// let call = Callsign::new("vk2dot").unwrap();
 /// assert_eq!(call.as_str(), "VK2DOT");
 /// ```
@@ -109,7 +109,7 @@ impl fmt::Display for Callsign {
 /// AX.25 SSID (Secondary Station Identifier), ranging from 0 to 15.
 ///
 /// ```
-/// # use usrv::types::station::Ssid;
+/// # use sessiond::types::station::Ssid;
 /// let ssid = Ssid::from_repr(5).unwrap();
 /// assert_eq!(u8::from(ssid), 5);
 /// assert_eq!(ssid.to_string(), "-5");
@@ -192,7 +192,7 @@ impl fmt::Display for Ssid {
 /// bit, command/response bit, H-bit).  `PartialEq` compares identity only.
 ///
 /// ```
-/// # use usrv::types::station::{Id, Ssid};
+/// # use sessiond::types::station::{Id, Ssid};
 /// let id = Id::parse("VK2DOT-5").unwrap();
 /// assert_eq!(id.callsign(), "VK2DOT");
 /// assert_eq!(id.ssid(), Ssid::S5);
@@ -211,7 +211,7 @@ impl Id {
     /// # Examples
     ///
     /// ```
-    /// # use usrv::types::station::{Id, Ssid};
+    /// # use sessiond::types::station::{Id, Ssid};
     /// let id = Id::new("VK2DOT", Ssid::S5).unwrap();
     /// assert_eq!(id.callsign(), "VK2DOT");
     /// assert_eq!(id.ssid(), Ssid::S5);

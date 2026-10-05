@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use crate::types::abtp::Key;
 use crate::types::crypto::srp::{ClientSession, Proved};

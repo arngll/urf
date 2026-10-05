@@ -8,7 +8,7 @@
     clippy::struct_excessive_bools,
     clippy::needless_pass_by_value
 )]
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! A frame transport over UDP, shaped like a modem.
 //!
@@ -65,12 +65,10 @@ use tokio_stream::{Stream, StreamExt};
 use tokio_util::codec::{Decoder, Encoder, FramedRead};
 use tonic::{Request, Response, Status};
 
-pub mod modem {
-    tonic::include_proto!("modem");
-}
+pub use modem_api as modem;
 
 use listen::Listen;
-use ukza::listen;
+use packetd::listen;
 #[path = "../modems.rs"]
 mod modems;
 use modems::{CHANNEL_DEPTH, accepted, carrier_event, every_channel, named, refused};
@@ -519,7 +517,7 @@ async fn stream(
 }
 
 #[tonic::async_trait]
-impl Modem for Arc<Axudp> {
+impl Modem for Axudp {
     type ReceiveFramesStream = Pin<Box<dyn Stream<Item = Result<modem::Frame, Status>> + Send>>;
 
     async fn receive_frames(
@@ -631,6 +629,9 @@ impl Modem for Arc<Axudp> {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // The bridge for crates that log through `log`, installed by hand:
+    // the workspace builds tracing-subscriber without `tracing-log`.
+    let _ = tracing_log::LogTracer::init();
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
@@ -654,7 +655,7 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("axudp is listening on {}", bound.at()?);
     listen::serve(
         bound.incoming(),
-        tonic::transport::Server::builder().add_service(ModemServer::new(axudp)),
+        tonic::transport::Server::builder().add_service(ModemServer::from_arc(axudp)),
     )
     .await?;
     Ok(())

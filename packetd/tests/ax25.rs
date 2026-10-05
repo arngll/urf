@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! AX.25 between two ukza over the ether, with no radio and no
 //! environment variable: A listens, and `call` from B connects, sends
@@ -54,7 +54,7 @@ fn an_ax25_call_between_two_ukza_reaches_the_listener_and_answers() {
     // A listens on its callsign, on every port, before B calls.
     let listener = runtime.block_on(listening(
         a_sessions,
-        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
             station: Some(station("N7LEM")),
             ports: vec![],
         }),
@@ -63,7 +63,7 @@ fn an_ax25_call_between_two_ukza_reaches_the_listener_and_answers() {
         listener,
         "hello from N7LEM",
         "hello from the caller",
-        usession::Protocol::Ax25,
+        packet_api::Protocol::Ax25,
         Some("vhf"),
         None,
     ));
@@ -118,7 +118,7 @@ fn an_ax25_call_to_a_service_callsign_reaches_its_listener() {
     // on the station answers to the SSID.
     let listener = runtime.block_on(listening(
         a_sessions,
-        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
             station: Some(station("N7LEM-4")),
             ports: vec![],
         }),
@@ -127,7 +127,7 @@ fn an_ax25_call_to_a_service_callsign_reaches_its_listener() {
         listener,
         "hello from the BBS",
         "hello from the caller",
-        usession::Protocol::Ax25,
+        packet_api::Protocol::Ax25,
         Some("vhf"),
         None,
     ));
@@ -180,7 +180,7 @@ fn an_ax25_call_from_an_operators_callsign_is_heard_as_the_operator_and_answered
 
     let listener = runtime.block_on(listening(
         a_sessions,
-        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
             station: Some(station("N7LEM")),
             ports: vec![],
         }),
@@ -191,7 +191,7 @@ fn an_ax25_call_from_an_operators_callsign_is_heard_as_the_operator_and_answered
         taken.say("hello from N7LEM").await;
         let mut said = Vec::new();
         while let Ok(Some(msg)) = taken.circuit.message().await {
-            if let Some(usession::from_engine::Message::Data(data)) = msg.message {
+            if let Some(packet_api::from_engine::Message::Data(data)) = msg.message {
                 said.extend(data);
             }
         }
@@ -227,8 +227,8 @@ fn an_ax25_call_from_an_operators_callsign_is_heard_as_the_operator_and_answered
     });
     assert_eq!(
         heard,
-        Some(usession::Address {
-            address: Some(usession::address::Address::Station(station("KZ2X"))),
+        Some(packet_api::Address {
+            address: Some(packet_api::address::Address::Station(station("KZ2X"))),
         })
     );
     assert_eq!(said, "hello from the caller\r");

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Embedded SQL schema definitions for all stores (messages, profiles, white
 //! pages, BIDs, HADR).

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Telemetry initialization, shared by the usrv and noded binaries.
 //!
@@ -30,7 +30,6 @@ use opentelemetry_sdk::logs::SdkLoggerProvider;
 use opentelemetry_sdk::trace::SdkTracerProvider;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::layer::SubscriberExt as _;
-use tracing_subscriber::util::SubscriberInitExt as _;
 
 /// RAII guard that shuts down OpenTelemetry providers on drop.
 ///
@@ -59,7 +58,7 @@ impl Drop for TelemetryGuard {
 #[derive(Debug, thiserror::Error)]
 pub enum TelemetryError {
     #[error("failed to initialize tracing subscriber: {0}")]
-    Subscriber(#[from] tracing_subscriber::util::TryInitError),
+    Subscriber(#[from] tracing::subscriber::SetGlobalDefaultError),
 
     #[error("failed to create OTLP exporter: {0}")]
     Exporter(#[from] opentelemetry_otlp::ExporterBuildError),
@@ -153,12 +152,17 @@ pub fn init(binary: &str, config: &TelemetryConfig) -> Result<TelemetryGuard, Te
             &logger_provider,
         );
 
-        tracing_subscriber::registry()
-            .with(filter)
-            .with(fmt_layer)
-            .with(otel_trace_layer)
-            .with(otel_log_layer)
-            .try_init()?;
+        // Not `try_init`: the log bridge is installed above, by hand,
+        // and with tracing-subscriber's `tracing-log` feature unified in
+        // from elsewhere in the workspace, `try_init` would install
+        // another and fail.
+        tracing::subscriber::set_global_default(
+            tracing_subscriber::registry()
+                .with(filter)
+                .with(fmt_layer)
+                .with(otel_trace_layer)
+                .with(otel_log_layer),
+        )?;
 
         log::info!("OpenTelemetry export enabled to {endpoint}");
 
@@ -167,7 +171,9 @@ pub fn init(binary: &str, config: &TelemetryConfig) -> Result<TelemetryGuard, Te
             logger_provider: Some(logger_provider),
         })
     } else {
-        tracing_subscriber::registry().with(filter).with(fmt_layer).try_init()?;
+        tracing::subscriber::set_global_default(
+            tracing_subscriber::registry().with(filter).with(fmt_layer),
+        )?;
 
         Ok(TelemetryGuard { tracer_provider: None, logger_provider: None })
     }

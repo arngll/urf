@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Proofs, for every sequence number of every space, of the modular
 //! arithmetic the windows rest on.

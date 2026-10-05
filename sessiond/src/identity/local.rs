@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Design: [session-daemon](/docs/design/session-daemon.md),
 //! [authentication](/docs/design/authentication.md)

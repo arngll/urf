@@ -1,29 +1,5 @@
-[workspace]
-members = [".", "noded", "ttylinkd"]
-default-members = [".", "noded", "ttylinkd"]
-
-[workspace.package]
-version = "0.1.0"
-edition = "2024"
-license = "MIT"
-rust-version = "1.88"
-
-[workspace.dependencies]
-anyhow = "1"
-async-trait = "0.1"
-bytes = "1"
-jiff = { version = "0.2", features = ["serde"] }
-log = "0.4"
-rand = "0.8"
-russh = "0.57"
-tempfile = "3"
-testkit = { path = "../ukza/testkit" }
-tokio = { version = "1", features = ["full"] }
-tokio-util = { version = "0.7", features = ["rt", "codec"] }
-usession = { path = "../usession" }
-
 [package]
-name = "usrv"
+name = "sessiond"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -77,25 +53,26 @@ thiserror = "2"
 tokio = { workspace = true }
 tokio-rustls = "0.26"
 tokio-util = { workspace = true }
-tonic = "0.12"
+tonic.workspace = true
 tokio-stream = { version = "0.1", features = ["net"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 tower = { version = "0.5", features = ["util"] }
-tower-http = { version = "0.6", features = ["compression-gzip", "compression-deflate", "fs", "set-header", "trace"] }
-usession = { workspace = true }
-uaprsd = { path = "../uaprsd" }
+tower-http = { version = "0.7", features = ["compression-gzip", "compression-deflate", "fs", "set-header", "trace"] }
+packet-api = { workspace = true }
+aprsd = { path = "../aprsd" }
 unftp-core = "0.1"
 unicode-width = "0.2"
 webpki-roots = "1"
-winnow = "0.7"
+winnow = "1"
 
 anyhow = { workspace = true }
 opentelemetry = "0.31"
 opentelemetry_sdk = { version = "0.31", features = ["rt-tokio", "metrics", "logs"] }
 opentelemetry-otlp = { version = "0.31", features = ["grpc-tonic", "trace", "metrics", "logs"] }
-tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "registry", "fmt"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
 tracing-opentelemetry = "0.32"
-tracing-log = "0.2"
+tracing-log.workspace = true
 opentelemetry-appender-tracing = "0.31"
 retrocompressor = "1.0.1"
 keshvar = "0.7.0"

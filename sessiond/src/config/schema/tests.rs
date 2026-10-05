@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 #[test]
 fn the_inventory_names_each_section_by_the_path_it_is_first_reached_on() {
@@ -596,7 +596,7 @@ fn the_aprs_service_is_the_daemon_and_the_icon_sheet() {
     assert_eq!(
         report("services { aprs { id \"N7LEM-9\" } }"),
         refusal("line 1: unknown key \"id\" in services > aprs"),
-        "APRS itself is uaprsd's"
+        "APRS itself is aprsd's"
     );
     assert_eq!(
         report("station { position 47.6 }"),

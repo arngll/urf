@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! ABTP frame encoding and decoding.
 //!
@@ -252,8 +252,8 @@ impl Frame {
     /// # Examples
     ///
     /// ```
-    /// use usrv::protocol::abtp::frame::{Frame, FrameHeader, Direction, Kind, TransferType};
-    /// use usrv::types::abtp::Key;
+    /// use sessiond::protocol::abtp::frame::{Frame, FrameHeader, Direction, Kind, TransferType};
+    /// use sessiond::types::abtp::Key;
     ///
     /// let frame = Frame {
     ///     header: FrameHeader {

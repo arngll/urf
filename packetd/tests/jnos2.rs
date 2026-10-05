@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Interop against JNOS2, KA9Q NOS's descendant, with VE4KLM's AX.25
 //! 2.2 work of 2026 in it.
@@ -207,8 +207,8 @@ fn net(callsigns: &[&str], netrom: bool) -> Net {
 /// An AX.25 call placed through the session interface and held, for a
 /// conversation of more than one line.
 struct Dialed {
-    circuit: tonic::Streaming<usession::FromEngine>,
-    to_engine: tokio::sync::mpsc::Sender<usession::Outbound>,
+    circuit: tonic::Streaming<packet_api::FromEngine>,
+    to_engine: tokio::sync::mpsc::Sender<packet_api::Outbound>,
     heard: String,
 }
 
@@ -218,9 +218,9 @@ impl Dialed {
         let mut client = support::client_at(sessions).await;
         let (to_engine, from_us) = tokio::sync::mpsc::channel(8);
         to_engine
-            .send(usession::Outbound {
-                message: Some(usession::outbound::Message::Endpoint(usession::Endpoint {
-                    endpoint: Some(usession::endpoint::Endpoint::Ax25(usession::Ax25Endpoint {
+            .send(packet_api::Outbound {
+                message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
+                    endpoint: Some(packet_api::endpoint::Endpoint::Ax25(packet_api::Ax25Endpoint {
                         dst: Some(station(dst)),
                         src: Some(station(src)),
                         via: vec![],
@@ -231,7 +231,7 @@ impl Dialed {
             .await
             .unwrap();
         let mut circuit = client
-            .connect(tokio_stream::wrappers::ReceiverStream::new(from_us))
+            .dial(tokio_stream::wrappers::ReceiverStream::new(from_us))
             .await
             .unwrap()
             .into_inner();
@@ -239,7 +239,7 @@ impl Dialed {
         assert!(
             matches!(
                 first.message,
-                Some(usession::from_engine::Message::Established(_))
+                Some(packet_api::from_engine::Message::Established(_))
             ),
             "the call to {dst} did not come up: {:?}",
             first.message
@@ -254,8 +254,8 @@ impl Dialed {
     /// A line, as an operator types it.
     async fn say(&self, line: &str) {
         self.to_engine
-            .send(usession::Outbound {
-                message: Some(usession::outbound::Message::Data(
+            .send(packet_api::Outbound {
+                message: Some(packet_api::outbound::Message::Data(
                     format!("{line}\r").into_bytes(),
                 )),
             })
@@ -269,7 +269,7 @@ impl Dialed {
         while !self.heard.contains(needle) {
             match tokio::time::timeout_at(deadline, self.circuit.message()).await {
                 Ok(Ok(Some(msg))) => {
-                    if let Some(usession::from_engine::Message::Data(data)) = msg.message {
+                    if let Some(packet_api::from_engine::Message::Data(data)) = msg.message {
                         self.heard.push_str(&String::from_utf8_lossy(&data));
                     }
                 }
@@ -288,15 +288,15 @@ async fn say_then_hear(listening: support::Listening, greeting: String, hears: S
     let mut taken = listening.accept().await;
     taken
         .to_engine
-        .send(usession::Inbound {
-            message: Some(usession::inbound::Message::Data(greeting.into_bytes())),
+        .send(packet_api::Inbound {
+            message: Some(packet_api::inbound::Message::Data(greeting.into_bytes())),
         })
         .await
         .unwrap();
     let wanted = format!("{hears}\r");
     let mut heard = Vec::new();
     while let Some(Ok(msg)) = tokio_stream::StreamExt::next(&mut taken.circuit).await {
-        if let Some(usession::from_engine::Message::Data(data)) = msg.message {
+        if let Some(packet_api::from_engine::Message::Data(data)) = msg.message {
             heard.extend(data);
             if heard.ends_with(wanted.as_bytes()) {
                 break;
@@ -312,7 +312,7 @@ async fn say_then_hear(listening: support::Listening, greeting: String, hears: S
 /// seconds, parsed at `modulus`, the link's.
 fn drain(
     runtime: &tokio::runtime::Runtime,
-    frames: &mut tokio::sync::mpsc::Receiver<usession::MonitoredFrame>,
+    frames: &mut tokio::sync::mpsc::Receiver<packet_api::MonitoredFrame>,
     modulus: Modulus,
 ) -> Vec<Frame> {
     let mut seen = Vec::new();
@@ -456,7 +456,7 @@ fn a_call_from_jnos2_comes_up_at_v2_0_and_data_crosses_both_ways() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
         &pair.sessions[0],
-        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
             station: Some(station("N7LEM")),
             ports: vec![],
         }),
@@ -532,7 +532,7 @@ fn jnos2s_receive_buffer_does_not_raise_our_n1() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
         &pair.sessions[0],
-        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
             station: Some(station("N7LEM")),
             ports: vec![],
         }),
@@ -624,7 +624,7 @@ async fn routed(sessions: &str, node: &str) {
         |routes| format!("no route to {node}: {routes:?}"),
         async || {
             let routes = client
-                .routes(usession::RoutesRequest {})
+                .routes(packet_api::RoutesRequest {})
                 .await
                 .unwrap()
                 .into_inner();

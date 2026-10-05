@@ -15,8 +15,6 @@ use backoff::{ExponentialBackoff, ExponentialBackoffBuilder};
 use crossbeam_channel::Sender;
 use tracing::{error, info, warn};
 
-use crate::modem;
-
 /// Channel capacity for per-port frame queues.
 const CHANNEL_CAPACITY: usize = 64;
 
@@ -52,7 +50,7 @@ fn wait_of(backoff: &mut ExponentialBackoff) -> Duration {
 /// A per-port channel pair for communicating with the modem.
 pub(crate) struct PortHandle {
     /// Receive decoded frames from modem for this port.
-    pub(crate) rx: crossbeam_channel::Receiver<modem::Frame>,
+    pub(crate) rx: crossbeam_channel::Receiver<modem_api::Frame>,
     /// Send frames to modem for transmission on this port.
     pub(crate) tx: tokio::sync::mpsc::Sender<TransmitRequest>,
     /// Receive DCD (carrier detect) state changes for this port.
@@ -62,9 +60,9 @@ pub(crate) struct PortHandle {
 /// Request to transmit a frame on a specific port.
 pub(crate) struct TransmitRequest {
     /// Modulation to use.
-    pub(crate) modulation: modem::Modulation,
+    pub(crate) modulation: modem_api::Modulation,
     /// Framing to use.
-    pub(crate) framing: modem::Framing,
+    pub(crate) framing: modem_api::Framing,
     /// Raw frame bytes.
     pub(crate) payload: bytes::Bytes,
 }
@@ -139,8 +137,8 @@ pub(crate) fn specs(config: &crate::config::Config) -> Vec<ModemSpec> {
 /// warning and drops the frame. If the channel is full, logs a warning
 /// and drops the frame (backpressure).
 pub(crate) fn demux_frame(
-    senders: &HashMap<crate::config::ChannelName, Sender<modem::Frame>>,
-    frame: modem::Frame,
+    senders: &HashMap<crate::config::ChannelName, Sender<modem_api::Frame>>,
+    frame: modem_api::Frame,
 ) {
     if frame.payload.len() > MAX_RAW_FRAME_SIZE {
         crate::metrics::record_frame_dropped("oversized");
@@ -200,15 +198,15 @@ pub(crate) fn start(
 /// A client for the modem at `address`.
 async fn dial(
     address: &crate::config::ModemAddress,
-) -> anyhow::Result<modem::modem_client::ModemClient<tonic::transport::Channel>> {
+) -> anyhow::Result<modem_api::modem_client::ModemClient<tonic::transport::Channel>> {
     match address {
         crate::config::ModemAddress::Tcp(uri) => {
             let endpoint = tonic::transport::Endpoint::from(uri.clone());
-            Ok(modem::modem_client::ModemClient::connect(endpoint).await?)
+            Ok(modem_api::modem_client::ModemClient::connect(endpoint).await?)
         }
         crate::config::ModemAddress::Unix(path) => {
-            let channel = ukza::dial::unix(path.clone()).await?;
-            Ok(modem::modem_client::ModemClient::new(channel))
+            let channel = packetd::dial::unix(path.clone()).await?;
+            Ok(modem_api::modem_client::ModemClient::new(channel))
         }
     }
 }
@@ -234,7 +232,7 @@ fn connect(
     // inbound: modem → port (receive path)
     // outbound: port → modem (transmit path)
     let mut port_handles = HashMap::new();
-    let mut demux_senders: HashMap<crate::config::ChannelName, Sender<modem::Frame>> =
+    let mut demux_senders: HashMap<crate::config::ChannelName, Sender<modem_api::Frame>> =
         HashMap::new();
 
     for spec in &modem.ports {
@@ -362,8 +360,8 @@ async fn streaming<T, Fut>(
 /// until the tokio runtime is dropped (ModemHandle dropped).
 async fn receive_loop(
     modem: &str,
-    client: modem::modem_client::ModemClient<tonic::transport::Channel>,
-    senders: HashMap<crate::config::ChannelName, Sender<modem::Frame>>,
+    client: modem_api::modem_client::ModemClient<tonic::transport::Channel>,
+    senders: HashMap<crate::config::ChannelName, Sender<modem_api::Frame>>,
     up: tokio::sync::watch::Sender<bool>,
 ) {
     streaming(
@@ -371,7 +369,7 @@ async fn receive_loop(
         modem,
         || {
             let mut client = client.clone();
-            async move { client.receive_frames(modem::ReceiveRequest {}).await }
+            async move { client.receive_frames(modem_api::ReceiveRequest {}).await }
         },
         |connected| {
             let _ = up.send(connected);
@@ -388,7 +386,7 @@ async fn receive_loop(
 /// current state; subsequent messages are edges.  Reconnects with
 /// exponential backoff when the stream dies.
 async fn dcd_watch_loop(
-    client: modem::modem_client::ModemClient<tonic::transport::Channel>,
+    client: modem_api::modem_client::ModemClient<tonic::transport::Channel>,
     channel_name: String,
     tx: Sender<bool>,
 ) {
@@ -398,7 +396,7 @@ async fn dcd_watch_loop(
         || {
             let mut client = client.clone();
             let channel = channel_name.clone();
-            async move { client.watch_dcd(modem::DcdRequest { channel }).await }
+            async move { client.watch_dcd(modem_api::DcdRequest { channel }).await }
         },
         |_| {},
         |event| {
@@ -420,7 +418,7 @@ const MAX_TRANSMIT_ATTEMPTS: u32 = 5;
 /// underlying reconnection for unary RPCs.  Each frame is retried up
 /// to `MAX_TRANSMIT_ATTEMPTS` times before being dropped.
 async fn transmit_loop(
-    mut client: modem::modem_client::ModemClient<tonic::transport::Channel>,
+    mut client: modem_api::modem_client::ModemClient<tonic::transport::Channel>,
     channel_name: String,
     mut rx: tokio::sync::mpsc::Receiver<TransmitRequest>,
 ) {
@@ -429,7 +427,7 @@ async fn transmit_loop(
     while let Some(req) = rx.recv().await {
         // Build the gRPC request once; a retry clones it, and the
         // payload it shares is a reference count.
-        let grpc_req = modem::TransmitRequest {
+        let grpc_req = modem_api::TransmitRequest {
             channel: channel_name.clone(),
             modulation: req.modulation as i32,
             framing: req.framing as i32,

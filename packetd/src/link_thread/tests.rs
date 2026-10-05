@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The link thread's worked examples: a link driven by frames and commands through a test switch, and what reaches the session and the port.
 

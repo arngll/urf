@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! NET/ROM types surviving in the session server: node aliases
 //! and route quality.

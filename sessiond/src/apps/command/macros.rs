@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Macros: a named procedure whose signature is on its `def` line, a
 //! command definition, and whose body is command lines read when the

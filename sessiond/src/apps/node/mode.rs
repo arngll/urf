@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Node command session mode.
 //!
@@ -76,7 +76,7 @@ struct Wired {
     wp: crate::store::wp::Handle,
     hadr: crate::store::hadr::Handle,
     forward: Option<crate::core::services::forward::ForwardHandle>,
-    aprs: Option<uaprsd::client::Client>,
+    aprs: Option<aprsd::client::Client>,
     mail_configured: bool,
     chat_configured: bool,
     convers_configured: bool,

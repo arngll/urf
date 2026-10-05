@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! White Pages (WP) — distributed callsign → home BBS directory.
 //!

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! ISP email gateway — SMTP/POP3 client for internet mail relay.
 

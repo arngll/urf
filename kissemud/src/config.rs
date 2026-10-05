@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! What a utncemud is told: the engine it speaks to, and the TNCs it
 //! presents.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! What the live tests share, across ukza and the stations built on
 //! it: a child process that dies with the test and keeps what it
@@ -28,7 +28,7 @@ pub mod ports;
 pub mod process;
 pub mod pty;
 pub mod telnet;
-pub mod ukza;
+pub mod packetd;
 pub mod wait;
 
 pub use logs::{LogDir, log_dir, socket_at};

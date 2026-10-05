@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Radio session handler — serves over-the-air users via AX.25 or NETROM.
 //!

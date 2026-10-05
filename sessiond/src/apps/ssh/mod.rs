@@ -1,3 +1,3 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 pub(crate) mod sftp;

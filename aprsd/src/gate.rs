@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! APRS-IS gating rules: RF→IS and IS→RF.
 //!

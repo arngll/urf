@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! What two stations settle on before they speak, read off the wire:
 //! the XID exchange, the SABM(E) that asks for what it settled, and the
@@ -28,7 +28,7 @@ fn station_with(callsign: &str, modem: &Address, extra: &str) -> Station {
 /// Whether the caller's line is on the wire as an I-frame read at
 /// `modulus`.  `call` ends what it sends with a carriage return, as a
 /// station types it.
-fn text_at(seen: &[usession::MonitoredFrame], modulus: Modulus) -> bool {
+fn text_at(seen: &[packet_api::MonitoredFrame], modulus: Modulus) -> bool {
     parsed(seen, modulus).iter().any(|f| {
         matches!(f.control(), ControlField::I { .. })
             && f.pid() == Some(protocol::ax25::Pid::NoLayer3)
@@ -37,7 +37,7 @@ fn text_at(seen: &[usession::MonitoredFrame], modulus: Modulus) -> bool {
 }
 
 /// The information of every XID frame the monitor saw.
-fn xids(seen: &[usession::MonitoredFrame]) -> std::vec::Vec<bytes::Bytes> {
+fn xids(seen: &[packet_api::MonitoredFrame]) -> std::vec::Vec<bytes::Bytes> {
     parsed(seen, Modulus::Mod8)
         .iter()
         .filter(|f| {
@@ -58,7 +58,7 @@ fn xids(seen: &[usession::MonitoredFrame]) -> std::vec::Vec<bytes::Bytes> {
 fn call_between(
     a_extra: &str,
     b_extra: &str,
-) -> (std::vec::Vec<usession::MonitoredFrame>, String, String) {
+) -> (std::vec::Vec<packet_api::MonitoredFrame>, String, String) {
     let dir = log_dir();
     let bins = bins();
     let ether = Ether::start(&bins, &dir, &["2m"]);
@@ -75,7 +75,7 @@ fn call_between(
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
         &a_sessions,
-        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
             station: Some(station("N7LEM")),
             ports: std::vec![],
         }),
@@ -84,7 +84,7 @@ fn call_between(
         listener,
         "hello from N7LEM",
         "hello from the caller",
-        usession::Protocol::Ax25,
+        packet_api::Protocol::Ax25,
         Some("vhf"),
         None,
     ));

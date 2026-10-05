@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Serving a session over a circuit: what it has not taken yet, and
 //! waiting for whichever of them speaks first.

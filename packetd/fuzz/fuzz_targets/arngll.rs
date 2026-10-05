@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! ARNGLL frames, beacons and MAC commands, parsed without panicking,
 //! and what parses shows without panicking.

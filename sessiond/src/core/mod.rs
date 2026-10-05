@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Session-server core: registries, engine interfaces, and service
 //! tasks.

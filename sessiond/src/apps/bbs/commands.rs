@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The BBS's commands as a typed set: what each definition in
 //! `definitions/bbs.kdl` is bound to, and what running it does to

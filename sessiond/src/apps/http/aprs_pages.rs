@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Rich APRS station detail pages for the web UI.
 //!
@@ -10,10 +10,10 @@ use crate::types::station;
 use maud::{Markup, html};
 
 use super::pages;
-use uaprsd::geo;
-use uaprsd::station::Station;
-use uaprsd::symbol::symbol_name;
-use uaprsd::types::{Position, Symbol};
+use aprsd::geo;
+use aprsd::station::Station;
+use aprsd::symbol::symbol_name;
+use aprsd::types::{Position, Symbol};
 
 /// How long ago `then` was, as the pages say it.
 pub(crate) fn elapsed(now: u64, then: u64) -> String {

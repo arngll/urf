@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! A parser in the command stack built from command definitions and
 //! the command set they bind: the definitions are what the stack

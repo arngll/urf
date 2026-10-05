@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Round-trip and never-panic properties of segmentation and header
 //! compression, the two layers between a session's data and its

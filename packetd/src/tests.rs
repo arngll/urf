@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use super::*;
 
@@ -11,7 +11,7 @@ fn id(text: &str) -> protocol::station::Id {
 fn a_station_crosses_as_its_callsign_and_ssid() {
     assert_eq!(
         wire_station(id("NJ7P-7")),
-        usession::Station {
+        packet_api::Station {
             callsign: "NJ7P".into(),
             ssid: 7
         }
@@ -23,7 +23,7 @@ fn a_station_crosses_as_its_callsign_and_ssid() {
 fn ssid_zero_crosses_as_zero() {
     assert_eq!(
         wire_station(id("NJ7P")),
-        usession::Station {
+        packet_api::Station {
             callsign: "NJ7P".into(),
             ssid: 0
         }
@@ -35,7 +35,7 @@ fn ssid_zero_crosses_as_zero() {
 fn ssid_fifteen_crosses_as_fifteen() {
     assert_eq!(
         wire_station(id("W1AW-15")),
-        usession::Station {
+        packet_api::Station {
             callsign: "W1AW".into(),
             ssid: 15
         }
@@ -47,7 +47,7 @@ fn ssid_fifteen_crosses_as_fifteen() {
 fn a_six_character_callsign_crosses_whole() {
     assert_eq!(
         wire_station(id("VK2DOT-5")),
-        usession::Station {
+        packet_api::Station {
             callsign: "VK2DOT".into(),
             ssid: 5
         }
@@ -59,7 +59,7 @@ fn a_six_character_callsign_crosses_whole() {
 fn a_one_character_callsign_crosses_without_padding() {
     assert_eq!(
         wire_station(id("K-1")),
-        usession::Station {
+        packet_api::Station {
             callsign: "K".into(),
             ssid: 1
         }

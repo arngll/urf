@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Telnet stream wrapper using the `nectar` crate for RFC 854 IAC handling.
 //!

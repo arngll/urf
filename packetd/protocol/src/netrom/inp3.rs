@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! INP3, the Internode Protocol (DB7KG): NET/ROM routing by measured
 //! time instead of guessed quality.

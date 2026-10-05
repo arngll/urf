@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The synchronization primitives shared state is built from: std's,
 //! or loom's when the loom models run (`--cfg ukza_loom`,

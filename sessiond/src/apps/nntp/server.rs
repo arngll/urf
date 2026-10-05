@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! NNTP TCP server — async wiring for the NNTP state machine.
 

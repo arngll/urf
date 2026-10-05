@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! A call completes over a channel that loses frames and delays them.
 //!
@@ -44,7 +44,7 @@ fn an_ax25_call_completes_over_a_lossy_delayed_channel() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
         &a_sessions,
-        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
             station: Some(station("N7LEM")),
             ports: vec![],
         }),
@@ -53,7 +53,7 @@ fn an_ax25_call_completes_over_a_lossy_delayed_channel() {
         listener,
         "hello from N7LEM",
         "hello from the caller",
-        usession::Protocol::Ax25,
+        packet_api::Protocol::Ax25,
         Some("vhf"),
         None,
     ));
@@ -127,7 +127,7 @@ fn a_greeting_the_channel_loses_still_reaches_a_caller_the_listener_hung_up_on()
     // greeting on connect is its own case, in tests/linbpq.rs.
     let listener = runtime.block_on(listening(
         &a_sessions,
-        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
             station: Some(station("N7LEM")),
             ports: vec![],
         }),

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Design: [session-interface](/docs/design/session-interface.md),
 //! [session-daemon](/docs/design/session-daemon.md)
@@ -15,9 +15,9 @@ use tokio::task::JoinHandle;
 use tokio_stream::{Stream, StreamExt};
 use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status, Streaming};
-use usession::sessions_server::{Sessions, SessionsServer};
-use usession::{
-    CircuitStatus, CloseListenerReply, CloseListenerRequest, Established, Event, Failed,
+use packet_api::packet_server::{Packet, PacketServer};
+use packet_api::{
+    CircuitStatus, CloseReply, CloseRequest, Established, Event, Failed,
     FailureReason, FromEngine, Inbound, ListenReply, ListenRequest, ListenerStatus, Message,
     MonitorRequest, Outbound, PortsReply, PortsRequest, RecvMsgRequest, RoutesReply, RoutesRequest,
     SendMsgReply, SendMsgRequest, Socket, StatusReply, StatusRequest, from_engine, inbound,
@@ -42,8 +42,8 @@ const RADIO: &str = "usrv speaks telnet and SSH; the radio protocols are ukza's 
 const OUTBOUND: &str = "usrv answers callers; outbound circuits are ukza's to open";
 
 enum Terminal {
-    Telnet(usession::TelnetListen),
-    Ssh(usession::SshListen),
+    Telnet(packet_api::TelnetListen),
+    Ssh(packet_api::SshListen),
 }
 
 struct Offer {
@@ -217,21 +217,21 @@ impl Service {
     }
 }
 
-fn wire_protocol(protocol: Protocol) -> usession::Protocol {
+fn wire_protocol(protocol: Protocol) -> packet_api::Protocol {
     match protocol {
-        Protocol::Ax25 => usession::Protocol::Ax25,
-        Protocol::Netrom => usession::Protocol::Netrom,
-        Protocol::Inp3 => usession::Protocol::Inp3,
-        Protocol::Rose => usession::Protocol::Rose,
-        Protocol::Telnet => usession::Protocol::Telnet,
-        Protocol::Ssh => usession::Protocol::Ssh,
-        Protocol::Sftp => usession::Protocol::Sftp,
+        Protocol::Ax25 => packet_api::Protocol::Ax25,
+        Protocol::Netrom => packet_api::Protocol::Netrom,
+        Protocol::Inp3 => packet_api::Protocol::Inp3,
+        Protocol::Rose => packet_api::Protocol::Rose,
+        Protocol::Telnet => packet_api::Protocol::Telnet,
+        Protocol::Ssh => packet_api::Protocol::Ssh,
+        Protocol::Sftp => packet_api::Protocol::Sftp,
     }
 }
 
-fn wire_socket(address: SocketAddr) -> usession::Address {
-    usession::Address {
-        address: Some(usession::address::Address::Socket(Socket { address: address.to_string() })),
+fn wire_socket(address: SocketAddr) -> packet_api::Address {
+    packet_api::Address {
+        address: Some(packet_api::address::Address::Socket(Socket { address: address.to_string() })),
     }
 }
 
@@ -268,7 +268,7 @@ async fn pump_in(mut requests: Streaming<Inbound>, sender: Sender) {
 }
 
 #[tonic::async_trait]
-impl Sessions for Service {
+impl Packet for Service {
     async fn listen(
         &self,
         request: Request<ListenRequest>,
@@ -287,17 +287,17 @@ impl Sessions for Service {
         Ok(Response::new(ListenReply { listener }))
     }
 
-    async fn close_listener(
+    async fn hangup(
         &self,
-        request: Request<CloseListenerRequest>,
-    ) -> Result<Response<CloseListenerReply>, Status> {
+        request: Request<CloseRequest>,
+    ) -> Result<Response<CloseReply>, Status> {
         let owner = connection_of(&request).map_err(|status| *status)?;
         let id = request.into_inner().listener;
         let mut listeners = self.listeners();
         match listeners.get(&id) {
             Some(listener) if listener.owner == owner => {
                 listeners.remove(&id);
-                Ok(Response::new(CloseListenerReply {}))
+                Ok(Response::new(CloseReply {}))
             }
             _ => Err(Status::not_found(format!("no such listener: {id}"))),
         }
@@ -349,7 +349,7 @@ impl Sessions for Service {
             port: None,
             remote: Some(wire_socket(offer.remote)),
             local: Some(wire_socket(offer.local)),
-            user: Some(usession::Station::from(&offer.user)),
+            user: Some(packet_api::Station::from(&offer.user)),
             authenticated: offer.authenticated,
             local_echo: offer.local_echo,
         };
@@ -384,8 +384,8 @@ impl Sessions for Service {
                         Ok(Received::Data(data)) => from_engine::Message::Data(data.to_vec()),
                         Ok(Received::Reset(_) | Received::Lost(_)) => continue,
                         Ok(Received::Closed(_)) | Err(_) => {
-                            let close = usession::Close {
-                                reason: usession::CloseReason::Normal as i32,
+                            let close = packet_api::Close {
+                                reason: packet_api::CloseReason::Normal as i32,
                                 detail: String::new(),
                             };
                             let _ = to_client
@@ -409,9 +409,9 @@ impl Sessions for Service {
         Ok(Response::new(Box::pin(tokio_stream::wrappers::ReceiverStream::new(from_circuit))))
     }
 
-    type ConnectStream = Answered;
+    type DialStream = Answered;
 
-    async fn connect(
+    async fn dial(
         &self,
         _request: Request<Streaming<Outbound>>,
     ) -> Result<Response<Answered>, Status> {
@@ -481,7 +481,7 @@ impl Sessions for Service {
                 port: None,
                 opened_unix_ms: live.opened.as_millisecond(),
                 inbound: true,
-                user: Some(usession::Station::from(&live.user)),
+                user: Some(packet_api::Station::from(&live.user)),
             })
             .collect();
         Ok(Response::new(StatusReply { listeners, circuits }))
@@ -548,7 +548,7 @@ pub async fn serve(
     cancel: CancellationToken,
 ) -> std::io::Result<JoinHandle<()>> {
     let server =
-        tonic::transport::Server::builder().add_service(SessionsServer::new(service.clone()));
+        tonic::transport::Server::builder().add_service(PacketServer::new(service.clone()));
     let handle = match address {
         sessions::Address::Tcp(addr) => {
             let listener = tokio::net::TcpListener::bind(addr).await?;

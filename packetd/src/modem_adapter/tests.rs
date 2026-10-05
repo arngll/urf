@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use std::time::Duration;
 
@@ -27,15 +27,15 @@ fn demux_dispatches_to_correct_port() {
     senders.insert(crate::config::ChannelName::from("2m"), tx_a);
     senders.insert(crate::config::ChannelName::from("70cm"), tx_b);
 
-    let frame_a = modem::Frame {
+    let frame_a = modem_api::Frame {
         channel: "2m".into(),
         ..Default::default()
     };
-    let frame_b = modem::Frame {
+    let frame_b = modem_api::Frame {
         channel: "70cm".into(),
         ..Default::default()
     };
-    let frame_unknown = modem::Frame {
+    let frame_unknown = modem_api::Frame {
         channel: "unknown".into(),
         ..Default::default()
     };
@@ -57,14 +57,14 @@ fn demux_drops_frame_when_channel_full() {
     senders.insert(crate::config::ChannelName::from("2m"), tx);
 
     // Fill the channel.
-    let frame1 = modem::Frame {
+    let frame1 = modem_api::Frame {
         channel: "2m".into(),
         ..Default::default()
     };
     demux_frame(&senders, frame1);
 
     // This should be dropped (channel full), not panic.
-    let frame2 = modem::Frame {
+    let frame2 = modem_api::Frame {
         channel: "2m".into(),
         payload: Bytes::from_static(&[0xff]),
         ..Default::default()
@@ -86,7 +86,7 @@ fn demux_drops_frame_when_receiver_disconnected() {
     drop(rx);
 
     // Should not panic.
-    let frame = modem::Frame {
+    let frame = modem_api::Frame {
         channel: "2m".into(),
         ..Default::default()
     };
@@ -101,7 +101,7 @@ fn demux_drops_oversized_frame() {
     let mut senders = HashMap::new();
     senders.insert(crate::config::ChannelName::from("2m"), tx);
 
-    let frame = modem::Frame {
+    let frame = modem_api::Frame {
         channel: "2m".into(),
         payload: Bytes::from(vec![0u8; super::MAX_RAW_FRAME_SIZE + 1]),
         ..Default::default()
@@ -117,7 +117,7 @@ fn demux_accepts_max_size_frame() {
     let mut senders = HashMap::new();
     senders.insert(crate::config::ChannelName::from("2m"), tx);
 
-    let frame = modem::Frame {
+    let frame = modem_api::Frame {
         channel: "2m".into(),
         payload: Bytes::from(vec![0u8; super::MAX_RAW_FRAME_SIZE]),
         ..Default::default()
@@ -160,12 +160,12 @@ fn a_retry_waits_between_a_tenth_of_a_second_and_the_cap_and_starts_over_on_rese
 #[test]
 fn transmit_request_fields() {
     let req = TransmitRequest {
-        modulation: modem::Modulation::Afsk1200,
-        framing: modem::Framing::Fx25,
+        modulation: modem_api::Modulation::Afsk1200,
+        framing: modem_api::Framing::Fx25,
         payload: bytes::Bytes::from_static(&[0xDE, 0xAD]),
     };
-    assert_eq!(req.modulation, modem::Modulation::Afsk1200);
-    assert_eq!(req.framing, modem::Framing::Fx25);
+    assert_eq!(req.modulation, modem_api::Modulation::Afsk1200);
+    assert_eq!(req.framing, modem_api::Framing::Fx25);
     assert_eq!(&req.payload[..], &[0xDE, 0xAD]);
 }
 

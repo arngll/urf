@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The session's own commands, `definitions/node.kdl` bound to
 //! NodeCommands: leaving (BYE, QUIT), the session's settings (LISTEN,

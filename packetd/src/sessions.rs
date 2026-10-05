@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Serving sessions to the session daemon.
 //!
@@ -57,8 +57,8 @@ use bytes::Bytes;
 use tokio_stream::{Stream, StreamExt};
 use tonic::transport::server::Connected;
 
-use ukza::listen::{Connection, connection_of};
-use ukza::wire_station;
+use packetd::listen::{Connection, connection_of};
+use packetd::wire_station;
 
 /// How far ahead of the link a client may write on one circuit, in
 /// bytes.
@@ -90,9 +90,9 @@ use crate::switch;
 use protocol::hamaddr::HamAddr;
 use protocol::rose::address::RoseAddress;
 
-use usession::sessions_server::Sessions;
-use usession::{
-    CircuitStatus, CloseListenerReply, CloseListenerRequest, Established, Failed, FailureReason,
+use packet_api::packet_server::Packet;
+use packet_api::{
+    CircuitStatus, CloseReply, CloseRequest, Established, Failed, FailureReason,
     FromEngine, Inbound, ListenReply, ListenRequest, ListenerStatus, Message, Outbound, Port,
     PortsReply, PortsRequest, RecvMsgRequest, RoutesReply, RoutesRequest, SendMsgReply,
     SendMsgRequest, StatusReply, StatusRequest,
@@ -302,7 +302,7 @@ impl Inner {
     /// alias at its quality, reaching the station listened on.
     fn advertisements(
         address: Address,
-        wanted: &[usession::Advertisement],
+        wanted: &[packet_api::Advertisement],
     ) -> Result<Vec<(station::Id, Alias, Quality)>, Status> {
         if wanted.is_empty() {
             return Ok(Vec::new());
@@ -400,7 +400,7 @@ fn failure_of(why: session::Closed) -> (FailureReason, &'static str) {
 // ---------------------------------------------------------------------------
 
 /// Parse a station from the wire, saying which field was wrong.
-fn station_of(s: &usession::Station, field: &str) -> Result<station::Id, Status> {
+fn station_of(s: &packet_api::Station, field: &str) -> Result<station::Id, Status> {
     let call = Callsign::try_from(s.callsign.as_str())
         .map_err(|e| Status::invalid_argument(format!("{field}: {e}")))?;
     let ssid = u8::try_from(s.ssid)
@@ -412,11 +412,11 @@ fn station_of(s: &usession::Station, field: &str) -> Result<station::Id, Status>
 
 /// An address on the wire.  `Any` names nothing and is not sent as
 /// an address; a listener's `Any` is an unset field.
-fn wire_address(address: Address) -> usession::Address {
-    usession::Address {
+fn wire_address(address: Address) -> packet_api::Address {
+    packet_api::Address {
         address: match address {
-            Address::Station(id) => Some(usession::address::Address::Station(wire_station(id))),
-            Address::X121(x) => Some(usession::address::Address::X121(usession::X121 {
+            Address::Station(id) => Some(packet_api::address::Address::Station(wire_station(id))),
+            Address::X121(x) => Some(packet_api::address::Address::X121(packet_api::X121 {
                 address: x.digits(),
             })),
             Address::Any => None,
@@ -425,7 +425,7 @@ fn wire_address(address: Address) -> usession::Address {
 }
 
 /// A listener's address as `Status` reports it: unset for `Any`.
-fn wire_listen_address(address: Address) -> Option<usession::Address> {
+fn wire_listen_address(address: Address) -> Option<packet_api::Address> {
     match address {
         Address::Any => None,
         named => Some(wire_address(named)),
@@ -433,7 +433,7 @@ fn wire_listen_address(address: Address) -> Option<usession::Address> {
 }
 
 /// Parse a HAM-64 address from the wire, saying which field was wrong.
-fn ham_of(address: Option<&usession::HamAddress>, field: &str) -> Result<HamAddr, Status> {
+fn ham_of(address: Option<&packet_api::HamAddress>, field: &str) -> Result<HamAddr, Status> {
     let address = address.ok_or_else(|| Status::invalid_argument(format!("no {field}")))?;
     HamAddr::try_from_callsign(&address.address)
         .map_err(|e| Status::invalid_argument(format!("{field}: {e}")))
@@ -452,7 +452,7 @@ fn wire_port(switch: &switch::Handle, id: port::Id) -> String {
 fn wire_message(switch: &switch::Handle, d: crate::datagram::Datagram) -> Message {
     let addressing = match d.addressing {
         crate::datagram::Addressing::Ax25 { src, dst, via, pid } => {
-            usession::message::Addressing::Ax25(usession::Ax25Datagram {
+            packet_api::message::Addressing::Ax25(packet_api::Ax25Datagram {
                 src: Some(wire_station(src)),
                 dst: Some(wire_station(dst)),
                 via: via.iter().copied().map(wire_station).collect(),
@@ -460,20 +460,20 @@ fn wire_message(switch: &switch::Handle, d: crate::datagram::Datagram) -> Messag
             })
         }
         crate::datagram::Addressing::Arngll { src, dst, relay } => {
-            usession::message::Addressing::Arngll(usession::ArngllDatagram {
-                src: Some(usession::HamAddress {
+            packet_api::message::Addressing::Arngll(packet_api::ArngllDatagram {
+                src: Some(packet_api::HamAddress {
                     address: src.to_callsign(),
                 }),
-                dst: Some(usession::HamAddress {
+                dst: Some(packet_api::HamAddress {
                     address: dst.to_callsign(),
                 }),
-                relay: relay.map(|(relay, _)| usession::HamAddress {
+                relay: relay.map(|(relay, _)| packet_api::HamAddress {
                     address: relay.to_callsign(),
                 }),
-                direction: relay.map_or(usession::Direction::Unspecified, |(_, direction)| {
+                direction: relay.map_or(packet_api::Direction::Unspecified, |(_, direction)| {
                     match direction {
-                        protocol::arngll::Direction::Inbound => usession::Direction::Inbound,
-                        protocol::arngll::Direction::Outbound => usession::Direction::Outbound,
+                        protocol::arngll::Direction::Inbound => packet_api::Direction::Inbound,
+                        protocol::arngll::Direction::Outbound => packet_api::Direction::Outbound,
                     }
                 }) as i32,
             })
@@ -488,10 +488,10 @@ fn wire_message(switch: &switch::Handle, d: crate::datagram::Datagram) -> Messag
 }
 
 /// A monitor event, as the wire has it.
-fn wire_event(switch: &switch::Handle, event: crate::monitor::Event) -> usession::Event {
+fn wire_event(switch: &switch::Handle, event: crate::monitor::Event) -> packet_api::Event {
     let event = match event {
         crate::monitor::Event::Frame(f) => {
-            usession::event::Event::Frame(usession::MonitoredFrame {
+            packet_api::event::Event::Frame(packet_api::MonitoredFrame {
                 port: wire_port(switch, f.port),
                 src: f.src.map(wire_station),
                 dst: f.dst.map(wire_station),
@@ -502,39 +502,39 @@ fn wire_event(switch: &switch::Handle, event: crate::monitor::Event) -> usession
                 protocol: wire_frame_protocol(f.protocol) as i32,
             })
         }
-        crate::monitor::Event::Heard(h) => usession::event::Event::Heard(usession::Heard {
+        crate::monitor::Event::Heard(h) => packet_api::event::Event::Heard(packet_api::Heard {
             station: Some(wire_station(h.station)),
             port: wire_port(switch, h.port),
             at_unix_ms: h.at_unix_ms,
             digipeated: h.digipeated,
         }),
     };
-    usession::Event { event: Some(event) }
+    packet_api::Event { event: Some(event) }
 }
 
 /// Parse an X.121 address from the wire, saying which field was wrong.
-fn x121_of(x: &usession::X121, field: &str) -> Result<RoseAddress, Status> {
+fn x121_of(x: &packet_api::X121, field: &str) -> Result<RoseAddress, Status> {
     RoseAddress::parse_str(&x.address)
         .map_err(|e| Status::invalid_argument(format!("{field}: {e}")))
 }
 
 /// What a monitored frame belongs to, on the wire.
-fn wire_frame_protocol(protocol: crate::monitor::Protocol) -> usession::FrameProtocol {
+fn wire_frame_protocol(protocol: crate::monitor::Protocol) -> packet_api::FrameProtocol {
     match protocol {
-        crate::monitor::Protocol::Ax25 => usession::FrameProtocol::Ax25,
-        crate::monitor::Protocol::Netrom => usession::FrameProtocol::Netrom,
-        crate::monitor::Protocol::Rose => usession::FrameProtocol::Rose,
-        crate::monitor::Protocol::Arngll => usession::FrameProtocol::Arngll,
+        crate::monitor::Protocol::Ax25 => packet_api::FrameProtocol::Ax25,
+        crate::monitor::Protocol::Netrom => packet_api::FrameProtocol::Netrom,
+        crate::monitor::Protocol::Rose => packet_api::FrameProtocol::Rose,
+        crate::monitor::Protocol::Arngll => packet_api::FrameProtocol::Arngll,
     }
 }
 
 /// The protocol a listener's kind is on the wire.
-fn wire_protocol(kind: Kind) -> usession::Protocol {
+fn wire_protocol(kind: Kind) -> packet_api::Protocol {
     match kind {
-        Kind::Ax25 => usession::Protocol::Ax25,
-        Kind::Netrom => usession::Protocol::Netrom,
-        Kind::Inp3 => usession::Protocol::Inp3,
-        Kind::Rose => usession::Protocol::Rose,
+        Kind::Ax25 => packet_api::Protocol::Ax25,
+        Kind::Netrom => packet_api::Protocol::Netrom,
+        Kind::Inp3 => packet_api::Protocol::Inp3,
+        Kind::Rose => packet_api::Protocol::Rose,
     }
 }
 
@@ -554,8 +554,8 @@ struct Listened {
 impl Service {
     /// The protocol, address and ports a listen names, and what it
     /// asks the router to advertise.
-    fn listened(&self, what: usession::listen_request::Listen) -> Result<Listened, Status> {
-        let station_or_any = |station: Option<&usession::Station>| -> Result<Address, Status> {
+    fn listened(&self, what: packet_api::listen_request::Listen) -> Result<Listened, Status> {
+        let station_or_any = |station: Option<&packet_api::Station>| -> Result<Address, Status> {
             Ok(match station {
                 Some(s) => Address::Station(station_of(s, "station")?),
                 None => Address::Any,
@@ -563,7 +563,7 @@ impl Service {
         };
         let mut advertise = Vec::new();
         let (kind, address, ports) = match what {
-            usession::listen_request::Listen::Ax25(ax25) => {
+            packet_api::listen_request::Listen::Ax25(ax25) => {
                 let ports = ax25
                     .ports
                     .iter()
@@ -575,25 +575,25 @@ impl Service {
                     Ports::named(ports),
                 )
             }
-            usession::listen_request::Listen::Netrom(netrom) => {
+            packet_api::listen_request::Listen::Netrom(netrom) => {
                 let address = station_or_any(netrom.station.as_ref())?;
                 advertise = Inner::advertisements(address, &netrom.advertise)?;
                 (Kind::Netrom, address, Ports::Every)
             }
-            usession::listen_request::Listen::Inp3(inp3) => {
+            packet_api::listen_request::Listen::Inp3(inp3) => {
                 let address = station_or_any(inp3.station.as_ref())?;
                 advertise = Inner::advertisements(address, &inp3.advertise)?;
                 (Kind::Inp3, address, Ports::Every)
             }
-            usession::listen_request::Listen::Rose(rose) => {
+            packet_api::listen_request::Listen::Rose(rose) => {
                 let address = match rose.address.as_ref() {
                     Some(x) => Address::X121(x121_of(x, "address")?),
                     None => Address::Any,
                 };
                 (Kind::Rose, address, Ports::Every)
             }
-            usession::listen_request::Listen::Telnet(_)
-            | usession::listen_request::Listen::Ssh(_) => {
+            packet_api::listen_request::Listen::Telnet(_)
+            | packet_api::listen_request::Listen::Ssh(_) => {
                 return Err(Status::unimplemented(
                     "ukza speaks the radio protocols; telnet and SSH are usrv's to serve",
                 ));
@@ -627,7 +627,7 @@ impl Service {
     /// address this station answers at.
     async fn connect_ax25(
         &self,
-        ax25: usession::Ax25Endpoint,
+        ax25: packet_api::Ax25Endpoint,
         requests: Streaming<Outbound>,
     ) -> Result<Response<CircuitStream>, Status> {
         let dst = station_of(
@@ -725,7 +725,7 @@ impl Service {
 
 fn failed(reason: FailureReason, detail: impl Into<String>) -> FromEngine {
     FromEngine {
-        message: Some(usession::from_engine::Message::Failed(Failed {
+        message: Some(packet_api::from_engine::Message::Failed(Failed {
             reason: reason as i32,
             detail: detail.into(),
         })),
@@ -739,34 +739,34 @@ fn from_engine(received: Received) -> FromEngine {
         // knows the addresses; it never reaches here.
         Received::Connected => FromEngine { message: None },
         Received::Data { data, .. } => FromEngine {
-            message: Some(usession::from_engine::Message::Data(data.to_vec())),
+            message: Some(packet_api::from_engine::Message::Data(data.to_vec())),
         },
         Received::Reset(why) => FromEngine {
-            message: Some(usession::from_engine::Message::Reset(usession::Reset {
+            message: Some(packet_api::from_engine::Message::Reset(packet_api::Reset {
                 reason: match why {
-                    session::Reset::Remote => usession::ResetReason::Remote,
+                    session::Reset::Remote => packet_api::ResetReason::Remote,
                 } as i32,
                 detail: String::new(),
             })),
         },
         Received::Lost(why) => FromEngine {
-            message: Some(usession::from_engine::Message::Loss(usession::Loss {
+            message: Some(packet_api::from_engine::Message::Loss(packet_api::Loss {
                 reason: loss_reason(why) as i32,
                 detail: String::new(),
             })),
         },
         Received::Closed(why) => FromEngine {
-            message: Some(usession::from_engine::Message::Close(usession::Close {
+            message: Some(packet_api::from_engine::Message::Close(packet_api::Close {
                 reason: match why {
-                    session::Closed::Normal => usession::CloseReason::Normal,
-                    session::Closed::Timeout => usession::CloseReason::Timeout,
+                    session::Closed::Normal => packet_api::CloseReason::Normal,
+                    session::Closed::Timeout => packet_api::CloseReason::Timeout,
                     session::Closed::LinkFailure | session::Closed::NoRoute => {
-                        usession::CloseReason::LinkFailure
+                        packet_api::CloseReason::LinkFailure
                     }
                     session::Closed::AlreadyLinked
                     | session::Closed::InternodeLink
-                    | session::Closed::Busy => usession::CloseReason::RemoteBusy,
-                    session::Closed::EngineShutdown => usession::CloseReason::EngineShutdown,
+                    | session::Closed::Busy => packet_api::CloseReason::RemoteBusy,
+                    session::Closed::EngineShutdown => packet_api::CloseReason::EngineShutdown,
                 } as i32,
                 detail: String::new(),
             })),
@@ -775,12 +775,12 @@ fn from_engine(received: Received) -> FromEngine {
 }
 
 /// A loss as the far end should see it.
-fn loss_reason(why: session::Loss) -> usession::LossReason {
+fn loss_reason(why: session::Loss) -> packet_api::LossReason {
     match why {
-        session::Loss::Decompression => usession::LossReason::Decompression,
-        session::Loss::BoundExceeded => usession::LossReason::BoundExceeded,
-        session::Loss::Interleaved => usession::LossReason::Interleaved,
-        session::Loss::Reassembly => usession::LossReason::Reassembly,
+        session::Loss::Decompression => packet_api::LossReason::Decompression,
+        session::Loss::BoundExceeded => packet_api::LossReason::BoundExceeded,
+        session::Loss::Interleaved => packet_api::LossReason::Interleaved,
+        session::Loss::Reassembly => packet_api::LossReason::Reassembly,
     }
 }
 
@@ -886,7 +886,7 @@ fn circuit_stream(
             let out = from_engine(message);
             let ends = matches!(
                 out.message,
-                Some(usession::from_engine::Message::Close(_))
+                Some(packet_api::from_engine::Message::Close(_))
             );
             if out.message.is_some() {
                 yield Ok(out);
@@ -922,7 +922,7 @@ impl Service {
         &self,
         port_id: port::Id,
         port: &str,
-        ax25: &usession::Ax25Datagram,
+        ax25: &packet_api::Ax25Datagram,
         payload: &[u8],
     ) -> Result<Bytes, Status> {
         let src = station_of(
@@ -1052,7 +1052,7 @@ impl Service {
 }
 
 #[tonic::async_trait]
-impl Sessions for Service {
+impl Packet for Service {
     async fn listen(
         &self,
         request: Request<ListenRequest>,
@@ -1106,10 +1106,10 @@ impl Sessions for Service {
         Ok(Response::new(ListenReply { listener: key }))
     }
 
-    async fn close_listener(
+    async fn hangup(
         &self,
-        request: Request<CloseListenerRequest>,
-    ) -> Result<Response<CloseListenerReply>, Status> {
+        request: Request<CloseRequest>,
+    ) -> Result<Response<CloseReply>, Status> {
         let connection = connection_of(&request)?;
         let key = request.into_inner().listener;
         let entry = self.lock_listeners().remove(&(connection, key));
@@ -1118,7 +1118,7 @@ impl Sessions for Service {
                 self.switch.listeners().remove(entry.id);
                 self.withdraw(&entry);
                 info!(listener = key, "listener closed");
-                Ok(Response::new(CloseListenerReply {}))
+                Ok(Response::new(CloseReply {}))
             }
             None => Err(Status::not_found(format!("no such listener: {key}"))),
         }
@@ -1140,7 +1140,7 @@ impl Sessions for Service {
             .transpose()?
             .and_then(|m| m.message)
             .ok_or_else(|| Status::invalid_argument("accept sent no Take"))?;
-        let usession::inbound::Message::Take(take) = first else {
+        let packet_api::inbound::Message::Take(take) = first else {
             return Err(Status::invalid_argument("accept must begin with a Take"));
         };
 
@@ -1215,12 +1215,12 @@ impl Sessions for Service {
         Ok(self.establish(ends, true, reader, writer, inbound_data(requests)))
     }
 
-    type ConnectStream = CircuitStream;
+    type DialStream = CircuitStream;
 
-    async fn connect(
+    async fn dial(
         &self,
         request: Request<Streaming<Outbound>>,
-    ) -> Result<Response<Self::ConnectStream>, Status> {
+    ) -> Result<Response<Self::DialStream>, Status> {
         let mut requests = request.into_inner();
 
         let first = requests
@@ -1229,24 +1229,24 @@ impl Sessions for Service {
             .transpose()?
             .and_then(|m| m.message)
             .ok_or_else(|| Status::invalid_argument("connect sent no address"))?;
-        let usession::outbound::Message::Endpoint(endpoint) = first else {
+        let packet_api::outbound::Message::Endpoint(endpoint) = first else {
             return Err(Status::invalid_argument(
                 "connect must begin with an address",
             ));
         };
         match endpoint.endpoint {
-            Some(usession::endpoint::Endpoint::Ax25(ax25)) => {
+            Some(packet_api::endpoint::Endpoint::Ax25(ax25)) => {
                 self.connect_ax25(ax25, requests).await
             }
-            Some(usession::endpoint::Endpoint::Netrom(netrom)) => {
+            Some(packet_api::endpoint::Endpoint::Netrom(netrom)) => {
                 self.connect_netrom(netrom, requests).await
             }
-            Some(usession::endpoint::Endpoint::Rose(rose)) => {
+            Some(packet_api::endpoint::Endpoint::Rose(rose)) => {
                 self.connect_rose(rose, requests).await
             }
             // The same circuit; whose word the route is, the router says.
-            Some(usession::endpoint::Endpoint::Inp3(inp3)) => {
-                let netrom = usession::NetromEndpoint {
+            Some(packet_api::endpoint::Endpoint::Inp3(inp3)) => {
+                let netrom = packet_api::NetromEndpoint {
                     dst: inp3.dst,
                     user: inp3.user,
                 };
@@ -1327,10 +1327,10 @@ impl Sessions for Service {
             return Err(Status::not_found(format!("no port {}", request.port)));
         };
         let frame: Bytes = match request.addressing {
-            Some(usession::send_msg_request::Addressing::Ax25(ax25)) => {
+            Some(packet_api::send_msg_request::Addressing::Ax25(ax25)) => {
                 self.ui_frame(port_id, &request.port, &ax25, &request.payload)?
             }
-            Some(usession::send_msg_request::Addressing::Arngll(arngll)) => {
+            Some(packet_api::send_msg_request::Addressing::Arngll(arngll)) => {
                 let src = ham_of(arngll.src.as_ref(), "src")?;
                 if !mac.hamaddrs().contains(&src) {
                     return Err(Status::invalid_argument(format!(
@@ -1374,10 +1374,10 @@ impl Sessions for Service {
         let protocols = request
             .protocols
             .iter()
-            .map(|&p| match usession::Datagram::try_from(p) {
-                Ok(usession::Datagram::Ax25Ui) => Ok(crate::datagram::Protocol::Ax25Ui),
-                Ok(usession::Datagram::Arngll) => Ok(crate::datagram::Protocol::Arngll),
-                Ok(usession::Datagram::Unspecified) | Err(_) => Err(Status::invalid_argument(
+            .map(|&p| match packet_api::Datagram::try_from(p) {
+                Ok(packet_api::Datagram::Ax25Ui) => Ok(crate::datagram::Protocol::Ax25Ui),
+                Ok(packet_api::Datagram::Arngll) => Ok(crate::datagram::Protocol::Arngll),
+                Ok(packet_api::Datagram::Unspecified) | Err(_) => Err(Status::invalid_argument(
                     format!("{p} is not a datagram protocol"),
                 )),
             })
@@ -1397,11 +1397,11 @@ impl Sessions for Service {
         Ok(Response::new(Box::pin(stream)))
     }
 
-    type MonitorStream = Pin<Box<dyn Stream<Item = Result<usession::Event, Status>> + Send>>;
+    type MonitorStream = Pin<Box<dyn Stream<Item = Result<packet_api::Event, Status>> + Send>>;
 
     async fn monitor(
         &self,
-        request: Request<usession::MonitorRequest>,
+        request: Request<packet_api::MonitorRequest>,
     ) -> Result<Response<Self::MonitorStream>, Status> {
         let request = request.into_inner();
         let ports = request
@@ -1412,12 +1412,12 @@ impl Sessions for Service {
         let protocols = request
             .protocols
             .iter()
-            .map(|&p| match usession::FrameProtocol::try_from(p) {
-                Ok(usession::FrameProtocol::Ax25) => Ok(crate::monitor::Protocol::Ax25),
-                Ok(usession::FrameProtocol::Netrom) => Ok(crate::monitor::Protocol::Netrom),
-                Ok(usession::FrameProtocol::Rose) => Ok(crate::monitor::Protocol::Rose),
-                Ok(usession::FrameProtocol::Arngll) => Ok(crate::monitor::Protocol::Arngll),
-                Ok(usession::FrameProtocol::Unspecified) | Err(_) => Err(Status::invalid_argument(
+            .map(|&p| match packet_api::FrameProtocol::try_from(p) {
+                Ok(packet_api::FrameProtocol::Ax25) => Ok(crate::monitor::Protocol::Ax25),
+                Ok(packet_api::FrameProtocol::Netrom) => Ok(crate::monitor::Protocol::Netrom),
+                Ok(packet_api::FrameProtocol::Rose) => Ok(crate::monitor::Protocol::Rose),
+                Ok(packet_api::FrameProtocol::Arngll) => Ok(crate::monitor::Protocol::Arngll),
+                Ok(packet_api::FrameProtocol::Unspecified) | Err(_) => Err(Status::invalid_argument(
                     format!("{p} is not a frame protocol"),
                 )),
             })
@@ -1459,9 +1459,9 @@ impl Sessions for Service {
                             (0, Some(u32::from(hops)), Some(u32::from(time.ticks()) * 10))
                         }
                     };
-                    usession::Destination {
+                    packet_api::Destination {
                         station: Some(wire_station(d.station)),
-                        alias: Some(usession::Alias {
+                        alias: Some(packet_api::Alias {
                             alias: d.alias.to_string(),
                         }),
                         neighbor: Some(wire_station(d.neighbor)),
@@ -1476,7 +1476,7 @@ impl Sessions for Service {
             neighbors: table
                 .neighbors
                 .into_iter()
-                .map(|n| usession::Neighbor {
+                .map(|n| packet_api::Neighbor {
                     station: Some(wire_station(n.station)),
                     port: wire_port(&self.switch, n.port),
                     quality: u32::from(n.quality.get()),
@@ -1491,7 +1491,7 @@ impl Service {
     /// A NET/ROM circuit to a node for an operator, through the router.
     async fn connect_netrom(
         &self,
-        netrom: usession::NetromEndpoint,
+        netrom: packet_api::NetromEndpoint,
         requests: Streaming<Outbound>,
     ) -> Result<Response<CircuitStream>, Status> {
         let Some(router) = &self.router else {
@@ -1604,7 +1604,7 @@ impl Service {
         } = ends;
         let circuit_id = self.next_circuit.fetch_add(1, Ordering::Relaxed);
         let established = FromEngine {
-            message: Some(usession::from_engine::Message::Established(Established {
+            message: Some(packet_api::from_engine::Message::Established(Established {
                 circuit_id,
                 protocol: wire_protocol(protocol) as i32,
                 port: port.map(|id| wire_port(&self.switch, id)),
@@ -1644,7 +1644,7 @@ impl Service {
     /// the ROSE thread.
     async fn connect_rose(
         &self,
-        rose: usession::RoseEndpoint,
+        rose: packet_api::RoseEndpoint,
         requests: Streaming<Outbound>,
     ) -> Result<Response<CircuitStream>, Status> {
         let Some(thread) = &self.rose else {
@@ -1744,10 +1744,10 @@ fn inbound_data(
 ) -> impl Stream<Item = Result<FromClient, Status>> + Send + Unpin {
     Box::pin(requests.filter_map(|item| match item {
         Ok(Inbound {
-            message: Some(usession::inbound::Message::Data(data)),
+            message: Some(packet_api::inbound::Message::Data(data)),
         }) => Some(Ok(FromClient::Data(Bytes::from(data)))),
         Ok(Inbound {
-            message: Some(usession::inbound::Message::Disconnect(_)),
+            message: Some(packet_api::inbound::Message::Disconnect(_)),
         }) => Some(Ok(FromClient::Done)),
         Ok(_) => None,
         Err(e) => Some(Err(e)),
@@ -1761,10 +1761,10 @@ fn outbound_data(
 ) -> impl Stream<Item = Result<FromClient, Status>> + Send + Unpin {
     Box::pin(requests.filter_map(|item| match item {
         Ok(Outbound {
-            message: Some(usession::outbound::Message::Data(data)),
+            message: Some(packet_api::outbound::Message::Data(data)),
         }) => Some(Ok(FromClient::Data(Bytes::from(data)))),
         Ok(Outbound {
-            message: Some(usession::outbound::Message::Disconnect(_)),
+            message: Some(packet_api::outbound::Message::Disconnect(_)),
         }) => Some(Ok(FromClient::Done)),
         Ok(_) => None,
         Err(e) => Some(Err(e)),
@@ -1780,7 +1780,7 @@ fn outbound_data(
 fn server(service: Service) -> tonic::transport::server::Router {
     tonic::transport::Server::builder()
         .initial_stream_window_size(WINDOW)
-        .add_service(usession::sessions_server::SessionsServer::new(service))
+        .add_service(packet_api::packet_server::PacketServer::new(service))
 }
 
 /// Serve the session interface on `addr` until the runtime stops,
@@ -1791,23 +1791,23 @@ fn server(service: Service) -> tonic::transport::server::Router {
 /// caller who asked for port 0 learns the one the kernel gave.
 pub(crate) fn serve(
     runtime: &tokio::runtime::Handle,
-    listen: &ukza::listen::Listen,
+    listen: &packetd::listen::Listen,
     switch: switch::Handle,
     router: Option<router::Handle>,
     rose: Option<rose::Handle>,
     health: tonic_health::pb::health_server::HealthServer<
         impl tonic_health::pb::health_server::Health,
     >,
-) -> std::io::Result<ukza::listen::Listen> {
+) -> std::io::Result<packetd::listen::Listen> {
     let service = Service::new(switch, router, rose);
     let server = server(service.clone()).add_service(health);
-    let bound = runtime.block_on(ukza::listen::bind(listen))?;
+    let bound = runtime.block_on(packetd::listen::bind(listen))?;
     let at = bound.at()?;
     let incoming = service.incoming(bound.incoming());
     let serving = at.to_string();
     runtime.spawn(async move {
         info!(at = %serving, "serving sessions");
-        if let Err(e) = ukza::listen::serve(incoming, server).await {
+        if let Err(e) = packetd::listen::serve(incoming, server).await {
             warn!(error = %e, "session server stopped");
         }
     });

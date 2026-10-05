@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Two AX.25 links, N7LEM calling NJ7P, joined by a channel that
 //! loses and repeats frames but keeps each direction in order, as a

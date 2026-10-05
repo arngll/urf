@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! HTML page generators for the web UI.
 //!
@@ -16,7 +16,7 @@ use crate::core::monitor::DecodedFrame;
 use crate::core::sessions::{SessionDisplayEntry, SessionRecord};
 use crate::core::transport::{EngineError, Status};
 use crate::types::{message, mheard, station, user, wp};
-use uaprsd::station::Station;
+use aprsd::station::Station;
 
 use super::layout;
 
@@ -377,7 +377,7 @@ mod tests {
     use crate::test_util::test_call;
     use crate::test_util::who;
     use crate::types::station::Id;
-    use uaprsd::types::Position;
+    use aprsd::types::Position;
 
     fn n7lem() -> crate::types::station::Id {
         crate::types::station::Id::parse("N7LEM").unwrap()

@@ -1,10 +1,8 @@
-// SPDX-License-Identifier: MIT
-
-//! Eval: what an operation gives back.  A call is worth a value, which
-//! Print renders, and may ask for something the session does with
-//! the line: to end, or to change mode.
+//! Evaluates a parsed command and returns its value.
 //!
 //! Design: [command-definitions](/docs/design/command-definitions.md)
+//
+// SPDX-License-Identifier: ISC
 
 use std::future::Future;
 use std::pin::Pin;
@@ -14,7 +12,12 @@ use super::read::Form;
 use crate::apps::session::State;
 use crate::apps::session::mode::Next;
 
-/// What a call asks of the session besides its value.
+/// Outcome of the command on the session
+///
+/// Some commands have side-effects on the session itself; a
+/// call to `EXIT`, for example, will stop the REPL, while a
+/// call from the BBS to the node will transition into a new
+/// mode.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Control {
     Stay,
@@ -22,21 +25,22 @@ pub(crate) enum Control {
     Transition(Next),
 }
 
-/// The body this call stands for: the stack evaluates it in the
-/// call's scope, and the call is worth the last.
+/// The evaluated body of the "call".
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Outcome {
     Value(Evaluated),
     Expanded(Expansion),
 }
 
+/// A fully expanded command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Expansion {
     pub body: Vec<Form>,
     pub scope: Vec<(Command, Option<Value>)>,
 }
 
-/// A call's value and what it asks of the session.
+/// The command's fully evaluated value, and a side-effect on the session,
+/// if any.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Evaluated {
     pub value: Option<Value>,

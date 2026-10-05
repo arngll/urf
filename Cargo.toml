@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: ISC
+# Copyright 2026 Dan Cross (KZ2X)
+
+[workspace]
+members = [
+  "proto/modem",
+  "proto/packet",
+  "packetd",
+  "packetd/protocol",
+  "packetd/testkit",
+  "kissemud",
+  "sessiond",
+  "timberwolf",
+  "timberwolf/modem",
+  "timberwolf/l2",
+  "timberwolf/audio",
+  "timberwolf/gpu",
+  "timberwolf/testutil",
+  "ttylinkd",
+  "ubbnode",
+]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "ISC"
+
+[workspace.dependencies]
+anstream = { version = "1", default-features = false }
+anyhow = "1"
+aprsd = { path = "aprsd" }
+argon2 = { version = "0.5", features = ["std"] }
+async-channel = "2"
+async-trait = "0.1"
+axum-extra = { version = "0.12.6", features = ["cookie"] }
+axum = { version = "0.8", features = ["ws", "multipart"] }
+base64 = "0.22"
+bitflags = "2"
+bytes = "1"
+chrono = { version = "0.4", default-features = false }
+clap = { version = "4", features = ["derive"] }
+cobs = "0.5"
+crc = "3"
+crc32fast = "1"
+dns-lookup = "3"
+form_urlencoded = "1"
+futures = "0.3"
+futures-util = "0.3"
+hex = "0.4"
+hmac = "0.12"
+http = "1"
+humantime = "2"
+hyper-util = { version = "0.1", features = ["tokio"] }
+igd-next = { version = "0.16", features = ["aio_tokio"] }
+imap-next = { version = "0.3", features = ["stream"] }
+jiff = { version = "0.2", features = ["serde"] }
+kdl = "6"
+keshvar = "0.7.0"
+lexopt = "0.3.2"
+libunftp = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
+log = "0.4"
+lru = "0.12"
+mail-builder = "1.0.0"
+mail-parser = "0.11.9"
+maud = { version = "0.27", features = ["axum"] }
+md-5 = "0.10"
+mime_guess = "2"
+modem-api = { path = "proto/modem", package = "modem" }
+nectar = "0.4"
+num_enum = "0.7"
+opentelemetry = { version = "0.31", features = ["metrics"] }
+opentelemetry-appender-tracing = "0.31"
+opentelemetry-otlp = { version = "0.31", features = ["grpc-tonic", "trace", "metrics", "logs"] }
+opentelemetry_sdk = { version = "0.31", features = ["rt-tokio", "metrics", "logs"] }
+packet-api = { path = "proto/packet", package = "packet" }
+percent-encoding = "2"
+prometheus-client = "0.24"
+proptest = "1.11.0"
+prost = "0.14"
+rand = "0.8"
+rcgen = "0.14"
+retrocompressor = "1.0.1"
+rusqlite = { version = "0.40", features = ["bundled"] }
+russh = "0.63"
+russh-sftp = "2.1"
+rustix = { version = "1", features = ["fs", "process", "pty", "termios"] }
+rustls = "0.23"
+rustls-pki-types = { version = "1", features = ["std"] }
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+slotmap = "1"
+smtp-proto = "0.2"
+srp = "0.6"
+strsim = "0.11"
+strum = { version = "0.28", features = ["derive"] }
+tempfile = "3"
+testkit = { path = "packetd/testkit" }
+thiserror = "2"
+tokio-rustls = "0.26"
+tokio-stream = { version = "0.1", features = ["net", "sync"] }
+tokio-util = { version = "0.7", features = ["rt", "codec"] }
+tokio = { version = "1", features = ["full"] }
+tonic = { version = "0.14", features = ["tls-aws-lc"] }
+tonic-health = "0.14"
+tonic-prost = "0.14"
+tonic-prost-build = "0.14"
+tower-http = { version = "0.7", features = ["compression-gzip", "compression-deflate", "fs", "set-header", "trace"] }
+tower = { version = "0.5", features = ["util"] }
+tracing = "0.1"
+tracing-log = "0.2"
+tracing-opentelemetry = "0.32"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "registry", "fmt", "std"] }
+unftp-core = "0.1"
+unicode-width = "0.2"
+webpki-roots = "1"
+wildmatch = "2.6.1"
+winnow = "1"

@@ -1,7 +1,7 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use proptest::prelude::*;
-use usrv::protocol::{abtp, didadit};
+use sessiond::protocol::{abtp, didadit};
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]

@@ -1,10 +1,10 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The Aprs service noded speaks to, over the task's handle.
 
 use tonic::{Request, Response, Status};
-use uaprsd::pb;
-use uaprsd::pb::aprs_server::{Aprs, AprsServer};
+use aprsd::pb;
+use aprsd::pb::aprs_server::{Aprs, AprsServer};
 
 use crate::task::Handle;
 

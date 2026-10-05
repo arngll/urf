@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Entry point for the usrv session daemon.
 //!
@@ -6,10 +6,10 @@
 
 use anyhow::Context as _;
 
-use usrv::config::schema::Owner;
-use usrv::config::summary::summary;
-use usrv::config::{Command, Invocation};
-use usrv::types::station;
+use sessiond::config::schema::Owner;
+use sessiond::config::summary::summary;
+use sessiond::config::{Command, Invocation};
+use sessiond::types::station;
 
 fn engine_state(sc: &station::Config) -> String {
     match &sc.tnc {
@@ -33,7 +33,7 @@ async fn main() -> anyhow::Result<()> {
 
     let signals = match invocation.command {
         Command::Run => {
-            usrv::shutdown::Signals::register().context("Failed to install signal handlers")?
+            sessiond::shutdown::Signals::register().context("Failed to install signal handlers")?
         }
         Command::Check => return check(&invocation),
         Command::AddSysop(_) => anyhow::bail!("--add-sysop is noded's: noded --add-sysop CALL"),
@@ -41,7 +41,7 @@ async fn main() -> anyhow::Result<()> {
     let sc = invocation.load()?;
     let sc: &station::Config = &sc;
 
-    let _telemetry = usrv::telemetry::init("usrv", &sc.telemetry)?;
+    let _telemetry = sessiond::telemetry::init("usrv", &sc.telemetry)?;
 
     let my_id = sc.station.id.clone();
 
@@ -51,11 +51,11 @@ async fn main() -> anyhow::Result<()> {
     let cancel = tokio_util::sync::CancellationToken::new();
     if let Some(sessions) = &sc.sessions {
         let identities =
-            usrv::identity::store::Handle::open(&usrv::store::db_path(sc, "identity.db")?)?;
-        let identity = usrv::identity::Local::new(identities);
-        let auth = usrv::apps::auth::AuthService::new(usrv::apps::auth::Config::from(sc), identity);
-        usrv::apps::terminals::serve(
-            usrv::apps::terminals::Service::new(auth),
+            sessiond::identity::store::Handle::open(&sessiond::store::db_path(sc, "identity.db")?)?;
+        let identity = sessiond::identity::Local::new(identities);
+        let auth = sessiond::apps::auth::AuthService::new(sessiond::apps::auth::Config::from(sc), identity);
+        sessiond::apps::terminals::serve(
+            sessiond::apps::terminals::Service::new(auth),
             &sessions.address,
             cancel.child_token(),
         )

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Design: [session-interface](/docs/design/session-interface.md)
 
@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use russh::server::{Auth, Msg, Session};
-use russh::{Channel, ChannelId, CryptoVec};
+use russh::server::{Auth, ChannelOpenHandle, Msg, Session};
+use russh::{Channel, ChannelId};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
@@ -31,13 +31,21 @@ pub(super) enum HostKeyError {
     Io(#[from] std::io::Error),
 }
 
+/// A fresh Ed25519 key.  russh draws on rand_core 0.10, ahead of the
+/// rand the rest of the crate uses, so the seed comes from ours.
+pub(super) fn random_ed25519() -> russh::keys::PrivateKey {
+    use rand::RngCore as _;
+    let mut seed = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut seed);
+    russh::keys::ssh_key::private::Ed25519Keypair::from_seed(&seed).into()
+}
+
 pub(super) fn host_key(path: &str) -> Result<russh::keys::PrivateKey, HostKeyError> {
     let path = std::path::Path::new(path);
     if !path.as_os_str().is_empty() && path.exists() {
         return Ok(russh::keys::load_secret_key(path, None)?);
     }
-    let key =
-        russh::keys::PrivateKey::random(&mut rand::thread_rng(), russh::keys::Algorithm::Ed25519)?;
+    let key = random_ed25519();
     if !path.as_os_str().is_empty() {
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)?;
@@ -171,13 +179,16 @@ impl russh::server::Handler for Caller {
     async fn channel_open_session(
         &mut self,
         channel: Channel<Msg>,
+        reply: ChannelOpenHandle,
         _session: &mut Session,
-    ) -> Result<bool, Self::Error> {
+    ) -> Result<(), Self::Error> {
+        // Dropping the reply unanswered refuses the channel.
         if self.user.is_none() {
-            return Ok(false);
+            return Ok(());
         }
         self.channels.insert(channel.id(), channel);
-        Ok(true)
+        reply.accept().await;
+        Ok(())
     }
 
     async fn shell_request(
@@ -201,7 +212,7 @@ impl russh::server::Handler for Caller {
             loop {
                 match reader.recv().await {
                     Ok(Received::Data(data)) => {
-                        if handle.data(channel_id, CryptoVec::from_slice(&data)).await.is_err() {
+                        if handle.data(channel_id, data).await.is_err() {
                             sender.disconnect();
                             break;
                         }

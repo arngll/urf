@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! TNC emulator server — PTY read loop and node integration.
 //!
@@ -18,7 +18,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::{StreamExt, StreamMap};
 use tonic::transport::Channel;
 use tracing::{debug, error, info, trace};
-use usession::sessions_client::SessionsClient;
+use packet_api::packet_client::PacketClient;
 
 use crate::config::Port;
 use crate::engine::{self, Circuit, Event, Uplink};
@@ -77,7 +77,7 @@ struct Answering {
 /// Listen at `id` and take every call that arrives, handing each to
 /// the emulator's loop.
 async fn answer_as(
-    client: &mut SessionsClient<Channel>,
+    client: &mut PacketClient<Channel>,
     engine: &str,
     id: &station::Id,
     arrivals: mpsc::Sender<Circuit>,
@@ -204,7 +204,7 @@ struct Emulator {
     pty: AsyncFd<nix::pty::PtyMaster>,
     session: Session,
     engine: String,
-    client: SessionsClient<Channel>,
+    client: PacketClient<Channel>,
     arriving: mpsc::Sender<Circuit>,
     answering: Option<Answering>,
     my_id: station::Id,

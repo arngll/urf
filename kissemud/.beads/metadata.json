@@ -1,7 +1,0 @@
-{
-  "database": "dolt",
-  "backend": "dolt",
-  "dolt_mode": "embedded",
-  "dolt_database": "utncemud",
-  "project_id": "c5ee84d2-66e3-4a57-81ee-a43c3f2cebb5"
-}

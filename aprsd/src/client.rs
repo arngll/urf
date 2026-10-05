@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! noded's side of the daemon: the four questions the engine's handle
 //! answers, asked over gRPC.
@@ -14,7 +14,7 @@ use crate::station::Station;
 #[error("the APRS daemon is gone")]
 pub struct Gone;
 
-/// A client of a uaprsd at the address it serves.
+/// A client of a aprsd at the address it serves.
 #[derive(Clone)]
 pub struct Client {
     inner: AprsClient<Channel>,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! AX.25 frames off the air, at either modulus: parsed without
 //! panicking, and what parses shows without panicking.

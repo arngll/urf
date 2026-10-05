@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! A NET/ROM circuit between two ukza, over the ether.
 //!
@@ -85,7 +85,7 @@ fn nodes() -> Nodes {
             |routes| format!("B never learned N7LEM: {routes:?}"),
             async || {
                 let routes = on_b
-                    .routes(usession::RoutesRequest {})
+                    .routes(packet_api::RoutesRequest {})
                     .await
                     .unwrap()
                     .into_inner();
@@ -195,7 +195,7 @@ fn a_link_to_the_node_from_a_station_that_is_not_a_neighbor_is_greeted_before_it
 
     let listener = runtime.block_on(listening(
         &nodes.a_sessions,
-        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
             station: Some(station("N7LEM")),
             ports: vec![],
         }),
@@ -296,7 +296,7 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
             },
             async || {
                 let routes = on_c
-                    .routes(usession::RoutesRequest {})
+                    .routes(packet_api::RoutesRequest {})
                     .await
                     .unwrap()
                     .into_inner();

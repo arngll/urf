@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Service types for the unified service hierarchy.
 //!
@@ -27,7 +27,7 @@ use super::{ChatConfig, FingerConfig, HttpConfig, SshConfig, TelnetConfig, Trans
 ///
 /// ```
 /// use std::net::SocketAddr;
-/// use usrv::types::config::services::TcpBinding;
+/// use sessiond::types::config::services::TcpBinding;
 ///
 /// let binding = TcpBinding {
 ///     addr: "127.0.0.1:8010".parse().unwrap(),
@@ -102,7 +102,7 @@ pub struct NoBindings;
 /// the global `TlsConfig`.
 ///
 /// ```
-/// use usrv::types::config::services::TlsConfig;
+/// use sessiond::types::config::services::TlsConfig;
 ///
 /// let tls = TlsConfig {
 ///     cert: "/etc/noded/cert.pem".into(),
@@ -124,8 +124,8 @@ pub struct TlsConfig {
 /// (e.g., spawn services and the AGW emulator).
 ///
 /// ```
-/// use usrv::types::config::services::{Address, Ports, TcpBinding};
-/// use usrv::types::{netrom, station};
+/// use sessiond::types::config::services::{Address, Ports, TcpBinding};
+/// use sessiond::types::{netrom, station};
 ///
 /// let addrs = vec![
 ///     Address::Ax25 { id: station::Id::parse("N7LEM-3").unwrap(), ports: Ports::Every },
@@ -299,7 +299,7 @@ pub struct AbtpService {
 /// digipeater/NET/ROM router).
 ///
 /// ```
-/// use usrv::types::config::services::ServicesConfig;
+/// use sessiond::types::config::services::ServicesConfig;
 ///
 /// let cfg = ServicesConfig::default();
 /// assert!(cfg.telnet.is_none());

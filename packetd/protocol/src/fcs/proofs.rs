@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Proofs that the table-driven CRC is CRC-16/X.25 as the standard
 //! gives it bit by bit, and that a frame with its FCS checks good.

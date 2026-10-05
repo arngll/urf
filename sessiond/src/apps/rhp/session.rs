@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! RHP session manager — tracks active sessions per WebSocket connection.
 

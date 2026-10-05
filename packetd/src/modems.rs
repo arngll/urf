@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! What the modem binaries have in common: how much a channel holds
 //! for a listener that is behind, how a listener hears every channel

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The facilities block of a ROSE CALL REQUEST: who is called and who
 //! calls, each an X.121 address with an AX.25 callsign and digipeaters.

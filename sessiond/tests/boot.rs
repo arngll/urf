@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Two-process boot test, daemon half.
 //!
@@ -28,7 +28,7 @@ fn spawn_usrv_with(flags: &[&str], config: &Path) -> ChildGuard {
     let path = config.to_str().expect("a path in UTF-8");
     args.push(path);
     testkit::process::spawn_with(
-        Path::new(env!("CARGO_BIN_EXE_usrv")),
+        Path::new(env!("CARGO_BIN_EXE_sessiond")),
         &args,
         &config.with_file_name("usrv.log"),
         &[],
@@ -92,7 +92,7 @@ fn daemon_stops_gracefully_when_signaled_while_it_reads_its_config() {
     let stdout = testkit::process::plain(&String::from_utf8_lossy(&output.stdout));
     let said: Vec<&str> = stdout
         .lines()
-        .filter_map(|line| line.split_once(" log: ")?.1.split_once(" log.target=\"usrv\""))
+        .filter_map(|line| line.split_once(" log: ")?.1.split_once(" log.target=\"sessiond\""))
         .map(|(message, _)| message)
         .collect();
     assert_eq!(
@@ -253,7 +253,7 @@ fn check_reports_a_bad_config_and_fails() {
 #[test]
 fn the_reference_config_passes_check() {
     let dir = tempfile::tempdir().unwrap();
-    let examples = usrv::config::reference::examples("usrv");
+    let examples = sessiond::config::reference::examples("usrv");
     assert_eq!(examples.len(), 1);
     let config = write_config(dir.path(), &examples[0]);
 
@@ -294,12 +294,12 @@ sessions {{
     runtime.block_on(async {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let channel =
-            usrv::core::engine::dial(&usrv::types::config::tnc::Address::Unix(socket.clone()));
-        let mut client = usession::sessions_client::SessionsClient::new(channel);
+            sessiond::core::engine::dial(&sessiond::types::config::tnc::Address::Unix(socket.clone()));
+        let mut client = packet_api::packet_client::PacketClient::new(channel);
         let listener = client
-            .listen(usession::ListenRequest {
-                listen: Some(usession::listen_request::Listen::Telnet(usession::TelnetListen {
-                    address: Some(usession::Socket { address: telnet.clone() }),
+            .listen(packet_api::ListenRequest {
+                listen: Some(packet_api::listen_request::Listen::Telnet(packet_api::TelnetListen {
+                    address: Some(packet_api::Socket { address: telnet.clone() }),
                     tls: None,
                     srp: false,
                     service: "telnet".to_owned(),
@@ -312,8 +312,8 @@ sessions {{
             .listener;
         let (to_usrv, requests) = tokio::sync::mpsc::channel(4);
         to_usrv
-            .send(usession::Inbound {
-                message: Some(usession::inbound::Message::Take(usession::Take { listener })),
+            .send(packet_api::Inbound {
+                message: Some(packet_api::inbound::Message::Take(packet_api::Take { listener })),
             })
             .await
             .unwrap();
@@ -343,11 +343,11 @@ sessions {{
             .unwrap()
             .unwrap();
         let first = circuit.message().await.unwrap().unwrap();
-        let Some(usession::from_engine::Message::Established(established)) = first.message else {
+        let Some(packet_api::from_engine::Message::Established(established)) = first.message else {
             panic!("expected Established, got {first:?}");
         };
-        assert_eq!(established.protocol, usession::Protocol::Telnet as i32);
-        assert_eq!(established.user, Some(usession::Station { callsign: "W1AW".into(), ssid: 0 }));
+        assert_eq!(established.protocol, packet_api::Protocol::Telnet as i32);
+        assert_eq!(established.user, Some(packet_api::Station { callsign: "W1AW".into(), ssid: 0 }));
     });
 
     child.sigterm();

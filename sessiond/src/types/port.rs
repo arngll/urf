@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Validated port numbers.
 //!
@@ -63,7 +63,7 @@ impl fmt::Display for Name {
 /// # Examples
 ///
 /// ```
-/// use usrv::types::port;
+/// use sessiond::types::port;
 ///
 /// let p = port::Num::new(1).unwrap();
 /// assert_eq!(p.get(), 1);
@@ -80,7 +80,7 @@ impl Num {
     /// value is zero.
     ///
     /// ```
-    /// use usrv::types::port;
+    /// use sessiond::types::port;
     ///
     /// assert!(port::Num::new(1).is_some());
     /// assert!(port::Num::new(65535).is_some());

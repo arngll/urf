@@ -29,13 +29,6 @@ use telemetry::ChannelTelemetry;
 use twaudio::backend::{AudioBackend, StreamConfig};
 use twaudio::cpal_backend::CpalBackend;
 
-// The generated client returns a large Err variant; it is tonic's
-// shape, not ours to change.
-#[allow(clippy::result_large_err)]
-pub mod proto {
-    tonic::include_proto!("modem");
-}
-
 impl From<config::Modulation> for modem_api::Modulation {
     fn from(m: config::Modulation) -> Self {
         match m {
@@ -43,17 +36,6 @@ impl From<config::Modulation> for modem_api::Modulation {
             config::Modulation::G3ruh9600 => Self::G3ruh9600,
             config::Modulation::Qpsk => Self::Qpsk,
             config::Modulation::Oqpsk => Self::Oqpsk,
-        }
-    }
-}
-
-impl From<config::Framing> for modem_api::Framing {
-    fn from(f: config::Framing) -> Self {
-        match f {
-            config::Framing::Hdlc => Self::Hdlc,
-            config::Framing::Fx25 => Self::Fx25,
-            config::Framing::Il2p => Self::Il2p,
-            config::Framing::Ieee802154 => Self::Ieee802154,
         }
     }
 }

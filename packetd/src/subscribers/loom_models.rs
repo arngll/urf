@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Every interleaving of a publisher pruning its list while another
 //! thread subscribes.

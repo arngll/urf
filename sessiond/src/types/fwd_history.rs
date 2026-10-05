@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Forwarding history types for the HADR (Historical Adaptive Dynamic
 //! Routing) algorithm.

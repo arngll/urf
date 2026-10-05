@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The NET/ROM router: one thread that owns the routing table, the
 //! circuits, and the node's links to its neighbors.

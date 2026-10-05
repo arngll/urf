@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! IMAP session application state — mailbox selection, message tracking.
 //!

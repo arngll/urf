@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! FA/FB proposal line codec and FS disposition response handling.
 //!

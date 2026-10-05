@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Every interleaving of senders waiting on, and giving up on, one
 //! acknowledgment.

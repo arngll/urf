@@ -14,6 +14,17 @@ pub enum Framing {
     Ieee802154,
 }
 
+impl From<Framing> for modem_api::Framing {
+    fn from(f: Framing) -> Self {
+        match f {
+            Framing::Hdlc => Self::Hdlc,
+            Framing::Fx25 => Self::Fx25,
+            Framing::Il2p => Self::Il2p,
+            Framing::Ieee802154 => Self::Ieee802154,
+        }
+    }
+}
+
 pub fn encode(payload: &[u8], framing: Framing) -> Result<Vec<u8>, String> {
     match framing {
         Framing::Hdlc => {

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! A user's AX.25 link spliced to a ROSE call: what one side says goes
 //! to the other, in order, while the other takes it, and a side that

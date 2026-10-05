@@ -15,21 +15,23 @@ ignored = ["prost"]
 thiserror.workspace = true
 hex = "0.4"
 protocol = { path = "protocol" }
-packet = { path = "../proto/packet" }
+packet-api = { workspace = true }
+modem-api = { workspace = true }
 async-stream = "0.3"
 tokio-stream = { version = "0.1", features = ["sync", "net"] }
 tokio-util = { version = "0.7", features = ["codec"] }
-tonic = { version = "0.12", features = ["tls"] }
-tonic-health = "0.12"
+tonic.workspace = true
+tonic-health.workspace = true
 hyper-util = { version = "0.1", features = ["tokio"] }
 tower = { version = "0.5", features = ["util"] }
-prost = "0.13"
+prost.workspace = true
 tokio = { version = "1", features = ["full"] }
 crossbeam-channel = "0.5"
 kdl = "6"
 lru = "0.12"
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-subscriber.workspace = true
+tracing-log.workspace = true
 anyhow = "1"
 backoff = { version = "0.4", default-features = false }
 clap = { version = "4", features = ["derive"] }
@@ -51,9 +53,6 @@ tempfile.workspace = true
 h2 = "0.4"
 testkit = { path = "testkit" }
 proptest.workspace = true
-
-[build-dependencies]
-tonic-build = "0.12"
 
 # loom stands in for std::sync when the loom models run
 # (RUSTFLAGS='--cfg ukza_loom', tools/loom.sh); src/sync.rs picks one.

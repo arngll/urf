@@ -543,7 +543,7 @@ impl RoseConfig {
 pub(crate) struct Config {
     pub(crate) node: NodeConfig,
     /// Where the session interface is served.
-    pub(crate) sessions: ukza::listen::Listen,
+    pub(crate) sessions: packetd::listen::Listen,
     pub(crate) modems: BTreeMap<String, ModemConfig>,
     pub(crate) ports: BTreeMap<port::Name, PortConfig>,
     pub(crate) netrom: Option<NetromConfig>,
@@ -1042,7 +1042,7 @@ fn address_value<'a>(
 
 /// `sessions { address tcp "host" port }` or `sessions { address unix
 /// "path" }`: where the session daemon reaches this node.
-fn parse_sessions(doc: &kdl::KdlDocument) -> Result<ukza::listen::Listen, ConfigError> {
+fn parse_sessions(doc: &kdl::KdlDocument) -> Result<packetd::listen::Listen, ConfigError> {
     let node = require_node(doc, "sessions")?;
     let children = children(node, "sessions")?;
     let address = address_node(
@@ -1068,13 +1068,13 @@ fn parse_sessions(doc: &kdl::KdlDocument) -> Result<ukza::listen::Listen, Config
                 value: host.to_owned(),
                 reason: "expected an IP address".into(),
             })?;
-            Ok(ukza::listen::Listen::Tcp(std::net::SocketAddr::new(
+            Ok(packetd::listen::Listen::Tcp(std::net::SocketAddr::new(
                 ip, port,
             )))
         }
         "unix" => {
             let path = address_value(address, "sessions", "address unix", "a path")?;
-            Ok(ukza::listen::Listen::Unix(path.into()))
+            Ok(packetd::listen::Listen::Unix(path.into()))
         }
         other => Err(ConfigError::InvalidValue {
             node: "sessions".into(),

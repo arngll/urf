@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,8 +10,8 @@ use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::sync::CancellationToken;
-use usession::sessions_client::SessionsClient;
-use usession::{
+use packet_api::packet_client::PacketClient;
+use packet_api::{
     FromEngine, Inbound, ListenRequest, PortsRequest, Protocol, Socket, SshListen, Station,
     StatusRequest, Take, TelnetListen, from_engine, inbound, listen_request,
 };
@@ -22,7 +22,7 @@ use crate::identity::{Local, store};
 use crate::test_util::password_hash;
 use crate::types::config::sessions;
 
-type Client = SessionsClient<tonic::transport::Channel>;
+type Client = PacketClient<tonic::transport::Channel>;
 
 struct Serving {
     _dir: tempfile::TempDir,
@@ -51,7 +51,7 @@ impl Serving {
         let channel = crate::core::engine::dial(&crate::types::config::tnc::Address::Unix(
             self.socket.clone(),
         ));
-        SessionsClient::new(channel)
+        PacketClient::new(channel)
     }
 }
 
@@ -68,9 +68,9 @@ fn free_address() -> String {
     listener.local_addr().unwrap().to_string()
 }
 
-fn socket(address: impl ToString) -> Option<usession::Address> {
-    Some(usession::Address {
-        address: Some(usession::address::Address::Socket(Socket { address: address.to_string() })),
+fn socket(address: impl ToString) -> Option<packet_api::Address> {
+    Some(packet_api::Address {
+        address: Some(packet_api::address::Address::Socket(Socket { address: address.to_string() })),
     })
 }
 
@@ -109,7 +109,7 @@ fn accept(client: &Client, listener: u64) -> (mpsc::Sender<Inbound>, Accepting) 
     (to_usrv, accepting)
 }
 
-async fn offered(accepting: Accepting) -> (usession::Established, tonic::Streaming<FromEngine>) {
+async fn offered(accepting: Accepting) -> (packet_api::Established, tonic::Streaming<FromEngine>) {
     let mut circuit = tokio::time::timeout(Duration::from_secs(5), accepting)
         .await
         .expect("a circuit within five seconds")
@@ -137,7 +137,7 @@ async fn data_until(circuit: &mut tonic::Streaming<FromEngine>, needle: &[u8]) -
     heard
 }
 
-async fn closed(circuit: &mut tonic::Streaming<FromEngine>) -> usession::Close {
+async fn closed(circuit: &mut tonic::Streaming<FromEngine>) -> packet_api::Close {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             match circuit.message().await.unwrap().and_then(|m| m.message) {
@@ -232,7 +232,7 @@ async fn a_telnet_caller_who_logs_in_is_offered_as_a_circuit_with_their_callsign
     data_until(&mut circuit, b"abc").await;
 
     drop(caller);
-    assert_eq!(closed(&mut circuit).await.reason, usession::CloseReason::Normal as i32);
+    assert_eq!(closed(&mut circuit).await.reason, packet_api::CloseReason::Normal as i32);
 }
 
 #[tokio::test]
@@ -320,7 +320,7 @@ async fn usrv_speaks_no_radio_protocol_and_reports_no_ports() {
     let mut client = serving.client();
     let refused = client
         .listen(ListenRequest {
-            listen: Some(listen_request::Listen::Ax25(usession::Ax25Listen {
+            listen: Some(listen_request::Listen::Ax25(packet_api::Ax25Listen {
                 station: station("N7LEM"),
                 ports: vec![],
             })),
@@ -335,9 +335,9 @@ async fn usrv_speaks_no_radio_protocol_and_reports_no_ports() {
     );
     let ports = client.ports(PortsRequest {}).await.unwrap().into_inner();
     assert_eq!(ports.ports, vec![]);
-    let (_tx, requests) = mpsc::channel::<usession::Outbound>(1);
+    let (_tx, requests) = mpsc::channel::<packet_api::Outbound>(1);
     let refused =
-        client.connect(ReceiverStream::new(requests)).await.expect_err("usrv opens no circuits");
+        client.dial(ReceiverStream::new(requests)).await.expect_err("usrv opens no circuits");
     assert_eq!(refused.code(), tonic::Code::Unimplemented);
     assert_eq!(refused.message(), "usrv answers callers; outbound circuits are ukza's to open");
 }
@@ -372,7 +372,7 @@ async fn a_listener_lets_its_address_go_when_closed_or_when_its_client_is_lost()
     let mut client = serving.client();
     let address = free_address();
     let listener = client.listen(telnet(&address)).await.unwrap().into_inner().listener;
-    client.close_listener(usession::CloseListenerRequest { listener }).await.unwrap();
+    client.hangup(packet_api::CloseRequest { listener }).await.unwrap();
     assert!(refused_within(&address, Duration::from_secs(5)).await, "closed, so let go");
     client.listen(telnet(&address)).await.expect("the address is free again");
 
@@ -392,7 +392,7 @@ impl russh::client::Handler for Trusting {
 
     async fn check_server_key(
         &mut self,
-        _key: &russh::keys::ssh_key::PublicKey,
+        _key: &russh::keys::PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
         Ok(true)
     }
@@ -440,7 +440,7 @@ async fn an_ssh_caller_who_authenticates_is_offered_a_shell_circuit_and_an_sftp_
     assert_eq!(established.protocol, Protocol::Ssh as i32);
     assert_eq!(established.local, socket(&address));
     assert_eq!(established.user, station("K1ABC"));
-    let Some(usession::Address { address: Some(usession::address::Address::Socket(remote)) }) =
+    let Some(packet_api::Address { address: Some(packet_api::address::Address::Socket(remote)) }) =
         established.remote
     else {
         panic!("the remote end of an SSH circuit is a socket");
@@ -482,9 +482,7 @@ async fn a_key_only_operator_is_not_let_in_by_password() {
 #[tokio::test]
 async fn an_ssh_caller_may_authenticate_with_a_registered_public_key() {
     let local = Local::new(store::Handle::in_memory());
-    let key =
-        russh::keys::PrivateKey::random(&mut rand::thread_rng(), russh::keys::Algorithm::Ed25519)
-            .unwrap();
+    let key = super::ssh::random_ed25519();
     local
         .set_ssh_keys(&crate::test_util::who("K1ABC"), &key.public_key().to_openssh().unwrap())
         .unwrap();

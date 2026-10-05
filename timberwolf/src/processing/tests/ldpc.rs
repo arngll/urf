@@ -62,7 +62,7 @@ fn receive(mode: Mode, rate: f32, chunk: usize) -> Vec<Vec<u8>> {
     );
     let mut frames = Vec::new();
     while let Ok(frame) = frame_rx.try_recv() {
-        frames.push(frame.payload);
+        frames.push(frame.payload.to_vec());
     }
     frames
 }

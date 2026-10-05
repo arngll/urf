@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! APRS engine — ties together station DB, dupe filter, digi, messaging, and gating.
 

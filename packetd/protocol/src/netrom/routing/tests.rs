@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The routing table's worked examples and theorems: NODES and RIFs heard, routes chosen, aged and told.
 

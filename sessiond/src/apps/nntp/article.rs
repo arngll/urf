@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! NNTP article formatting — converts BBS messages to RFC 3977 articles.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Forward session async task — drives typestate phases via decomposed handles.
 //!

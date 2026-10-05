@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Proofs, for every seven bytes, that an address subfield decodes
 //! without panicking and that what decodes encodes back to the same

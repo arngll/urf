@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! APRS: the engine that hears, digipeats, gates and beacons, sans
 //! I/O, and what a client of the daemon needs to reach it.

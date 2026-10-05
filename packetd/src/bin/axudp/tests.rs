@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use super::*;
 
@@ -182,7 +182,7 @@ async fn a_frame_crosses_two_axudp_peered_over_tcp_each_way() {
             .into_inner()
             .accepted
     );
-    async fn next(stream: &mut <Arc<Axudp> as Modem>::ReceiveFramesStream) -> modem::Frame {
+    async fn next(stream: &mut <Axudp as Modem>::ReceiveFramesStream) -> modem::Frame {
         tokio::time::timeout(Duration::from_secs(5), stream.next())
             .await
             .expect("a frame is heard")

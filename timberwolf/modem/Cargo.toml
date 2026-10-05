@@ -10,6 +10,7 @@ twl2 = { path = "../l2" }
 labrador-ldpc = "1.2"
 num-complex = "0.4"
 pulp = "0.22"
+modem-api.workspace = true
 
 [dev-dependencies]
 criterion = { version = "0.5", features = ["html_reports"] }

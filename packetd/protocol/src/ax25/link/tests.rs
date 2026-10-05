@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The link state machine's worked examples: each state's answer to frames, timers and commands, through Link::handle.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! What the integration tests share: processes on the ether, ports,
 //! logs, and a client of the session interface.
@@ -10,21 +10,21 @@ use std::time::Duration;
 
 use protocol::ax25::{CommandResponse, ControlField, Frame, Modulus, UnnumberedKind};
 use tokio_stream::StreamExt;
-use usession::sessions_client::SessionsClient;
+use packet_api::packet_client::PacketClient;
 
-pub use ukza::dial;
+pub use packetd::dial;
 
-pub use testkit::ukza::{Address, Ether, Station, Ukza};
+pub use testkit::packetd::{Address, Ether, Station, Ukza};
 pub use testkit::{
     ChildGuard, LogDir, SerialLine, Telnet, free_ports, log_dir, log_says, plain, socket_at, spawn,
     tail, tried, tried_async, until, until_async, wait_for_port, wait_for_socket, write_file,
 };
 
 /// The frames one station saw, in the order they went by.
-pub async fn watch(sessions: &str) -> tokio::sync::mpsc::Receiver<usession::MonitoredFrame> {
+pub async fn watch(sessions: &str) -> tokio::sync::mpsc::Receiver<packet_api::MonitoredFrame> {
     let mut client = client_at(sessions).await;
     let mut events = client
-        .monitor(usession::MonitorRequest {
+        .monitor(packet_api::MonitorRequest {
             heard: false,
             frames: true,
             ports: std::vec![],
@@ -37,7 +37,7 @@ pub async fn watch(sessions: &str) -> tokio::sync::mpsc::Receiver<usession::Moni
     let (tx, rx) = tokio::sync::mpsc::channel(256);
     tokio::spawn(async move {
         while let Ok(Some(event)) = events.message().await {
-            if let Some(usession::event::Event::Frame(frame)) = event.event
+            if let Some(packet_api::event::Event::Frame(frame)) = event.event
                 && tx.send(frame).await.is_err()
             {
                 return;
@@ -48,7 +48,7 @@ pub async fn watch(sessions: &str) -> tokio::sync::mpsc::Receiver<usession::Moni
 }
 
 /// Every frame the monitor reported, parsed at `modulus`.
-pub fn parsed(seen: &[usession::MonitoredFrame], modulus: Modulus) -> std::vec::Vec<Frame> {
+pub fn parsed(seen: &[packet_api::MonitoredFrame], modulus: Modulus) -> std::vec::Vec<Frame> {
     seen.iter()
         .filter_map(|f| Frame::parse_with_modulus(&f.frame, modulus).ok())
         .collect()
@@ -56,7 +56,7 @@ pub fn parsed(seen: &[usession::MonitoredFrame], modulus: Modulus) -> std::vec::
 
 /// The unnumbered frames in order, as the monitor saw them, each with
 /// whether it was a command.
-pub fn unnumbered(seen: &[usession::MonitoredFrame]) -> std::vec::Vec<(UnnumberedKind, bool)> {
+pub fn unnumbered(seen: &[packet_api::MonitoredFrame]) -> std::vec::Vec<(UnnumberedKind, bool)> {
     parsed(seen, Modulus::Mod8)
         .iter()
         .filter_map(|f| match f.control() {
@@ -70,54 +70,54 @@ pub fn unnumbered(seen: &[usession::MonitoredFrame]) -> std::vec::Vec<(Unnumbere
 
 /// A client of the session interface at `sessions`.  `connect` is
 /// an RPC of the service, so the client is built by hand.
-pub async fn client_at(sessions: &str) -> SessionsClient<tonic::transport::Channel> {
-    SessionsClient::new(dial::dial(sessions).await.unwrap())
+pub async fn client_at(sessions: &str) -> PacketClient<tonic::transport::Channel> {
+    PacketClient::new(dial::dial(sessions).await.unwrap())
 }
 
 /// The binaries cargo built for these tests: `ukza`, `ether` and
 /// `call`, beside each other.
-pub fn bins() -> testkit::ukza::Bins {
-    let ukza = std::path::Path::new(env!("CARGO_BIN_EXE_ukza"));
-    testkit::ukza::Bins::at(ukza.parent().expect("a directory").to_path_buf())
+pub fn bins() -> testkit::packetd::Bins {
+    let ukza = std::path::Path::new(env!("CARGO_BIN_EXE_packetd"));
+    testkit::packetd::Bins::at(ukza.parent().expect("a directory").to_path_buf())
 }
 
 /// The station `call` names, as the session interface carries it.
-pub fn station(call: &str) -> usession::Station {
-    ukza::wire_station(protocol::station::Id::try_from(call).unwrap())
+pub fn station(call: &str) -> packet_api::Station {
+    packetd::wire_station(protocol::station::Id::try_from(call).unwrap())
 }
 
 /// A listener the node at `sessions` has taken, its first circuit
 /// not yet accepted.  It is registered before the caller starts, so
 /// the call cannot beat it and be refused.
 pub struct Listening {
-    client: SessionsClient<tonic::transport::Channel>,
-    to_engine: tokio::sync::mpsc::Sender<usession::Inbound>,
-    from_us: tokio::sync::mpsc::Receiver<usession::Inbound>,
+    client: PacketClient<tonic::transport::Channel>,
+    to_engine: tokio::sync::mpsc::Sender<packet_api::Inbound>,
+    from_us: tokio::sync::mpsc::Receiver<packet_api::Inbound>,
 }
 
 /// The circuit a listener took: what the engine said establishing
 /// it, its messages, and the way to send on it.
 pub struct Taken {
-    pub established: usession::Established,
-    pub circuit: tonic::Streaming<usession::FromEngine>,
-    pub to_engine: tokio::sync::mpsc::Sender<usession::Inbound>,
+    pub established: packet_api::Established,
+    pub circuit: tonic::Streaming<packet_api::FromEngine>,
+    pub to_engine: tokio::sync::mpsc::Sender<packet_api::Inbound>,
 }
 
 /// Listen as `listen` says on the node at `sessions`, with the
 /// engine's default backlog.
-pub async fn listening(sessions: &str, listen: usession::listen_request::Listen) -> Listening {
+pub async fn listening(sessions: &str, listen: packet_api::listen_request::Listen) -> Listening {
     listening_backlog(sessions, listen, None).await
 }
 
 /// Listen as `listen` says on the node at `sessions`.
 pub async fn listening_backlog(
     sessions: &str,
-    listen: usession::listen_request::Listen,
+    listen: packet_api::listen_request::Listen,
     backlog: Option<u32>,
 ) -> Listening {
     let mut client = client_at(sessions).await;
     let listener = client
-        .listen(usession::ListenRequest {
+        .listen(packet_api::ListenRequest {
             listen: Some(listen),
             backlog,
         })
@@ -127,8 +127,8 @@ pub async fn listening_backlog(
         .listener;
     let (to_engine, from_us) = tokio::sync::mpsc::channel(4);
     to_engine
-        .send(usession::Inbound {
-            message: Some(usession::inbound::Message::Take(usession::Take {
+        .send(packet_api::Inbound {
+            message: Some(packet_api::inbound::Message::Take(packet_api::Take {
                 listener,
             })),
         })
@@ -148,7 +148,7 @@ pub async fn listening_backlog(
 pub async fn node_answering(sessions: &str, call: &str) -> Listening {
     listening(
         sessions,
-        usession::listen_request::Listen::Netrom(usession::NetromListen {
+        packet_api::listen_request::Listen::Netrom(packet_api::NetromListen {
             station: Some(station(call)),
             advertise: vec![],
         }),
@@ -157,11 +157,11 @@ pub async fn node_answering(sessions: &str, call: &str) -> Listening {
 }
 
 /// A NET/ROM listener for `call`, advertised as `alias`.
-pub fn netrom_listen(call: &str, alias: &str) -> usession::listen_request::Listen {
-    usession::listen_request::Listen::Netrom(usession::NetromListen {
+pub fn netrom_listen(call: &str, alias: &str) -> packet_api::listen_request::Listen {
+    packet_api::listen_request::Listen::Netrom(packet_api::NetromListen {
         station: Some(station(call)),
-        advertise: vec![usession::Advertisement {
-            alias: Some(usession::Alias {
+        advertise: vec![packet_api::Advertisement {
+            alias: Some(packet_api::Alias {
                 alias: alias.into(),
             }),
             quality: 255,
@@ -179,7 +179,7 @@ impl Listening {
             .unwrap()
             .into_inner();
         let first = circuit.message().await.unwrap().expect("Established");
-        let Some(usession::from_engine::Message::Established(established)) = first.message else {
+        let Some(packet_api::from_engine::Message::Established(established)) = first.message else {
             panic!("expected Established, got {:?}", first.message);
         };
         Taken {
@@ -194,8 +194,8 @@ impl Taken {
     /// A line of text down the circuit.
     pub async fn say(&mut self, text: &str) {
         self.to_engine
-            .send(usession::Inbound {
-                message: Some(usession::inbound::Message::Data(
+            .send(packet_api::Inbound {
+                message: Some(packet_api::inbound::Message::Data(
                     format!("{text}\r").into_bytes(),
                 )),
             })
@@ -229,7 +229,7 @@ pub async fn greet_and_wait(listening: Listening, greeting: &str) -> bool {
     taken.say(greeting).await;
     let mut closed = false;
     while let Some(Ok(msg)) = taken.circuit.next().await {
-        if matches!(msg.message, Some(usession::from_engine::Message::Close(_))) {
+        if matches!(msg.message, Some(packet_api::from_engine::Message::Close(_))) {
             closed = true;
             break;
         }
@@ -247,7 +247,7 @@ pub async fn greet_and_wait(listening: Listening, greeting: &str) -> bool {
 pub async fn hear_then_say_and_hang_up(listening: Listening, greeting: &str) {
     let mut taken = listening.accept().await;
     while let Some(Ok(msg)) = taken.circuit.next().await {
-        if matches!(msg.message, Some(usession::from_engine::Message::Data(_))) {
+        if matches!(msg.message, Some(packet_api::from_engine::Message::Data(_))) {
             break;
         }
     }
@@ -271,7 +271,7 @@ pub async fn serve_netrom(
         listening,
         greeting,
         hears,
-        usession::Protocol::Netrom,
+        packet_api::Protocol::Netrom,
         Some(port),
         Some(station(user)),
     )
@@ -290,9 +290,9 @@ pub async fn serve_circuit(
     listening: Listening,
     greeting: &str,
     hears: &str,
-    protocol: usession::Protocol,
+    protocol: packet_api::Protocol,
     port: Option<&str>,
-    user: Option<usession::Station>,
+    user: Option<packet_api::Station>,
 ) {
     let mut taken = listening.accept().await;
     assert_eq!(taken.established.protocol, protocol as i32);
@@ -306,7 +306,7 @@ pub async fn serve_circuit(
     // session that ends brings its circuit down, greeting or not.
     let mut heard = Vec::new();
     while let Some(Ok(msg)) = taken.circuit.next().await {
-        if let Some(usession::from_engine::Message::Data(data)) = msg.message {
+        if let Some(packet_api::from_engine::Message::Data(data)) = msg.message {
             heard.extend(data);
         }
     }
@@ -495,7 +495,7 @@ impl Node {
 pub async fn say_lines_and_hang_up(listening: Listening, lines: Vec<String>) {
     let mut taken = listening.accept().await;
     while let Some(Ok(msg)) = taken.circuit.next().await {
-        if matches!(msg.message, Some(usession::from_engine::Message::Data(_))) {
+        if matches!(msg.message, Some(packet_api::from_engine::Message::Data(_))) {
             break;
         }
     }

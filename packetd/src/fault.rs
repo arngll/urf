@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! What a channel does to the frames on it, decided for each frame by
 //! the run's seed: the air of the `ether` modem, and of the simulation

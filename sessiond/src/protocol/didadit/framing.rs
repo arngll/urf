@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! SLIP framing and stream reassembly for DIDADIT.
 //!
@@ -31,7 +31,7 @@ const TFESC: u8 = 0xDD;
 /// # Examples
 ///
 /// ```
-/// use usrv::protocol::didadit::framing;
+/// use sessiond::protocol::didadit::framing;
 ///
 /// let payload = b"hello";
 /// let framed = framing::encode(payload);
@@ -124,7 +124,7 @@ pub fn decode(encoded: &[u8]) -> Result<Vec<u8>, DecodeError> {
 /// The frames of a SLIP stream, each decoded and bookended by `FEND`.
 ///
 /// ```
-/// use usrv::protocol::didadit::framing;
+/// use sessiond::protocol::didadit::framing;
 /// use bytes::BytesMut;
 /// use tokio_util::codec::Decoder;
 ///

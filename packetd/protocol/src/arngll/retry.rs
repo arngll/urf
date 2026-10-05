@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! ARNGLL's MAC-level automatic retry: a unicast frame that asks for
 //! an acknowledgment is sent, awaited for the policy's acknowledgment

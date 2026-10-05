@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The frame codec's worked examples: the specification's figures parsed and encoded byte for byte, and the control field at both moduli.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The state machine's specification as worked examples: each state's
 //! answer to each frame, poll and timer; the receive window's filing,

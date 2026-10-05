@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The service commands, one definitions list and one command set
 //! per subsystem so each is on the stack only when its subsystem
@@ -306,8 +306,8 @@ impl Commands for AprsCommands {
 
 #[derive(Clone)]
 pub(crate) struct AprsHandles {
-    pub aprs: uaprsd::client::Client,
-    pub position: Option<uaprsd::types::Position>,
+    pub aprs: aprsd::client::Client,
+    pub position: Option<aprsd::types::Position>,
 }
 
 /// What the APRS service knows, as the command shows it.
@@ -327,7 +327,7 @@ async fn status(handles: &AprsHandles) -> command::AprsData {
             Some(command::AprsStation {
                 id,
                 pos: st.pos.map(|p| (p.lat, p.lon)),
-                range: position.zip(st.pos).map(|(here, there)| uaprsd::geo::range(&here, &there)),
+                range: position.zip(st.pos).map(|(here, there)| aprsd::geo::range(&here, &there)),
                 packet_count: st.packet_count,
                 last_port: st.last_port.into(),
             })

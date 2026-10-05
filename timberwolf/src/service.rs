@@ -1,17 +1,24 @@
 //! gRPC service implementation.
+// SPDX-License-Identifier: ISC
+
+use crate::ChannelMap;
+use crate::config;
+use crate::tx::{TxRequest, TxResult};
 
 use std::pin::Pin;
 use std::sync::Arc;
 
+use modem_api::modem_server::Modem;
 use tokio::sync::broadcast;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::{Stream, StreamExt};
+use tonic::{Request, Response, Status};
 
-/// Wrap a broadcast receiver as a gRPC stream, dropping lagged items.
+/// Wraps a broadcast receiver into gRPC stream, dropping lagged items.
 fn broadcast_to_stream<T: Clone + Send + 'static>(
     rx: broadcast::Receiver<T>,
     label: &'static str,
-) -> impl Stream<Item = Result<T, tonic::Status>> {
+) -> impl Stream<Item = Result<T, Status>> {
     use tokio_stream::StreamExt;
     BroadcastStream::new(rx).filter_map(move |result| match result {
         Ok(item) => Some(Ok(item)),
@@ -21,14 +28,6 @@ fn broadcast_to_stream<T: Clone + Send + 'static>(
         }
     })
 }
-use tonic::{Request, Response, Status};
-
-use crate::ChannelMap;
-use crate::config;
-use crate::proto;
-use crate::modem_api::modem_server::Modem;
-use crate::tx::{TxRequest, TxResult};
-
 /// The gRPC service implementation.
 pub struct ModemService {
     frame_tx: broadcast::Sender<modem_api::Frame>,

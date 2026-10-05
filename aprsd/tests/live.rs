@@ -1,12 +1,12 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use testkit::ukza::{Bins, Ether, Station, Ukza};
+use testkit::packetd::{Bins, Ether, Station, Ukza};
 use testkit::{log_dir, write_file};
-use uaprsd::client::Client;
+use aprsd::client::Client;
 
 #[test]
 #[ignore = "stands a live ukza up: tools/interop.sh"]
@@ -14,13 +14,13 @@ fn a_position_heard_on_the_air_is_in_the_station_database_noded_reads() {
     let bins = Bins::from_env();
     let dir = log_dir();
     let ether = Ether::start(&bins, &dir, &["2m"]);
-    let hearing = Ukza::start(&bins, &dir, &Station::new("N7LEM", &ether.url).port("vhf", "2m"));
-    let sending = Ukza::start(&bins, &dir, &Station::new("W1AW", &ether.url).port("vhf", "2m"));
+    let hearing = Ukza::start(&bins, &dir, "n7lem", &Station::new("N7LEM", &ether.at).port("vhf", "2m"));
+    let sending = Ukza::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
 
     let [serve] = testkit::free_ports::<1>();
     let config = write_file(
         &dir,
-        "uaprsd.kdl",
+        "aprsd.kdl",
         &format!(
             r#"
 daemon {{
@@ -36,13 +36,13 @@ aprs {{
             hearing.sessions.url()
         ),
     );
-    let uaprsd = testkit::process::spawn_with(
-        Path::new(env!("CARGO_BIN_EXE_uaprsd")),
+    let aprsd = testkit::process::spawn_with(
+        Path::new(env!("CARGO_BIN_EXE_aprsd")),
         &[config.to_str().unwrap()],
-        &dir.join("uaprsd.log"),
+        &dir.join("aprsd.log"),
         &[("RUST_LOG", "debug")],
     );
-    uaprsd.says("uaprsd is serving noded", Duration::from_secs(10));
+    aprsd.says("aprsd is serving noded", Duration::from_secs(10));
 
     let sent = Command::new(bins.call())
         .args([
@@ -78,13 +78,13 @@ aprs {{
             assert!(
                 Instant::now() < deadline,
                 "W1AW never reached the station database:\n{}",
-                uaprsd.tail()
+                aprsd.tail()
             );
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
     });
     assert_eq!(heard.last_port, "vhf");
     assert_eq!(heard.packet_count, 1);
-    assert_eq!(heard.pos, Some(uaprsd::types::Position::new(42.0, -72.0)));
-    assert_eq!(heard.symbol, Some(uaprsd::types::Symbol::new(b'/', b'#')));
+    assert_eq!(heard.pos, Some(aprsd::types::Position::new(42.0, -72.0)));
+    assert_eq!(heard.symbol, Some(aprsd::types::Symbol::new(b'/', b'#')));
 }

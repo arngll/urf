@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The link to a ROSE neighbor: restarted before it is used, and the
 //! logical channels on it.

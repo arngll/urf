@@ -1,38 +1,35 @@
 [package]
-name = "uaprsd"
+name = "aprsd"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
-license = "MIT"
+license = "ISC"
 description = "An APRS daemon: digipeater, IGate, beacons and messaging on ukza's session interface, serving its station database to noded"
 
 [dependencies]
 anyhow = "1"
 backoff = { version = "0.4", default-features = false }
 hyper-util = { version = "0.1", features = ["tokio"] }
-jiff = { version = "0.2", default-features = false, features = ["std"] }
-kdl = "6"
 maidenhead = "0.2"
-log = "0.4"
-prost = "0.13"
-thiserror = "2"
-tokio = { version = "1", features = ["full"] }
-tokio-stream = { version = "0.1", features = ["sync"] }
-tokio-util = { version = "0.7", features = ["rt"] }
-tonic = "0.12"
-tower = { version = "0.5", features = ["util"] }
-tracing = "0.1"
-tracing-log = "0.2"
-tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "env-filter", "fmt", "std"] }
-usession = { path = "../usession" }
+
+jiff.workspace = true
+kdl.workspace = true
+log.workspace = true
+prost.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tokio-util.workspace = true
+tonic.workspace = true
+tonic-prost.workspace = true
+tower.workspace = true
+tracing.workspace = true
+tracing-log.workspace = true
+tracing-subscriber.workspace = true
+packet-api.workspace = true
 
 [build-dependencies]
-tonic-build = "0.12"
+tonic-prost-build.workspace = true
 
 [dev-dependencies]
-testkit = { path = "../ukza/testkit" }
-
-# prost is used by the service tonic_build generates into OUT_DIR,
-# which cargo-machete does not read.
-[package.metadata.cargo-machete]
-ignored = ["prost"]
+testkit = { path = "../packetd/testkit" }

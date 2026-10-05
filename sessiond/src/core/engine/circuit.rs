@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! One circuit's reading half, a [`Reader`] over its own gRPC stream.
 //!
@@ -22,7 +22,7 @@ use bytes::Bytes;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tonic::{Status, Streaming};
-use usession::{
+use packet_api::{
     Close, Disconnect, Established, FromEngine, Inbound, Outbound, from_engine, inbound, outbound,
 };
 

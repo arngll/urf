@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The sysop's commands, `definitions/sysop.kdl` bound to
 //! SysopCommands and pushed onto the stack only after PASSWORD

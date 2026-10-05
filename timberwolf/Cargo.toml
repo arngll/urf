@@ -8,6 +8,7 @@ license = "ISC"
 twaudio = { path = "audio" }
 twmodem = { path = "modem" }
 twl2 = { path = "l2" }
+modem-api.workspace = true
 
 serialport = "4"
 linux-embedded-hal = "0.4"

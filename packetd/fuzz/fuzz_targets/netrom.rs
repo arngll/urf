@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! NET/ROM off a link: headers, frames, NODES broadcasts, INP3 routing
 //! information and RTT probes, parsed without panicking, and what

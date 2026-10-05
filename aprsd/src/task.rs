@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The APRS task: the engine, owned by one task that hears the UI
 //! frames the session interface reports, transmits what the engine
@@ -11,9 +11,9 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_stream::StreamExt;
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Channel;
-use uaprsd::engine::{Action, Engine};
-use uaprsd::station::Station;
-use usession::sessions_client::SessionsClient;
+use aprsd::engine::{Action, Engine};
+use aprsd::station::Station;
+use packet_api::packet_client::PacketClient;
 
 const COMMANDS: usize = 64;
 
@@ -83,7 +83,7 @@ impl Handle {
 /// configured for.
 pub(crate) fn spawn(
     engine: Engine,
-    sessions: SessionsClient<Channel>,
+    sessions: PacketClient<Channel>,
     aprs_is_tx: Option<mpsc::Sender<String>>,
     cancel: CancellationToken,
 ) -> Handle {
@@ -98,17 +98,17 @@ fn unix_now() -> u64 {
 
 /// A callsign as the engine keeps it, `CALL` or `CALL-SSID`, as the
 /// session interface addresses it; none for text that is neither.
-fn wire(id: &str) -> Option<usession::Station> {
+fn wire(id: &str) -> Option<packet_api::Station> {
     let (callsign, ssid) = match id.split_once('-') {
         Some((call, ssid)) => (call, ssid.parse::<u32>().ok().filter(|s| *s <= 15)?),
         None => (id, 0),
     };
     let a_callsign = (1..=6).contains(&callsign.len())
         && callsign.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
-    a_callsign.then(|| usession::Station { callsign: callsign.to_owned(), ssid })
+    a_callsign.then(|| packet_api::Station { callsign: callsign.to_owned(), ssid })
 }
 
-fn text_of(station: &Option<usession::Station>) -> String {
+fn text_of(station: &Option<packet_api::Station>) -> String {
     match station {
         Some(s) if s.ssid == 0 => s.callsign.clone(),
         Some(s) => format!("{}-{}", s.callsign, s.ssid),
@@ -120,7 +120,7 @@ async fn dispatch(
     actions: Vec<Action>,
     src: &str,
     dst: &str,
-    sessions: &mut SessionsClient<Channel>,
+    sessions: &mut PacketClient<Channel>,
     aprs_is_tx: &Option<mpsc::Sender<String>>,
 ) {
     for action in actions {
@@ -137,10 +137,10 @@ async fn dispatch(
                     tracing::warn!("APRS RF: {src:?} or {dst:?} is not a station");
                     continue;
                 };
-                let request = usession::SendMsgRequest {
+                let request = packet_api::SendMsgRequest {
                     port,
-                    addressing: Some(usession::send_msg_request::Addressing::Ax25(
-                        usession::Ax25Datagram {
+                    addressing: Some(packet_api::send_msg_request::Addressing::Ax25(
+                        packet_api::Ax25Datagram {
                             src: Some(src),
                             dst: Some(dst),
                             via: Vec::new(),
@@ -164,14 +164,14 @@ async fn dispatch(
 
 async fn run(
     mut engine: Engine,
-    mut sessions: SessionsClient<Channel>,
+    mut sessions: PacketClient<Channel>,
     aprs_is_tx: Option<mpsc::Sender<String>>,
     mut commands: mpsc::Receiver<Command>,
     cancel: CancellationToken,
 ) {
     let mut heard = match sessions
-        .recv_msg(usession::RecvMsgRequest {
-            protocols: vec![usession::Datagram::Ax25Ui as i32],
+        .recv_msg(packet_api::RecvMsgRequest {
+            protocols: vec![packet_api::Datagram::Ax25Ui as i32],
             ports: engine.config().ports.clone(),
         })
         .await
@@ -218,7 +218,7 @@ async fn run(
 
             message = async { heard.as_mut().unwrap().next().await }, if heard.is_some() => match message {
                 Some(Ok(msg)) => {
-                    let Some(usession::message::Addressing::Ax25(ax25)) = msg.addressing else { continue };
+                    let Some(packet_api::message::Addressing::Ax25(ax25)) = msg.addressing else { continue };
                     if ax25.pid.unwrap_or(0xF0) != 0xF0 {
                         continue;
                     }
@@ -248,8 +248,8 @@ mod tests {
 
     #[test]
     fn a_callsign_with_or_without_an_ssid_is_a_station_and_other_text_is_not() {
-        assert_eq!(wire("N7LEM"), Some(usession::Station { callsign: "N7LEM".into(), ssid: 0 }));
-        assert_eq!(wire("N7LEM-9"), Some(usession::Station { callsign: "N7LEM".into(), ssid: 9 }));
+        assert_eq!(wire("N7LEM"), Some(packet_api::Station { callsign: "N7LEM".into(), ssid: 0 }));
+        assert_eq!(wire("N7LEM-9"), Some(packet_api::Station { callsign: "N7LEM".into(), ssid: 9 }));
         for text in ["", "N7LEM-16", "n7lem", "TOOLONG1", "WIDE1-1-1"] {
             assert_eq!(wire(text), None, "{text}");
         }

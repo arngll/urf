@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Where CONNECT goes, from the text after it: a callsign is a
 //! NET/ROM circuit the engine routes; a port and a callsign, with

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Every mode hears its data once and in order over a channel that
 //! reorders and duplicates frames.
@@ -28,7 +28,7 @@ use support::{
     Ether, LogDir, Station, Ukza, bins, client_at, listening, log_dir, netrom_listen,
     node_answering, say_lines_and_hang_up, station, tail, until_async,
 };
-use testkit::ukza::Bins;
+use testkit::packetd::Bins;
 
 const LINES: usize = 24;
 const DELAY_MS: &str = "10";
@@ -121,7 +121,7 @@ fn ax25_lines(peers: &str) {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
         &a_sessions,
-        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
             station: Some(station("N7LEM")),
             ports: vec![],
         }),
@@ -182,7 +182,7 @@ async fn learned(sessions: &str, call: &str, alias: Option<&str>, within: Durati
         |routes| format!("{what}: {routes:?}"),
         async || {
             let routes = client
-                .routes(usession::RoutesRequest {})
+                .routes(packet_api::RoutesRequest {})
                 .await
                 .unwrap()
                 .into_inner();
@@ -330,10 +330,10 @@ netrom {{
     let _c_node = runtime.block_on(node_answering(&c_sessions, "VK3XX"));
     let listener = runtime.block_on(listening(
         &a_sessions,
-        usession::listen_request::Listen::Inp3(usession::Inp3Listen {
+        packet_api::listen_request::Listen::Inp3(packet_api::Inp3Listen {
             station: Some(station("N7LEM")),
-            advertise: vec![usession::Advertisement {
-                alias: Some(usession::Alias {
+            advertise: vec![packet_api::Advertisement {
+                alias: Some(packet_api::Alias {
                     alias: "NODEA".into(),
                 }),
                 quality: 255,
@@ -411,7 +411,7 @@ fn a_rose_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_chann
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
         &a_sessions,
-        usession::listen_request::Listen::Rose(usession::RoseListen { address: None }),
+        packet_api::listen_request::Listen::Rose(packet_api::RoseListen { address: None }),
     ));
     let server = runtime.spawn(say_lines_and_hang_up(listener, lines()));
     let (_, stdout, stderr) = bins.place_call(&[

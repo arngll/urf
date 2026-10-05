@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Three stations, the middle one repeating for the other two.
 //!
@@ -23,7 +23,7 @@ use support::{
     Address, Node, Station, Ukza, bins, bpq_config, free_ports, linbpq_bin, listening, log_dir,
     say_and_hang_up, spawn, station, tail, wait_for_port, write_file,
 };
-use testkit::ukza::Bins;
+use testkit::packetd::Bins;
 
 /// The station in the middle: a port on each channel, each repeating
 /// to the other for `alias`, on the modem at `modem`.
@@ -112,7 +112,7 @@ fn a_call_ukza_digipeats_between_two_ukza_reaches_the_far_end() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
         &b.sessions.url(),
-        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
             station: Some(station("VK2DOT")),
             ports: vec![],
         }),
@@ -360,7 +360,7 @@ fn a_call_from_linbpq_through_ukza_reaches_ukza() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
         &b_sessions,
-        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
             station: Some(station("VK2DOT")),
             ports: vec![],
         }),

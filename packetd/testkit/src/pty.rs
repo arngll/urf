@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! A serial line to a TCP port, for a program that reaches its TNC
 //! only by a serial device.

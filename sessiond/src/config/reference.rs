@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
-pub(crate) const REFERENCE: &str = include_str!("../../docs/config.md");
+pub(crate) const REFERENCE: &str = include_str!("../../../docs/sessiond/config.md");
 
 /// The fenced `kdl` examples in the reference, those whose fence is
 /// tagged `tag` (`kdl usrv`), or every one of them for an empty tag.
@@ -129,7 +129,8 @@ mod tests {
     #[test]
     fn every_whole_config_in_a_design_document_is_accepted() {
         let mut checked = 0;
-        for entry in std::fs::read_dir("docs/design").expect("docs/design") {
+        for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/sessiond/design"))
+            .expect("docs/sessiond/design") {
             let path = entry.expect("a design document").path();
             if path.extension().is_none_or(|e| e != "md") {
                 continue;

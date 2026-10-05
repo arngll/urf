@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! ARNGLL between ukza over the ether: a datagram sent by `call
 //! --msg` from B reaches `call --recv` on A with the exact text, and

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Addresses as bytes and as text: HAM-64 addresses, callsigns and
 //! stations, parsed without panicking, and what parses shows without

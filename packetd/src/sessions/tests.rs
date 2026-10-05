@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The session interface exercised end to end: engines wired together
 //! over in-memory ports, a gRPC client on each, and what a client
@@ -12,13 +12,13 @@ use std::time::Duration;
 
 /// Serve `service` on a free port, and say where.
 async fn served(service: Service) -> String {
-    let bound = ukza::listen::bind(&ukza::listen::Listen::Tcp("127.0.0.1:0".parse().unwrap()))
+    let bound = packetd::listen::bind(&packetd::listen::Listen::Tcp("127.0.0.1:0".parse().unwrap()))
         .await
         .unwrap();
     let address = format!("http://{}", bound.at().unwrap());
     let server = server(service.clone());
     tokio::spawn(
-        async move { ukza::listen::serve(service.incoming(bound.incoming()), server).await },
+        async move { packetd::listen::serve(service.incoming(bound.incoming()), server).await },
     );
     address
 }
@@ -28,7 +28,7 @@ use protocol::ax25::frame::{
 };
 use protocol::hamaddr::HamAddr;
 
-use usession::sessions_client::SessionsClient;
+use packet_api::packet_client::PacketClient;
 
 const VHF: port::Id = port::Id::num(1);
 
@@ -71,20 +71,20 @@ fn a_failure_has_a_detail_only_where_its_reason_does_not_say_it() {
 fn a_station_crosses_the_wire_by_its_parts() {
     assert_eq!(
         wire_station(id("NJ7P-15")),
-        usession::Station {
+        packet_api::Station {
             callsign: "NJ7P".into(),
             ssid: 15
         }
     );
     assert_eq!(
         wire_station(id("NJ7P")),
-        usession::Station {
+        packet_api::Station {
             callsign: "NJ7P".into(),
             ssid: 0
         }
     );
     let back = station_of(
-        &usession::Station {
+        &packet_api::Station {
             callsign: "NJ7P".into(),
             ssid: 15,
         },
@@ -93,7 +93,7 @@ fn a_station_crosses_the_wire_by_its_parts() {
     .unwrap();
     assert_eq!(back, id("NJ7P-15"));
     let bad = station_of(
-        &usession::Station {
+        &packet_api::Station {
             callsign: "NJ7P".into(),
             ssid: 16,
         },
@@ -387,7 +387,7 @@ fn wire_together_losing(
     }
 }
 
-async fn client(engine: &Engine) -> SessionsClient<tonic::transport::Channel> {
+async fn client(engine: &Engine) -> PacketClient<tonic::transport::Channel> {
     // The server is coming up on another task; give it a moment.
     for _ in 0..50 {
         if let Ok(channel) = tonic::transport::Endpoint::from_shared(engine.address.clone())
@@ -395,7 +395,7 @@ async fn client(engine: &Engine) -> SessionsClient<tonic::transport::Channel> {
             .connect()
             .await
         {
-            return SessionsClient::new(channel);
+            return PacketClient::new(channel);
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -404,9 +404,9 @@ async fn client(engine: &Engine) -> SessionsClient<tonic::transport::Channel> {
 
 fn ax25_listen(call: &str) -> ListenRequest {
     ListenRequest {
-        listen: Some(usession::listen_request::Listen::Ax25(
-            usession::Ax25Listen {
-                station: Some(usession::Station {
+        listen: Some(packet_api::listen_request::Listen::Ax25(
+            packet_api::Ax25Listen {
+                station: Some(packet_api::Station {
                     callsign: call.into(),
                     ssid: 0,
                 }),
@@ -432,7 +432,7 @@ fn first_text(dst: &str, src: &str, modulus: Modulus) -> Bytes {
 }
 
 /// Read the caller's first text off an accepted circuit.
-async fn read_hello(circuit: &mut tonic::Streaming<usession::FromEngine>) {
+async fn read_hello(circuit: &mut tonic::Streaming<packet_api::FromEngine>) {
     let hello = tokio::time::timeout(Duration::from_secs(5), circuit.message())
         .await
         .expect("the caller's text should arrive")
@@ -440,7 +440,7 @@ async fn read_hello(circuit: &mut tonic::Streaming<usession::FromEngine>) {
         .expect("data");
     assert_eq!(
         hello.message,
-        Some(usession::from_engine::Message::Data(b"hello".to_vec()))
+        Some(packet_api::from_engine::Message::Data(b"hello".to_vec()))
     );
 }
 
@@ -486,7 +486,7 @@ async fn a_listener_is_registered_and_can_be_closed() {
     assert_eq!(status.listeners[0].listener, reply.listener);
 
     client
-        .close_listener(CloseListenerRequest {
+        .hangup(CloseRequest {
             listener: reply.listener,
         })
         .await
@@ -528,7 +528,7 @@ async fn a_call_to_a_registered_callsign_is_accepted_and_moves_data() {
     let (to_engine, from_client) = tokio::sync::mpsc::channel(4);
     to_engine
         .send(Inbound {
-            message: Some(usession::inbound::Message::Take(usession::Take {
+            message: Some(packet_api::inbound::Message::Take(packet_api::Take {
                 listener,
             })),
         })
@@ -549,7 +549,7 @@ async fn a_call_to_a_registered_callsign_is_accepted_and_moves_data() {
         .expect("Established should arrive")
         .unwrap()
         .expect("Established");
-    let Some(usession::from_engine::Message::Established(established)) = first.message else {
+    let Some(packet_api::from_engine::Message::Established(established)) = first.message else {
         panic!("expected Established, got {:?}", first.message);
     };
     assert_eq!(
@@ -571,7 +571,7 @@ async fn a_call_to_a_registered_callsign_is_accepted_and_moves_data() {
     // The application answers, and it reaches the wire.
     to_engine
         .send(Inbound {
-            message: Some(usession::inbound::Message::Data(b"HELLO OM".to_vec())),
+            message: Some(packet_api::inbound::Message::Data(b"HELLO OM".to_vec())),
         })
         .await
         .unwrap();
@@ -602,7 +602,7 @@ async fn a_call_to_a_registered_callsign_is_accepted_and_moves_data() {
         .expect("data");
     assert_eq!(
         next.message,
-        Some(usession::from_engine::Message::Data(b"HI THERE".to_vec()))
+        Some(packet_api::from_engine::Message::Data(b"HI THERE".to_vec()))
     );
 }
 
@@ -610,10 +610,10 @@ async fn a_call_to_a_registered_callsign_is_accepted_and_moves_data() {
 /// the `Inbound` sender it writes to and the stream it reads from.
 async fn accepted_circuit(
     engine: &Engine,
-    client: &mut SessionsClient<tonic::transport::Channel>,
+    client: &mut PacketClient<tonic::transport::Channel>,
 ) -> (
     tokio::sync::mpsc::Sender<Inbound>,
-    tonic::Streaming<usession::FromEngine>,
+    tonic::Streaming<packet_api::FromEngine>,
 ) {
     let listener = client
         .listen(ax25_listen("NJ7P"))
@@ -638,7 +638,7 @@ async fn accepted_circuit(
     let (to_engine, from_client) = tokio::sync::mpsc::channel(1);
     to_engine
         .send(Inbound {
-            message: Some(usession::inbound::Message::Take(usession::Take {
+            message: Some(packet_api::inbound::Message::Take(packet_api::Take {
                 listener,
             })),
         })
@@ -660,7 +660,7 @@ async fn accepted_circuit(
     assert!(
         matches!(
             first.message,
-            Some(usession::from_engine::Message::Established(_))
+            Some(packet_api::from_engine::Message::Established(_))
         ),
         "expected Established, got {:?}",
         first.message
@@ -694,8 +694,8 @@ async fn a_link_the_peer_starts_over_is_a_reset_on_the_circuit() {
         .expect("reset");
     assert_eq!(
         reset.message,
-        Some(usession::from_engine::Message::Reset(usession::Reset {
-            reason: usession::ResetReason::Remote as i32,
+        Some(packet_api::from_engine::Message::Reset(packet_api::Reset {
+            reason: packet_api::ResetReason::Remote as i32,
             detail: String::new(),
         }))
     );
@@ -741,8 +741,8 @@ async fn what_the_link_cannot_read_is_a_loss_on_the_circuit() {
         .expect("loss");
     assert_eq!(
         lost.message,
-        Some(usession::from_engine::Message::Loss(usession::Loss {
-            reason: usession::LossReason::Reassembly as i32,
+        Some(packet_api::from_engine::Message::Loss(packet_api::Loss {
+            reason: packet_api::LossReason::Reassembly as i32,
             detail: String::new(),
         }))
     );
@@ -786,8 +786,8 @@ async fn a_client_that_lets_go_of_its_circuit_after_hanging_up_keeps_its_goodbye
     stream
         .send_data(
             grpc_frame(&Inbound {
-                message: Some(usession::inbound::Message::Disconnect(
-                    usession::Disconnect {},
+                message: Some(packet_api::inbound::Message::Disconnect(
+                    packet_api::Disconnect {},
                 )),
             }),
             true,
@@ -902,7 +902,7 @@ async fn raw_circuit_owing_73(
     h2::SendStream<Bytes>,
 ) {
     let (h2, driver) = raw_connection(engine).await;
-    let (h2, reply): (_, usession::ListenReply) =
+    let (h2, reply): (_, packet_api::ListenReply) =
         raw_unary(h2, engine, "Listen", &ax25_listen("NJ7P")).await;
     let listener = reply.listener;
 
@@ -927,7 +927,7 @@ async fn raw_circuit_owing_73(
     };
     stream
         .send_data(
-            inbound(usession::inbound::Message::Take(usession::Take {
+            inbound(packet_api::inbound::Message::Take(packet_api::Take {
                 listener,
             })),
             false,
@@ -938,7 +938,7 @@ async fn raw_circuit_owing_73(
     let circuit = response.await.unwrap().into_body();
     stream
         .send_data(
-            inbound(usession::inbound::Message::Data(b"73".to_vec())),
+            inbound(packet_api::inbound::Message::Data(b"73".to_vec())),
             false,
         )
         .unwrap();
@@ -1074,7 +1074,7 @@ async fn a_client_that_outruns_the_link_is_stopped_within_the_window() {
         for n in 0..FLOOD {
             to_engine
                 .send(Inbound {
-                    message: Some(usession::inbound::Message::Data(vec![n; 1024])),
+                    message: Some(packet_api::inbound::Message::Data(vec![n; 1024])),
                 })
                 .await
                 .expect("the circuit is still open");
@@ -1109,7 +1109,7 @@ async fn a_client_that_outruns_the_link_is_stopped_within_the_window() {
     tokio::time::timeout(
         Duration::from_secs(5),
         to_engine.send(Inbound {
-            message: Some(usession::inbound::Message::Data(b"the last word".to_vec())),
+            message: Some(packet_api::inbound::Message::Data(b"the last word".to_vec())),
         }),
     )
     .await
@@ -1128,13 +1128,13 @@ async fn a_client_that_outruns_the_link_is_stopped_within_the_window() {
         .expect("Close should arrive")
         .unwrap()
     {
-        Some(usession::FromEngine {
-            message: Some(usession::from_engine::Message::Close(closed)),
+        Some(packet_api::FromEngine {
+            message: Some(packet_api::from_engine::Message::Close(closed)),
         }) => closed,
         Some(other) => panic!("expected Close, got {:?}", other.message),
         None => panic!("the stream ended without Close"),
     };
-    assert_eq!(closed.reason, usession::CloseReason::Normal as i32);
+    assert_eq!(closed.reason, packet_api::CloseReason::Normal as i32);
 }
 
 /// A peer that takes the I-frames it hears in sequence from `next`,
@@ -1186,7 +1186,7 @@ fn method(engine: &Engine, rpc: &str) -> String {
     format!(
         "{}/{}/{rpc}",
         engine.address,
-        usession::sessions_server::SERVICE_NAME
+        packet_api::packet_server::SERVICE_NAME
     )
 }
 
@@ -1311,7 +1311,7 @@ async fn a_v22_caller_is_answered_and_its_frames_reach_the_application() {
     let (to_engine, from_client) = tokio::sync::mpsc::channel(4);
     to_engine
         .send(Inbound {
-            message: Some(usession::inbound::Message::Take(usession::Take {
+            message: Some(packet_api::inbound::Message::Take(packet_api::Take {
                 listener,
             })),
         })
@@ -1333,7 +1333,7 @@ async fn a_v22_caller_is_answered_and_its_frames_reach_the_application() {
     assert!(
         matches!(
             first.message,
-            Some(usession::from_engine::Message::Established(_))
+            Some(packet_api::from_engine::Message::Established(_))
         ),
         "expected Established, got {:?}",
         first.message
@@ -1346,7 +1346,7 @@ async fn a_v22_caller_is_answered_and_its_frames_reach_the_application() {
         .expect("data");
     assert_eq!(
         next.message,
-        Some(usession::from_engine::Message::Data(b"HI THERE".to_vec()))
+        Some(packet_api::from_engine::Message::Data(b"HI THERE".to_vec()))
     );
 }
 
@@ -1401,7 +1401,7 @@ async fn a_listener_is_its_own_connections_and_no_other() {
     // Another connection cannot close it or accept on it: to that
     // connection there is no such listener.
     let closed = other
-        .close_listener(CloseListenerRequest { listener })
+        .hangup(CloseRequest { listener })
         .await
         .expect_err("another connection's listener is not ours to close");
     assert_eq!(closed.code(), tonic::Code::NotFound);
@@ -1409,7 +1409,7 @@ async fn a_listener_is_its_own_connections_and_no_other() {
     let (to_engine, from_client) = tokio::sync::mpsc::channel(1);
     to_engine
         .send(Inbound {
-            message: Some(usession::inbound::Message::Take(usession::Take {
+            message: Some(packet_api::inbound::Message::Take(packet_api::Take {
                 listener,
             })),
         })
@@ -1425,32 +1425,32 @@ async fn a_listener_is_its_own_connections_and_no_other() {
         .expect("another connection's listener is not ours to accept on")
         .unwrap()
         .expect("Failed");
-    let Some(usession::from_engine::Message::Failed(failed)) = first.message else {
+    let Some(packet_api::from_engine::Message::Failed(failed)) = first.message else {
         panic!("expected Failed, got {:?}", first.message);
     };
     assert_eq!(failed.reason, FailureReason::NoSuchListener as i32);
 
     // Its owner still has it.
     owner
-        .close_listener(CloseListenerRequest { listener })
+        .hangup(CloseRequest { listener })
         .await
         .expect("the owner closes its own listener");
 }
 
 async fn connect_ax25(
-    client: &mut SessionsClient<tonic::transport::Channel>,
+    client: &mut PacketClient<tonic::transport::Channel>,
     dst: &str,
     src: &str,
     port: Option<String>,
 ) -> (
-    tokio::sync::mpsc::Sender<usession::Outbound>,
-    tonic::Streaming<usession::FromEngine>,
+    tokio::sync::mpsc::Sender<packet_api::Outbound>,
+    tonic::Streaming<packet_api::FromEngine>,
 ) {
     let (to_engine, from_client) = tokio::sync::mpsc::channel(1);
     to_engine
-        .send(usession::Outbound {
-            message: Some(usession::outbound::Message::Endpoint(usession::Endpoint {
-                endpoint: Some(usession::endpoint::Endpoint::Ax25(usession::Ax25Endpoint {
+        .send(packet_api::Outbound {
+            message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
+                endpoint: Some(packet_api::endpoint::Endpoint::Ax25(packet_api::Ax25Endpoint {
                     dst: Some(wire_station(id(dst))),
                     src: Some(wire_station(id(src))),
                     via: vec![],
@@ -1462,7 +1462,7 @@ async fn connect_ax25(
         .unwrap();
     let circuit = tokio::time::timeout(
         Duration::from_secs(5),
-        client.connect(tokio_stream::wrappers::ReceiverStream::new(from_client)),
+        client.dial(tokio_stream::wrappers::ReceiverStream::new(from_client)),
     )
     .await
     .expect("connect should answer")
@@ -1507,7 +1507,7 @@ async fn a_call_to_an_alias_is_answered_as_and_reported_under_the_alias() {
     let (_to_engine, from_client) = tokio::sync::mpsc::channel(1);
     _to_engine
         .send(Inbound {
-            message: Some(usession::inbound::Message::Take(usession::Take {
+            message: Some(packet_api::inbound::Message::Take(packet_api::Take {
                 listener,
             })),
         })
@@ -1526,7 +1526,7 @@ async fn a_call_to_an_alias_is_answered_as_and_reported_under_the_alias() {
         .expect("Established should arrive")
         .unwrap()
         .expect("Established");
-    let Some(usession::from_engine::Message::Established(established)) = first.message else {
+    let Some(packet_api::from_engine::Message::Established(established)) = first.message else {
         panic!("expected Established, got {:?}", first.message);
     };
     assert_eq!(
@@ -1552,7 +1552,7 @@ async fn a_call_naming_no_port_from_an_address_no_port_answers_to_fails_at_once(
         .expect("Failed should arrive at once")
         .unwrap()
         .expect("Failed");
-    let Some(usession::from_engine::Message::Failed(failed)) = first.message else {
+    let Some(packet_api::from_engine::Message::Failed(failed)) = first.message else {
         panic!("expected Failed, got {:?}", first.message);
     };
     assert_eq!(failed.reason, FailureReason::NoSuchPort as i32);
@@ -1575,7 +1575,7 @@ async fn a_call_on_a_port_that_is_not_there_fails_at_once() {
         .expect("Failed should arrive at once")
         .unwrap()
         .expect("Failed");
-    let Some(usession::from_engine::Message::Failed(failed)) = first.message else {
+    let Some(packet_api::from_engine::Message::Failed(failed)) = first.message else {
         panic!("expected Failed, got {:?}", first.message);
     };
     assert_eq!(failed.reason, FailureReason::NoSuchPort as i32);
@@ -1594,7 +1594,7 @@ async fn a_listen_on_a_port_this_engine_does_not_offer_is_refused() {
         ),
     ] {
         let mut request = ax25_listen("NJ7P");
-        if let Some(usession::listen_request::Listen::Ax25(ref mut ax25)) = request.listen {
+        if let Some(packet_api::listen_request::Listen::Ax25(ref mut ax25)) = request.listen {
             ax25.ports = vec![bad.to_owned()];
         }
         let status = client.listen(request).await.unwrap_err();
@@ -1611,9 +1611,9 @@ async fn a_call_on_a_port_this_engine_does_not_offer_is_refused() {
     let mut client = client(&engine).await;
     let (to_engine, from_client) = tokio::sync::mpsc::channel(1);
     to_engine
-        .send(usession::Outbound {
-            message: Some(usession::outbound::Message::Endpoint(usession::Endpoint {
-                endpoint: Some(usession::endpoint::Endpoint::Ax25(usession::Ax25Endpoint {
+        .send(packet_api::Outbound {
+            message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
+                endpoint: Some(packet_api::endpoint::Endpoint::Ax25(packet_api::Ax25Endpoint {
                     dst: Some(wire_station(id("W1AW"))),
                     src: Some(wire_station(id("NJ7P"))),
                     via: vec![],
@@ -1624,12 +1624,12 @@ async fn a_call_on_a_port_this_engine_does_not_offer_is_refused() {
         .await
         .unwrap();
     let mut circuit = client
-        .connect(tokio_stream::wrappers::ReceiverStream::new(from_client))
+        .dial(tokio_stream::wrappers::ReceiverStream::new(from_client))
         .await
         .unwrap()
         .into_inner();
     let first = circuit.message().await.unwrap().expect("Failed");
-    let Some(usession::from_engine::Message::Failed(failed)) = first.message else {
+    let Some(packet_api::from_engine::Message::Failed(failed)) = first.message else {
         panic!("expected Failed, got {:?}", first.message);
     };
     assert_eq!(failed.reason, FailureReason::NoSuchPort as i32);
@@ -1655,7 +1655,7 @@ fn shutting_down_with_a_stalled_circuit_does_not_wait_for_the_link() {
         while tokio::time::timeout(
             Duration::from_millis(250),
             to_engine.send(Inbound {
-                message: Some(usession::inbound::Message::Data(chunk.clone())),
+                message: Some(packet_api::inbound::Message::Data(chunk.clone())),
             }),
         )
         .await
@@ -1689,10 +1689,10 @@ async fn a_client_hears_that_the_engine_is_shutting_down() {
         .expect("Close should arrive")
         .unwrap()
         .expect("Close, not the end of the stream");
-    let Some(usession::from_engine::Message::Close(close)) = last.message else {
+    let Some(packet_api::from_engine::Message::Close(close)) = last.message else {
         panic!("expected Close, got {:?}", last.message);
     };
-    assert_eq!(close.reason, usession::CloseReason::EngineShutdown as i32);
+    assert_eq!(close.reason, packet_api::CloseReason::EngineShutdown as i32);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1701,8 +1701,8 @@ async fn a_netrom_listener_is_reported_with_its_protocol_and_no_port() {
     let mut client = client(&engine).await;
     let listener = client
         .listen(ListenRequest {
-            listen: Some(usession::listen_request::Listen::Netrom(
-                usession::NetromListen {
+            listen: Some(packet_api::listen_request::Listen::Netrom(
+                packet_api::NetromListen {
                     station: Some(wire_station(id("NJ7P"))),
                     advertise: vec![],
                 },
@@ -1717,7 +1717,7 @@ async fn a_netrom_listener_is_reported_with_its_protocol_and_no_port() {
     assert_eq!(status.listeners.len(), 1);
     let l = &status.listeners[0];
     assert_eq!(l.listener, listener);
-    assert_eq!(l.protocol, usession::Protocol::Netrom as i32);
+    assert_eq!(l.protocol, packet_api::Protocol::Netrom as i32);
     assert_eq!(l.address, Some(wire_address(Address::Station(id("NJ7P")))));
     assert_eq!(
         l.ports,
@@ -1738,10 +1738,10 @@ fn serving_the_session_interface_says_the_address_it_bound() {
     std::thread::spawn(move || switch::run_management(&mgmt_rx, mgmt));
     let (_reporter, health) = tonic_health::server::health_reporter();
 
-    let asked = ukza::listen::Listen::Tcp("127.0.0.1:0".parse().unwrap());
+    let asked = packetd::listen::Listen::Tcp("127.0.0.1:0".parse().unwrap());
     let bound = serve(runtime.handle(), &asked, switch, None, None, health).unwrap();
 
-    let ukza::listen::Listen::Tcp(address) = bound else {
+    let packetd::listen::Listen::Tcp(address) = bound else {
         panic!("a TCP listen binds a TCP address, not {bound}");
     };
     assert_eq!(address.ip(), std::net::Ipv4Addr::LOCALHOST);
@@ -1777,18 +1777,18 @@ async fn a_telnet_or_ssh_listen_is_refused_as_usrvs_to_serve() {
     let engine = engine().await;
     let mut client = client(&engine).await;
     let address = || {
-        Some(usession::Socket {
+        Some(packet_api::Socket {
             address: "127.0.0.1:8010".into(),
         })
     };
     for listen in [
-        usession::listen_request::Listen::Telnet(usession::TelnetListen {
+        packet_api::listen_request::Listen::Telnet(packet_api::TelnetListen {
             address: address(),
             tls: None,
             srp: false,
             service: "telnet".to_owned(),
         }),
-        usession::listen_request::Listen::Ssh(usession::SshListen {
+        packet_api::listen_request::Listen::Ssh(packet_api::SshListen {
             address: address(),
             host_key: String::new(),
             service: "ssh".to_owned(),
@@ -1822,8 +1822,8 @@ async fn a_listen_for_a_protocol_the_engine_does_not_run_is_refused() {
     let mut client = client(&engine).await;
     let refused = client
         .listen(ListenRequest {
-            listen: Some(usession::listen_request::Listen::Netrom(
-                usession::NetromListen {
+            listen: Some(packet_api::listen_request::Listen::Netrom(
+                packet_api::NetromListen {
                     station: Some(wire_station(id("NJ7P"))),
                     advertise: std::vec![],
                 },
@@ -1840,11 +1840,11 @@ async fn a_listen_for_a_protocol_the_engine_does_not_run_is_refused() {
     // for a node with no NET/ROM (ukza-1nl.5).
     let refused = client
         .listen(ListenRequest {
-            listen: Some(usession::listen_request::Listen::Netrom(
-                usession::NetromListen {
+            listen: Some(packet_api::listen_request::Listen::Netrom(
+                packet_api::NetromListen {
                     station: Some(wire_station(id("NJ7P"))),
-                    advertise: std::vec![usession::Advertisement {
-                        alias: Some(usession::Alias {
+                    advertise: std::vec![packet_api::Advertisement {
+                        alias: Some(packet_api::Alias {
                             alias: "NODEA".into()
                         }),
                         quality: 200,
@@ -1859,8 +1859,8 @@ async fn a_listen_for_a_protocol_the_engine_does_not_run_is_refused() {
 
     let refused = client
         .listen(ListenRequest {
-            listen: Some(usession::listen_request::Listen::Rose(
-                usession::RoseListen { address: None },
+            listen: Some(packet_api::listen_request::Listen::Rose(
+                packet_api::RoseListen { address: None },
             )),
             backlog: None,
         })
@@ -1936,7 +1936,7 @@ async fn a_listen_takes_a_connection_the_backlog_had_no_room_for() {
     let (to_engine, from_client) = tokio::sync::mpsc::channel(4);
     to_engine
         .send(Inbound {
-            message: Some(usession::inbound::Message::Take(usession::Take {
+            message: Some(packet_api::inbound::Message::Take(packet_api::Take {
                 listener,
             })),
         })
@@ -1955,7 +1955,7 @@ async fn a_listen_takes_a_connection_the_backlog_had_no_room_for() {
         .expect("Established should arrive")
         .unwrap()
         .expect("Established");
-    let Some(usession::from_engine::Message::Established(established)) = first.message else {
+    let Some(packet_api::from_engine::Message::Established(established)) = first.message else {
         panic!("expected Established, got {:?}", first.message);
     };
     assert_eq!(
@@ -1971,8 +1971,8 @@ async fn a_rose_wildcard_listener_registers_and_arngll_has_no_connected_mode() {
     let mut client = client(&engine).await;
     client
         .listen(ListenRequest {
-            listen: Some(usession::listen_request::Listen::Rose(
-                usession::RoseListen { address: None },
+            listen: Some(packet_api::listen_request::Listen::Rose(
+                packet_api::RoseListen { address: None },
             )),
             backlog: None,
         })
@@ -1982,7 +1982,7 @@ async fn a_rose_wildcard_listener_registers_and_arngll_has_no_connected_mode() {
     assert_eq!(status.listeners.len(), 1);
     assert_eq!(
         status.listeners[0].protocol,
-        usession::Protocol::Rose as i32
+        packet_api::Protocol::Rose as i32
     );
     assert_eq!(
         status.listeners[0].address, None,
@@ -2005,11 +2005,11 @@ async fn a_netrom_circuit_between_two_nodes_is_learned_placed_accepted_and_spoke
     // A serves N7LEM over NET/ROM and advertises it as NODEA.
     let listener = on_a
         .listen(ListenRequest {
-            listen: Some(usession::listen_request::Listen::Netrom(
-                usession::NetromListen {
+            listen: Some(packet_api::listen_request::Listen::Netrom(
+                packet_api::NetromListen {
                     station: Some(wire_station(id("N7LEM"))),
-                    advertise: vec![usession::Advertisement {
-                        alias: Some(usession::Alias {
+                    advertise: vec![packet_api::Advertisement {
+                        alias: Some(packet_api::Alias {
                             alias: "NODEA".into(),
                         }),
                         quality: 255,
@@ -2049,10 +2049,10 @@ async fn a_netrom_circuit_between_two_nodes_is_learned_placed_accepted_and_spoke
 
     // B calls N7LEM over NET/ROM for VK2DOT-5.
     let (to_b, from_client) = tokio::sync::mpsc::channel(4);
-    to_b.send(usession::Outbound {
-        message: Some(usession::outbound::Message::Endpoint(usession::Endpoint {
-            endpoint: Some(usession::endpoint::Endpoint::Netrom(
-                usession::NetromEndpoint {
+    to_b.send(packet_api::Outbound {
+        message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
+            endpoint: Some(packet_api::endpoint::Endpoint::Netrom(
+                packet_api::NetromEndpoint {
                     dst: Some(wire_station(id("N7LEM"))),
                     user: Some(wire_station(id("VK2DOT-5"))),
                 },
@@ -2062,7 +2062,7 @@ async fn a_netrom_circuit_between_two_nodes_is_learned_placed_accepted_and_spoke
     .await
     .unwrap();
     let mut placed = on_b
-        .connect(tokio_stream::wrappers::ReceiverStream::new(from_client))
+        .dial(tokio_stream::wrappers::ReceiverStream::new(from_client))
         .await
         .unwrap()
         .into_inner();
@@ -2070,7 +2070,7 @@ async fn a_netrom_circuit_between_two_nodes_is_learned_placed_accepted_and_spoke
     // A takes it.
     let (to_a, from_a_client) = tokio::sync::mpsc::channel(4);
     to_a.send(Inbound {
-        message: Some(usession::inbound::Message::Take(usession::Take {
+        message: Some(packet_api::inbound::Message::Take(packet_api::Take {
             listener,
         })),
     })
@@ -2086,10 +2086,10 @@ async fn a_netrom_circuit_between_two_nodes_is_learned_placed_accepted_and_spoke
         .expect("the circuit should be taken")
         .unwrap()
         .expect("Established");
-    let Some(usession::from_engine::Message::Established(e)) = established_a.message else {
+    let Some(packet_api::from_engine::Message::Established(e)) = established_a.message else {
         panic!("expected Established on A, got {:?}", established_a.message);
     };
-    assert_eq!(e.protocol, usession::Protocol::Netrom as i32);
+    assert_eq!(e.protocol, packet_api::Protocol::Netrom as i32);
     assert_eq!(
         e.port.as_deref(),
         Some("vhf"),
@@ -2108,10 +2108,10 @@ async fn a_netrom_circuit_between_two_nodes_is_learned_placed_accepted_and_spoke
         .expect("the circuit should come up")
         .unwrap()
         .expect("Established");
-    let Some(usession::from_engine::Message::Established(e)) = established_b.message else {
+    let Some(packet_api::from_engine::Message::Established(e)) = established_b.message else {
         panic!("expected Established on B, got {:?}", established_b.message);
     };
-    assert_eq!(e.protocol, usession::Protocol::Netrom as i32);
+    assert_eq!(e.protocol, packet_api::Protocol::Netrom as i32);
     assert_eq!(
         e.port, None,
         "a circuit this node placed rides whatever link its next hop is on"
@@ -2123,8 +2123,8 @@ async fn a_netrom_circuit_between_two_nodes_is_learned_placed_accepted_and_spoke
     );
 
     // Data both ways.
-    to_b.send(usession::Outbound {
-        message: Some(usession::outbound::Message::Data(
+    to_b.send(packet_api::Outbound {
+        message: Some(packet_api::outbound::Message::Data(
             b"hello from B\r".to_vec(),
         )),
     })
@@ -2137,12 +2137,12 @@ async fn a_netrom_circuit_between_two_nodes_is_learned_placed_accepted_and_spoke
         .expect("Data");
     assert_eq!(
         heard.message,
-        Some(usession::from_engine::Message::Data(
+        Some(packet_api::from_engine::Message::Data(
             b"hello from B\r".to_vec()
         ))
     );
     to_a.send(Inbound {
-        message: Some(usession::inbound::Message::Data(b"hi from A\r".to_vec())),
+        message: Some(packet_api::inbound::Message::Data(b"hi from A\r".to_vec())),
     })
     .await
     .unwrap();
@@ -2153,7 +2153,7 @@ async fn a_netrom_circuit_between_two_nodes_is_learned_placed_accepted_and_spoke
         .expect("Data");
     assert_eq!(
         heard.message,
-        Some(usession::from_engine::Message::Data(
+        Some(packet_api::from_engine::Message::Data(
             b"hi from A\r".to_vec()
         ))
     );
@@ -2164,15 +2164,15 @@ async fn a_netrom_circuit_between_two_nodes_is_learned_placed_accepted_and_spoke
     assert_eq!(status.circuits.len(), 1);
     assert_eq!(
         status.circuits[0].protocol,
-        usession::Protocol::Netrom as i32
+        packet_api::Protocol::Netrom as i32
     );
     assert_eq!(status.circuits[0].port.as_deref(), Some("vhf"));
     assert!(status.circuits[0].inbound);
 
     // B hangs up; A hears the close.
-    to_b.send(usession::Outbound {
-        message: Some(usession::outbound::Message::Disconnect(
-            usession::Disconnect {},
+    to_b.send(packet_api::Outbound {
+        message: Some(packet_api::outbound::Message::Disconnect(
+            packet_api::Disconnect {},
         )),
     })
     .await
@@ -2182,10 +2182,10 @@ async fn a_netrom_circuit_between_two_nodes_is_learned_placed_accepted_and_spoke
         .expect("A should hear the close")
         .unwrap()
         .expect("Close");
-    let Some(usession::from_engine::Message::Close(close)) = last.message else {
+    let Some(packet_api::from_engine::Message::Close(close)) = last.message else {
         panic!("expected Close on A, got {:?}", last.message);
     };
-    assert_eq!(close.reason, usession::CloseReason::Normal as i32);
+    assert_eq!(close.reason, packet_api::CloseReason::Normal as i32);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2296,11 +2296,11 @@ async fn a_netrom_call_to_an_alias_reaches_the_application_advertised_under_it()
     // A's chat answers on N7LEM-2, advertised as LEMCHT.
     let listener = on_a
         .listen(ListenRequest {
-            listen: Some(usession::listen_request::Listen::Netrom(
-                usession::NetromListen {
+            listen: Some(packet_api::listen_request::Listen::Netrom(
+                packet_api::NetromListen {
                     station: Some(wire_station(id("N7LEM-2"))),
-                    advertise: vec![usession::Advertisement {
-                        alias: Some(usession::Alias {
+                    advertise: vec![packet_api::Advertisement {
+                        alias: Some(packet_api::Alias {
                             alias: "LEMCHT".into(),
                         }),
                         quality: 255,
@@ -2331,10 +2331,10 @@ async fn a_netrom_call_to_an_alias_reaches_the_application_advertised_under_it()
 
     // B calls the alias; the circuit reaches N7LEM-2.
     let (to_b, from_client) = tokio::sync::mpsc::channel(4);
-    to_b.send(usession::Outbound {
-        message: Some(usession::outbound::Message::Endpoint(usession::Endpoint {
-            endpoint: Some(usession::endpoint::Endpoint::Netrom(
-                usession::NetromEndpoint {
+    to_b.send(packet_api::Outbound {
+        message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
+            endpoint: Some(packet_api::endpoint::Endpoint::Netrom(
+                packet_api::NetromEndpoint {
                     dst: Some(wire_station(id("LEMCHT"))),
                     user: Some(wire_station(id("VK2DOT-5"))),
                 },
@@ -2344,13 +2344,13 @@ async fn a_netrom_call_to_an_alias_reaches_the_application_advertised_under_it()
     .await
     .unwrap();
     let mut placed = on_b
-        .connect(tokio_stream::wrappers::ReceiverStream::new(from_client))
+        .dial(tokio_stream::wrappers::ReceiverStream::new(from_client))
         .await
         .unwrap()
         .into_inner();
     let (to_a, from_a_client) = tokio::sync::mpsc::channel(4);
     to_a.send(Inbound {
-        message: Some(usession::inbound::Message::Take(usession::Take {
+        message: Some(packet_api::inbound::Message::Take(packet_api::Take {
             listener,
         })),
     })
@@ -2366,7 +2366,7 @@ async fn a_netrom_call_to_an_alias_reaches_the_application_advertised_under_it()
         .expect("the circuit should be taken")
         .unwrap()
         .expect("Established");
-    let Some(usession::from_engine::Message::Established(e)) = established_a.message else {
+    let Some(packet_api::from_engine::Message::Established(e)) = established_a.message else {
         panic!("expected Established on A, got {:?}", established_a.message);
     };
     assert_eq!(e.local, Some(wire_address(Address::Station(id("N7LEM-2")))));
@@ -2376,7 +2376,7 @@ async fn a_netrom_call_to_an_alias_reaches_the_application_advertised_under_it()
         .expect("the circuit should come up")
         .unwrap()
         .expect("Established");
-    let Some(usession::from_engine::Message::Established(e)) = established_b.message else {
+    let Some(packet_api::from_engine::Message::Established(e)) = established_b.message else {
         panic!("expected Established on B, got {:?}", established_b.message);
     };
     assert_eq!(e.remote, Some(wire_address(Address::Station(id("LEMCHT")))));
@@ -2413,8 +2413,8 @@ async fn a_rose_call_between_two_nodes_is_restarted_placed_taken_and_spoken_on()
     // A serves its address over ROSE.
     let listener = on_a
         .listen(ListenRequest {
-            listen: Some(usession::listen_request::Listen::Rose(
-                usession::RoseListen { address: None },
+            listen: Some(packet_api::listen_request::Listen::Rose(
+                packet_api::RoseListen { address: None },
             )),
             backlog: None,
         })
@@ -2425,10 +2425,10 @@ async fn a_rose_call_between_two_nodes_is_restarted_placed_taken_and_spoken_on()
 
     // B calls N7LEM-9 at A's address for VK2DOT-5.
     let (to_b, from_client) = tokio::sync::mpsc::channel(4);
-    to_b.send(usession::Outbound {
-        message: Some(usession::outbound::Message::Endpoint(usession::Endpoint {
-            endpoint: Some(usession::endpoint::Endpoint::Rose(usession::RoseEndpoint {
-                dst: Some(usession::X121 {
+    to_b.send(packet_api::Outbound {
+        message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
+            endpoint: Some(packet_api::endpoint::Endpoint::Rose(packet_api::RoseEndpoint {
+                dst: Some(packet_api::X121 {
                     address: "2080000001".into(),
                 }),
                 user: Some(wire_station(id("VK2DOT-5"))),
@@ -2439,7 +2439,7 @@ async fn a_rose_call_between_two_nodes_is_restarted_placed_taken_and_spoken_on()
     .await
     .unwrap();
     let mut placed = on_b
-        .connect(tokio_stream::wrappers::ReceiverStream::new(from_client))
+        .dial(tokio_stream::wrappers::ReceiverStream::new(from_client))
         .await
         .unwrap()
         .into_inner();
@@ -2447,7 +2447,7 @@ async fn a_rose_call_between_two_nodes_is_restarted_placed_taken_and_spoken_on()
     // A takes it.
     let (to_a, from_a_client) = tokio::sync::mpsc::channel(4);
     to_a.send(Inbound {
-        message: Some(usession::inbound::Message::Take(usession::Take {
+        message: Some(packet_api::inbound::Message::Take(packet_api::Take {
             listener,
         })),
     })
@@ -2463,18 +2463,18 @@ async fn a_rose_call_between_two_nodes_is_restarted_placed_taken_and_spoken_on()
         .expect("the call should be taken")
         .unwrap()
         .expect("Established");
-    let Some(usession::from_engine::Message::Established(e)) = established_a.message else {
+    let Some(packet_api::from_engine::Message::Established(e)) = established_a.message else {
         panic!("expected Established on A, got {:?}", established_a.message);
     };
-    assert_eq!(e.protocol, usession::Protocol::Rose as i32);
+    assert_eq!(e.protocol, packet_api::Protocol::Rose as i32);
     assert_eq!(
         e.port.as_deref(),
         Some("vhf"),
         "a ROSE call came over a link on a port, like any other"
     );
     let x121 = |digits: &str| {
-        Some(usession::Address {
-            address: Some(usession::address::Address::X121(usession::X121 {
+        Some(packet_api::Address {
+            address: Some(packet_api::address::Address::X121(packet_api::X121 {
                 address: digits.into(),
             })),
         })
@@ -2497,10 +2497,10 @@ async fn a_rose_call_between_two_nodes_is_restarted_placed_taken_and_spoken_on()
         .expect("the call should come up")
         .unwrap()
         .expect("Established");
-    let Some(usession::from_engine::Message::Established(e)) = established_b.message else {
+    let Some(packet_api::from_engine::Message::Established(e)) = established_b.message else {
         panic!("expected Established on B, got {:?}", established_b.message);
     };
-    assert_eq!(e.protocol, usession::Protocol::Rose as i32);
+    assert_eq!(e.protocol, packet_api::Protocol::Rose as i32);
     assert_eq!(e.remote, x121("2080000001"));
     assert_eq!(
         e.local,
@@ -2508,8 +2508,8 @@ async fn a_rose_call_between_two_nodes_is_restarted_placed_taken_and_spoken_on()
     );
 
     // Data both ways.
-    to_b.send(usession::Outbound {
-        message: Some(usession::outbound::Message::Data(
+    to_b.send(packet_api::Outbound {
+        message: Some(packet_api::outbound::Message::Data(
             b"hello from B\r".to_vec(),
         )),
     })
@@ -2522,12 +2522,12 @@ async fn a_rose_call_between_two_nodes_is_restarted_placed_taken_and_spoken_on()
         .expect("Data");
     assert_eq!(
         heard.message,
-        Some(usession::from_engine::Message::Data(
+        Some(packet_api::from_engine::Message::Data(
             b"hello from B\r".to_vec()
         ))
     );
     to_a.send(Inbound {
-        message: Some(usession::inbound::Message::Data(b"hi from A\r".to_vec())),
+        message: Some(packet_api::inbound::Message::Data(b"hi from A\r".to_vec())),
     })
     .await
     .unwrap();
@@ -2538,7 +2538,7 @@ async fn a_rose_call_between_two_nodes_is_restarted_placed_taken_and_spoken_on()
         .expect("Data");
     assert_eq!(
         heard.message,
-        Some(usession::from_engine::Message::Data(
+        Some(packet_api::from_engine::Message::Data(
             b"hi from A\r".to_vec()
         ))
     );
@@ -2553,7 +2553,7 @@ async fn a_rose_call_between_two_nodes_is_restarted_placed_taken_and_spoken_on()
     assert!(
         matches!(
             closed.message,
-            Some(usession::from_engine::Message::Close(_))
+            Some(packet_api::from_engine::Message::Close(_))
         ),
         "expected Close on A, got {:?}",
         closed.message
@@ -2565,10 +2565,10 @@ async fn a_rose_call_to_an_address_nobody_routes_fails_as_no_route() {
     let a = rose_engine("N7LEM", "2080000001", vec![]).await;
     let mut on_a = client(&a).await;
     let (to_a, from_client) = tokio::sync::mpsc::channel(4);
-    to_a.send(usession::Outbound {
-        message: Some(usession::outbound::Message::Endpoint(usession::Endpoint {
-            endpoint: Some(usession::endpoint::Endpoint::Rose(usession::RoseEndpoint {
-                dst: Some(usession::X121 {
+    to_a.send(packet_api::Outbound {
+        message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
+            endpoint: Some(packet_api::endpoint::Endpoint::Rose(packet_api::RoseEndpoint {
+                dst: Some(packet_api::X121 {
                     address: "3020000001".into(),
                 }),
                 user: Some(wire_station(id("N7LEM-5"))),
@@ -2579,7 +2579,7 @@ async fn a_rose_call_to_an_address_nobody_routes_fails_as_no_route() {
     .await
     .unwrap();
     let mut placed = on_a
-        .connect(tokio_stream::wrappers::ReceiverStream::new(from_client))
+        .dial(tokio_stream::wrappers::ReceiverStream::new(from_client))
         .await
         .unwrap()
         .into_inner();
@@ -2588,7 +2588,7 @@ async fn a_rose_call_to_an_address_nobody_routes_fails_as_no_route() {
         .expect("an answer")
         .unwrap()
         .expect("Failed");
-    let Some(usession::from_engine::Message::Failed(f)) = first.message else {
+    let Some(packet_api::from_engine::Message::Failed(f)) = first.message else {
         panic!("expected Failed, got {:?}", first.message);
     };
     assert_eq!(f.reason, FailureReason::NoRoute as i32);
@@ -2600,10 +2600,10 @@ async fn a_netrom_call_to_a_node_nobody_has_heard_of_fails_as_no_route() {
     let a = netrom_engine("N7LEM").await;
     let mut on_a = client(&a).await;
     let (to_a, from_client) = tokio::sync::mpsc::channel(1);
-    to_a.send(usession::Outbound {
-        message: Some(usession::outbound::Message::Endpoint(usession::Endpoint {
-            endpoint: Some(usession::endpoint::Endpoint::Netrom(
-                usession::NetromEndpoint {
+    to_a.send(packet_api::Outbound {
+        message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
+            endpoint: Some(packet_api::endpoint::Endpoint::Netrom(
+                packet_api::NetromEndpoint {
                     dst: Some(wire_station(id("NOBODY"))),
                     user: Some(wire_station(id("N7LEM-1"))),
                 },
@@ -2613,7 +2613,7 @@ async fn a_netrom_call_to_a_node_nobody_has_heard_of_fails_as_no_route() {
     .await
     .unwrap();
     let mut circuit = on_a
-        .connect(tokio_stream::wrappers::ReceiverStream::new(from_client))
+        .dial(tokio_stream::wrappers::ReceiverStream::new(from_client))
         .await
         .unwrap()
         .into_inner();
@@ -2622,7 +2622,7 @@ async fn a_netrom_call_to_a_node_nobody_has_heard_of_fails_as_no_route() {
         .expect("Failed should arrive at once")
         .unwrap()
         .expect("Failed");
-    let Some(usession::from_engine::Message::Failed(failed)) = first.message else {
+    let Some(packet_api::from_engine::Message::Failed(failed)) = first.message else {
         panic!("expected Failed, got {:?}", first.message);
     };
     assert_eq!(failed.reason, FailureReason::NoRoute as i32);
@@ -2633,7 +2633,7 @@ async fn a_netrom_call_to_a_node_nobody_has_heard_of_fails_as_no_route() {
 }
 
 async fn hearing(
-    client: &mut SessionsClient<tonic::transport::Channel>,
+    client: &mut PacketClient<tonic::transport::Channel>,
     protocols: Vec<i32>,
 ) -> tonic::Streaming<Message> {
     client
@@ -2657,7 +2657,7 @@ async fn next_message(heard: &mut tonic::Streaming<Message>) -> Message {
 /// The engine's status once `ready` says so, asked for every few
 /// milliseconds; a status that never satisfies it is the failure.
 async fn status_when(
-    client: &mut SessionsClient<tonic::transport::Channel>,
+    client: &mut PacketClient<tonic::transport::Channel>,
     ready: impl Fn(&StatusReply) -> bool,
 ) -> StatusReply {
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -2693,8 +2693,8 @@ async fn a_ui_frame_heard_reaches_a_subscriber_whoever_it_is_for() {
     assert_eq!(message.port, "vhf");
     assert_eq!(
         message.addressing,
-        Some(usession::message::Addressing::Ax25(
-            usession::Ax25Datagram {
+        Some(packet_api::message::Addressing::Ax25(
+            packet_api::Ax25Datagram {
                 src: Some(wire_station(id("N7LEM"))),
                 dst: Some(wire_station(id("APRS"))),
                 via: vec![wire_station(id("WIDE1-1"))],
@@ -2712,8 +2712,8 @@ async fn a_ui_frame_heard_reaches_a_subscriber_whoever_it_is_for() {
     let message = next_message(&mut heard).await;
     assert_eq!(
         message.addressing,
-        Some(usession::message::Addressing::Ax25(
-            usession::Ax25Datagram {
+        Some(packet_api::message::Addressing::Ax25(
+            packet_api::Ax25Datagram {
                 src: Some(wire_station(id("N7LEM"))),
                 dst: Some(wire_station(id("NODES"))),
                 via: vec![],
@@ -2731,8 +2731,8 @@ async fn send_msg_transmits_a_ui_frame_from_an_address_the_port_answers_to() {
     client
         .send_msg(SendMsgRequest {
             port: "vhf".to_owned(),
-            addressing: Some(usession::send_msg_request::Addressing::Ax25(
-                usession::Ax25Datagram {
+            addressing: Some(packet_api::send_msg_request::Addressing::Ax25(
+                packet_api::Ax25Datagram {
                     src: Some(wire_station(id("NJ7P"))),
                     dst: Some(wire_station(id("CQ"))),
                     via: vec![wire_station(id("WIDE1-1"))],
@@ -2764,8 +2764,8 @@ async fn send_msg_transmits_a_ui_frame_from_an_address_the_port_answers_to() {
     client
         .send_msg(SendMsgRequest {
             port: "vhf".to_owned(),
-            addressing: Some(usession::send_msg_request::Addressing::Ax25(
-                usession::Ax25Datagram {
+            addressing: Some(packet_api::send_msg_request::Addressing::Ax25(
+                packet_api::Ax25Datagram {
                     src: Some(wire_station(id("NJ7P"))),
                     dst: Some(wire_station(id("NODES"))),
                     via: vec![],
@@ -2788,8 +2788,8 @@ async fn send_msg_transmits_a_ui_frame_from_an_address_the_port_answers_to() {
     let not_a_byte = client
         .send_msg(SendMsgRequest {
             port: "vhf".to_owned(),
-            addressing: Some(usession::send_msg_request::Addressing::Ax25(
-                usession::Ax25Datagram {
+            addressing: Some(packet_api::send_msg_request::Addressing::Ax25(
+                packet_api::Ax25Datagram {
                     src: Some(wire_station(id("NJ7P"))),
                     dst: Some(wire_station(id("CQ"))),
                     via: vec![],
@@ -2807,8 +2807,8 @@ async fn send_msg_transmits_a_ui_frame_from_an_address_the_port_answers_to() {
     let refused = client
         .send_msg(SendMsgRequest {
             port: "vhf".to_owned(),
-            addressing: Some(usession::send_msg_request::Addressing::Ax25(
-                usession::Ax25Datagram {
+            addressing: Some(packet_api::send_msg_request::Addressing::Ax25(
+                packet_api::Ax25Datagram {
                     src: Some(wire_station(id("K7ABC"))),
                     dst: Some(wire_station(id("CQ"))),
                     via: vec![],
@@ -2830,8 +2830,8 @@ async fn send_msg_transmits_a_ui_frame_from_an_address_the_port_answers_to() {
     let no_port = client
         .send_msg(SendMsgRequest {
             port: "uhf".to_owned(),
-            addressing: Some(usession::send_msg_request::Addressing::Ax25(
-                usession::Ax25Datagram {
+            addressing: Some(packet_api::send_msg_request::Addressing::Ax25(
+                packet_api::Ax25Datagram {
                     src: Some(wire_station(id("NJ7P"))),
                     dst: Some(wire_station(id("CQ"))),
                     via: vec![],
@@ -2854,7 +2854,7 @@ async fn send_msg_transmits_a_ui_frame_from_an_address_the_port_answers_to() {
 async fn an_arngll_message_for_this_station_reaches_a_subscriber_and_one_is_sent() {
     let engine = engine().await;
     let mut client = client(&engine).await;
-    let mut heard = hearing(&mut client, vec![usession::Datagram::Arngll as i32]).await;
+    let mut heard = hearing(&mut client, vec![packet_api::Datagram::Arngll as i32]).await;
 
     // A UI frame is not what this subscriber asked for.
     let ui = protocol::ax25::Frame::ui(id("APRS"), id("N7LEM"), &[], Pid::NoLayer3, b"x");
@@ -2867,16 +2867,16 @@ async fn an_arngll_message_for_this_station_reaches_a_subscriber_and_one_is_sent
     let message = next_message(&mut heard).await;
     assert_eq!(
         message.addressing,
-        Some(usession::message::Addressing::Arngll(
-            usession::ArngllDatagram {
-                src: Some(usession::HamAddress {
+        Some(packet_api::message::Addressing::Arngll(
+            packet_api::ArngllDatagram {
+                src: Some(packet_api::HamAddress {
                     address: "N7LEM".into()
                 }),
-                dst: Some(usession::HamAddress {
+                dst: Some(packet_api::HamAddress {
                     address: "NJ7P".into()
                 }),
                 relay: None,
-                direction: usession::Direction::Unspecified as i32,
+                direction: packet_api::Direction::Unspecified as i32,
             }
         ))
     );
@@ -2911,7 +2911,7 @@ async fn an_arngll_message_for_this_station_reaches_a_subscriber_and_one_is_sent
 async fn an_arngll_message_names_its_relay_and_a_send_may_ask_for_no_acknowledgment() {
     let engine = engine().await;
     let mut client = client(&engine).await;
-    let mut heard = hearing(&mut client, vec![usession::Datagram::Arngll as i32]).await;
+    let mut heard = hearing(&mut client, vec![packet_api::Datagram::Arngll as i32]).await;
     let us = HamAddr::try_from_callsign("NJ7P").unwrap();
     let them = HamAddr::try_from_callsign("N7LEM").unwrap();
     let relay = HamAddr::try_from_callsign("W1AW").unwrap();
@@ -2927,18 +2927,18 @@ async fn an_arngll_message_names_its_relay_and_a_send_may_ask_for_no_acknowledgm
     let message = next_message(&mut heard).await;
     assert_eq!(
         message.addressing,
-        Some(usession::message::Addressing::Arngll(
-            usession::ArngllDatagram {
-                src: Some(usession::HamAddress {
+        Some(packet_api::message::Addressing::Arngll(
+            packet_api::ArngllDatagram {
+                src: Some(packet_api::HamAddress {
                     address: "N7LEM".into()
                 }),
-                dst: Some(usession::HamAddress {
+                dst: Some(packet_api::HamAddress {
                     address: "NJ7P".into()
                 }),
-                relay: Some(usession::HamAddress {
+                relay: Some(packet_api::HamAddress {
                     address: "W1AW".into()
                 }),
-                direction: usession::Direction::Outbound as i32,
+                direction: packet_api::Direction::Outbound as i32,
             }
         ))
     );
@@ -2946,8 +2946,8 @@ async fn an_arngll_message_names_its_relay_and_a_send_may_ask_for_no_acknowledgm
     // Sent through the relay asking for no acknowledgment: once,
     // toward the relay, and the reply says nobody answered.
     let mut request = arngll_send("N7LEM", b"through");
-    if let Some(usession::send_msg_request::Addressing::Arngll(arngll)) = &mut request.addressing {
-        arngll.relay = Some(usession::HamAddress {
+    if let Some(packet_api::send_msg_request::Addressing::Arngll(arngll)) = &mut request.addressing {
+        arngll.relay = Some(packet_api::HamAddress {
             address: "W1AW".into(),
         });
     }
@@ -2984,16 +2984,16 @@ fn arngll_on_wire(
 fn arngll_send(dst: &str, payload: &[u8]) -> SendMsgRequest {
     SendMsgRequest {
         port: "vhf".to_owned(),
-        addressing: Some(usession::send_msg_request::Addressing::Arngll(
-            usession::ArngllDatagram {
-                src: Some(usession::HamAddress {
+        addressing: Some(packet_api::send_msg_request::Addressing::Arngll(
+            packet_api::ArngllDatagram {
+                src: Some(packet_api::HamAddress {
                     address: "NJ7P".into(),
                 }),
-                dst: Some(usession::HamAddress {
+                dst: Some(packet_api::HamAddress {
                     address: dst.into(),
                 }),
                 relay: None,
-                direction: usession::Direction::Unspecified as i32,
+                direction: packet_api::Direction::Unspecified as i32,
             },
         )),
         payload: payload.to_vec(),
@@ -3087,7 +3087,7 @@ async fn a_secured_port_hears_and_acknowledges_what_opens_once_and_nothing_unsec
     )
     .unwrap();
     let mut client = client(&engine).await;
-    let mut heard = hearing(&mut client, vec![usession::Datagram::Arngll as i32]).await;
+    let mut heard = hearing(&mut client, vec![packet_api::Datagram::Arngll as i32]).await;
     let us = HamAddr::try_from_callsign("NJ7P").unwrap();
     let them = HamAddr::try_from_callsign("N7LEM").unwrap();
     let to_us = protocol::arngll::FrameInfo::data(us, them, None).with_ack_requested(true);
@@ -3181,8 +3181,8 @@ async fn an_ack_in_another_stations_name_does_not_acknowledge_a_send() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_send_through_a_relay_is_acknowledged_in_its_destinations_name() {
     let mut request = arngll_send("N7LEM", b"through");
-    if let Some(usession::send_msg_request::Addressing::Arngll(arngll)) = &mut request.addressing {
-        arngll.relay = Some(usession::HamAddress {
+    if let Some(packet_api::send_msg_request::Addressing::Arngll(arngll)) = &mut request.addressing {
+        arngll.relay = Some(packet_api::HamAddress {
             address: "W1AW".into(),
         });
     }
@@ -3459,7 +3459,7 @@ async fn a_watcher_sees_frames_received_and_transmitted_and_stations_heard() {
     let engine = engine().await;
     let mut client = client(&engine).await;
     let mut watching = client
-        .monitor(usession::MonitorRequest {
+        .monitor(packet_api::MonitorRequest {
             heard: true,
             frames: true,
             ports: vec!["vhf".to_owned()],
@@ -3489,18 +3489,18 @@ async fn a_watcher_sees_frames_received_and_transmitted_and_stations_heard() {
         .expect("an event");
     assert_eq!(
         event.event,
-        Some(usession::event::Event::Frame(usession::MonitoredFrame {
+        Some(packet_api::event::Event::Frame(packet_api::MonitoredFrame {
             port: "vhf".to_owned(),
             src: Some(wire_station(id("N7LEM"))),
             dst: Some(wire_station(id("APRS"))),
             via: vec![wire_station(id("WIDE1-1"))],
             frame: raw.to_vec(),
             at_unix_ms: match &event.event {
-                Some(usession::event::Event::Frame(f)) => f.at_unix_ms,
+                Some(packet_api::event::Event::Frame(f)) => f.at_unix_ms,
                 _ => 0,
             },
             transmitted: false,
-            protocol: usession::FrameProtocol::Ax25 as i32,
+            protocol: packet_api::FrameProtocol::Ax25 as i32,
         }))
     );
     let event = tokio::time::timeout(Duration::from_secs(5), watching.message())
@@ -3508,7 +3508,7 @@ async fn a_watcher_sees_frames_received_and_transmitted_and_stations_heard() {
         .expect("the station should be reported heard")
         .unwrap()
         .expect("an event");
-    let Some(usession::event::Event::Heard(h)) = event.event else {
+    let Some(packet_api::event::Event::Heard(h)) = event.event else {
         panic!("expected Heard, got {:?}", event.event);
     };
     assert_eq!(h.station, Some(wire_station(id("N7LEM"))));
@@ -3519,8 +3519,8 @@ async fn a_watcher_sees_frames_received_and_transmitted_and_stations_heard() {
     client
         .send_msg(SendMsgRequest {
             port: "vhf".to_owned(),
-            addressing: Some(usession::send_msg_request::Addressing::Ax25(
-                usession::Ax25Datagram {
+            addressing: Some(packet_api::send_msg_request::Addressing::Ax25(
+                packet_api::Ax25Datagram {
                     src: Some(wire_station(id("NJ7P"))),
                     dst: Some(wire_station(id("CQ"))),
                     via: vec![],
@@ -3537,7 +3537,7 @@ async fn a_watcher_sees_frames_received_and_transmitted_and_stations_heard() {
         .expect("the transmitted frame should be reported")
         .unwrap()
         .expect("an event");
-    let Some(usession::event::Event::Frame(f)) = event.event else {
+    let Some(packet_api::event::Event::Frame(f)) = event.event else {
         panic!("expected Frame, got {:?}", event.event);
     };
     assert!(f.transmitted);
@@ -3554,7 +3554,7 @@ async fn a_watcher_filtered_to_a_station_sees_only_that_stations_frames() {
     let engine = engine().await;
     let mut client = client(&engine).await;
     let mut watching = client
-        .monitor(usession::MonitorRequest {
+        .monitor(packet_api::MonitorRequest {
             heard: false,
             frames: true,
             ports: vec![],
@@ -3574,7 +3574,7 @@ async fn a_watcher_filtered_to_a_station_sees_only_that_stations_frames() {
         .expect("the frame to W1AW should be reported")
         .unwrap()
         .expect("an event");
-    let Some(usession::event::Event::Frame(f)) = event.event else {
+    let Some(packet_api::event::Event::Frame(f)) = event.event else {
         panic!("expected Frame, got {:?}", event.event);
     };
     assert_eq!(
@@ -3638,7 +3638,7 @@ async fn an_accept_that_is_given_up_leaves_the_next_call_for_the_next_accept() {
     let (to_engine, from_client) = tokio::sync::mpsc::channel(1);
     to_engine
         .send(Inbound {
-            message: Some(usession::inbound::Message::Take(usession::Take {
+            message: Some(packet_api::inbound::Message::Take(packet_api::Take {
                 listener,
             })),
         })
@@ -3686,7 +3686,7 @@ async fn an_accept_that_is_given_up_leaves_the_next_call_for_the_next_accept() {
     let (to_engine, from_client) = tokio::sync::mpsc::channel(1);
     to_engine
         .send(Inbound {
-            message: Some(usession::inbound::Message::Take(usession::Take {
+            message: Some(packet_api::inbound::Message::Take(packet_api::Take {
                 listener,
             })),
         })
@@ -3708,7 +3708,7 @@ async fn an_accept_that_is_given_up_leaves_the_next_call_for_the_next_accept() {
     assert!(
         matches!(
             first.message,
-            Some(usession::from_engine::Message::Established(_))
+            Some(packet_api::from_engine::Message::Established(_))
         ),
         "expected Established, got {:?}",
         first.message
@@ -3723,7 +3723,7 @@ async fn accepting_on_a_listener_that_does_not_exist_fails_as_no_such_listener()
     let (to_engine, from_client) = tokio::sync::mpsc::channel(4);
     to_engine
         .send(Inbound {
-            message: Some(usession::inbound::Message::Take(usession::Take {
+            message: Some(packet_api::inbound::Message::Take(packet_api::Take {
                 listener: 999,
             })),
         })
@@ -3742,7 +3742,7 @@ async fn accepting_on_a_listener_that_does_not_exist_fails_as_no_such_listener()
         .expect("Failed should arrive at once")
         .unwrap()
         .expect("Failed");
-    let Some(usession::from_engine::Message::Failed(failed)) = first.message else {
+    let Some(packet_api::from_engine::Message::Failed(failed)) = first.message else {
         panic!("expected Failed, got {:?}", first.message);
     };
     assert_eq!(failed.reason, FailureReason::NoSuchListener as i32);
@@ -3755,10 +3755,10 @@ async fn a_call_on_a_protocol_the_engine_does_not_speak_fails_as_not_supported()
     let mut client = client(&engine).await;
     let (_to_engine, from_client) = tokio::sync::mpsc::channel(1);
     _to_engine
-        .send(usession::Outbound {
-            message: Some(usession::outbound::Message::Endpoint(usession::Endpoint {
-                endpoint: Some(usession::endpoint::Endpoint::Netrom(
-                    usession::NetromEndpoint {
+        .send(packet_api::Outbound {
+            message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
+                endpoint: Some(packet_api::endpoint::Endpoint::Netrom(
+                    packet_api::NetromEndpoint {
                         dst: Some(wire_station(id("W1AW"))),
                         user: Some(wire_station(id("N7LEM"))),
                     },
@@ -3768,7 +3768,7 @@ async fn a_call_on_a_protocol_the_engine_does_not_speak_fails_as_not_supported()
         .await
         .unwrap();
     let mut circuit = client
-        .connect(tokio_stream::wrappers::ReceiverStream::new(from_client))
+        .dial(tokio_stream::wrappers::ReceiverStream::new(from_client))
         .await
         .unwrap()
         .into_inner();
@@ -3777,7 +3777,7 @@ async fn a_call_on_a_protocol_the_engine_does_not_speak_fails_as_not_supported()
         .expect("Failed should arrive at once")
         .unwrap()
         .expect("Failed");
-    let Some(usession::from_engine::Message::Failed(failed)) = first.message else {
+    let Some(packet_api::from_engine::Message::Failed(failed)) = first.message else {
         panic!("expected Failed, got {:?}", first.message);
     };
     assert_eq!(failed.reason, FailureReason::NotSupported as i32);
@@ -3827,7 +3827,7 @@ async fn a_call_the_peer_refuses_fails_as_refused() {
         .expect("Failed should arrive once the peer has refused")
         .unwrap()
         .expect("Failed");
-    let Some(usession::from_engine::Message::Failed(failed)) = first.message else {
+    let Some(packet_api::from_engine::Message::Failed(failed)) = first.message else {
         panic!("expected Failed, got {:?}", first.message);
     };
     assert_eq!(failed.reason, FailureReason::Refused as i32);
@@ -3848,7 +3848,7 @@ async fn a_call_to_a_station_already_linked_with_a_session_fails_as_already_link
         .expect("Failed should arrive at once")
         .unwrap()
         .expect("Failed");
-    let Some(usession::from_engine::Message::Failed(failed)) = first.message else {
+    let Some(packet_api::from_engine::Message::Failed(failed)) = first.message else {
         panic!("expected Failed, got {:?}", first.message);
     };
     assert_eq!(failed.reason, FailureReason::AlreadyLinked as i32);
@@ -3863,8 +3863,8 @@ async fn a_client_that_says_disconnect_hears_close() {
 
     to_engine
         .send(Inbound {
-            message: Some(usession::inbound::Message::Disconnect(
-                usession::Disconnect {},
+            message: Some(packet_api::inbound::Message::Disconnect(
+                packet_api::Disconnect {},
             )),
         })
         .await
@@ -3896,10 +3896,10 @@ async fn a_client_that_says_disconnect_hears_close() {
         .expect("Close should arrive")
         .unwrap()
         .expect("Close");
-    let Some(usession::from_engine::Message::Close(close)) = last.message else {
+    let Some(packet_api::from_engine::Message::Close(close)) = last.message else {
         panic!("expected Close, got {:?}", last.message);
     };
-    assert_eq!(close.reason, usession::CloseReason::Normal as i32);
+    assert_eq!(close.reason, packet_api::CloseReason::Normal as i32);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3911,7 +3911,7 @@ async fn the_ports_the_engine_offers_are_reported() {
     assert_eq!(
         ports.ports,
         [
-            usession::Port {
+            packet_api::Port {
                 name: "vhf".into(),
                 station: Some(wire_station(id("NJ7P"))),
                 modem: "tw".into(),
@@ -3920,7 +3920,7 @@ async fn the_ports_the_engine_offers_are_reported() {
             // The loopback is a port a caller reaches the station
             // over, so it is one the engine offers.  No modem and
             // no channel: nothing is transmitted on it.
-            usession::Port {
+            packet_api::Port {
                 name: "LOCAL".into(),
                 station: Some(wire_station(id("NJ7P"))),
                 modem: String::new(),

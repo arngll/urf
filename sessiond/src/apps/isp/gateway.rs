@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! ISP gateway runtime — spawns async tasks for POP3 polling and SMTP sending.
 //!

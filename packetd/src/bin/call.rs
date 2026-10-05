@@ -8,7 +8,7 @@
     clippy::struct_excessive_bools,
     clippy::needless_pass_by_value
 )]
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Place a call through a node's session interface.
 //!
@@ -30,10 +30,10 @@ use std::io::Write;
 use clap::Parser;
 use tokio_stream::StreamExt;
 
-use usession::sessions_client::SessionsClient;
+use packet_api::packet_client::PacketClient;
 
-use ukza::dial;
-use usession::{
+use packetd::dial;
+use packet_api::{
     Ax25Endpoint, Endpoint, Inp3Endpoint, NetromEndpoint, Outbound, RoseEndpoint, Station,
     endpoint, from_engine, outbound,
 };
@@ -131,7 +131,7 @@ struct Args {
 /// A station as the operator typed it, checked before it goes on
 /// the wire.
 fn station(text: &str) -> Result<Station, protocol::station::ParseError> {
-    Ok(ukza::wire_station(protocol::station::Id::try_from(text)?))
+    Ok(packetd::wire_station(protocol::station::Id::try_from(text)?))
 }
 
 /// The digipeaters as the operator typed them, in the order a frame
@@ -141,25 +141,25 @@ fn digipeaters(texts: &[String]) -> Result<Vec<Station>, protocol::station::Pars
 }
 
 /// An X.121 address as the operator typed it, ten digits.
-fn x121(text: &str) -> Result<usession::X121, protocol::rose::address::ParseError> {
+fn x121(text: &str) -> Result<packet_api::X121, protocol::rose::address::ParseError> {
     let address = protocol::rose::address::RoseAddress::parse_str(text)?;
-    Ok(usession::X121 {
+    Ok(packet_api::X121 {
         address: address.digits(),
     })
 }
 
 /// A HAM-64 address as the operator typed it, checked the same way.
-fn ham(text: &str) -> Result<usession::HamAddress, protocol::hamaddr::Error> {
+fn ham(text: &str) -> Result<packet_api::HamAddress, protocol::hamaddr::Error> {
     let address = protocol::hamaddr::HamAddr::try_from_callsign(text)?;
-    Ok(usession::HamAddress {
+    Ok(packet_api::HamAddress {
         address: address.to_callsign(),
     })
 }
 
 /// A datagram's addresses as text: who to whom, and by what.
-fn addressed(addressing: &usession::message::Addressing) -> String {
+fn addressed(addressing: &packet_api::message::Addressing) -> String {
     match addressing {
-        usession::message::Addressing::Ax25(ax25) => {
+        packet_api::message::Addressing::Ax25(ax25) => {
             let name = |s: &Option<Station>| match s {
                 Some(s) if s.ssid == 0 => s.callsign.clone(),
                 Some(s) => format!("{}-{}", s.callsign, s.ssid),
@@ -178,15 +178,15 @@ fn addressed(addressing: &usession::message::Addressing) -> String {
                 )
             }
         }
-        usession::message::Addressing::Arngll(arngll) => {
-            let name = |h: &Option<usession::HamAddress>| {
+        packet_api::message::Addressing::Arngll(arngll) => {
+            let name = |h: &Option<packet_api::HamAddress>| {
                 h.as_ref().map_or("?".to_owned(), |h| h.address.clone())
             };
             let relay = match (
                 &arngll.relay,
-                usession::Direction::try_from(arngll.direction),
+                packet_api::Direction::try_from(arngll.direction),
             ) {
-                (Some(relay), Ok(usession::Direction::Outbound)) => {
+                (Some(relay), Ok(packet_api::Direction::Outbound)) => {
                     format!(" via {} outbound", relay.address)
                 }
                 (Some(relay), _) => format!(" via {} inbound", relay.address),
@@ -216,7 +216,7 @@ enum Command {
     Msg {
         station: String,
         port: String,
-        addressing: usession::send_msg_request::Addressing,
+        addressing: packet_api::send_msg_request::Addressing,
         text: String,
         ack: Option<bool>,
         arngll: bool,
@@ -262,7 +262,7 @@ impl Args {
             };
             let addressing = match self.protocol {
                 Protocol::Ax25 => {
-                    usession::send_msg_request::Addressing::Ax25(usession::Ax25Datagram {
+                    packet_api::send_msg_request::Addressing::Ax25(packet_api::Ax25Datagram {
                         src: Some(station(&from)?),
                         dst: Some(station(&station_name)?),
                         via: digipeaters(&self.digipeaters)?,
@@ -270,11 +270,11 @@ impl Args {
                     })
                 }
                 Protocol::Arngll => {
-                    usession::send_msg_request::Addressing::Arngll(usession::ArngllDatagram {
+                    packet_api::send_msg_request::Addressing::Arngll(packet_api::ArngllDatagram {
                         src: Some(ham(&from)?),
                         dst: Some(ham(&station_name)?),
                         relay: self.relay.as_deref().map(ham).transpose()?,
-                        direction: usession::Direction::Unspecified as i32,
+                        direction: packet_api::Direction::Unspecified as i32,
                     })
                 }
                 Protocol::Netrom | Protocol::Inp3 | Protocol::Rose => {
@@ -292,8 +292,8 @@ impl Args {
         }
         if self.recv {
             let protocols = match self.protocol {
-                Protocol::Ax25 => vec![usession::Datagram::Ax25Ui as i32],
-                Protocol::Arngll => vec![usession::Datagram::Arngll as i32],
+                Protocol::Ax25 => vec![packet_api::Datagram::Ax25Ui as i32],
+                Protocol::Arngll => vec![packet_api::Datagram::Arngll as i32],
                 Protocol::Netrom | Protocol::Inp3 | Protocol::Rose => vec![],
             };
             return Ok(Command::Recv {
@@ -338,16 +338,16 @@ impl Args {
 
 /// Send one datagram and say what became of it.
 async fn send_msg(
-    sessions: &mut SessionsClient<tonic::transport::Channel>,
+    sessions: &mut PacketClient<tonic::transport::Channel>,
     station: &str,
     port: String,
-    addressing: usession::send_msg_request::Addressing,
+    addressing: packet_api::send_msg_request::Addressing,
     text: &str,
     ack: Option<bool>,
     arngll: bool,
 ) -> anyhow::Result<()> {
     match sessions
-        .send_msg(usession::SendMsgRequest {
+        .send_msg(packet_api::SendMsgRequest {
             port: port.clone(),
             addressing: Some(addressing),
             payload: text.as_bytes().to_vec(),
@@ -378,13 +378,13 @@ async fn send_msg(
 
 /// Print the datagrams the node hears until the timeout expires.
 async fn recv_msg(
-    sessions: &mut SessionsClient<tonic::transport::Channel>,
+    sessions: &mut PacketClient<tonic::transport::Channel>,
     protocols: Vec<i32>,
     ports: Vec<String>,
     seconds: u64,
 ) -> anyhow::Result<()> {
     let mut heard = sessions
-        .recv_msg(usession::RecvMsgRequest { protocols, ports })
+        .recv_msg(packet_api::RecvMsgRequest { protocols, ports })
         .await?
         .into_inner();
     eprintln!("listening for {seconds}s");
@@ -426,7 +426,7 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
-    let mut sessions = SessionsClient::new(dial::dial(&sessions_at).await?);
+    let mut sessions = PacketClient::new(dial::dial(&sessions_at).await?);
 
     match command {
         Command::Msg {
@@ -465,7 +465,7 @@ async fn main() -> anyhow::Result<()> {
 /// Place a call to `endpoint`, send `send` if there is one, and
 /// deliver what comes back for `seconds`.
 async fn call(
-    sessions: &mut SessionsClient<tonic::transport::Channel>,
+    sessions: &mut PacketClient<tonic::transport::Channel>,
     station_name: &str,
     endpoint: endpoint::Endpoint,
     send: Option<String>,
@@ -480,7 +480,7 @@ async fn call(
         })
         .await?;
     let mut circuit = sessions
-        .connect(tokio_stream::wrappers::ReceiverStream::new(from_us))
+        .dial(tokio_stream::wrappers::ReceiverStream::new(from_us))
         .await?
         .into_inner();
     answered(station_name, circuit.message().await?);
@@ -499,14 +499,14 @@ async fn call(
 /// What the node's first message says of the call: connected, or
 /// why not, in which case this is the end and the exit status says
 /// so.
-fn answered(station_name: &str, first: Option<usession::FromEngine>) {
+fn answered(station_name: &str, first: Option<packet_api::FromEngine>) {
     let Some(msg) = first else {
         eprintln!("the node closed the call without answering");
         std::process::exit(1);
     };
     match msg.message {
         Some(from_engine::Message::Established(e)) => {
-            let protocol = usession::Protocol::try_from(e.protocol).map_or_else(
+            let protocol = packet_api::Protocol::try_from(e.protocol).map_or_else(
                 |_| format!("protocol {}", e.protocol),
                 |p| p.as_str_name().to_owned(),
             );
@@ -516,7 +516,7 @@ fn answered(station_name: &str, first: Option<usession::FromEngine>) {
             );
         }
         Some(from_engine::Message::Failed(f)) => {
-            let reason = usession::FailureReason::try_from(f.reason).map_or_else(
+            let reason = packet_api::FailureReason::try_from(f.reason).map_or_else(
                 |_| format!("reason {}", f.reason),
                 |r| r.as_str_name().to_owned(),
             );
@@ -533,7 +533,7 @@ fn answered(station_name: &str, first: Option<usession::FromEngine>) {
 /// Deliver what comes back on `circuit` to stdout until the far end
 /// stops or `seconds` pass.
 async fn deliver(
-    circuit: &mut tonic::Streaming<usession::FromEngine>,
+    circuit: &mut tonic::Streaming<packet_api::FromEngine>,
     seconds: u64,
 ) -> anyhow::Result<()> {
     let deadline = tokio::time::sleep(std::time::Duration::from_secs(seconds));
@@ -552,7 +552,7 @@ async fn deliver(
                         out.flush()?;
                     }
                     Some(from_engine::Message::Close(c)) => {
-                        let reason = usession::CloseReason::try_from(c.reason)
+                        let reason = packet_api::CloseReason::try_from(c.reason)
                             .map_or_else(|_| format!("reason {}", c.reason), |r| r.as_str_name().to_owned());
                         eprintln!("\nthe call ended: {reason} {}", c.detail);
                         break;

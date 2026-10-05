@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Command definitions: one KDL `command` node per command, which
 //! declares its name with its least truncation, what it returns, its

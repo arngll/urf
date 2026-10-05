@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Hierarchical addresses: the areas an @BBS names, widest first.
 //!

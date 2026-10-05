@@ -1,0 +1,14 @@
+[package]
+name = "modem"
+version = "0.1.0"
+edition = "2024"
+license = "ISC"
+description = "urf modem gRPC API"
+
+[dependencies]
+tonic.workspace = true
+prost.workspace = true
+tonic-prost.workspace = true
+
+[build-dependencies]
+tonic-prost-build.workspace = true

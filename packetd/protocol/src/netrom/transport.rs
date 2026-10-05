@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The NET/ROM circuit: a connection between two nodes' users, above
 //! the network layer and below the session.

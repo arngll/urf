@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Housekeeping — age-based message expiry, purge, BID cleanup.
 //!

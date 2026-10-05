@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The client held to the session interface by a server that serves
 //! it.
@@ -15,9 +15,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use futures_util::{Stream, StreamExt};
 use tokio::sync::Notify;
 use tonic::{Request, Response, Status};
-use usession::sessions_server::{Sessions, SessionsServer};
-use usession::{
-    Address, Ax25Endpoint, Close, CloseListenerReply, CloseReason, Event, Failed, FailureReason,
+use packet_api::packet_server::{Packet, PacketServer};
+use packet_api::{
+    Address, Ax25Endpoint, Close, CloseReply, CloseReason, Event, Failed, FailureReason,
     FromEngine, Inp3Listen, ListenReply, Loss, LossReason, MonitorRequest, Port, PortsReply,
     Protocol, RecvMsgRequest, Reset, ResetReason, RoutesReply, RoutesRequest, SendMsgReply,
     Station, StatusReply, StatusRequest, endpoint, from_engine,
@@ -63,7 +63,7 @@ enum Heard {
     /// It registered a listener.
     Registered(Box<ListenRequest>),
     /// It dialled out.
-    Dialled(Box<usession::Endpoint>),
+    Dialled(Box<packet_api::Endpoint>),
     /// It took a circuit from a listener.
     Took(u64),
     /// It sent bytes on a circuit.
@@ -96,7 +96,7 @@ struct Double {
     routes: Mutex<RoutesReply>,
     status: Mutex<StatusReply>,
     monitored: Mutex<Vec<Event>>,
-    received: Mutex<Vec<usession::Message>>,
+    received: Mutex<Vec<packet_api::Message>>,
 }
 
 /// The engine's half of a circuit stream.
@@ -158,17 +158,17 @@ impl Double {
         self
     }
 
-    fn receiving(self: &Arc<Self>, messages: Vec<usession::Message>) -> &Arc<Self> {
+    fn receiving(self: &Arc<Self>, messages: Vec<packet_api::Message>) -> &Arc<Self> {
         *self.received.lock().unwrap() = messages;
         self
     }
 }
 
 #[tonic::async_trait]
-impl Sessions for Double {
+impl Packet for Double {
     type AcceptStream = Replies;
-    type ConnectStream = Replies;
-    type RecvMsgStream = Pin<Box<dyn Stream<Item = Result<usession::Message, Status>> + Send>>;
+    type DialStream = Replies;
+    type RecvMsgStream = Pin<Box<dyn Stream<Item = Result<packet_api::Message, Status>> + Send>>;
     type MonitorStream = Pin<Box<dyn Stream<Item = Result<Event, Status>> + Send>>;
 
     async fn listen(
@@ -181,10 +181,10 @@ impl Sessions for Double {
         }))
     }
 
-    async fn connect(
+    async fn dial(
         &self,
         request: Request<tonic::Streaming<Outbound>>,
-    ) -> Result<Response<Self::ConnectStream>, Status> {
+    ) -> Result<Response<Self::DialStream>, Status> {
         let mut from_client = request.into_inner();
         let first = from_client
             .message()
@@ -323,10 +323,10 @@ impl Sessions for Double {
         Ok(Response::new(PortsReply { ports: self.ports.clone() }))
     }
 
-    async fn close_listener(
+    async fn hangup(
         &self,
-        _: Request<CloseListenerRequest>,
-    ) -> Result<Response<CloseListenerReply>, Status> {
+        _: Request<CloseRequest>,
+    ) -> Result<Response<CloseReply>, Status> {
         Err(Status::unimplemented("the tests do not close listeners"))
     }
 
@@ -334,7 +334,7 @@ impl Sessions for Double {
         &self,
         _: Request<RecvMsgRequest>,
     ) -> Result<Response<Self::RecvMsgStream>, Status> {
-        let messages: Vec<Result<usession::Message, Status>> =
+        let messages: Vec<Result<packet_api::Message, Status>> =
             self.received.lock().unwrap().iter().cloned().map(Ok).collect();
         Ok(Response::new(Box::pin(
             futures_util::stream::iter(messages).chain(futures_util::stream::pending()),
@@ -463,7 +463,7 @@ async fn serve(double: Arc<Double>) -> config::tnc::Address {
     tokio::spawn(async move {
         let _ = tonic::transport::Server::builder()
             .initial_stream_window_size(ENGINE_WINDOW)
-            .add_service(SessionsServer::from_arc(double))
+            .add_service(PacketServer::from_arc(double))
             .serve_with_incoming(incoming)
             .await;
     });
@@ -482,7 +482,7 @@ fn wire(callsign: &str, ssid: u32) -> Station {
 
 /// The engine's spelling of a station, SSID and all.
 fn at(callsign: &str) -> Address {
-    Address { address: Some(usession::address::Address::Station((&id(callsign)).into())) }
+    Address { address: Some(packet_api::address::Address::Station((&id(callsign)).into())) }
 }
 
 fn established(local: &str, remote: &str, on: Option<&str>) -> Established {
@@ -723,7 +723,7 @@ async fn a_call_that_is_answered_moves_bytes_both_ways() {
     // everything the operator dialled.
     heard(
         &mut overheard,
-        &Heard::Dialled(Box::new(usession::Endpoint {
+        &Heard::Dialled(Box::new(packet_api::Endpoint {
             endpoint: Some(endpoint::Endpoint::Ax25(Ax25Endpoint {
                 dst: Some(wire("VK2DOT", 0)),
                 src: Some(wire("N7LEM", 0)),
@@ -918,11 +918,15 @@ async fn a_reader_that_stops_reading_stops_the_writer() {
         accepted += 1;
         assert!(accepted < 2048, "the writer never stopped: {accepted} KiB went out");
     }
+    // hyper holds one body chunk while it waits for window, and tonic
+    // fills that chunk with everything queued when hyper took it: a
+    // full queue's worth, before the queue fills again behind it.
     let window = ENGINE_WINDOW as usize / 1024;
     assert_eq!(
         accepted,
-        window + circuit::QUEUE,
-        "the engine's window is {window} KiB and the client queues {} more",
+        window + 2 * circuit::QUEUE,
+        "the engine's window is {window} KiB, hyper holds {} more, and the client queues {} more",
+        circuit::QUEUE,
         circuit::QUEUE
     );
 
@@ -951,11 +955,13 @@ async fn a_session_that_stops_reading_stops_the_engine() {
 
     tokio::time::sleep(Duration::from_millis(500)).await;
     let absorbed = talked.load(Ordering::Relaxed) as usize;
+    // As above: hyper holds one chunk of what the engine queued while
+    // it waits for window, and the engine's stream fills again behind it.
     let window = WINDOW as usize / 1024;
     assert_eq!(
         absorbed,
-        window + ENGINE_QUEUE,
-        "usrv's window is {window} KiB and the engine's stream holds {ENGINE_QUEUE} more"
+        window + 2 * ENGINE_QUEUE,
+        "usrv's window is {window} KiB, hyper holds {ENGINE_QUEUE} more, and the engine's stream holds {ENGINE_QUEUE} more"
     );
 
     for _ in 0..absorbed {
@@ -1004,7 +1010,7 @@ async fn the_routing_tables_are_read_from_the_engine() {
     let (double, _overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
     double.knowing(RoutesReply {
-        destinations: vec![usession::Destination {
+        destinations: vec![packet_api::Destination {
             station: Some(wire("VK3XYZ", 0)),
             alias: Some(Alias { alias: "MELB".to_owned() }),
             neighbor: Some(wire("VK2DOT", 2)),
@@ -1014,7 +1020,7 @@ async fn the_routing_tables_are_read_from_the_engine() {
             hops: None,
             rtt_ms: None,
         }],
-        neighbors: vec![usession::Neighbor {
+        neighbors: vec![packet_api::Neighbor {
             station: Some(wire("VK2DOT", 2)),
             port: "port1".to_owned(),
             quality: 192,
@@ -1049,7 +1055,7 @@ async fn the_engines_status_is_read_from_the_engine() {
     let (double, _overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
     double.reporting(StatusReply {
-        listeners: vec![usession::ListenerStatus {
+        listeners: vec![packet_api::ListenerStatus {
             listener: 1,
             protocol: Protocol::Ax25 as i32,
             address: Some(at("N7LEM")),
@@ -1057,7 +1063,7 @@ async fn the_engines_status_is_read_from_the_engine() {
             backlog: 4,
             pending: 0,
         }],
-        circuits: vec![usession::CircuitStatus {
+        circuits: vec![packet_api::CircuitStatus {
             circuit_id: 7,
             protocol: Protocol::Ax25 as i32,
             remote: Some(at("VK2DOT-2")),
@@ -1131,7 +1137,7 @@ async fn a_frame_the_engine_monitors_reaches_the_monitor() {
     let (double, _overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
     double.monitoring(vec![Event {
-        event: Some(event::Event::Frame(usession::MonitoredFrame {
+        event: Some(event::Event::Frame(packet_api::MonitoredFrame {
             port: "port1".to_owned(),
             src: Some(wire("VK2DOT", 0)),
             dst: Some(wire("N7LEM", 0)),
@@ -1139,7 +1145,7 @@ async fn a_frame_the_engine_monitors_reaches_the_monitor() {
             frame: vec![0x9c, 0x6e, 0x98, 0x8a, 0x9a, 0x40, 0x60],
             at_unix_ms: 1_800_000_000_500,
             transmitted: false,
-            protocol: usession::FrameProtocol::Ax25 as i32,
+            protocol: packet_api::FrameProtocol::Ax25 as i32,
         })),
     }]);
     let (monitor, mut heard_by_usrv) = broadcast::channel(16);
@@ -1165,9 +1171,9 @@ async fn a_frame_the_engine_monitors_reaches_the_monitor() {
 async fn a_datagram_the_engine_receives_reaches_a_subscriber() {
     let (double, _overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
-    double.receiving(vec![usession::Message {
+    double.receiving(vec![packet_api::Message {
         port: "port1".to_owned(),
-        addressing: Some(usession::message::Addressing::Ax25(Ax25Datagram {
+        addressing: Some(packet_api::message::Addressing::Ax25(Ax25Datagram {
             src: Some(wire("W1AW", 0)),
             dst: Some(wire("APRS", 0)),
             via: vec![wire("WIDE1", 1)],
@@ -1312,7 +1318,7 @@ async fn an_engine_lost_after_it_answered_is_tried_again_soonest() {
     let (double, _overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
     double.refusing_accepts(u64::MAX);
-    let sessions = SessionsClient::new(dial(&serve(double).await));
+    let sessions = PacketClient::new(dial(&serve(double).await));
     let mut backoff = Backoff::new(FIRST_RETRY, LONGEST_RETRY);
     backoff.next();
     backoff.next();
@@ -1333,7 +1339,7 @@ async fn an_engine_that_never_answers_is_tried_again_ever_later() {
     drop(nobody);
     let address =
         config::tnc::Address::parse(&format!("http://{address}")).expect("a well-formed address");
-    let sessions = SessionsClient::new(dial(&address));
+    let sessions = PacketClient::new(dial(&address));
     let mut backoff = Backoff::new(FIRST_RETRY, LONGEST_RETRY);
 
     let lost = attaching(sessions.clone(), &mut backoff).await;
@@ -1397,9 +1403,9 @@ fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
         ..ServicesConfig::default()
     });
     let telnet = |service: &str, address: &str, tls: Option<(&str, &str)>| ListenRequest {
-        listen: Some(listen_request::Listen::Telnet(usession::TelnetListen {
-            address: Some(usession::Socket { address: address.into() }),
-            tls: tls.map(|(cert, key)| usession::Tls { cert: cert.into(), key: key.into() }),
+        listen: Some(listen_request::Listen::Telnet(packet_api::TelnetListen {
+            address: Some(packet_api::Socket { address: address.into() }),
+            tls: tls.map(|(cert, key)| packet_api::Tls { cert: cert.into(), key: key.into() }),
             srp: true,
             service: service.to_owned(),
         })),
@@ -1418,8 +1424,8 @@ fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
             telnet("telnet", "[::]:8443", Some(("/etc/usrv/cert.pem", "/etc/usrv/key.pem"))),
             telnet("WX", "[::]:8023", None),
             ListenRequest {
-                listen: Some(listen_request::Listen::Ssh(usession::SshListen {
-                    address: Some(usession::Socket { address: "127.0.0.1:8022".into() }),
+                listen: Some(listen_request::Listen::Ssh(packet_api::SshListen {
+                    address: Some(packet_api::Socket { address: "127.0.0.1:8022".into() }),
                     host_key: "/etc/usrv/ssh_host_key".into(),
                     service: "ssh".to_owned(),
                 })),
@@ -1434,9 +1440,9 @@ fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
     assert_eq!(
         requests[0].request,
         ListenRequest {
-            listen: Some(listen_request::Listen::Telnet(usession::TelnetListen {
-                address: Some(usession::Socket { address: "127.0.0.1:8010".into() }),
-                tls: Some(usession::Tls { cert: String::new(), key: String::new() }),
+            listen: Some(listen_request::Listen::Telnet(packet_api::TelnetListen {
+                address: Some(packet_api::Socket { address: "127.0.0.1:8010".into() }),
+                tls: Some(packet_api::Tls { cert: String::new(), key: String::new() }),
                 srp: false,
                 service: "telnet".to_owned(),
             })),

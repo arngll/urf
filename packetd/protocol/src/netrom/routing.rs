@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The NET/ROM routing table: who our neighbors are, which nodes are
 //! reachable through them, and at what quality.

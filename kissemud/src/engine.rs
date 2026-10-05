@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The engine, spoken to directly over its session interface: a TNC
 //! places a call with `Connect`, and answers one with `Listen` and
@@ -6,15 +6,15 @@
 
 use std::fmt;
 
+use packet_api::packet_client::PacketClient;
+use packet_api::{
+    Ax25Endpoint, Endpoint, FromEngine, Inbound, Outbound, Station, endpoint, from_engine, inbound,
+    outbound,
+};
 use protocol::station;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::Channel;
-use usession::sessions_client::SessionsClient;
-use usession::{
-    Ax25Endpoint, Endpoint, FromEngine, Inbound, Outbound, Station, endpoint, from_engine, inbound,
-    outbound,
-};
 
 /// How much a circuit holds in either direction before it waits.
 const QUEUE: usize = 8;
@@ -33,7 +33,7 @@ pub(crate) enum Error {
 /// its TCP listener.
 pub(crate) async fn dial(
     address: &str,
-) -> Result<SessionsClient<Channel>, tonic::transport::Error> {
+) -> Result<PacketClient<Channel>, tonic::transport::Error> {
     let channel = match address.strip_prefix("unix:") {
         Some(path) => {
             let path = std::path::PathBuf::from(path);
@@ -50,7 +50,7 @@ pub(crate) async fn dial(
         }
         None => tonic::transport::Endpoint::from_shared(address.to_owned())?.connect().await?,
     };
-    Ok(SessionsClient::new(channel))
+    Ok(PacketClient::new(channel))
 }
 
 /// What a circuit says, once it is up.
@@ -85,13 +85,13 @@ impl Uplink {
         let _ = match self {
             Self::Placed(up) => up
                 .send(Outbound {
-                    message: Some(outbound::Message::Disconnect(usession::Disconnect {})),
+                    message: Some(outbound::Message::Disconnect(packet_api::Disconnect {})),
                 })
                 .await
                 .is_ok(),
             Self::Taken(up) => up
                 .send(Inbound {
-                    message: Some(inbound::Message::Disconnect(usession::Disconnect {})),
+                    message: Some(inbound::Message::Disconnect(packet_api::Disconnect {})),
                 })
                 .await
                 .is_ok(),
@@ -110,7 +110,7 @@ pub(crate) struct Circuit {
 /// Place a call from `from` to `dst` over AX.25, on whichever port
 /// the engine chooses.
 pub(crate) async fn call(
-    client: &mut SessionsClient<Channel>,
+    client: &mut PacketClient<Channel>,
     from: &station::Id,
     dst: &station::Id,
 ) -> Result<Circuit, Error> {
@@ -127,18 +127,18 @@ pub(crate) async fn call(
         })
         .await
         .map_err(|_| Error::Unanswered)?;
-    let stream = client.connect(ReceiverStream::new(from_us)).await?.into_inner();
+    let stream = client.dial(ReceiverStream::new(from_us)).await?.into_inner();
     established(stream, Uplink::Placed(to_engine)).await
 }
 
 /// Listen for calls to `id` over AX.25 on every port.
 pub(crate) async fn listen(
-    client: &mut SessionsClient<Channel>,
+    client: &mut PacketClient<Channel>,
     id: &station::Id,
 ) -> Result<u64, Error> {
     let reply = client
-        .listen(usession::ListenRequest {
-            listen: Some(usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+        .listen(packet_api::ListenRequest {
+            listen: Some(packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
                 station: Some(wire(id)),
                 ports: Vec::new(),
             })),
@@ -148,18 +148,18 @@ pub(crate) async fn listen(
     Ok(reply.into_inner().listener)
 }
 
-pub(crate) async fn close_listener(client: &mut SessionsClient<Channel>, listener: u64) {
-    let _ = client.close_listener(usession::CloseListenerRequest { listener }).await;
+pub(crate) async fn close_listener(client: &mut PacketClient<Channel>, listener: u64) {
+    let _ = client.hangup(packet_api::CloseRequest { listener }).await;
 }
 
 /// Take the next call waiting at `listener`, which waits for one.
 pub(crate) async fn accept(
-    client: &mut SessionsClient<Channel>,
+    client: &mut PacketClient<Channel>,
     listener: u64,
 ) -> Result<Circuit, Error> {
     let (to_engine, from_us) = mpsc::channel(QUEUE);
     to_engine
-        .send(Inbound { message: Some(inbound::Message::Take(usession::Take { listener })) })
+        .send(Inbound { message: Some(inbound::Message::Take(packet_api::Take { listener })) })
         .await
         .map_err(|_| Error::Unanswered)?;
     let stream = client.accept(ReceiverStream::new(from_us)).await?.into_inner();
@@ -174,13 +174,13 @@ async fn established(
 ) -> Result<Circuit, Error> {
     let remote = match stream.message().await?.and_then(|m| m.message) {
         Some(from_engine::Message::Established(e)) => match e.remote.and_then(|a| a.address) {
-            Some(usession::address::Address::Station(station)) => id_of(&station)?,
+            Some(packet_api::address::Address::Station(station)) => id_of(&station)?,
             other => {
                 return Err(Error::Failed(format!("the far end is not a station: {other:?}")));
             }
         },
         Some(from_engine::Message::Failed(f)) => {
-            let reason = usession::FailureReason::try_from(f.reason)
+            let reason = packet_api::FailureReason::try_from(f.reason)
                 .map_or_else(|_| format!("reason {}", f.reason), |r| r.as_str_name().to_owned());
             return Err(Error::Failed(format!("{reason} {}", f.detail).trim().to_owned()));
         }
@@ -198,7 +198,7 @@ async fn established(
                     Event::Reset(r.detail)
                 }
                 Ok(Some(FromEngine { message: Some(from_engine::Message::Close(c)) })) => {
-                    let reason = usession::CloseReason::try_from(c.reason).map_or_else(
+                    let reason = packet_api::CloseReason::try_from(c.reason).map_or_else(
                         |_| format!("reason {}", c.reason),
                         |r| r.as_str_name().to_owned(),
                     );

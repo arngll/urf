@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
-//! uaprsd — APRS on ukza's session interface: a digipeater, an IGate,
+//! aprsd — APRS on ukza's session interface: a digipeater, an IGate,
 //! beacons and messaging, serving what it hears to noded.
 
 mod is_client;
@@ -9,19 +9,24 @@ mod task;
 
 use anyhow::Context;
 use tokio_util::sync::CancellationToken;
-use uaprsd::config::Daemon;
-use uaprsd::engine::Engine;
-use usession::sessions_client::SessionsClient;
+use aprsd::config::Daemon;
+use aprsd::engine::Engine;
+use packet_api::packet_client::PacketClient;
 
 fn main() -> anyhow::Result<()> {
-    let path = std::env::args().nth(1).context("usage: uaprsd <config.kdl>")?;
+    let path = std::env::args().nth(1).context("usage: aprsd <config.kdl>")?;
     let text = std::fs::read_to_string(&path).with_context(|| format!("reading {path}"))?;
     let config = Daemon::parse(&text).with_context(|| format!("parsing {path}"))?;
 
     let _ = tracing_log::LogTracer::init();
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .init();
+    // Not `.init()`: the log bridge is installed above, by hand, and
+    // with tracing-subscriber's `tracing-log` feature unified in from
+    // elsewhere in the workspace, `init` would try to install another.
+    tracing::subscriber::set_global_default(
+        tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+            .finish(),
+    )?;
 
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(run(config))
@@ -31,7 +36,7 @@ fn main() -> anyhow::Result<()> {
 /// its TCP listener.
 async fn dial(
     address: &str,
-) -> Result<SessionsClient<tonic::transport::Channel>, tonic::transport::Error> {
+) -> Result<PacketClient<tonic::transport::Channel>, tonic::transport::Error> {
     let channel = match address.strip_prefix("unix:") {
         Some(path) => {
             let path = std::path::PathBuf::from(path);
@@ -48,7 +53,7 @@ async fn dial(
         }
         None => tonic::transport::Endpoint::from_shared(address.to_owned())?.connect().await?,
     };
-    Ok(SessionsClient::new(channel))
+    Ok(PacketClient::new(channel))
 }
 
 async fn run(config: Daemon) -> anyhow::Result<()> {
@@ -56,7 +61,7 @@ async fn run(config: Daemon) -> anyhow::Result<()> {
         .await
         .with_context(|| format!("reaching the engine at {}", config.engine))?;
     let offered: Vec<String> = sessions
-        .ports(usession::PortsRequest {})
+        .ports(packet_api::PortsRequest {})
         .await
         .context("asking the engine for its ports")?
         .into_inner()
@@ -100,7 +105,7 @@ async fn run(config: Daemon) -> anyhow::Result<()> {
         .await
         .with_context(|| format!("binding {} for noded", config.serve))?;
     let at = listener.local_addr().unwrap_or(config.serve);
-    tracing::info!("uaprsd is serving noded on {at}");
+    tracing::info!("aprsd is serving noded on {at}");
     let serving = tonic::transport::Server::builder()
         .add_service(serve::Service::server(handle))
         .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener));

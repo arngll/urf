@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The station's tables, `definitions/station.kdl` bound to
 //! StationCommands: PORTS renders the protocol engine's port set,

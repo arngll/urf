@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! ROSE between two ukza over the ether: each is the other's neighbor
 //! and route, A serves its X.121 address, and `call --protocol rose`
@@ -25,17 +25,17 @@ async fn place_rose_call(
     user: &str,
     called: &str,
 ) -> (
-    tonic::Streaming<usession::FromEngine>,
-    tokio::sync::mpsc::Sender<usession::Outbound>,
+    tonic::Streaming<packet_api::FromEngine>,
+    tokio::sync::mpsc::Sender<packet_api::Outbound>,
 ) {
     let mut client = client_at(sessions).await;
     let (to_engine, from_us) = tokio::sync::mpsc::channel(8);
     let address = protocol::rose::address::RoseAddress::parse_str(dst).unwrap();
     to_engine
-        .send(usession::Outbound {
-            message: Some(usession::outbound::Message::Endpoint(usession::Endpoint {
-                endpoint: Some(usession::endpoint::Endpoint::Rose(usession::RoseEndpoint {
-                    dst: Some(usession::X121 {
+        .send(packet_api::Outbound {
+            message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
+                endpoint: Some(packet_api::endpoint::Endpoint::Rose(packet_api::RoseEndpoint {
+                    dst: Some(packet_api::X121 {
                         address: address.digits(),
                     }),
                     user: Some(station(user)),
@@ -46,7 +46,7 @@ async fn place_rose_call(
         .await
         .unwrap();
     let mut circuit = client
-        .connect(tokio_stream::wrappers::ReceiverStream::new(from_us))
+        .dial(tokio_stream::wrappers::ReceiverStream::new(from_us))
         .await
         .unwrap()
         .into_inner();
@@ -54,7 +54,7 @@ async fn place_rose_call(
     assert!(
         matches!(
             first.message,
-            Some(usession::from_engine::Message::Established(_))
+            Some(packet_api::from_engine::Message::Established(_))
         ),
         "the call to {dst} did not come up: {:?}",
         first.message
@@ -214,13 +214,13 @@ fn a_rose_call_between_two_ukza_reaches_the_listener_and_answers() {
     // A serves whatever is dialled over ROSE, before B calls.
     let listener = runtime.block_on(listening(
         &a_sessions,
-        usession::listen_request::Listen::Rose(usession::RoseListen { address: None }),
+        packet_api::listen_request::Listen::Rose(packet_api::RoseListen { address: None }),
     ));
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from NODEA",
         "hello from the caller",
-        usession::Protocol::Rose,
+        packet_api::Protocol::Rose,
         Some("vhf"),
         Some(station("VK2DOT-5")),
     ));
@@ -324,13 +324,13 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
     // C serves whatever is dialled over ROSE, before A calls.
     let listener = runtime.block_on(listening(
         &c_sessions,
-        usession::listen_request::Listen::Rose(usession::RoseListen { address: None }),
+        packet_api::listen_request::Listen::Rose(packet_api::RoseListen { address: None }),
     ));
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from NODEC",
         "hello from the caller",
-        usession::Protocol::Rose,
+        packet_api::Protocol::Rose,
         Some("vhf"),
         Some(station("N7LEM-5")),
     ));
@@ -457,7 +457,7 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
     // C greets and stays; it will not live to see the end.
     let listener = runtime.block_on(listening(
         &c_sessions,
-        usession::listen_request::Listen::Rose(usession::RoseListen { address: None }),
+        packet_api::listen_request::Listen::Rose(packet_api::RoseListen { address: None }),
     ));
     let _server = runtime.spawn(greet_and_wait(listener, "hello from NODEC"));
 
@@ -576,7 +576,7 @@ fn a_transit_node_with_no_free_channel_refuses_the_call_as_busy() {
     // C takes every call, and holds them.
     let _listener = runtime.block_on(listening_backlog(
         &three.c_sessions,
-        usession::listen_request::Listen::Rose(usession::RoseListen { address: None }),
+        packet_api::listen_request::Listen::Rose(packet_api::RoseListen { address: None }),
         Some(64),
     ));
 
@@ -634,7 +634,7 @@ fn every_clear_reaches_the_neighbor_when_many_calls_let_go_at_once() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _listener = runtime.block_on(listening_backlog(
         &three.c_sessions,
-        usession::listen_request::Listen::Rose(usession::RoseListen { address: None }),
+        packet_api::listen_request::Listen::Rose(packet_api::RoseListen { address: None }),
         Some(64),
     ));
     let held: Vec<_> = runtime.block_on(async {
@@ -700,13 +700,13 @@ fn a_user_calls_through_a_switch(fields: &[&str]) {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
         &a.sessions.url(),
-        usession::listen_request::Listen::Rose(usession::RoseListen { address: None }),
+        packet_api::listen_request::Listen::Rose(packet_api::RoseListen { address: None }),
     ));
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from NODEA",
         "hello from the user",
-        usession::Protocol::Rose,
+        packet_api::Protocol::Rose,
         Some("vhf"),
         Some(station("W1AW")),
     ));
@@ -811,7 +811,7 @@ fn a_call_for_a_user_at_a_switch_is_put_through_on_its_user_port() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
         &user.sessions.url(),
-        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
             station: Some(station("W1AW")),
             ports: vec![],
         }),

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The circuit's worked examples and theorems: connect, data, acknowledgment, choke and disconnect at each end, and the properties the model states.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Proofs, for every control byte, that the control field decodes
 //! without panicking and encodes back to what it came from.

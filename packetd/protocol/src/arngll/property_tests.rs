@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! Round-trip and never-panic properties of the ARNGLL codecs.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! IMAP4rev1 TCP server — async wiring for the `imap-next` state machine.
 //!

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! INP3 between three ukza, over two ether channels.
 //!
@@ -121,10 +121,10 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
     // N7LEM and there is no question of which takes the circuit.
     let listener = runtime.block_on(listening(
         &a_sessions,
-        usession::listen_request::Listen::Inp3(usession::Inp3Listen {
+        packet_api::listen_request::Listen::Inp3(packet_api::Inp3Listen {
             station: Some(station("N7LEM")),
-            advertise: vec![usession::Advertisement {
-                alias: Some(usession::Alias {
+            advertise: vec![packet_api::Advertisement {
+                alias: Some(packet_api::Alias {
                     alias: "NODEA".into(),
                 }),
                 quality: 255,
@@ -157,7 +157,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
             |routes| format!("C never learned N7LEM over INP3: {routes:?}\n{}", logs()),
             async || {
                 let routes = on_c
-                    .routes(usession::RoutesRequest {})
+                    .routes(packet_api::RoutesRequest {})
                     .await
                     .unwrap()
                     .into_inner();
@@ -200,7 +200,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
             |routes| format!("A never learned VK3XX: {routes:?}\n{}", logs()),
             async || {
                 let routes = on_a
-                    .routes(usession::RoutesRequest {})
+                    .routes(packet_api::RoutesRequest {})
                     .await
                     .unwrap()
                     .into_inner();
@@ -223,8 +223,8 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         let mut taken = listener.accept().await;
         assert_eq!(
             taken.established.remote,
-            Some(usession::Address {
-                address: Some(usession::address::Address::Station(station("VK3XX"))),
+            Some(packet_api::Address {
+                address: Some(packet_api::address::Address::Station(station("VK3XX"))),
             })
         );
         assert_eq!(
@@ -265,7 +265,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
             .expect("the listener should finish")
             .unwrap()
     });
-    assert_eq!(accepted_as, usession::Protocol::Inp3 as i32);
+    assert_eq!(accepted_as, packet_api::Protocol::Inp3 as i32);
 
     // A dies.  B's probe finds it gone and tells C, which forgets it.
     drop(a);
@@ -274,7 +274,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         let mut on_c = client_at(&c_sessions).await;
         loop {
             let routes = on_c
-                .routes(usession::RoutesRequest {})
+                .routes(packet_api::RoutesRequest {})
                 .await
                 .unwrap()
                 .into_inner();

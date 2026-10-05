@@ -1,0 +1,20 @@
+[package]
+name = "ttylinkd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sessiond = { path = "../sessiond" }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+bytes = { workspace = true }
+log = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+rand = { workspace = true }
+rustix = { version = "1", features = ["fs"] }
+tempfile = { workspace = true }
+testkit = { workspace = true }

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! The MAC-level acknowledgments ARNGLL senders are waiting for.
 //!

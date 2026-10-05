@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 
 //! B2 (Winlink) encapsulated message (EM) container codec.
 //!
