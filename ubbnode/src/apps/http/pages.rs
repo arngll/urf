@@ -11,12 +11,18 @@ use maud::{Markup, PreEscaped, html};
 
 use crate::chat::message::Topic;
 use crate::chat::types::HistoryRecord;
-use crate::core::events::Direction;
-use crate::core::monitor::DecodedFrame;
-use crate::core::sessions::{SessionDisplayEntry, SessionRecord};
-use crate::core::transport::{EngineError, Status};
-use crate::types::{message, mheard, station, user, wp};
+use crate::types::mheard;
+use crate::types::user;
+use crate::types::wp;
 use aprsd::station::Station;
+use urf::events::Direction;
+use urf::monitor::DecodedFrame;
+use urf::sessions::SessionDisplayEntry;
+use urf::sessions::SessionRecord;
+use urf::transport::EngineError;
+use urf::transport::Status;
+use urf::types::message;
+use urf::types::station;
 
 use super::layout;
 
@@ -25,8 +31,8 @@ use super::layout;
 // ---------------------------------------------------------------------------
 
 pub(crate) fn page_index(
-    id: &crate::types::station::Id,
-    alias: Option<&crate::types::netrom::Alias>,
+    id: &urf::types::station::Id,
+    alias: Option<&urf::types::netrom::Alias>,
     session_count: usize,
     engine: Result<&Status, &EngineError>,
 ) -> Markup {
@@ -116,13 +122,13 @@ pub(crate) fn page_mheard(call: &station::Id, all: &[mheard::Entry], now: Timest
 }
 
 pub(crate) fn page_stats(
-    id: &crate::types::station::Id,
-    alias: Option<&crate::types::netrom::Alias>,
+    id: &urf::types::station::Id,
+    alias: Option<&urf::types::netrom::Alias>,
     uptime: std::time::Duration,
     session_count: usize,
     engine: Result<&Status, &EngineError>,
 ) -> Markup {
-    let uptime = crate::types::duration::friendly(uptime);
+    let uptime = urf::types::duration::friendly(uptime);
 
     let body = html! {
         h2 { "Statistics" }
@@ -373,18 +379,18 @@ pub(crate) fn page_404(call: &station::Id) -> Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::monitor::Hop;
-    use crate::test_util::test_call;
-    use crate::test_util::who;
-    use crate::types::station::Id;
     use aprsd::types::Position;
+    use urf::monitor::Hop;
+    use urf::test_util::test_call;
+    use urf::test_util::who;
+    use urf::types::station::Id;
 
-    fn n7lem() -> crate::types::station::Id {
-        crate::types::station::Id::parse("N7LEM").unwrap()
+    fn n7lem() -> urf::types::station::Id {
+        urf::types::station::Id::parse("N7LEM").unwrap()
     }
 
-    fn test_alias() -> crate::types::netrom::Alias {
-        crate::types::netrom::Alias::parse("TEST").unwrap()
+    fn test_alias() -> urf::types::netrom::Alias {
+        urf::types::netrom::Alias::parse("TEST").unwrap()
     }
 
     fn header(
@@ -394,7 +400,7 @@ mod tests {
         to: &str,
         subject: &str,
     ) -> message::Header {
-        crate::test_util::header(
+        urf::test_util::header(
             id,
             msg_type,
             from,
@@ -467,14 +473,15 @@ mod tests {
 
     #[test]
     fn a_stream_row_names_the_caller_the_far_end_and_how_it_arrived() {
-        use crate::core::sessions::{SessionDisplayEntry, SessionRecord};
-        use crate::types::keys::SessionKey;
+        use urf::sessions::SessionDisplayEntry;
+        use urf::sessions::SessionRecord;
+        use urf::types::keys::SessionKey;
 
         let record = SessionRecord::circuit(
             Id::parse("W1AW").unwrap(),
             Id::parse("N7LEM").unwrap(),
-            crate::core::transport::Address::Station(Id::parse("VK2RZA").unwrap()),
-            crate::core::transport::Protocol::Netrom,
+            urf::transport::Address::Station(Id::parse("VK2RZA").unwrap()),
+            urf::transport::Protocol::Netrom,
         );
         let entry = SessionDisplayEntry { key: SessionKey::default(), record };
         let body = page_streams(&test_call(), &[entry]).into_string();
@@ -597,8 +604,9 @@ mod tests {
 
     #[test]
     fn a_link_with_no_far_end_is_idle() {
-        use crate::core::sessions::{SessionDisplayEntry, SessionRecord};
-        use crate::types::keys::SessionKey;
+        use urf::sessions::SessionDisplayEntry;
+        use urf::sessions::SessionRecord;
+        use urf::types::keys::SessionKey;
 
         let record = SessionRecord::link(
             Id::parse("K6BP").unwrap(),
@@ -742,8 +750,9 @@ mod tests {
 
     #[test]
     fn users_page_a_link_with_no_placed_call() {
-        use crate::core::sessions::{SessionDisplayEntry, SessionRecord};
-        use crate::types::keys::SessionKey;
+        use urf::sessions::SessionDisplayEntry;
+        use urf::sessions::SessionRecord;
+        use urf::types::keys::SessionKey;
 
         let rec = SessionRecord::link(
             Id::parse("W1AW").unwrap(),
@@ -758,16 +767,15 @@ mod tests {
 
     #[test]
     fn users_page_names_a_rose_far_end_by_number() {
-        use crate::core::sessions::{SessionDisplayEntry, SessionRecord};
-        use crate::types::keys::SessionKey;
+        use urf::sessions::SessionDisplayEntry;
+        use urf::sessions::SessionRecord;
+        use urf::types::keys::SessionKey;
 
         let record = SessionRecord::circuit(
             Id::parse("VK2DOT").unwrap(),
             Id::parse("N7LEM").unwrap(),
-            crate::core::transport::Address::X121(
-                crate::types::rose::Address::parse("2080110001").unwrap(),
-            ),
-            crate::core::transport::Protocol::Rose,
+            urf::transport::Address::X121(urf::types::rose::Address::parse("2080110001").unwrap()),
+            urf::transport::Protocol::Rose,
         );
         let entries = vec![SessionDisplayEntry { key: SessionKey::default(), record }];
         let body = page_users(&test_call(), &entries).into_string();

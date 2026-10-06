@@ -536,9 +536,7 @@ async fn inline_mode_switch_cooked_to_raw() {
 
 /// A read that does not complete in time is a failure, not a hang.
 async fn within<T>(read: impl std::future::Future<Output = T>) -> T {
-    tokio::time::timeout(std::time::Duration::from_secs(5), read)
-        .await
-        .expect("the read completes")
+    tokio::time::timeout(std::time::Duration::from_secs(5), read).await.expect("the read completes")
 }
 
 async fn read_within(reader: &mut TtyReader, max_size: usize) -> Result<Read, Error> {
@@ -559,14 +557,21 @@ async fn input_a_raw_read_left_is_kept_for_the_cooked_read_after_it() {
     // are the start of the next cooked line.
     writer.set_mode(Mode::Cooked).await.unwrap();
     feed_tx.send(Bytes::from_static(b"test\r")).await.unwrap();
-    assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Line(Bytes::from_static(b"defghtest"))));
+    assert_eq!(
+        read_within(&mut reader, 4096).await,
+        Ok(Read::Line(Bytes::from_static(b"defghtest")))
+    );
 }
 
 #[tokio::test]
 async fn bytes_behind_a_line_are_not_processed_until_a_read_wants_them() {
     let (net, writes, _mode) = MockNetwork::new();
     let (mut reader, writer, feed_tx) = spawn(
-        Config { echo: Some(EchoPolicy::Character), line_ending: LineEnding::CrLf, mode: Mode::Cooked },
+        Config {
+            echo: Some(EchoPolicy::Character),
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+        },
         net,
     );
 
@@ -607,7 +612,10 @@ async fn a_raw_read_returns_a_whole_line_left_behind_unedited() {
     feed_tx.send(Bytes::from_static(b"one\rtw\x08o\r")).await.unwrap();
     assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Line(Bytes::from_static(b"one"))));
     writer.set_mode(Mode::Raw).await.unwrap();
-    assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Raw(Bytes::from_static(b"tw\x08o\r"))));
+    assert_eq!(
+        read_within(&mut reader, 4096).await,
+        Ok(Read::Raw(Bytes::from_static(b"tw\x08o\r")))
+    );
 }
 
 #[tokio::test]
@@ -621,7 +629,10 @@ async fn unread_bytes_are_edited_only_by_the_cooked_read_that_takes_them() {
 
     writer.set_mode(Mode::Raw).await.unwrap();
     reader.unread(Bytes::from_static(b"ab\x08c\r")).await.unwrap();
-    assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Raw(Bytes::from_static(b"ab\x08c\r"))));
+    assert_eq!(
+        read_within(&mut reader, 4096).await,
+        Ok(Read::Raw(Bytes::from_static(b"ab\x08c\r")))
+    );
 }
 
 #[tokio::test]

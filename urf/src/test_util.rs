@@ -101,20 +101,15 @@ pub fn new_message(
 }
 
 pub struct Scripted(
-    pub tokio::sync::mpsc::Receiver<
-        Result<crate::circuit::Received, crate::circuit::Error>,
-    >,
+    pub tokio::sync::mpsc::Receiver<Result<crate::circuit::Received, crate::circuit::Error>>,
 );
 
 #[async_trait::async_trait]
 impl crate::circuit::Reader for Scripted {
-    async fn recv(
-        &mut self,
-    ) -> Result<crate::circuit::Received, crate::circuit::Error> {
+    async fn recv(&mut self) -> Result<crate::circuit::Received, crate::circuit::Error> {
         self.0.recv().await.unwrap_or(Err(crate::circuit::Error::Disconnected))
     }
 }
 
-pub type Script = tokio::sync::mpsc::Sender<
-    Result<crate::circuit::Received, crate::circuit::Error>,
->;
+pub type Script =
+    tokio::sync::mpsc::Sender<Result<crate::circuit::Received, crate::circuit::Error>>;

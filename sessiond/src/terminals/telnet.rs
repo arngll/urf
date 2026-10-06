@@ -13,12 +13,12 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use super::{CIRCUIT_QUEUE, Offer};
-use urf::auth::AuthService;
-use urf::serve;
 use crate::telnet::codec::{self, TelnetStream};
+use urf::auth::AuthService;
+use urf::circuit::{Circuit, Received, pair};
+use urf::serve;
 use urf::tls::TlsState;
 use urf::transport::Protocol;
-use urf::circuit::{Circuit, Received, pair};
 use urf::types::station;
 
 const LOGIN_PROMPT: &[u8] = b"user: ";

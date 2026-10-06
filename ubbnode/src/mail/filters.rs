@@ -6,9 +6,13 @@
 
 use wildmatch::WildMatch;
 
-use crate::types::config::{FbbFilterConfig, FilterResult, MailFilterConfig};
-use crate::types::message;
-use crate::types::station;
+use urf::types::config::FbbFilterConfig;
+
+use urf::types::config::FilterResult;
+
+use urf::types::config::MailFilterConfig;
+use urf::types::message;
+use urf::types::station;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Message<'a> {

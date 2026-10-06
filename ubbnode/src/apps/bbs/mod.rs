@@ -25,14 +25,28 @@ pub(crate) use controller::{Bbs, Composition, Holding, KillResult, Outgoing, Rea
 use std::sync::LazyLock;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::apps::command::definitions::{Binding, Definitions, Diagnostic, Invocation, ValueType};
-use crate::apps::command::eval::{Bound, Reads, Signature};
+use crate::apps::command::definitions::Binding;
+
+use crate::apps::command::definitions::Definitions;
+
+use crate::apps::command::definitions::Diagnostic;
+
+use crate::apps::command::definitions::Invocation;
+
+use crate::apps::command::definitions::ValueType;
+use crate::apps::command::eval::Bound;
+use crate::apps::command::eval::Reads;
+use crate::apps::command::eval::Signature;
+use crate::apps::node::CommandStack;
+use crate::apps::node::Response;
 use crate::apps::node::definitions_parser::DefinitionsParser;
-use crate::apps::node::{CommandStack, Response};
 use crate::apps::session::State;
 use crate::apps::session::mode::Next;
-use crate::apps::session::mode::line::{Aside, Collected, LineUi};
-use crate::mail::fbb::sid::{self, Offer};
+use crate::apps::session::mode::line::Aside;
+use crate::apps::session::mode::line::Collected;
+use crate::apps::session::mode::line::LineUi;
+use crate::mail::fbb::sid;
+use crate::mail::fbb::sid::Offer;
 use async_trait::async_trait;
 use commands::{BbsCommands, BbsContext};
 
@@ -138,7 +152,7 @@ impl Caller {
 }
 
 impl TextUi {
-    pub(crate) fn new(bbs: Bbs, identity: crate::identity::Local, caller: Caller) -> Self {
+    pub(crate) fn new(bbs: Bbs, identity: urf::identity::Local, caller: Caller) -> Self {
         let bbs = Arc::new(Mutex::new(bbs));
         let context = BbsContext::new(bbs.clone(), identity);
         let parser = DefinitionsParser::new(bbs_definitions().clone(), context);

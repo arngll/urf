@@ -7,7 +7,9 @@ use std::num::NonZeroU32;
 
 use tokio::time::Instant;
 
-use crate::types::{netrom, station};
+use urf::types::netrom;
+
+use urf::types::station;
 
 use crate::chat::message::Topic;
 

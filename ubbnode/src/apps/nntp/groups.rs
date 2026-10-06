@@ -5,7 +5,7 @@
 //! Maps BBS bulletin categories (e.g. "WX") to NNTP newsgroup names
 //! (e.g. "bbs.wx") and vice versa.
 
-use crate::types::message;
+use urf::types::message;
 
 /// Information about an active newsgroup.
 #[derive(Debug, Clone)]
@@ -74,7 +74,7 @@ mod tests {
     fn only_a_live_bulletin_is_an_article() {
         let header = |msg_type, killed| message::Header {
             killed,
-            ..crate::test_util::header(1, msg_type, "W1AW", "WX", "", jiff::Timestamp::UNIX_EPOCH)
+            ..urf::test_util::header(1, msg_type, "W1AW", "WX", "", jiff::Timestamp::UNIX_EPOCH)
         };
         assert_eq!(category(&header(message::Type::Bulletin, false)), Some(&"WX".into()));
         assert_eq!(category(&header(message::Type::Bulletin, true)), None);
@@ -82,7 +82,7 @@ mod tests {
         assert_eq!(category(&header(message::Type::Traffic, false)), None);
     }
     fn make_bulletin(id: message::Id, category: &str) -> message::Header {
-        crate::test_util::header(
+        urf::test_util::header(
             id.0,
             message::Type::Bulletin,
             "N7LEM",
@@ -93,7 +93,7 @@ mod tests {
     }
 
     fn make_personal(id: message::Id) -> message::Header {
-        crate::test_util::header(
+        urf::test_util::header(
             id.0,
             message::Type::Personal,
             "N7LEM",

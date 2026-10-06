@@ -18,11 +18,14 @@ use std::sync::{Arc, LazyLock};
 use async_trait::async_trait;
 use tokio::sync::broadcast;
 
+use crate::apps::session::Proven;
+use crate::apps::session::State;
+use crate::apps::session::mode::line::Aside;
+use crate::apps::session::mode::line::Collected;
+use crate::apps::session::mode::line::LineUi;
 pub(crate) use crate::apps::session::mode::line::Response;
-use crate::apps::session::mode::line::{Aside, Collected, LineUi};
-use crate::apps::session::{Proven, State};
-use crate::core::monitor::MonitorFrame;
-use crate::core::transport::Connector;
+use urf::monitor::MonitorFrame;
+use urf::transport::Connector;
 
 // ── TextUi ───────────────────────────────────────────────────────
 
@@ -90,24 +93,24 @@ impl crate::apps::command::eval::Bound for UiCommands {
 /// PASSWORD is handled directly (it modifies `collect`).  All other
 /// commands dispatch through the stack.
 pub(crate) struct TextUi {
-    auth: crate::apps::auth::AuthService,
+    auth: urf::auth::AuthService,
     sysop: super::sysop_commands::SysopHandles,
     stack: super::command::CommandStack,
     own: crate::apps::command::definitions::Definitions,
-    collect: Option<crate::identity::Token>,
+    collect: Option<urf::identity::Token>,
     greeting: Option<String>,
     monitor: broadcast::Sender<MonitorFrame>,
     connector: Arc<dyn Connector>,
     /// The monitor subscription, held while the session's LISTEN
     /// names any port.
     heard: Option<broadcast::Receiver<MonitorFrame>>,
-    decoder: crate::core::monitor::Decoder,
+    decoder: urf::monitor::Decoder,
 }
 
 impl TextUi {
     /// Create a new text UI with decomposed handles and a command stack.
     pub(crate) fn new(
-        auth: crate::apps::auth::AuthService,
+        auth: urf::auth::AuthService,
         sysop: super::sysop_commands::SysopHandles,
         stack: super::command::CommandStack,
         greeting: Option<String>,
@@ -124,7 +127,7 @@ impl TextUi {
             monitor,
             connector,
             heard: None,
-            decoder: crate::core::monitor::Decoder::default(),
+            decoder: urf::monitor::Decoder::default(),
         }
     }
 
@@ -144,7 +147,7 @@ impl TextUi {
         &mut self,
         line: &str,
         session: &mut State,
-        token: crate::identity::Token,
+        token: urf::identity::Token,
     ) -> Vec<Response> {
         self.verify_proof(line, session, token).await
     }
@@ -233,7 +236,7 @@ impl TextUi {
         &mut self,
         line: &str,
         session: &mut State,
-        token: crate::identity::Token,
+        token: urf::identity::Token,
     ) -> Vec<Response> {
         let offered = line
             .trim()
@@ -264,12 +267,12 @@ impl TextUi {
     /// the session listens to.
     fn listened(
         connector: &dyn Connector,
-        decoder: &mut crate::core::monitor::Decoder,
+        decoder: &mut urf::monitor::Decoder,
         frame: &MonitorFrame,
         state: &State,
     ) -> Option<String> {
         let decoded = decoder.decode(frame)?;
-        let num = crate::core::transport::numbered(&connector.ports(), &frame.port)?;
+        let num = urf::transport::numbered(&connector.ports(), &frame.port)?;
         if !state.listen.contains(num) {
             return None;
         }
@@ -279,7 +282,7 @@ impl TextUi {
 
 #[async_trait]
 impl LineUi for TextUi {
-    type Collect = crate::identity::Token;
+    type Collect = urf::identity::Token;
 
     fn stack(&self) -> &super::command::CommandStack {
         &self.stack

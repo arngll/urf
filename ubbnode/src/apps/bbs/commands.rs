@@ -13,14 +13,24 @@ use std::sync::{Arc, Mutex};
 
 use super::controller::{Bbs, DeliverResult, HomeFrom, Placed, Read, Taken, UnkillResult};
 use super::format;
-use crate::apps::command::definitions::{DateSpec, Diagnostic, Invocation, Value, ValueType};
-use crate::apps::command::eval::{Bound, Commands, Control, Evaluated, Reads, Signature};
+use crate::apps::command::definitions::DateSpec;
+use crate::apps::command::definitions::Diagnostic;
+use crate::apps::command::definitions::Invocation;
+use crate::apps::command::definitions::Value;
+use crate::apps::command::definitions::ValueType;
+use crate::apps::command::eval::Bound;
+use crate::apps::command::eval::Commands;
+use crate::apps::command::eval::Control;
+use crate::apps::command::eval::Evaluated;
+use crate::apps::command::eval::Reads;
+use crate::apps::command::eval::Signature;
 use crate::apps::session::State;
 use crate::apps::session::mode::Next;
 use crate::apps::session::mode::didadit::Transfer;
-use crate::types::message::{self, Selection};
-use crate::types::station;
 use async_trait::async_trait;
+use urf::types::message;
+use urf::types::message::Selection;
+use urf::types::station;
 
 /// What the BBS does, one variant per operation its definitions bind.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -215,7 +225,7 @@ fn current(what: &str, value: &str) -> Result<Evaluated, Diagnostic> {
     }
 }
 
-pub(super) fn store_error(e: &crate::store::StoreError) -> Diagnostic {
+pub(super) fn store_error(e: &urf::store::StoreError) -> Diagnostic {
     log::error!("BBS store error: {e}");
     Diagnostic::Malformed {
         verb: "BBS".to_owned(),
@@ -465,7 +475,7 @@ fn ask_operator(bbs: &Bbs, state: &State) -> Result<Evaluated, Diagnostic> {
     // it: naming no port is what says the engine serves
     // the call here.  Whether anyone answers is the talk
     // service's to say, not the BBS's to guess.
-    let endpoint = crate::core::transport::Endpoint::Ax25 {
+    let endpoint = urf::transport::Endpoint::Ax25 {
         port: None,
         dst,
         via: Vec::new(),
@@ -753,11 +763,11 @@ impl Bound for BbsCommands {
 
 pub(crate) struct BbsContext {
     bbs: Arc<Mutex<Bbs>>,
-    identity: crate::identity::Local,
+    identity: urf::identity::Local,
 }
 
 impl BbsContext {
-    pub(crate) fn new(bbs: Arc<Mutex<Bbs>>, identity: crate::identity::Local) -> Self {
+    pub(crate) fn new(bbs: Arc<Mutex<Bbs>>, identity: urf::identity::Local) -> Self {
         Self { bbs, identity }
     }
 }
@@ -907,14 +917,14 @@ mod tests {
             bound("SB wx @ noam"),
             BbsCommands::Send {
                 kind: message::Type::Bulletin,
-                dst: crate::test_util::station("WX", "NOAM"),
+                dst: urf::test_util::station("WX", "NOAM"),
             }
         );
         assert_eq!(
             bound("s vk2dot"),
             BbsCommands::Send {
                 kind: message::Type::Personal,
-                dst: crate::test_util::station("VK2DOT", "")
+                dst: urf::test_util::station("VK2DOT", "")
             }
         );
         assert_eq!(bound("na John Smith"), BbsCommands::Name(Some("John Smith".into())));

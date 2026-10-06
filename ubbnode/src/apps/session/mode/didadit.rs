@@ -5,14 +5,15 @@ use log::{info, warn};
 use crate::core::services::forward::ForwardError;
 use crate::mail::Delivery;
 use crate::protocol::didadit::block::InfoFields;
-use crate::protocol::didadit::session::{Action, DidaditSession};
-use crate::store::StoreError;
-use crate::types::message;
+use crate::protocol::didadit::session::Action;
+use crate::protocol::didadit::session::DidaditSession;
+use urf::store::StoreError;
+use urf::types::message;
 
 use super::{Leave, MailHandles, Mode};
 use crate::apps::session::State;
-use crate::apps::tty::Tty;
 use async_trait::async_trait;
+use urf::tty::Tty;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Transfer {
@@ -27,7 +28,7 @@ enum Failed {
     #[error("the other side hung up")]
     HungUp,
     #[error(transparent)]
-    Tty(#[from] crate::apps::tty::Error),
+    Tty(#[from] urf::tty::Error),
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error(transparent)]
@@ -166,9 +167,9 @@ async fn receive(
 #[async_trait]
 impl Mode for DidaditMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
-        tty.set_mode(crate::apps::tty::Mode::Raw);
+        tty.set_mode(urf::tty::Mode::Raw);
         let outcome = self.run_inner(tty, state).await;
-        tty.set_mode(crate::apps::tty::Mode::Cooked);
+        tty.set_mode(urf::tty::Mode::Cooked);
         let said = match outcome {
             Ok(done) => {
                 info!("DIDADIT {}: {done}", state.id);
@@ -190,13 +191,14 @@ impl Mode for DidaditMode {
 mod tests {
     use super::*;
     use crate::apps::session::Proven;
-    use crate::apps::tty::{self, NetworkHandle};
     use crate::core::services::forward::ForwardHandle;
     use crate::protocol::didadit::session::Action;
-    use crate::types::message;
-    use crate::types::station;
     use bytes::Bytes;
     use tokio::sync::mpsc;
+    use urf::tty;
+    use urf::tty::NetworkHandle;
+    use urf::types::message;
+    use urf::types::station;
 
     struct Wire(mpsc::UnboundedSender<Vec<u8>>);
 
@@ -205,7 +207,7 @@ mod tests {
             let _ = self.0.send(data.to_vec());
         }
         async fn flush(&mut self) {}
-        fn set_mode(&mut self, _mode: crate::apps::tty::Mode) {}
+        fn set_mode(&mut self, _mode: urf::tty::Mode) {}
     }
 
     fn id(s: &str) -> station::Id {
@@ -218,7 +220,7 @@ mod tests {
         let (tx, _rx) = mpsc::channel(4);
         let mode = DidaditMode::new(
             MailHandles {
-                clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(
+                clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(
                     1_700_000_000,
                     123_000_000,
                 )),
@@ -235,7 +237,7 @@ mod tests {
             Delivery {
                 msg_type: message::Type::Personal,
                 from: "VK2DOT".into(),
-                dst: crate::test_util::station("VK2DOT", ""),
+                dst: urf::test_util::station("VK2DOT", ""),
                 bid: message::Bid::new("N7LEM_DIDADIT_1700000000123"),
                 subject: "notes.txt".into(),
                 body: Bytes::from_static(b"notes"),
@@ -250,7 +252,7 @@ mod tests {
         let stored = ts
             .messages
             .create_message(
-                crate::test_util::new_message(
+                urf::test_util::new_message(
                     message::Type::Personal,
                     "VK2DOT",
                     "N7LEM",
@@ -262,7 +264,7 @@ mod tests {
             .unwrap();
         let (forward_tx, _forward_rx) = mpsc::channel(4);
         let mail = MailHandles {
-            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
+            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             messages: ts.messages.clone(),
             profiles: ts.profiles.clone(),
             forward: ForwardHandle::new(forward_tx),

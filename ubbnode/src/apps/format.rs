@@ -16,7 +16,7 @@ use std::fmt::Write as _;
 use unicode_width::UnicodeWidthChar;
 
 /// A list of message headers as the BBS shows it, or "No messages."
-pub(crate) fn message_list(headers: &[crate::types::message::Header]) -> String {
+pub(crate) fn message_list(headers: &[urf::types::message::Header]) -> String {
     if headers.is_empty() {
         return "No messages.\n".into();
     }
@@ -88,14 +88,14 @@ pub(crate) fn format_via(via: &[impl std::fmt::Display]) -> String {
 
 /// Format a `SignedDuration` as a friendly human-readable duration (e.g. `2d 3h 15m`).
 fn format_uptime(td: jiff::SignedDuration) -> String {
-    std::time::Duration::try_from(td).ok().map(crate::types::duration::friendly).unwrap_or_default()
+    std::time::Duration::try_from(td).ok().map(urf::types::duration::friendly).unwrap_or_default()
 }
 
 // ── Trait implementations ─────────────────────────────────────────────
 
 pub fn station_label(
-    id: &crate::types::station::Id,
-    alias: Option<&crate::types::netrom::Alias>,
+    id: &urf::types::station::Id,
+    alias: Option<&urf::types::netrom::Alias>,
 ) -> String {
     match alias {
         Some(alias) => format!("{id} ({alias})"),
@@ -329,10 +329,10 @@ impl ResponseFormat for command::NodeRoutes {
         for (i, route) in self.routes.iter().enumerate() {
             let mark = if i == 0 { '>' } else { ' ' };
             let (count, measured) = match route.word {
-                crate::types::netrom::routing::Word::Netrom { obsolescence } => {
+                urf::types::netrom::routing::Word::Netrom { obsolescence } => {
                     (obsolescence.to_string(), String::new())
                 }
-                crate::types::netrom::routing::Word::Inp3 { hops, rtt } => {
+                urf::types::netrom::routing::Word::Inp3 { hops, rtt } => {
                     ("-".to_owned(), format!(" INP3 hops {hops} rtt {} ms", rtt.as_millis()))
                 }
             };
@@ -453,7 +453,7 @@ mod tests {
 
     #[test]
     fn the_aprs_status_names_each_station_with_its_range_when_known() {
-        let id = |s: &str| crate::types::station::Id::parse(s).unwrap();
+        let id = |s: &str| urf::types::station::Id::parse(s).unwrap();
         let data = command::AprsData {
             station_count: 2,
             messages_pending: 1,
@@ -481,7 +481,7 @@ mod tests {
     }
 
     use crate::apps::command::UserEntry;
-    use crate::types::station;
+    use urf::types::station;
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
@@ -560,7 +560,8 @@ mod tests {
 
     #[test]
     fn fwdstat_enabled_with_destinations() {
-        use crate::types::fwd_history::{DestinationHistory, PartnerStats};
+        use crate::types::fwd_history::DestinationHistory;
+        use crate::types::fwd_history::PartnerStats;
         let data = command::FwdStatData {
             enabled: true,
             destinations: vec![DestinationHistory {

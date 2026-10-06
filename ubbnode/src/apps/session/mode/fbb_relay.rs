@@ -16,10 +16,10 @@
 //! The same protocol over TCP is [`relay`](crate::apps::relay), which
 //! authenticates a caller first.  A session already knows who called.
 
-use crate::apps::forward::session::{self as forward};
+use crate::apps::forward::session as forward;
 use crate::apps::session::State;
-use crate::apps::tty::Tty;
 use crate::mail::fbb::sid::SidFlags;
+use urf::tty::Tty;
 
 use super::{Bridge, Leave, MailHandles, Mode};
 use async_trait::async_trait;
@@ -72,8 +72,8 @@ mod tests {
     use super::*;
     use crate::apps::forward::session::Link;
     use crate::apps::session::mock_io::MockIo;
-    use crate::protocol::transport::Received;
     use bytes::Bytes;
+    use urf::circuit::Received;
 
     #[tokio::test]
     async fn a_kill_character_in_a_block_is_data() {

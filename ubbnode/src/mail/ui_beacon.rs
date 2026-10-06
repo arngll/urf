@@ -15,10 +15,11 @@ use std::sync::Arc;
 use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
-use crate::core::transport::Connector;
 use crate::store::message as message_store;
-use crate::types::config::MailBeaconConfig;
-use crate::types::{message, station};
+use urf::transport::Connector;
+use urf::types::config::MailBeaconConfig;
+use urf::types::message;
+use urf::types::station;
 
 /// Format a header beacon payload from recent message headers.
 ///
@@ -38,7 +39,7 @@ pub(crate) fn format_header_beacon(headers: &[message::Header]) -> Vec<u8> {
 
     for hdr in headers {
         let status_char = hdr.status().as_char();
-        let ts = crate::types::time::utc(hdr.created, "%d%m%y");
+        let ts = urf::types::time::utc(hdr.created, "%d%m%y");
         let columns = hdr.dst.columns();
 
         let _ = write!(
@@ -70,7 +71,7 @@ pub(crate) fn format_header_beacon(headers: &[message::Header]) -> Vec<u8> {
 /// ```
 ///
 /// Returns the formatted payload bytes (suitable for a UI frame body).
-pub(crate) fn format_mail_for_beacon(callsigns: &[crate::types::message::Recipient]) -> Vec<u8> {
+pub(crate) fn format_mail_for_beacon(callsigns: &[urf::types::message::Recipient]) -> Vec<u8> {
     if callsigns.is_empty() {
         return Vec::new();
     }
@@ -134,7 +135,7 @@ async fn run(
                 Err(e) => log::warn!("mail beacon: reading who has mail: {e}"),
             }
         }
-        let ports = crate::core::transport::sending_ports(&connector.ports(), &config.ports);
+        let ports = urf::transport::sending_ports(&connector.ports(), &config.ports);
         if ports.is_empty() {
             log::debug!("mail beacon: no port to send on");
         }
@@ -155,16 +156,17 @@ async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::transport::Port;
-    use crate::types::message::{Header, Type};
-    use crate::types::port;
     use jiff::Timestamp;
     use std::collections::BTreeMap;
+    use urf::transport::Port;
+    use urf::types::message::Header;
+    use urf::types::message::Type;
+    use urf::types::port;
 
     fn make_header(id: u32, msg_type: Type, from: &str, to: &str, subject: &str) -> Header {
         // 2024-03-04 16:00:00 UTC
         let created = Timestamp::constant(1_709_568_000, 0);
-        let mut header = crate::test_util::header(id, msg_type, from, to, subject, created);
+        let mut header = urf::test_util::header(id, msg_type, from, to, subject, created);
         header.body_length = 100;
         header
     }
@@ -174,9 +176,9 @@ mod tests {
         from: &str,
         to: &str,
         subject: &str,
-    ) -> crate::types::message::New {
+    ) -> urf::types::message::New {
         let created = Timestamp::constant(1_709_568_000, 0);
-        crate::test_util::new_message(msg_type, from, to, subject, created)
+        urf::test_util::new_message(msg_type, from, to, subject, created)
     }
 
     #[test]
@@ -264,9 +266,8 @@ mod tests {
     impl Connector for Recording {
         async fn connect(
             &self,
-            endpoint: crate::core::transport::Endpoint,
-        ) -> Result<crate::core::transport::Established, crate::core::transport::EngineError>
-        {
+            endpoint: urf::transport::Endpoint,
+        ) -> Result<urf::transport::Established, urf::transport::EngineError> {
             panic!("a beacon places no call, yet {endpoint} was dialled")
         }
 
@@ -277,7 +278,7 @@ mod tests {
             dst: station::Id,
             _path: &[station::Id],
             payload: Bytes,
-        ) -> Result<(), crate::core::transport::EngineError> {
+        ) -> Result<(), urf::transport::EngineError> {
             let _ = self.0.send((port.to_owned(), dst, payload.to_vec()));
             Ok(())
         }
@@ -288,25 +289,22 @@ mod tests {
 
         async fn routes(
             &self,
-        ) -> Result<crate::types::netrom::routing::Tables, crate::core::transport::EngineError>
-        {
-            Err(crate::core::transport::EngineError::NoBackend)
+        ) -> Result<urf::types::netrom::routing::Tables, urf::transport::EngineError> {
+            Err(urf::transport::EngineError::NoBackend)
         }
 
-        async fn status(
-            &self,
-        ) -> Result<crate::core::transport::Status, crate::core::transport::EngineError> {
-            Err(crate::core::transport::EngineError::NoBackend)
+        async fn status(&self) -> Result<urf::transport::Status, urf::transport::EngineError> {
+            Err(urf::transport::EngineError::NoBackend)
         }
 
-        fn listen(&self, _router: Arc<dyn crate::core::session::Router>) {}
+        fn listen(&self, _router: Arc<dyn urf::session::Router>) {}
     }
 
     #[tokio::test(start_paused = true)]
     async fn the_beacons_say_what_arrived_and_who_has_mail_and_only_that() {
         let store = message_store::Handle::open(
             std::path::Path::new(":memory:"),
-            &crate::test_util::test_call(),
+            &urf::test_util::test_call(),
         )
         .unwrap();
         store.create_message(make_message(Type::Bulletin, "N7LEM", "WX", "Storm"), "rain").unwrap();
@@ -349,7 +347,7 @@ mod tests {
     async fn a_beacon_goes_out_on_a_port_the_engine_names_after_it_starts() {
         let store = message_store::Handle::open(
             std::path::Path::new(":memory:"),
-            &crate::test_util::test_call(),
+            &urf::test_util::test_call(),
         )
         .unwrap();
         store

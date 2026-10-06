@@ -14,17 +14,23 @@
 use crate::apps::radio;
 use crate::apps::session::mode::Machinery;
 use crate::apps::session::mode::Next;
-use crate::core::session::{Answered, Destinations, Info, Router, Service};
-use crate::core::sessions::{Origin, SessionRecord};
-use crate::core::transport::{Address, Protocol};
-use crate::protocol::transport::Circuit;
-use crate::types::station;
+use urf::circuit::Circuit;
+use urf::session::Answered;
+use urf::session::Destinations;
+use urf::session::Info;
+use urf::session::Router;
+use urf::session::Service;
+use urf::sessions::Origin;
+use urf::sessions::SessionRecord;
+use urf::transport::Address;
+use urf::transport::Protocol;
+use urf::types::station;
 
 /// Answers incoming sessions as the service the caller asked for.
 pub struct ServiceRouter {
     destinations: Destinations,
     machinery: Machinery,
-    auth: crate::apps::auth::AuthService,
+    auth: urf::auth::AuthService,
     messages: crate::store::message::Handle,
     mheard: crate::store::mheard::Handle,
     chat: Option<crate::core::services::chat::Handle>,
@@ -35,7 +41,7 @@ impl ServiceRouter {
     pub fn new(
         destinations: Destinations,
         machinery: Machinery,
-        auth: crate::apps::auth::AuthService,
+        auth: urf::auth::AuthService,
         messages: crate::store::message::Handle,
         mheard: crate::store::mheard::Handle,
         chat: Option<crate::core::services::chat::Handle>,
@@ -63,7 +69,7 @@ impl ServiceRouter {
             .config
             .services
             .as_ref()
-            .map_or_else(crate::types::config::Transmit::default, |services| {
+            .map_or_else(urf::types::config::Transmit::default, |services| {
                 services.transmit_at(listener)
             })
             .allows(listener)
@@ -190,8 +196,8 @@ fn mode_for(
     protocol: Protocol,
     station: &crate::apps::session::mode::StationView,
 ) -> Next {
-    use crate::core::transport::Endpoint;
-    use crate::types::config::services::GatewayCall;
+    use urf::transport::Endpoint;
+    use urf::types::config::services::GatewayCall;
     match service {
         Service::Node => Next::Node,
         Service::Bbs => Next::Bbs,
@@ -222,10 +228,10 @@ fn mode_for(
 mod tests {
     use super::*;
     use crate::apps::test_helpers::spawn_station;
-    use crate::core::transport::CircuitId;
-    use crate::core::transport::Protocol;
-    use crate::test_util::who;
     use std::sync::Arc;
+    use urf::test_util::who;
+    use urf::transport::CircuitId;
+    use urf::transport::Protocol;
 
     fn incoming(protocol: Protocol) -> Info {
         Info {
@@ -256,10 +262,7 @@ mod tests {
         ServiceRouter::new(
             destinations,
             Machinery {
-                clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(
-                    1_700_000_000,
-                    0,
-                )),
+                clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
                 maker: ts.maker(),
                 app_modes: ts.app_modes(),
                 sessions: ts.sessions.clone(),
@@ -282,7 +285,7 @@ mod tests {
         for (protocol, user) in
             [(Protocol::Netrom, "VK2DOT-7"), (Protocol::Rose, "G8BPQ-1"), (Protocol::Ax25, "N7LEM")]
         {
-            let (near, _far) = crate::protocol::transport::pair(4);
+            let (near, _far) = urf::circuit::pair(4);
             router(&ts, Destinations::default()).route(over(protocol, user), near).await;
         }
 
@@ -304,11 +307,8 @@ mod tests {
         );
     }
 
-    pub(super) async fn heard_until(
-        far: &mut crate::protocol::transport::Circuit,
-        needle: &[u8],
-    ) -> Vec<u8> {
-        use crate::protocol::transport::Received;
+    pub(super) async fn heard_until(far: &mut urf::circuit::Circuit, needle: &[u8]) -> Vec<u8> {
+        use urf::circuit::Received;
         let mut heard = Vec::new();
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             while !heard.windows(needle.len()).any(|w| w == needle) {
@@ -331,14 +331,14 @@ mod tests {
     #[tokio::test]
     async fn a_rose_caller_runs_a_session_as_the_operator_the_engine_names() {
         let (ts, _cancel) = spawn_station();
-        let remote = Address::X121(crate::types::rose::Address::parse("2080110001").unwrap());
+        let remote = Address::X121(urf::types::rose::Address::parse("2080110001").unwrap());
         let info = Info {
             remote: remote.clone(),
-            local: Address::X121(crate::types::rose::Address::parse("2043651001").unwrap()),
+            local: Address::X121(urf::types::rose::Address::parse("2043651001").unwrap()),
             user: Some(station::Id::parse("VK2DOT-7").unwrap()),
             ..incoming(Protocol::Rose)
         };
-        let (near, _far) = crate::protocol::transport::pair(4);
+        let (near, _far) = urf::circuit::pair(4);
         router(&ts, Destinations::default()).route(info, near).await;
 
         let snapshot = ts.sessions.view().snapshot();
@@ -353,19 +353,17 @@ mod tests {
     async fn a_caller_with_no_callsign_is_declined_rather_than_answered() {
         let (ts, _cancel) = spawn_station();
         let info = Info {
-            remote: Address::X121(crate::types::rose::Address::parse("2080110001").unwrap()),
-            local: Address::X121(crate::types::rose::Address::parse("2043651001").unwrap()),
+            remote: Address::X121(urf::types::rose::Address::parse("2080110001").unwrap()),
+            local: Address::X121(urf::types::rose::Address::parse("2043651001").unwrap()),
             ..incoming(Protocol::Rose)
         };
-        let (near, mut far) = crate::protocol::transport::pair(4);
+        let (near, mut far) = urf::circuit::pair(4);
         router(&ts, Destinations::default()).route(info, near).await;
 
         assert_eq!(ts.sessions.view().len(), 0);
         assert_eq!(
             far.recv().await,
-            Ok(crate::protocol::transport::Received::Closed(
-                crate::protocol::transport::Close::normal()
-            ))
+            Ok(urf::circuit::Received::Closed(urf::circuit::Close::normal()))
         );
     }
 
@@ -374,7 +372,7 @@ mod tests {
         let (ts, _cancel) = spawn_station();
         let router = router(&ts, Destinations::default());
 
-        let (near, _far) = crate::protocol::transport::pair(4);
+        let (near, _far) = urf::circuit::pair(4);
         router.route(incoming(Protocol::Ax25), near).await;
 
         assert_eq!(ts.sessions.view().len(), 1);
@@ -390,7 +388,7 @@ mod tests {
         let (ts, _cancel) = spawn_station();
         let router = router(&ts, Destinations::default());
 
-        let (near, _far) = crate::protocol::transport::pair(4);
+        let (near, _far) = urf::circuit::pair(4);
         router.route(incoming(Protocol::Netrom), near).await;
 
         let snapshot = ts.sessions.view().snapshot();
@@ -404,11 +402,11 @@ mod tests {
     #[tokio::test]
     async fn a_radio_caller_at_the_node_hears_the_connect_text_then_the_prompt() {
         for protocol in [Protocol::Ax25, Protocol::Netrom] {
-            let mut config = crate::test_util::test_config();
+            let mut config = urf::test_util::test_config();
             config.station.ctext = Some("Welcome to N7LEM\n".into());
             let (ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
             let router = router(&ts, Destinations::default());
-            let (near, mut far) = crate::protocol::transport::pair(16);
+            let (near, mut far) = urf::circuit::pair(16);
             router.route(incoming(protocol), near).await;
 
             assert_eq!(
@@ -421,13 +419,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_caller_reaching_a_gateway_is_joined_to_the_call_it_places() {
-        use crate::types::config::services::{
-            Address as Reached, GatewayCall, GatewayServiceConfig,
-        };
+        use urf::types::config::services::Address as Reached;
+        use urf::types::config::services::GatewayCall;
+        use urf::types::config::services::GatewayServiceConfig;
         let id = |s: &str| station::Id::parse(s).unwrap();
-        let mut config = crate::test_util::test_config();
+        let mut config = urf::test_util::test_config();
         config.services.get_or_insert_with(Default::default).gateway = vec![GatewayServiceConfig {
-            name: crate::types::config::services::Name::parse("RMS").unwrap(),
+            name: urf::types::config::services::Name::parse("RMS").unwrap(),
             call: GatewayCall::Ax25 {
                 port: "hf0".into(),
                 dst: id("GB7XYZ-10"),
@@ -435,14 +433,14 @@ mod tests {
             },
             address: vec![Reached::Ax25 {
                 id: id("N7LEM-10"),
-                ports: crate::types::config::services::Ports::Every,
+                ports: urf::types::config::services::Ports::Every,
             }],
         }];
         let (mut ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
         ts.connector = Arc::new(crate::apps::test_helpers::Double::answering(calls_tx));
         let router = router(&ts, Destinations::from_config(&ts.config).unwrap());
-        let (near, mut far) = crate::protocol::transport::pair(16);
+        let (near, mut far) = urf::circuit::pair(16);
         router
             .route(
                 Info { local: Address::Station(id("N7LEM-10")), ..incoming(Protocol::Ax25) },
@@ -457,7 +455,7 @@ mod tests {
                 .unwrap();
         assert_eq!(
             endpoint,
-            crate::core::transport::Endpoint::Ax25 {
+            urf::transport::Endpoint::Ax25 {
                 port: Some("hf0".into()),
                 dst: id("GB7XYZ-10"),
                 via: vec![id("RELAY")],
@@ -467,10 +465,11 @@ mod tests {
         assert_eq!(heard_until(&mut far, b"Connected\r").await, b"Connected\r");
     }
 
-    fn chat_at_n7lem_4() -> crate::types::station::Config {
-        use crate::types::config::ChatConfig;
-        use crate::types::config::services::{Address as Reached, Ports};
-        let mut config = crate::test_util::test_config();
+    fn chat_at_n7lem_4() -> urf::types::station::Config {
+        use urf::types::config::ChatConfig;
+        use urf::types::config::services::Address as Reached;
+        use urf::types::config::services::Ports;
+        let mut config = urf::test_util::test_config();
         config.services.get_or_insert_with(Default::default).chat = Some(ChatConfig {
             address: vec![Reached::Ax25 {
                 id: station::Id::parse("N7LEM-4").unwrap(),
@@ -503,7 +502,7 @@ mod tests {
         let (ts, cancel) = crate::apps::test_helpers::spawn_station_with_config(chat_at_n7lem_4());
         let chat = chat_linked_to_vk2dot(cancel.clone());
         let router = chat_router(&ts, Destinations::from_config(&ts.config).unwrap(), Some(chat));
-        let (near, mut far) = crate::protocol::transport::pair(16);
+        let (near, mut far) = urf::circuit::pair(16);
         let at_chat = Info {
             local: Address::Station(station::Id::parse("N7LEM-4").unwrap()),
             ..incoming(Protocol::Ax25)
@@ -522,7 +521,7 @@ mod tests {
         let (ts, cancel) = crate::apps::test_helpers::spawn_station_with_config(chat_at_n7lem_4());
         let chat = chat_linked_to_vk2dot(cancel.clone());
         let router = chat_router(&ts, Destinations::from_config(&ts.config).unwrap(), Some(chat));
-        let (near, _far) = crate::protocol::transport::pair(16);
+        let (near, _far) = urf::circuit::pair(16);
         let at_chat = Info {
             remote: Address::Station(station::Id::parse("G4ABC").unwrap()),
             local: Address::Station(station::Id::parse("N7LEM-4").unwrap()),
@@ -538,15 +537,15 @@ mod tests {
     #[tokio::test]
     async fn a_disabled_station_is_refused_over_the_air() {
         let (ts, _cancel) = spawn_station();
-        ts.auth.set_flags(&who("VK2DOT"), crate::identity::Flags::DISABLED).unwrap();
-        let (near, mut far) = crate::protocol::transport::pair(16);
+        ts.auth.set_flags(&who("VK2DOT"), urf::identity::Flags::DISABLED).unwrap();
+        let (near, mut far) = urf::circuit::pair(16);
         let answered =
             router(&ts, Destinations::default()).route(incoming(Protocol::Ax25), near).await;
 
         assert_eq!(answered, Answered::Refused);
         assert_eq!(heard_until(&mut far, b"\r").await, b"VK2DOT is not allowed here.\r");
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            while let Ok(crate::protocol::transport::Received::Data(_)) = far.recv().await {}
+            while let Ok(urf::circuit::Received::Data(_)) = far.recv().await {}
         })
         .await
         .expect("the circuit ends");
@@ -559,10 +558,10 @@ mod tests {
         ts.auth
             .set_flags(
                 &who("VK2DOT"),
-                crate::identity::Flags::KEY_ONLY | crate::identity::Flags::DISABLED,
+                urf::identity::Flags::KEY_ONLY | urf::identity::Flags::DISABLED,
             )
             .unwrap();
-        let (near, mut far) = crate::protocol::transport::pair(16);
+        let (near, mut far) = urf::circuit::pair(16);
         let answered =
             router(&ts, Destinations::default()).route(incoming(Protocol::Ax25), near).await;
 
@@ -573,8 +572,8 @@ mod tests {
     #[tokio::test]
     async fn a_station_that_is_not_disabled_is_let_in() {
         let (ts, _cancel) = spawn_station();
-        ts.auth.set_flags(&who("VK2DOT"), crate::identity::Flags::KEY_ONLY).unwrap();
-        let (near, mut far) = crate::protocol::transport::pair(16);
+        ts.auth.set_flags(&who("VK2DOT"), urf::identity::Flags::KEY_ONLY).unwrap();
+        let (near, mut far) = urf::circuit::pair(16);
         let answered =
             router(&ts, Destinations::default()).route(incoming(Protocol::Ax25), near).await;
 
@@ -587,7 +586,7 @@ mod tests {
     async fn a_radio_caller_is_not_echoed() {
         for protocol in [Protocol::Ax25, Protocol::Netrom] {
             let (ts, _cancel) = spawn_station();
-            let (near, mut far) = crate::protocol::transport::pair(16);
+            let (near, mut far) = urf::circuit::pair(16);
             router(&ts, Destinations::default()).route(incoming(protocol), near).await;
             heard_until(&mut far, b"N7LEM > ").await;
 
@@ -610,10 +609,14 @@ mod terminal_tests {
 
     use super::tests::heard_until;
     use super::*;
-    use crate::apps::test_helpers::{TestStation, spawn_station, spawn_station_with_config};
-    use crate::core::transport::{CircuitId, Protocol};
-    use crate::protocol::transport::{Received, pair};
-    use crate::test_util::who;
+    use crate::apps::test_helpers::TestStation;
+    use crate::apps::test_helpers::spawn_station;
+    use crate::apps::test_helpers::spawn_station_with_config;
+    use urf::circuit::Received;
+    use urf::circuit::pair;
+    use urf::test_util::who;
+    use urf::transport::CircuitId;
+    use urf::transport::Protocol;
 
     fn terminal(protocol: Protocol, user: &str, local: &str) -> Info {
         answering(protocol, user, local, "telnet")
@@ -629,7 +632,7 @@ mod terminal_tests {
             protocol,
             port: None,
             circuit: CircuitId(11),
-            service: Some(crate::types::config::services::Name::parse(service).unwrap()),
+            service: Some(urf::types::config::services::Name::parse(service).unwrap()),
         }
     }
 
@@ -641,10 +644,7 @@ mod terminal_tests {
         ServiceRouter::new(
             destinations,
             Machinery {
-                clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(
-                    1_700_000_000,
-                    0,
-                )),
+                clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
                 maker: ts.maker(),
                 app_modes,
                 sessions: ts.sessions.clone(),
@@ -675,7 +675,7 @@ mod terminal_tests {
     }
     #[tokio::test]
     async fn a_telnet_caller_hears_the_connect_text_and_the_prompt_in_crlf_and_their_own_typing() {
-        let mut config = crate::test_util::test_config();
+        let mut config = urf::test_util::test_config();
         config.station.ctext = Some("Welcome to N7LEM\n".into());
         let (ts, _cancel) = spawn_station_with_config(config);
         let (near, mut far) = pair(16);
@@ -755,7 +755,7 @@ mod terminal_tests {
     #[tokio::test]
     async fn a_disabled_station_is_refused_on_a_terminal() {
         let (ts, _cancel) = spawn_station();
-        ts.auth.set_flags(&who("K1ABC"), crate::identity::Flags::DISABLED).unwrap();
+        ts.auth.set_flags(&who("K1ABC"), urf::identity::Flags::DISABLED).unwrap();
         let (near, mut far) = pair(16);
         let answered = router(&ts, Destinations::default(), ts.app_modes())
             .route(terminal(Protocol::Telnet, "K1ABC", "127.0.0.1:8010"), near)
@@ -768,8 +768,8 @@ mod terminal_tests {
 
     #[tokio::test]
     async fn a_callsign_holding_the_sysop_role_is_sysop_on_a_terminal_circuit_and_nowhere_else() {
-        let (ts, _cancel) = spawn_station_with_config(crate::test_util::test_config_with_bbs());
-        ts.auth.grant(&who("K1ABC"), crate::identity::Role::Sysop).unwrap();
+        let (ts, _cancel) = spawn_station_with_config(urf::test_util::test_config_with_bbs());
+        ts.auth.grant(&who("K1ABC"), urf::identity::Role::Sysop).unwrap();
         let stores = ts.store_handles();
         let services = crate::apps::ServiceHandles {
             forward: Some(crate::apps::bbs::controller::tests_support::forward_for(
@@ -804,14 +804,14 @@ mod terminal_tests {
 
     #[tokio::test]
     async fn a_spawn_port_runs_its_program_over_a_terminal_circuit() {
-        let mut config = crate::test_util::test_config();
+        let mut config = urf::test_util::test_config();
         config.services.get_or_insert_with(Default::default).spawn =
-            vec![crate::types::config::services::SpawnServiceConfig {
-                name: crate::types::config::services::Name::parse("ECHO").unwrap(),
-                program: crate::types::config::services::Program::parse("/bin/cat").unwrap(),
+            vec![urf::types::config::services::SpawnServiceConfig {
+                name: urf::types::config::services::Name::parse("ECHO").unwrap(),
+                program: urf::types::config::services::Program::parse("/bin/cat").unwrap(),
                 args: Vec::new(),
-                address: vec![crate::types::config::services::Address::Tcp(
-                    crate::types::config::services::TcpBinding {
+                address: vec![urf::types::config::services::Address::Tcp(
+                    urf::types::config::services::TcpBinding {
                         addr: "127.0.0.1:8023".parse().unwrap(),
                         tls: None,
                     },

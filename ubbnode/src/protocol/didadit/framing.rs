@@ -12,7 +12,7 @@
 //! [`frames`] extracts complete SLIP-decoded frames from a streaming
 //! `BytesMut` buffer.
 
-use crate::protocol::transport::Delimited;
+use urf::circuit::Delimited;
 
 /// Frame end delimiter.
 const FEND: u8 = 0xC0;
@@ -31,7 +31,7 @@ const TFESC: u8 = 0xDD;
 /// # Examples
 ///
 /// ```
-/// use noded::protocol::didadit::framing;
+/// use ubbnode::protocol::didadit::framing;
 ///
 /// let payload = b"hello";
 /// let framed = framing::encode(payload);
@@ -124,7 +124,7 @@ pub fn decode(encoded: &[u8]) -> Result<Vec<u8>, DecodeError> {
 /// The frames of a SLIP stream, each decoded and bookended by `FEND`.
 ///
 /// ```
-/// use noded::protocol::didadit::framing;
+/// use ubbnode::protocol::didadit::framing;
 /// use bytes::BytesMut;
 /// use tokio_util::codec::Decoder;
 ///

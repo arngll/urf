@@ -28,16 +28,9 @@
 
 pub mod apps;
 pub mod chat;
-pub use urf::config;
 pub mod convers;
 pub mod core;
-pub use urf::identity;
 pub mod mail;
 pub mod protocol;
-pub use urf::shutdown;
 pub mod store;
-pub use urf::telemetry;
 pub mod types;
-
-#[cfg(test)]
-pub(crate) use urf::test_util;

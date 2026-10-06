@@ -14,16 +14,27 @@ use std::sync::LazyLock;
 
 use super::connect::Target;
 use crate::apps::command::EngineState;
-use crate::apps::command::definitions::{Diagnostic, Invocation, Value, ValueType};
-use crate::apps::command::eval::{Bound, Commands, Control, Evaluated, Reads, Signature};
+use crate::apps::command::definitions::Diagnostic;
+use crate::apps::command::definitions::Invocation;
+use crate::apps::command::definitions::Value;
+use crate::apps::command::definitions::ValueType;
+use crate::apps::command::eval::Bound;
+use crate::apps::command::eval::Commands;
+use crate::apps::command::eval::Control;
+use crate::apps::command::eval::Evaluated;
+use crate::apps::command::eval::Reads;
+use crate::apps::command::eval::Signature;
 use crate::apps::commands;
 use crate::apps::format::ResponseFormat;
+use crate::apps::session::IdleLimit;
+use crate::apps::session::PortSet;
+use crate::apps::session::State;
 use crate::apps::session::mode::Next;
-use crate::apps::session::{IdleLimit, PortSet, State};
-use crate::core::sessions::SessionsView;
-use crate::core::transport::Endpoint;
-use crate::types::{port, station};
 use async_trait::async_trait;
+use urf::sessions::SessionsView;
+use urf::transport::Endpoint;
+use urf::types::port;
+use urf::types::station;
 
 /// The session's own commands, as definitions.
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/node.kdl");
@@ -37,12 +48,12 @@ pub(crate) fn definitions() -> &'static Binding<NodeCommands> {
 
 /// What the session's commands run against.
 pub(crate) struct NodeHandles {
-    pub clock: crate::types::time::Clock,
-    pub connector: std::sync::Arc<dyn crate::core::transport::Connector>,
+    pub clock: urf::types::time::Clock,
+    pub connector: std::sync::Arc<dyn urf::transport::Connector>,
     pub my_id: station::Id,
-    pub my_alias: Option<crate::types::netrom::Alias>,
+    pub my_alias: Option<urf::types::netrom::Alias>,
     pub config: std::sync::Arc<station::Config>,
-    pub monitor_log: crate::core::monitor::MonitorLog,
+    pub monitor_log: urf::monitor::MonitorLog,
     pub started_at: Timestamp,
     pub sessions: SessionsView,
     pub mheard: crate::store::mheard::Handle,
@@ -149,7 +160,7 @@ fn paclen_of(bound: &Invocation<'_>) -> Result<Option<NonZeroU16>, Diagnostic> {
 /// A call placed to one of them is a call to ourselves, and belongs on
 /// the engine's loopback rather than on the air or in the router.
 fn answers_here(handles: &NodeHandles, dst: &station::Id) -> bool {
-    crate::core::session::Destinations::from_config(&handles.config)
+    urf::session::Destinations::from_config(&handles.config)
         .is_ok_and(|answering| answering.answers_at(dst))
 }
 
@@ -222,7 +233,7 @@ impl NodeCommands {
                     Target::Netrom { dst } => Endpoint::Netrom { dst, user: state.id.clone() },
                     Target::Ax25 { port, dst, via } => {
                         let ports = handles.connector.ports();
-                        let Some(port) = crate::core::transport::named(&ports, port) else {
+                        let Some(port) = urf::transport::named(&ports, port) else {
                             return Ok(Evaluated::text(format!(
                                 "*** CONNECT: there is no port {port}\n"
                             )));
@@ -336,9 +347,9 @@ mod tests {
     use crate::apps::node::definitions_parser::DefinitionsParser;
     use crate::apps::node::text_ui::Response;
     use crate::apps::session::Proven;
-    use crate::core::sessions::Origin;
-    use crate::core::transport::Protocol;
-    use crate::types::port;
+    use urf::sessions::Origin;
+    use urf::transport::Protocol;
+    use urf::types::port;
 
     fn test_state() -> State {
         let id = station::Id::parse("N7LEM").unwrap();
@@ -349,7 +360,7 @@ mod tests {
         let (ts, cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         std::mem::forget(cancel);
         NodeHandles {
-            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
+            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             connector: std::sync::Arc::new(crate::apps::test_helpers::Double::offering()),
             my_id: ts.my_id.clone(),
             my_alias: ts.my_alias.clone(),
@@ -370,7 +381,7 @@ mod tests {
     }
 
     fn session_stack() -> CommandStack {
-        stack_with(crate::test_util::test_config())
+        stack_with(urf::test_util::test_config())
     }
 
     async fn say(stack: &mut CommandStack, state: &mut State, line: &str) -> Vec<Response> {
@@ -473,7 +484,9 @@ mod tests {
 
     #[tokio::test]
     async fn stats_and_dump_say_what_the_protocol_engine_is_serving() {
-        use crate::core::transport::{ListenerStatus, Protocol, Status};
+        use urf::transport::ListenerStatus;
+        use urf::transport::Protocol;
+        use urf::transport::Status;
         let listening = ListenerStatus {
             protocol: Protocol::Netrom,
             address: None,
@@ -481,7 +494,7 @@ mod tests {
             backlog: 0,
             pending: 0,
         };
-        let mut handles = handles_with(crate::test_util::test_config());
+        let mut handles = handles_with(urf::test_util::test_config());
         handles.connector = std::sync::Arc::new(crate::apps::test_helpers::Double {
             status: Some(Status { listeners: vec![listening], circuits: Vec::new() }),
             ..crate::apps::test_helpers::Double::offering()
@@ -594,7 +607,7 @@ mod tests {
             vec![
                 Response::Output("Connecting to N0CALL at 2043651001...\n".into()),
                 Response::Transition(Next::Call(Endpoint::Rose {
-                    dst: crate::types::rose::Address::parse("2043651001").unwrap(),
+                    dst: urf::types::rose::Address::parse("2043651001").unwrap(),
                     user: n7lem,
                     called: Some(station::Id::parse("N0CALL").unwrap()),
                 }))
@@ -618,25 +631,25 @@ mod tests {
     /// is offered only to a NET/ROM listener anyway.
     #[tokio::test]
     async fn a_connect_to_an_address_we_answer_at_names_no_port() {
-        use crate::core::sessions::SessionRecord;
+        use urf::sessions::SessionRecord;
         let id = |s: &str| station::Id::parse(s).unwrap();
-        let mut config = crate::test_util::test_config();
+        let mut config = urf::test_util::test_config();
         // A service of ours on its own SSID, as a spawn or an
         // attached daemon has.
         config.services.get_or_insert_with(Default::default).spawn =
-            vec![crate::types::config::services::SpawnServiceConfig {
-                name: crate::types::config::services::Name::parse("TTYLINK").unwrap(),
-                program: crate::types::config::services::Program::parse("/nonexistent").unwrap(),
+            vec![urf::types::config::services::SpawnServiceConfig {
+                name: urf::types::config::services::Name::parse("TTYLINK").unwrap(),
+                program: urf::types::config::services::Program::parse("/nonexistent").unwrap(),
                 args: Vec::new(),
-                address: vec![crate::types::config::services::Address::Ax25 {
+                address: vec![urf::types::config::services::Address::Ax25 {
                     id: id("N7LEM-4"),
-                    ports: crate::types::config::services::Ports::Every,
+                    ports: urf::types::config::services::Ports::Every,
                 }],
             }];
         let (ts, cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         std::mem::forget(cancel);
         let handles = NodeHandles {
-            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
+            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             connector: std::sync::Arc::new(crate::apps::test_helpers::Double::offering()),
             my_id: ts.my_id.clone(),
             my_alias: ts.my_alias.clone(),
@@ -688,20 +701,20 @@ mod tests {
 
     #[tokio::test]
     async fn an_ax25_call_is_placed_from_the_callsign_of_whoever_places_it() {
-        use crate::core::sessions::SessionRecord;
+        use urf::sessions::SessionRecord;
         let id = |s: &str| station::Id::parse(s).unwrap();
-        let mut config = crate::test_util::test_config();
+        let mut config = urf::test_util::test_config();
         config.services.get_or_insert_with(Default::default).node =
-            Some(crate::types::config::services::NodeService {
-                address: vec![crate::types::config::services::Address::Ax25 {
+            Some(urf::types::config::services::NodeService {
+                address: vec![urf::types::config::services::Address::Ax25 {
                     id: id("N7LEM-5"),
-                    ports: crate::types::config::services::Ports::Every,
+                    ports: urf::types::config::services::Ports::Every,
                 }],
             });
         let (ts, cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         std::mem::forget(cancel);
         let handles = NodeHandles {
-            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
+            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             connector: std::sync::Arc::new(crate::apps::test_helpers::Double::offering()),
             my_id: ts.my_id.clone(),
             my_alias: ts.my_alias.clone(),
@@ -741,12 +754,12 @@ mod tests {
 
     #[tokio::test]
     async fn an_ax25_link_names_the_configured_source_or_the_node() {
-        let mut config = crate::test_util::test_config();
+        let mut config = urf::test_util::test_config();
         config.services.get_or_insert_with(Default::default).node =
-            Some(crate::types::config::services::NodeService {
-                address: vec![crate::types::config::services::Address::Ax25 {
+            Some(urf::types::config::services::NodeService {
+                address: vec![urf::types::config::services::Address::Ax25 {
                     id: station::Id::parse("N7LEM-5").unwrap(),
-                    ports: crate::types::config::services::Ports::Every,
+                    ports: urf::types::config::services::Ports::Every,
                 }],
             });
         let mut stack = stack_with(config);

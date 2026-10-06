@@ -49,11 +49,7 @@ pub struct DbActor {
 impl DbActor {
     /// Open a SQLite database at `path`, apply standard pragmas and the
     /// given schema, then spawn the actor thread.
-    pub fn open(
-        path: &Path,
-        schema: &'static str,
-        thread_name: &str,
-    ) -> Result<Self, StoreError> {
+    pub fn open(path: &Path, schema: &'static str, thread_name: &str) -> Result<Self, StoreError> {
         let conn = Connection::open(path)?;
         conn.execute_batch(PRAGMAS)?;
         conn.execute_batch(schema)?;

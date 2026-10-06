@@ -17,9 +17,9 @@ pub mod ttylinkd;
 use std::path::PathBuf;
 use std::time::Duration;
 
+pub(crate) use crate::types::geo::Position;
 use crate::types::message;
 use crate::types::{port, station};
-pub(crate) use crate::types::geo::Position;
 
 /// Per-sender/recipient/BBS lifetime override for bulletin housekeeping.
 ///

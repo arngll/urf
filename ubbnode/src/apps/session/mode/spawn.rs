@@ -3,7 +3,7 @@
 //! Spawn mode: run an external command as a session mode.
 //!
 //! Spawns a child process with piped stdin/stdout, bridging IO
-//! through the session's [`Tty`](crate::apps::tty::Tty).  The child
+//! through the session's [`Tty`](urf::tty::Tty).  The child
 //! receives caller identity via environment variables.
 //!
 //! The session remains in cooked mode: the TTY handles line editing
@@ -19,9 +19,9 @@ use std::sync::Arc;
 
 use super::{Leave, Mode};
 use crate::apps::session::State;
-use crate::apps::tty::Tty;
-use crate::types::config::services::SpawnServiceConfig;
 use async_trait::async_trait;
+use urf::tty::Tty;
+use urf::types::config::services::SpawnServiceConfig;
 
 const EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -128,8 +128,9 @@ mod tests {
     use super::*;
     use crate::apps::session::Proven;
     use crate::apps::session::mock_io::MockIo;
-    use crate::types::config::services::{Name, Program};
-    use crate::types::station;
+    use urf::types::config::services::Name;
+    use urf::types::config::services::Program;
+    use urf::types::station;
 
     fn test_state() -> State {
         State::new(
@@ -179,16 +180,14 @@ mod tests {
 
     #[tokio::test]
     async fn a_radio_caller_is_described_to_the_program_it_reached() {
-        let sessions = crate::core::sessions::Sessions::new();
-        let record = crate::core::sessions::SessionRecord {
-            remote: Some(crate::core::transport::Address::Station(
-                station::Id::parse("KZ2X-7").unwrap(),
-            )),
+        let sessions = urf::sessions::Sessions::new();
+        let record = urf::sessions::SessionRecord {
+            remote: Some(urf::transport::Address::Station(station::Id::parse("KZ2X-7").unwrap())),
             port: Some("vhf1".into()),
-            ..crate::core::sessions::SessionRecord::new(
+            ..urf::sessions::SessionRecord::new(
                 station::Id::parse("KZ2X").unwrap(),
                 station::Id::parse("N7LEM").unwrap(),
-                crate::core::sessions::Origin::Engine(crate::core::transport::Protocol::Netrom),
+                urf::sessions::Origin::Engine(urf::transport::Protocol::Netrom),
                 std::time::Instant::now(),
             )
         };

@@ -28,11 +28,16 @@ use bytes::Bytes;
 use std::time::Duration;
 use tokio::time::Instant;
 
-use crate::core::sessions::{Origin, SessionRecord, Sessions};
-use crate::types::keys::SessionKey;
-use crate::types::{port, station};
+use urf::sessions::Origin;
 
-use crate::apps::tty::Tty;
+use urf::sessions::SessionRecord;
+
+use urf::sessions::Sessions;
+use urf::types::keys::SessionKey;
+use urf::types::port;
+use urf::types::station;
+
+use urf::tty::Tty;
 
 pub(crate) fn calling_as(
     arrived: Option<Origin>,
@@ -40,7 +45,7 @@ pub(crate) fn calling_as(
     station: &station::Id,
     ax25_callsign: Option<&station::Id>,
 ) -> station::Id {
-    use crate::core::transport::Protocol;
+    use urf::transport::Protocol;
     let over_the_air = match arrived {
         Some(Origin::Engine(
             Protocol::Ax25 | Protocol::Netrom | Protocol::Inp3 | Protocol::Rose,
@@ -114,7 +119,7 @@ impl Session {
         let mut trail = Trail::default();
         loop {
             log::debug!("session loop: entering mode {next:?}");
-            self.state.doing(crate::core::sessions::Doing::from(&next));
+            self.state.doing(urf::sessions::Doing::from(&next));
             let mode = cache
                 .get_or_create(&next, &self.maker, &self.app_modes, &self.state, &mut self.tty)
                 .await;
@@ -342,19 +347,18 @@ impl State {
         self.registered.as_ref().map(|r| r.key)
     }
 
-    pub(crate) fn sessions(&self) -> Option<crate::core::sessions::SessionsView> {
+    pub(crate) fn sessions(&self) -> Option<urf::sessions::SessionsView> {
         self.registered.as_ref().map(|r| r.sessions.view())
     }
 
-    pub(crate) fn doing(&self, doing: crate::core::sessions::Doing) {
+    pub(crate) fn doing(&self, doing: urf::sessions::Doing) {
         if let Some(registered) = &self.registered {
             registered.sessions.doing(registered.key, doing);
         }
     }
 
     pub(crate) fn environment(&self) -> Vec<(&'static str, String)> {
-        let roles: &str =
-            if self.proven.sysop() { crate::identity::Role::Sysop.into() } else { "" };
+        let roles: &str = if self.proven.sysop() { urf::identity::Role::Sysop.into() } else { "" };
         let mut env = vec![
             ("CALLSIGN", self.id.to_string()),
             ("NODE", self.node_id.to_string()),
@@ -465,7 +469,17 @@ pub(crate) mod mock_io {
     use bytes::Bytes;
     use tokio::sync::mpsc;
 
-    use crate::apps::tty::{self, Config, LineEnding, Mode, NetworkHandle, Tty};
+    use urf::tty;
+
+    use urf::tty::Config;
+
+    use urf::tty::LineEnding;
+
+    use urf::tty::Mode;
+
+    use urf::tty::NetworkHandle;
+
+    use urf::tty::Tty;
 
     /// What the TTY wrote, as a transport would have seen it.
     type Written = Arc<Mutex<Vec<Vec<u8>>>>;
@@ -477,7 +491,7 @@ pub(crate) mod mock_io {
             self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(data.to_vec());
         }
         async fn flush(&mut self) {}
-        fn set_mode(&mut self, _mode: crate::apps::tty::Mode) {}
+        fn set_mode(&mut self, _mode: urf::tty::Mode) {}
     }
 
     /// A TTY and the ends of it a test holds.
@@ -485,7 +499,7 @@ pub(crate) mod mock_io {
         tty: Option<Tty>,
         feed: Option<mpsc::Sender<Bytes>>,
         written: Written,
-        writer: crate::apps::tty::TtyWriter,
+        writer: urf::tty::TtyWriter,
     }
 
     impl MockIo {

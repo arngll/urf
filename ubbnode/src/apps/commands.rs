@@ -5,16 +5,49 @@
 //! Callers invoke these directly; the transport layer handles
 //! presentation (text formatting, HTML rendering).
 
-use crate::types::station;
 use jiff::SignedDuration;
+use urf::types::station;
 
-use crate::apps::command::{
-    DumpData, DumpSessionEntry, EngineState, FwdStatData, InfoData, LinkedEntry, LinksData,
-    MheardEntry, NeighborEntry, NodeCtext, NodeName, NodeRoutes, NodesData, RoutesData, StatsData,
-    SystemStats, WpRecord, WpResult,
-};
-use crate::core::sessions::{Origin, Placed, SessionRecord, SessionsView};
-use crate::core::transport::Address;
+use crate::apps::command::DumpData;
+
+use crate::apps::command::DumpSessionEntry;
+
+use crate::apps::command::EngineState;
+
+use crate::apps::command::FwdStatData;
+
+use crate::apps::command::InfoData;
+
+use crate::apps::command::LinkedEntry;
+
+use crate::apps::command::LinksData;
+
+use crate::apps::command::MheardEntry;
+
+use crate::apps::command::NeighborEntry;
+
+use crate::apps::command::NodeCtext;
+
+use crate::apps::command::NodeName;
+
+use crate::apps::command::NodeRoutes;
+
+use crate::apps::command::NodesData;
+
+use crate::apps::command::RoutesData;
+
+use crate::apps::command::StatsData;
+
+use crate::apps::command::SystemStats;
+
+use crate::apps::command::WpRecord;
+
+use crate::apps::command::WpResult;
+use urf::sessions::Origin;
+use urf::sessions::Placed;
+use urf::sessions::SessionRecord;
+use urf::sessions::SessionsView;
+use urf::transport::Address;
 
 use crate::store::mheard as mheard_store;
 
@@ -57,7 +90,7 @@ pub(crate) fn call_placed(placed: &Placed) -> String {
 
 pub(crate) fn cmd_info(
     node_id: &station::Id,
-    alias: Option<&crate::types::netrom::Alias>,
+    alias: Option<&urf::types::netrom::Alias>,
     info_msg: &str,
     sessions: &SessionsView,
 ) -> InfoData {
@@ -85,7 +118,7 @@ fn store_to_mheard_entry(entry: crate::types::mheard::Entry) -> MheardEntry {
 
 pub(crate) fn cmd_mheard_ext(
     mheard: &mheard_store::Handle,
-    port_filter: Option<&crate::types::port::Name>,
+    port_filter: Option<&urf::types::port::Name>,
 ) -> Vec<MheardEntry> {
     let entries = match port_filter {
         Some(port) => mheard.entries_for_port(port),
@@ -136,8 +169,8 @@ pub(crate) fn query_users(sessions: &SessionsView) -> crate::apps::command::User
 /// DUMP command -- returns a diagnostic dump of node state.
 pub(crate) fn cmd_dump(
     node_id: &station::Id,
-    alias: Option<&crate::types::netrom::Alias>,
-    monitor_log: &crate::core::monitor::MonitorLog,
+    alias: Option<&urf::types::netrom::Alias>,
+    monitor_log: &urf::monitor::MonitorLog,
     sessions: &SessionsView,
     mheard: &mheard_store::Handle,
     engine: EngineState,
@@ -170,7 +203,7 @@ pub(crate) fn cmd_version() -> String {
 
 /// DATE command -- returns the current UTC date and time as a formatted string.
 pub(crate) fn cmd_date(now: jiff::Timestamp) -> String {
-    crate::types::time::utc(now, "%d %b %Y %H:%M:%S UTC")
+    urf::types::time::utc(now, "%d %b %Y %H:%M:%S UTC")
 }
 
 /// LINKED command -- returns linked (gateway) session entries.
@@ -185,11 +218,11 @@ pub(crate) fn cmd_linked(sessions: &SessionsView) -> Vec<LinkedEntry> {
         .collect()
 }
 
-fn node_name(dest: &crate::types::netrom::routing::Destination) -> NodeName {
+fn node_name(dest: &urf::types::netrom::routing::Destination) -> NodeName {
     NodeName { alias: dest.alias.clone(), station: dest.station.clone() }
 }
 
-pub(crate) fn cmd_nodes(tables: &crate::types::netrom::routing::Tables) -> NodesData {
+pub(crate) fn cmd_nodes(tables: &urf::types::netrom::routing::Tables) -> NodesData {
     let mut nodes: Vec<NodeName> = tables.destinations.iter().map(node_name).collect();
     nodes.sort_by_key(ToString::to_string);
     nodes.dedup();
@@ -197,10 +230,10 @@ pub(crate) fn cmd_nodes(tables: &crate::types::netrom::routing::Tables) -> Nodes
 }
 
 pub(crate) fn cmd_node(
-    tables: &crate::types::netrom::routing::Tables,
+    tables: &urf::types::netrom::routing::Tables,
     name: &str,
 ) -> Option<NodeRoutes> {
-    let named = |dest: &crate::types::netrom::routing::Destination| {
+    let named = |dest: &urf::types::netrom::routing::Destination| {
         dest.station.to_string().eq_ignore_ascii_case(name)
             || dest.alias.as_ref().is_some_and(|alias| alias.as_str().eq_ignore_ascii_case(name))
     };
@@ -210,7 +243,7 @@ pub(crate) fn cmd_node(
     Some(NodeRoutes { node, routes })
 }
 
-pub(crate) fn cmd_routes(tables: &crate::types::netrom::routing::Tables) -> RoutesData {
+pub(crate) fn cmd_routes(tables: &urf::types::netrom::routing::Tables) -> RoutesData {
     let mut neighbors: Vec<NeighborEntry> = tables
         .neighbors
         .iter()
@@ -232,10 +265,7 @@ pub(crate) fn cmd_routes(tables: &crate::types::netrom::routing::Tables) -> Rout
     RoutesData { neighbors }
 }
 
-pub(crate) fn cmd_links(
-    status: &crate::core::transport::Status,
-    now: jiff::Timestamp,
-) -> LinksData {
+pub(crate) fn cmd_links(status: &urf::transport::Status, now: jiff::Timestamp) -> LinksData {
     let mut circuits = status.circuits.clone();
     circuits.sort_by_key(|c| c.circuit);
     LinksData { now, circuits }
@@ -260,7 +290,7 @@ pub(crate) fn cmd_fwdstat(cfg: &station::Config, hadr: &crate::store::hadr::Hand
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::transport::Protocol;
+    use urf::transport::Protocol;
 
     #[test]
     fn the_white_pages_answer_while_they_are_not_broadcast() {
@@ -270,7 +300,7 @@ mod tests {
 
     #[test]
     fn users_counts_the_sessions_and_names_each_user_with_how_it_arrived() {
-        use crate::core::sessions::Sessions;
+        use urf::sessions::Sessions;
         let id = |s: &str| station::Id::parse(s).unwrap();
         let sessions = Sessions::new();
         {
@@ -302,7 +332,7 @@ mod tests {
             sessions.insert(SessionRecord::circuit(
                 id("VK2DOT-7"),
                 id("N7LEM"),
-                Address::X121(crate::types::rose::Address::parse("2080110001").unwrap()),
+                Address::X121(urf::types::rose::Address::parse("2080110001").unwrap()),
                 Protocol::Rose,
             ));
             sessions.insert(SessionRecord::new(

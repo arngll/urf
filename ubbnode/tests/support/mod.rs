@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 pub use testkit::{ChildGuard, connect, free_ports, write_file};
 
-pub fn password_hash() -> noded::identity::Params {
-    noded::identity::Params::new(8, 1, 1, None).unwrap()
+pub fn password_hash() -> urf::identity::Params {
+    urf::identity::Params::new(8, 1, 1, None).unwrap()
 }
 
 pub fn station(storage: &Path) -> String {
@@ -42,11 +42,11 @@ pub fn spawn_noded(config: &Path) -> ChildGuard {
 }
 
 pub fn spawn_noded_with(flags: &[&str], config: &Path) -> ChildGuard {
-    spawn_binary(Path::new(env!("CARGO_BIN_EXE_noded")), flags, config)
+    spawn_binary(Path::new(env!("CARGO_BIN_EXE_ubbnode")), flags, config)
 }
 
 pub fn spawn_usrv(config: &Path) -> ChildGuard {
-    spawn_binary(&Path::new(env!("CARGO_BIN_EXE_noded")).with_file_name("sessiond"), &[], config)
+    spawn_binary(&Path::new(env!("CARGO_BIN_EXE_ubbnode")).with_file_name("sessiond"), &[], config)
 }
 
 fn spawn_binary(binary: &Path, flags: &[&str], config: &Path) -> ChildGuard {
@@ -164,11 +164,11 @@ impl Daemon {
 /// before a station's first start, with the password its own row
 /// holds rather than a secret the configuration names.
 pub fn add_sysop(data_dir: &Path, call: &str, password: &str) {
-    let operator = noded::types::station::Callsign::of(call).expect("a callsign");
+    let operator = urf::types::station::Callsign::of(call).expect("a callsign");
     std::fs::create_dir_all(data_dir).expect("the data directory");
-    let store = noded::identity::store::Handle::open(&data_dir.join("identity.db"))
+    let store = urf::identity::store::Handle::open(&data_dir.join("identity.db"))
         .expect("open the identity database");
-    noded::identity::add_sysop(
+    urf::identity::add_sysop(
         &store,
         &mut rand::thread_rng(),
         &password_hash(),

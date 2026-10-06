@@ -6,7 +6,9 @@
 //!
 //! Uses the `^A` + type byte wire format.
 
-use crate::types::{netrom, station};
+use urf::types::netrom;
+
+use urf::types::station;
 use winnow::binary::u8 as byte;
 use winnow::combinator::{opt, preceded};
 use winnow::error::ContextError;

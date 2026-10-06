@@ -14,8 +14,9 @@ use igd_next::aio::tokio::{self as igd_aio, Tokio};
 use igd_next::{PortMappingProtocol, SearchOptions};
 use tokio_util::sync::CancellationToken;
 
-use crate::types::config::services::ServicesConfig;
-use crate::types::{port, station};
+use urf::types::config::services::ServicesConfig;
+use urf::types::port;
+use urf::types::station;
 
 /// Default lease duration in seconds (1 hour). An infinite lease (0) would
 /// be rejected by many consumer gateways, so 3600 is safer.  Callers
@@ -210,8 +211,10 @@ impl Mapped {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::config::services::{Bindings, TcpBinding};
-    use crate::types::config::{HttpConfig, TelnetConfig};
+    use urf::types::config::HttpConfig;
+    use urf::types::config::TelnetConfig;
+    use urf::types::config::services::Bindings;
+    use urf::types::config::services::TcpBinding;
 
     fn binding(addr: &str) -> TcpBinding {
         TcpBinding { addr: addr.parse().unwrap(), tls: None }
@@ -220,10 +223,8 @@ mod tests {
     fn services(http: Vec<TcpBinding>, telnet: Vec<TcpBinding>) -> ServicesConfig {
         ServicesConfig {
             http: Bindings::new(http).map(|tcp| HttpConfig { tcp, rhp_enabled: false }),
-            telnet: Bindings::new(telnet).map(|tcp| TelnetConfig {
-                tcp,
-                transmit: crate::types::config::Transmit::default(),
-            }),
+            telnet: Bindings::new(telnet)
+                .map(|tcp| TelnetConfig { tcp, transmit: urf::types::config::Transmit::default() }),
             ..Default::default()
         }
     }
@@ -240,7 +241,7 @@ mod tests {
     fn a_listener_on_an_ephemeral_port_has_no_port_to_map_yet() {
         let services = services(vec![TcpBinding::any(0)], vec![TcpBinding::any(8010)]);
         assert_eq!(
-            mappings(&services, &crate::test_util::test_call(), "192.0.2.1".parse().unwrap()),
+            mappings(&services, &urf::test_util::test_call(), "192.0.2.1".parse().unwrap()),
             [tcp(8010, "N7LEM Telnet")]
         );
     }
@@ -252,7 +253,7 @@ mod tests {
             vec![TcpBinding::any(8010)],
         );
         assert_eq!(
-            mappings(&services, &crate::test_util::test_call(), "192.0.2.1".parse().unwrap()),
+            mappings(&services, &urf::test_util::test_call(), "192.0.2.1".parse().unwrap()),
             [tcp(8080, "N7LEM HTTP"), tcp(8443, "N7LEM HTTP"), tcp(8010, "N7LEM Telnet")]
         );
     }
@@ -264,11 +265,11 @@ mod tests {
             vec![binding("127.0.0.1:8010"), binding("192.0.2.1:8010"), binding("192.0.2.1:8011")],
         );
         assert_eq!(
-            mappings(&services, &crate::test_util::test_call(), "192.0.2.1".parse().unwrap()),
+            mappings(&services, &urf::test_util::test_call(), "192.0.2.1".parse().unwrap()),
             [tcp(8010, "N7LEM Telnet"), tcp(8011, "N7LEM Telnet")]
         );
         assert_eq!(
-            mappings(&services, &crate::test_util::test_call(), "192.0.2.2".parse().unwrap()),
+            mappings(&services, &urf::test_util::test_call(), "192.0.2.2".parse().unwrap()),
             []
         );
     }
@@ -278,7 +279,7 @@ mod tests {
         assert_eq!(
             mappings(
                 &ServicesConfig::default(),
-                &crate::test_util::test_call(),
+                &urf::test_util::test_call(),
                 "192.0.2.1".parse().unwrap()
             ),
             []

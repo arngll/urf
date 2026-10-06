@@ -13,25 +13,42 @@ use tokio::time::{Duration, Instant, sleep};
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use crate::core::services::forward::{ForwardError, ForwardHandle};
-use crate::core::transport::{Connector, Endpoint};
+use crate::core::services::forward::ForwardError;
+
+use crate::core::services::forward::ForwardHandle;
+use crate::mail::Delivery;
+use crate::mail::Rejection;
+use crate::mail::fbb::HANGUP_WAIT;
 use crate::mail::fbb::sid::SidFlags;
-use crate::mail::fbb::{HANGUP_WAIT, take_line};
+use crate::mail::fbb::take_line;
+use crate::mail::script::Script;
+use crate::mail::script::ScriptFlags;
 use crate::mail::script::executor::Running;
-use crate::mail::script::{Script, ScriptFlags, parse_script};
-use crate::mail::session::{
-    AwaitingSid, BinaryPhase, End, FwdAction, LinePhase, Transition, TxEntry,
-};
-use crate::mail::{Delivery, Rejection};
-use crate::protocol::transport::{self, Circuit, Loss, Received, Reset};
-use crate::types::config::{ForwardRemoteConfig, Forwarding};
+use crate::mail::script::parse_script;
+use crate::mail::session::AwaitingSid;
+use crate::mail::session::BinaryPhase;
+use crate::mail::session::End;
+use crate::mail::session::FwdAction;
+use crate::mail::session::LinePhase;
+use crate::mail::session::Transition;
+use crate::mail::session::TxEntry;
 use crate::types::fwd_history::Outcome;
-use crate::types::{message, station};
+use urf::circuit;
+use urf::circuit::Circuit;
+use urf::circuit::Loss;
+use urf::circuit::Received;
+use urf::circuit::Reset;
+use urf::transport::Connector;
+use urf::transport::Endpoint;
+use urf::types::config::ForwardRemoteConfig;
+use urf::types::config::Forwarding;
+use urf::types::message;
+use urf::types::station;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
     #[error(transparent)]
-    Transport(#[from] crate::protocol::transport::Error),
+    Transport(#[from] urf::circuit::Error),
     #[error(transparent)]
     Forward(#[from] ForwardError),
     #[error("protocol error: {0}")]
@@ -201,20 +218,20 @@ pub(crate) async fn run_forward_session(
 pub(crate) trait Link: Send {
     fn recv(
         &mut self,
-    ) -> impl std::future::Future<Output = Result<Received, transport::Error>> + Send;
+    ) -> impl std::future::Future<Output = Result<Received, circuit::Error>> + Send;
     fn send(
         &mut self,
         data: Bytes,
-    ) -> impl std::future::Future<Output = Result<(), transport::Error>> + Send;
+    ) -> impl std::future::Future<Output = Result<(), circuit::Error>> + Send;
     fn close(&mut self) -> impl std::future::Future<Output = ()> + Send;
 }
 
 impl Link for Circuit {
-    async fn recv(&mut self) -> Result<Received, transport::Error> {
+    async fn recv(&mut self) -> Result<Received, circuit::Error> {
         Self::recv(self).await
     }
 
-    async fn send(&mut self, data: Bytes) -> Result<(), transport::Error> {
+    async fn send(&mut self, data: Bytes) -> Result<(), circuit::Error> {
         Self::send(self, data).await
     }
 
@@ -428,14 +445,14 @@ async fn wait(l4: &mut Circuit, delay: Duration, line_buf: &mut Vec<u8>) -> Resu
     }
 }
 
-async fn port_busy(connector: &dyn Connector, port: crate::types::port::Num) -> bool {
+async fn port_busy(connector: &dyn Connector, port: urf::types::port::Num) -> bool {
     let ports = connector.ports();
     match connector.status().await {
         Ok(status) => status.circuits.iter().any(|circuit| {
             circuit
                 .port
                 .as_ref()
-                .and_then(|name| crate::core::transport::numbered(&ports, name))
+                .and_then(|name| urf::transport::numbered(&ports, name))
                 .is_some_and(|num| num == port)
         }),
         Err(e) => {
@@ -493,14 +510,15 @@ mod tests {
     use tokio::sync::mpsc;
 
     use crate::core::services::forward::ForwardCommand;
-    use crate::core::transport::Unattached;
     use crate::mail::fbb::lzhuf;
     use crate::mail::fbb::proposal::Disposition;
     use crate::mail::fbb::sid;
     use crate::mail::fbb::transfer;
-    use crate::protocol::transport::{Close, pair};
-    use crate::store::StoreError;
-    use crate::types::message;
+    use urf::circuit::Close;
+    use urf::circuit::pair;
+    use urf::store::StoreError;
+    use urf::transport::Unattached;
+    use urf::types::message;
 
     type Recorded = (Vec<String>, Vec<message::Id>);
 
@@ -845,8 +863,8 @@ mod tests {
                 msg_type: message::Type::Personal,
                 from: "N7LEM".into(),
                 to: to.into(),
-                at_bbs: crate::types::message::At::new(at_bbs),
-                bid: crate::types::message::Bid::new(&format!("{msg_id}_N7LEM")).unwrap(),
+                at_bbs: urf::types::message::At::new(at_bbs),
+                bid: urf::types::message::Bid::new(&format!("{msg_id}_N7LEM")).unwrap(),
                 size,
             },
             msg_id: message::Id(msg_id),

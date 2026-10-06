@@ -10,23 +10,22 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use bytes::Bytes;
+use packet_api::packet_server::{Packet, PacketServer};
+use packet_api::{
+    CircuitStatus, CloseReply, CloseRequest, Established, Event, Failed, FailureReason, FromEngine,
+    Inbound, ListenReply, ListenRequest, ListenerStatus, Message, MonitorRequest, Outbound,
+    PortsReply, PortsRequest, RecvMsgRequest, RoutesReply, RoutesRequest, SendMsgReply,
+    SendMsgRequest, Socket, StatusReply, StatusRequest, from_engine, inbound, listen_request,
+};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio_stream::{Stream, StreamExt};
 use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status, Streaming};
-use packet_api::packet_server::{Packet, PacketServer};
-use packet_api::{
-    CircuitStatus, CloseReply, CloseRequest, Established, Event, Failed,
-    FailureReason, FromEngine, Inbound, ListenReply, ListenRequest, ListenerStatus, Message,
-    MonitorRequest, Outbound, PortsReply, PortsRequest, RecvMsgRequest, RoutesReply, RoutesRequest,
-    SendMsgReply, SendMsgRequest, Socket, StatusReply, StatusRequest, from_engine, inbound,
-    listen_request,
-};
 
 use urf::auth::AuthService;
-use urf::transport::Protocol;
 use urf::circuit::{Circuit, Received, Sender};
+use urf::transport::Protocol;
 use urf::types::config::sessions;
 use urf::types::station;
 
@@ -231,7 +230,9 @@ fn wire_protocol(protocol: Protocol) -> packet_api::Protocol {
 
 fn wire_socket(address: SocketAddr) -> packet_api::Address {
     packet_api::Address {
-        address: Some(packet_api::address::Address::Socket(Socket { address: address.to_string() })),
+        address: Some(packet_api::address::Address::Socket(Socket {
+            address: address.to_string(),
+        })),
     }
 }
 
@@ -287,10 +288,7 @@ impl Packet for Service {
         Ok(Response::new(ListenReply { listener }))
     }
 
-    async fn hangup(
-        &self,
-        request: Request<CloseRequest>,
-    ) -> Result<Response<CloseReply>, Status> {
+    async fn hangup(&self, request: Request<CloseRequest>) -> Result<Response<CloseReply>, Status> {
         let owner = connection_of(&request).map_err(|status| *status)?;
         let id = request.into_inner().listener;
         let mut listeners = self.listeners();

@@ -12,7 +12,9 @@
 
 use jiff::Timestamp;
 
-use crate::types::{port, station};
+use urf::types::port;
+
+use urf::types::station;
 
 /// How a station was heard.
 ///

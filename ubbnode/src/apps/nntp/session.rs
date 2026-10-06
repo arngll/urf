@@ -12,7 +12,9 @@
 
 use jiff::Timestamp;
 
-use crate::types::{message, station};
+use urf::types::message;
+
+use urf::types::station;
 
 /// NNTP session states.
 #[derive(Debug, PartialEq)]
@@ -132,7 +134,7 @@ impl Session {
             return Vec::new();
         }
 
-        let (cmd, rest) = crate::apps::serve::command_and_args(line);
+        let (cmd, rest) = urf::serve::command_and_args(line);
         let (arg1, arg2) = rest.split_once(' ').unwrap_or((rest, ""));
 
         match cmd.as_str() {
@@ -339,7 +341,7 @@ impl Session {
 
 /// Convert a timestamp to NNTP DATE format: YYYYMMDDHHMMSS.
 fn format_nntp_date(at: Timestamp) -> String {
-    crate::types::time::utc(at, "%Y%m%d%H%M%S")
+    urf::types::time::utc(at, "%Y%m%d%H%M%S")
 }
 
 /// Parse NNTP date/time arguments into a [`Timestamp`].
@@ -368,7 +370,7 @@ fn parse_nntp_datetime(date_str: &str, time_str: &str, now: Timestamp) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::who;
+    use urf::test_util::who;
 
     fn reply(text: &str) -> Vec<Response> {
         vec![Response::Reply(text.to_owned())]

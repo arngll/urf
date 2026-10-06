@@ -411,7 +411,9 @@ abbrev "sp" "send /personal"
 #[test]
 fn the_schema_describes_what_the_loader_reads() {
     let schema: kdl::KdlDocument =
-        include_str!("../../../../../docs/sessiond/schema/command-definitions.kdl").parse().unwrap();
+        include_str!("../../../../../docs/sessiond/schema/command-definitions.kdl")
+            .parse()
+            .unwrap();
     let document = schema.get("document").expect("a KDL schema is one document node");
     let nodes: Vec<&str> = document
         .children()

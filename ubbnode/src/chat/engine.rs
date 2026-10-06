@@ -22,13 +22,28 @@ use tokio::sync::mpsc;
 
 use lru::LruCache;
 
-use crate::apps::command::definitions::{Definitions, Diagnostic, Invocation, ValueType};
-use crate::apps::command::eval::{Bound, Reads, Signature};
-use crate::chat::message::{Message, MessageBody, Topic};
-use crate::chat::protocol::{self, Frame, FrameType, LinkMessage, Outbound};
+use crate::apps::command::definitions::Definitions;
+
+use crate::apps::command::definitions::Diagnostic;
+
+use crate::apps::command::definitions::Invocation;
+
+use crate::apps::command::definitions::ValueType;
+use crate::apps::command::eval::Bound;
+use crate::apps::command::eval::Reads;
+use crate::apps::command::eval::Signature;
+use crate::chat::message::Message;
+use crate::chat::message::MessageBody;
+use crate::chat::message::Topic;
+use crate::chat::protocol;
+use crate::chat::protocol::Frame;
+use crate::chat::protocol::FrameType;
+use crate::chat::protocol::LinkMessage;
+use crate::chat::protocol::Outbound;
 use crate::chat::types::*;
-use crate::types::config::services::Address;
-use crate::types::{netrom, station};
+use urf::types::config::services::Address;
+use urf::types::netrom;
+use urf::types::station;
 
 /// Version string sent in keepalives and link handshakes.
 const VERSION: &str = concat!("noded-", env!("CARGO_PKG_VERSION"));
@@ -54,10 +69,7 @@ pub struct Config {
 
 impl Config {
     /// Build from station config and node identity.
-    pub fn from_station_config(
-        config: &crate::types::station::Config,
-        my_id: &station::Id,
-    ) -> Self {
+    pub fn from_station_config(config: &urf::types::station::Config, my_id: &station::Id) -> Self {
         let chat_cfg = config.services.as_ref().and_then(|s| s.chat.as_ref());
         let addresses = chat_cfg.map(|c| c.address.as_slice()).unwrap_or_default();
         let call = addresses.iter().find_map(|a| match a {

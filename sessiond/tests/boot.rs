@@ -293,17 +293,18 @@ sessions {{
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let channel =
-            urf::engine::dial(&urf::types::config::tnc::Address::Unix(socket.clone()));
+        let channel = urf::engine::dial(&urf::types::config::tnc::Address::Unix(socket.clone()));
         let mut client = packet_api::packet_client::PacketClient::new(channel);
         let listener = client
             .listen(packet_api::ListenRequest {
-                listen: Some(packet_api::listen_request::Listen::Telnet(packet_api::TelnetListen {
-                    address: Some(packet_api::Socket { address: telnet.clone() }),
-                    tls: None,
-                    srp: false,
-                    service: "telnet".to_owned(),
-                })),
+                listen: Some(packet_api::listen_request::Listen::Telnet(
+                    packet_api::TelnetListen {
+                        address: Some(packet_api::Socket { address: telnet.clone() }),
+                        tls: None,
+                        srp: false,
+                        service: "telnet".to_owned(),
+                    },
+                )),
                 backlog: None,
             })
             .await
@@ -347,7 +348,10 @@ sessions {{
             panic!("expected Established, got {first:?}");
         };
         assert_eq!(established.protocol, packet_api::Protocol::Telnet as i32);
-        assert_eq!(established.user, Some(packet_api::Station { callsign: "W1AW".into(), ssid: 0 }));
+        assert_eq!(
+            established.user,
+            Some(packet_api::Station { callsign: "W1AW".into(), ssid: 0 })
+        );
     });
 
     child.sigterm();

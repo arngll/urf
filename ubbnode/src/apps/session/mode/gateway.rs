@@ -8,13 +8,19 @@
 //! The mode handles exit commands (`/B`, `/BYE`) locally; all other
 //! input is forwarded as data with a trailing CR.
 
-use crate::core::sessions::Sessions;
-use crate::core::transport::CircuitId;
-use crate::protocol::transport::{self, Circuit, Close, Loss, Reason, Received, Reset};
-use crate::types::keys::SessionKey;
+use urf::circuit;
+use urf::circuit::Circuit;
+use urf::circuit::Close;
+use urf::circuit::Loss;
+use urf::circuit::Reason;
+use urf::circuit::Received;
+use urf::circuit::Reset;
+use urf::sessions::Sessions;
+use urf::transport::CircuitId;
+use urf::types::keys::SessionKey;
 
 use crate::apps::session::State;
-use crate::apps::tty::Tty;
+use urf::tty::Tty;
 
 use super::{Leave, Mode};
 use async_trait::async_trait;
@@ -122,7 +128,7 @@ impl GatewayMode {
                             log::debug!("gateway relay: Disconnected → back");
                             return Some(Leave::Back);
                         }
-                        Err(transport::Error::Disconnected) => {
+                        Err(circuit::Error::Disconnected) => {
                             let _ = tty.send("Station gone\n").await;
                             log::debug!("gateway relay: the circuit is gone → back");
                             return Some(Leave::Back);
@@ -190,9 +196,13 @@ mod tests {
 
     use crate::apps::session::Proven;
     use crate::apps::session::mock_io::MockIo;
-    use crate::protocol::transport::{LossReason, ResetReason, Sender, pair};
-    use crate::test_util::{Script, Scripted};
-    use crate::types::station;
+    use urf::circuit::LossReason;
+    use urf::circuit::ResetReason;
+    use urf::circuit::Sender;
+    use urf::circuit::pair;
+    use urf::test_util::Script;
+    use urf::test_util::Scripted;
+    use urf::types::station;
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()

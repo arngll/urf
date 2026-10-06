@@ -38,22 +38,31 @@ use std::pin::Pin;
 
 use std::sync::Arc;
 
-use crate::core::monitor::{MonitorFrame, MonitorLog};
-use crate::core::sessions::{Placed, Sessions};
-use crate::core::transport::{Address, Connector, Endpoint, EngineError};
+use urf::monitor::MonitorFrame;
+
 use crate::mail::fbb::sid::SidFlags;
-use crate::types::config;
-use crate::types::keys::SessionKey;
-use crate::types::station;
 use jiff::Timestamp;
 use tokio::sync::broadcast;
+use urf::monitor::MonitorLog;
+use urf::sessions::Placed;
+use urf::sessions::Sessions;
+use urf::transport::Address;
+use urf::transport::Connector;
+use urf::transport::Endpoint;
+use urf::transport::EngineError;
+use urf::types::config;
+use urf::types::keys::SessionKey;
+use urf::types::station;
 
 use super::State;
 use crate::apps::forward::session::Link;
-use crate::apps::tty::{self, Tty};
-use crate::protocol::transport::{self, Close, Received};
 use async_trait::async_trait;
 use bytes::Bytes;
+use urf::circuit;
+use urf::circuit::Close;
+use urf::circuit::Received;
+use urf::tty;
+use urf::tty::Tty;
 
 /// A session's [`Tty`] seen as a [`Link`].
 ///
@@ -74,20 +83,20 @@ impl<'a> Bridge<'a> {
 }
 
 impl Link for Bridge<'_> {
-    async fn recv(&mut self) -> Result<Received, transport::Error> {
+    async fn recv(&mut self) -> Result<Received, circuit::Error> {
         let mut chunk = [0u8; 4096];
         match self.tty.read_raw_bytes(&mut chunk).await {
             Ok(0) | Err(tty::Error::Disconnected) => Ok(Received::Closed(Close::normal())),
             Ok(n) => Ok(Received::Data(Bytes::copy_from_slice(&chunk[..n]))),
             Err(e) => {
                 log::warn!("reading the session: {e}");
-                Err(transport::Error::Disconnected)
+                Err(circuit::Error::Disconnected)
             }
         }
     }
 
-    async fn send(&mut self, data: Bytes) -> Result<(), transport::Error> {
-        self.tty.send_raw(&data).await.map_err(|_| transport::Error::Disconnected)
+    async fn send(&mut self, data: Bytes) -> Result<(), circuit::Error> {
+        self.tty.send_raw(&data).await.map_err(|_| circuit::Error::Disconnected)
     }
 
     async fn close(&mut self) {}
@@ -127,7 +136,7 @@ pub(crate) enum Leave {
     Back,
 }
 
-impl From<&Next> for crate::core::sessions::Doing {
+impl From<&Next> for urf::sessions::Doing {
     fn from(next: &Next) -> Self {
         match next {
             Next::Node => Self::Node,
@@ -318,7 +327,7 @@ impl AppModes {
 #[derive(Clone)]
 pub struct StationView {
     pub my_id: station::Id,
-    pub my_alias: Option<crate::types::netrom::Alias>,
+    pub my_alias: Option<urf::types::netrom::Alias>,
     pub config: Arc<station::Config>,
     pub monitor_log: MonitorLog,
     pub started_at: Timestamp,
@@ -330,7 +339,7 @@ impl StationView {
     /// A BBS with no callsign of its own is reached through the node, so
     /// the node's callsign names it.
     pub(crate) fn bbs_id(&self) -> &station::Id {
-        use crate::types::config::services::Address;
+        use urf::types::config::services::Address;
         self.config
             .services
             .as_ref()
@@ -355,7 +364,7 @@ pub struct EngineHandles {
     pub sessions: Sessions,
     /// Monitor frame broadcast.
     pub monitor_tx: broadcast::Sender<MonitorFrame>,
-    pub capture: crate::core::monitor::Capture,
+    pub capture: urf::monitor::Capture,
 }
 
 // ── Maker ────────────────────────────────────────────────────
@@ -385,21 +394,21 @@ pub struct Maker {
 
 #[derive(Clone)]
 pub struct Machinery {
-    pub clock: crate::types::time::Clock,
+    pub clock: urf::types::time::Clock,
     pub maker: Maker,
     pub app_modes: Arc<AppModes>,
-    pub sessions: crate::core::sessions::Sessions,
+    pub sessions: urf::sessions::Sessions,
     pub node_id: station::Id,
 }
 
 /// What a mail session needs of the station.
 #[derive(Clone)]
 pub struct MailHandles {
-    pub clock: crate::types::time::Clock,
+    pub clock: urf::types::time::Clock,
     pub messages: crate::store::message::Handle,
     pub profiles: crate::store::profile::Handle,
     pub forward: crate::core::services::forward::ForwardHandle,
-    pub identity: crate::identity::Local,
+    pub identity: urf::identity::Local,
 }
 
 const INTERRUPT: u8 = 0x03;
@@ -468,13 +477,13 @@ impl Maker {
         };
         let connecting = self.engine.connector.connect(endpoint);
         let mut typed = Vec::new();
-        tty.set_mode(crate::apps::tty::Mode::Raw);
+        tty.set_mode(urf::tty::Mode::Raw);
         let answered = tokio::select! {
             biased;
             answer = connecting => Some(answer),
             () = wait_for_interrupt(tty, &mut typed) => None,
         };
-        tty.set_mode(crate::apps::tty::Mode::Cooked);
+        tty.set_mode(urf::tty::Mode::Cooked);
         tty.unread(&typed);
         let Some(answered) = answered else {
             return Box::new(ErrorStub::new("Connect canceled\n".into()));
@@ -648,8 +657,11 @@ mod tests {
     use crate::apps::session::Proven;
     use crate::apps::session::mock_io::MockIo;
     use crate::apps::test_helpers::spawn_station;
-    use crate::core::sessions::{Origin, SessionRecord};
-    use crate::types::config::services::{Name, Program, SpawnServiceConfig};
+    use urf::sessions::Origin;
+    use urf::sessions::SessionRecord;
+    use urf::types::config::services::Name;
+    use urf::types::config::services::Program;
+    use urf::types::config::services::SpawnServiceConfig;
 
     #[test]
     fn b_and_bye_in_any_case_go_back_to_the_node_and_nothing_else_does() {
@@ -685,7 +697,7 @@ mod tests {
             ..SessionRecord::new(
                 id("KZ2X"),
                 id("N7LEM"),
-                Origin::Engine(crate::core::transport::Protocol::Telnet),
+                Origin::Engine(urf::transport::Protocol::Telnet),
                 std::time::Instant::now(),
             )
         };
@@ -754,7 +766,7 @@ mod tests {
 
     #[test]
     fn what_a_session_is_doing_is_the_mode_it_is_entering() {
-        use crate::core::sessions::Doing;
+        use urf::sessions::Doing;
         let said = |next: Next| Doing::from(&next).to_string();
         assert_eq!(said(Next::Node), "node");
         assert_eq!(said(Next::Bbs), "BBS");
@@ -1022,7 +1034,8 @@ mod tests {
 
     #[tokio::test]
     async fn abtp_from_a_caller_with_no_partner_block_ends_the_session() {
-        use crate::core::services::forward::{ForwardCommand, ForwardHandle};
+        use crate::core::services::forward::ForwardCommand;
+        use crate::core::services::forward::ForwardHandle;
         let (ts, _cancel) = spawn_station();
         let (tx, mut rx) = tokio::sync::mpsc::channel(4);
         let asked = tokio::spawn(async move {
@@ -1042,10 +1055,7 @@ mod tests {
             ts.station_view(),
             ts.engine_handles(),
             MailHandles {
-                clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(
-                    1_700_000_000,
-                    0,
-                )),
+                clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
                 messages: ts.messages.clone(),
                 profiles: ts.profiles.clone(),
                 forward: ForwardHandle::new(tx),

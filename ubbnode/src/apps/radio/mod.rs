@@ -10,13 +10,13 @@
 
 pub(crate) mod io;
 
-use crate::core::transport::Protocol;
-use crate::protocol::transport::Circuit;
-use crate::types::keys::SessionKey;
-use crate::types::station;
+use urf::circuit::Circuit;
+use urf::transport::Protocol;
+use urf::types::keys::SessionKey;
+use urf::types::station;
 
 use crate::apps::session;
-use crate::apps::tty;
+use urf::tty;
 
 pub(crate) struct Answered {
     pub key: SessionKey,
@@ -72,27 +72,40 @@ pub(crate) async fn handle_radio_session(machinery: session::mode::Machinery, an
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{password_hash, who};
     use tokio::sync::mpsc;
+    use urf::test_util::password_hash;
+    use urf::test_util::who;
 
-    use crate::apps::session::mode::{MailHandles, Maker, Next};
+    use crate::apps::session::mode::MailHandles;
 
-    use crate::core::services::forward::{ForwardCommand, ForwardHandle};
-    use crate::core::sessions::{Origin, SessionRecord};
+    use crate::apps::session::mode::Maker;
+
+    use crate::apps::session::mode::Next;
+
+    use crate::core::services::forward::ForwardCommand;
+
+    use crate::core::services::forward::ForwardHandle;
     use crate::mail::Rejection;
     use crate::mail::abtp::Outbound;
     use crate::mail::abtp::outbound::Step;
-    use crate::mail::fbb::proposal::{self, Kind};
+    use crate::mail::fbb::proposal;
+    use crate::mail::fbb::proposal::Kind;
     use crate::mail::session::TxEntry;
-    use crate::protocol::abtp::frame::{self, Frame};
+    use crate::protocol::abtp::frame;
+    use crate::protocol::abtp::frame::Frame;
     use crate::protocol::abtp::framing;
-    use crate::protocol::abtp::handshake::{self, Caller};
-    use crate::protocol::transport::Delimited;
-    use crate::protocol::transport::{Circuit, Received, pair};
-    use crate::types::abtp::Key;
-    use crate::types::message;
+    use crate::protocol::abtp::handshake;
+    use crate::protocol::abtp::handshake::Caller;
     use bytes::{Bytes, BytesMut};
     use tokio_util::codec::Decoder;
+    use urf::circuit::Circuit;
+    use urf::circuit::Delimited;
+    use urf::circuit::Received;
+    use urf::circuit::pair;
+    use urf::sessions::Origin;
+    use urf::sessions::SessionRecord;
+    use urf::types::abtp::Key;
+    use urf::types::message;
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
@@ -108,7 +121,7 @@ mod tests {
         registered: Option<&str>,
         outcome: impl Fn() -> Result<message::Id, Rejection> + Send + 'static,
     ) -> (Circuit, tokio::task::JoinHandle<()>, tokio::task::JoinHandle<Vec<Stored>>) {
-        let mut config = crate::test_util::test_config();
+        let mut config = urf::test_util::test_config();
         config.station.id = id("VK2DOT");
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         if let Some(password) = registered {
@@ -140,10 +153,7 @@ mod tests {
             ts.station_view(),
             ts.engine_handles(),
             MailHandles {
-                clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(
-                    1_700_000_000,
-                    0,
-                )),
+                clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
                 messages: ts.messages.clone(),
                 profiles: ts.profiles.clone(),
                 forward: ForwardHandle::new(tx),
@@ -162,7 +172,7 @@ mod tests {
             let _ts = ts;
             handle_radio_session(
                 session::mode::Machinery {
-                    clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(
+                    clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(
                         1_700_000_000,
                         0,
                     )),
@@ -228,8 +238,8 @@ mod tests {
                 msg_type: message::Type::Personal,
                 from: "N7LEM".into(),
                 to: "VK2DOT".into(),
-                at_bbs: crate::types::message::At::new("VK2DOT"),
-                bid: crate::types::message::Bid::new("1_N7LEM").unwrap(),
+                at_bbs: urf::types::message::At::new("VK2DOT"),
+                bid: urf::types::message::Bid::new("1_N7LEM").unwrap(),
                 size: 5,
             },
             msg_id: message::Id(1),
@@ -305,7 +315,7 @@ mod tests {
     #[tokio::test]
     async fn a_message_the_store_already_knows_is_acknowledged_too() {
         let (mut far, session, _stored) = vk2dot(Some("s3cret"), || {
-            Err(Rejection::DuplicateBid(crate::types::message::Bid::new("1_N7LEM").unwrap()))
+            Err(Rejection::DuplicateBid(urf::types::message::Bid::new("1_N7LEM").unwrap()))
         })
         .await;
 
@@ -320,7 +330,7 @@ mod tests {
     #[tokio::test]
     async fn a_message_the_store_cannot_keep_is_refused_with_the_reason() {
         let (mut far, session, _stored) = vk2dot(Some("s3cret"), || {
-            Err(Rejection::Store(crate::store::StoreError::Io(std::io::Error::other("disk full"))))
+            Err(Rejection::Store(urf::store::StoreError::Io(std::io::Error::other("disk full"))))
         })
         .await;
 

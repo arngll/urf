@@ -6,11 +6,11 @@
 //! Uses maud compile-time templates with automatic escaping.
 //! Requires sysop authentication.
 
-use crate::types::station;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use maud::{Markup, html};
+use urf::types::station;
 
 use super::HttpState;
 use super::auth::SysopAuth;
@@ -162,7 +162,7 @@ pub(crate) async fn handle_editor_post(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::test_call;
+    use urf::test_util::test_call;
 
     #[test]
     fn editor_page_contains_textarea() {

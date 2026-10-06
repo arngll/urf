@@ -4,12 +4,14 @@
 //!
 //! Defines the [`Profile`] type used to represent a BBS user account.
 //! These are pure data types: password hashing and verification live
-//! in `crate::identity`.
+//! in `urf::identity`.
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::types::{message, station};
+use urf::types::message;
+
+use urf::types::station;
 
 /// A user profile stored in the profile database.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,7 +69,7 @@ impl Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::who;
+    use urf::test_util::who;
 
     fn ts(secs: i64) -> Timestamp {
         Timestamp::from_second(secs).expect("valid timestamp")

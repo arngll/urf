@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use crate::test_util::password_hash;
-use crate::test_util::who;
 use std::fmt::Write as _;
 use tower::ServiceExt;
+use urf::test_util::password_hash;
+use urf::test_util::who;
 
 fn webmail_as(caller: &str, sysop: bool) -> (Router, String) {
     let (_ts, router, cookie) = webmail_station(caller, sysop);
@@ -17,7 +17,7 @@ fn webmail_station(
 ) -> (crate::apps::test_helpers::TestStation, Router, String) {
     let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
     let header = |msg_type, to: &str, subject: &str| {
-        let mut header = crate::test_util::new_message(
+        let mut header = urf::test_util::new_message(
             msg_type,
             "N7LEM",
             to,
@@ -55,8 +55,8 @@ fn webmail_station(
     let key = sessions.lock().unwrap().create(&who(caller), proven);
     let auth = ts.auth.clone();
     let router = routes(WebMailState {
-        clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-        node_id: crate::test_util::test_call(),
+        clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
+        node_id: urf::test_util::test_call(),
         data_dir: std::path::PathBuf::new(),
         messages: ts.messages.clone(),
         profiles: ts.profiles.clone(),
@@ -99,8 +99,8 @@ async fn a_login_sets_a_session_cookie_that_is_secure_only_over_tls() {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
         ts.identity.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
         let router = routes(WebMailState {
-            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-            node_id: crate::test_util::test_call(),
+            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
+            node_id: urf::test_util::test_call(),
             data_dir: std::path::PathBuf::new(),
             messages: ts.messages.clone(),
             profiles: ts.profiles.clone(),

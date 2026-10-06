@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use crate::types::station;
+use urf::types::station;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Outcome {

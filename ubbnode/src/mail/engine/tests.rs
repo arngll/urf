@@ -3,10 +3,10 @@
 use super::*;
 use crate::mail::housekeeping::PacketLogs;
 use crate::store::message as message_store;
-use crate::types::config::TimeBand;
-use crate::types::station;
 use jiff::SignedDuration;
 use tempfile::TempDir;
+use urf::types::config::TimeBand;
+use urf::types::station;
 
 fn id(s: &str) -> station::Id {
     station::Id::parse(s).unwrap()
@@ -22,8 +22,8 @@ fn make_partner(call: &str, interval_secs: u64) -> ForwardRemoteConfig {
 
 fn make_message(to: &str, at: &str, mt: message::Type) -> message::New {
     message::New {
-        dst: crate::test_util::station(to, at),
-        ..crate::test_util::new_message(mt, "N7LEM", to, "Test", Timestamp::UNIX_EPOCH)
+        dst: urf::test_util::station(to, at),
+        ..urf::test_util::new_message(mt, "N7LEM", to, "Test", Timestamp::UNIX_EPOCH)
     }
 }
 
@@ -39,8 +39,8 @@ fn delivery(
     Delivery {
         msg_type,
         from: from.into(),
-        dst: crate::test_util::station(to, at_bbs),
-        bid: crate::types::message::Bid::new(bid),
+        dst: urf::test_util::station(to, at_bbs),
+        bid: urf::types::message::Bid::new(bid),
         subject: subject.into(),
         body: bytes::Bytes::copy_from_slice(body),
         attachments: Vec::new(),
@@ -244,7 +244,7 @@ fn a_forwarded_body_starts_with_this_bbss_r_line_and_its_size_counts_it() {
         vec![make_partner("W1AW", 60)],
         id("AB8PA"),
         routing::Settings {
-            hierarchical_address: crate::mail::ha::Address::of_route("AB8PA.MI.USA.NA", false),
+            hierarchical_address: urf::types::ha::Address::of_route("AB8PA.MI.USA.NA", false),
             ..Default::default()
         },
     );
@@ -358,7 +358,7 @@ fn a_message_whose_r_lines_name_us_twice_is_held_as_looping() {
     let (notice, text) = notice.expect("a notice");
     assert_eq!(
         (notice.from, notice.dst, notice.subject.as_str()),
-        ("SYSTEM".into(), crate::test_util::station("SYSOP", ""), "Held message 1")
+        ("SYSTEM".into(), urf::test_util::station("SYSOP", ""), "Held message 1")
     );
     assert_eq!(text, "Held message 1: it may be looping\nFrom KD8XYZ to KD8QQQ: Round\n");
 }
@@ -412,7 +412,7 @@ fn a_message_whose_first_r_line_date_cannot_be_read_is_held() {
 #[test]
 fn the_oldest_r_line_date_taken_is_the_shorter_of_the_bid_lifetime_and_max_age() {
     let dir = TempDir::new().unwrap();
-    let mut config = crate::test_util::test_config_with_bbs();
+    let mut config = urf::test_util::test_config_with_bbs();
     config.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap().lifetimes.max_age = 10;
     let engine = ForwardEngine::from_station_config(&config, id("AB8PA"));
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("AB8PA")).unwrap();
@@ -441,7 +441,7 @@ fn the_oldest_r_line_date_taken_is_the_shorter_of_the_bid_lifetime_and_max_age()
 #[test]
 fn a_forwarded_message_the_mail_filters_hold_is_held() {
     let dir = TempDir::new().unwrap();
-    let mut config = crate::test_util::test_config_with_bbs();
+    let mut config = urf::test_util::test_config_with_bbs();
     let mail = config.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap();
     mail.filters.bad_words = vec!["spam".into()];
     let engine = ForwardEngine::from_station_config(&config, id("N7LEM"));
@@ -469,7 +469,7 @@ fn a_forwarded_message_the_mail_filters_hold_is_held() {
 #[test]
 fn a_forwarded_message_held_is_noticed_to_the_station_callsign_when_configured() {
     let dir = TempDir::new().unwrap();
-    let mut config = crate::test_util::test_config_with_bbs();
+    let mut config = urf::test_util::test_config_with_bbs();
     let mail = config.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap();
     mail.filters.bad_words = vec!["spam".into()];
     mail.sys_messages_to_sysop = true;
@@ -495,7 +495,7 @@ fn a_forwarded_message_held_is_noticed_to_the_station_callsign_when_configured()
     let notice = store.get_header(message::Id(id.0 + 1)).unwrap().expect("a notice");
     assert_eq!(
         (notice.from, notice.dst, notice.subject.as_str()),
-        ("SYSTEM".into(), crate::test_util::station("N7LEM", ""), "Held message 1")
+        ("SYSTEM".into(), urf::test_util::station("N7LEM", ""), "Held message 1")
     );
     assert_eq!(
         store.read_body(notice.id).unwrap(),
@@ -528,7 +528,7 @@ fn receive_message_creates_in_store() {
 
     let hdr = store.get_header(id).unwrap().unwrap();
     assert_eq!(hdr.from.to_string(), "VK2DOT");
-    assert_eq!(hdr.dst, crate::test_util::station("N7LEM", "NOAM"));
+    assert_eq!(hdr.dst, urf::test_util::station("N7LEM", "NOAM"));
     assert_eq!(hdr.bid.as_str(), "BID123");
     assert!(store.has_bid(&message::Bid::new("BID123").unwrap()).unwrap());
 }
@@ -551,8 +551,8 @@ fn a_known_bid_is_declined_and_the_rest_accepted() {
             msg_type: message::Type::Bulletin,
             from: "VK2DOT".into(),
             to: "WX".into(),
-            at_bbs: crate::types::message::At::new("WW"),
-            bid: crate::types::message::Bid::new(bid).unwrap(),
+            at_bbs: urf::types::message::At::new("WW"),
+            bid: urf::types::message::Bid::new(bid).unwrap(),
             size: 4,
         })
     };
@@ -573,8 +573,8 @@ fn a_message_entered_here_and_proposed_back_is_declined() {
         msg_type: message::Type::Personal,
         from: "N7LEM".into(),
         to: "VK2DOT".into(),
-        at_bbs: crate::types::message::At::new("KZ2X"),
-        bid: crate::types::message::Bid::new("1_KZ2X").unwrap(),
+        at_bbs: urf::types::message::At::new("KZ2X"),
+        bid: urf::types::message::Bid::new("1_KZ2X").unwrap(),
         size: 4,
     });
 
@@ -593,8 +593,8 @@ fn a_bid_the_store_cannot_check_is_deferred_not_taken() {
             msg_type: message::Type::Bulletin,
             from: "VK2DOT".into(),
             to: "WX".into(),
-            at_bbs: crate::types::message::At::new("WW"),
-            bid: crate::types::message::Bid::new(bid).unwrap(),
+            at_bbs: urf::types::message::At::new("WW"),
+            bid: urf::types::message::Bid::new(bid).unwrap(),
             size: 4,
         })
     };
@@ -685,7 +685,7 @@ fn route_new_message_with_wp_fallback() {
     // Create WP store with mapping
     let wp = crate::store::wp::Handle::open(&dir.path().join("wp.db")).unwrap();
     wp.update(
-        &crate::types::station::Callsign::new("VK2DOT").unwrap(),
+        &urf::types::station::Callsign::new("VK2DOT").unwrap(),
         wp::Type::User,
         &wp::UpdateInfo { homebbs: message::At::new("RELAY"), ..Default::default() },
         jiff::Timestamp::UNIX_EPOCH,
@@ -842,7 +842,7 @@ fn run_housekeeping_expires_bids() {
 
     // Manually insert old BIDs
     let mut hdr = make_message("WX", "WW", message::Type::Bulletin);
-    hdr.bid = crate::types::message::Bid::new("OLD_BID");
+    hdr.bid = urf::types::message::Bid::new("OLD_BID");
     hdr.created = ts(1000);
     store.create_message(hdr, "old").unwrap();
 
@@ -921,7 +921,7 @@ fn auto_generate_bid() {
     let engine = ForwardEngine::new(vec![], id("KZ2X"));
     let dir = TempDir::new().unwrap();
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
-    let hdr = crate::test_util::new_message(
+    let hdr = urf::test_util::new_message(
         message::Type::Personal,
         "N7LEM",
         "VK2DOT",
@@ -962,7 +962,7 @@ fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
     let mut engine = ForwardEngine::new(Vec::new(), id("N7LEM"));
     engine.filters = MailFilterConfig {
         rej_from: vec!["W1AW".into()],
-        fbb_filters: vec![crate::types::config::FbbFilterConfig {
+        fbb_filters: vec![urf::types::config::FbbFilterConfig {
             action: FilterResult::Reject,
             msg_type: Some(message::Type::Bulletin),
             min_len: Some(5000),
@@ -977,8 +977,8 @@ fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
             msg_type: kind,
             from: from.into(),
             to: "ALL".into(),
-            at_bbs: crate::types::message::At::new("NOAM"),
-            bid: crate::types::message::Bid::new(&format!("{from}_{size}")).unwrap(),
+            at_bbs: urf::types::message::At::new("NOAM"),
+            bid: urf::types::message::Bid::new(&format!("{from}_{size}")).unwrap(),
             size,
         })
     };

@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use super::{Leave, Mode, Next};
 use crate::apps::node::CommandStack;
 use crate::apps::session::State;
-use crate::apps::tty::Tty;
+use urf::tty::Tty;
 
 /// Responses produced by a text UI for the caller to handle.
 #[derive(Debug, PartialEq)]

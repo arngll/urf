@@ -13,20 +13,20 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use futures_util::{Stream, StreamExt};
-use tokio::sync::Notify;
-use tonic::{Request, Response, Status};
 use packet_api::packet_server::{Packet, PacketServer};
 use packet_api::{
-    Address, Ax25Endpoint, Close, CloseReply, CloseReason, Event, Failed, FailureReason,
+    Address, Ax25Endpoint, Close, CloseReason, CloseReply, Event, Failed, FailureReason,
     FromEngine, Inp3Listen, ListenReply, Loss, LossReason, MonitorRequest, Port, PortsReply,
     Protocol, RecvMsgRequest, Reset, ResetReason, RoutesReply, RoutesRequest, SendMsgReply,
     Station, StatusReply, StatusRequest, endpoint, from_engine,
 };
+use tokio::sync::Notify;
+use tonic::{Request, Response, Status};
 
 use super::*;
+use crate::circuit::{self, Circuit, Received};
 use crate::session::{Answered, Info, Router};
 use crate::transport as engine_seam;
-use crate::circuit::{self, Circuit, Received};
 use crate::types::config::services::{Address as ServiceAddress, ServicesConfig};
 
 /// What the engine greets a caller with, so a test can tell the
@@ -323,10 +323,7 @@ impl Packet for Double {
         Ok(Response::new(PortsReply { ports: self.ports.clone() }))
     }
 
-    async fn hangup(
-        &self,
-        _: Request<CloseRequest>,
-    ) -> Result<Response<CloseReply>, Status> {
+    async fn hangup(&self, _: Request<CloseRequest>) -> Result<Response<CloseReply>, Status> {
         Err(Status::unimplemented("the tests do not close listeners"))
     }
 

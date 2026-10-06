@@ -8,10 +8,10 @@ mod serve;
 mod task;
 
 use anyhow::Context;
-use tokio_util::sync::CancellationToken;
 use aprsd::config::Daemon;
 use aprsd::engine::Engine;
 use packet_api::packet_client::PacketClient;
+use tokio_util::sync::CancellationToken;
 
 fn main() -> anyhow::Result<()> {
     let path = std::env::args().nth(1).context("usage: aprsd <config.kdl>")?;

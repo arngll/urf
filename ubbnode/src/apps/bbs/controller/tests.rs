@@ -5,7 +5,7 @@ use std::path::Path;
 
 fn test_stores() -> (message_store::Handle, profile::Handle, crate::store::wp::Handle) {
     let messages =
-        message_store::Handle::open(Path::new(":memory:"), &crate::test_util::test_call()).unwrap();
+        message_store::Handle::open(Path::new(":memory:"), &urf::test_util::test_call()).unwrap();
     let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
     let wp = crate::store::wp::Handle::open(Path::new(":memory:")).unwrap();
     (messages, profiles, wp)
@@ -36,7 +36,7 @@ fn test_bbs_as(call: &str, sysop: bool) -> (Bbs, message_store::Handle) {
 #[tokio::test]
 async fn a_held_message_is_noticed_to_sysop_or_to_the_station_callsign() {
     for (to_the_call, noticed) in [(false, "SYSOP"), (true, "N7LEM")] {
-        let mut station = crate::test_util::test_config_with_bbs();
+        let mut station = urf::test_util::test_config_with_bbs();
         let mail = station.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap();
         mail.filters.bad_words = vec!["spam".into()];
         mail.sys_messages_to_sysop = to_the_call;
@@ -53,7 +53,7 @@ async fn a_held_message_is_noticed_to_sysop_or_to_the_station_callsign() {
         let held = bbs
             .store(Outgoing::text(
                 message::Type::Personal,
-                crate::test_util::station("VK2DOT", ""),
+                urf::test_util::station("VK2DOT", ""),
                 "Offer",
                 "cheap spam",
             ))
@@ -63,7 +63,7 @@ async fn a_held_message_is_noticed_to_sysop_or_to_the_station_callsign() {
         let notice = t.messages.get_header(message::Id(2)).unwrap().expect("a notice");
         assert_eq!(
             (notice.from, notice.dst, notice.subject.as_str()),
-            ("SYSTEM".into(), crate::test_util::station(noticed, ""), "Held message 1")
+            ("SYSTEM".into(), urf::test_util::station(noticed, ""), "Held message 1")
         );
         assert_eq!(
             t.messages.read_body(message::Id(2)).unwrap(),
@@ -107,7 +107,7 @@ fn seed_message(
     let hdr = message::New {
         msg_type,
         from: from.into(),
-        dst: crate::test_util::station(to, at),
+        dst: urf::test_util::station(to, at),
         subject: subject.to_string(),
         created: Timestamp::now(),
         ..Default::default()
@@ -349,7 +349,7 @@ async fn send_personal_accepted() {
     let result = bbs
         .store(Outgoing::text(
             message::Type::Personal,
-            crate::test_util::station("W1AW", ""),
+            urf::test_util::station("W1AW", ""),
             "Hello",
             "body text",
         ))
@@ -366,7 +366,7 @@ async fn send_rejected_by_filter() {
     let result = bbs
         .store(Outgoing::text(
             message::Type::Personal,
-            crate::test_util::station("BANNED", ""),
+            urf::test_util::station("BANNED", ""),
             "Hello",
             "body",
         ))
@@ -383,7 +383,7 @@ async fn send_held_by_filter() {
     let result = bbs
         .store(Outgoing::text(
             message::Type::Personal,
-            crate::test_util::station("SUSPECT", ""),
+            urf::test_util::station("SUSPECT", ""),
             "Hello",
             "body",
         ))
@@ -400,7 +400,7 @@ async fn send_held_by_filter() {
 #[tokio::test]
 async fn a_message_sent_here_is_queued_for_its_partner() {
     let (bbs, store) = test_bbs("N7LEM");
-    let partner = crate::types::station::Id::try_from("W1AW").unwrap();
+    let partner = urf::types::station::Id::try_from("W1AW").unwrap();
     assert!(
         store.pending_for_remote(&partner).unwrap().is_empty(),
         "nothing is queued before the send"
@@ -409,7 +409,7 @@ async fn a_message_sent_here_is_queued_for_its_partner() {
     let result = bbs
         .store(Outgoing::text(
             message::Type::Personal,
-            crate::test_util::station("W1AW", ""),
+            urf::test_util::station("W1AW", ""),
             "Hello",
             "body text",
         ))
@@ -437,7 +437,7 @@ async fn a_message_sent_here_is_queued_for_its_partner() {
 async fn a_message_stored_behind_the_forward_task_is_routed_on_the_next_scan() {
     let (messages, profiles, wp) = test_stores();
     let forward = tests_support::forward_for(&messages, &profiles, &wp, &tests_support::hadr());
-    let partner = crate::types::station::Id::try_from("W1AW").unwrap();
+    let partner = urf::types::station::Id::try_from("W1AW").unwrap();
 
     // Straight into the store, as any other producer might, with
     // nothing told about it.
@@ -470,12 +470,12 @@ async fn a_message_stored_behind_the_forward_task_is_routed_on_the_next_scan() {
 #[tokio::test]
 async fn a_message_for_a_local_user_is_queued_for_no_one() {
     let (bbs, store) = test_bbs("N7LEM");
-    let partner = crate::types::station::Id::try_from("W1AW").unwrap();
+    let partner = urf::types::station::Id::try_from("W1AW").unwrap();
 
     let result = bbs
         .store(Outgoing::text(
             message::Type::Personal,
-            crate::test_util::station("N7LEM", ""),
+            urf::test_util::station("N7LEM", ""),
             "To myself",
             "body",
         ))
@@ -630,7 +630,7 @@ async fn the_bbs_names_each_bulletin_category_and_how_much_is_in_it() {
     {
         bbs.store(Outgoing::text(
             message::Type::Bulletin,
-            crate::test_util::station(to, ""),
+            urf::test_util::station(to, ""),
             subject,
             "body",
         ))
@@ -638,7 +638,7 @@ async fn the_bbs_names_each_bulletin_category_and_how_much_is_in_it() {
     }
     bbs.store(Outgoing::text(
         message::Type::Personal,
-        crate::test_util::station("K1ABC", ""),
+        urf::test_util::station("K1ABC", ""),
         "hello",
         "body",
     ))
@@ -657,7 +657,7 @@ async fn a_reversed_listing_shows_the_newest_first() {
     for subject in ["first", "second", "third"] {
         bbs.store(Outgoing::text(
             message::Type::Personal,
-            crate::test_util::station("K1ABC", ""),
+            urf::test_util::station("K1ABC", ""),
             subject,
             "body",
         ))
@@ -681,7 +681,7 @@ async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
     let (mut bbs, _messages) = test_bbs("K1ABC");
     bbs.store(Outgoing::text(
         message::Type::Personal,
-        crate::test_util::station("K1ABC", ""),
+        urf::test_util::station("K1ABC", ""),
         "a question",
         "body",
     ))
@@ -696,14 +696,14 @@ async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
         composing,
         Composition {
             kind: message::Type::Personal,
-            dst: crate::test_util::station("K1ABC", ""),
+            dst: urf::test_util::station("K1ABC", ""),
             subject: Some("Re: a question".to_owned()),
         }
     );
 
     bbs.store(Outgoing::text(
         message::Type::Personal,
-        crate::test_util::station("K1ABC", ""),
+        urf::test_util::station("K1ABC", ""),
         "Re: a question",
         "body",
     ))
@@ -723,7 +723,7 @@ async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
 async fn a_reply_to_an_email_sender_goes_to_the_address_as_written() {
     let (mut bbs, messages) = test_bbs("K1ABC");
     let from = "SMTP:john.wiseman@ntlworld.com";
-    let header = crate::test_util::new_message(
+    let header = urf::test_util::new_message(
         message::Type::Personal,
         from,
         "K1ABC",
@@ -743,7 +743,7 @@ async fn a_copy_goes_to_another_station_word_for_word() {
     let (mut bbs, _messages) = test_bbs("K1ABC");
     bbs.store(Outgoing::text(
         message::Type::Personal,
-        crate::test_util::station("K1ABC", ""),
+        urf::test_util::station("K1ABC", ""),
         "a notice",
         "the body\nof it",
     ))
@@ -754,7 +754,7 @@ async fn a_copy_goes_to_another_station_word_for_word() {
 
     let all = bbs.select(&message::Selection::All).unwrap();
     assert_eq!(all.len(), 2);
-    assert_eq!(all[1].dst, crate::test_util::station("VK2DOT", ""));
+    assert_eq!(all[1].dst, urf::test_util::station("VK2DOT", ""));
     assert_eq!(all[1].subject, "a notice");
     assert_eq!(all[1].from.to_string(), "K1ABC", "a copy is sent by whoever copied it");
     let Read::Message(read) = bbs.read(all[1].id).unwrap() else { panic!("a copy is a message") };
@@ -871,7 +871,7 @@ async fn the_bbs_stamps_and_ages_messages_by_the_clock_it_is_given() {
             message::New {
                 msg_type: message::Type::Personal,
                 from: "W1AW".into(),
-                dst: crate::test_util::station("K1ABC", ""),
+                dst: urf::test_util::station("K1ABC", ""),
                 subject: "long ago".into(),
                 created: tests_support::NOW - jiff::SignedDuration::from_hours(24 * 40),
                 ..Default::default()
@@ -881,7 +881,7 @@ async fn the_bbs_stamps_and_ages_messages_by_the_clock_it_is_given() {
         .unwrap();
     bbs.store(Outgoing::text(
         message::Type::Personal,
-        crate::test_util::station("K1ABC", ""),
+        urf::test_util::station("K1ABC", ""),
         "today",
         "new",
     ))

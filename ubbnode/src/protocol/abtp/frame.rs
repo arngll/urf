@@ -22,7 +22,7 @@ use winnow::combinator::repeat;
 use winnow::error::{ContextError, ErrMode};
 use winnow::prelude::*;
 
-use crate::types::abtp::Key;
+use urf::types::abtp::Key;
 
 /// ABTP protocol version.
 pub(crate) const PROTOCOL_VERSION: u8 = 0x01;
@@ -252,8 +252,8 @@ impl Frame {
     /// # Examples
     ///
     /// ```
-    /// use noded::protocol::abtp::frame::{Frame, FrameHeader, Direction, Kind, TransferType};
-    /// use noded::types::abtp::Key;
+    /// use ubbnode::protocol::abtp::frame::{Frame, FrameHeader, Direction, Kind, TransferType};
+    /// use urf::types::abtp::Key;
     ///
     /// let frame = Frame {
     ///     header: FrameHeader {

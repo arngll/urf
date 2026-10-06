@@ -467,12 +467,7 @@ fn edit(state: &mut TtyState, max_size: usize) -> (Vec<u8>, Edited) {
 ///
 /// Mutates `buf` and appends echo bytes.  On CR, appends `\n` to `buf`
 /// as a line-complete sentinel (see [`extract_line`]).
-pub fn process_byte(
-    buf: &mut Vec<u8>,
-    byte: u8,
-    echo: &mut Vec<u8>,
-    line_ending: LineEnding,
-) {
+pub fn process_byte(buf: &mut Vec<u8>, byte: u8, echo: &mut Vec<u8>, line_ending: LineEnding) {
     match byte {
         // Backspace / DEL — erase last character.
         0x08 | 0x7F => {

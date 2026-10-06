@@ -20,8 +20,8 @@ use tower_http::trace::TraceLayer;
 use serde::{Deserialize, Serialize};
 
 use crate::chat::message::Topic;
-use crate::types::message;
 use aprsd::station::Station;
+use urf::types::message;
 
 use super::HttpState;
 use super::aprs_pages;
@@ -163,7 +163,7 @@ fn unix_seconds(now: jiff::Timestamp) -> u64 {
 }
 
 /// The APRS page when there is no APRS service.
-fn aprs_not_enabled(call: &crate::types::station::Id) -> Markup {
+fn aprs_not_enabled(call: &urf::types::station::Id) -> Markup {
     pages::page_aprs(call, &html! { p { "APRS is not enabled" } })
 }
 
@@ -231,7 +231,7 @@ async fn handle_chat_send(
     let topic = form.topic.clone();
 
     if !callsign.is_empty() && !text.is_empty() {
-        let id = crate::types::station::Id::parse(callsign).map_err(|_| StatusCode::BAD_REQUEST)?;
+        let id = urf::types::station::Id::parse(callsign).map_err(|_| StatusCode::BAD_REQUEST)?;
         if let Some(ref chat) = state.services.chat
             && let Err(crate::core::services::chat::ChatError::Refused(why)) =
                 chat.post(id, &topic, text).await
@@ -326,7 +326,7 @@ async fn handle_aprs_station(
 }
 
 /// The APRS page for a station it has not heard.
-fn aprs_station_not_found(call: &crate::types::station::Id, station_call: &str) -> Markup {
+fn aprs_station_not_found(call: &urf::types::station::Id, station_call: &str) -> Markup {
     pages::page_aprs(
         call,
         &html! {
@@ -488,10 +488,10 @@ async fn handle_404(State(state): State<HttpState>) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::password_hash;
     use axum::http::Request;
     use http_body_util::BodyExt;
     use tower::ServiceExt;
+    use urf::test_util::password_hash;
     /// Send a GET request to the router and return (status, body).
     ///
     /// The `CancellationToken` is held for the duration of the request so
@@ -511,7 +511,7 @@ mod tests {
         let auth_svc = ts.auth.clone();
         let services = crate::apps::ServiceHandles::default();
         HttpState {
-            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
+            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             station: ts.station_view(),
             engine: ts.engine_handles(),
             stores: ts.store_handles(),
@@ -536,9 +536,9 @@ mod tests {
     #[tokio::test]
     async fn mail_admin_creates_a_profile_at_the_http_time() {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
-        let operator = crate::test_util::who("N7LEM");
+        let operator = urf::test_util::who("N7LEM");
         ts.identity.set_password(&password_hash(), &operator, "secret").await.unwrap();
-        ts.auth.grant(&operator, crate::identity::Role::Sysop).unwrap();
+        ts.auth.grant(&operator, urf::identity::Role::Sysop).unwrap();
         let req = Request::builder()
             .method("POST")
             .uri("/mail-admin/user/W1AW")
@@ -550,7 +550,7 @@ mod tests {
             .unwrap();
         assert_eq!(app_for(&ts).oneshot(req).await.unwrap().status(), StatusCode::OK);
         assert_eq!(
-            ts.profiles.get(&crate::test_util::who("W1AW")).unwrap().unwrap().created,
+            ts.profiles.get(&urf::test_util::who("W1AW")).unwrap().unwrap().created,
             jiff::Timestamp::constant(1_700_000_000, 0)
         );
     }
@@ -623,7 +623,7 @@ mod tests {
         std::fs::create_dir(dir.path().join("HTML")).unwrap();
         std::fs::write(dir.path().join("HTML/hello.txt"), "hello").unwrap();
         std::fs::write(dir.path().join("secret.txt"), "no").unwrap();
-        let mut config = crate::test_util::test_config();
+        let mut config = urf::test_util::test_config();
         config.storage.data_dir = dir.path().to_path_buf();
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         let app = app_for(&ts);

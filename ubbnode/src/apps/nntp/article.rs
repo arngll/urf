@@ -3,8 +3,8 @@
 //! NNTP article formatting — converts BBS messages to RFC 3977 articles.
 
 use crate::mail::rfc822;
-use crate::types::message;
-use crate::types::station;
+use urf::types::message;
+use urf::types::station;
 
 /// Format article headers only.
 pub(crate) fn format_headers(
@@ -68,7 +68,7 @@ mod tests {
     fn make_header(id: message::Id, category: &str) -> message::Header {
         message::Header {
             body_length: 120,
-            ..crate::test_util::header(
+            ..urf::test_util::header(
                 id.0,
                 message::Type::Bulletin,
                 "N7LEM",

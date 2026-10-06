@@ -587,8 +587,9 @@ fn shown(piece: &Piece) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::apps::command::definitions::{DateSpec, Definitions};
-    use crate::types::station;
+    use crate::apps::command::definitions::DateSpec;
+    use crate::apps::command::definitions::Definitions;
+    use urf::types::station;
 
     const COMMANDS: &str = r#"
 command "l*ist" category="Mail" help="List" returns="msglist" {
@@ -723,8 +724,8 @@ command "status" help="By status" returns="msglist" { args { param "s" type="wor
         let mixed = rd("UH 3 ALL", &t).unwrap();
         assert_eq!(
             mixed.params[0],
-            Arg::Value(Value::MsgList(crate::types::message::Selection::Ids(vec![
-                crate::types::message::Id(3)
+            Arg::Value(Value::MsgList(urf::types::message::Selection::Ids(vec![
+                urf::types::message::Id(3)
             ])))
         );
         assert_eq!(bound(&mixed.params[1]).verb.name, "STATUS");
@@ -868,8 +869,8 @@ command "status" help="By status" returns="msglist" { args { param "s" type="wor
         let doubled = rd("echo 1[[2", &t).unwrap();
         assert_eq!(doubled.params[0], Arg::Value(Value::Word("1[2".into())));
         let ids = |v: &[u32]| {
-            Value::MsgList(crate::types::message::Selection::Ids(
-                v.iter().map(|n| crate::types::message::Id(*n)).collect(),
+            Value::MsgList(urf::types::message::Selection::Ids(
+                v.iter().map(|n| urf::types::message::Id(*n)).collect(),
             ))
         };
         assert_eq!(

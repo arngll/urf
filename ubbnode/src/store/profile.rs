@@ -8,16 +8,22 @@
 use crate::store::column_usize;
 use std::path::Path;
 
-use crate::types::{message, netrom, station, user};
+use crate::types::user;
+
+use urf::types::message;
+
+use urf::types::netrom;
+
 use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, params};
+use urf::types::station;
 
 use crate::store::Query;
-use crate::store::error::StoreError;
 use crate::store::parse_db_timestamp;
+use urf::store::error::StoreError;
 
-use crate::store::actor::DbActor;
-use crate::store::schema;
+use urf::store::actor::DbActor;
+use urf::store::schema;
 
 /// Handle to the SQLite profile store.
 #[derive(Clone)]
@@ -227,8 +233,8 @@ pub fn seed_station(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::who;
     use jiff::Timestamp;
+    use urf::test_util::who;
 
     fn open_memory() -> Handle {
         Handle::open(Path::new(":memory:")).unwrap()
@@ -248,7 +254,7 @@ mod tests {
     #[test]
     fn seeding_the_station_fills_only_what_the_operator_left_empty() {
         let store = open_memory();
-        let alias = crate::types::netrom::Alias::parse("LEMHUB").unwrap();
+        let alias = urf::types::netrom::Alias::parse("LEMHUB").unwrap();
         seed_station(&store, &who("N7LEM"), Some(&alias), "CN85", now()).unwrap();
         let seeded = store.get(&who("N7LEM")).unwrap().unwrap();
         assert_eq!(seeded.created, now());

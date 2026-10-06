@@ -6,7 +6,13 @@
 
 use jiff::{SignedDuration, Timestamp};
 
-use crate::types::{config, message, station, wp};
+use crate::types::wp;
+
+use urf::types::config;
+
+use urf::types::message;
+
+use urf::types::station;
 
 pub(crate) const PROMOTE_THRESHOLD: SignedDuration = SignedDuration::from_hours(30 * 24);
 
@@ -114,7 +120,7 @@ fn said_or_unknown(text: &str) -> &str {
 
 fn broadcast_line(record: &wp::Record) -> String {
     let date =
-        crate::types::time::utc(record.last_modified.unwrap_or(Timestamp::UNIX_EPOCH), "%y%m%d");
+        urf::types::time::utc(record.last_modified.unwrap_or(Timestamp::UNIX_EPOCH), "%y%m%d");
     format!(
         "On {date} {}/{} @ {} zip {} {} {}\r\n",
         record.callsign,
@@ -411,7 +417,7 @@ mod tests {
     }
     #[test]
     fn a_broadcast_is_a_bulletin_titled_wp_update() {
-        let to: crate::types::config::WpAddress = "WP@W1AW".parse().unwrap();
+        let to: urf::types::config::WpAddress = "WP@W1AW".parse().unwrap();
         let from = station::Id::parse("N7LEM").unwrap();
         let body = "On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n".to_owned();
 
@@ -422,7 +428,7 @@ mod tests {
             message::New {
                 msg_type: message::Type::Bulletin,
                 from: "N7LEM".into(),
-                dst: crate::test_util::station("WP", "W1AW"),
+                dst: urf::test_util::station("WP", "W1AW"),
                 subject: "WP Update".into(),
                 created: ts(1000),
                 ..Default::default()

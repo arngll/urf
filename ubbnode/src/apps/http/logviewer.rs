@@ -6,8 +6,8 @@
 //! viewing them as pre-formatted HTML.  Uses maud compile-time templates
 //! with automatic escaping.
 
-use crate::types::station;
 use std::path::{Path, PathBuf};
+use urf::types::station;
 
 use axum::extract::{Path as AxumPath, State};
 use axum::http::StatusCode;
@@ -270,8 +270,8 @@ pub(crate) async fn handle_log_view(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::test_call;
     use std::fs;
+    use urf::test_util::test_call;
 
     #[test]
     fn sanitize_log_name_valid() {

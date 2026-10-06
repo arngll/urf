@@ -151,10 +151,7 @@ impl Local {
         Ok(self.store.update(operator, move |r| r.set(credentials))?)
     }
 
-    pub fn srp_challenge(
-        &self,
-        operator: &station::Callsign,
-    ) -> Result<Option<Challenge>, Error> {
+    pub fn srp_challenge(&self, operator: &station::Callsign) -> Result<Option<Challenge>, Error> {
         let Some(registration) = self.store.get(operator)?.and_then(|r| r.srp) else {
             return Ok(None);
         };
@@ -179,11 +176,7 @@ impl Local {
         Ok(self.store.get(operator)?.map(|r| r.ssh_keys).unwrap_or_default())
     }
 
-    pub fn set_ssh_keys(
-        &self,
-        operator: &station::Callsign,
-        keys: &str,
-    ) -> Result<(), Error> {
+    pub fn set_ssh_keys(&self, operator: &station::Callsign, keys: &str) -> Result<(), Error> {
         let keys = keys.to_string();
         Ok(self.store.update(operator, move |r| r.ssh_keys = keys)?)
     }

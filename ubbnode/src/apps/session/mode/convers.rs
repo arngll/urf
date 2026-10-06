@@ -15,7 +15,7 @@ use bytes::Bytes;
 use tokio::sync::mpsc;
 
 use crate::apps::session::State;
-use crate::apps::tty::Tty;
+use urf::tty::Tty;
 
 use super::{Leave, Mode};
 use async_trait::async_trait;
@@ -94,8 +94,8 @@ mod tests {
 
     use crate::apps::session::Proven;
     use crate::apps::session::mock_io::MockIo;
-    use crate::types::station;
     use std::time::Duration;
+    use urf::types::station;
 
     fn test_state() -> State {
         let id = station::Id::parse("N7LEM").unwrap();

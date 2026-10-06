@@ -7,8 +7,8 @@
 //! Individual page modules call `base_page` with their content and any
 //! module-specific CSS.
 
-use crate::types::station;
 use maud::{DOCTYPE, Markup, PreEscaped, html};
+use urf::types::station;
 
 use super::style;
 

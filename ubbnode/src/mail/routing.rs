@@ -4,10 +4,13 @@
 //!
 //! Design: [mail-routing](/docs/design/mail-routing.md)
 
-use crate::mail::ha::Address;
-use crate::store::{profile, wp};
-use crate::types::config::{AtCall, ForwardRemoteConfig};
-use crate::types::{message, station};
+use crate::store::profile;
+use crate::store::wp;
+use urf::types::config::AtCall;
+use urf::types::config::ForwardRemoteConfig;
+use urf::types::ha::Address;
+use urf::types::message;
+use urf::types::station;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Settings {
@@ -290,16 +293,16 @@ impl Routes {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::who;
-    use crate::types::message;
-    use crate::types::station;
     use jiff::Timestamp;
+    use urf::test_util::who;
+    use urf::types::message;
+    use urf::types::station;
 
     fn make_header(msg_type: message::Type, from: &str, to: &str, at: &str) -> message::Header {
         message::Header {
-            dst: crate::test_util::station(to, at),
+            dst: urf::test_util::station(to, at),
             body_length: 10,
-            ..crate::test_util::header(1, msg_type, from, to, "Test", Timestamp::UNIX_EPOCH)
+            ..urf::test_util::header(1, msg_type, from, to, "Test", Timestamp::UNIX_EPOCH)
         }
     }
 

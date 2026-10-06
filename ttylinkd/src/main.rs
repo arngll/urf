@@ -27,11 +27,11 @@ use tokio::sync::{broadcast, mpsc};
 
 use login::Refused;
 use operators::{Answered as Taken, Operators, Unanswered};
+use urf::circuit::{Circuit, Received};
 use urf::engine::{Attached, Listeners};
+use urf::identity;
 use urf::session::{Answered, Info, Router};
 use urf::transport::{Address, Connector};
-use urf::identity;
-use urf::circuit::{Circuit, Received};
 use urf::types::config::ttylinkd::Config;
 use urf::types::station;
 

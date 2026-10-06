@@ -6,8 +6,8 @@
 //! weather data, path, and recent packet information.  Uses maud
 //! compile-time templates with automatic escaping.
 
-use crate::types::station;
 use maud::{Markup, html};
+use urf::types::station;
 
 use super::pages;
 use aprsd::geo;
@@ -18,7 +18,7 @@ use aprsd::types::{Position, Symbol};
 /// How long ago `then` was, as the pages say it.
 pub(crate) fn elapsed(now: u64, then: u64) -> String {
     let since = std::time::Duration::from_secs(now.saturating_sub(then));
-    format!("{} ago", crate::types::duration::friendly(since))
+    format!("{} ago", urf::types::duration::friendly(since))
 }
 
 /// The time of day of a Unix timestamp, as the track page says it.
@@ -26,7 +26,7 @@ pub(crate) fn time_of_day(unix: u64) -> String {
     i64::try_from(unix)
         .ok()
         .and_then(|secs| jiff::Timestamp::from_second(secs).ok())
-        .map_or_else(|| "--:-- UTC".to_owned(), |at| crate::types::time::utc(at, "%H:%M UTC"))
+        .map_or_else(|| "--:-- UTC".to_owned(), |at| urf::types::time::utc(at, "%H:%M UTC"))
 }
 
 /// Generate the APRS station detail page.
@@ -178,7 +178,7 @@ pub(crate) fn page_aprs_track(station: &Station, node_id: &station::Id) -> Marku
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::test_call;
+    use urf::test_util::test_call;
 
     fn station(id: &str, pos: Option<Position>, comment: &str) -> Station {
         Station {

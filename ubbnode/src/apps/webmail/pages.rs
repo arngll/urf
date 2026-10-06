@@ -5,17 +5,21 @@
 //! All functions are pure: they take data and return `Markup`.
 //! Uses maud compile-time templates with automatic escaping.
 
-use crate::types::{message, station};
-use maud::{DOCTYPE, Markup, PreEscaped, html};
+use urf::types::message;
 
-use crate::apps::http::{link, style};
+use maud::{DOCTYPE, Markup, PreEscaped, html};
+use urf::types::station;
+
+use crate::apps::http::link;
+
+use crate::apps::http::style;
 
 /// When a message was created, or a dash where the store never said.
 pub(crate) fn date(at: jiff::Timestamp) -> String {
     if at == jiff::Timestamp::UNIX_EPOCH {
         return "---".to_owned();
     }
-    crate::types::time::shown(at)
+    urf::types::time::shown(at)
 }
 
 #[derive(
@@ -409,7 +413,8 @@ pub(crate) fn page_error(node_id: &station::Id, msg: &str) -> Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{header, test_call};
+    use urf::test_util::header;
+    use urf::test_util::test_call;
 
     const ON: jiff::Timestamp = jiff::Timestamp::constant(1_705_276_800, 0);
 

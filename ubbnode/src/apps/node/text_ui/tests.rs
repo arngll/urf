@@ -1,22 +1,31 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use crate::apps::command::definitions::{Diagnostic, Invocation, Value, ValueType};
-use crate::apps::command::eval::{Bound, Commands, Control, Evaluated, Reads, Signature};
+use crate::apps::command::definitions::Diagnostic;
+use crate::apps::command::definitions::Invocation;
+use crate::apps::command::definitions::Value;
+use crate::apps::command::definitions::ValueType;
+use crate::apps::command::eval::Bound;
+use crate::apps::command::eval::Commands;
+use crate::apps::command::eval::Control;
+use crate::apps::command::eval::Evaluated;
+use crate::apps::command::eval::Reads;
+use crate::apps::command::eval::Signature;
 use crate::apps::session::Proven;
 use crate::apps::session::mode::Next;
-use crate::test_util::password_hash;
-use crate::test_util::who;
 use async_trait::async_trait;
+use urf::test_util::password_hash;
+use urf::test_util::who;
 
-use crate::core::transport::Endpoint;
-use crate::types::{rose, station};
+use urf::transport::Endpoint;
+use urf::types::rose;
+use urf::types::station;
 
 fn make_ui() -> TextUi {
     make_ui_with_auth().0
 }
 
-fn make_ui_with_auth() -> (TextUi, crate::apps::auth::AuthService) {
+fn make_ui_with_auth() -> (TextUi, urf::auth::AuthService) {
     let (shared, _cancel) = crate::apps::test_helpers::spawn_station();
     let mheard = crate::apps::test_helpers::make_mheard();
     let sessions_view = shared.sessions.view();
@@ -32,7 +41,7 @@ fn make_ui_with_auth() -> (TextUi, crate::apps::auth::AuthService) {
     let node = DefinitionsParser::<NodeCommands>::new(
         Binding::compiled_in(super::super::node_commands::DEFINITIONS),
         NodeHandles {
-            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
+            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             connector: shared.connector.clone(),
             my_id: shared.my_id.clone(),
             my_alias: shared.my_alias.clone(),
@@ -46,7 +55,7 @@ fn make_ui_with_auth() -> (TextUi, crate::apps::auth::AuthService) {
     let station = DefinitionsParser::<StationCommands>::new(
         Binding::compiled_in(super::super::station_commands::DEFINITIONS),
         StationHandles {
-            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
+            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             timezone: jiff::tz::TimeZone::UTC,
             connector: shared.connector.clone(),
             mheard: mheard.clone(),
@@ -72,7 +81,7 @@ fn make_ui_with_auth() -> (TextUi, crate::apps::auth::AuthService) {
             hadr: shared.hadr.clone(),
             monitor_tx: monitor_tx.clone(),
             forward: None,
-            capture: crate::core::monitor::Capture::default(),
+            capture: urf::monitor::Capture::default(),
         },
         stack,
         None,
@@ -284,7 +293,7 @@ async fn connect_returns_transition() {
 /// The one line a station with the caller's password would send
 /// in answer to `challenge`.
 fn prove(challenge: &str, call: &str, password: &str) -> String {
-    use crate::types::crypto::srp;
+    use urf::types::crypto::srp;
     let mut words = challenge.split_whitespace();
     assert_eq!(words.next(), Some("SRP"), "the challenge names SRP: {challenge:?}");
     let salt = hex::decode(words.next().expect("a salt")).expect("hex");
@@ -326,7 +335,7 @@ async fn a_station_with_no_credential_is_told_there_is_nothing_to_prove() {
 async fn a_proven_station_holding_the_role_becomes_sysop() {
     let (mut ui, auth) = make_ui_with_auth();
     auth.set_password(&password_hash(), &who("N7LEM"), "hunter2").await.unwrap();
-    auth.grant(&who("N7LEM"), crate::identity::Role::Sysop).unwrap();
+    auth.grant(&who("N7LEM"), urf::identity::Role::Sysop).unwrap();
     let mut state = test_state();
 
     let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
@@ -355,7 +364,7 @@ async fn a_proven_station_without_the_role_is_no_sysop() {
 async fn a_wrong_password_proves_nothing() {
     let (mut ui, auth) = make_ui_with_auth();
     auth.set_password(&password_hash(), &who("N7LEM"), "hunter2").await.unwrap();
-    auth.grant(&who("N7LEM"), crate::identity::Role::Sysop).unwrap();
+    auth.grant(&who("N7LEM"), urf::identity::Role::Sysop).unwrap();
     let mut state = test_state();
 
     let challenge = said(&ui.process_line("PASSWORD", &mut state).await);

@@ -8,7 +8,7 @@
 //! local delivery and history; the bridge task converts between
 //! `Message` and wire [`Frame`](crate::chat::protocol::Frame) at the IO boundary.
 
-use crate::types::station;
+use urf::types::station;
 
 /// An opaque chat topic.
 ///

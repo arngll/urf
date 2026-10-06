@@ -8,7 +8,7 @@
 //! [`frames`] extracts complete COBS-decoded frames from a streaming
 //! `BytesMut` buffer.
 
-use crate::protocol::transport::Delimited;
+use urf::circuit::Delimited;
 
 /// COBS-encode a payload and append the `0x00` delimiter.
 ///
@@ -17,7 +17,7 @@ use crate::protocol::transport::Delimited;
 /// # Examples
 ///
 /// ```
-/// use noded::protocol::abtp::framing;
+/// use ubbnode::protocol::abtp::framing;
 ///
 /// let payload = b"hello";
 /// let framed = framing::encode(payload);
@@ -59,7 +59,7 @@ const COBS_DELIM: u8 = 0x00;
 /// The frames of a COBS stream, each decoded and ended by `0x00`.
 ///
 /// ```
-/// use noded::protocol::abtp::framing;
+/// use ubbnode::protocol::abtp::framing;
 /// use bytes::BytesMut;
 /// use tokio_util::codec::Decoder;
 ///

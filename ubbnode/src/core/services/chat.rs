@@ -37,15 +37,25 @@ use bytes::Bytes;
 use rand::{Rng, SeedableRng};
 use tokio::sync::{Notify, mpsc, oneshot};
 
+use crate::chat::Config;
+use crate::chat::Engine;
+use crate::chat::HistoryRecord;
+use crate::chat::Life;
+use crate::chat::LinkId;
+use crate::chat::LinkMessage;
+use crate::chat::Outbound;
+use crate::chat::User;
+use crate::chat::UserId;
 use crate::chat::message::Topic;
-use crate::chat::{
-    Config, Engine, HistoryRecord, Life, LinkId, LinkMessage, Outbound, User, UserId,
-};
-use crate::core::backoff::Backoff;
-use crate::types::station;
+use urf::backoff::Backoff;
+use urf::types::station;
 
-use crate::core::transport::{Connector, EngineError};
-use crate::protocol::transport::{Circuit, Received, lines};
+use urf::transport::Connector;
+
+use urf::circuit::Circuit;
+use urf::circuit::Received;
+use urf::circuit::lines;
+use urf::transport::EngineError;
 
 /// Capacity for the chat command channel.
 const CMD_CHANNEL_CAPACITY: usize = 64;
@@ -616,7 +626,7 @@ async fn connect_link(
     local: &station::Id,
 ) -> Option<Circuit> {
     match connector
-        .connect(crate::core::transport::Endpoint::Netrom { dst: dst.clone(), user: local.clone() })
+        .connect(urf::transport::Endpoint::Netrom { dst: dst.clone(), user: local.clone() })
         .await
     {
         Ok(established) => {
@@ -736,7 +746,7 @@ fn handle_command(engine: &mut Engine, force_notifiers: &[Arc<Notify>], cmd: Com
 mod tests {
     use super::*;
     use crate::chat::engine::LinkCfg;
-    use crate::protocol::transport::Circuit;
+    use urf::circuit::Circuit;
 
     /// Test connector: every connect() hands the far end of an
     /// in-memory adapter pair to the test.
@@ -748,20 +758,20 @@ mod tests {
     impl Connector for TestConnector {
         async fn connect(
             &self,
-            endpoint: crate::core::transport::Endpoint,
-        ) -> Result<crate::core::transport::Established, EngineError> {
+            endpoint: urf::transport::Endpoint,
+        ) -> Result<urf::transport::Established, EngineError> {
             let remote = match endpoint {
-                crate::core::transport::Endpoint::Netrom { dst, .. } => dst,
+                urf::transport::Endpoint::Netrom { dst, .. } => dst,
                 other => panic!("chat dials NET/ROM circuits, got {other}"),
             };
-            let (near, far) = crate::protocol::transport::pair(16);
+            let (near, far) = urf::circuit::pair(16);
             self.accept_tx
                 .send((remote, far))
                 .await
                 .map_err(|_| EngineError::Failed("test accept channel closed".into()))?;
-            Ok(crate::core::transport::Established {
-                id: crate::core::transport::CircuitId(1),
-                protocol: crate::core::transport::Protocol::Netrom,
+            Ok(urf::transport::Established {
+                id: urf::transport::CircuitId(1),
+                protocol: urf::transport::Protocol::Netrom,
                 port: None,
                 circuit: near,
             })
@@ -769,7 +779,7 @@ mod tests {
 
         async fn send_ui(
             &self,
-            _port: &crate::types::port::Name,
+            _port: &urf::types::port::Name,
             _src: station::Id,
             _dst: station::Id,
             _path: &[station::Id],
@@ -778,27 +788,21 @@ mod tests {
             Err(EngineError::NoBackend)
         }
 
-        fn ports(
-            &self,
-        ) -> std::collections::BTreeMap<crate::types::port::Num, crate::core::transport::Port>
-        {
+        fn ports(&self) -> std::collections::BTreeMap<urf::types::port::Num, urf::transport::Port> {
             std::collections::BTreeMap::new()
         }
 
         async fn routes(
             &self,
-        ) -> Result<crate::types::netrom::routing::Tables, crate::core::transport::EngineError>
-        {
-            Err(crate::core::transport::EngineError::NoBackend)
+        ) -> Result<urf::types::netrom::routing::Tables, urf::transport::EngineError> {
+            Err(urf::transport::EngineError::NoBackend)
         }
 
-        async fn status(
-            &self,
-        ) -> Result<crate::core::transport::Status, crate::core::transport::EngineError> {
-            Err(crate::core::transport::EngineError::NoBackend)
+        async fn status(&self) -> Result<urf::transport::Status, urf::transport::EngineError> {
+            Err(urf::transport::EngineError::NoBackend)
         }
 
-        fn listen(&self, _router: Arc<dyn crate::core::session::Router>) {}
+        fn listen(&self, _router: Arc<dyn urf::session::Router>) {}
     }
 
     struct Peer {
@@ -821,14 +825,14 @@ mod tests {
     impl Connector for Peer {
         async fn connect(
             &self,
-            endpoint: crate::core::transport::Endpoint,
-        ) -> Result<crate::core::transport::Established, EngineError> {
-            let crate::core::transport::Endpoint::Netrom { dst, user } = endpoint else {
+            endpoint: urf::transport::Endpoint,
+        ) -> Result<urf::transport::Established, EngineError> {
+            let urf::transport::Endpoint::Netrom { dst, user } = endpoint else {
                 panic!("chat dials NET/ROM circuits, got {endpoint}");
             };
             self.dials.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let peer = self.peer.lock().unwrap().clone().expect("the peer is running");
-            let (near, far) = crate::protocol::transport::pair(64);
+            let (near, far) = urf::circuit::pair(64);
             match &self.together {
                 None => peer
                     .answer(&user, far)
@@ -842,9 +846,9 @@ mod tests {
                     });
                 }
             }
-            Ok(crate::core::transport::Established {
-                id: crate::core::transport::CircuitId(1),
-                protocol: crate::core::transport::Protocol::Netrom,
+            Ok(urf::transport::Established {
+                id: urf::transport::CircuitId(1),
+                protocol: urf::transport::Protocol::Netrom,
                 port: None,
                 circuit: near,
             })
@@ -852,7 +856,7 @@ mod tests {
 
         async fn send_ui(
             &self,
-            _port: &crate::types::port::Name,
+            _port: &urf::types::port::Name,
             _src: station::Id,
             _dst: station::Id,
             _path: &[station::Id],
@@ -861,48 +865,40 @@ mod tests {
             Err(EngineError::NoBackend)
         }
 
-        fn ports(
-            &self,
-        ) -> std::collections::BTreeMap<crate::types::port::Num, crate::core::transport::Port>
-        {
+        fn ports(&self) -> std::collections::BTreeMap<urf::types::port::Num, urf::transport::Port> {
             std::collections::BTreeMap::new()
         }
 
         async fn routes(
             &self,
-        ) -> Result<crate::types::netrom::routing::Tables, crate::core::transport::EngineError>
-        {
-            Err(crate::core::transport::EngineError::NoBackend)
+        ) -> Result<urf::types::netrom::routing::Tables, urf::transport::EngineError> {
+            Err(urf::transport::EngineError::NoBackend)
         }
 
-        async fn status(
-            &self,
-        ) -> Result<crate::core::transport::Status, crate::core::transport::EngineError> {
-            Err(crate::core::transport::EngineError::NoBackend)
+        async fn status(&self) -> Result<urf::transport::Status, urf::transport::EngineError> {
+            Err(urf::transport::EngineError::NoBackend)
         }
 
-        fn listen(&self, _router: Arc<dyn crate::core::session::Router>) {}
+        fn listen(&self, _router: Arc<dyn urf::session::Router>) {}
     }
 
     fn chat_station(node: &str, chat: &str, alias: &str, remote: &str) -> Config {
-        use crate::types::config::services::{Address, Ports};
+        use urf::types::config::services::Address;
+        use urf::types::config::services::Ports;
         let id = |text: &str| station::Id::parse(text).unwrap();
         let mut config =
-            crate::types::station::Config::new(crate::types::config::StationConfig::new(id(node)));
+            urf::types::station::Config::new(urf::types::config::StationConfig::new(id(node)));
         config.services.get_or_insert_with(Default::default).chat =
-            Some(crate::types::config::ChatConfig {
+            Some(urf::types::config::ChatConfig {
                 address: vec![
                     Address::Ax25 { id: id(chat), ports: Ports::Every },
                     Address::Netrom {
-                        alias: crate::types::netrom::Alias::parse(alias).unwrap(),
-                        quality: crate::types::netrom::routing::Quality::new(200).unwrap(),
+                        alias: urf::types::netrom::Alias::parse(alias).unwrap(),
+                        quality: urf::types::netrom::routing::Quality::new(200).unwrap(),
                     },
                 ],
                 welcome: String::new(),
-                links: vec![crate::types::config::ChatLinkConfig {
-                    remote: id(remote),
-                    alias: None,
-                }],
+                links: vec![urf::types::config::ChatLinkConfig { remote: id(remote), alias: None }],
             });
         Config::from_station_config(&config, &id(node))
     }
@@ -986,10 +982,10 @@ mod tests {
     impl Connector for RefusingConnector {
         async fn connect(
             &self,
-            endpoint: crate::core::transport::Endpoint,
-        ) -> Result<crate::core::transport::Established, EngineError> {
+            endpoint: urf::transport::Endpoint,
+        ) -> Result<urf::transport::Established, EngineError> {
             let remote = match endpoint {
-                crate::core::transport::Endpoint::Netrom { dst, .. } => dst,
+                urf::transport::Endpoint::Netrom { dst, .. } => dst,
                 other => panic!("chat dials NET/ROM circuits, got {other}"),
             };
             let _ = self.attempt_tx.send(remote.clone()).await;
@@ -998,7 +994,7 @@ mod tests {
 
         async fn send_ui(
             &self,
-            _port: &crate::types::port::Name,
+            _port: &urf::types::port::Name,
             _src: station::Id,
             _dst: station::Id,
             _path: &[station::Id],
@@ -1007,27 +1003,21 @@ mod tests {
             Err(EngineError::NoBackend)
         }
 
-        fn ports(
-            &self,
-        ) -> std::collections::BTreeMap<crate::types::port::Num, crate::core::transport::Port>
-        {
+        fn ports(&self) -> std::collections::BTreeMap<urf::types::port::Num, urf::transport::Port> {
             std::collections::BTreeMap::new()
         }
 
         async fn routes(
             &self,
-        ) -> Result<crate::types::netrom::routing::Tables, crate::core::transport::EngineError>
-        {
-            Err(crate::core::transport::EngineError::NoBackend)
+        ) -> Result<urf::types::netrom::routing::Tables, urf::transport::EngineError> {
+            Err(urf::transport::EngineError::NoBackend)
         }
 
-        async fn status(
-            &self,
-        ) -> Result<crate::core::transport::Status, crate::core::transport::EngineError> {
-            Err(crate::core::transport::EngineError::NoBackend)
+        async fn status(&self) -> Result<urf::transport::Status, urf::transport::EngineError> {
+            Err(urf::transport::EngineError::NoBackend)
         }
 
-        fn listen(&self, _router: Arc<dyn crate::core::session::Router>) {}
+        fn listen(&self, _router: Arc<dyn urf::session::Router>) {}
     }
 
     fn test_connector() -> (Arc<dyn Connector>, mpsc::Receiver<(station::Id, Circuit)>) {
@@ -1039,7 +1029,7 @@ mod tests {
         Config {
             enabled: true,
             node_id: station::Id::parse("W1AW").unwrap(),
-            node_alias: Some(crate::types::netrom::Alias::parse("TEST").unwrap()),
+            node_alias: Some(urf::types::netrom::Alias::parse("TEST").unwrap()),
             welcome_msg: "Welcome to chat".to_string(),
             links: vec![],
         }
@@ -1049,11 +1039,11 @@ mod tests {
         Config {
             enabled: true,
             node_id: station::Id::parse("W1AW").unwrap(),
-            node_alias: Some(crate::types::netrom::Alias::parse("TEST").unwrap()),
+            node_alias: Some(urf::types::netrom::Alias::parse("TEST").unwrap()),
             welcome_msg: "Welcome to chat".to_string(),
             links: vec![LinkCfg {
                 id: station::Id::parse("VK2DOT").unwrap(),
-                alias: Some(crate::types::netrom::Alias::parse("DOT").unwrap()),
+                alias: Some(urf::types::netrom::Alias::parse("DOT").unwrap()),
             }],
         }
     }
@@ -1158,12 +1148,9 @@ mod tests {
         let (_, mut dialed) = accept_rx.recv().await.unwrap();
         assert_eq!(dialed.recv().await, Ok(Received::Data(Bytes::from_static(b"*RTL\r"))));
 
-        let (near, mut far) = crate::protocol::transport::pair(16);
+        let (near, mut far) = urf::circuit::pair(16);
         assert!(handle.answer(&station::Id::parse("VK2DOT").unwrap(), near).await.is_ok());
-        assert_eq!(
-            dialed.recv().await,
-            Ok(Received::Closed(crate::protocol::transport::Close::normal()))
-        );
+        assert_eq!(dialed.recv().await, Ok(Received::Closed(urf::circuit::Close::normal())));
 
         far.send(Bytes::from_static(b"*RTL\r")).await.unwrap();
         assert_eq!(far.recv().await, Ok(Received::Data(Bytes::from_static(b"OK\r"))));
@@ -1185,7 +1172,7 @@ mod tests {
         dialed.send(Bytes::from_static(b"OK\r\x01NVK2DOT KB1XYZ \r")).await.unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
 
-        let (near, mut far) = crate::protocol::transport::pair(16);
+        let (near, mut far) = urf::circuit::pair(16);
         assert!(handle.answer(&station::Id::parse("KB1XYZ").unwrap(), near).await.is_ok());
 
         assert_eq!(
@@ -1194,10 +1181,7 @@ mod tests {
                 b"No chat link to KB1XYZ is configured here; closing.\r"
             )))
         );
-        assert_eq!(
-            far.recv().await,
-            Ok(Received::Closed(crate::protocol::transport::Close::normal()))
-        );
+        assert_eq!(far.recv().await, Ok(Received::Closed(urf::circuit::Close::normal())));
         cancel.cancel();
     }
 
@@ -1206,7 +1190,7 @@ mod tests {
         let cancel = tokio_util::sync::CancellationToken::new();
         let (handle, _accept_rx) = spawn_test_chat(test_config_with_link(), cancel.clone());
 
-        let (near, _far) = crate::protocol::transport::pair(16);
+        let (near, _far) = urf::circuit::pair(16);
         assert!(handle.answer(&station::Id::parse("G4ABC").unwrap(), near).await.is_err());
         cancel.cancel();
     }
@@ -1281,7 +1265,9 @@ mod tests {
     // Per-link task tests (z07.5.1.2)
     // ================================================================
 
-    use crate::chat::{LinkMessage, Outbound};
+    use crate::chat::LinkMessage;
+
+    use crate::chat::Outbound;
 
     fn third_try() -> Backoff {
         let mut backoff = Backoff::new(RETRY_BASE, RETRY_CAP);
@@ -1418,10 +1404,7 @@ mod tests {
                 b"Link refused: VK2DOT is already known to W1AW.\r"
             )))
         );
-        assert_eq!(
-            far.recv().await,
-            Ok(Received::Closed(crate::protocol::transport::Close::normal()))
-        );
+        assert_eq!(far.recv().await, Ok(Received::Closed(urf::circuit::Close::normal())));
         tokio::time::advance(std::time::Duration::from_secs(6)).await;
         let (redialed, _) = accept_rx.recv().await.unwrap();
         assert_eq!(redialed, station::Id::parse("VK2DOT").unwrap());
@@ -1565,7 +1548,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn bridge_forwards_outgoing() {
         let (msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
-        let (mut near, mut far) = crate::protocol::transport::pair(16);
+        let (mut near, mut far) = urf::circuit::pair(16);
         let (cmd_tx, _cmd_rx) = mpsc::channel::<Command>(16);
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
@@ -1594,7 +1577,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn bridge_forwards_incoming() {
         let (_msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
-        let (mut near, far) = crate::protocol::transport::pair(16);
+        let (mut near, far) = urf::circuit::pair(16);
         let (cmd_tx, mut cmd_rx) = mpsc::channel::<Command>(16);
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
@@ -1623,7 +1606,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn bridge_detects_wire_close() {
         let (_msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
-        let (mut near, far) = crate::protocol::transport::pair(16);
+        let (mut near, far) = urf::circuit::pair(16);
         let (cmd_tx, _cmd_rx) = mpsc::channel::<Command>(16);
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());

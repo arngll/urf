@@ -319,10 +319,13 @@ use winnow::error::ContextError;
 use winnow::prelude::*;
 
 use crate::core::services::forward::ForwardHandle;
-use crate::types::{message, station};
+use urf::types::message;
+use urf::types::station;
 
-use crate::apps::auth;
-use crate::apps::serve::{self, Error, Lines};
+use urf::auth;
+use urf::serve;
+use urf::serve::Error;
+use urf::serve::Lines;
 
 /// Start the SMTP server as a background tokio task.
 pub async fn start_smtp_server(
@@ -363,7 +366,7 @@ where
         auth,
         node_id,
         forward,
-        clock: crate::types::time::Clock::system(),
+        clock: urf::types::time::Clock::system(),
     };
 
     // Send greeting
@@ -402,7 +405,7 @@ struct Connection<'a, S> {
     auth: &'a auth::AuthService,
     node_id: &'a station::Id,
     forward: Option<&'a ForwardHandle>,
-    clock: crate::types::time::Clock,
+    clock: urf::types::time::Clock,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
@@ -415,7 +418,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                 Response::VerifyAuth { operator, password } => {
                     let accepted = matches!(
                         self.auth.verify_password(operator, password).await,
-                        crate::identity::Verified::Authenticated { .. }
+                        urf::identity::Verified::Authenticated { .. }
                     );
 
                     if accepted {
@@ -527,15 +530,15 @@ mod tests {
             auth: &ts.auth,
             node_id: &ts.my_id,
             forward: Some(&forward),
-            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(
+            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(
                 1_700_000_000,
                 500_000_000,
             )),
         };
         let flow = conn
             .execute(&[Response::StoreMessage {
-                from: crate::test_util::who("W1AW"),
-                to: vec![crate::test_util::station("N7LEM", "")],
+                from: urf::test_util::who("W1AW"),
+                to: vec![urf::test_util::station("N7LEM", "")],
                 subject: "Clock".into(),
                 body: "A message".into(),
                 attachments: Vec::new(),
@@ -705,8 +708,8 @@ mod tests {
         assert_eq!(
             session.process_line("."),
             vec![Response::StoreMessage {
-                from: crate::test_util::who("SYSOP"),
-                to: vec![crate::test_util::station("VK2DOT", "")],
+                from: urf::test_util::who("SYSOP"),
+                to: vec![urf::test_util::station("VK2DOT", "")],
                 subject: "Test".into(),
                 body: "Body text".into(),
                 attachments: Vec::new(),
@@ -735,10 +738,10 @@ mod tests {
         assert_eq!(
             session.state,
             State::RcptTo {
-                from: crate::test_util::who("SYSOP"),
+                from: urf::test_util::who("SYSOP"),
                 to: vec![
-                    crate::test_util::station("VK2DOT", ""),
-                    crate::test_util::station("W1AW", "")
+                    urf::test_util::station("VK2DOT", ""),
+                    urf::test_util::station("W1AW", "")
                 ]
             }
         );
@@ -748,7 +751,7 @@ mod tests {
     fn a_recipient_is_read_as_linbpq_reads_it() {
         let node = station::Id::parse("N7LEM").unwrap();
         let email = |text: &str| message::Destination::Email(text.parse().unwrap());
-        let station = crate::test_util::station;
+        let station = urf::test_util::station;
         assert_eq!(recipient("vk2dot@n7lem", &node, false), Ok(station("VK2DOT", "")));
         assert_eq!(recipient("vk2dot@n7lem.ampr.org", &node, false), Ok(station("VK2DOT", "")));
         assert_eq!(recipient("w1aw@w1aw.noam", &node, false), Ok(station("W1AW", "W1AW.NOAM")));
@@ -797,8 +800,8 @@ mod tests {
         assert_eq!(
             session.process_line("."),
             vec![Response::StoreMessage {
-                from: crate::test_util::who("SYSOP"),
-                to: vec![crate::test_util::station("VK2DOT", "")],
+                from: urf::test_util::who("SYSOP"),
+                to: vec![urf::test_util::station("VK2DOT", "")],
                 subject: "Hello World".into(),
                 body: "This is the body\nSecond line".into(),
                 attachments: Vec::new(),
@@ -834,8 +837,8 @@ mod tests {
         assert_eq!(
             session.process_line("."),
             vec![Response::StoreMessage {
-                from: crate::test_util::who("SYSOP"),
-                to: vec![crate::test_util::station("VK2DOT", "")],
+                from: urf::test_util::who("SYSOP"),
+                to: vec![urf::test_util::station("VK2DOT", "")],
                 subject: "Report".into(),
                 body: "See the file.".into(),
                 attachments: vec![crate::mail::Attachment::new(
@@ -878,8 +881,8 @@ mod tests {
         assert_eq!(
             session.process_line("."),
             vec![Response::StoreMessage {
-                from: crate::test_util::who("SYSOP"),
-                to: vec![crate::test_util::station("DST", "")],
+                from: urf::test_util::who("SYSOP"),
+                to: vec![urf::test_util::station("DST", "")],
                 subject: "Dots".into(),
                 body: ".leading dot\nnormal line".into(),
                 attachments: Vec::new(),

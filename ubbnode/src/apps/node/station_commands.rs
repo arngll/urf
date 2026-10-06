@@ -18,14 +18,21 @@ use std::sync::Arc;
 use std::sync::LazyLock;
 
 use crate::apps::command;
-use crate::apps::command::definitions::{Diagnostic, Invocation, ValueType};
-use crate::apps::command::eval::{Bound, Commands, Evaluated, Reads, Signature};
+use crate::apps::command::definitions::Diagnostic;
+use crate::apps::command::definitions::Invocation;
+use crate::apps::command::definitions::ValueType;
+use crate::apps::command::eval::Bound;
+use crate::apps::command::eval::Commands;
+use crate::apps::command::eval::Evaluated;
+use crate::apps::command::eval::Reads;
+use crate::apps::command::eval::Signature;
 use crate::apps::commands;
 use crate::apps::format::ResponseFormat;
 use crate::apps::session::State;
-use crate::core::transport::{Connector, EngineError};
-use crate::types::netrom::routing;
-use crate::types::port;
+use urf::transport::Connector;
+use urf::transport::EngineError;
+use urf::types::netrom::routing;
+use urf::types::port;
 
 /// The station's commands, as definitions.
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/station.kdl");
@@ -39,7 +46,7 @@ pub(crate) fn definitions() -> &'static Binding<StationCommands> {
 
 /// What the station's commands run against.
 pub(crate) struct StationHandles {
-    pub clock: crate::types::time::Clock,
+    pub clock: urf::types::time::Clock,
     pub timezone: jiff::tz::TimeZone,
     pub connector: Arc<dyn Connector>,
     pub mheard: crate::store::mheard::Handle,
@@ -84,9 +91,7 @@ const SIGNATURES: &[Signature] = &[
 
 /// The PORTS listing: one line per port the engine offers, or a word
 /// on why there are none.
-fn ports_listing(
-    ports: &std::collections::BTreeMap<port::Num, crate::core::transport::Port>,
-) -> String {
+fn ports_listing(ports: &std::collections::BTreeMap<port::Num, urf::transport::Port>) -> String {
     if ports.is_empty() {
         return "No ports — protocol engine not attached\n".to_string();
     }
@@ -130,7 +135,7 @@ fn heard_on(
     let named = match port {
         None => None,
         Some(num) => Some(
-            crate::core::transport::named(&ports, num)
+            urf::transport::named(&ports, num)
                 .ok_or_else(|| format!("*** there is no port {num}\n"))?,
         ),
     };
@@ -229,10 +234,14 @@ mod tests {
     use crate::apps::node::definitions_parser::DefinitionsParser;
     use crate::apps::node::text_ui::Response;
     use crate::apps::session::Proven;
-    use crate::core::transport::{Endpoint, EngineError, Established, Status, Unattached};
-    use crate::types::netrom::Alias;
-    use crate::types::station;
     use bytes::Bytes;
+    use urf::transport::Endpoint;
+    use urf::transport::EngineError;
+    use urf::transport::Established;
+    use urf::transport::Status;
+    use urf::transport::Unattached;
+    use urf::types::netrom::Alias;
+    use urf::types::station;
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
@@ -270,7 +279,7 @@ mod tests {
             Err(EngineError::NoBackend)
         }
 
-        fn ports(&self) -> std::collections::BTreeMap<port::Num, crate::core::transport::Port> {
+        fn ports(&self) -> std::collections::BTreeMap<port::Num, urf::transport::Port> {
             std::collections::BTreeMap::new()
         }
 
@@ -282,7 +291,7 @@ mod tests {
             Ok(self.1.clone())
         }
 
-        fn listen(&self, _: Arc<dyn crate::core::session::Router>) {}
+        fn listen(&self, _: Arc<dyn urf::session::Router>) {}
     }
 
     fn dest(
@@ -330,7 +339,10 @@ mod tests {
     }
 
     fn circuits_up() -> Status {
-        use crate::core::transport::{Address, CircuitId, CircuitStatus, Protocol};
+        use urf::transport::Address;
+        use urf::transport::CircuitId;
+        use urf::transport::CircuitStatus;
+        use urf::transport::Protocol;
         let opened = jiff::Timestamp::from_second(1_800_000_000).unwrap();
         Status {
             listeners: Vec::new(),
@@ -361,7 +373,7 @@ mod tests {
 
     fn stack(connector: Arc<dyn Connector>) -> CommandStack {
         let handles = StationHandles {
-            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_800_000_312, 0)),
+            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_800_000_312, 0)),
             timezone: jiff::tz::TimeZone::get("US/Eastern").unwrap(),
             connector,
             mheard: crate::apps::test_helpers::make_mheard(),
@@ -424,7 +436,7 @@ mod tests {
         let port = |num: u16, name: &str, station: Option<&str>, modem: &str, channel: &str| {
             (
                 port::Num::new(num).unwrap(),
-                crate::core::transport::Port {
+                urf::transport::Port {
                     num: port::Num::new(num).unwrap(),
                     name: name.into(),
                     station: station.map(|s| station::Id::parse(s).unwrap()),
@@ -504,7 +516,7 @@ mod tests {
                 .unwrap();
         }
         let mut context = StationHandles {
-            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_312, 0)),
+            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_312, 0)),
             timezone: jiff::tz::TimeZone::UTC,
             connector: Arc::new(crate::apps::test_helpers::Double::offering()),
             mheard,
@@ -535,7 +547,7 @@ mod tests {
             })
             .unwrap();
         let mut context = StationHandles {
-            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_312, 0)),
+            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_312, 0)),
             timezone: jiff::tz::TimeZone::get("US/Eastern").unwrap(),
             connector: Arc::new(Unattached),
             mheard,

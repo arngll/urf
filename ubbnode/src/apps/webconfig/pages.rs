@@ -12,7 +12,7 @@ use maud::{Markup, PreEscaped, html};
 use crate::apps::http::layout;
 use crate::chat::types::User;
 use crate::core::services::chat::LinkInfo;
-use crate::types::station;
+use urf::types::station;
 
 /// Module-specific CSS rules for config pages.
 const EXTRA_CSS: &str = r#"
@@ -126,12 +126,16 @@ pub(crate) fn page_chat_status(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::test_call;
     use std::time::Duration;
+    use urf::test_util::test_call;
 
     use crate::chat::message::Topic;
-    use crate::chat::types::{Life, LinkId, Linked, Preferences, Via};
-    use crate::types::station::Id;
+    use crate::chat::types::Life;
+    use crate::chat::types::LinkId;
+    use crate::chat::types::Linked;
+    use crate::chat::types::Preferences;
+    use crate::chat::types::Via;
+    use urf::types::station::Id;
 
     fn user(id: &str, name: &str, qth: &str, connected: Instant) -> User {
         User {

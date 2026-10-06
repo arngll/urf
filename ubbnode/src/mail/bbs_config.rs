@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::types::config::MailFilterConfig;
+use urf::types::config::MailFilterConfig;
 
 /// Configuration for the BBS subsystem.
 ///
@@ -24,8 +24,8 @@ pub struct BbsConfig {
     /// Where O reaches a person: the address the talk service
     /// answers at.  `None` when the station runs none, and O then
     /// says so rather than placing a call nothing takes.
-    pub operator: Option<crate::types::station::Id>,
-    pub password_hash: crate::identity::Params,
+    pub operator: Option<urf::types::station::Id>,
+    pub password_hash: urf::identity::Params,
     pub isp_gateway: bool,
 }
 
@@ -38,7 +38,7 @@ impl Default for BbsConfig {
             session_timeout: Duration::from_secs(30 * 60),
             sysop: crate::mail::sysop::Address::default(),
             operator: None,
-            password_hash: crate::identity::Params::DEFAULT,
+            password_hash: urf::identity::Params::DEFAULT,
             isp_gateway: false,
         }
     }
@@ -48,7 +48,7 @@ impl BbsConfig {
     /// Build BBS configuration from station config.
     ///
     /// Returns `None` if `mail` is `None` (BBS disabled).
-    pub fn from_station_config(config: &crate::types::station::Config) -> Option<Self> {
+    pub fn from_station_config(config: &urf::types::station::Config) -> Option<Self> {
         let mail = config.mail()?;
         Some(Self {
             data_dir: mail.data_dir.clone(),

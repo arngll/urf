@@ -122,7 +122,7 @@ pub(crate) fn prefixed(subject: &str, tag: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::message;
+    use urf::types::message;
 
     #[test]
     fn message_not_found() {
@@ -134,8 +134,8 @@ mod tests {
     fn a_message_says_whom_it_is_to_and_at_which_bbs_with_nothing_after() {
         let read = |at: &str| {
             let header = message::Header {
-                dst: crate::test_util::station("KD8QQQ", at),
-                ..crate::test_util::header(
+                dst: urf::test_util::station("KD8QQQ", at),
+                ..urf::test_util::header(
                     1,
                     message::Type::Personal,
                     "KD8XYZ",

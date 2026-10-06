@@ -30,13 +30,20 @@ use tokio_util::codec::{Framed, LinesCodec};
 use tokio_util::sync::CancellationToken;
 
 use crate::core::services::forward::ForwardHandle;
-use crate::mail::fbb::sid::{self, Offer};
+use crate::mail::fbb::sid;
+use crate::mail::fbb::sid::Offer;
 use crate::mail::session::End;
-use crate::types::{port, station};
+use urf::types::port;
+use urf::types::station;
 
-use crate::apps::forward::session::{self as forward, Link};
-use crate::apps::serve;
-use crate::protocol::transport::{self, Close, Reason, Received};
+use crate::apps::forward::session as forward;
+
+use crate::apps::forward::session::Link;
+use urf::circuit;
+use urf::circuit::Close;
+use urf::circuit::Reason;
+use urf::circuit::Received;
+use urf::serve;
 
 /// Maximum input line length.
 const MAX_LINE_LEN: usize = 512;
@@ -83,7 +90,7 @@ pub(crate) fn login_mode(password: &str) -> Result<Mode, Refusal> {
 #[derive(Clone)]
 pub enum Login {
     Open,
-    Checked(crate::apps::auth::AuthService),
+    Checked(urf::auth::AuthService),
 }
 
 /// Start the relay server on `addr` as a background tokio task.
@@ -91,7 +98,7 @@ pub async fn start_relay_server(
     addr: std::net::SocketAddr,
     fallback_to_relay: bool,
     login: Login,
-    connector: std::sync::Arc<dyn crate::core::transport::Connector>,
+    connector: std::sync::Arc<dyn urf::transport::Connector>,
     forward: Option<ForwardHandle>,
     cancel: CancellationToken,
 ) -> Result<JoinHandle<()>, io::Error> {
@@ -137,7 +144,7 @@ struct Wire<S> {
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> Link for Wire<S> {
-    async fn recv(&mut self) -> Result<Received, transport::Error> {
+    async fn recv(&mut self) -> Result<Received, circuit::Error> {
         if !self.held.is_empty() {
             return Ok(Received::Data(self.held.split().freeze()));
         }
@@ -154,8 +161,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Link for Wire<S> {
         }
     }
 
-    async fn send(&mut self, data: bytes::Bytes) -> Result<(), transport::Error> {
-        self.io.write_all(&data).await.map_err(|_| transport::Error::Disconnected)
+    async fn send(&mut self, data: bytes::Bytes) -> Result<(), circuit::Error> {
+        self.io.write_all(&data).await.map_err(|_| circuit::Error::Disconnected)
     }
 
     async fn close(&mut self) {
@@ -168,7 +175,7 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin + Send>(
     stream: S,
     addr: SocketAddr,
     login: &Login,
-    connector: &std::sync::Arc<dyn crate::core::transport::Connector>,
+    connector: &std::sync::Arc<dyn urf::transport::Connector>,
     forward: Option<&ForwardHandle>,
     fallback_msg: Option<&str>,
 ) -> io::Result<()> {
@@ -197,12 +204,12 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin + Send>(
     if let Login::Checked(auth) = login {
         let secret = password.split('$').next().unwrap_or_default();
         match auth.verify_password(call.operator(), secret).await {
-            crate::identity::Verified::Authenticated { .. } => {}
-            crate::identity::Verified::Disabled => {
+            urf::identity::Verified::Authenticated { .. } => {}
+            urf::identity::Verified::Disabled => {
                 framed.get_mut().write_all(b"Account disabled\r\n").await?;
                 return Ok(());
             }
-            crate::identity::Verified::Failed => {
+            urf::identity::Verified::Failed => {
                 framed.get_mut().write_all(b"Invalid password\r\n").await?;
                 return Ok(());
             }
@@ -244,9 +251,10 @@ async fn pat_gateway<S: AsyncRead + AsyncWrite + Unpin + Send>(
     id: &station::Id,
     port: Option<port::Num>,
     dst: &station::Id,
-    connector: &std::sync::Arc<dyn crate::core::transport::Connector>,
+    connector: &std::sync::Arc<dyn urf::transport::Connector>,
 ) -> io::Result<()> {
-    use crate::core::transport::{EngineError, endpoint_for};
+    use urf::transport::EngineError;
+    use urf::transport::endpoint_for;
     let endpoint = match endpoint_for(connector.as_ref(), port, id, dst) {
         Ok(endpoint) => endpoint,
         Err(e) => {
@@ -277,9 +285,9 @@ async fn pat_gateway<S: AsyncRead + AsyncWrite + Unpin + Send>(
 
 async fn join<S: AsyncRead + AsyncWrite + Unpin + Send>(
     stream: S,
-    circuit: &mut crate::protocol::transport::Circuit,
+    circuit: &mut urf::circuit::Circuit,
 ) -> io::Result<()> {
-    use crate::protocol::transport::Received;
+    use urf::circuit::Received;
     let (mut from_client, mut to_client) = tokio::io::split(stream);
     let mut buf = vec![0u8; 4096];
     loop {
@@ -378,13 +386,14 @@ async fn send_line<S: AsyncWrite + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{password_hash, who};
+    use urf::test_util::password_hash;
+    use urf::test_util::who;
 
     use crate::core::services::forward::ForwardCommand;
     use crate::mail::fbb::proposal::Disposition;
     use crate::mail::fbb::transfer;
-    use crate::types::message;
     use tokio::net::TcpStream;
+    use urf::types::message;
 
     fn answering_forward(offered: Option<&'static str>) -> ForwardHandle {
         let (tx, mut rx) = tokio::sync::mpsc::channel(4);
@@ -428,7 +437,7 @@ mod tests {
             free,
             false,
             Login::Open,
-            std::sync::Arc::new(crate::core::transport::Unattached),
+            std::sync::Arc::new(urf::transport::Unattached),
             None,
             cancel.clone(),
         )
@@ -457,7 +466,7 @@ mod tests {
             free,
             false,
             login,
-            std::sync::Arc::new(crate::core::transport::Unattached),
+            std::sync::Arc::new(urf::transport::Unattached),
             None,
             cancel.clone(),
         )
@@ -491,9 +500,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_pat_gateway_login_places_the_call_and_joins_the_caller_to_it() {
-        use crate::core::transport::Endpoint;
-        use crate::protocol::transport::Received;
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use urf::circuit::Received;
+        use urf::transport::Endpoint;
         let id = |s: &str| station::Id::parse(s).unwrap();
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
         let connector = std::sync::Arc::new(crate::apps::test_helpers::Double::answering(calls_tx));
@@ -568,7 +577,8 @@ mod tests {
     #[tokio::test]
     async fn a_b1_partners_compressed_body_is_stored_as_it_was_written() {
         use crate::core::services::forward::ForwardCommand;
-        use crate::mail::fbb::{lzhuf, proposal::Disposition};
+        use crate::mail::fbb::lzhuf;
+        use crate::mail::fbb::proposal::Disposition;
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let (tx, mut rx) = tokio::sync::mpsc::channel(4);
         let recorder = tokio::spawn(async move {
@@ -608,7 +618,7 @@ mod tests {
             free,
             false,
             Login::Open,
-            std::sync::Arc::new(crate::core::transport::Unattached),
+            std::sync::Arc::new(urf::transport::Unattached),
             Some(forward),
             cancel.clone(),
         )

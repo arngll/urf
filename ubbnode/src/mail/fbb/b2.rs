@@ -26,9 +26,9 @@
 //! <body bytes>
 //! ```
 
-use crate::types::message;
 use jiff::Timestamp;
 use std::fmt::Write as _;
+use urf::types::message;
 use winnow::ascii::line_ending;
 use winnow::combinator::{alt, eof, repeat, terminated};
 use winnow::error::ContextError;
@@ -199,7 +199,7 @@ impl Em {
     pub(crate) fn encode(&self) -> Vec<u8> {
         let mut out = String::new();
         let _ = write!(out, "MID: {}\r\n", self.mid.as_deref().unwrap_or(""));
-        let _ = write!(out, "Date: {}\r\n", crate::types::time::utc(self.date, DATE_LAYOUT));
+        let _ = write!(out, "Date: {}\r\n", urf::types::time::utc(self.date, DATE_LAYOUT));
         let _ = write!(out, "Type: {}\r\n", <&str>::from(self.msg_type));
         let _ = write!(out, "From: {}\r\n", self.from);
         let _ = write!(out, "To: {}\r\n", written(&self.to));
@@ -250,7 +250,7 @@ mod tests {
             date: at(2024, 1, 15, 14, 30),
             msg_type,
             from: "N7LEM".into(),
-            to: crate::test_util::station("VK2DOT", ""),
+            to: urf::test_util::station("VK2DOT", ""),
             subject: "Test Message".into(),
             mbo: "RELAY".into(),
             body: body.to_vec(),
@@ -265,7 +265,7 @@ mod tests {
     #[test]
     fn a_to_with_a_bbs_is_written_and_read_as_call_at_bbs() {
         let mut em = em("CT", message::Type::Personal, b"body");
-        em.to = crate::test_util::station("VK2DOT", "KZ2X.NY.USA.NA");
+        em.to = urf::test_util::station("VK2DOT", "KZ2X.NY.USA.NA");
         assert_eq!(
             String::from_utf8(em.encode()).unwrap(),
             "MID: CT\r\nDate: 2024/01/15 14:30\r\nType: Private\r\nFrom: N7LEM\r\n\
@@ -278,7 +278,7 @@ mod tests {
                   Body: 0\r\n\r\n"
             )
             .map(|em| em.to),
-            Ok(crate::test_util::station("G8BPQ", "GB7XXX"))
+            Ok(urf::test_util::station("G8BPQ", "GB7XXX"))
         );
     }
 
@@ -340,7 +340,7 @@ mod tests {
     fn parse_bulletin() {
         let mut em = em("WX_W1AW", message::Type::Bulletin, b"rain");
         em.from = "W1AW".into();
-        em.to = crate::test_util::station("WX", "");
+        em.to = urf::test_util::station("WX", "");
         em.subject = "Weather Report".into();
         em.mbo = "ARRL".into();
         assert_eq!(Em::parse(&em.encode()), Ok(em));
@@ -477,7 +477,7 @@ mod tests {
                 date: at(2009, 7, 25, 18, 17),
                 msg_type: message::Type::Personal,
                 from: "SMTP:john.wiseman@ntlworld.com".into(),
-                to: crate::test_util::station("G8BPQ", ""),
+                to: urf::test_util::station("G8BPQ", ""),
                 subject: "RE: RMS Test Message".into(),
                 mbo: "SMTP".into(),
                 body: b"Hello, World!".to_vec(),

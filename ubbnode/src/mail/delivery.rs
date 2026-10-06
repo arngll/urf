@@ -2,7 +2,7 @@
 
 use bytes::Bytes;
 
-use crate::types::message;
+use urf::types::message;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Attachment {

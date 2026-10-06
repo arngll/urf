@@ -37,9 +37,9 @@ use unftp_core::storage::{self, Fileinfo, Metadata, Permissions, StorageBackend}
 
 use crate::store::message;
 
-use crate::types::station;
+use urf::types::station;
 
-use crate::apps::auth;
+use urf::auth;
 
 // ── User ─────────────────────────────────────────────────────────
 
@@ -84,12 +84,12 @@ impl Authenticator for Auth {
         creds: &Credentials,
     ) -> Result<Principal, AuthenticationError> {
         let password = creds.password.as_deref().unwrap_or("");
-        let Ok(operator) = crate::types::station::Callsign::new(username) else {
+        let Ok(operator) = urf::types::station::Callsign::new(username) else {
             return Err(AuthenticationError::BadUser);
         };
         if matches!(
             self.auth.verify_password(&operator, password).await,
-            crate::identity::Verified::Authenticated { .. }
+            urf::identity::Verified::Authenticated { .. }
         ) {
             log::info!("FTP: auth success for {username}");
             Ok(Principal { username: username.to_ascii_uppercase() })
@@ -197,7 +197,7 @@ impl Storage {
         Self { messages, node_id, operator: None, opened }
     }
 
-    fn header_at(&self, filed: Filed<'_>) -> storage::Result<crate::types::message::Header> {
+    fn header_at(&self, filed: Filed<'_>) -> storage::Result<urf::types::message::Header> {
         header_at(&self.messages, filed, self.operator.as_ref()).map_err(|e| match e {
             NotServed::NoSuchFile => {
                 storage::Error::new(storage::ErrorKind::PermanentFileNotAvailable, e)
@@ -216,7 +216,7 @@ pub(crate) enum NotServed {
     #[error("not yours to read")]
     NotYours,
     #[error(transparent)]
-    Store(#[from] crate::store::error::StoreError),
+    Store(#[from] urf::store::error::StoreError),
 }
 
 /// The header a message file names, once the path and the operator
@@ -225,15 +225,15 @@ pub(crate) fn header_at(
     messages: &message::Handle,
     filed: Filed<'_>,
     operator: Option<&station::Callsign>,
-) -> Result<crate::types::message::Header, NotServed> {
+) -> Result<urf::types::message::Header, NotServed> {
     let id = parse_msg_id(filed.file()).ok_or(NotServed::NoSuchFile)?;
     let hdr = messages.get_header(id)?.ok_or(NotServed::NoSuchFile)?;
     let served = match filed {
         Filed::Bulletin { category, .. } => {
-            hdr.msg_type == crate::types::message::Type::Bulletin && hdr.dst.names(category)
+            hdr.msg_type == urf::types::message::Type::Bulletin && hdr.dst.names(category)
         }
         Filed::Personal { .. } => {
-            hdr.msg_type == crate::types::message::Type::Personal
+            hdr.msg_type == urf::types::message::Type::Personal
                 && operator.is_some_and(|operator| hdr.readable_by(operator, false))
         }
     };
@@ -254,18 +254,18 @@ pub(crate) fn sanitize_subject(s: &str) -> String {
 }
 
 /// Build a virtual filename from a message header.
-pub(crate) fn msg_filename(hdr: &crate::types::message::Header) -> String {
+pub(crate) fn msg_filename(hdr: &urf::types::message::Header) -> String {
     let subj = sanitize_subject(&hdr.subject);
     format!("{}_{}.txt", hdr.id, if subj.is_empty() { "untitled" } else { &subj })
 }
 
 /// Parse a message ID from a virtual filename like "42_subject.txt".
-pub(crate) fn parse_msg_id(filename: &str) -> Option<crate::types::message::Id> {
+pub(crate) fn parse_msg_id(filename: &str) -> Option<urf::types::message::Id> {
     let mut input = filename;
     terminated(dec_uint::<_, u32, ContextError>, alt(('_'.void(), eof.void())))
         .parse_next(&mut input)
         .ok()
-        .map(crate::types::message::Id)
+        .map(urf::types::message::Id)
 }
 
 /// Decompose a virtual path into its logical parts.
@@ -320,10 +320,10 @@ pub(crate) fn classify_path(path: &Path) -> VPath<'_> {
 }
 
 /// Extract unique bulletin categories from message headers.
-pub(crate) fn bulletin_categories(headers: &[crate::types::message::Header]) -> Vec<String> {
+pub(crate) fn bulletin_categories(headers: &[urf::types::message::Header]) -> Vec<String> {
     let cats: std::collections::BTreeSet<String> = headers
         .iter()
-        .filter_map(crate::types::message::Header::category)
+        .filter_map(urf::types::message::Header::category)
         .filter(|category| !category.is_empty())
         .map(ToString::to_string)
         .collect();
@@ -333,7 +333,7 @@ pub(crate) fn bulletin_categories(headers: &[crate::types::message::Header]) -> 
 /// List known bulletin categories by scanning message headers.
 fn list_categories(messages: &message::Handle) -> Result<Vec<String>, storage::Error> {
     let headers = messages
-        .list_all(crate::types::message::Id(0), message::LIST_LIMIT)
+        .list_all(urf::types::message::Id(0), message::LIST_LIMIT)
         .map_err(|e| storage::Error::new(storage::ErrorKind::LocalError, e))?;
     Ok(bulletin_categories(&headers))
 }
@@ -402,7 +402,7 @@ impl StorageBackend<User> for Storage {
             VPath::BulletinCategory(cat) => {
                 let headers = self
                     .messages
-                    .list_bulletins(cat, crate::types::message::Id(0), message::LIST_LIMIT)
+                    .list_bulletins(cat, urf::types::message::Id(0), message::LIST_LIMIT)
                     .map_err(|e| storage::Error::new(storage::ErrorKind::LocalError, e))?;
                 Ok(headers
                     .iter()
@@ -421,7 +421,7 @@ impl StorageBackend<User> for Storage {
                 };
                 let headers = self
                     .messages
-                    .list_for_user(operator, crate::types::message::Id(0), message::LIST_LIMIT)
+                    .list_for_user(operator, urf::types::message::Id(0), message::LIST_LIMIT)
                     .map_err(|e| storage::Error::new(storage::ErrorKind::LocalError, e))?;
                 Ok(headers
                     .iter()
@@ -573,14 +573,15 @@ pub async fn start_ftp_server(
 mod tests {
     use super::*;
 
-    fn seeded() -> (Storage, crate::types::message::Id, crate::types::message::Id) {
-        use crate::types::message::{New, Type};
+    fn seeded() -> (Storage, urf::types::message::Id, urf::types::message::Id) {
+        use urf::types::message::New;
+        use urf::types::message::Type;
         let store =
-            message::Handle::open(Path::new(":memory:"), &crate::test_util::test_call()).unwrap();
+            message::Handle::open(Path::new(":memory:"), &urf::test_util::test_call()).unwrap();
         let header = |msg_type, from: &str, to: &str| New {
             msg_type,
             from: from.into(),
-            dst: crate::test_util::station(to, ""),
+            dst: urf::test_util::station(to, ""),
             subject: "x".into(),
             created: jiff::Timestamp::UNIX_EPOCH,
             ..Default::default()
@@ -696,7 +697,7 @@ mod tests {
 
     #[test]
     fn parse_msg_id_valid() {
-        assert_eq!(parse_msg_id("42_hello_world.txt"), Some(crate::types::message::Id(42)));
+        assert_eq!(parse_msg_id("42_hello_world.txt"), Some(urf::types::message::Id(42)));
     }
 
     #[test]
@@ -706,7 +707,7 @@ mod tests {
 
     #[test]
     fn parse_msg_id_zero() {
-        assert_eq!(parse_msg_id("0_zero.txt"), Some(crate::types::message::Id(0)));
+        assert_eq!(parse_msg_id("0_zero.txt"), Some(urf::types::message::Id(0)));
     }
 
     #[test]
@@ -717,8 +718,8 @@ mod tests {
 
     #[test]
     fn msg_filename_format() {
-        let hdr = crate::types::message::Header {
-            id: crate::types::message::Id(42),
+        let hdr = urf::types::message::Header {
+            id: urf::types::message::Id(42),
             subject: "Weather Report".into(),
             ..test_header()
         };
@@ -727,18 +728,18 @@ mod tests {
 
     #[test]
     fn msg_filename_empty_subject() {
-        let hdr = crate::types::message::Header {
-            id: crate::types::message::Id(1),
+        let hdr = urf::types::message::Header {
+            id: urf::types::message::Id(1),
             subject: String::new(),
             ..test_header()
         };
         assert_eq!(msg_filename(&hdr), "1_untitled.txt");
     }
 
-    fn test_header() -> crate::types::message::Header {
-        let mut header = crate::test_util::header(
+    fn test_header() -> urf::types::message::Header {
+        let mut header = urf::test_util::header(
             1,
-            crate::types::message::Type::Personal,
+            urf::types::message::Type::Personal,
             "N7LEM",
             "VK2DOT",
             "Test",

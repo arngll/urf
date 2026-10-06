@@ -9,19 +9,25 @@
 //! destination/partner pair and uses EWMA-smoothed RTT, success rate, and hop
 //! count to auto-select the best forwarding partner.
 
-use crate::store::{column_u64, param_u64};
+use crate::store::column_u64;
+
+use crate::store::param_u64;
 use std::path::Path;
 use std::time::Duration;
 
-use crate::types::fwd_history::{DestinationHistory, Outcome, PartnerStats};
-use crate::types::station;
+use crate::types::fwd_history::DestinationHistory;
+
+use crate::types::fwd_history::Outcome;
+
+use crate::types::fwd_history::PartnerStats;
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::{Connection, OptionalExtension, params};
+use urf::types::station;
 
-use crate::store::error::StoreError;
+use urf::store::error::StoreError;
 
-use crate::store::actor::DbActor;
-use crate::store::schema;
+use urf::store::actor::DbActor;
+use urf::store::schema;
 
 /// Minimum successes before a partner is eligible for selection.
 const MIN_SUCCESSES: u32 = 2;
@@ -321,7 +327,7 @@ fn score(stats: &PartnerStats) -> Option<f64> {
 /// corrupt row.
 fn id_column(column: &str, text: &str) -> rusqlite::Result<station::Id> {
     station::Id::parse(text)
-        .map_err(|e| crate::store::error::corrupt(format!("{column} {text:?}: {e}")))
+        .map_err(|e| urf::store::error::corrupt(format!("{column} {text:?}: {e}")))
 }
 
 struct Row {
@@ -378,7 +384,7 @@ fn do_destinations(conn: &Connection) -> Result<Vec<DestinationHistory>, StoreEr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::station;
+    use urf::types::station;
 
     const RESELECT: Duration = Duration::from_secs(3600);
 

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-use crate::types::abtp::Key;
-use crate::types::crypto::srp::{ClientSession, Proved};
-use crate::types::station;
+use urf::types::abtp::Key;
+use urf::types::crypto::srp::ClientSession;
+use urf::types::crypto::srp::Proved;
+use urf::types::station;
 use winnow::binary::be_u16;
 use winnow::error::ContextError;
 use winnow::prelude::*;
@@ -179,8 +180,8 @@ mod tests {
     mod properties;
 
     use super::*;
-    use crate::types::crypto::srp;
-    use crate::types::crypto::srp::ServerSession;
+    use urf::types::crypto::srp;
+    use urf::types::crypto::srp::ServerSession;
 
     fn n7lem() -> station::Id {
         station::Id::parse("N7LEM").unwrap()

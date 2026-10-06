@@ -8,15 +8,21 @@
 //! command parsing are the responsibility of the UIs, [`super::TextUi`]
 //! and the webmail.
 
-use crate::mail::filters::Filter as _;
-use crate::core::services::forward::{ForwardError, ForwardHandle};
+use crate::core::services::forward::ForwardError;
+use crate::core::services::forward::ForwardHandle;
 use crate::mail::BbsConfig;
 use crate::mail::filters;
-use crate::store::{StoreError, message as message_store, profile};
-use crate::types::config::FilterResult;
-use crate::types::time::Clock;
-use crate::types::{message, station, user, wp};
+use crate::mail::filters::Filter as _;
+use crate::store::message as message_store;
+use crate::store::profile;
+use crate::types::user;
+use crate::types::wp;
 use jiff::Timestamp;
+use urf::store::StoreError;
+use urf::types::config::FilterResult;
+use urf::types::message;
+use urf::types::station;
+use urf::types::time::Clock;
 
 /// Why a send did not happen.
 ///
@@ -196,7 +202,7 @@ impl Bbs {
         self.config.operator.as_ref()
     }
 
-    pub(crate) fn password_hash(&self) -> &crate::identity::Params {
+    pub(crate) fn password_hash(&self) -> &urf::identity::Params {
         &self.config.password_hash
     }
 
@@ -747,23 +753,23 @@ pub(crate) enum SendResult {
 #[cfg(test)]
 pub(crate) mod tests_support {
     use super::*;
-    use crate::test_util::password_hash;
+    use urf::test_util::password_hash;
 
     pub(crate) struct TestBbs {
         pub(crate) bbs: Bbs,
         pub(crate) messages: message_store::Handle,
         pub(crate) wp: crate::store::wp::Handle,
-        pub(crate) identity: crate::identity::Local,
+        pub(crate) identity: urf::identity::Local,
     }
 
     pub(crate) fn bbs(call: &str, sysop: bool, config: BbsConfig) -> TestBbs {
         let memory = std::path::Path::new(":memory:");
-        let messages = message_store::Handle::open(memory, &crate::test_util::test_call()).unwrap();
+        let messages = message_store::Handle::open(memory, &urf::test_util::test_call()).unwrap();
         let profiles = profile::Handle::open(memory).unwrap();
         let wp = crate::store::wp::Handle::open(memory).unwrap();
         let hadr = hadr();
-        let identity: crate::identity::Local =
-            crate::identity::Local::new(crate::identity::store::Handle::in_memory());
+        let identity: urf::identity::Local =
+            urf::identity::Local::new(urf::identity::store::Handle::in_memory());
         let forward = forward_for(&messages, &profiles, &wp, &hadr);
         let bbs = Bbs::new(
             station::Callsign::of(call).unwrap(),
@@ -789,7 +795,7 @@ pub(crate) mod tests_support {
             operator: None,
             data_dir: std::path::PathBuf::new(),
             otp_keyphrase: None,
-            filters: crate::types::config::MailFilterConfig::default(),
+            filters: urf::types::config::MailFilterConfig::default(),
             session_timeout: std::time::Duration::from_secs(300),
             sysop: crate::mail::sysop::Address::default(),
             password_hash: password_hash(),
@@ -807,21 +813,18 @@ pub(crate) mod tests_support {
         wp: &crate::store::wp::Handle,
         hadr: &crate::store::hadr::Handle,
     ) -> ForwardHandle {
-        let remote = crate::types::config::ForwardRemoteConfig {
+        let remote = urf::types::config::ForwardRemoteConfig {
             to_calls: vec!["W1AW".into()],
-            ..crate::types::config::ForwardRemoteConfig::new(
-                crate::types::station::Id::try_from("W1AW").unwrap(),
+            ..urf::types::config::ForwardRemoteConfig::new(
+                urf::types::station::Id::try_from("W1AW").unwrap(),
             )
         };
         crate::apps::forward::task::spawn_forward_task(
             crate::apps::forward::task::Setup {
-                clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(
-                    1_700_000_000,
-                    0,
-                )),
+                clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
                 engine: crate::mail::ForwardEngine::new(
                     vec![remote],
-                    crate::types::station::Id::try_from("N7LEM").unwrap(),
+                    urf::types::station::Id::try_from("N7LEM").unwrap(),
                 ),
                 housekeeping: crate::mail::HousekeepingConfig::default(),
                 stores: crate::apps::StoreHandles {
@@ -831,10 +834,10 @@ pub(crate) mod tests_support {
                     hadr: hadr.clone(),
                     mheard: crate::apps::test_helpers::make_mheard(),
                 },
-                autofwd: crate::types::config::AutofwdConfig::default(),
+                autofwd: urf::types::config::AutofwdConfig::default(),
                 maint_interval: None,
-                connector: std::sync::Arc::new(crate::core::transport::Unattached),
-                my_id: crate::types::station::Id::try_from("N7LEM").unwrap(),
+                connector: std::sync::Arc::new(urf::transport::Unattached),
+                my_id: urf::types::station::Id::try_from("N7LEM").unwrap(),
                 wp_enabled: false,
                 wp_broadcast_to: Vec::new(),
             },

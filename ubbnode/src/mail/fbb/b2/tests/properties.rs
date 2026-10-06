@@ -27,7 +27,7 @@ fn message() -> impl Strategy<Value = Em> {
             date: Timestamp::from_second(minute * 60).unwrap(),
             msg_type,
             from: from.as_str().into(),
-            to: crate::test_util::station(&to.0, &to.1),
+            to: urf::test_util::station(&to.0, &to.1),
             subject,
             mbo,
             body,

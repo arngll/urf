@@ -11,7 +11,7 @@ use rand::Rng;
 use rand::rngs::StdRng;
 
 use crate::apps::session::Proven;
-use crate::types::station;
+use urf::types::station;
 
 /// Session expiry timeout: 30 minutes.
 const SESSION_TIMEOUT_SECS: u64 = 30 * 60;
@@ -80,9 +80,9 @@ impl SessionStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::who;
     use rand::SeedableRng;
     use std::time::Duration;
+    use urf::test_util::who;
 
     fn seeded() -> SessionStore {
         SessionStore::new(StdRng::seed_from_u64(1))

@@ -13,9 +13,14 @@
 //! the session machinery reaches them only through the
 //! [`AppModes`](crate::apps::session::mode::AppModes) registry.
 
+use crate::apps::ServiceHandles;
+use crate::apps::StoreHandles;
+use crate::apps::session::mode::AppModeFactory;
+use crate::apps::session::mode::AppModeFuture;
+use crate::apps::session::mode::EngineHandles;
+use crate::apps::session::mode::Mode;
+use crate::apps::session::mode::StationView;
 use crate::apps::session::mode::line::LineMode;
-use crate::apps::session::mode::{AppModeFactory, AppModeFuture, EngineHandles, Mode, StationView};
-use crate::apps::{ServiceHandles, StoreHandles};
 
 use super::definitions_parser::DefinitionsParser;
 use super::node_commands::{NodeCommands, NodeHandles};
@@ -44,7 +49,7 @@ pub(crate) fn factory(
     engine: &EngineHandles,
     stores: &StoreHandles,
     services: &ServiceHandles,
-    auth: &crate::apps::auth::AuthService,
+    auth: &urf::auth::AuthService,
 ) -> AppModeFactory {
     let wired = Wired {
         station: station.clone(),
@@ -80,7 +85,7 @@ struct Wired {
     mail_configured: bool,
     chat_configured: bool,
     convers_configured: bool,
-    auth: crate::apps::auth::AuthService,
+    auth: urf::auth::AuthService,
 }
 
 impl Wired {
@@ -88,7 +93,7 @@ impl Wired {
         let node = DefinitionsParser::<NodeCommands>::new(
             node_commands::definitions().clone(),
             NodeHandles {
-                clock: crate::types::time::Clock::system(),
+                clock: urf::types::time::Clock::system(),
                 connector: self.engine.connector.clone(),
                 my_id: self.station.my_id.clone(),
                 my_alias: self.station.my_alias.clone(),
@@ -102,7 +107,7 @@ impl Wired {
         let station_tables = DefinitionsParser::<StationCommands>::new(
             station_commands::definitions().clone(),
             StationHandles {
-                clock: crate::types::time::Clock::system(),
+                clock: urf::types::time::Clock::system(),
                 timezone: jiff::tz::TimeZone::system(),
                 connector: self.engine.connector.clone(),
                 mheard: self.mheard.clone(),
@@ -172,11 +177,13 @@ impl Wired {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::apps::session::Proven;
+    use crate::apps::session::State;
     use crate::apps::session::mock_io::MockIo;
-    use crate::apps::session::mode::{Leave, Next};
-    use crate::apps::session::{Proven, State};
+    use crate::apps::session::mode::Leave;
+    use crate::apps::session::mode::Next;
     use crate::apps::test_helpers::spawn_station;
-    use crate::types::station;
+    use urf::types::station;
 
     fn test_state() -> State {
         let id = station::Id::parse("N7LEM").unwrap();
@@ -202,8 +209,8 @@ mod tests {
 
     #[tokio::test]
     async fn listen_prints_frames_heard_on_the_listed_ports_between_prompts() {
-        use crate::core::events::Direction;
-        use crate::core::monitor::MonitorFrame;
+        use urf::events::Direction;
+        use urf::monitor::MonitorFrame;
 
         let (ts, _cancel) = spawn_station();
         let monitor = ts.engine_handles().monitor_tx.clone();
@@ -272,7 +279,7 @@ mod tests {
 
     #[tokio::test]
     async fn entering_the_node_greets_with_the_connect_text_and_returning_prompts() {
-        let mut config = crate::test_util::test_config();
+        let mut config = urf::test_util::test_config();
         config.station.ctext = Some("Welcome to N7LEM\n".into());
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         let services = ServiceHandles::default();
@@ -306,7 +313,7 @@ mod tests {
     async fn a_station_running_the_conference_reaches_it_from_its_own_node_prompt() {
         let (ts, _cancel) = spawn_station();
         let convers = crate::core::services::convers::spawn(
-            &crate::types::config::ConversConfig::default(),
+            &urf::types::config::ConversConfig::default(),
             &ts.my_id,
             &ts.connector,
             tokio_util::sync::CancellationToken::new(),

@@ -4,9 +4,9 @@
 
 use std::collections::HashMap;
 
-use crate::core::sessions::SessionEvent;
-use crate::protocol::transport::Sender;
-use crate::types::station;
+use urf::circuit::Sender;
+use urf::sessions::SessionEvent;
+use urf::types::station;
 
 use super::types::{RhpResponse, StatusFlags};
 
@@ -112,10 +112,10 @@ impl RhpConnection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::transport::Close;
+    use urf::circuit::Close;
 
     fn dummy_sender() -> Sender {
-        let (near, _far) = crate::protocol::transport::pair(1);
+        let (near, _far) = urf::circuit::pair(1);
         near.sender()
     }
 

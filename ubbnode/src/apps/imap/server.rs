@@ -10,8 +10,6 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
 use crate::mail::rfc822;
-use crate::types::message;
-use crate::types::station;
 use imap_next::imap_types::IntoStatic;
 use imap_next::imap_types::command::CommandBody;
 use imap_next::imap_types::core::{IString, Literal, NString, QuotedChar, Vec1};
@@ -26,9 +24,11 @@ use imap_next::imap_types::sequence::{SeqOrUid, Sequence, SequenceSet};
 use imap_next::imap_types::status::{StatusDataItem, StatusDataItemName};
 use imap_next::server::{Event, Options, Server};
 use imap_next::stream::Stream;
+use urf::types::message;
+use urf::types::station;
 
-use crate::apps::auth;
-use crate::apps::serve;
+use urf::auth;
+use urf::serve;
 
 use super::session::{self, MailboxMessage, Session};
 
@@ -78,7 +78,7 @@ async fn run_imap_session(
 ) -> Result<(), Error> {
     let greeting = Greeting::ok(None, &format!("{node_id} IMAP4rev1 ready"))?.into_static();
     let mut conn = Connection {
-        clock: crate::types::time::Clock::system(),
+        clock: urf::types::time::Clock::system(),
         server: Server::new(Options::default(), greeting),
         session: Session::new(),
         auth,
@@ -146,7 +146,7 @@ async fn run_imap_session(
 }
 
 struct Connection<'a> {
-    clock: crate::types::time::Clock,
+    clock: urf::types::time::Clock,
     server: Server,
     session: Session,
     auth: &'a auth::AuthService,
@@ -185,7 +185,7 @@ impl Connection<'_> {
             Err(_) => false,
             Ok(operator) => matches!(
                 self.auth.verify_password(operator, pass).await,
-                crate::identity::Verified::Authenticated { .. }
+                urf::identity::Verified::Authenticated { .. }
             ),
         };
         if accepted {
@@ -673,22 +673,22 @@ fn string_to_nstring(s: &str) -> NString<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::message;
     use imap_next::imap_types::fetch::Macro as FetchMacro;
+    use urf::types::message;
 
     const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_700_000_000, 500_000_000);
     const EARLIER: jiff::Timestamp = jiff::Timestamp::constant(1_600_000_000, 0);
 
     fn connection(ts: &crate::apps::test_helpers::TestStation) -> Connection<'_> {
         let mut conn = Connection {
-            clock: crate::types::time::Clock::fixed(NOW),
+            clock: urf::types::time::Clock::fixed(NOW),
             server: Server::new(Options::default(), Greeting::ok(None, "ready").unwrap()),
             session: Session::new(),
             auth: &ts.auth,
             node_id: &ts.my_id,
             messages: &ts.messages,
         };
-        conn.session.authenticate(crate::test_util::who("W1AW"));
+        conn.session.authenticate(urf::test_util::who("W1AW"));
         conn.select("A1".try_into().unwrap(), &Mailbox::Inbox);
         conn
     }
@@ -714,7 +714,7 @@ mod tests {
     }
 
     fn create_message(ts: &crate::apps::test_helpers::TestStation) -> message::Id {
-        let new = crate::test_util::new_message(
+        let new = urf::test_util::new_message(
             message::Type::Personal,
             "N7LEM",
             "W1AW",
@@ -806,7 +806,7 @@ mod tests {
     }
 
     fn test_header(id: u32, from: &str, to: &str, subject: &str) -> message::Header {
-        let mut header = crate::test_util::header(
+        let mut header = urf::test_util::header(
             id,
             message::Type::Personal,
             from,

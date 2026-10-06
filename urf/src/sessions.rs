@@ -120,12 +120,7 @@ pub struct SessionRecord {
 
 impl SessionRecord {
     /// Create a record for a session of the given origin.
-    pub fn new(
-        user: Id,
-        my_id: Id,
-        origin: Origin,
-        connect_time: std::time::Instant,
-    ) -> Self {
+    pub fn new(user: Id, my_id: Id, origin: Origin, connect_time: std::time::Instant) -> Self {
         Self {
             tell: None,
             user,

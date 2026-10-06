@@ -13,8 +13,11 @@
 //! [`AppModes`](crate::apps::session::mode::AppModes) registry.
 
 use crate::apps::StoreHandles;
+use crate::apps::session::mode::AppModeFactory;
+use crate::apps::session::mode::AppModeFuture;
+use crate::apps::session::mode::Kind;
+use crate::apps::session::mode::Mode;
 use crate::apps::session::mode::line::LineMode;
-use crate::apps::session::mode::{AppModeFactory, AppModeFuture, Kind, Mode};
 use crate::core::services::forward::ForwardHandle;
 use crate::mail::BbsConfig;
 
@@ -33,7 +36,7 @@ pub(crate) fn factory(
     stores: &StoreHandles,
     forward: ForwardHandle,
     config: BbsConfig,
-    auth: crate::apps::auth::AuthService,
+    auth: urf::auth::AuthService,
 ) -> AppModeFactory {
     let mail = Mail {
         messages: stores.messages.clone(),
@@ -41,7 +44,7 @@ pub(crate) fn factory(
         wp: stores.wp.clone(),
         forward,
         config,
-        clock: crate::types::time::Clock::system(),
+        clock: urf::types::time::Clock::system(),
     };
     Box::new(move |state| -> AppModeFuture {
         let id = state.id.clone();
@@ -75,12 +78,14 @@ pub(crate) fn factory(
 #[cfg(test)]
 mod tests {
 
-    use crate::types::station;
+    use urf::types::station;
 
     use super::*;
+    use crate::apps::session::Proven;
+    use crate::apps::session::State;
     use crate::apps::session::mock_io::MockIo;
-    use crate::apps::session::mode::{Leave, Next};
-    use crate::apps::session::{Proven, State};
+    use crate::apps::session::mode::Leave;
+    use crate::apps::session::mode::Next;
     use crate::mail::fbb::sid;
 
     fn id(s: &str) -> station::Id {

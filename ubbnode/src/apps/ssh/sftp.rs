@@ -22,8 +22,8 @@ use russh_sftp::protocol::{
 };
 
 use crate::store::message;
-use crate::types::message::Id as MsgId;
-use crate::types::station;
+use urf::types::message::Id as MsgId;
+use urf::types::station;
 
 use crate::apps::ftp;
 
@@ -57,10 +57,7 @@ impl SftpSession {
         Self { messages, node_id, operator, handles: HashMap::new(), next_handle: 0 }
     }
 
-    fn header_at(
-        &self,
-        filed: ftp::Filed<'_>,
-    ) -> Result<crate::types::message::Header, StatusCode> {
+    fn header_at(&self, filed: ftp::Filed<'_>) -> Result<urf::types::message::Header, StatusCode> {
         ftp::header_at(&self.messages, filed, Some(&self.operator)).map_err(|e| match e {
             ftp::NotServed::NoSuchFile => StatusCode::NoSuchFile,
             ftp::NotServed::NotYours => StatusCode::PermissionDenied,
@@ -178,9 +175,9 @@ impl SftpSession {
     }
 }
 
-pub(crate) async fn serve(sftp: SftpSession, circuit: crate::protocol::transport::Circuit) {
+pub(crate) async fn serve(sftp: SftpSession, circuit: urf::circuit::Circuit) {
     let (ours, theirs) = tokio::io::duplex(64 * 1024);
-    crate::protocol::transport::pump(circuit, ours);
+    urf::circuit::pump(circuit, ours);
     russh_sftp::server::run(theirs, sftp).await;
 }
 
@@ -418,13 +415,14 @@ mod tests {
     }
 
     fn seeded() -> (SftpSession, MsgId, MsgId) {
-        use crate::types::message::{New, Type};
+        use urf::types::message::New;
+        use urf::types::message::Type;
         let store =
-            message::Handle::open(Path::new(":memory:"), &crate::test_util::test_call()).unwrap();
+            message::Handle::open(Path::new(":memory:"), &urf::test_util::test_call()).unwrap();
         let header = |msg_type, from: &str, to: &str| New {
             msg_type,
             from: from.into(),
-            dst: crate::test_util::station(to, ""),
+            dst: urf::test_util::station(to, ""),
             subject: "x".into(),
             created: jiff::Timestamp::UNIX_EPOCH,
             ..Default::default()

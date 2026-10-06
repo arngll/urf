@@ -13,7 +13,6 @@
 //! the session daemon will eventually spawn.
 //! Design: [session-daemon](/docs/design/session-daemon.md)
 
-pub use urf::auth;
 pub(crate) mod bbs;
 pub(crate) mod command;
 pub(crate) mod commands;
@@ -31,13 +30,10 @@ pub mod pop3;
 pub(crate) mod radio;
 pub mod relay;
 pub(crate) mod rhp;
-pub use urf::serve;
 pub mod session;
 pub mod session_router;
 pub mod smtp;
 pub(crate) mod ssh;
-pub use urf::tls;
-pub(crate) use urf::tty;
 pub mod upnp;
 pub(crate) mod webconfig;
 pub(crate) mod webmail;
@@ -49,7 +45,9 @@ use crate::core::services::chat as chat_service;
 use crate::core::services::convers as convers_service;
 use crate::core::services::forward::ForwardHandle;
 use crate::mail::BbsConfig;
-use crate::store::{message as message_store, mheard as mheard_store};
+use crate::store::message as message_store;
+use crate::store::mheard as mheard_store;
+use urf::auth;
 
 use session::mode::{AppModeFactory, AppModeFuture, AppModes, EngineHandles, Kind, StationView};
 
@@ -225,7 +223,7 @@ fn chat_mode_factory(
 
 fn name_and_qth(
     profiles: &crate::store::profile::Handle,
-    id: &crate::types::station::Id,
+    id: &urf::types::station::Id,
 ) -> (String, String) {
     let profile = profiles.get(id.operator()).unwrap_or_else(|e| {
         log::warn!("Chat {id}: reading the caller's profile: {e}");
@@ -238,12 +236,16 @@ fn name_and_qth(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::apps::session::Proven;
+    use crate::apps::session::State;
     use crate::apps::session::mock_io::MockIo;
-    use crate::apps::session::mode::{Cache, Leave, Next};
-    use crate::apps::session::{Proven, State};
-    use crate::apps::test_helpers::{Double, spawn_station};
-    use crate::protocol::transport::Received;
-    use crate::types::station;
+    use crate::apps::session::mode::Cache;
+    use crate::apps::session::mode::Leave;
+    use crate::apps::session::mode::Next;
+    use crate::apps::test_helpers::Double;
+    use crate::apps::test_helpers::spawn_station;
+    use urf::circuit::Received;
+    use urf::types::station;
 
     fn id(text: &str) -> station::Id {
         station::Id::parse(text).unwrap()

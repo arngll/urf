@@ -16,8 +16,8 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
-use crate::transport::{Address, CircuitId, Protocol};
 use crate::circuit::Circuit;
+use crate::transport::{Address, CircuitId, Protocol};
 use crate::types::{config, netrom, port, station};
 
 /// An incoming session's addressing, passed to the [`Router`].

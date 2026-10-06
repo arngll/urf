@@ -15,10 +15,6 @@ use winnow::prelude::*;
 use winnow::token::{rest, take_till};
 
 use crate::core::services::forward::ForwardHandle;
-use crate::store::StoreError;
-use crate::types::config::{IspConfig, Pop3Account, Security, SmtpAccount};
-use crate::types::message;
-use crate::types::station;
 use futures_util::StreamExt;
 use rustls_pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
@@ -27,6 +23,13 @@ use tokio::task::JoinHandle;
 use tokio_rustls::TlsConnector;
 use tokio_util::codec::{Framed, LinesCodec};
 use tokio_util::sync::CancellationToken;
+use urf::store::StoreError;
+use urf::types::config::IspConfig;
+use urf::types::config::Pop3Account;
+use urf::types::config::Security;
+use urf::types::config::SmtpAccount;
+use urf::types::message;
+use urf::types::station;
 
 use super::pop3_client::{
     Action as Pop3Action, Client as Pop3Client, ReceivedEmail, State as Pop3State,
@@ -54,12 +57,12 @@ pub fn start_isp_gateway(
             "ISP gateway: fetching by POP3 from {}:{} every {}",
             pop3.host,
             pop3.port,
-            crate::types::duration::friendly(config.poll_interval),
+            urf::types::duration::friendly(config.poll_interval),
         );
     }
 
     let tls = client_connector();
-    let clock = crate::types::time::Clock::system();
+    let clock = urf::types::time::Clock::system();
     tokio::spawn(async move {
         let interval = config.poll_interval;
         loop {
@@ -498,12 +501,12 @@ fn resolve_outbound_email(
 ///
 /// Uses a hash of the sender, subject and body to create a deterministic
 /// BID for deduplication. Format: `ISP_XXXX` where XXXX is a hex hash.
-fn isp_bid(email: &ReceivedEmail) -> crate::types::message::Bid {
+fn isp_bid(email: &ReceivedEmail) -> urf::types::message::Bid {
     let mut crc = crc32fast::Hasher::new();
     crc.update(email.from.as_bytes());
     crc.update(email.subject.as_bytes());
     crc.update(email.body.as_bytes());
-    crate::types::message::Bid::new(&format!("ISP_{:08X}", crc.finalize()))
+    urf::types::message::Bid::new(&format!("ISP_{:08X}", crc.finalize()))
         .expect("a BID the gateway makes has no spaces")
 }
 
@@ -548,18 +551,18 @@ pub(crate) fn parse_email_routing(to: &str, gmail_mode: bool) -> EmailRouting {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::config::Credentials;
     use futures_util::SinkExt;
     use tokio::net::TcpListener;
     use tokio_rustls::TlsAcceptor;
+    use urf::types::config::Credentials;
 
     #[test]
     fn isp_queue_records_the_poll_time() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("messages.db");
         let messages =
-            crate::store::message::Handle::open(&path, &crate::test_util::test_call()).unwrap();
-        let mut header = crate::test_util::new_message(
+            crate::store::message::Handle::open(&path, &urf::test_util::test_call()).unwrap();
+        let mut header = urf::test_util::new_message(
             message::Type::Personal,
             "W1AW",
             "N7LEM",
@@ -621,8 +624,7 @@ mod tests {
     async fn server(script: Vec<Step>) -> (u16, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let acceptor =
-            crate::apps::tls::generate_self_signed("localhost").unwrap().acceptor().clone();
+        let acceptor = urf::tls::generate_self_signed("localhost").unwrap().acceptor().clone();
         (port, tokio::spawn(play(acceptor, listener, script)))
     }
 
@@ -662,10 +664,9 @@ mod tests {
         script.extend(one_message_after_login());
         let (port, served) = server(script).await;
 
-        let emails =
-            poll_pop3(&pop3(port, Security::Tls), &crate::apps::tls::testing::trust_anything())
-                .await
-                .unwrap();
+        let emails = poll_pop3(&pop3(port, Security::Tls), &urf::tls::testing::trust_anything())
+            .await
+            .unwrap();
 
         assert_eq!(
             emails,
@@ -686,12 +687,10 @@ mod tests {
         script.extend(one_message_after_login());
         let (port, served) = server(script).await;
 
-        let emails = poll_pop3(
-            &pop3(port, Security::StartTls),
-            &crate::apps::tls::testing::trust_anything(),
-        )
-        .await
-        .unwrap();
+        let emails =
+            poll_pop3(&pop3(port, Security::StartTls), &urf::tls::testing::trust_anything())
+                .await
+                .unwrap();
 
         assert_eq!(
             emails,
@@ -755,7 +754,7 @@ mod tests {
             },
         };
 
-        send_smtp(&smtp, &outbound, &crate::apps::tls::testing::trust_anything()).await.unwrap();
+        send_smtp(&smtp, &outbound, &urf::tls::testing::trust_anything()).await.unwrap();
 
         served.await.unwrap();
     }

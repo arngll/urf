@@ -16,7 +16,8 @@ use kdl::{KdlDocument, KdlNode, KdlValue};
 
 use super::read::{Defined, Named};
 use crate::apps::node::command::HelpEntry;
-use crate::types::{message, station};
+use urf::types::message;
+use urf::types::station;
 
 /// The special forms: reserved words the reader evaluates by its own
 /// rules, which no definition and no macro may take as a name.

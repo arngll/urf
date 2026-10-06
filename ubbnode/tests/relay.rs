@@ -5,10 +5,12 @@
 use std::io::Write;
 use std::time::Duration;
 
-use noded::mail::fbb::lzhuf;
-use noded::mail::fbb::proposal::{self, Kind, Proposal};
-use noded::mail::fbb::transfer;
-use noded::types::message;
+use ubbnode::mail::fbb::lzhuf;
+use ubbnode::mail::fbb::proposal;
+use ubbnode::mail::fbb::proposal::Kind;
+use ubbnode::mail::fbb::proposal::Proposal;
+use ubbnode::mail::fbb::transfer;
+use urf::types::message;
 
 mod support;
 use support::*;
@@ -69,8 +71,8 @@ fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
             msg_type: message::Type::Personal,
             from: "W1AW".into(),
             to: "K1ABC".into(),
-            at_bbs: noded::types::message::At::new("N7LEM"),
-            bid: noded::types::message::Bid::new("1_W1AW").unwrap(),
+            at_bbs: urf::types::message::At::new("N7LEM"),
+            bid: urf::types::message::Bid::new("1_W1AW").unwrap(),
             size: body.len(),
         });
         let (lines, checksum) = proposal::encode_proposals(std::slice::from_ref(&proposal));

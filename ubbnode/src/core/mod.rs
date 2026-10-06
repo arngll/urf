@@ -15,11 +15,5 @@
 //! - [`services`] — chat, mail forwarding, mail maintenance.
 //! - [`events`] — shared event vocabulary.
 
-pub(crate) use urf::backoff;
-pub use urf::engine;
-pub(crate) use urf::events;
-pub mod monitor;
+pub mod mheard;
 pub mod services;
-pub use urf::session;
-pub use urf::sessions;
-pub use urf::transport;

@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use crate::types::message;
 use jiff::Timestamp;
+use urf::types::message;
 
 fn at(secs: i64) -> Timestamp {
     Timestamp::from_second(secs).unwrap()
 }
 
 fn test_store() -> Handle {
-    Handle::open(Path::new(":memory:"), &crate::test_util::test_call()).unwrap()
+    Handle::open(Path::new(":memory:"), &urf::test_util::test_call()).unwrap()
 }
 
 fn make_message(to: &str, mt: message::Type) -> message::New {
-    crate::test_util::new_message(mt, "N7LEM", to, "Test", Timestamp::constant(1_700_000_000, 0))
+    urf::test_util::new_message(mt, "N7LEM", to, "Test", Timestamp::constant(1_700_000_000, 0))
 }
 
 #[test]
@@ -34,7 +34,7 @@ fn new_message_all_attrs_false() {
 fn a_second_message_with_the_same_bid_is_refused_and_nothing_is_written() {
     let store = test_store();
     let mut header = make_message("WX", message::Type::Bulletin);
-    header.bid = crate::types::message::Bid::new("1_N7LEM");
+    header.bid = urf::types::message::Bid::new("1_N7LEM");
     let first = store.create_message(header.clone(), "first").unwrap();
 
     let err = store.create_message(header, "second").unwrap_err();
@@ -43,7 +43,7 @@ fn a_second_message_with_the_same_bid_is_refused_and_nothing_is_written() {
     assert!(matches!(err, StoreError::DuplicateBid(bid) if bid.as_str() == "1_N7LEM"));
     assert_eq!(store.message_count().unwrap(), 1);
     let mut again = make_message("WX", message::Type::Bulletin);
-    again.bid = crate::types::message::Bid::new("2_N7LEM");
+    again.bid = urf::types::message::Bid::new("2_N7LEM");
     assert_eq!(store.create_message(again, "third").unwrap(), message::Id(first.0 + 1));
 }
 
@@ -154,7 +154,7 @@ fn killed_message_excluded_from_lists() {
     let id =
         store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     store.kill_message(id).unwrap();
-    let list = store.list_for_user(&crate::test_util::who("VK2DOT"), message::Id(0), 100).unwrap();
+    let list = store.list_for_user(&urf::test_util::who("VK2DOT"), message::Id(0), 100).unwrap();
     assert!(list.is_empty());
     assert_eq!(store.message_count().unwrap(), 0);
 }
@@ -180,13 +180,13 @@ fn an_older_store_keeps_its_read_messages_read_when_the_flag_column_goes() {
     .unwrap();
     drop(conn);
 
-    let store = Handle::open(&db_path, &crate::test_util::test_call()).unwrap();
+    let store = Handle::open(&db_path, &urf::test_util::test_call()).unwrap();
     assert_eq!(
         store.get_header(message::Id(1)).unwrap().unwrap().read_at,
         Some(Timestamp::constant(1_700_000_000, 0))
     );
     assert_eq!(store.get_header(message::Id(2)).unwrap().unwrap().read_at, None);
-    assert_eq!(store.count_new_for(&crate::test_util::who("N7LEM")).unwrap(), 1);
+    assert_eq!(store.count_new_for(&urf::test_util::who("N7LEM")).unwrap(), 1);
 }
 
 #[test]
@@ -194,9 +194,9 @@ fn count_new_for_counts_the_unread() {
     let store = test_store();
     let id1 = store.create_message(make_message("VK2DOT", message::Type::Personal), "a").unwrap();
     let _id2 = store.create_message(make_message("VK2DOT", message::Type::Personal), "b").unwrap();
-    assert_eq!(store.count_new_for(&crate::test_util::who("VK2DOT")).unwrap(), 2);
+    assert_eq!(store.count_new_for(&urf::test_util::who("VK2DOT")).unwrap(), 2);
     store.mark_read(id1, at(1000)).unwrap();
-    assert_eq!(store.count_new_for(&crate::test_util::who("VK2DOT")).unwrap(), 1);
+    assert_eq!(store.count_new_for(&urf::test_util::who("VK2DOT")).unwrap(), 1);
 }
 
 #[test]
@@ -204,7 +204,7 @@ fn corrupt_msg_type_returns_error() {
     // Use a file-backed store so we can corrupt via a second connection.
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("test.db");
-    let store = Handle::open(&db_path, &crate::test_util::test_call()).unwrap();
+    let store = Handle::open(&db_path, &urf::test_util::test_call()).unwrap();
     let id =
         store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
 
@@ -490,8 +490,7 @@ fn the_body_length_is_the_length_of_the_body_the_store_was_given() {
     let header = make_message("VK2DOT", message::Type::Personal);
     let id = store.create_message(header, "hello").unwrap();
     assert_eq!(store.get_header(id).unwrap().unwrap().body_length, 5);
-    let listed =
-        store.list_for_user(&crate::test_util::who("VK2DOT"), message::Id(0), 100).unwrap();
+    let listed = store.list_for_user(&urf::test_util::who("VK2DOT"), message::Id(0), 100).unwrap();
     assert_eq!(listed[0].body_length, 5);
 }
 
@@ -499,7 +498,7 @@ fn the_body_length_is_the_length_of_the_body_the_store_was_given() {
 fn an_email_destination_is_stored_with_no_to_and_the_address_at() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("messages.db");
-    let store = Handle::open(&path, &crate::test_util::test_call()).unwrap();
+    let store = Handle::open(&path, &urf::test_util::test_call()).unwrap();
     let mut header = make_message("", message::Type::Personal);
     header.dst = message::Destination::Email("John.Doe@Example.com".parse().unwrap());
     let id = store.create_message(header.clone(), "hi").unwrap();
@@ -518,7 +517,7 @@ fn an_email_destination_is_stored_with_no_to_and_the_address_at() {
 fn a_row_with_an_address_in_to_or_at_reads_as_an_email_destination() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("messages.db");
-    let store = Handle::open(&path, &crate::test_util::test_call()).unwrap();
+    let store = Handle::open(&path, &urf::test_util::test_call()).unwrap();
     Connection::open(&path)
         .unwrap()
         .execute_batch(
@@ -536,7 +535,7 @@ fn a_row_with_an_address_in_to_or_at_reads_as_an_email_destination() {
     );
     assert_eq!(
         store.get_header(message::Id(3)).unwrap().unwrap().dst,
-        crate::test_util::station("N7LEM", "NOAM")
+        urf::test_util::station("N7LEM", "NOAM")
     );
 }
 
@@ -552,7 +551,7 @@ fn a_message_stored_without_a_bid_is_given_its_number_and_our_call_and_the_bid_i
 fn a_store_that_has_messages_without_bids_gives_each_one_when_it_opens() {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("test.db");
-    let store = Handle::open(&db_path, &crate::test_util::test_call()).unwrap();
+    let store = Handle::open(&db_path, &urf::test_util::test_call()).unwrap();
     let mut named = make_message("WX", message::Type::Bulletin);
     named.bid = message::Bid::new("5_W1AW");
     store.create_message(make_message("VK2DOT", message::Type::Personal), "a").unwrap();
@@ -565,7 +564,7 @@ fn a_store_that_has_messages_without_bids_gives_each_one_when_it_opens() {
     )
     .unwrap();
 
-    let store = Handle::open(&db_path, &crate::test_util::test_call()).unwrap();
+    let store = Handle::open(&db_path, &urf::test_util::test_call()).unwrap();
     let bid = |id| store.get_header(message::Id(id)).unwrap().unwrap().bid;
     assert_eq!((bid(1).as_str(), bid(2).as_str()), ("1_N7LEM", "5_W1AW"));
     assert!(store.has_bid(&message::Bid::new("1_N7LEM").unwrap()).unwrap());
@@ -579,7 +578,7 @@ fn a_store_that_has_messages_without_bids_gives_each_one_when_it_opens() {
 fn a_stored_row_whose_bid_is_blank_is_refused_as_corrupt() {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("test.db");
-    let store = Handle::open(&db_path, &crate::test_util::test_call()).unwrap();
+    let store = Handle::open(&db_path, &urf::test_util::test_call()).unwrap();
     let id = store.create_message(make_message("VK2DOT", message::Type::Personal), "a").unwrap();
     Connection::open(&db_path)
         .unwrap()

@@ -8,11 +8,14 @@ use tokio::task::JoinHandle;
 
 use crate::core::services::forward::ForwardHandle;
 use crate::mail::wire;
-use crate::store::StoreError;
-use crate::types::{message, station};
+use urf::store::StoreError;
+use urf::types::message;
+use urf::types::station;
 
-use crate::apps::auth;
-use crate::apps::serve::{self, Error, Lines};
+use urf::auth;
+use urf::serve;
+use urf::serve::Error;
+use urf::serve::Lines;
 
 use super::article;
 use super::groups;
@@ -51,7 +54,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let mut conn = Connection {
-        clock: crate::types::time::Clock::system(),
+        clock: urf::types::time::Clock::system(),
         lines: Lines::new(stream),
         session: Session::new(node_id.clone()),
         auth,
@@ -98,7 +101,7 @@ where
 }
 
 struct Connection<'a, S> {
-    clock: crate::types::time::Clock,
+    clock: urf::types::time::Clock,
     lines: Lines<S>,
     session: Session,
     auth: &'a auth::AuthService,
@@ -133,7 +136,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     ) -> Result<(), Error> {
         let accepted = matches!(
             self.auth.verify_password(operator, password).await,
-            crate::identity::Verified::Authenticated { .. }
+            urf::identity::Verified::Authenticated { .. }
         );
         if accepted {
             log::info!("NNTP: auth success for {operator}");
@@ -326,7 +329,7 @@ mod tests {
         );
         let (stream, _peer) = tokio::io::duplex(4096);
         let mut conn = Connection {
-            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(
+            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(
                 1_700_000_000,
                 500_000_000,
             )),

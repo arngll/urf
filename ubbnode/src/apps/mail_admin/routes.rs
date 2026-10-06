@@ -14,12 +14,13 @@ use maud::{Markup, html};
 use serde::Deserialize;
 
 use crate::core::services::forward::ForwardError;
-use crate::identity;
 use crate::mail::engine::Partner;
-use crate::store::StoreError;
+use urf::identity;
+use urf::store::StoreError;
 
 use crate::apps::http::HttpState;
-use crate::types::{message, station};
+use urf::types::message;
+use urf::types::station;
 
 use crate::apps::http::auth::SysopAuth;
 
@@ -220,7 +221,7 @@ async fn handle_msg_download(
         header.from,
         header.dst,
         header.subject,
-        crate::types::time::shown(header.created),
+        urf::types::time::shown(header.created),
         header.msg_type,
         header.status(),
         body,

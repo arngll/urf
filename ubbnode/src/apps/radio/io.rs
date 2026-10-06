@@ -12,9 +12,11 @@ use bytes::Bytes;
 use tokio::sync::mpsc;
 
 use crate::apps::session::Paclen;
-use crate::apps::tty;
-use crate::core::sessions::Tell;
-use crate::protocol::transport::{Reader, Received, Sender};
+use urf::circuit::Reader;
+use urf::circuit::Received;
+use urf::circuit::Sender;
+use urf::sessions::Tell;
+use urf::tty;
 
 /// TTY network handle for radio (AX.25 / NET/ROM) connections.
 pub(crate) struct RadioNetworkHandle {
@@ -41,7 +43,7 @@ impl tty::NetworkHandle for RadioNetworkHandle {
         // The engine owns radio-side buffering and pacing.
     }
 
-    fn set_mode(&mut self, _mode: crate::apps::tty::Mode) {
+    fn set_mode(&mut self, _mode: urf::tty::Mode) {
         // Radio links are inherently raw at the transport level.
     }
 }
@@ -81,9 +83,12 @@ pub(super) async fn radio_bridge(
 mod tests {
     use super::*;
     use crate::apps::session::Paclen;
-    use crate::apps::tty::NetworkHandle;
-    use crate::protocol::transport::{Close, Loss, LossReason, pair};
-    use crate::test_util::Scripted;
+    use urf::circuit::Close;
+    use urf::circuit::Loss;
+    use urf::circuit::LossReason;
+    use urf::circuit::pair;
+    use urf::test_util::Scripted;
+    use urf::tty::NetworkHandle;
 
     #[tokio::test]
     async fn a_write_longer_than_paclen_goes_out_in_paclen_sized_pieces() {

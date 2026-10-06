@@ -8,8 +8,8 @@
 use std::time::Duration;
 
 use crate::store::wp;
-use crate::types::time::Clock;
 use tokio_util::sync::CancellationToken;
+use urf::types::time::Clock;
 
 /// Run the mail maintenance timer task.
 pub async fn run_mail_timer(wp: wp::Handle, clock: Clock, cancel: CancellationToken) {
@@ -35,9 +35,11 @@ fn run_mail_maintenance(wp: &wp::Handle, now: jiff::Timestamp) {
 mod tests {
     use super::*;
     use crate::mail::wp::logic::PROMOTE_THRESHOLD;
-    use crate::types::{message, station, wp as types};
+    use crate::types::wp as types;
     use jiff::{SignedDuration, Timestamp};
     use std::path::Path;
+    use urf::types::message;
+    use urf::types::station;
 
     fn info(homebbs: &str) -> types::UpdateInfo {
         types::UpdateInfo {

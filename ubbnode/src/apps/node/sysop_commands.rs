@@ -19,14 +19,22 @@ use std::sync::LazyLock;
 
 use tokio::sync::broadcast;
 
-use crate::apps::command::definitions::{Diagnostic, Invocation, ValueType};
-use crate::apps::command::eval::{Bound, Commands, Evaluated, Reads, Signature};
+use crate::apps::command::definitions::Diagnostic;
+
+use crate::apps::command::definitions::Invocation;
+
+use crate::apps::command::definitions::ValueType;
+use crate::apps::command::eval::Bound;
+use crate::apps::command::eval::Commands;
+use crate::apps::command::eval::Evaluated;
+use crate::apps::command::eval::Reads;
+use crate::apps::command::eval::Signature;
 use crate::apps::format::ResponseFormat;
 use crate::apps::session::State;
-use crate::core::monitor::MonitorFrame;
 use crate::core::services::forward::ForwardHandle;
-use crate::types::station;
 use async_trait::async_trait;
+use urf::monitor::MonitorFrame;
+use urf::types::station;
 
 /// The sysop's commands, as definitions.
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/sysop.kdl");
@@ -42,11 +50,11 @@ pub(crate) fn definitions() -> &'static Binding<SysopCommands> {
 #[derive(Clone)]
 pub(crate) struct SysopHandles {
     pub config: std::sync::Arc<station::Config>,
-    pub sessions: crate::core::sessions::SessionsView,
+    pub sessions: urf::sessions::SessionsView,
     pub hadr: crate::store::hadr::Handle,
     pub monitor_tx: broadcast::Sender<MonitorFrame>,
     pub forward: Option<ForwardHandle>,
-    pub capture: crate::core::monitor::Capture,
+    pub capture: urf::monitor::Capture,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -176,15 +184,15 @@ mod tests {
     }
 
     fn sysop_stack() -> (CommandStack, std::sync::Arc<station::Config>) {
-        sysop_stack_over(crate::core::sessions::Sessions::new()).0
+        sysop_stack_over(urf::sessions::Sessions::new()).0
     }
 
     /// The sysop's stack over a session registry the test keeps, so it
     /// can put a session in it and see what reaches one.
     fn sysop_stack_over(
-        sessions: crate::core::sessions::Sessions,
-    ) -> ((CommandStack, std::sync::Arc<station::Config>), crate::core::sessions::Sessions) {
-        let config = crate::test_util::test_config();
+        sessions: urf::sessions::Sessions,
+    ) -> ((CommandStack, std::sync::Arc<station::Config>), urf::sessions::Sessions) {
+        let config = urf::test_util::test_config();
         let config = std::sync::Arc::new(config);
         let hadr = crate::store::open_stores(&config).expect("open test stores").hadr;
         let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
@@ -194,7 +202,7 @@ mod tests {
             hadr,
             monitor_tx,
             forward: None,
-            capture: crate::core::monitor::Capture::default(),
+            capture: urf::monitor::Capture::default(),
         };
         let parser =
             DefinitionsParser::<SysopCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
@@ -208,8 +216,10 @@ mod tests {
     #[tokio::test]
     async fn send_says_something_to_a_session_and_names_who_said_it() {
         use crate::apps::session::mock_io::MockIo;
-        use crate::core::sessions::{Origin, SessionRecord, Sessions};
-        use crate::core::transport::Protocol;
+        use urf::sessions::Origin;
+        use urf::sessions::SessionRecord;
+        use urf::sessions::Sessions;
+        use urf::transport::Protocol;
 
         let sessions = Sessions::new();
         let ((mut stack, _config), sessions) = sysop_stack_over(sessions);

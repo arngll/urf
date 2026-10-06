@@ -7,17 +7,20 @@
 //! which dispatches closures to the actor via `call()` (request-reply),
 //! propagating errors structurally.
 
-use crate::store::{column_usize, param_usize};
+use crate::store::column_usize;
+
+use crate::store::param_usize;
 use std::path::Path;
 
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::store::actor::DbActor;
-use crate::store::error::{StoreError, corrupt};
-use crate::store::schema::MESSAGE_SCHEMA;
-use crate::types::message;
-use crate::types::station;
+use urf::store::actor::DbActor;
+use urf::store::error::StoreError;
+use urf::store::error::corrupt;
+use urf::store::schema::MESSAGE_SCHEMA;
+use urf::types::message;
+use urf::types::station;
 
 // ---------------------------------------------------------------------------
 // Handle — the public API

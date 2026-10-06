@@ -6,13 +6,15 @@
 //! and returns a `Markup` value rendered by maud's compile-time templates
 //! with automatic escaping.
 
-use crate::types::{station, wp};
+use crate::types::wp;
+
 use std::time::Duration;
+use urf::types::station;
 
 use maud::{Markup, html};
 
 use crate::apps::http::layout;
-use crate::types::message;
+use urf::types::message;
 
 /// Module-specific CSS rules for mail admin pages.
 const EXTRA_CSS: &str = r#"
@@ -99,7 +101,7 @@ pub(crate) fn page_status(
     bbs_id: &station::Id,
     msg_count: usize,
     fwd_partner_count: usize,
-    fwd_queues: &[(crate::types::station::Id, usize)],
+    fwd_queues: &[(urf::types::station::Id, usize)],
 ) -> Markup {
     let body = html! {
         h2 { "Mail Status" }
@@ -178,7 +180,7 @@ pub(crate) fn page_msg_list(
                         td { (m.dst) }
                         td { (m.subject) }
                         td { (m.body_length) }
-                        td { (crate::types::time::shown(m.created)) }
+                        td { (urf::types::time::shown(m.created)) }
                     }
                 }
             }
@@ -203,7 +205,7 @@ pub(crate) fn page_msg_detail(bbs_id: &station::Id, msg: &message::Header, body:
             tr { td { "BID" } td { (msg.bid) } }
             tr { td { "Subject" } td { (msg.subject) } }
             tr { td { "Size" } td { (msg.body_length) } }
-            tr { td { "Created" } td { (crate::types::time::shown(msg.created)) } }
+            tr { td { "Created" } td { (urf::types::time::shown(msg.created)) } }
         }
         div.section {
             h3 { "Body" }
@@ -361,14 +363,14 @@ pub(crate) fn page_fwd_list(bbs_id: &station::Id, partners: &[FwdPartnerEntry]) 
 
 fn timer(interval: Option<Duration>) -> String {
     match interval {
-        Some(interval) => crate::types::duration::friendly(interval),
+        Some(interval) => urf::types::duration::friendly(interval),
         None => "none".to_owned(),
     }
 }
 
 /// Format a `Timestamp` into a human-readable date string.
 fn date_or_never(at: Option<jiff::Timestamp>) -> String {
-    at.map_or_else(|| "(never)".to_owned(), crate::types::time::shown)
+    at.map_or_else(|| "(never)".to_owned(), urf::types::time::shown)
 }
 
 /// Forwarding partner detail.
@@ -512,7 +514,7 @@ pub(crate) fn page_housekeeping(bbs_id: &station::Id, hk: &HkConfig) -> Markup {
             div.field { label { "BID Lifetime (days):" } span { (hk.bid_lifetime) } }
             div.field { label { "Maint Interval:" }
                 @if let Some(d) = hk.maint_interval {
-                    span { (crate::types::duration::friendly(d)) }
+                    span { (urf::types::duration::friendly(d)) }
                 } @else {
                     span { "(disabled)" }
                 }
@@ -557,7 +559,8 @@ pub(crate) fn page_refused(bbs_id: &station::Id, why: &str) -> Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{header, test_call};
+    use urf::test_util::header;
+    use urf::test_util::test_call;
 
     const AT: jiff::Timestamp = jiff::Timestamp::constant(1_704_067_200, 0);
 
@@ -600,7 +603,7 @@ mod tests {
     #[test]
     fn msg_detail_page_has_actions() {
         let mut msg = header(42, message::Type::Personal, "N7LEM", "W1AW", "Hello", AT);
-        msg.dst = crate::test_util::station("W1AW", "NOAM");
+        msg.dst = urf::test_util::station("W1AW", "NOAM");
         msg.body_length = 100;
         let html = page_msg_detail(&test_call(), &msg, "Message body here").into_string();
         for action in ["kill", "hold", "unhold"] {
@@ -618,7 +621,7 @@ mod tests {
     #[test]
     fn user_list_page() {
         let users = vec![UserListEntry {
-            call: crate::test_util::who("W1AW"),
+            call: urf::test_util::who("W1AW"),
             name: "ARRL HQ".into(),
             homebbs: message::At::new("W1AW.CT.USA.NOAM"),
             last_connected: Some(jiff::Timestamp::constant(1_704_067_200, 0)),
@@ -636,7 +639,7 @@ mod tests {
     #[test]
     fn user_detail_page_ticks_the_settings_that_are_set() {
         let user = UserDetail {
-            call: crate::test_util::who("N7LEM"),
+            call: urf::test_util::who("N7LEM"),
             name: "John".into(),
             homebbs: message::At::new("N7LEM.OR.USA.NOAM"),
             qth: "Portland".into(),
@@ -733,7 +736,7 @@ mod tests {
     #[test]
     fn wp_list_page() {
         let records = vec![WpListEntry {
-            call: crate::test_util::who("VK2DOT"),
+            call: urf::test_util::who("VK2DOT"),
             wp_type: wp::Type::User,
             homebbs: message::At::new("VK2RZA.NSW.AUS.OC"),
             name: "Dave".into(),

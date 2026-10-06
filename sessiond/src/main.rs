@@ -4,6 +4,9 @@
 //!
 //! Design: [session-daemon](/docs/design/session-daemon.md)
 
+mod telnet;
+mod terminals;
+
 use anyhow::Context as _;
 
 use urf::config::schema::Owner;
@@ -54,13 +57,9 @@ async fn main() -> anyhow::Result<()> {
             urf::identity::store::Handle::open(&urf::store::db_path(sc, "identity.db")?)?;
         let identity = urf::identity::Local::new(identities);
         let auth = urf::auth::AuthService::new(urf::auth::Config::from(sc), identity);
-        sessiond::terminals::serve(
-            sessiond::terminals::Service::new(auth),
-            &sessions.address,
-            cancel.child_token(),
-        )
-        .await
-        .map_err(|e| anyhow::anyhow!("cannot serve sessions on {}: {e}", sessions.address))?;
+        terminals::serve(terminals::Service::new(auth), &sessions.address, cancel.child_token())
+            .await
+            .map_err(|e| anyhow::anyhow!("cannot serve sessions on {}: {e}", sessions.address))?;
     }
 
     // ── Main loop: shutdown coordination only ───────────────────────

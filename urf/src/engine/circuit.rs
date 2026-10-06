@@ -19,15 +19,15 @@
 //! after that and [`requests`] builds either.
 
 use bytes::Bytes;
-use tokio::sync::mpsc;
-use tokio_util::sync::CancellationToken;
-use tonic::{Status, Streaming};
 use packet_api::{
     Close, Disconnect, Established, FromEngine, Inbound, Outbound, from_engine, inbound, outbound,
 };
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+use tonic::{Status, Streaming};
 
-use crate::transport::EngineError;
 use crate::circuit::{self, Error, Reader, Received};
+use crate::transport::EngineError;
 
 /// Bytes a circuit holds ahead of the engine's window.
 ///

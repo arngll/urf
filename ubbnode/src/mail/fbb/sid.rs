@@ -21,7 +21,9 @@ use winnow::error::{ContextError, ErrMode};
 use winnow::prelude::*;
 use winnow::token::take_while;
 
-use crate::types::config::{ForwardRemoteConfig, Forwarding};
+use urf::types::config::ForwardRemoteConfig;
+
+use urf::types::config::Forwarding;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Offer {
@@ -255,8 +257,7 @@ mod tests {
     #[test]
     fn a_partner_is_offered_1_and_2_as_its_block_allows() {
         let version = env!("CARGO_PKG_VERSION");
-        let mut partner =
-            ForwardRemoteConfig::new(crate::types::station::Id::parse("W1AW").unwrap());
+        let mut partner = ForwardRemoteConfig::new(urf::types::station::Id::parse("W1AW").unwrap());
         assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[noded-{version}-FHB$]"));
         partner.allow_b1 = true;
         assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[noded-{version}-FHB1$]"));
@@ -274,7 +275,7 @@ mod tests {
     fn an_offer_is_open_for_the_partners_con_timeout() {
         let partner = ForwardRemoteConfig {
             con_timeout: Duration::from_secs(30),
-            ..ForwardRemoteConfig::new(crate::types::station::Id::parse("W1AW").unwrap())
+            ..ForwardRemoteConfig::new(urf::types::station::Id::parse("W1AW").unwrap())
         };
         assert_eq!(Offer::to(Some(&partner)).open_for, Duration::from_secs(30));
         assert_eq!(Offer::to(None).open_for, Duration::from_secs(120));
@@ -417,7 +418,7 @@ mod tests {
     fn a_partner_forwarded_mbl_style_is_offered_neither_blocks_nor_compression() {
         let mbl = ForwardRemoteConfig {
             forwarding: Forwarding::Mbl { ctrl_z: false },
-            ..ForwardRemoteConfig::new(crate::types::station::Id::parse("W1AW").unwrap())
+            ..ForwardRemoteConfig::new(urf::types::station::Id::parse("W1AW").unwrap())
         };
         let offered = SidFlags::offered_to(Some(&mbl));
         assert!(!offered.blocked, "no F: there are no proposals to block");
@@ -428,7 +429,7 @@ mod tests {
 
         let fbb = ForwardRemoteConfig {
             allow_b1: true,
-            ..ForwardRemoteConfig::new(crate::types::station::Id::parse("W1AW").unwrap())
+            ..ForwardRemoteConfig::new(urf::types::station::Id::parse("W1AW").unwrap())
         };
         let offered = SidFlags::offered_to(Some(&fbb));
         assert!(offered.blocked);

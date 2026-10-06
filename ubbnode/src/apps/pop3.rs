@@ -9,7 +9,7 @@
 //!
 //! USER, PASS, STAT, LIST, RETR, TOP, DELE, QUIT, NOOP, RSET, UIDL.
 
-use crate::types::message;
+use urf::types::message;
 
 /// POP3 session states.
 #[derive(Debug, PartialEq)]
@@ -82,7 +82,7 @@ impl Session {
 
     /// Process one line of input from the client.
     pub(crate) fn process_line(&mut self, line: &str) -> Vec<Response> {
-        let (cmd, arg) = crate::apps::serve::command_and_args(line);
+        let (cmd, arg) = urf::serve::command_and_args(line);
 
         match &self.state {
             State::Authorization => match cmd.as_str() {
@@ -280,10 +280,12 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
-use crate::types::station;
+use urf::types::station;
 
-use crate::apps::auth;
-use crate::apps::serve::{self, Error, Lines};
+use urf::auth;
+use urf::serve;
+use urf::serve::Error;
+use urf::serve::Lines;
 
 /// Start the POP3 server as a background tokio task.
 pub async fn start_pop3_server(
@@ -365,7 +367,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     async fn login(&mut self, operator: station::Callsign, password: &str) -> Result<(), Error> {
         let accepted = matches!(
             self.auth.verify_password(&operator, password).await,
-            crate::identity::Verified::Authenticated { .. }
+            urf::identity::Verified::Authenticated { .. }
         );
         if !accepted {
             log::info!("POP3: auth failed for {operator}");
@@ -441,7 +443,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{password_hash, who};
+    use urf::test_util::password_hash;
+    use urf::test_util::who;
 
     fn reply(text: &str) -> Vec<Response> {
         vec![Response::Reply(text.to_owned())]
@@ -469,7 +472,7 @@ mod tests {
             vec![Response::FetchMailbox { call: who("N7LEM"), password: "secret".into() }]
         );
         assert_eq!(
-            session.confirm_auth(Some((crate::test_util::who("N7LEM"), make_mailbox()))),
+            session.confirm_auth(Some((urf::test_util::who("N7LEM"), make_mailbox()))),
             "+OK Maildrop has 3 messages (950 octets)"
         );
         session
@@ -497,7 +500,7 @@ mod tests {
         session.process_line("USER n7lem");
         session.process_line("PASS mypassword");
         assert_eq!(
-            session.confirm_auth(Some((crate::test_util::who("N7LEM"), Vec::new()))),
+            session.confirm_auth(Some((urf::test_util::who("N7LEM"), Vec::new()))),
             "+OK Maildrop has 0 messages (0 octets)"
         );
         assert_eq!(*session.state(), State::Transaction { call: who("N7LEM") });
@@ -625,7 +628,7 @@ mod tests {
     fn a_station_with_one_message_for_k1abc()
     -> (crate::apps::test_helpers::TestStation, message::Id) {
         let (station, _cancel) = crate::apps::test_helpers::spawn_station();
-        let header = crate::test_util::new_message(
+        let header = urf::test_util::new_message(
             message::Type::Personal,
             "N7LEM",
             "K1ABC",

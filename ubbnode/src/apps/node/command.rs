@@ -12,10 +12,26 @@
 use async_trait::async_trait;
 
 use super::text_ui::Response;
-use crate::apps::command::definitions::{Command, Diagnostic, Invocation, Value, ValueType};
-use crate::apps::command::eval::{BoxFuture, Control, Evaluated, Expansion, Outcome};
-use crate::apps::command::macros::{Definition, Macro, Macros, Step};
-use crate::apps::command::read::{self, Arg, Call, Defined, Form, Named};
+use crate::apps::command::definitions::Command;
+use crate::apps::command::definitions::Diagnostic;
+use crate::apps::command::definitions::Invocation;
+use crate::apps::command::definitions::Value;
+use crate::apps::command::definitions::ValueType;
+use crate::apps::command::eval::BoxFuture;
+use crate::apps::command::eval::Control;
+use crate::apps::command::eval::Evaluated;
+use crate::apps::command::eval::Expansion;
+use crate::apps::command::eval::Outcome;
+use crate::apps::command::macros::Definition;
+use crate::apps::command::macros::Macro;
+use crate::apps::command::macros::Macros;
+use crate::apps::command::macros::Step;
+use crate::apps::command::read;
+use crate::apps::command::read::Arg;
+use crate::apps::command::read::Call;
+use crate::apps::command::read::Defined;
+use crate::apps::command::read::Form;
+use crate::apps::command::read::Named;
 use crate::apps::session;
 
 /// A command parser that can attempt to handle a line of input.
@@ -532,8 +548,11 @@ fn format_category(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::apps::command::eval::{Bound, Commands, Reads, Signature};
-    use crate::types::station;
+    use crate::apps::command::eval::Bound;
+    use crate::apps::command::eval::Commands;
+    use crate::apps::command::eval::Reads;
+    use crate::apps::command::eval::Signature;
+    use urf::types::station;
 
     use super::super::definitions_parser::DefinitionsParser;
     use crate::apps::command::definitions::Definitions;
@@ -660,9 +679,7 @@ mod tests {
                     let from = from.map_or("-".to_string(), |v| v.to_string());
                     Evaluated::value(Value::Text(format!("list {range} from {from}")))
                 }
-                Self::New => {
-                    Evaluated::value(Value::MsgList(crate::types::message::Selection::New))
-                }
+                Self::New => Evaluated::value(Value::MsgList(urf::types::message::Selection::New)),
                 Self::Send { to, subject } => {
                     Evaluated::value(Value::Word(format!("to {to}: {subject}")))
                 }

@@ -19,8 +19,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::session;
 use crate::circuit::{Circuit, Reader, Received};
+use crate::session;
 use crate::types::{arngll, netrom, port, rose, station};
 use bytes::Bytes;
 

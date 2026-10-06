@@ -257,7 +257,7 @@ fn noded_stops_gracefully_when_signaled_after_it_binds() {
     let stdout = testkit::process::plain(&String::from_utf8_lossy(&output.stdout));
     let said: Vec<&str> = stdout
         .lines()
-        .filter_map(|line| line.split_once(" log: ")?.1.split_once(" log.target=\"noded\""))
+        .filter_map(|line| line.split_once(" log: ")?.1.split_once(" log.target=\"ubbnode\""))
         .map(|(message, _)| message)
         .collect();
     assert_eq!(
@@ -433,7 +433,7 @@ fn check_reports_a_daemon_section_and_fails() {
 #[test]
 fn the_reference_config_passes_check() {
     let dir = tempfile::tempdir().unwrap();
-    let examples = noded::config::reference::examples("noded");
+    let examples = urf::config::reference::examples("noded");
     assert_eq!(examples.len(), 1);
     let config = write_config(dir.path(), &examples[0]);
 

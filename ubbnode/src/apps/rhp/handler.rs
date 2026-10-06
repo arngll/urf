@@ -8,11 +8,16 @@ use axum::extract::ws::{Message, WebSocket};
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::{StreamExt, StreamMap};
 
-use crate::core::sessions::SessionEvent;
 use std::sync::Arc;
+use urf::sessions::SessionEvent;
 
-use crate::core::transport::{Connector, endpoint_for, spawn_event_shim};
-use crate::types::{port, station};
+use urf::transport::Connector;
+
+use urf::transport::endpoint_for;
+
+use urf::transport::spawn_event_shim;
+use urf::types::port;
+use urf::types::station;
 
 use super::session::RhpConnection;
 use super::types::*;

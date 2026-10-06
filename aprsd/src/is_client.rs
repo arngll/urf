@@ -228,9 +228,6 @@ mod tests {
             build_login_string("W1AW", Some(w1aw), "r/42/-72/100", "0.1"),
             "user W1AW pass 25988 vers aprsd 0.1 filter r/42/-72/100"
         );
-        assert_eq!(
-            build_login_string("W1AW", None, "", "0.1"),
-            "user W1AW pass -1 vers aprsd 0.1"
-        );
+        assert_eq!(build_login_string("W1AW", None, "", "0.1"), "user W1AW pass -1 vers aprsd 0.1");
     }
 }

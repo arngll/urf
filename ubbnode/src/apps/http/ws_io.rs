@@ -4,7 +4,7 @@
 //!
 //! Design: [http-terminal](/docs/design/http-terminal.md)
 //!
-//! [`WsNetworkHandle`] implements [`tty::NetworkHandle`](crate::apps::tty::NetworkHandle),
+//! [`WsNetworkHandle`] implements [`tty::NetworkHandle`](urf::tty::NetworkHandle),
 //! sending TTY output back through the WebSocket as text messages.
 //! [`ws_bridge`] reads WebSocket messages and feeds user input into
 //! the TTY's feed channel, converting browser `\n` to `\r` for the
@@ -15,7 +15,7 @@ use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
 
-use crate::apps::tty;
+use urf::tty;
 
 /// TTY network handle for WebSocket connections.
 ///
@@ -40,7 +40,7 @@ impl tty::NetworkHandle for WsNetworkHandle {
         // Writes are relayed immediately by the bridging task.
     }
 
-    fn set_mode(&mut self, _mode: crate::apps::tty::Mode) {
+    fn set_mode(&mut self, _mode: urf::tty::Mode) {
         // Browser handles terminal mode.
     }
 }

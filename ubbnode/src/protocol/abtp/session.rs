@@ -18,7 +18,7 @@ use winnow::error::ContextError;
 use winnow::prelude::*;
 
 use super::frame::{self, Direction, Frame, FrameHeader, Kind, TransferType};
-use crate::types::abtp::Key;
+use urf::types::abtp::Key;
 
 // ---------------------------------------------------------------------------
 // Session state

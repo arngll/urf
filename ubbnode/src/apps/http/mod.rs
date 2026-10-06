@@ -28,7 +28,8 @@ use tokio_rustls::server::TlsStream;
 use tokio_util::sync::CancellationToken;
 
 use crate::apps::session;
-use crate::apps::tls::{self, TlsState};
+use urf::tls;
+use urf::tls::TlsState;
 
 /// Decomposed HTTP application state.
 ///
@@ -39,7 +40,7 @@ use crate::apps::tls::{self, TlsState};
 /// (both for the terminal WebSocket), and auth.
 #[derive(Clone)]
 pub struct HttpState {
-    pub clock: crate::types::time::Clock,
+    pub clock: urf::types::time::Clock,
     /// Station identity and infrastructure.
     pub station: session::mode::StationView,
     /// Engine seam and shared session state.
@@ -54,7 +55,7 @@ pub struct HttpState {
     /// Application mode registry (terminal WebSocket).
     pub app_modes: Arc<session::mode::AppModes>,
     /// Authentication service for webmail login.
-    pub auth: crate::apps::auth::AuthService,
+    pub auth: urf::auth::AuthService,
 }
 
 impl HttpState {

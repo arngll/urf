@@ -3,15 +3,18 @@
 use std::path::Path;
 
 use crate::mail::BbsConfig;
-use crate::store::{message as message_store, profile, wp};
-use crate::types::{message, station};
+use crate::store::message as message_store;
+use crate::store::profile;
+use crate::store::wp;
+use urf::types::message;
+use urf::types::station;
 
 use super::*;
 
 fn make_bbs_config() -> BbsConfig {
     BbsConfig {
         data_dir: std::path::PathBuf::from(":memory:"),
-        password_hash: crate::test_util::password_hash(),
+        password_hash: urf::test_util::password_hash(),
         ..Default::default()
     }
 }
@@ -20,8 +23,8 @@ fn who(text: &str) -> station::Callsign {
     station::Callsign::of(text).unwrap()
 }
 
-fn make_identity() -> crate::identity::Local {
-    crate::identity::Local::new(crate::identity::store::Handle::in_memory())
+fn make_identity() -> urf::identity::Local {
+    urf::identity::Local::new(urf::identity::store::Handle::in_memory())
 }
 
 fn make_text_ui() -> TextUi {
@@ -35,7 +38,7 @@ fn make_sysop_ui() -> TextUi {
 }
 
 async fn say(ui: &mut TextUi, line: &str) -> Vec<Response> {
-    let id = crate::types::station::Id::parse("N7LEM").unwrap();
+    let id = urf::types::station::Id::parse("N7LEM").unwrap();
     let mut session =
         crate::apps::session::State::new(id.clone(), crate::apps::session::Proven::Nothing, id);
     ui.process_line(line, &mut session).await.into_iter().collect()
@@ -193,7 +196,7 @@ async fn send_settles_the_header_and_leaves_the_message_to_collect() {
     let composition = left_to_compose(&mut ui);
     assert_eq!(
         (composition.kind, &composition.dst),
-        (message::Type::Personal, &crate::test_util::station("VK2DOT", ""))
+        (message::Type::Personal, &urf::test_util::station("VK2DOT", ""))
     );
     assert_eq!(composition.subject, None, "SEND knows no subject; it is asked for");
 
@@ -208,12 +211,12 @@ async fn the_send_abbreviations_choose_the_kind_and_the_route_follows_at() {
     say(&mut ui, "SB WX @ NOAM").await;
     assert_eq!(
         header(&left_to_compose(&mut ui)),
-        (message::Type::Bulletin, crate::test_util::station("WX", "NOAM"))
+        (message::Type::Bulletin, urf::test_util::station("WX", "NOAM"))
     );
     say(&mut ui, "st w1aw @noam").await;
     assert_eq!(
         header(&left_to_compose(&mut ui)),
-        (message::Type::Traffic, crate::test_util::station("W1AW", "NOAM"))
+        (message::Type::Traffic, urf::test_util::station("W1AW", "NOAM"))
     );
     say(&mut ui, "SP VK2DOT").await;
     assert_eq!(left_to_compose(&mut ui).kind, message::Type::Personal);
@@ -237,11 +240,11 @@ async fn send_to_a_station_the_white_pages_place_takes_their_home_bbs() {
     placed_by_the_white_pages(&t, "VK2DOT", "VK2AAA");
     let mut ui = TextUi::new(t.bbs, t.identity, Caller::User);
     assert_eq!(say(&mut ui, "SP VK2DOT").await, said("Address @VK2AAA added from WP\n"));
-    assert_eq!(left_to_compose(&mut ui).dst, crate::test_util::station("VK2DOT", "VK2AAA"));
+    assert_eq!(left_to_compose(&mut ui).dst, urf::test_util::station("VK2DOT", "VK2AAA"));
     say(&mut ui, "SP VK2DOT @ VK2BBB").await;
     assert_eq!(
         left_to_compose(&mut ui).dst,
-        crate::test_util::station("VK2DOT", "VK2BBB"),
+        urf::test_util::station("VK2DOT", "VK2BBB"),
         "an @ the sender gave stands"
     );
 }
@@ -251,7 +254,7 @@ async fn send_to_a_user_here_takes_the_home_bbs_they_gave() {
     let mut ui = make_text_ui();
     say(&mut ui, "HOMEBBS KZ2X").await;
     assert_eq!(say(&mut ui, "SP N7LEM").await, said("Address @KZ2X added from HomeBBS\n"));
-    assert_eq!(left_to_compose(&mut ui).dst, crate::test_util::station("N7LEM", "KZ2X"));
+    assert_eq!(left_to_compose(&mut ui).dst, urf::test_util::station("N7LEM", "KZ2X"));
 }
 
 #[tokio::test]
@@ -263,7 +266,7 @@ async fn a_reply_takes_the_home_bbs_the_white_pages_give_the_sender() {
             message::New {
                 msg_type: message::Type::Personal,
                 from: "VK2DOT".into(),
-                dst: crate::test_util::station("N7LEM", ""),
+                dst: urf::test_util::station("N7LEM", ""),
                 subject: "Hello".into(),
                 ..Default::default()
             },
@@ -275,7 +278,7 @@ async fn a_reply_takes_the_home_bbs_the_white_pages_give_the_sender() {
         say(&mut ui, "SR 1").await,
         said("Address @VK2AAA added from WP\nReply to VK2DOT -- Subject: Re: Hello\n")
     );
-    assert_eq!(left_to_compose(&mut ui).dst, crate::test_util::station("VK2DOT", "VK2AAA"));
+    assert_eq!(left_to_compose(&mut ui).dst, urf::test_util::station("VK2DOT", "VK2AAA"));
 }
 
 #[tokio::test]
@@ -509,7 +512,7 @@ async fn a_password_is_the_rest_of_the_line_as_typed() {
     let mut ui = TextUi::new(t.bbs, identity.clone(), Caller::User);
 
     assert_eq!(say(&mut ui, "PASSWORD The quick fox, 2 hops!").await, said("Password updated.\n"));
-    use crate::identity::Verified;
+    use urf::identity::Verified;
     let user = Verified::Authenticated { sysop: false };
     assert_eq!(identity.verify(&who("N7LEM"), "The quick fox, 2 hops!").await.unwrap(), user);
     assert_eq!(identity.verify(&who("N7LEM"), "The").await.unwrap(), Verified::Failed);
@@ -524,13 +527,13 @@ async fn a_password_is_the_rest_of_the_line_as_typed() {
 #[tokio::test]
 async fn reading_someone_elses_message_is_refused_in_words() {
     let messages =
-        message_store::Handle::open(Path::new(":memory:"), &crate::test_util::test_call()).unwrap();
+        message_store::Handle::open(Path::new(":memory:"), &urf::test_util::test_call()).unwrap();
     let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
     let wp = wp::Handle::open(Path::new(":memory:")).unwrap();
     let hdr = message::New {
         msg_type: message::Type::Personal,
         from: "W1AW".into(),
-        dst: crate::test_util::station("K1ABC", ""),
+        dst: urf::test_util::station("K1ABC", ""),
         subject: "Theirs".into(),
         created: jiff::Timestamp::UNIX_EPOCH,
         ..Default::default()
@@ -550,7 +553,7 @@ async fn reading_someone_elses_message_is_refused_in_words() {
                 &controller::tests_support::hadr(),
             ),
             config: make_bbs_config(),
-            clock: crate::types::time::Clock::fixed(controller::tests_support::NOW),
+            clock: urf::types::time::Clock::fixed(controller::tests_support::NOW),
         },
     )
     .unwrap();
@@ -641,7 +644,7 @@ async fn the_prompt_is_a_line_ending_in_the_angle_bracket_linbpq_waits_for_for_a
     let ui = make_text_ui();
     assert_eq!(ui.prompt(), "N7LEM BBS> ");
     let messages =
-        message_store::Handle::open(Path::new(":memory:"), &crate::test_util::test_call()).unwrap();
+        message_store::Handle::open(Path::new(":memory:"), &urf::test_util::test_call()).unwrap();
     let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
     let wp = wp::Handle::open(Path::new(":memory:")).unwrap();
     let bbs = Bbs::new(
@@ -658,7 +661,7 @@ async fn the_prompt_is_a_line_ending_in_the_angle_bracket_linbpq_waits_for_for_a
                 &controller::tests_support::hadr(),
             ),
             config: make_bbs_config(),
-            clock: crate::types::time::Clock::fixed(controller::tests_support::NOW),
+            clock: urf::types::time::Clock::fixed(controller::tests_support::NOW),
         },
     )
     .unwrap();
@@ -671,7 +674,7 @@ async fn the_prompt_is_a_line_ending_in_the_angle_bracket_linbpq_waits_for_for_a
 #[tokio::test]
 async fn a_forwarding_partners_welcome_opens_with_the_sid_it_is_offered() {
     let messages =
-        message_store::Handle::open(Path::new(":memory:"), &crate::test_util::test_call()).unwrap();
+        message_store::Handle::open(Path::new(":memory:"), &urf::test_util::test_call()).unwrap();
     let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
     let wp = wp::Handle::open(Path::new(":memory:")).unwrap();
     let bbs = Bbs::new(
@@ -688,7 +691,7 @@ async fn a_forwarding_partners_welcome_opens_with_the_sid_it_is_offered() {
                 &controller::tests_support::hadr(),
             ),
             config: make_bbs_config(),
-            clock: crate::types::time::Clock::fixed(controller::tests_support::NOW),
+            clock: urf::types::time::Clock::fixed(controller::tests_support::NOW),
         },
     )
     .unwrap();
@@ -709,8 +712,8 @@ async fn a_forwarding_partners_welcome_opens_with_the_sid_it_is_offered() {
 #[tokio::test]
 async fn the_sid_a_forward_session_announces_is_one_we_recognize() {
     let actions = crate::mail::session::AwaitingSid::new_outgoing(
-        &crate::types::config::ForwardRemoteConfig::new(
-            crate::types::station::Id::parse("W1AW").unwrap(),
+        &urf::types::config::ForwardRemoteConfig::new(
+            urf::types::station::Id::parse("W1AW").unwrap(),
         ),
         Vec::new(),
     )
@@ -739,7 +742,7 @@ async fn send_to_an_email_address_is_refused_without_an_isp_gateway() {
 async fn send_to_user_at_domain_is_a_station_at_a_bbs() {
     let mut ui = make_text_ui();
     say(&mut ui, "SP user@example.com").await;
-    assert_eq!(left_to_compose(&mut ui).dst, crate::test_util::station("USER", "EXAMPLE.COM"));
+    assert_eq!(left_to_compose(&mut ui).dst, urf::test_util::station("USER", "EXAMPLE.COM"));
 }
 
 #[tokio::test]

@@ -26,10 +26,11 @@ use tokio::task::JoinHandle;
 use tokio_util::codec::{Framed, LinesCodec};
 use tokio_util::sync::CancellationToken;
 
-use crate::core::sessions::SessionsView;
-use crate::types::{station, user};
+use crate::types::user;
+use urf::sessions::SessionsView;
+use urf::types::station;
 
-use crate::apps::serve;
+use urf::serve;
 
 /// Maximum query line length to accept (bytes).
 const MAX_QUERY_LEN: usize = 256;
@@ -74,7 +75,7 @@ pub(crate) fn format_user_response(
 
     let last_on = match profile.last_connected {
         None => "Never".to_owned(),
-        Some(at) => crate::types::time::utc(at, "%Y-%m-%d %H:%M UTC"),
+        Some(at) => urf::types::time::utc(at, "%Y-%m-%d %H:%M UTC"),
     };
 
     let status = if online { "Online" } else { "Offline" };
@@ -215,7 +216,7 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::who;
+    use urf::test_util::who;
 
     #[test]
     fn parse_empty_query() {
@@ -242,7 +243,7 @@ mod tests {
         let mut profile = user::Profile::new(&who("G8BPQ"), at);
         profile.name = "John Wiseman".into();
         profile.qth = "Northampton".into();
-        profile.homebbs = crate::types::message::At::new("G8BPQ");
+        profile.homebbs = urf::types::message::At::new("G8BPQ");
         profile.last_connected = Some(at);
         assert_eq!(
             format_user_response(&station::Id::parse("W1AW").unwrap(), Some((&profile, true))),

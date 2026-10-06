@@ -4,9 +4,9 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use aprsd::client::Client;
 use testkit::packetd::{Bins, Ether, Station, Ukza};
 use testkit::{log_dir, write_file};
-use aprsd::client::Client;
 
 #[test]
 #[ignore = "stands a live ukza up: tools/interop.sh"]
@@ -14,8 +14,10 @@ fn a_position_heard_on_the_air_is_in_the_station_database_noded_reads() {
     let bins = Bins::from_env();
     let dir = log_dir();
     let ether = Ether::start(&bins, &dir, &["2m"]);
-    let hearing = Ukza::start(&bins, &dir, "n7lem", &Station::new("N7LEM", &ether.at).port("vhf", "2m"));
-    let sending = Ukza::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
+    let hearing =
+        Ukza::start(&bins, &dir, "n7lem", &Station::new("N7LEM", &ether.at).port("vhf", "2m"));
+    let sending =
+        Ukza::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
 
     let [serve] = testkit::free_ports::<1>();
     let config = write_file(

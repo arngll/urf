@@ -8,7 +8,7 @@ fn id(s: &str) -> station::Id {
 
 #[test]
 fn a_caller_off_the_air_calls_on_as_themselves_with_the_ssid_flipped() {
-    use crate::core::transport::Protocol;
+    use urf::transport::Protocol;
     assert_eq!(
         calling_as(Some(Origin::Engine(Protocol::Ax25)), &id("W1AW-1"), &id("KZ2X"), None),
         id("W1AW-14")
@@ -140,8 +140,8 @@ fn apply_paclen_sets_field() {
     assert_eq!(text, "Paclen: 236\n");
 }
 
-fn port(n: u16) -> crate::types::port::Num {
-    crate::types::port::Num::new(n).unwrap()
+fn port(n: u16) -> urf::types::port::Num {
+    urf::types::port::Num::new(n).unwrap()
 }
 
 #[test]
@@ -177,7 +177,7 @@ use crate::apps::test_helpers::spawn_station;
 
 fn make_session_parts(io: &mut MockIo) -> Session {
     let (mut ts, _cancel) = spawn_station();
-    ts.connector = std::sync::Arc::new(crate::core::transport::Unattached);
+    ts.connector = std::sync::Arc::new(urf::transport::Unattached);
     let state = State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM"));
     Session::new(io.take_tty(), state, ts.maker(), ts.app_modes(), mode::Next::Node)
 }
@@ -224,9 +224,14 @@ async fn a_writer_clone_reaches_a_session_that_is_blocked_reading() {
 /// other write (usrv-vpx.4).
 #[tokio::test]
 async fn a_session_is_told_something_by_key_while_it_waits_in_a_read() {
-    use crate::apps::tty::{Config, EchoPolicy, LineEnding, Mode};
-    use crate::core::sessions::{Origin, SessionRecord, Sessions};
-    use crate::core::transport::Protocol;
+    use urf::sessions::Origin;
+    use urf::sessions::SessionRecord;
+    use urf::sessions::Sessions;
+    use urf::transport::Protocol;
+    use urf::tty::Config;
+    use urf::tty::EchoPolicy;
+    use urf::tty::LineEnding;
+    use urf::tty::Mode;
 
     for (what, config, expected) in [
         (
@@ -287,8 +292,10 @@ async fn a_session_is_told_something_by_key_while_it_waits_in_a_read() {
 /// own, or that has ended.
 #[tokio::test]
 async fn a_session_with_no_terminal_is_not_told_anything() {
-    use crate::core::sessions::{Origin, SessionRecord, Sessions};
-    use crate::core::transport::Protocol;
+    use urf::sessions::Origin;
+    use urf::sessions::SessionRecord;
+    use urf::sessions::Sessions;
+    use urf::transport::Protocol;
 
     let sessions = Sessions::new();
     let id = station::Id::parse("W1AW").unwrap();
@@ -413,7 +420,7 @@ fn make_bbs_config() -> BbsConfig {
 }
 
 fn make_bbs_session(io: &mut MockIo) -> Session {
-    let config = crate::test_util::test_config_with_bbs();
+    let config = urf::test_util::test_config_with_bbs();
     let (ts, _cancel) = spawn_station_with_config(config);
     let state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
     let stores = ts.store_handles();
@@ -440,7 +447,7 @@ fn make_bbs_session(io: &mut MockIo) -> Session {
         ts.station_view(),
         ts.engine_handles(),
         mode::MailHandles {
-            clock: crate::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
+            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             messages: stores.messages.clone(),
             profiles: stores.profiles.clone(),
             forward: services.forward.clone().expect("just built one"),
@@ -651,10 +658,11 @@ async fn session_survives_gateway_abort_then_commands() {
 }
 
 fn talking_session(io: &mut MockIo, initial: mode::Next) -> Session {
-    use crate::core::services::{chat as chat_service, convers as convers_service};
+    use crate::core::services::chat as chat_service;
+    use crate::core::services::convers as convers_service;
     let (ts, cancel) = spawn_station();
-    let connector: std::sync::Arc<dyn crate::core::transport::Connector> =
-        std::sync::Arc::new(crate::core::transport::Unattached);
+    let connector: std::sync::Arc<dyn urf::transport::Connector> =
+        std::sync::Arc::new(urf::transport::Unattached);
     let chat = chat_service::spawn_chat_task(
         crate::chat::Config {
             enabled: true,
@@ -667,7 +675,7 @@ fn talking_session(io: &mut MockIo, initial: mode::Next) -> Session {
         cancel.clone(),
     );
     let convers = convers_service::spawn(
-        &crate::types::config::ConversConfig::default(),
+        &urf::types::config::ConversConfig::default(),
         &id("N7LEM"),
         &connector,
         cancel,
@@ -756,10 +764,8 @@ fn going_to_a_mode_already_on_the_trail_is_going_back_to_it() {
 #[test]
 fn a_call_goes_back_to_the_mode_that_placed_it_and_is_not_itself_returned_to() {
     let mut trail = Trail::default();
-    let call = mode::Next::Call(crate::core::transport::Endpoint::Netrom {
-        dst: id("VK2DOT"),
-        user: id("W1AW"),
-    });
+    let call =
+        mode::Next::Call(urf::transport::Endpoint::Netrom { dst: id("VK2DOT"), user: id("W1AW") });
     trail.went(&mode::Next::Node, &call);
     trail.went(&call, &mode::Next::Bbs);
     assert_eq!(trail.back(), Some(mode::Next::Node));

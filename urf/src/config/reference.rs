@@ -129,8 +129,10 @@ mod tests {
     #[test]
     fn every_whole_config_in_a_design_document_is_accepted() {
         let mut checked = 0;
-        for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/sessiond/design"))
-            .expect("docs/sessiond/design") {
+        for entry in
+            std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/sessiond/design"))
+                .expect("docs/sessiond/design")
+        {
             let path = entry.expect("a design document").path();
             if path.extension().is_none_or(|e| e != "md") {
                 continue;

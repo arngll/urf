@@ -8,16 +8,20 @@ use tokio_util::codec::Decoder;
 
 use super::session::{Ledger, Link};
 use crate::core::services::forward::ForwardHandle;
-use crate::core::transport::{Connector, Endpoint};
 use crate::mail::abtp::Outbound;
 use crate::mail::abtp::outbound::Step;
 use crate::mail::session::TxEntry;
 use crate::protocol::abtp::framing;
-use crate::protocol::abtp::handshake::{self, Caller};
-use crate::protocol::transport::Delimited;
-use crate::protocol::transport::{Circuit, Received};
-use crate::types::abtp::{Key, Password};
-use crate::types::station;
+use crate::protocol::abtp::handshake;
+use crate::protocol::abtp::handshake::Caller;
+use urf::circuit::Circuit;
+use urf::circuit::Delimited;
+use urf::circuit::Received;
+use urf::transport::Connector;
+use urf::transport::Endpoint;
+use urf::types::abtp::Key;
+use urf::types::abtp::Password;
+use urf::types::station;
 
 pub(crate) const ANSWER_WAIT: Duration = Duration::from_secs(300);
 
@@ -151,7 +155,7 @@ enum Error {
     #[error(transparent)]
     Outbound(#[from] crate::mail::abtp::Error),
     #[error(transparent)]
-    Transport(#[from] crate::protocol::transport::Error),
+    Transport(#[from] urf::circuit::Error),
     #[error(transparent)]
     Forward(#[from] crate::core::services::forward::ForwardError),
 }
@@ -213,11 +217,12 @@ mod tests {
     use crate::core::services::forward::ForwardCommand;
     use crate::mail::abtp::Inbound;
     use crate::mail::abtp::inbound;
-    use crate::mail::fbb::proposal::{self, Kind};
+    use crate::mail::fbb::proposal;
+    use crate::mail::fbb::proposal::Kind;
     use crate::protocol::abtp::handshake;
-    use crate::protocol::transport::pair;
-    use crate::types::crypto::srp;
-    use crate::types::message;
+    use urf::circuit::pair;
+    use urf::types::crypto::srp;
+    use urf::types::message;
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
@@ -234,8 +239,8 @@ mod tests {
                 msg_type: message::Type::Personal,
                 from: "N7LEM".into(),
                 to: "VK2DOT".into(),
-                at_bbs: crate::types::message::At::new("VK2DOT"),
-                bid: crate::types::message::Bid::new(&format!("{n}_N7LEM")).unwrap(),
+                at_bbs: urf::types::message::At::new("VK2DOT"),
+                bid: urf::types::message::Bid::new(&format!("{n}_N7LEM")).unwrap(),
                 size: body.len(),
             },
             msg_id: message::Id(n),

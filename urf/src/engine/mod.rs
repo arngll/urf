@@ -29,22 +29,22 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use bytes::Bytes;
+use packet_api::packet_client::PacketClient;
+use packet_api::{
+    Advertisement, Alias, Ax25Datagram, Ax25Listen, CloseRequest, Established, Inbound, Inp3Listen,
+    ListenRequest, MonitorRequest, NetromListen, Outbound, PortsRequest, RecvMsgRequest,
+    RoseListen, RoutesRequest, SendMsgRequest, StatusRequest, Take, event, inbound, listen_request,
+    outbound, send_msg_request,
+};
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
-use packet_api::packet_client::PacketClient;
-use packet_api::{
-    Advertisement, Alias, Ax25Datagram, Ax25Listen, CloseRequest, Established, Inbound,
-    Inp3Listen, ListenRequest, MonitorRequest, NetromListen, Outbound, PortsRequest,
-    RecvMsgRequest, RoseListen, RoutesRequest, SendMsgRequest, StatusRequest, Take, event, inbound,
-    listen_request, outbound, send_msg_request,
-};
 
 use crate::backoff::Backoff;
+use crate::circuit::{Circuit, Sender};
 use crate::monitor::MonitorFrame;
 use crate::session::{self, Destinations};
 use crate::transport::{self, CircuitId, Connector, Datagram, Endpoint, EngineError};
-use crate::circuit::{Circuit, Sender};
 use crate::types::{config, netrom, port, station};
 
 /// How long to wait before the first attempt to attach again.

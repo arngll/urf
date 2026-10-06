@@ -20,18 +20,38 @@ use tokio_util::sync::CancellationToken;
 
 use std::sync::Arc;
 
-use crate::core::services::forward::{
-    Called, FORWARD_CMD_CAPACITY, ForwardCommand, ForwardHandle, Queued, Queuing,
-};
-use crate::core::transport::{Connector, Endpoint};
+use crate::core::services::forward::Called;
+
+use crate::core::services::forward::FORWARD_CMD_CAPACITY;
+
+use crate::core::services::forward::ForwardCommand;
+
+use crate::core::services::forward::ForwardHandle;
+
+use crate::core::services::forward::Queued;
+
+use crate::core::services::forward::Queuing;
+use crate::mail::Delivery;
+use crate::mail::ForwardEngine;
+use crate::mail::HousekeepingConfig;
+use crate::mail::HousekeepingResult;
+use crate::mail::Rejection;
 use crate::mail::fbb::sid::Offer;
 use crate::mail::r_line;
 use crate::mail::wp::logic;
-use crate::mail::{Delivery, ForwardEngine, HousekeepingConfig, HousekeepingResult, Rejection};
-use crate::store::{StoreError, hadr, message as message_store, profile, wp};
-use crate::types::config::{self, AutofwdConfig, ForwardVia};
-use crate::types::time::Clock;
-use crate::types::{message, station};
+use crate::store::hadr;
+use crate::store::message as message_store;
+use crate::store::profile;
+use crate::store::wp;
+use urf::store::StoreError;
+use urf::transport::Connector;
+use urf::transport::Endpoint;
+use urf::types::config;
+use urf::types::config::AutofwdConfig;
+use urf::types::config::ForwardVia;
+use urf::types::message;
+use urf::types::station;
+use urf::types::time::Clock;
 
 pub struct Setup {
     pub clock: Clock,
@@ -327,8 +347,8 @@ impl ForwardTask {
                 Ok(tables) => {
                     tables.destinations.into_iter().find(|d| d.station == remote).and_then(|d| {
                         match d.word {
-                            crate::types::netrom::routing::Word::Inp3 { hops, .. } => Some(hops),
-                            crate::types::netrom::routing::Word::Netrom { .. } => None,
+                            urf::types::netrom::routing::Word::Inp3 { hops, .. } => Some(hops),
+                            urf::types::netrom::routing::Word::Netrom { .. } => None,
                         }
                     })
                 }
@@ -614,13 +634,16 @@ fn take_wp_updates(wp: &wp::Handle, body: &[u8], now: Timestamp) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::test_config;
-    use crate::types::message;
     use tokio_util::sync::CancellationToken;
+    use urf::test_util::test_config;
+    use urf::types::message;
 
     #[tokio::test]
     async fn a_partners_hops_are_learned_from_the_route_table_when_a_session_ends() {
-        use crate::types::netrom::routing::{Destination, Quality, Tables, Word};
+        use urf::types::netrom::routing::Destination;
+        use urf::types::netrom::routing::Quality;
+        use urf::types::netrom::routing::Tables;
+        use urf::types::netrom::routing::Word;
 
         let crate::store::Stores { profiles, wp, hadr, mheard, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
@@ -722,8 +745,8 @@ mod tests {
     #[tokio::test]
     async fn a_partner_is_offered_what_its_block_allows() {
         use crate::mail::fbb::sid;
-        use crate::types::config::ForwardRemoteConfig;
-        use crate::types::station;
+        use urf::types::config::ForwardRemoteConfig;
+        use urf::types::station;
 
         let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
@@ -758,13 +781,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_partner_calling_from_its_base_callsign_is_known_as_its_block() {
-        use crate::types::config::ForwardRemoteConfig;
-        use crate::types::station;
+        use urf::types::config::ForwardRemoteConfig;
+        use urf::types::station;
 
         let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
         let w1aw_bbs = station::Id::parse("W1AW-1").unwrap();
-        let header = crate::test_util::new_message(
+        let header = urf::test_util::new_message(
             message::Type::Personal,
             "N7LEM",
             "W1AW",
@@ -800,10 +823,10 @@ mod tests {
         cancel.cancel();
     }
 
-    type Calls = tokio::sync::mpsc::Receiver<(Endpoint, crate::protocol::transport::Circuit)>;
+    type Calls = tokio::sync::mpsc::Receiver<(Endpoint, urf::circuit::Circuit)>;
 
     fn answered_task_for(
-        partner: crate::types::config::ForwardRemoteConfig,
+        partner: urf::types::config::ForwardRemoteConfig,
     ) -> (ForwardHandle, Calls, CancellationToken) {
         let crate::store::Stores { profiles, wp, hadr, mheard, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
@@ -830,7 +853,7 @@ mod tests {
     }
 
     async fn calls_on_the_first_tick(reverse_flag: bool) -> Option<Endpoint> {
-        use crate::types::config::ForwardRemoteConfig;
+        use urf::types::config::ForwardRemoteConfig;
 
         let (_forward, mut calls, cancel) = answered_task_for(ForwardRemoteConfig {
             fwd_interval: Some(Duration::from_secs(60)),
@@ -844,7 +867,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_partner_is_called_at_once_when_the_sysop_says_so_and_only_once() {
-        use crate::types::config::ForwardRemoteConfig;
+        use urf::types::config::ForwardRemoteConfig;
 
         let w1aw = station::Id::parse("W1AW").unwrap();
         let (forward, mut calls, cancel) = answered_task_for(ForwardRemoteConfig {
@@ -869,7 +892,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_sysop_queues_messages_for_a_partner_by_hand() {
-        use crate::types::config::ForwardRemoteConfig;
+        use urf::types::config::ForwardRemoteConfig;
 
         let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
@@ -883,7 +906,7 @@ mod tests {
         );
         let local = messages
             .create_message(
-                crate::test_util::new_message(
+                urf::test_util::new_message(
                     message::Type::Personal,
                     "N7LEM",
                     "VK2DOT",
@@ -918,7 +941,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_reroute_sends_what_waited_for_an_old_route_by_the_routes_as_they_are() {
-        use crate::types::config::ForwardRemoteConfig;
+        use urf::types::config::ForwardRemoteConfig;
 
         let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
@@ -934,7 +957,7 @@ mod tests {
         );
         let waiting = messages
             .create_message(
-                crate::test_util::new_message(
+                urf::test_util::new_message(
                     message::Type::Personal,
                     "N7LEM",
                     "VK2DOT",
@@ -973,8 +996,8 @@ mod tests {
         assert_eq!(
             calls_on_the_first_tick(true).await,
             Some(Endpoint::Netrom {
-                dst: crate::types::station::Id::parse("W1AW").unwrap(),
-                user: crate::types::station::Id::parse("N7LEM").unwrap(),
+                dst: urf::types::station::Id::parse("W1AW").unwrap(),
+                user: urf::types::station::Id::parse("N7LEM").unwrap(),
             })
         );
     }
@@ -995,8 +1018,8 @@ mod tests {
         crate::mail::Delivery {
             msg_type,
             from: "VK2DOT".into(),
-            dst: crate::test_util::station(to, at_bbs),
-            bid: crate::types::message::Bid::new(bid),
+            dst: urf::test_util::station(to, at_bbs),
+            bid: urf::types::message::Bid::new(bid),
             subject: subject.into(),
             body: bytes::Bytes::copy_from_slice(body),
             attachments: Vec::new(),
@@ -1105,7 +1128,8 @@ mod tests {
 
     fn forwarding_to_ab8pa() -> (ForwardHandle, message_store::Handle, wp::Handle, CancellationToken)
     {
-        use crate::types::config::{AtCall, ForwardRemoteConfig};
+        use urf::types::config::AtCall;
+        use urf::types::config::ForwardRemoteConfig;
 
         let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
@@ -1136,7 +1160,7 @@ mod tests {
     ) {
         let reply = messages
             .create_message(
-                crate::test_util::new_message(
+                urf::test_util::new_message(
                     message::Type::Personal,
                     "KD8QQQ",
                     to,
@@ -1237,8 +1261,8 @@ mod tests {
 
     #[tokio::test]
     async fn fwd_confirm_sent_via_forward_handle() {
-        use crate::types::config::ForwardRemoteConfig;
-        use crate::types::station;
+        use urf::types::config::ForwardRemoteConfig;
+        use urf::types::station;
 
         let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
@@ -1264,7 +1288,7 @@ mod tests {
         let hdr = message::New {
             msg_type: message::Type::Bulletin,
             from: "N7LEM".into(),
-            dst: crate::test_util::station("WX", "WW"),
+            dst: urf::test_util::station("WX", "WW"),
             subject: "Test".into(),
             created: Timestamp::UNIX_EPOCH,
             ..Default::default()
@@ -1380,7 +1404,7 @@ mod tests {
                 },
                 autofwd: AutofwdConfig::default(),
                 maint_interval: None,
-                connector: Arc::new(crate::core::transport::Unattached),
+                connector: Arc::new(urf::transport::Unattached),
                 my_id: station::Id::parse("N7LEM").unwrap(),
                 wp_enabled,
                 wp_broadcast_to: vec!["WP@W1AW".parse().unwrap(), "WP@VK2DOT".parse().unwrap()],
@@ -1407,25 +1431,25 @@ mod tests {
                 (
                     message::Type::Personal,
                     "SYSTEM".into(),
-                    crate::test_util::station("SYSOP", ""),
+                    urf::test_util::station("SYSOP", ""),
                     "Housekeeping"
                 ),
                 (
                     message::Type::Bulletin,
                     "N7LEM".into(),
-                    crate::test_util::station("WP", "W1AW"),
+                    urf::test_util::station("WP", "W1AW"),
                     "WP Update"
                 ),
                 (
                     message::Type::Bulletin,
                     "N7LEM".into(),
-                    crate::test_util::station("WP", "VK2DOT"),
+                    urf::test_util::station("WP", "VK2DOT"),
                     "WP Update"
                 ),
             ],
             "the report to the sysop, then one bulletin per address"
         );
-        let date = crate::types::time::utc(Timestamp::constant(1_700_000_000, 0), "%y%m%d");
+        let date = urf::types::time::utc(Timestamp::constant(1_700_000_000, 0), "%y%m%d");
         assert_eq!(
             messages.read_body(headers[1].id).unwrap(),
             format!("On {date} VK2DOT/U @ W1AW zip 98101 Dan Seattle\r\n")

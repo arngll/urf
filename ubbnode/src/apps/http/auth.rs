@@ -8,9 +8,9 @@ use axum::http::header::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 
-use crate::apps::auth::AuthService;
-use crate::identity::Verified;
-use crate::types::station;
+use urf::auth::AuthService;
+use urf::identity::Verified;
+use urf::types::station;
 
 pub(crate) trait HasAuthContext {
     fn node_id(&self) -> &station::Id;
@@ -56,7 +56,7 @@ pub(crate) fn unauthorized_response(realm: &str, node_id: &station::Id) -> Respo
 pub(crate) struct SysopAuth {
     pub node_id: station::Id,
     /// Who proved the sysop password.
-    pub operator: crate::types::station::Callsign,
+    pub operator: urf::types::station::Callsign,
 }
 
 impl<S> FromRequestParts<S> for SysopAuth
@@ -74,7 +74,7 @@ where
             return Err(unauthorized_response("noded config", &node_id));
         };
         let named = if user.is_empty() { node_id.to_string() } else { user };
-        let Ok(operator) = crate::types::station::Callsign::new(&named) else {
+        let Ok(operator) = urf::types::station::Callsign::new(&named) else {
             return Err(unauthorized_response("noded config", &node_id));
         };
         match state.auth().verify_password(&operator, &password).await {
@@ -87,9 +87,10 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::identity::{Local, store};
-    use crate::test_util::password_hash;
-    use crate::test_util::who;
+    use urf::identity::Local;
+    use urf::identity::store;
+    use urf::test_util::password_hash;
+    use urf::test_util::who;
 
     #[derive(Clone)]
     struct Configured {
@@ -109,12 +110,12 @@ mod tests {
 
     async fn configured(password: &str) -> Configured {
         let local = Local::new(store::Handle::in_memory());
-        let auth = AuthService::new(crate::apps::auth::Config::for_tests(), local);
+        let auth = AuthService::new(urf::auth::Config::for_tests(), local);
         if !password.is_empty() {
             auth.set_password(&password_hash(), &who("N7LEM"), password).await.unwrap();
-            auth.grant(&who("N7LEM"), crate::identity::Role::Sysop).unwrap();
+            auth.grant(&who("N7LEM"), urf::identity::Role::Sysop).unwrap();
         }
-        Configured { auth, id: crate::test_util::test_call() }
+        Configured { auth, id: urf::test_util::test_call() }
     }
 
     async fn sysop_status(configured: &Configured, authorization: Option<&str>) -> StatusCode {

@@ -248,7 +248,7 @@ mod tests {
     use super::*;
     use crate::apps::command::definitions::Value;
     use crate::apps::command::read::Arg;
-    use crate::types::station;
+    use urf::types::station;
 
     const OUTER: &str = r#"
 command "l*ist" returns="msglist" help="List" {
@@ -274,8 +274,8 @@ command "p*ick" returns="command" help="Pick" {
 "#;
 
     fn ids(v: &[u32]) -> Value {
-        Value::MsgList(crate::types::message::Selection::Ids(
-            v.iter().map(|n| crate::types::message::Id(*n)).collect(),
+        Value::MsgList(urf::types::message::Selection::Ids(
+            v.iter().map(|n| urf::types::message::Id(*n)).collect(),
         ))
     }
 

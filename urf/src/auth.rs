@@ -45,11 +45,7 @@ impl AuthService {
         &self.identity
     }
 
-    pub async fn verify_password(
-        &self,
-        operator: &station::Callsign,
-        password: &str,
-    ) -> Verified {
+    pub async fn verify_password(&self, operator: &station::Callsign, password: &str) -> Verified {
         self.identity.verify(operator, password).await.unwrap_or_else(|e| {
             log::warn!("verifying {operator}: {e}");
             Verified::Failed
@@ -124,19 +120,11 @@ impl AuthService {
         self.identity.set_flags(operator, flags)
     }
 
-    pub fn grant(
-        &self,
-        operator: &station::Callsign,
-        role: Role,
-    ) -> Result<(), identity::Error> {
+    pub fn grant(&self, operator: &station::Callsign, role: Role) -> Result<(), identity::Error> {
         self.identity.grant(operator, role)
     }
 
-    pub fn revoke(
-        &self,
-        operator: &station::Callsign,
-        role: Role,
-    ) -> Result<(), identity::Error> {
+    pub fn revoke(&self, operator: &station::Callsign, role: Role) -> Result<(), identity::Error> {
         self.identity.revoke(operator, role)
     }
     pub fn node_id(&self) -> &station::Id {

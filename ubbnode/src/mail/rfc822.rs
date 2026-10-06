@@ -12,8 +12,8 @@ use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::take_while;
 
-use crate::types::message;
-use crate::types::station;
+use urf::types::message;
+use urf::types::station;
 
 pub(crate) fn address(call: &str, node_id: &station::Id) -> String {
     format!("{}@{}", call.to_ascii_lowercase(), node_id.to_string().to_ascii_lowercase())
@@ -164,7 +164,7 @@ mod tests {
     }
 
     fn header() -> message::Header {
-        let mut header = crate::test_util::header(
+        let mut header = urf::test_util::header(
             42,
             message::Type::Personal,
             "VK2DOT",

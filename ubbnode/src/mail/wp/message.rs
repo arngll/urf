@@ -13,7 +13,11 @@ use winnow::combinator::{opt, preceded};
 use winnow::prelude::*;
 use winnow::token::{rest, take_while};
 
-use crate::types::{message, station, wp};
+use crate::types::wp;
+
+use urf::types::message;
+
+use urf::types::station;
 
 /// A single entry parsed from a WP update message.
 #[derive(Debug, Clone, PartialEq)]

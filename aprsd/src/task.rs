@@ -7,13 +7,13 @@
 
 use std::time::Duration;
 
+use aprsd::engine::{Action, Engine};
+use aprsd::station::Station;
+use packet_api::packet_client::PacketClient;
 use tokio::sync::{mpsc, oneshot};
 use tokio_stream::StreamExt;
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Channel;
-use aprsd::engine::{Action, Engine};
-use aprsd::station::Station;
-use packet_api::packet_client::PacketClient;
 
 const COMMANDS: usize = 64;
 
@@ -249,7 +249,10 @@ mod tests {
     #[test]
     fn a_callsign_with_or_without_an_ssid_is_a_station_and_other_text_is_not() {
         assert_eq!(wire("N7LEM"), Some(packet_api::Station { callsign: "N7LEM".into(), ssid: 0 }));
-        assert_eq!(wire("N7LEM-9"), Some(packet_api::Station { callsign: "N7LEM".into(), ssid: 9 }));
+        assert_eq!(
+            wire("N7LEM-9"),
+            Some(packet_api::Station { callsign: "N7LEM".into(), ssid: 9 })
+        );
         for text in ["", "N7LEM-16", "n7lem", "TOOLONG1", "WIDE1-1-1"] {
             assert_eq!(wire(text), None, "{text}");
         }

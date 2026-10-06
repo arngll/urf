@@ -11,14 +11,17 @@ use std::path::Path;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::mail::wp::logic;
-use crate::types::{message, station, wp};
+use crate::types::wp;
 use rusqlite::{Connection, OptionalExtension, params};
+use urf::types::message;
+use urf::types::station;
 
 use crate::store::Query;
-use crate::store::error::{StoreError, corrupt};
+use urf::store::error::StoreError;
+use urf::store::error::corrupt;
 
-use crate::store::actor::DbActor;
-use crate::store::schema;
+use urf::store::actor::DbActor;
+use urf::store::schema;
 
 /// Handle to the SQLite WP store.
 #[derive(Clone)]

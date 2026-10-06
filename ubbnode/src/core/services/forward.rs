@@ -8,14 +8,18 @@
 
 use tokio::sync::{mpsc, oneshot};
 
+use crate::mail::Delivery;
+use crate::mail::HousekeepingResult;
+use crate::mail::Rejection;
 use crate::mail::engine::Partner;
-use crate::mail::fbb::proposal::{Disposition, Proposal};
+use crate::mail::fbb::proposal::Disposition;
+use crate::mail::fbb::proposal::Proposal;
 use crate::mail::fbb::sid::Offer;
 use crate::mail::session::TxEntry;
-use crate::mail::{Delivery, HousekeepingResult, Rejection};
-use crate::store::StoreError;
 use crate::types::fwd_history::Outcome;
-use crate::types::{message, station};
+use urf::store::StoreError;
+use urf::types::message;
+use urf::types::station;
 
 /// Channel capacity for forward commands.
 pub(crate) const FORWARD_CMD_CAPACITY: usize = 64;
@@ -334,7 +338,7 @@ mod tests {
         assert_eq!(ForwardError::Gone.to_string(), "forward task gone");
         assert_eq!(
             ForwardError::Rejected(Rejection::DuplicateBid(
-                crate::types::message::Bid::new("X").unwrap()
+                urf::types::message::Bid::new("X").unwrap()
             ))
             .to_string(),
             "forward: duplicate BID: X"

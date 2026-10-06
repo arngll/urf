@@ -17,13 +17,13 @@
 
 use std::collections::BTreeMap;
 
-use thiserror::Error;
 use packet_api::{
     Address, Ax25Endpoint, CircuitStatus, Destination, Endpoint, Established, Failed,
     FailureReason, HamAddress, ListenerStatus, MonitoredFrame, Neighbor, NetromEndpoint,
     PortsReply, Protocol, RoseEndpoint, RoutesReply, Station, StatusReply, X121, address, endpoint,
     message,
 };
+use thiserror::Error;
 
 use crate::events::Direction;
 use crate::monitor::MonitorFrame;

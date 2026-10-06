@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-//! The monitor, and the heard-stations updater that feeds noded's
-//! MHEARD store from it.
+//! The heard-stations updater: it feeds noded's MHEARD store from
+//! the monitor.
 
-pub use urf::monitor::*;
+use urf::monitor::{Decoder, MonitorFrame};
 
 use urf::events::Direction;
 
@@ -14,7 +14,12 @@ pub fn spawn_mheard_updater(
     mheard: crate::store::mheard::Handle,
     cancel: tokio_util::sync::CancellationToken,
 ) {
-    urf::monitor::subscribe(monitor_tx, "heard-stations", cancel, ToHeard(mheard, Decoder::default()));
+    urf::monitor::subscribe(
+        monitor_tx,
+        "heard-stations",
+        cancel,
+        ToHeard(mheard, Decoder::default()),
+    );
 }
 
 struct ToHeard(crate::store::mheard::Handle, Decoder);
@@ -46,4 +51,3 @@ fn heard(decoder: &mut Decoder, frame: &MonitorFrame) -> Option<crate::types::mh
         locator: None,
     })
 }
-

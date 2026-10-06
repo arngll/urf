@@ -15,10 +15,10 @@ use tokio_util::sync::CancellationToken;
 
 use super::{CIRCUIT_QUEUE, Offer};
 use urf::auth::AuthService;
+use urf::circuit::{Circuit, Received, Sender, pair, pump};
+use urf::identity::Verified;
 use urf::serve;
 use urf::transport::Protocol;
-use urf::identity::Verified;
-use urf::circuit::{Circuit, Received, Sender, pair, pump};
 use urf::types::station;
 
 #[derive(Debug, thiserror::Error)]

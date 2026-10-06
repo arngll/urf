@@ -122,7 +122,7 @@ services {{
 /// Spawn noded, keeping what it logs for the diagnosis of a failure.
 fn spawn_noded(config: &Path) -> ChildGuard {
     testkit::process::spawn_with(
-        Path::new(env!("CARGO_BIN_EXE_noded")),
+        Path::new(env!("CARGO_BIN_EXE_ubbnode")),
         &[config.to_str().expect("a path in UTF-8")],
         &config.with_extension("log"),
         &[],
@@ -219,7 +219,7 @@ impl Stations {
                 socket.display()
             ),
         );
-        let usrv = Path::new(env!("CARGO_BIN_EXE_noded")).with_file_name("sessiond");
+        let usrv = Path::new(env!("CARGO_BIN_EXE_ubbnode")).with_file_name("sessiond");
         let log = self.dir.path().join(format!("usrv-{name}.log"));
         self.children.push(spawn(&usrv, &[config.to_str().unwrap()], &log));
         wait_for_socket(&format!("usrv {callsign}"), &socket, Duration::from_secs(10));

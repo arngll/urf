@@ -14,17 +14,32 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 
-use crate::mail::fbb::proposal::{self, Disposition, Kind, Proposal};
+use crate::mail::fbb::proposal;
+
+use crate::mail::fbb::proposal::Disposition;
+
+use crate::mail::fbb::proposal::Kind;
+
+use crate::mail::Attachment;
+use crate::mail::Delivery;
+use crate::mail::fbb::proposal::Proposal;
 use crate::mail::filters;
-use crate::mail::housekeeping::{self, HousekeepingConfig, HousekeepingResult};
+use crate::mail::housekeeping;
+use crate::mail::housekeeping::HousekeepingConfig;
+use crate::mail::housekeeping::HousekeepingResult;
 use crate::mail::r_line;
 use crate::mail::routing;
 use crate::mail::session::TxEntry;
 use crate::mail::sysop::Hold;
-use crate::mail::{Attachment, Delivery};
-use crate::store::{StoreError, message as message_store, profile, wp};
-use crate::types::config::{FilterResult, ForwardRemoteConfig, MailFilterConfig};
-use crate::types::{message, station};
+use crate::store::message as message_store;
+use crate::store::profile;
+use crate::store::wp;
+use urf::store::StoreError;
+use urf::types::config::FilterResult;
+use urf::types::config::ForwardRemoteConfig;
+use urf::types::config::MailFilterConfig;
+use urf::types::message;
+use urf::types::station;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Rejection {
@@ -96,7 +111,7 @@ impl ForwardEngine {
             local,
             bbs,
             horizon: {
-                let lifetimes = crate::types::config::Lifetimes::default();
+                let lifetimes = urf::types::config::Lifetimes::default();
                 r_line::Horizon::of(lifetimes.bid, lifetimes.max_age)
             },
             partners,
@@ -106,7 +121,7 @@ impl ForwardEngine {
         }
     }
 
-    pub fn from_station_config(config: &crate::types::station::Config, local: station::Id) -> Self {
+    pub fn from_station_config(config: &urf::types::station::Config, local: station::Id) -> Self {
         match config.mail() {
             Some(mail) => Self {
                 filters: mail.filters.clone(),

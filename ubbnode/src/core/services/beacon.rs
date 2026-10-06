@@ -7,9 +7,9 @@ use std::sync::Arc;
 use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
-use crate::core::transport::Connector;
-use crate::types::config::services::BeaconConfig;
-use crate::types::station;
+use urf::transport::Connector;
+use urf::types::config::services::BeaconConfig;
+use urf::types::station;
 
 pub fn spawn(
     beacons: &[BeaconConfig],
@@ -37,7 +37,7 @@ async fn run(
             () = cancel.cancelled() => return,
             _ = tick.tick() => {}
         }
-        let ports = crate::core::transport::sending_ports(&connector.ports(), &beacon.ports);
+        let ports = urf::transport::sending_ports(&connector.ports(), &beacon.ports);
         if ports.is_empty() {
             log::debug!("beacon {}: no port to send on", beacon.name);
         }
@@ -62,9 +62,9 @@ async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::transport::Unattached;
-    use crate::types::port;
     use std::collections::BTreeMap;
+    use urf::transport::Unattached;
+    use urf::types::port;
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
@@ -82,12 +82,12 @@ mod tests {
         }
     }
 
-    fn ports() -> BTreeMap<port::Num, crate::core::transport::Port> {
+    fn ports() -> BTreeMap<port::Num, urf::transport::Port> {
         let port = |num: u16, name: &str| {
             let num = port::Num::new(num).unwrap();
             (
                 num,
-                crate::core::transport::Port {
+                urf::transport::Port {
                     num,
                     name: name.into(),
                     station: None,
@@ -103,7 +103,7 @@ mod tests {
     fn a_beacon_goes_out_on_the_ports_it_names_that_the_engine_offers() {
         let names = |wanted: &[&str]| {
             let wanted: Vec<port::Name> = wanted.iter().map(|p| (*p).into()).collect();
-            crate::core::transport::sending_ports(&ports(), &wanted)
+            urf::transport::sending_ports(&ports(), &wanted)
         };
         assert_eq!(names(&["2m"]), vec![port::Name::from("2m")]);
         assert_eq!(names(&[]), vec![port::Name::from("2m"), port::Name::from("aprs")]);

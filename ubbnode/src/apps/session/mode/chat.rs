@@ -14,7 +14,7 @@
 use tokio::sync::mpsc;
 
 use crate::apps::session::State;
-use crate::apps::tty::Tty;
+use urf::tty::Tty;
 
 use super::{Leave, Mode};
 use async_trait::async_trait;
@@ -130,7 +130,7 @@ impl Mode for ChatMode {
 #[cfg(test)]
 mod tests {
 
-    use crate::types::station;
+    use urf::types::station;
 
     use super::*;
 

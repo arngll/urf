@@ -22,9 +22,20 @@ use rand::rngs::StdRng;
 use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
 
-use crate::apps::bbs::controller::{Attached, Bbs, KillResult, Outgoing, Read, SendResult};
-use crate::store::StoreError;
-use crate::types::{message, station};
+use crate::apps::bbs::controller::Attached;
+
+use crate::apps::bbs::controller::Bbs;
+
+use crate::apps::bbs::controller::KillResult;
+
+use crate::apps::bbs::controller::Outgoing;
+
+use crate::apps::bbs::controller::Read;
+
+use crate::apps::bbs::controller::SendResult;
+use urf::store::StoreError;
+use urf::types::message;
+use urf::types::station;
 
 use super::pages;
 use super::session::SessionStore;
@@ -62,13 +73,13 @@ impl IntoResponse for Error {
 /// Shared application state for webmail routes.
 #[derive(Clone)]
 struct WebMailState {
-    clock: crate::types::time::Clock,
+    clock: urf::types::time::Clock,
     node_id: station::Id,
     data_dir: std::path::PathBuf,
     messages: crate::store::message::Handle,
     profiles: crate::store::profile::Handle,
     wp: crate::store::wp::Handle,
-    auth: crate::apps::auth::AuthService,
+    auth: urf::auth::AuthService,
     bbs: Option<(crate::core::services::forward::ForwardHandle, crate::mail::BbsConfig)>,
     sessions: Arc<Mutex<SessionStore>>,
     secure: bool,
@@ -241,11 +252,11 @@ async fn handle_login_submit(
     }
 
     // Verify credentials via the unified auth service.
-    let Ok(operator) = crate::types::station::Callsign::new(call) else {
+    let Ok(operator) = urf::types::station::Callsign::new(call) else {
         return pages::page_login(node_id, Some("Invalid callsign or password")).into_response();
     };
     match state.auth.verify_password(&operator, &password).await {
-        crate::identity::Verified::Authenticated { sysop } => {
+        urf::identity::Verified::Authenticated { sysop } => {
             let proven = if sysop { Proven::Sysop } else { Proven::Callsign };
             let session_key = if let Ok(mut store) = state.sessions.lock() {
                 store.expire();
@@ -257,10 +268,10 @@ async fn handle_login_submit(
             let jar = jar.add(session_cookie(&state, session_key));
             (jar, Redirect::to("/webmail/list")).into_response()
         }
-        crate::identity::Verified::Disabled => {
+        urf::identity::Verified::Disabled => {
             pages::page_login(node_id, Some("Account is disabled")).into_response()
         }
-        crate::identity::Verified::Failed => {
+        urf::identity::Verified::Failed => {
             pages::page_login(node_id, Some("Invalid callsign or password")).into_response()
         }
     }

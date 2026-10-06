@@ -22,11 +22,12 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use maud::{PreEscaped, html};
 
-use crate::types::station;
+use urf::types::station;
 
 use super::HttpState;
 use super::auth::SysopAuth;
-use crate::apps::{session, tty};
+use crate::apps::session;
+use urf::tty;
 
 /// Build the WebSocket terminal sub-router.
 pub(crate) fn router(state: HttpState) -> Router {
@@ -248,7 +249,7 @@ mod tests {
 
     #[test]
     fn client_html_contains_websocket_elements() {
-        let markup = client_html(&crate::test_util::test_call()).into_string();
+        let markup = client_html(&urf::test_util::test_call()).into_string();
         assert!(markup.contains("N7LEM - Web Terminal"), "title should contain node ID");
         assert!(markup.contains("id=\"output\""), "should have output div");
         assert!(markup.contains("id=\"cmd\""), "should have command input");

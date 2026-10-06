@@ -5,16 +5,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
-use tokio::sync::mpsc;
-use tokio_stream::wrappers::ReceiverStream;
-use tokio_util::sync::CancellationToken;
 use packet_api::packet_client::PacketClient;
 use packet_api::{
     FromEngine, Inbound, ListenRequest, PortsRequest, Protocol, Socket, SshListen, Station,
     StatusRequest, Take, TelnetListen, from_engine, inbound, listen_request,
 };
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::sync::mpsc;
+use tokio_stream::wrappers::ReceiverStream;
+use tokio_util::sync::CancellationToken;
 
 use super::{Service, serve};
 use urf::auth::{AuthService, Config};
@@ -48,9 +48,8 @@ impl Serving {
     }
 
     fn client(&self) -> Client {
-        let channel = urf::engine::dial(&urf::types::config::tnc::Address::Unix(
-            self.socket.clone(),
-        ));
+        let channel =
+            urf::engine::dial(&urf::types::config::tnc::Address::Unix(self.socket.clone()));
         PacketClient::new(channel)
     }
 }
@@ -70,7 +69,9 @@ fn free_address() -> String {
 
 fn socket(address: impl ToString) -> Option<packet_api::Address> {
     Some(packet_api::Address {
-        address: Some(packet_api::address::Address::Socket(Socket { address: address.to_string() })),
+        address: Some(packet_api::address::Address::Socket(Socket {
+            address: address.to_string(),
+        })),
     })
 }
 

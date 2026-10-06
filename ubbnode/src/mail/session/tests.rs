@@ -3,7 +3,8 @@
 use super::*;
 use crate::mail::fbb::b2;
 use crate::mail::fbb::lzhuf;
-use crate::mail::fbb::proposal::{Kind, Message};
+use crate::mail::fbb::proposal::Kind;
+use crate::mail::fbb::proposal::Message;
 
 fn fbb() -> SidFlags {
     sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap()
@@ -20,8 +21,8 @@ fn their_proposal(bid: &str, size: usize) -> Vec<String> {
         msg_type: message::Type::Personal,
         from: "VK2DOT".into(),
         to: "N7LEM".into(),
-        at_bbs: crate::types::message::At::new("NOAM"),
-        bid: crate::types::message::Bid::new(bid).unwrap(),
+        at_bbs: urf::types::message::At::new("NOAM"),
+        bid: urf::types::message::Bid::new(bid).unwrap(),
         size,
     });
     let (lines, trailer) = proposal::encode_proposals(&[proposal]);
@@ -93,8 +94,8 @@ fn make_tx_entry(msg_id: message::Id, to: &str, bid: &str, body: &[u8]) -> TxEnt
             msg_type: message::Type::Personal,
             from: "N7LEM".into(),
             to: to.into(),
-            at_bbs: crate::types::message::At::new("NOAM"),
-            bid: crate::types::message::Bid::new(bid).unwrap(),
+            at_bbs: urf::types::message::At::new("NOAM"),
+            bid: urf::types::message::Bid::new(bid).unwrap(),
             size: body.len(),
         },
         msg_id,
@@ -147,7 +148,7 @@ fn expect_done(transition: Transition, end: End) {
 }
 
 fn w1aw() -> ForwardRemoteConfig {
-    ForwardRemoteConfig::new(crate::types::station::Id::parse("W1AW").unwrap())
+    ForwardRemoteConfig::new(urf::types::station::Id::parse("W1AW").unwrap())
 }
 
 fn partner() -> ForwardRemoteConfig {
@@ -345,8 +346,8 @@ fn the_last_reverse_body_hands_the_turn_back_with_ff() {
             FwdAction::StoreMessage(Delivery {
                 msg_type: message::Type::Personal,
                 from: "VK2DOT".into(),
-                dst: crate::test_util::station("N7LEM", "NOAM"),
-                bid: crate::types::message::Bid::new("BID456"),
+                dst: urf::test_util::station("N7LEM", "NOAM"),
+                bid: urf::types::message::Bid::new("BID456"),
                 subject: "BID456".into(),
                 body: bytes::Bytes::from_static(b"Hello world"),
                 attachments: vec![],
@@ -461,7 +462,7 @@ fn b2_receive_fc_proposal() {
             assert_eq!(
                 rp.rx_proposals[0],
                 Proposal::Encapsulated {
-                    bid: crate::types::message::Bid::new("BID_REMOTE").unwrap(),
+                    bid: urf::types::message::Bid::new("BID_REMOTE").unwrap(),
                     size: 5000,
                     compressed_size: 1234
                 }
@@ -490,7 +491,7 @@ fn b2_receive_decompress_and_extract() {
         date: Timestamp::from_second(1_700_000_000).unwrap(),
         msg_type: message::Type::Personal,
         from: "W1AW".into(),
-        to: crate::test_util::station("N7LEM", ""),
+        to: urf::test_util::station("N7LEM", ""),
         subject: "Test B2 Message".into(),
         mbo: "RELAY".into(),
         body: b"Hello".to_vec(),
@@ -526,14 +527,14 @@ fn a_b2_message_keeps_the_bbs_it_is_addressed_to() {
         msg_type: message::Type::Personal,
         from: "KD8XYZ".into(),
         to: "KD8QQQ".into(),
-        at_bbs: crate::types::message::At::new("AB8PB"),
-        bid: crate::types::message::Bid::new("1_AB8PA").unwrap(),
+        at_bbs: urf::types::message::At::new("AB8PB"),
+        bid: urf::types::message::Bid::new("1_AB8PA").unwrap(),
         size: 5,
     };
     let when = Timestamp::from_second(1_700_000_000).unwrap();
     let (proposed, wire) = Bodies::B2.pack(sending, when, "Hi", b"Hello").unwrap();
     let delivery = Bodies::B2.unpack(&proposed, "Hi".into(), &wire).unwrap();
-    assert_eq!(delivery.dst, crate::test_util::station("KD8QQQ", "AB8PB"));
+    assert_eq!(delivery.dst, urf::test_util::station("KD8QQQ", "AB8PB"));
 }
 
 #[test]
@@ -562,8 +563,8 @@ fn a_received_body_is_the_proposals_message_with_the_title_as_its_subject() {
         FwdAction::StoreMessage(Delivery {
             msg_type: message::Type::Personal,
             from: "VK2DOT".into(),
-            dst: crate::test_util::station("N7LEM", "NOAM"),
-            bid: crate::types::message::Bid::new("BID456"),
+            dst: urf::test_util::station("N7LEM", "NOAM"),
+            bid: urf::types::message::Bid::new("BID456"),
             subject: "Fifth try".into(),
             body: bytes::Bytes::from_static(b"plain body"),
             attachments: Vec::new(),
@@ -586,8 +587,8 @@ fn stored(bid: &str, subject: &str, body: &[u8]) -> FwdAction {
     FwdAction::StoreMessage(Delivery {
         msg_type: message::Type::Personal,
         from: "VK2DOT".into(),
-        dst: crate::test_util::station("N7LEM", "NOAM"),
-        bid: crate::types::message::Bid::new(bid),
+        dst: urf::test_util::station("N7LEM", "NOAM"),
+        bid: urf::types::message::Bid::new(bid),
         subject: subject.into(),
         body: bytes::Bytes::copy_from_slice(body),
         attachments: Vec::new(),
@@ -1588,8 +1589,8 @@ fn didadit_fallback_no_flag() {
 
 fn mbl_partner(ctrl_z: bool) -> ForwardRemoteConfig {
     ForwardRemoteConfig {
-        forwarding: crate::types::config::Forwarding::Mbl { ctrl_z },
-        ..ForwardRemoteConfig::new(crate::types::station::Id::parse("W1AW").unwrap())
+        forwarding: urf::types::config::Forwarding::Mbl { ctrl_z },
+        ..ForwardRemoteConfig::new(urf::types::station::Id::parse("W1AW").unwrap())
     }
 }
 

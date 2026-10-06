@@ -19,16 +19,25 @@ use std::collections::VecDeque;
 use jiff::Timestamp;
 
 use crate::mail::Delivery;
-use crate::mail::fbb::bodies::{self, Bodies};
+use crate::mail::fbb::bodies;
+use crate::mail::fbb::bodies::Bodies;
 use crate::mail::fbb::lzhuf;
-use crate::mail::fbb::proposal::{self, Checksum, Disposition, Proposal};
-use crate::mail::fbb::sid::{self, SidFlags};
+use crate::mail::fbb::proposal;
+use crate::mail::fbb::proposal::Checksum;
+use crate::mail::fbb::proposal::Disposition;
+use crate::mail::fbb::proposal::Proposal;
+use crate::mail::fbb::sid;
+use crate::mail::fbb::sid::SidFlags;
 
 use crate::mail::fbb::transfer;
-use crate::protocol::didadit::block::{InfoFields, TooLarge};
-use crate::protocol::didadit::session::{Action as DidaditAction, DidaditSession};
-use crate::types::config::{DEFAULT_MAX_FBB_BLOCK_SIZE, ForwardRemoteConfig, Forwarding};
-use crate::types::message;
+use crate::protocol::didadit::block::InfoFields;
+use crate::protocol::didadit::block::TooLarge;
+use crate::protocol::didadit::session::Action as DidaditAction;
+use crate::protocol::didadit::session::DidaditSession;
+use urf::types::config::DEFAULT_MAX_FBB_BLOCK_SIZE;
+use urf::types::config::ForwardRemoteConfig;
+use urf::types::config::Forwarding;
+use urf::types::message;
 
 // ---------------------------------------------------------------------------
 // Actions & TX entry (unchanged)

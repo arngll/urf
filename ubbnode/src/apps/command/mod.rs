@@ -15,9 +15,14 @@ pub(crate) mod eval;
 pub(crate) mod macros;
 pub(crate) mod read;
 
-use crate::types::netrom::{self, routing};
-use crate::types::{fwd_history, message, port, station};
+use urf::types::netrom;
+
+use crate::types::fwd_history;
 use jiff::Timestamp;
+use urf::types::message;
+use urf::types::netrom::routing;
+use urf::types::port;
+use urf::types::station;
 
 // ── Query data types ─────────────────────────────────────────────────
 
@@ -37,7 +42,7 @@ pub(crate) struct InfoData {
     /// Node station identity.
     pub node_id: station::Id,
     /// Node alias.
-    pub alias: Option<crate::types::netrom::Alias>,
+    pub alias: Option<urf::types::netrom::Alias>,
     /// Sysop-configured info message.
     pub info_msg: String,
     /// Number of active L4 sessions.
@@ -171,13 +176,9 @@ pub(crate) enum EngineState {
     OutOfReach(String),
 }
 
-impl From<Result<&crate::core::transport::Status, &crate::core::transport::EngineError>>
-    for EngineState
-{
-    fn from(
-        status: Result<&crate::core::transport::Status, &crate::core::transport::EngineError>,
-    ) -> Self {
-        use crate::core::transport::EngineError;
+impl From<Result<&urf::transport::Status, &urf::transport::EngineError>> for EngineState {
+    fn from(status: Result<&urf::transport::Status, &urf::transport::EngineError>) -> Self {
+        use urf::transport::EngineError;
         match status {
             Ok(status) => Self::Attached {
                 listeners: status.listeners.len(),
@@ -207,7 +208,7 @@ pub(crate) struct DumpData {
     /// Node station identity.
     pub node_id: station::Id,
     /// Node alias.
-    pub alias: Option<crate::types::netrom::Alias>,
+    pub alias: Option<urf::types::netrom::Alias>,
     /// Active session count.
     pub session_count: usize,
     /// Monitor log entry count.
@@ -268,7 +269,7 @@ pub(crate) struct RoutesData {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LinksData {
     pub now: Timestamp,
-    pub circuits: Vec<crate::core::transport::CircuitStatus>,
+    pub circuits: Vec<urf::transport::CircuitStatus>,
 }
 
 /// Node-global CTEXT.

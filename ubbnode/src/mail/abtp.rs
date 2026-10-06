@@ -12,10 +12,14 @@ use bytes::Bytes;
 
 use crate::mail::Delivery;
 use crate::mail::session::TxEntry;
-use crate::protocol::abtp::frame::{Direction, TransferType};
-use crate::protocol::abtp::session::{self, AbtpSession, Action, Transfer};
-use crate::types::abtp::Key;
-use crate::types::message;
+use crate::protocol::abtp::frame::Direction;
+use crate::protocol::abtp::frame::TransferType;
+use crate::protocol::abtp::session;
+use crate::protocol::abtp::session::AbtpSession;
+use crate::protocol::abtp::session::Action;
+use crate::protocol::abtp::session::Transfer;
+use urf::types::abtp::Key;
+use urf::types::message;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Envelope {
@@ -328,8 +332,10 @@ mod tests {
     use super::inbound;
     use super::outbound;
     use super::*;
-    use crate::mail::fbb::proposal::{self, Kind};
-    use crate::protocol::abtp::frame::{Frame, Kind as FrameKind};
+    use crate::mail::fbb::proposal;
+    use crate::mail::fbb::proposal::Kind;
+    use crate::protocol::abtp::frame::Frame;
+    use crate::protocol::abtp::frame::Kind as FrameKind;
     use crate::protocol::abtp::session::State;
     use jiff::Timestamp;
 
@@ -344,8 +350,8 @@ mod tests {
                 msg_type: message::Type::Personal,
                 from: "N7LEM".into(),
                 to: "VK2DOT".into(),
-                at_bbs: crate::types::message::At::new("NOAM"),
-                bid: crate::types::message::Bid::new(bid).unwrap(),
+                at_bbs: urf::types::message::At::new("NOAM"),
+                bid: urf::types::message::Bid::new(bid).unwrap(),
                 size: body.len(),
             },
             msg_id: message::Id(id),
@@ -359,8 +365,8 @@ mod tests {
         Envelope {
             from: "N7LEM".into(),
             to: "VK2DOT".into(),
-            at: crate::types::message::At::new("NOAM"),
-            bid: crate::types::message::Bid::new("12345_N7LEM"),
+            at: urf::types::message::At::new("NOAM"),
+            bid: urf::types::message::Bid::new("12345_N7LEM"),
             subject: "Test message".into(),
             msg_type: message::Type::Personal,
         }

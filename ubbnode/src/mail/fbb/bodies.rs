@@ -3,10 +3,13 @@
 use bytes::Bytes;
 use jiff::Timestamp;
 
+use crate::mail::Attachment;
+use crate::mail::Delivery;
 use crate::mail::fbb::b2;
-use crate::mail::fbb::lzhuf::{self, Framing};
-use crate::mail::fbb::proposal::{self, Proposal};
-use crate::mail::{Attachment, Delivery};
+use crate::mail::fbb::lzhuf;
+use crate::mail::fbb::lzhuf::Framing;
+use crate::mail::fbb::proposal;
+use crate::mail::fbb::proposal::Proposal;
 
 const LIMIT: usize = 10 * 1024 * 1024;
 

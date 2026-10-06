@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use crate::types::time::Clock;
+use urf::types::time::Clock;
 
 use super::protocol::{Change, Channel, Host, Name, User};
 use super::types::{DEFAULT, Id, Member, Say};

@@ -12,7 +12,6 @@ pub(crate) mod delivery;
 pub(crate) mod engine;
 pub mod fbb;
 pub(crate) mod filters;
-pub use urf::types::ha;
 pub(crate) mod housekeeping;
 pub(crate) mod r_line;
 pub(crate) mod rfc822;
