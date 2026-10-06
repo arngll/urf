@@ -337,7 +337,7 @@ pub struct StationConfig {
     /// The Maidenhead locator.
     pub locator: String,
     pub position: Option<Position>,
-    pub password_hash: crate::identity::Params,
+    pub password_hash: argon2::Params,
 }
 
 impl StationConfig {
@@ -348,7 +348,7 @@ impl StationConfig {
             info: String::new(),
             locator: String::new(),
             position: None,
-            password_hash: crate::identity::Params::DEFAULT,
+            password_hash: argon2::Params::DEFAULT,
         }
     }
 }

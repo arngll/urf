@@ -22,16 +22,12 @@ use tokio::sync::mpsc;
 
 use lru::LruCache;
 
-use crate::apps::command::definitions::Definitions;
+use crate::command::definitions::Definitions;
 
-use crate::apps::command::definitions::Diagnostic;
+use crate::command::definitions::Diagnostic;
 
-use crate::apps::command::definitions::Invocation;
+use crate::command::definitions::Invocation;
 
-use crate::apps::command::definitions::ValueType;
-use crate::apps::command::eval::Bound;
-use crate::apps::command::eval::Reads;
-use crate::apps::command::eval::Signature;
 use crate::chat::message::Message;
 use crate::chat::message::MessageBody;
 use crate::chat::message::Topic;
@@ -41,6 +37,10 @@ use crate::chat::protocol::FrameType;
 use crate::chat::protocol::LinkMessage;
 use crate::chat::protocol::Outbound;
 use crate::chat::types::*;
+use crate::command::definitions::ValueType;
+use crate::command::eval::Bound;
+use crate::command::eval::Reads;
+use crate::command::eval::Signature;
 use urf::types::config::services::Address;
 use urf::types::netrom;
 use urf::types::station;

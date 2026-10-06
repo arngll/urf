@@ -43,7 +43,7 @@ use tokio_util::sync::CancellationToken;
 use crate::backoff::Backoff;
 use crate::circuit::{Circuit, Sender};
 use crate::monitor::MonitorFrame;
-use crate::session::{self, Destinations};
+use crate::session::Destinations;
 use crate::transport::{self, CircuitId, Connector, Datagram, Endpoint, EngineError};
 use crate::types::{config, netrom, port, station};
 
@@ -411,7 +411,7 @@ pub struct Attached {
     /// What the last `Ports` call returned.
     ports: Arc<RwLock<BTreeMap<port::Num, transport::Port>>>,
     /// Where [`Connector::listen`] hands the router to the task.
-    router: watch::Sender<Option<Arc<dyn session::Router>>>,
+    router: watch::Sender<Option<Arc<dyn transport::Router>>>,
     /// Ends the task when this handle is dropped.
     _detached: tokio_util::sync::DropGuard,
 }
@@ -543,7 +543,7 @@ impl Connector for Attached {
             .map_err(|status| EngineError::Failed(status.message().to_owned()))
     }
 
-    fn listen(&self, router: Arc<dyn session::Router>) {
+    fn listen(&self, router: Arc<dyn transport::Router>) {
         // The task outlives every caller, so it is always there to
         // receive this.
         let _ = self.router.send(Some(router));
@@ -565,7 +565,7 @@ async fn run(
     listeners: Listeners,
     feeds: Feeds,
     ports: Arc<RwLock<BTreeMap<port::Num, transport::Port>>>,
-    mut router: watch::Receiver<Option<Arc<dyn session::Router>>>,
+    mut router: watch::Receiver<Option<Arc<dyn transport::Router>>>,
     detached: CancellationToken,
 ) {
     let mut backoff = Backoff::new(FIRST_RETRY, LONGEST_RETRY);
@@ -596,7 +596,7 @@ async fn attach(
     listeners: &Listeners,
     feeds: &Feeds,
     ports: &RwLock<BTreeMap<port::Num, transport::Port>>,
-    router: &mut watch::Receiver<Option<Arc<dyn session::Router>>>,
+    router: &mut watch::Receiver<Option<Arc<dyn transport::Router>>>,
     backoff: &mut Backoff,
 ) -> Result<(), Box<tonic::Status>> {
     let reply = sessions.ports(PortsRequest {}).await.map_err(Box::new)?;
@@ -644,7 +644,7 @@ async fn answer(
     sessions: &mut Interface,
     requests: Vec<Wanted>,
     watching: &mut JoinSet<Result<Watch, Box<tonic::Status>>>,
-    router: &Arc<dyn session::Router>,
+    router: &Arc<dyn transport::Router>,
     registered: &mut Vec<u64>,
 ) -> Result<(), Box<tonic::Status>> {
     let mut accepts = JoinSet::new();
@@ -715,8 +715,8 @@ enum Watch {
 }
 
 async fn wanted(
-    router: &mut watch::Receiver<Option<Arc<dyn session::Router>>>,
-) -> Option<Arc<dyn session::Router>> {
+    router: &mut watch::Receiver<Option<Arc<dyn transport::Router>>>,
+) -> Option<Arc<dyn transport::Router>> {
     loop {
         let current = router.borrow_and_update().clone();
         if let Some(router) = current {
@@ -868,12 +868,12 @@ async fn take(
 /// caller gets a disconnect instead of a session that has nobody to
 /// address.
 async fn arrived(
-    router: &Arc<dyn session::Router>,
+    router: &Arc<dyn transport::Router>,
     established: &Established,
     circuit: Circuit,
     service: Option<config::services::Name>,
 ) {
-    match session::Info::try_from(established) {
+    match transport::Info::try_from(established) {
         Ok(mut info) => {
             info.service = service;
             log::info!("{} called {}", info.remote, info.local);

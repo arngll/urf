@@ -5,12 +5,13 @@
 //! Uses [`DbActor`] to dispatch SQL operations on a
 //! dedicated thread.  The `do_*` helper functions contain the actual SQL logic.
 
+pub(crate) mod logic;
+
 use crate::store::column_usize;
 use std::path::Path;
 
 use jiff::{SignedDuration, Timestamp};
 
-use crate::mail::wp::logic;
 use crate::types::wp;
 use rusqlite::{Connection, OptionalExtension, params};
 use urf::types::message;

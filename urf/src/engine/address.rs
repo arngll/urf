@@ -27,7 +27,7 @@ use thiserror::Error;
 
 use crate::events::Direction;
 use crate::monitor::MonitorFrame;
-use crate::session::Info;
+use crate::transport::Info;
 use crate::transport::{self, CircuitId, Datagram, EngineError};
 use crate::types::netrom::{self, routing};
 use crate::types::{arngll, port, rose, station};

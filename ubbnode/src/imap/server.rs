@@ -1,0 +1,1057 @@
+// SPDX-License-Identifier: ISC
+
+//! IMAP4rev1 TCP server — async wiring for the `imap-next` state machine.
+//!
+//! Design: [services-config](/docs/design/services-config.md)
+
+use std::num::NonZeroU32;
+
+use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
+
+use crate::mail::rfc822;
+use imap_next::imap_types::IntoStatic;
+use imap_next::imap_types::command::CommandBody;
+use imap_next::imap_types::core::{IString, Literal, NString, QuotedChar, Vec1};
+use imap_next::imap_types::envelope::{Address, Envelope};
+use imap_next::imap_types::fetch::{
+    MacroOrMessageDataItemNames, MessageDataItem, MessageDataItemName,
+};
+use imap_next::imap_types::flag::{Flag, FlagFetch, FlagPerm, StoreResponse, StoreType};
+use imap_next::imap_types::mailbox::Mailbox;
+use imap_next::imap_types::response::{Capability, Code, Data, Greeting, Status};
+use imap_next::imap_types::sequence::{SeqOrUid, Sequence, SequenceSet};
+use imap_next::imap_types::status::{StatusDataItem, StatusDataItemName};
+use imap_next::server::{Event, Options, Server};
+use imap_next::stream::Stream;
+use urf::types::message;
+use urf::types::station;
+
+use urf::auth;
+use urf::serve;
+
+use super::session::{self, MailboxMessage, Session};
+
+/// Start the IMAP server as a background tokio task.
+pub async fn start_imap_server(
+    binding: serve::Binding,
+    auth: auth::AuthService,
+    node_id: station::Id,
+    messages: crate::store::message::Handle,
+) -> Result<JoinHandle<()>, std::io::Error> {
+    let serve::Binding { addr, cancel, tls } = binding;
+    let listener = TcpListener::bind(addr).await?;
+    let scheme = if tls.is_some() { "IMAPS" } else { "IMAP" };
+    log::info!("{scheme} server listening on {}", listener.local_addr().unwrap_or(addr));
+
+    Ok(serve::connections(listener, scheme, cancel, tls, move |stream, _addr| {
+        let auth = auth.clone();
+        let node_id = node_id.clone();
+        let messages = messages.clone();
+        async move {
+            let imap_stream = match stream {
+                tokio_util::either::Either::Left(tcp) => Stream::insecure(tcp),
+                tokio_util::either::Either::Right(secured) => {
+                    Stream::tls(tokio_rustls::TlsStream::Server(secured))
+                }
+            };
+            run_imap_session(imap_stream, &auth, &node_id, &messages).await
+        }
+    }))
+}
+
+#[derive(Debug, thiserror::Error)]
+enum Error {
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Imap(#[from] imap_next::stream::Error<imap_next::server::Error>),
+    #[error("greeting: {0}")]
+    Greeting(#[from] imap_next::imap_types::error::ValidationError),
+}
+
+async fn run_imap_session(
+    mut stream: Stream,
+    auth: &auth::AuthService,
+    node_id: &station::Id,
+    messages: &crate::store::message::Handle,
+) -> Result<(), Error> {
+    let greeting = Greeting::ok(None, &format!("{node_id} IMAP4rev1 ready"))?.into_static();
+    let mut conn = Connection {
+        clock: urf::types::time::Clock::system(),
+        server: Server::new(Options::default(), greeting),
+        session: Session::new(),
+        auth,
+        node_id,
+        messages,
+    };
+
+    // Drive the protocol until greeting is sent.
+    while !matches!(stream.next(&mut conn.server).await?, Event::GreetingSent { .. }) {}
+
+    // Command loop.
+    loop {
+        match stream.next(&mut conn.server).await? {
+            Event::CommandReceived { command } => {
+                let tag = command.tag;
+                match command.body {
+                    CommandBody::Capability => {
+                        conn.server
+                            .enqueue_data(Data::Capability(Vec1::from(Capability::Imap4Rev1)));
+                        enqueue_ok(&mut conn.server, tag, "CAPABILITY completed");
+                    }
+                    CommandBody::Noop => enqueue_ok(&mut conn.server, tag, "NOOP completed"),
+                    CommandBody::Logout => {
+                        conn.server
+                            .enqueue_status(Status::bye(None, "Server logging out").unwrap());
+                        enqueue_ok(&mut conn.server, tag, "LOGOUT completed");
+                        drain_and_close(&mut stream, &mut conn.server).await;
+                        return Ok(());
+                    }
+                    CommandBody::Login { username, password } => {
+                        conn.login(tag, username.as_ref(), password.declassify().as_ref()).await;
+                    }
+                    CommandBody::List { .. } | CommandBody::Lsub { .. } => conn.list(tag),
+                    CommandBody::Select { mailbox } | CommandBody::Examine { mailbox } => {
+                        conn.select(tag, &mailbox);
+                    }
+                    CommandBody::Fetch { sequence_set, macro_or_item_names, uid } => {
+                        conn.fetch(tag, &sequence_set, &macro_or_item_names, uid);
+                    }
+                    CommandBody::Search { uid, .. } => conn.search(tag, uid),
+                    CommandBody::Store { sequence_set, kind, response, flags, uid } => {
+                        conn.store(tag, &sequence_set, kind, response, &flags, uid);
+                    }
+                    CommandBody::Close => conn.close(tag),
+                    CommandBody::Expunge => conn.expunge(tag),
+                    CommandBody::Status { mailbox, item_names } => {
+                        conn.status(tag, mailbox, &item_names);
+                    }
+                    _ => enqueue_bad(&mut conn.server, tag, "Command not supported"),
+                }
+            }
+            Event::CommandAuthenticateReceived { command_authenticate } => {
+                let _ = conn.server.authenticate_finish(
+                    Status::no(Some(command_authenticate.tag), None, "Use LOGIN instead").unwrap(),
+                );
+            }
+            Event::IdleCommandReceived { tag } => {
+                let _ = conn
+                    .server
+                    .idle_reject(Status::no(Some(tag), None, "IDLE not supported").unwrap());
+            }
+            _ => {}
+        }
+    }
+}
+
+struct Connection<'a> {
+    clock: urf::types::time::Clock,
+    server: Server,
+    session: Session,
+    auth: &'a auth::AuthService,
+    node_id: &'a station::Id,
+    messages: &'a crate::store::message::Handle,
+}
+
+type Tag = imap_next::imap_types::core::Tag<'static>;
+
+impl Connection<'_> {
+    fn authenticated(&mut self, tag: &Tag) -> Option<station::Callsign> {
+        let operator = self.session.operator().cloned();
+        if operator.is_none() {
+            enqueue_bad(&mut self.server, tag.clone(), "Not authenticated");
+        }
+        operator
+    }
+
+    fn selected(&mut self, tag: &Tag) -> bool {
+        let selected = self.session.is_selected();
+        if !selected {
+            enqueue_bad(&mut self.server, tag.clone(), "No mailbox selected");
+        }
+        selected
+    }
+
+    async fn login(&mut self, tag: Tag, username: &[u8], password: &[u8]) {
+        if self.session.is_authenticated() {
+            enqueue_bad(&mut self.server, tag, "Already authenticated");
+            return;
+        }
+        let user = std::str::from_utf8(username).unwrap_or("");
+        let pass = std::str::from_utf8(password).unwrap_or("");
+        let operator = station::Callsign::new(user);
+        let accepted = match &operator {
+            Err(_) => false,
+            Ok(operator) => matches!(
+                self.auth.verify_password(operator, pass).await,
+                urf::identity::Verified::Authenticated { .. }
+            ),
+        };
+        if accepted {
+            log::info!("IMAP: auth success for {user}");
+            self.session.authenticate(operator.expect("accepted means parsed"));
+            enqueue_ok(&mut self.server, tag, "LOGIN completed");
+        } else {
+            log::info!("IMAP: auth failed for {user}");
+            enqueue_no(&mut self.server, tag, "LOGIN failed");
+        }
+    }
+
+    fn list(&mut self, tag: Tag) {
+        if self.authenticated(&tag).is_none() {
+            return;
+        }
+        match session::list_mailboxes(self.messages) {
+            Ok(mailboxes) => {
+                let delim = Some(QuotedChar::try_from('/').unwrap());
+                for mb in &mailboxes {
+                    let mbox = match mb {
+                        session::Mailbox::Inbox => Mailbox::Inbox,
+                        named => Mailbox::try_from(named.to_string()).unwrap_or(Mailbox::Inbox),
+                    };
+                    self.server.enqueue_data(Data::List {
+                        items: vec![],
+                        delimiter: delim,
+                        mailbox: mbox.into_static(),
+                    });
+                }
+                enqueue_ok(&mut self.server, tag, "LIST completed");
+            }
+            Err(e) => {
+                log::error!("IMAP LIST error: {e}");
+                enqueue_no(&mut self.server, tag, "LIST failed");
+            }
+        }
+    }
+
+    fn select(&mut self, tag: Tag, mailbox: &Mailbox<'_>) {
+        let Some(operator) = self.authenticated(&tag) else { return };
+        let Ok(name) = mailbox_name(mailbox).parse::<session::Mailbox>() else {
+            enqueue_no(&mut self.server, tag, "No such mailbox");
+            return;
+        };
+        let msgs = match session::load_mailbox(self.messages, &operator, &name) {
+            Ok(msgs) => msgs,
+            Err(e) => {
+                log::error!("IMAP SELECT error: {e}");
+                enqueue_no(&mut self.server, tag, "SELECT failed");
+                return;
+            }
+        };
+        let count = u32::try_from(msgs.len()).unwrap_or(u32::MAX);
+        let uid_next = session::uid_next(&msgs);
+        let unseen = session::first_unseen(&msgs);
+        self.session.select(name, msgs);
+
+        self.server.enqueue_data(Data::Exists(count));
+        self.server.enqueue_data(Data::Recent(0));
+        self.server.enqueue_data(Data::Flags(vec![Flag::Seen, Flag::Deleted]));
+        let mut codes = vec![
+            (Code::UidValidity(NonZeroU32::MIN), "UIDs valid"),
+            (Code::UidNext(uid_next), "Predicted next UID"),
+        ];
+        if let Some(unseen) = unseen {
+            codes.push((Code::Unseen(unseen), "Unseen messages"));
+        }
+        codes.push((
+            Code::PermanentFlags(vec![FlagPerm::Flag(Flag::Seen), FlagPerm::Flag(Flag::Deleted)]),
+            "Permanent flags",
+        ));
+        for (code, text) in codes {
+            self.server.enqueue_status(Status::ok(None, Some(code), text).unwrap());
+        }
+        enqueue_ok(&mut self.server, tag, "SELECT completed");
+    }
+
+    fn fetch(
+        &mut self,
+        tag: Tag,
+        sequence_set: &SequenceSet,
+        names: &MacroOrMessageDataItemNames<'_>,
+        uid: bool,
+    ) {
+        if !self.selected(&tag) {
+            return;
+        }
+        let Ok(item_names) = expand_fetch_items(names) else {
+            enqueue_bad(&mut self.server, tag, "FETCH item not supported");
+            return;
+        };
+        let ranges = sequence_set_to_ranges(sequence_set, self.session.max_value(uid));
+        let needs_body = item_names.iter().copied().any(is_body_item);
+        for idx in self.session.resolve_set(&ranges, uid) {
+            let msg = &self.session.messages()[idx];
+            let body = if needs_body {
+                match self.messages.read_body(msg.header.id) {
+                    Ok(body) => Some(body),
+                    Err(e) => {
+                        log::error!("IMAP FETCH body error for {}: {e}", msg.header.id);
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
+            let items = build_fetch_response(msg, body.as_deref(), &item_names, uid, self.node_id);
+            if let Ok(items) = Vec1::try_from(items) {
+                self.server.enqueue_data(Data::Fetch { seq: session::seq(idx), items });
+            }
+        }
+        enqueue_ok(&mut self.server, tag, "FETCH completed");
+    }
+
+    fn search(&mut self, tag: Tag, uid: bool) {
+        if !self.selected(&tag) {
+            return;
+        }
+        let ids: Vec<NonZeroU32> = self
+            .session
+            .messages()
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| !m.deleted)
+            .map(|(i, m)| if uid { m.uid } else { session::seq(i) })
+            .collect();
+        self.server.enqueue_data(Data::Search(ids));
+        enqueue_ok(&mut self.server, tag, "SEARCH completed");
+    }
+
+    fn store(
+        &mut self,
+        tag: Tag,
+        sequence_set: &SequenceSet,
+        kind: StoreType,
+        response: StoreResponse,
+        flags: &[Flag<'_>],
+        uid: bool,
+    ) {
+        if !self.selected(&tag) {
+            return;
+        }
+        let deleted = stored(kind, flags.iter().any(|f| matches!(f, Flag::Deleted)));
+        let seen = stored(kind, flags.iter().any(|f| matches!(f, Flag::Seen)));
+        let ranges = sequence_set_to_ranges(sequence_set, self.session.max_value(uid));
+        for idx in self.session.resolve_set(&ranges, uid) {
+            if let Some(deleted) = deleted {
+                self.session.set_deleted_at(idx, deleted);
+            }
+            if let Some(seen) = seen {
+                self.store_seen(idx, seen);
+            }
+            let msg = &self.session.messages()[idx];
+            if response == StoreResponse::Answer
+                && let Ok(items) = Vec1::try_from(vec![MessageDataItem::Flags(current_flags(msg))])
+            {
+                self.server.enqueue_data(Data::Fetch { seq: session::seq(idx), items });
+            }
+        }
+        enqueue_ok(&mut self.server, tag, "STORE completed");
+    }
+
+    fn store_seen(&mut self, idx: usize, seen: bool) {
+        let header = &self.session.messages()[idx].header;
+        if header.read() == seen {
+            return;
+        }
+        let read_at = seen.then(|| self.clock.now());
+        let persisted = match read_at {
+            Some(at) => self.messages.mark_read(header.id, at),
+            None => self.messages.mark_unread(header.id),
+        };
+        match persisted {
+            Ok(()) => self.session.set_read_at(idx, read_at),
+            Err(e) => log::error!("IMAP STORE \\Seen error: {e}"),
+        }
+    }
+
+    fn close(&mut self, tag: Tag) {
+        let killed = self.session.close();
+        if let Err(e) = self.messages.kill_by_ids(&killed) {
+            log::error!("IMAP CLOSE kill error: {e}");
+        }
+        enqueue_ok(&mut self.server, tag, "CLOSE completed");
+    }
+
+    fn expunge(&mut self, tag: Tag) {
+        if !self.selected(&tag) {
+            return;
+        }
+        let expunged = self.session.expunge();
+        let kill_ids: Vec<_> = expunged.iter().map(|(_, id)| *id).collect();
+        for (seq, _) in &expunged {
+            self.server.enqueue_data(Data::Expunge(*seq));
+        }
+        if let Err(e) = self.messages.kill_by_ids(&kill_ids) {
+            log::error!("IMAP EXPUNGE kill error: {e}");
+        }
+        enqueue_ok(&mut self.server, tag, "EXPUNGE completed");
+    }
+
+    fn status(&mut self, tag: Tag, mailbox: Mailbox<'static>, item_names: &[StatusDataItemName]) {
+        let Some(operator) = self.authenticated(&tag) else { return };
+        let Ok(name) = mailbox_name(&mailbox).parse::<session::Mailbox>() else {
+            enqueue_no(&mut self.server, tag, "No such mailbox");
+            return;
+        };
+        let msgs = match session::load_mailbox(self.messages, &operator, &name) {
+            Ok(msgs) => msgs,
+            Err(e) => {
+                log::error!("IMAP STATUS load error: {e}");
+                enqueue_no(&mut self.server, tag, "No such mailbox");
+                return;
+            }
+        };
+        let count = u32::try_from(msgs.len()).unwrap_or(u32::MAX);
+        let uid_next = session::uid_next(&msgs);
+        let unseen = session::unseen(&msgs);
+        let items: Vec<StatusDataItem> = item_names
+            .iter()
+            .filter_map(|name| match name {
+                StatusDataItemName::Messages => Some(StatusDataItem::Messages(count)),
+                StatusDataItemName::Recent => Some(StatusDataItem::Recent(0)),
+                StatusDataItemName::Unseen => Some(StatusDataItem::Unseen(unseen)),
+                StatusDataItemName::UidNext => Some(StatusDataItem::UidNext(uid_next)),
+                StatusDataItemName::UidValidity => {
+                    Some(StatusDataItem::UidValidity(NonZeroU32::MIN))
+                }
+                StatusDataItemName::Deleted | StatusDataItemName::DeletedStorage => None,
+            })
+            .collect();
+        self.server.enqueue_data(Data::Status { mailbox, items: items.into() });
+        enqueue_ok(&mut self.server, tag, "STATUS completed");
+    }
+}
+
+// ── Response helpers ────────────────────────────────────────────
+
+fn enqueue_ok(
+    server: &mut Server,
+    tag: imap_next::imap_types::core::Tag<'static>,
+    text: &'static str,
+) {
+    server.enqueue_status(Status::ok(Some(tag), None, text).unwrap().into_static());
+}
+
+fn enqueue_no(
+    server: &mut Server,
+    tag: imap_next::imap_types::core::Tag<'static>,
+    text: &'static str,
+) {
+    server.enqueue_status(Status::no(Some(tag), None, text).unwrap().into_static());
+}
+
+fn enqueue_bad(
+    server: &mut Server,
+    tag: imap_next::imap_types::core::Tag<'static>,
+    text: &'static str,
+) {
+    server.enqueue_status(Status::bad(Some(tag), None, text).unwrap().into_static());
+}
+
+async fn drain_and_close(stream: &mut Stream, server: &mut Server) {
+    while let Ok(Event::ResponseSent { .. }) = stream.next(&mut *server).await {}
+}
+
+// ── Mailbox helpers ─────────────────────────────────────────────
+
+fn mailbox_name(mailbox: &Mailbox<'_>) -> String {
+    match mailbox {
+        Mailbox::Inbox => "INBOX".to_string(),
+        Mailbox::Other(other) => String::from_utf8_lossy(other.as_ref()).to_string(),
+    }
+}
+
+// ── Sequence set helpers ────────────────────────────────────────
+
+fn sequence_set_to_ranges(set: &SequenceSet, max: u32) -> Vec<(u32, u32)> {
+    let mut ranges = Vec::new();
+    for seq in set.0.as_ref() {
+        match seq {
+            Sequence::Single(sou) => {
+                let v = seq_or_uid_value(*sou, max);
+                ranges.push((v, v));
+            }
+            Sequence::Range(lo, hi) => {
+                let lo = seq_or_uid_value(*lo, max);
+                let hi = seq_or_uid_value(*hi, max);
+                ranges.push((lo, hi));
+            }
+        }
+    }
+    ranges
+}
+
+fn seq_or_uid_value(sou: SeqOrUid, max: u32) -> u32 {
+    match sou {
+        SeqOrUid::Value(v) => v.get(),
+        SeqOrUid::Asterisk => max,
+    }
+}
+
+// ── FETCH helpers ───────────────────────────────────────────────
+
+/// Simplified fetch item categories.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FetchItem {
+    Flags,
+    Envelope,
+    InternalDate,
+    Rfc822Size,
+    Rfc822,
+    Body,
+    Uid,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Unsupported;
+
+fn expand_fetch_items(m: &MacroOrMessageDataItemNames<'_>) -> Result<Vec<FetchItem>, Unsupported> {
+    match m {
+        MacroOrMessageDataItemNames::Macro(mac) => mac.expand().iter().map(fetch_item).collect(),
+        MacroOrMessageDataItemNames::MessageDataItemNames(names) => {
+            names.iter().map(fetch_item).collect()
+        }
+    }
+}
+
+fn fetch_item(name: &MessageDataItemName<'_>) -> Result<FetchItem, Unsupported> {
+    match name {
+        MessageDataItemName::Flags => Ok(FetchItem::Flags),
+        MessageDataItemName::Envelope => Ok(FetchItem::Envelope),
+        MessageDataItemName::InternalDate => Ok(FetchItem::InternalDate),
+        MessageDataItemName::Rfc822Size => Ok(FetchItem::Rfc822Size),
+        MessageDataItemName::Rfc822 | MessageDataItemName::Rfc822Text => Ok(FetchItem::Rfc822),
+        MessageDataItemName::Body | MessageDataItemName::BodyExt { .. } => Ok(FetchItem::Body),
+        MessageDataItemName::Uid => Ok(FetchItem::Uid),
+        MessageDataItemName::BodyStructure
+        | MessageDataItemName::Rfc822Header
+        | MessageDataItemName::Binary { .. }
+        | MessageDataItemName::BinarySize { .. } => Err(Unsupported),
+    }
+}
+
+fn is_body_item(item: FetchItem) -> bool {
+    matches!(item, FetchItem::Body | FetchItem::Rfc822)
+}
+
+fn build_fetch_response(
+    msg: &MailboxMessage,
+    body: Option<&str>,
+    items: &[FetchItem],
+    uid_mode: bool,
+    node_id: &station::Id,
+) -> Vec<MessageDataItem<'static>> {
+    let mut result = Vec::new();
+
+    for item in items {
+        match item {
+            FetchItem::Uid => {
+                result.push(MessageDataItem::Uid(msg.uid));
+            }
+            FetchItem::Flags => {
+                result.push(MessageDataItem::Flags(current_flags(msg)));
+            }
+            FetchItem::Envelope => {
+                result.push(build_envelope(msg, node_id));
+            }
+            FetchItem::InternalDate => {
+                result.push(build_internal_date(msg));
+            }
+            FetchItem::Rfc822Size => {
+                let size = body.map_or(msg.header.body_length, |b| {
+                    rfc822::render(&msg.header, b, node_id).len()
+                });
+                let size = u32::try_from(size).unwrap_or(u32::MAX);
+                result.push(MessageDataItem::Rfc822Size(size));
+            }
+            FetchItem::Rfc822 | FetchItem::Body => {
+                if let Some(b) = body {
+                    let nstring = string_to_nstring(&rfc822::render(&msg.header, b, node_id));
+                    result.push(MessageDataItem::Rfc822(nstring));
+                }
+            }
+        }
+    }
+
+    // UID FETCH always includes UID.
+    if uid_mode && !result.iter().any(|i| matches!(i, MessageDataItem::Uid(_))) {
+        result.push(MessageDataItem::Uid(msg.uid));
+    }
+
+    result
+}
+
+fn stored(kind: StoreType, named: bool) -> Option<bool> {
+    match kind {
+        StoreType::Add => named.then_some(true),
+        StoreType::Remove => named.then_some(false),
+        StoreType::Replace => Some(named),
+    }
+}
+
+fn current_flags(msg: &MailboxMessage) -> Vec<FlagFetch<'static>> {
+    let mut flags = Vec::new();
+    if msg.header.read() {
+        flags.push(FlagFetch::Flag(Flag::Seen));
+    }
+    if msg.deleted {
+        flags.push(FlagFetch::Flag(Flag::Deleted));
+    }
+    flags
+}
+
+fn build_envelope(msg: &MailboxMessage, node_id: &station::Id) -> MessageDataItem<'static> {
+    let from_addr = envelope_from(&msg.header.from, node_id);
+    let to_addr = envelope_to(&msg.header.dst, node_id);
+    let date = string_to_nstring(&rfc822::date(msg.header.created));
+    let subject = string_to_nstring(&msg.header.subject);
+    let message_id = string_to_nstring(&rfc822::message_id(msg.header.id, node_id));
+
+    MessageDataItem::Envelope(Envelope {
+        date,
+        subject,
+        from: vec![from_addr.clone()],
+        sender: vec![from_addr.clone()],
+        reply_to: vec![from_addr],
+        to: vec![to_addr],
+        cc: vec![],
+        bcc: vec![],
+        in_reply_to: NString(None),
+        message_id,
+    })
+}
+
+fn build_internal_date(msg: &MailboxMessage) -> MessageDataItem<'static> {
+    use imap_next::imap_types::datetime::DateTime;
+    let created = chrono::DateTime::from_timestamp(msg.header.created.as_second(), 0)
+        .unwrap_or(chrono::DateTime::UNIX_EPOCH)
+        .fixed_offset();
+    MessageDataItem::InternalDate(
+        DateTime::try_from(created)
+            .unwrap_or_else(|_| DateTime::unvalidated(chrono::DateTime::UNIX_EPOCH.fixed_offset())),
+    )
+}
+
+fn envelope_from(from: &message::Originator, node_id: &station::Id) -> Address<'static> {
+    match from {
+        message::Originator::Station(sender) => make_address(sender, node_id),
+        message::Originator::Email(address) => mailbox(address.local(), address.domain()),
+    }
+}
+
+fn envelope_to(dst: &message::Destination, node_id: &station::Id) -> Address<'static> {
+    match dst {
+        message::Destination::Station { to, .. } => make_address(to, node_id),
+        message::Destination::Email(address) => mailbox(address.local(), address.domain()),
+    }
+}
+
+fn make_address(name: &str, node_id: &station::Id) -> Address<'static> {
+    mailbox(&name.to_ascii_lowercase(), &node_id.to_string().to_ascii_lowercase())
+}
+
+fn mailbox(local: &str, host: &str) -> Address<'static> {
+    Address {
+        name: NString(None),
+        adl: NString(None),
+        mailbox: string_to_nstring(local),
+        host: string_to_nstring(host),
+    }
+}
+
+/// Convert a string into an IMAP NString.
+fn string_to_nstring(s: &str) -> NString<'static> {
+    if let Ok(istr) = IString::try_from(s.to_string()) {
+        NString(Some(istr))
+    } else {
+        // Fall back to literal for strings that can't be quoted.
+        NString(Literal::try_from(s.as_bytes().to_vec()).ok().map(IString::Literal))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use imap_next::imap_types::fetch::Macro as FetchMacro;
+    use urf::types::message;
+
+    const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_700_000_000, 500_000_000);
+    const EARLIER: jiff::Timestamp = jiff::Timestamp::constant(1_600_000_000, 0);
+
+    fn connection(ts: &crate::test_helpers::TestStation) -> Connection<'_> {
+        let mut conn = Connection {
+            clock: urf::types::time::Clock::fixed(NOW),
+            server: Server::new(Options::default(), Greeting::ok(None, "ready").unwrap()),
+            session: Session::new(),
+            auth: &ts.auth,
+            node_id: &ts.my_id,
+            messages: &ts.messages,
+        };
+        conn.session.authenticate(urf::test_util::who("W1AW"));
+        conn.select("A1".try_into().unwrap(), &Mailbox::Inbox);
+        conn
+    }
+
+    fn store_first(conn: &mut Connection<'_>, kind: StoreType, flags: &[Flag<'_>]) {
+        conn.store(
+            "A2".try_into().unwrap(),
+            &SequenceSet::from(NonZeroU32::MIN),
+            kind,
+            StoreResponse::Answer,
+            flags,
+            false,
+        );
+    }
+
+    fn selected_flags(conn: &Connection<'_>) -> Vec<FlagFetch<'static>> {
+        current_flags(&conn.session.messages()[0])
+    }
+
+    fn reselected_flags(conn: &mut Connection<'_>) -> Vec<FlagFetch<'static>> {
+        conn.select("A3".try_into().unwrap(), &Mailbox::Inbox);
+        selected_flags(conn)
+    }
+
+    fn create_message(ts: &crate::test_helpers::TestStation) -> message::Id {
+        let new = urf::test_util::new_message(
+            message::Type::Personal,
+            "N7LEM",
+            "W1AW",
+            "Clock",
+            jiff::Timestamp::constant(1_700_000_000, 0),
+        );
+        ts.messages.create_message(new, "text").unwrap()
+    }
+
+    fn read_at(ts: &crate::test_helpers::TestStation, id: message::Id) -> Option<jiff::Timestamp> {
+        ts.messages.get_header(id).unwrap().unwrap().read_at
+    }
+
+    #[tokio::test]
+    async fn imap_records_read_at_the_connection_time() {
+        let (ts, _cancel) = crate::test_helpers::spawn_station();
+        let id = create_message(&ts);
+        let mut conn = connection(&ts);
+        conn.store(
+            "A2".try_into().unwrap(),
+            &SequenceSet::from(NonZeroU32::MIN),
+            StoreType::Add,
+            StoreResponse::Silent,
+            &[Flag::Seen],
+            false,
+        );
+        assert_eq!(read_at(&ts, id), Some(NOW));
+    }
+
+    #[tokio::test]
+    async fn store_add_seen_reports_seen() {
+        let (ts, _cancel) = crate::test_helpers::spawn_station();
+        let id = create_message(&ts);
+        let mut conn = connection(&ts);
+        store_first(&mut conn, StoreType::Add, &[Flag::Seen]);
+        assert_eq!(selected_flags(&conn), vec![FlagFetch::Flag(Flag::Seen)]);
+        assert_eq!(read_at(&ts, id), Some(NOW));
+        assert_eq!(reselected_flags(&mut conn), vec![FlagFetch::Flag(Flag::Seen)]);
+    }
+
+    #[tokio::test]
+    async fn store_add_seen_keeps_the_first_read_time() {
+        let (ts, _cancel) = crate::test_helpers::spawn_station();
+        let id = create_message(&ts);
+        ts.messages.mark_read(id, EARLIER).unwrap();
+        let mut conn = connection(&ts);
+        store_first(&mut conn, StoreType::Add, &[Flag::Seen]);
+        assert_eq!(selected_flags(&conn), vec![FlagFetch::Flag(Flag::Seen)]);
+        assert_eq!(read_at(&ts, id), Some(EARLIER));
+        assert_eq!(reselected_flags(&mut conn), vec![FlagFetch::Flag(Flag::Seen)]);
+    }
+
+    #[tokio::test]
+    async fn store_remove_seen_marks_unread() {
+        let (ts, _cancel) = crate::test_helpers::spawn_station();
+        let id = create_message(&ts);
+        ts.messages.mark_read(id, EARLIER).unwrap();
+        let mut conn = connection(&ts);
+        store_first(&mut conn, StoreType::Remove, &[Flag::Seen]);
+        assert_eq!(selected_flags(&conn), vec![]);
+        assert_eq!(read_at(&ts, id), None);
+        assert_eq!(reselected_flags(&mut conn), vec![]);
+    }
+
+    #[tokio::test]
+    async fn store_replace_without_seen_marks_unread() {
+        let (ts, _cancel) = crate::test_helpers::spawn_station();
+        let id = create_message(&ts);
+        ts.messages.mark_read(id, EARLIER).unwrap();
+        let mut conn = connection(&ts);
+        store_first(&mut conn, StoreType::Replace, &[Flag::Deleted]);
+        assert_eq!(selected_flags(&conn), vec![FlagFetch::Flag(Flag::Deleted)]);
+        assert_eq!(read_at(&ts, id), None);
+        assert_eq!(reselected_flags(&mut conn), vec![]);
+    }
+
+    #[tokio::test]
+    async fn store_replace_with_seen_marks_read() {
+        let (ts, _cancel) = crate::test_helpers::spawn_station();
+        let id = create_message(&ts);
+        let mut conn = connection(&ts);
+        store_first(&mut conn, StoreType::Replace, &[Flag::Seen]);
+        assert_eq!(selected_flags(&conn), vec![FlagFetch::Flag(Flag::Seen)]);
+        assert_eq!(read_at(&ts, id), Some(NOW));
+        assert_eq!(reselected_flags(&mut conn), vec![FlagFetch::Flag(Flag::Seen)]);
+    }
+
+    fn test_header(id: u32, from: &str, to: &str, subject: &str) -> message::Header {
+        let mut header = urf::test_util::header(
+            id,
+            message::Type::Personal,
+            from,
+            to,
+            subject,
+            jiff::Timestamp::constant(1_700_000_000, 0),
+        );
+        header.body_length = 42;
+        header
+    }
+
+    fn node() -> station::Id {
+        station::Id::parse("N7LEM").unwrap()
+    }
+
+    fn test_msg(id: u32) -> MailboxMessage {
+        MailboxMessage {
+            uid: NonZeroU32::new(id).unwrap(),
+            header: test_header(id, "N7LEM", "W1AW", "Test subject"),
+            deleted: false,
+        }
+    }
+
+    // ── mailbox_name ─────────────────────────────────────────
+
+    #[test]
+    fn mailbox_name_inbox() {
+        assert_eq!(mailbox_name(&Mailbox::Inbox), "INBOX");
+    }
+
+    #[test]
+    fn mailbox_name_other() {
+        let mbox = Mailbox::try_from("Bulletins/WX".to_string()).unwrap();
+        assert_eq!(mailbox_name(&mbox), "Bulletins/WX");
+    }
+
+    // ── sequence_set_to_ranges ───────────────────────────────
+
+    #[test]
+    fn sequence_set_single() {
+        use imap_next::imap_types::sequence::SequenceSet;
+        let set = SequenceSet::from(NonZeroU32::new(3).unwrap());
+        assert_eq!(sequence_set_to_ranges(&set, 10), vec![(3, 3)]);
+    }
+
+    #[test]
+    fn sequence_set_range() {
+        use imap_next::imap_types::sequence::SequenceSet;
+        let lo = NonZeroU32::new(2).unwrap();
+        let hi = NonZeroU32::new(5).unwrap();
+        let set = SequenceSet::from(lo..=hi);
+        assert_eq!(sequence_set_to_ranges(&set, 10), vec![(2, 5)]);
+    }
+
+    #[test]
+    fn sequence_set_asterisk() {
+        use imap_next::imap_types::sequence::{SeqOrUid, Sequence, SequenceSet};
+        let seq = Sequence::Range(SeqOrUid::Value(NonZeroU32::MIN), SeqOrUid::Asterisk);
+        let set = SequenceSet::from(seq);
+        assert_eq!(sequence_set_to_ranges(&set, 7), vec![(1, 7)]);
+    }
+
+    // ── expand_fetch_items ───────────────────────────────────
+
+    #[test]
+    fn expand_fetch_all() {
+        let items = expand_fetch_items(&MacroOrMessageDataItemNames::Macro(FetchMacro::All));
+        assert_eq!(
+            items.unwrap(),
+            vec![
+                FetchItem::Flags,
+                FetchItem::InternalDate,
+                FetchItem::Rfc822Size,
+                FetchItem::Envelope
+            ]
+        );
+    }
+
+    #[test]
+    fn expand_fetch_fast() {
+        let items = expand_fetch_items(&MacroOrMessageDataItemNames::Macro(FetchMacro::Fast));
+        assert_eq!(
+            items.unwrap(),
+            vec![FetchItem::Flags, FetchItem::InternalDate, FetchItem::Rfc822Size]
+        );
+    }
+
+    #[test]
+    fn expand_fetch_full() {
+        let items = expand_fetch_items(&MacroOrMessageDataItemNames::Macro(FetchMacro::Full));
+        assert_eq!(
+            items.unwrap(),
+            vec![
+                FetchItem::Flags,
+                FetchItem::InternalDate,
+                FetchItem::Rfc822Size,
+                FetchItem::Envelope,
+                FetchItem::Body,
+            ]
+        );
+    }
+
+    #[test]
+    fn expand_fetch_individual_flags() {
+        let names = MacroOrMessageDataItemNames::from(vec![MessageDataItemName::Flags]);
+        let items = expand_fetch_items(&names);
+        assert_eq!(items.unwrap(), vec![FetchItem::Flags]);
+    }
+
+    #[test]
+    fn expand_fetch_refuses_items_it_does_not_serve() {
+        for name in [
+            MessageDataItemName::BodyStructure,
+            MessageDataItemName::Rfc822Header,
+            MessageDataItemName::Binary { section: vec![], partial: None, peek: false },
+            MessageDataItemName::BinarySize { section: vec![] },
+        ] {
+            let names = MacroOrMessageDataItemNames::from(vec![MessageDataItemName::Flags, name]);
+            assert_eq!(expand_fetch_items(&names), Err(Unsupported));
+        }
+    }
+
+    // ── current_flags ────────────────────────────────────────
+
+    #[test]
+    fn current_flags_unread_undeleted() {
+        let msg = test_msg(10);
+        let flags = current_flags(&msg);
+        assert!(flags.is_empty());
+    }
+
+    #[test]
+    fn current_flags_read() {
+        let mut msg = test_msg(10);
+        msg.header.read_at = Some(jiff::Timestamp::UNIX_EPOCH);
+        let flags = current_flags(&msg);
+        assert_eq!(flags, vec![FlagFetch::Flag(Flag::Seen)]);
+    }
+
+    #[test]
+    fn current_flags_deleted() {
+        let mut msg = test_msg(10);
+        msg.deleted = true;
+        let flags = current_flags(&msg);
+        assert_eq!(flags, vec![FlagFetch::Flag(Flag::Deleted)]);
+    }
+
+    #[test]
+    fn current_flags_read_and_deleted() {
+        let mut msg = test_msg(10);
+        msg.header.read_at = Some(jiff::Timestamp::UNIX_EPOCH);
+        msg.deleted = true;
+        let flags = current_flags(&msg);
+        assert_eq!(flags, vec![FlagFetch::Flag(Flag::Seen), FlagFetch::Flag(Flag::Deleted)]);
+    }
+
+    // ── string_to_nstring ────────────────────────────────────
+
+    fn quoted(text: &'static str) -> NString<'static> {
+        NString(Some(IString::Quoted(imap_next::imap_types::core::Quoted::try_from(text).unwrap())))
+    }
+
+    #[test]
+    fn nstring_from_ascii() {
+        assert_eq!(string_to_nstring("hello"), quoted("hello"));
+    }
+
+    #[test]
+    fn nstring_from_empty() {
+        // Empty string should still produce Some.
+        assert_eq!(string_to_nstring(""), quoted(""));
+    }
+
+    // ── build_fetch_response ─────────────────────────────────
+
+    #[test]
+    fn build_fetch_uid_only() {
+        let msg = test_msg(42);
+        let items = build_fetch_response(&msg, None, &[FetchItem::Uid], false, &node());
+        assert_eq!(items, vec![MessageDataItem::Uid(NonZeroU32::new(42).unwrap())]);
+    }
+
+    #[test]
+    fn build_fetch_flags() {
+        let msg = test_msg(10);
+        let items = build_fetch_response(&msg, None, &[FetchItem::Flags], false, &node());
+        assert_eq!(items, vec![MessageDataItem::Flags(vec![])]);
+    }
+
+    #[test]
+    fn build_fetch_uid_mode_always_includes_uid() {
+        let msg = test_msg(42);
+        // Request only flags, but uid_mode=true should append UID.
+        let items = build_fetch_response(&msg, None, &[FetchItem::Flags], true, &node());
+        assert_eq!(
+            items,
+            vec![
+                MessageDataItem::Flags(vec![]),
+                MessageDataItem::Uid(NonZeroU32::new(42).unwrap())
+            ]
+        );
+    }
+
+    #[test]
+    fn build_fetch_rfc822_size_without_body() {
+        let msg = test_msg(10);
+        // Without body, should fall back to header.body_length.
+        let items = build_fetch_response(&msg, None, &[FetchItem::Rfc822Size], false, &node());
+        assert_eq!(items, vec![MessageDataItem::Rfc822Size(42)]);
+    }
+
+    #[test]
+    fn build_fetch_envelope_fields() {
+        let msg = test_msg(10);
+        let items = build_fetch_response(&msg, None, &[FetchItem::Envelope], false, &node());
+        let address = |mailbox| Address {
+            name: NString(None),
+            adl: NString(None),
+            mailbox: quoted(mailbox),
+            host: quoted("n7lem"),
+        };
+        assert_eq!(
+            items,
+            vec![MessageDataItem::Envelope(Envelope {
+                date: quoted("Tue, 14 Nov 2023 22:13:20 +0000"),
+                subject: quoted("Test subject"),
+                from: vec![address("n7lem")],
+                sender: vec![address("n7lem")],
+                reply_to: vec![address("n7lem")],
+                to: vec![address("w1aw")],
+                cc: vec![],
+                bcc: vec![],
+                in_reply_to: NString(None),
+                message_id: quoted("<10@n7lem>"),
+            })]
+        );
+    }
+
+    // ── is_body_item ─────────────────────────────────────────
+
+    #[test]
+    fn is_body_item_checks() {
+        assert!(is_body_item(FetchItem::Body));
+        assert!(is_body_item(FetchItem::Rfc822));
+        assert!(!is_body_item(FetchItem::Flags));
+        assert!(!is_body_item(FetchItem::Uid));
+        assert!(!is_body_item(FetchItem::Envelope));
+        assert!(!is_body_item(FetchItem::InternalDate));
+        assert!(!is_body_item(FetchItem::Rfc822Size));
+    }
+}

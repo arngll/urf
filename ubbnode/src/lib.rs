@@ -26,11 +26,35 @@
 
 #![allow(rustdoc::private_intra_doc_links)]
 
-pub mod apps;
 pub mod chat;
 pub mod convers;
-pub mod core;
 pub mod mail;
 pub mod protocol;
+pub mod services;
 pub mod store;
 pub mod types;
+pub mod wiring;
+
+pub(crate) mod bbs;
+pub mod command;
+pub(crate) mod commands;
+pub mod finger;
+pub mod forward;
+pub mod ftp;
+pub mod http;
+pub mod imap;
+pub mod isp;
+pub mod nntp;
+pub(crate) mod node;
+pub mod pop3;
+pub(crate) mod radio;
+pub mod relay;
+pub(crate) mod rhp;
+pub mod router;
+pub mod session;
+pub mod smtp;
+pub(crate) mod ssh;
+pub mod upnp;
+
+#[cfg(test)]
+pub(crate) mod test_helpers;

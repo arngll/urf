@@ -22,9 +22,9 @@ use anyhow::Context as _;
 use rand::thread_rng;
 use tokio_util::sync::CancellationToken;
 
-use ubbnode::apps::http;
-use ubbnode::core::services::chat;
-use ubbnode::core::services::mail_timer;
+use ubbnode::http;
+use ubbnode::services::chat;
+use ubbnode::services::mail_timer;
 use urf::auth;
 use urf::config::Command;
 use urf::config::Invocation;
@@ -60,7 +60,7 @@ async fn main() -> anyhow::Result<()> {
     let mut server_handles = start_servers(&sc, &wiring).await?;
 
     if let Some(isp) = &sc.isp {
-        server_handles.push(ubbnode::apps::isp::gateway::start_isp_gateway(
+        server_handles.push(ubbnode::isp::gateway::start_isp_gateway(
             isp.clone(),
             wiring.stores.messages.clone(),
             Some(wiring.forward.clone()),
@@ -142,14 +142,14 @@ fn preflight(invocation: &Invocation, sc: &station::Config) -> anyhow::Result<Pr
 struct Wiring {
     my_id: station::Id,
     station_label: String,
-    station: ubbnode::apps::session::mode::StationView,
-    engine: ubbnode::apps::session::mode::EngineHandles,
-    stores: ubbnode::apps::StoreHandles,
-    services: ubbnode::apps::ServiceHandles,
-    maker: ubbnode::apps::session::mode::Maker,
-    app_modes: Arc<ubbnode::apps::session::mode::AppModes>,
+    station: ubbnode::session::mode::StationView,
+    engine: ubbnode::session::mode::EngineHandles,
+    stores: ubbnode::store::StoreHandles,
+    services: ubbnode::services::ServiceHandles,
+    maker: ubbnode::session::mode::Maker,
+    app_modes: Arc<ubbnode::session::mode::AppModes>,
     auth: auth::AuthService,
-    forward: ubbnode::core::services::forward::ForwardHandle,
+    forward: ubbnode::forward::service::ForwardHandle,
     sessions: urf::sessions::Sessions,
     connector: Arc<dyn urf::transport::Connector>,
     tls_state: Option<tls::TlsState>,
@@ -171,7 +171,7 @@ fn wire(sc: &Arc<station::Config>, cancel: &CancellationToken) -> anyhow::Result
     let my_id = sc.station.id.clone();
     let my_alias = sc.node_alias().cloned();
     let node_id_str = my_id.to_string();
-    let station_label = ubbnode::apps::format::station_label(&my_id, my_alias.as_ref());
+    let station_label = ubbnode::command::format::station_label(&my_id, my_alias.as_ref());
     log::info!("Station: {station_label}");
 
     // Which service answers at which callsign.  A conflict here is a
@@ -207,7 +207,11 @@ fn wire(sc: &Arc<station::Config>, cancel: &CancellationToken) -> anyhow::Result
     // Monitor log ring buffer + subscriber task.
     let monitor_log = urf::monitor::MonitorLog::new(urf::monitor::MONITOR_LOG_CAPACITY);
     urf::monitor::spawn_monitor_log(monitor_log.clone(), &monitor_tx, cancel.child_token());
-    ubbnode::core::mheard::spawn_mheard_updater(&monitor_tx, mheard.clone(), cancel.child_token());
+    ubbnode::services::mheard::spawn_mheard_updater(
+        &monitor_tx,
+        mheard.clone(),
+        cancel.child_token(),
+    );
 
     let identities = urf::identity::store::Handle::open(&urf::store::db_path(sc, "identity.db")?)?;
     let identity = urf::identity::Local::new(identities);
@@ -220,7 +224,7 @@ fn wire(sc: &Arc<station::Config>, cancel: &CancellationToken) -> anyhow::Result
         log::info!("TLS enabled for all internet-facing servers");
     }
 
-    let stores = ubbnode::apps::StoreHandles { messages, profiles, wp, hadr, mheard };
+    let stores = ubbnode::store::StoreHandles { messages, profiles, wp, hadr, mheard };
     let Engines { chat, convers, forward } = spawn_engines(sc, &my_id, &connector, &stores, cancel);
     let aprs = connect_aprs(sc);
     spawn_beacons(sc, &connector, &my_id, &stores, cancel);
@@ -228,30 +232,30 @@ fn wire(sc: &Arc<station::Config>, cancel: &CancellationToken) -> anyhow::Result
     // The shared session wiring: the Maker (machinery modes) and the
     // application mode registry — every server that runs sessions
     // shares them.
-    let station = ubbnode::apps::session::mode::StationView {
+    let station = ubbnode::session::mode::StationView {
         my_id: my_id.clone(),
         my_alias,
         config: Arc::clone(sc),
         monitor_log,
         started_at: jiff::Timestamp::now(),
     };
-    let engine = ubbnode::apps::session::mode::EngineHandles {
+    let engine = ubbnode::session::mode::EngineHandles {
         connector: connector.clone(),
         sessions: sessions.clone(),
         monitor_tx: monitor_tx.clone(),
         capture: urf::monitor::Capture::default(),
     };
-    let services = ubbnode::apps::ServiceHandles {
+    let services = ubbnode::services::ServiceHandles {
         forward: Some(forward.clone()),
         chat,
         convers,
         aprs,
         bbs_config: ubbnode::mail::BbsConfig::from_station_config(sc),
     };
-    let maker = ubbnode::apps::session::mode::Maker::with_mail(
+    let maker = ubbnode::session::mode::Maker::with_mail(
         station.clone(),
         engine.clone(),
-        ubbnode::apps::session::mode::MailHandles {
+        ubbnode::session::mode::MailHandles {
             clock: urf::types::time::Clock::system(),
             messages: stores.messages.clone(),
             profiles: stores.profiles.clone(),
@@ -259,25 +263,24 @@ fn wire(sc: &Arc<station::Config>, cancel: &CancellationToken) -> anyhow::Result
             identity: auth.identity().clone(),
         },
     );
-    let app_modes: Arc<ubbnode::apps::session::mode::AppModes> =
-        Arc::new(ubbnode::apps::app_modes(&station, &engine, &stores, &services, &auth));
+    let app_modes: Arc<ubbnode::session::mode::AppModes> =
+        Arc::new(ubbnode::wiring::app_modes(&station, &engine, &stores, &services, &auth));
 
     // The router that hands each incoming session to its service.
-    let router: Arc<dyn urf::session::Router> =
-        Arc::new(ubbnode::apps::session_router::ServiceRouter::new(
-            destinations,
-            ubbnode::apps::session::mode::Machinery {
-                clock: urf::types::time::Clock::system(),
-                maker: maker.clone(),
-                app_modes: app_modes.clone(),
-                sessions: sessions.clone(),
-                node_id: my_id.clone(),
-            },
-            auth.clone(),
-            stores.messages.clone(),
-            stores.mheard.clone(),
-            services.chat.clone(),
-        ));
+    let router: Arc<dyn urf::transport::Router> = Arc::new(ubbnode::router::ServiceRouter::new(
+        destinations,
+        ubbnode::session::mode::Machinery {
+            clock: urf::types::time::Clock::system(),
+            maker: maker.clone(),
+            app_modes: app_modes.clone(),
+            sessions: sessions.clone(),
+            node_id: my_id.clone(),
+        },
+        auth.clone(),
+        stores.messages.clone(),
+        stores.mheard.clone(),
+        services.chat.clone(),
+    ));
     connector.listen(router.clone());
     let _daemon = sc.daemon.as_ref().map(|daemon| {
         let attached = urf::engine::Attached::attach(
@@ -341,15 +344,15 @@ fn attach_engine(
 
 struct Engines {
     chat: Option<chat::Handle>,
-    convers: Option<ubbnode::core::services::convers::Handle>,
-    forward: ubbnode::core::services::forward::ForwardHandle,
+    convers: Option<ubbnode::services::convers::Handle>,
+    forward: ubbnode::forward::service::ForwardHandle,
 }
 
 fn spawn_engines(
     sc: &station::Config,
     my_id: &station::Id,
     connector: &Arc<dyn urf::transport::Connector>,
-    stores: &ubbnode::apps::StoreHandles,
+    stores: &ubbnode::store::StoreHandles,
     cancel: &CancellationToken,
 ) -> Engines {
     // Chat engine task.
@@ -360,7 +363,7 @@ fn spawn_engines(
 
     // The CONVERS conference, and the links to other hosts it keeps up.
     let convers = sc.services.as_ref().and_then(|s| s.convers.as_ref()).map(|convers| {
-        ubbnode::core::services::convers::spawn(convers, my_id, connector, cancel.child_token())
+        ubbnode::services::convers::spawn(convers, my_id, connector, cancel.child_token())
     });
 
     // Forward engine task — spawned before the Maker so its handle is
@@ -368,8 +371,8 @@ fn spawn_engines(
     let forward_engine = ubbnode::mail::ForwardEngine::from_station_config(sc, my_id.clone());
     let hk_config = ubbnode::mail::HousekeepingConfig::from_station_config(sc);
     let maint_interval = sc.mail().and_then(|m| m.maint.as_ref()).map(|maint| maint.interval);
-    let forward = ubbnode::apps::forward::task::spawn_forward_task(
-        ubbnode::apps::forward::task::Setup {
+    let forward = ubbnode::forward::task::spawn_forward_task(
+        ubbnode::forward::task::Setup {
             clock: urf::types::time::Clock::system(),
             engine: forward_engine,
             housekeeping: hk_config.unwrap_or_default(),
@@ -403,22 +406,18 @@ fn spawn_beacons(
     sc: &station::Config,
     connector: &Arc<dyn urf::transport::Connector>,
     my_id: &station::Id,
-    stores: &ubbnode::apps::StoreHandles,
+    stores: &ubbnode::store::StoreHandles,
     cancel: &CancellationToken,
 ) {
     let trimming =
         sc.services.as_ref().and_then(|svc| svc.heard.as_ref()).cloned().unwrap_or_default();
-    ubbnode::core::services::heard::spawn(&trimming, stores.mheard.clone(), cancel.child_token());
+    ubbnode::services::heard::spawn(&trimming, stores.mheard.clone(), cancel.child_token());
 
     if let Some(beacons) = sc.services.as_ref().map(|svc| svc.beacons.as_slice())
         && !beacons.is_empty()
     {
-        let running = ubbnode::core::services::beacon::spawn(
-            beacons,
-            connector,
-            my_id,
-            &cancel.child_token(),
-        );
+        let running =
+            ubbnode::services::beacon::spawn(beacons, connector, my_id, &cancel.child_token());
         log::info!("{running} beacon(s) running");
     }
     if let Some(beacon) = sc.mail().and_then(|mail| mail.beacon.as_ref()) {
@@ -482,7 +481,7 @@ async fn start_servers(
     }
     if let Some(cfg) = mail.and_then(|m| m.listeners.smtp.as_ref()) {
         serve("SMTP", &cfg.tcp, &tls_for, &mut server_handles, |addr, tls| {
-            ubbnode::apps::smtp::start_smtp_server(
+            ubbnode::smtp::start_smtp_server(
                 w.binding(addr, tls),
                 w.auth.clone(),
                 w.my_id.clone(),
@@ -494,7 +493,7 @@ async fn start_servers(
     }
     if let Some(cfg) = mail.and_then(|m| m.listeners.pop3.as_ref()) {
         serve("POP3", &cfg.tcp, &tls_for, &mut server_handles, |addr, tls| {
-            ubbnode::apps::pop3::start_pop3_server(
+            ubbnode::pop3::start_pop3_server(
                 w.binding(addr, tls),
                 w.auth.clone(),
                 w.my_id.clone(),
@@ -505,7 +504,7 @@ async fn start_servers(
     }
     if let Some(cfg) = mail.and_then(|m| m.listeners.nntp.as_ref()) {
         serve("NNTP", &cfg.tcp, &tls_for, &mut server_handles, |addr, tls| {
-            ubbnode::apps::nntp::server::start_nntp_server(
+            ubbnode::nntp::server::start_nntp_server(
                 w.binding(addr, tls),
                 w.auth.clone(),
                 w.my_id.clone(),
@@ -517,7 +516,7 @@ async fn start_servers(
     }
     if let Some(cfg) = mail.and_then(|m| m.listeners.imap.as_ref()) {
         serve("IMAP", &cfg.tcp, &tls_for, &mut server_handles, |addr, tls| {
-            ubbnode::apps::imap::server::start_imap_server(
+            ubbnode::imap::server::start_imap_server(
                 w.binding(addr, tls),
                 w.auth.clone(),
                 w.my_id.clone(),
@@ -528,7 +527,7 @@ async fn start_servers(
     }
     if let Some(cfg) = mail.and_then(|m| m.listeners.ftp.as_ref()) {
         serve("FTP", &cfg.tcp, &tls_for, &mut server_handles, |addr, _tls| {
-            ubbnode::apps::ftp::start_ftp_server(
+            ubbnode::ftp::start_ftp_server(
                 addr,
                 cfg.passive_ports,
                 w.auth.clone(),
@@ -541,9 +540,9 @@ async fn start_servers(
     }
     if let Some(cfg) = &svc.finger {
         serve("Finger", &cfg.tcp, &tls_for, &mut server_handles, |addr, _tls| {
-            ubbnode::apps::finger::start_finger_server(
+            ubbnode::finger::start_finger_server(
                 addr,
-                ubbnode::apps::finger::FingerState {
+                ubbnode::finger::FingerState {
                     node_id: w.my_id.clone(),
                     sessions: w.sessions.view(),
                     profiles: w.stores.profiles.clone(),
@@ -555,13 +554,13 @@ async fn start_servers(
     }
     if let Some(cfg) = &svc.relay {
         serve("Relay", &cfg.tcp, &tls_for, &mut server_handles, |addr, _tls| {
-            ubbnode::apps::relay::start_relay_server(
+            ubbnode::relay::start_relay_server(
                 addr,
                 cfg.fallback_to_relay,
                 if cfg.authenticate {
-                    ubbnode::apps::relay::Login::Checked(w.auth.clone())
+                    ubbnode::relay::Login::Checked(w.auth.clone())
                 } else {
-                    ubbnode::apps::relay::Login::Open
+                    ubbnode::relay::Login::Open
                 },
                 w.connector.clone(),
                 Some(w.forward.clone()),
@@ -574,7 +573,7 @@ async fn start_servers(
     // UPnP port mappings: add, then re-add at half-lease so the
     // gateway never expires them, and release them on shutdown.
     if svc.upnp.is_some() {
-        server_handles.push(tokio::spawn(ubbnode::apps::upnp::run(
+        server_handles.push(tokio::spawn(ubbnode::upnp::run(
             svc.clone(),
             w.my_id.clone(),
             w.cancel.child_token(),

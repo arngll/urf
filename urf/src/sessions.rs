@@ -299,6 +299,30 @@ impl std::fmt::Debug for SessionsView {
     }
 }
 
+/// Bridge a circuit's inbound data into a
+/// [`SessionEvent`](SessionEvent) channel.
+///
+/// Emits `Connected` once, then `Data` per chunk and `Reset` when the
+/// link beneath starts over, then `Disconnected` when the
+/// conversation ends.  A transitional shim for the consumer still
+/// structured around event polling, RHP (usrv-6so.28); it goes with
+/// it.
+pub fn spawn_event_shim(
+    mut reader: Box<dyn crate::circuit::Reader>,
+) -> tokio::sync::mpsc::Receiver<SessionEvent> {
+    let (event_tx, event_rx) = tokio::sync::mpsc::channel(64);
+    tokio::spawn(async move {
+        let _ = event_tx.send(SessionEvent::Connected).await;
+        while let Ok(received) = reader.recv().await {
+            let closed = matches!(received, crate::circuit::Received::Closed(_));
+            if event_tx.send(SessionEvent::from(received)).await.is_err() || closed {
+                break;
+            }
+        }
+    });
+    event_rx
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

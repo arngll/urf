@@ -110,3 +110,16 @@ pub(crate) fn param_usize(n: usize) -> i64 {
 pub(crate) fn param_u64(n: u64) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
+
+/// Data store handles.
+///
+/// Application-side grouping shared by the mode factories and
+/// [`HttpState`](http::HttpState).
+#[derive(Clone)]
+pub struct StoreHandles {
+    pub messages: message::Handle,
+    pub profiles: profile::Handle,
+    pub wp: wp::Handle,
+    pub hadr: hadr::Handle,
+    pub mheard: mheard::Handle,
+}

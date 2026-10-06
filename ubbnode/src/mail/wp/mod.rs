@@ -7,5 +7,4 @@
 //! [`wp::Handle`](crate::store::wp::Handle) in `crate::store`.
 //! Data types live in `crate::types::wp`.
 
-pub mod logic;
 pub(crate) mod message;

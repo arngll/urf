@@ -25,8 +25,8 @@ use tonic::{Request, Response, Status};
 
 use super::*;
 use crate::circuit::{self, Circuit, Received};
-use crate::session::{Answered, Info, Router};
 use crate::transport as engine_seam;
+use crate::transport::{Answered, Info, Router};
 use crate::types::config::services::{Address as ServiceAddress, ServicesConfig};
 
 /// What the engine greets a caller with, so a test can tell the

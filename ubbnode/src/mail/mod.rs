@@ -4,7 +4,7 @@
 //!
 //! Provides the BBS engine (session tracking, command dispatch) and mail
 //! commands. The message store itself lives in `crate::store`.
-//! The BBS interactive UI lives in `crate::apps::bbs`.
+//! The BBS interactive UI lives in `crate::bbs`.
 
 pub(crate) mod abtp;
 pub(crate) mod bbs_config;

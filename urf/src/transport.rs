@@ -19,9 +19,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::circuit::{Circuit, Reader, Received};
-use crate::session;
-use crate::types::{arngll, netrom, port, rose, station};
+use crate::circuit::Circuit;
+use crate::types::{arngll, config, netrom, port, rose, station};
 use bytes::Bytes;
 
 /// Why the engine did not answer: there is none attached, or it
@@ -253,7 +252,7 @@ pub trait Connector: Send + Sync {
     /// The engine pushes a session as it is accepted; the router
     /// decides which service answers it.  Called once at startup,
     /// before any session can arrive.
-    fn listen(&self, router: Arc<dyn session::Router>);
+    fn listen(&self, router: Arc<dyn Router>);
 }
 
 /// A port the engine offers: the operator's name for it, the number
@@ -351,34 +350,50 @@ impl Connector for Unattached {
         Err(EngineError::NoBackend)
     }
 
-    fn listen(&self, _router: Arc<dyn session::Router>) {
+    fn listen(&self, _router: Arc<dyn Router>) {
         // No engine, so no session ever arrives.
     }
 }
 
-/// Bridge a circuit's inbound data into a
-/// [`SessionEvent`](crate::sessions::SessionEvent) channel.
+/// An incoming session's addressing, passed to the [`Router`].
+#[derive(Debug)]
+pub struct Info {
+    /// The remote station (who is calling).
+    pub remote: Address,
+    /// The local station ID the remote called (node call, BBS call,
+    /// chat call, …).  The router selects the service by this.
+    pub local: Address,
+    pub user: Option<station::Id>,
+    pub authenticated: bool,
+    pub local_echo: bool,
+    pub protocol: Protocol,
+    /// The port the session arrived on, by name (`None` for circuits).
+    pub port: Option<port::Name>,
+    pub circuit: CircuitId,
+    pub service: Option<config::services::Name>,
+}
+
+/// What the router did with an arrival.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answered {
+    Session(crate::types::keys::SessionKey),
+    Transfer,
+    Refused,
+}
+
+/// Selects the service for an incoming session.
 ///
-/// Emits `Connected` once, then `Data` per chunk and `Reset` when the
-/// link beneath starts over, then `Disconnected` when the
-/// conversation ends.  A transitional shim for the consumer still
-/// structured around event polling, RHP (usrv-6so.28); it goes with
-/// it.
-pub fn spawn_event_shim(
-    mut reader: Box<dyn Reader>,
-) -> tokio::sync::mpsc::Receiver<crate::sessions::SessionEvent> {
-    use crate::sessions::SessionEvent;
-    let (event_tx, event_rx) = tokio::sync::mpsc::channel(64);
-    tokio::spawn(async move {
-        let _ = event_tx.send(SessionEvent::Connected).await;
-        while let Ok(received) = reader.recv().await {
-            let closed = matches!(received, Received::Closed(_));
-            if event_tx.send(SessionEvent::from(received)).await.is_err() || closed {
-                break;
-            }
-        }
-    });
-    event_rx
+/// The protocol engine calls [`route`](Router::route) when a new
+/// session is accepted, handing over the connected [`Circuit`].  The
+/// implementation decides which handler runs the session, spawns it,
+/// and owns the session for its lifetime.
+#[async_trait::async_trait]
+pub trait Router: Send + Sync + 'static {
+    /// Route an incoming session to its service.
+    ///
+    /// Awaited on the engine's task.  Implementations must not block;
+    /// spawn any long-running work as a separate task.
+    async fn route(&self, info: Info, circuit: Circuit) -> Answered;
 }
 
 #[cfg(test)]

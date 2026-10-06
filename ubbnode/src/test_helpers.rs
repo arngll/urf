@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: ISC
+
+//! Shared test helpers for the apps modules.
+#![allow(dead_code)] // Not all helpers are used by every test module.
+
+use std::sync::Arc;
+
+use jiff::Timestamp;
+use tokio_util::sync::CancellationToken;
+
+use urf::monitor::MonitorLog;
+use urf::sessions::Sessions;
+use urf::test_util::test_config;
+use urf::transport::Connector;
+use urf::transport::Unattached;
+use urf::types::station;
+
+/// Create an in-memory MHeard store handle for tests.
+pub(crate) fn make_mheard() -> crate::store::mheard::Handle {
+    crate::store::mheard::Handle::open(std::path::Path::new(":memory:"), crate::store::mheard::KEEP)
+        .expect("open test mheard")
+}
+
+/// Decomposed test station state.
+///
+/// Plain public fields for direct access in tests.  The connector is
+/// [`Unattached`] — engine-backed operations fail honestly, exactly
+/// as a backendless server behaves in production.
+pub(crate) struct TestStation {
+    /// Node's own callsign.
+    pub my_id: station::Id,
+    /// Node alias.
+    pub my_alias: Option<urf::types::netrom::Alias>,
+    /// Node configuration.
+    pub config: Arc<station::Config>,
+    /// Monitor log ring buffer.
+    pub monitor_log: MonitorLog,
+    /// Timestamp when the station was started.
+    pub started_at: Timestamp,
+    /// Control-plane seam to the (absent) protocol engine.
+    pub connector: Arc<dyn Connector>,
+    /// Session registry.
+    pub sessions: Sessions,
+    pub profiles: crate::store::profile::Handle,
+    pub wp: crate::store::wp::Handle,
+    pub hadr: crate::store::hadr::Handle,
+    pub mheard: crate::store::mheard::Handle,
+    pub messages: crate::store::message::Handle,
+    pub identity: urf::identity::Local,
+    pub auth: urf::auth::AuthService,
+    pub monitor_tx: tokio::sync::broadcast::Sender<urf::monitor::MonitorFrame>,
+}
+
+/// Create a [`TestStation`] with default test configuration.
+///
+/// The returned [`CancellationToken`] is for symmetry with service
+/// tasks tests spawn themselves; no background tasks are started
+/// here.
+pub(crate) fn spawn_station() -> (TestStation, CancellationToken) {
+    spawn_station_with_config(test_config())
+}
+
+/// Create a [`TestStation`] from a custom configuration.
+pub(crate) fn spawn_station_with_config(
+    config: station::Config,
+) -> (TestStation, CancellationToken) {
+    let config = Arc::new(config);
+    let crate::store::Stores { profiles, wp, hadr, mheard, messages } =
+        crate::store::open_stores(&config).expect("open test stores");
+    let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
+    let identity: urf::identity::Local =
+        urf::identity::Local::new(urf::identity::store::Handle::in_memory());
+    let auth =
+        urf::auth::AuthService::new(urf::auth::Config::from(config.as_ref()), identity.clone());
+    let monitor_log = MonitorLog::new(urf::monitor::MONITOR_LOG_CAPACITY);
+
+    let my_id = config.station.id.clone();
+    let my_alias = config.node_alias().cloned();
+
+    let bundle = TestStation {
+        my_id,
+        my_alias,
+        config,
+        monitor_log,
+        started_at: Timestamp::now(),
+        connector: Arc::new(Double::offering()),
+        sessions: Sessions::new(),
+        profiles,
+        wp,
+        hadr,
+        mheard,
+        messages,
+        identity,
+        auth,
+        monitor_tx,
+    };
+
+    (bundle, CancellationToken::new())
+}
+
+impl TestStation {
+    /// Build a [`StationView`](crate::session::mode::StationView)
+    /// from this test station.
+    pub(crate) fn station_view(&self) -> crate::session::mode::StationView {
+        crate::session::mode::StationView {
+            my_id: self.my_id.clone(),
+            my_alias: self.my_alias.clone(),
+            config: Arc::clone(&self.config),
+            monitor_log: self.monitor_log.clone(),
+            started_at: self.started_at,
+        }
+    }
+
+    /// Build [`EngineHandles`](crate::session::mode::EngineHandles)
+    /// from this test station.
+    pub(crate) fn engine_handles(&self) -> crate::session::mode::EngineHandles {
+        crate::session::mode::EngineHandles {
+            connector: self.connector.clone(),
+            sessions: self.sessions.clone(),
+            monitor_tx: self.monitor_tx.clone(),
+            capture: urf::monitor::Capture::default(),
+        }
+    }
+
+    /// Build [`StoreHandles`](crate::store::StoreHandles) from this
+    /// test station.
+    pub(crate) fn store_handles(&self) -> crate::store::StoreHandles {
+        crate::store::StoreHandles {
+            messages: self.messages.clone(),
+            profiles: self.profiles.clone(),
+            wp: self.wp.clone(),
+            hadr: self.hadr.clone(),
+            mheard: self.mheard.clone(),
+        }
+    }
+
+    /// Build a [`Maker`](crate::session::mode::Maker) from this
+    /// test station.
+    pub(crate) fn maker(&self) -> crate::session::mode::Maker {
+        crate::session::mode::Maker::new(self.station_view(), self.engine_handles())
+    }
+
+    /// Assemble an [`AppModes`](crate::session::mode::AppModes)
+    /// registry with no optional services configured — Node only,
+    /// with no forward/chat/APRS handles and no BBS.
+    pub(crate) fn app_modes(&self) -> Arc<crate::session::mode::AppModes> {
+        let services = crate::services::ServiceHandles::default();
+        Arc::new(crate::wiring::app_modes(
+            &self.station_view(),
+            &self.engine_handles(),
+            &self.store_handles(),
+            &services,
+            &self.auth,
+        ))
+    }
+}
+
+/// A connector that offers the engine's answers a test chooses: the
+/// ports it lists, the routes it knows, and where it puts a call.
+#[derive(Default)]
+pub(crate) struct Double {
+    pub ports: Vec<(u16, &'static str)>,
+    pub routes: Option<urf::types::netrom::routing::Tables>,
+    pub answering:
+        Option<tokio::sync::mpsc::Sender<(urf::transport::Endpoint, urf::circuit::Circuit)>>,
+    pub status: Option<urf::transport::Status>,
+}
+
+impl Double {
+    /// Three ports and nothing else.
+    pub(crate) fn offering() -> Self {
+        Self { ports: vec![(1, "vhf0"), (2, "vhf1"), (3, "udp0")], ..Self::default() }
+    }
+
+    /// Every call is answered by handing its far end to `calls`.
+    pub(crate) fn answering(
+        calls: tokio::sync::mpsc::Sender<(urf::transport::Endpoint, urf::circuit::Circuit)>,
+    ) -> Self {
+        Self { ports: vec![(1, "vhf0"), (7, "hf0")], answering: Some(calls), ..Self::default() }
+    }
+
+    /// The route table given, on the offering's three ports.
+    pub(crate) fn routing(tables: urf::types::netrom::routing::Tables) -> Self {
+        Self { routes: Some(tables), ..Self::offering() }
+    }
+}
+
+#[async_trait::async_trait]
+impl Connector for Double {
+    async fn connect(
+        &self,
+        endpoint: urf::transport::Endpoint,
+    ) -> Result<urf::transport::Established, urf::transport::EngineError> {
+        let Some(calls) = &self.answering else { return Unattached.connect(endpoint).await };
+        let (near, far) = urf::circuit::pair(16);
+        calls.send((endpoint, far)).await.expect("the test holds the far end");
+        Ok(urf::transport::Established {
+            id: urf::transport::CircuitId(9),
+            protocol: urf::transport::Protocol::Ax25,
+            port: Some("vhf0".into()),
+            circuit: near,
+        })
+    }
+
+    async fn send_ui(
+        &self,
+        port: &urf::types::port::Name,
+        src: station::Id,
+        dst: station::Id,
+        path: &[station::Id],
+        payload: bytes::Bytes,
+    ) -> Result<(), urf::transport::EngineError> {
+        Unattached.send_ui(port, src, dst, path, payload).await
+    }
+
+    fn ports(&self) -> std::collections::BTreeMap<urf::types::port::Num, urf::transport::Port> {
+        ports_named(&self.ports)
+    }
+
+    async fn routes(
+        &self,
+    ) -> Result<urf::types::netrom::routing::Tables, urf::transport::EngineError> {
+        match &self.routes {
+            Some(tables) => Ok(tables.clone()),
+            None => Unattached.routes().await,
+        }
+    }
+
+    async fn status(&self) -> Result<urf::transport::Status, urf::transport::EngineError> {
+        match &self.status {
+            Some(status) => Ok(status.clone()),
+            None => Unattached.status().await,
+        }
+    }
+
+    fn listen(&self, router: Arc<dyn urf::transport::Router>) {
+        Unattached.listen(router);
+    }
+}
+
+pub(crate) fn ports_named(
+    ports: &[(u16, &str)],
+) -> std::collections::BTreeMap<urf::types::port::Num, urf::transport::Port> {
+    ports
+        .iter()
+        .map(|&(num, name)| {
+            let num = urf::types::port::Num::new(num).expect("a port number");
+            (
+                num,
+                urf::transport::Port {
+                    num,
+                    name: name.into(),
+                    station: None,
+                    modem: "test".to_owned(),
+                    channel: name.to_owned(),
+                },
+            )
+        })
+        .collect()
+}

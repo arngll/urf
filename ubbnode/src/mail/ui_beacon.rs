@@ -297,7 +297,7 @@ mod tests {
             Err(urf::transport::EngineError::NoBackend)
         }
 
-        fn listen(&self, _router: Arc<dyn urf::session::Router>) {}
+        fn listen(&self, _router: Arc<dyn urf::transport::Router>) {}
     }
 
     #[tokio::test(start_paused = true)]

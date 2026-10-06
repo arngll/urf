@@ -182,7 +182,7 @@ On 260215 VK2DOT/I @ VK2RZ zip 2000 Dave Sydney
         rec.changed = true;
         rec.last_modified = parse_date_yymmdd("260101");
 
-        let body = crate::mail::wp::logic::create_broadcast(
+        let body = crate::store::wp::logic::create_broadcast(
             std::iter::once(&rec),
             jiff::SignedDuration::MAX,
             rec.last_modified.unwrap(),
