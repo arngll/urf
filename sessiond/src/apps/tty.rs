@@ -20,7 +20,7 @@
 
 use std::borrow::Cow;
 
-use bytes::Bytes;
+use bytes::{Buf, Bytes, BytesMut};
 use tokio::sync::{mpsc, oneshot};
 use unicode_width::UnicodeWidthChar;
 
@@ -124,7 +124,7 @@ enum Cmd {
         data: Bytes,
         convert: bool,
     },
-    /// Prepend bytes to the line buffer so the next read sees them.
+    /// Prepend bytes to the unconsumed input so the next read sees them.
     Unread(Bytes),
     SetMode(Mode),
     SetEcho(Option<EchoPolicy>),
@@ -161,7 +161,9 @@ impl TtyReader {
     /// Used for protocol detection and mode transitions where
     /// the session reads bytes, decides they belong to a different
     /// handler, and needs to return them.  The bytes are prepended
-    /// to the line buffer, so the next `read` sees them first.
+    /// to the input no read has consumed, so the next `read` sees
+    /// them first: a cooked read edits them, a raw read returns them
+    /// as they are.
     pub(crate) async fn unread(&mut self, bytes: Bytes) -> Result<(), Error> {
         self.cmd_tx.send(Cmd::Unread(bytes)).await.map_err(|_| Error::Disconnected)
     }
@@ -279,7 +281,7 @@ async fn run(
 ) {
     let mut state = TtyState {
         line_buf: Vec::with_capacity(256),
-        raw_pending: Vec::new(),
+        input: BytesMut::new(),
         mode: config.mode,
         echo: config.echo,
         line_ending: config.line_ending,
@@ -324,15 +326,15 @@ async fn write_to_network(
 }
 
 struct TtyState {
-    /// Accumulated line content in cooked mode.  Persists across
-    /// mode transitions.
+    /// The line a cooked read is editing: bytes it has taken from
+    /// `input` and processed.  Persists across mode transitions.
     line_buf: Vec<u8>,
-    /// Unconsumed bytes from raw-mode overflow (when a channel
-    /// message contained more bytes than `max_size`).  Drained
-    /// before pulling from the channel on subsequent raw reads.
-    /// Separate from `line_buf` to avoid binary data being
-    /// processed through line editing on mode switch.
-    raw_pending: Vec<u8>,
+    /// Received bytes no read has consumed, exactly as they arrived.
+    /// Input is processed on demand: a cooked read edits only the
+    /// bytes it takes, up to the CR that ends its line, and a raw
+    /// read takes them untouched.  Nothing discards them; a mode
+    /// switch decides only how the next read takes them.
+    input: BytesMut,
     mode: Mode,
     echo: Option<EchoPolicy>,
     line_ending: LineEnding,
@@ -378,26 +380,31 @@ async fn read_cooked(
     max_size: usize,
 ) -> ReadInner {
     loop {
-        // Check for a complete line already in the buffer.
-        if let Some(line) = extract_line(&mut state.line_buf) {
-            let line = Bytes::from(line);
-            // Line echo: clone (refcount bump) + line ending.
-            if matches!(state.echo, Some(EchoPolicy::Line)) {
-                network.write(&line).await;
-                network.write(state.line_ending.as_bytes()).await;
+        let (echo, edited) = edit(state, max_size);
+        if matches!(state.echo, Some(EchoPolicy::Character)) && !echo.is_empty() {
+            network.write(&echo).await;
+        }
+        match edited {
+            Edited::Line(line) => {
+                let line = Bytes::from(line);
+                // Line echo: clone (refcount bump) + line ending.
+                if matches!(state.echo, Some(EchoPolicy::Line)) {
+                    network.write(&line).await;
+                    network.write(state.line_ending.as_bytes()).await;
+                }
+                return ReadInner::Done(Ok(Read::Line(line)));
             }
-            return ReadInner::Done(Ok(Read::Line(line)));
+            Edited::TooLong => {
+                state.line_buf.clear();
+                return ReadInner::Done(Err(Error::LineTooLong));
+            }
+            Edited::Short => {}
         }
 
-        // Line too long?
-        if state.line_buf.len() > max_size {
-            state.line_buf.clear();
-            return ReadInner::Done(Err(Error::LineTooLong));
-        }
-
-        // Pull more data or handle an interleaved command.
-        // Commands are checked first: they are rare and
-        // time-sensitive (mode switches, echo changes).
+        // The input is spent and the line is not done: pull more
+        // data or handle an interleaved command.  Commands are
+        // checked first: they are rare and time-sensitive (mode
+        // switches, echo changes).
         tokio::select! {
             biased;
 
@@ -415,27 +422,45 @@ async fn read_cooked(
                 let Some(data) = data else {
                     return ReadInner::Done(Err(Error::Disconnected));
                 };
-                let echo = process_cooked_chunk(
-                    &mut state.line_buf, &data, state.line_ending,
-                );
-                if matches!(state.echo, Some(EchoPolicy::Character)) && !echo.is_empty() {
-                    network.write(&echo).await;
-                }
+                state.input.extend_from_slice(&data);
             }
         }
     }
 }
 
-/// Process a chunk of bytes through cooked-mode line editing.
-///
-/// Appends to `line_buf`, handling backspace, ^U, ^W, tab, CR.
-/// Returns echo bytes for character-echo mode.
-fn process_cooked_chunk(line_buf: &mut Vec<u8>, data: &[u8], line_ending: LineEnding) -> Vec<u8> {
-    let mut echo = Vec::with_capacity(data.len() + 4);
-    for &byte in data {
-        process_byte(line_buf, byte, &mut echo, line_ending);
+/// What a cooked read's editing came to.
+enum Edited {
+    /// A CR completed this line.
+    Line(Vec<u8>),
+    /// The line grew past the read's `max_size`.
+    TooLong,
+    /// The input ran out before the line was done.
+    Short,
+}
+
+/// Edit input into the current line, taking bytes from `input` only
+/// until the CR that completes it.  The bytes behind that CR are not
+/// this read's: they stay in `input`, unprocessed, for whatever read
+/// comes next, cooked or raw.  Returns the echo for the bytes taken.
+fn edit(state: &mut TtyState, max_size: usize) -> (Vec<u8>, Edited) {
+    let mut echo = Vec::new();
+    let mut taken = 0;
+    let mut edited = Edited::Short;
+    for &byte in state.input.iter() {
+        taken += 1;
+        process_byte(&mut state.line_buf, byte, &mut echo, state.line_ending);
+        if byte == b'\r' {
+            let line = extract_line(&mut state.line_buf).expect("a CR completes the line");
+            edited = Edited::Line(line);
+            break;
+        }
+        if state.line_buf.len() > max_size {
+            edited = Edited::TooLong;
+            break;
+        }
     }
-    echo
+    state.input.advance(taken);
+    (echo, edited)
 }
 
 /// Process a single input byte for line editing.
@@ -554,18 +579,17 @@ async fn read_raw(
     cmd_rx: &mut mpsc::Receiver<Cmd>,
     max_size: usize,
 ) -> ReadInner {
-    // Drain raw_pending first (overflow from a previous raw read).
-    if !state.raw_pending.is_empty() {
-        let n = state.raw_pending.len().min(max_size);
-        let drained: Vec<u8> = state.raw_pending.drain(..n).collect();
-        return ReadInner::Done(Ok(Read::Raw(Bytes::from(drained))));
-    }
-
-    // Then drain residual line_buf (cooked → raw transition).
+    // A line a cooked read had begun comes first: it arrived first.
     if !state.line_buf.is_empty() {
         let n = state.line_buf.len().min(max_size);
         let drained: Vec<u8> = state.line_buf.drain(..n).collect();
         return ReadInner::Done(Ok(Read::Raw(Bytes::from(drained))));
+    }
+
+    // Then input no read has consumed, untouched.
+    if !state.input.is_empty() {
+        let n = state.input.len().min(max_size);
+        return ReadInner::Done(Ok(Read::Raw(state.input.split_to(n).freeze())));
     }
 
     // Pull from the network channel, handling interleaved commands.
@@ -591,11 +615,10 @@ async fn read_raw(
                 if n == data.len() {
                     return ReadInner::Done(Ok(Read::Raw(data)));
                 }
-                // More data than requested — take what we need,
-                // stash the rest in raw_pending (not line_buf).
-                let result = data.slice(..n);
-                state.raw_pending.extend_from_slice(&data[n..]);
-                return ReadInner::Done(Ok(Read::Raw(result)));
+                // More data than requested: take what the read
+                // asked for; the rest waits, unprocessed, in input.
+                state.input.extend_from_slice(&data[n..]);
+                return ReadInner::Done(Ok(Read::Raw(data.slice(..n))));
             }
         }
     }
@@ -619,20 +642,18 @@ async fn handle_inline_cmd(
             InlineResult::Continue
         }
         Cmd::Unread(data) => {
-            let mut combined = data.to_vec();
-            combined.extend_from_slice(&state.line_buf);
-            state.line_buf = combined;
+            let mut input = BytesMut::with_capacity(data.len() + state.input.len());
+            input.extend_from_slice(&data);
+            input.extend_from_slice(&state.input);
+            state.input = input;
             InlineResult::Continue
         }
         Cmd::SetMode(m) => {
+            // A mode switch discards nothing: input waits for the
+            // next read, which takes it in the new mode.
             let was = state.mode;
             state.mode = m;
             network.set_mode(m);
-            // Clear raw overflow when leaving raw mode — the
-            // session is done with raw data.
-            if was == Mode::Raw && m != Mode::Raw {
-                state.raw_pending.clear();
-            }
             if m == was { InlineResult::Continue } else { InlineResult::ModeChanged }
         }
         Cmd::SetEcho(e) => {

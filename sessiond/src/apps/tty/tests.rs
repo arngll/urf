@@ -106,7 +106,7 @@ async fn raw_read_max_size() {
     // Read only 3 bytes.
     assert_eq!(reader.read(3).await, Ok(Read::Raw(Bytes::from_static(b"abc"))));
 
-    // The remaining 5 bytes are in raw_pending.
+    // The remaining 5 bytes wait for the next read.
     assert_eq!(reader.read(10).await, Ok(Read::Raw(Bytes::from_static(b"defgh"))));
 }
 
@@ -288,24 +288,16 @@ async fn extract_line_preserves_trailing_whitespace() {
 }
 
 #[tokio::test]
-async fn raw_overflow_separate_from_line_buf() {
+async fn a_raw_read_leaves_what_it_does_not_take() {
     let (net, _writes, _mode) = MockNetwork::new();
     let (mut reader, writer, feed_tx) =
         spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Raw }, net);
 
-    // Send 8 bytes, read only 3 — rest goes to raw_pending.
+    // Send 8 bytes, read only 3.
     feed_tx.send(Bytes::from_static(b"abcdefgh")).await.unwrap();
     assert_eq!(reader.read(3).await, Ok(Read::Raw(Bytes::from_static(b"abc"))));
 
-    // Switch to cooked. The 5 raw_pending bytes should be
-    // drained as raw before the mode takes effect for reads.
-    // But actually — raw_pending is only drained in raw reads.
-    // After switching to cooked, the next read is cooked, and
-    // raw_pending is not consulted.  This is correct: the mode
-    // switch means the session is done with raw data.  Any
-    // leftover raw_pending is stale.
-    //
-    // For this test, read the remaining raw bytes first.
+    // The rest waits for the next read.
     assert_eq!(reader.read(10).await, Ok(Read::Raw(Bytes::from_static(b"defgh"))));
 
     // Now switch to cooked and verify clean state.
@@ -508,8 +500,8 @@ async fn unread_prepends_to_next_read() {
     feed_tx.send(Bytes::from_static(b"first\rsecond\r")).await.unwrap();
     assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"first"))));
 
-    // Unread: push "first" back.
-    reader.unread(Bytes::from_static(b"first\n")).await.unwrap();
+    // Unread: push "first" back, as it arrived.
+    reader.unread(Bytes::from_static(b"first\r")).await.unwrap();
 
     // Next read should return the unread data.
     assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"first"))));
@@ -542,24 +534,110 @@ async fn inline_mode_switch_cooked_to_raw() {
     assert_eq!(read_handle.await.unwrap(), Ok(Read::Raw(Bytes::from_static(b"partial"))));
 }
 
+/// A read that does not complete in time is a failure, not a hang.
+async fn within<T>(read: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(std::time::Duration::from_secs(5), read)
+        .await
+        .expect("the read completes")
+}
+
+async fn read_within(reader: &mut TtyReader, max_size: usize) -> Result<Read, Error> {
+    within(reader.read(max_size)).await
+}
+
 #[tokio::test]
-async fn raw_pending_cleared_on_mode_switch() {
+async fn input_a_raw_read_left_is_kept_for_the_cooked_read_after_it() {
     let (net, _writes, _mode) = MockNetwork::new();
     let (mut reader, writer, feed_tx) =
         spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Raw }, net);
 
-    // Send 8 bytes, read only 3 — 5 go to raw_pending.
+    // Eight bytes arrive and a raw read takes three.
     feed_tx.send(Bytes::from_static(b"abcdefgh")).await.unwrap();
-    assert_eq!(reader.read(3).await, Ok(Read::Raw(Bytes::from_static(b"abc"))));
+    assert_eq!(read_within(&mut reader, 3).await, Ok(Read::Raw(Bytes::from_static(b"abc"))));
 
-    // Switch to cooked — raw_pending should be cleared.
+    // A mode switch discards nothing: the five the raw read left
+    // are the start of the next cooked line.
     writer.set_mode(Mode::Cooked).await.unwrap();
-    tokio::task::yield_now().await;
-
-    // Feed a cooked line.
     feed_tx.send(Bytes::from_static(b"test\r")).await.unwrap();
-    // Should be "test", not "defgh" or "defghtest".
-    assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"test"))));
+    assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Line(Bytes::from_static(b"defghtest"))));
+}
+
+#[tokio::test]
+async fn bytes_behind_a_line_are_not_processed_until_a_read_wants_them() {
+    let (net, writes, _mode) = MockNetwork::new();
+    let (mut reader, writer, feed_tx) = spawn(
+        Config { echo: Some(EchoPolicy::Character), line_ending: LineEnding::CrLf, mode: Mode::Cooked },
+        net,
+    );
+
+    // A command and the binary it starts arrive in one chunk.  The
+    // binary holds every byte cooked mode would act on.
+    let binary: &[u8] = b"\x01\x08\x7f\x0a\x00\x0d\x09\x15\x17\xff";
+    let chunk = [&b"BIN\r"[..], binary].concat();
+    feed_tx.send(Bytes::from(chunk)).await.unwrap();
+
+    assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Line(Bytes::from_static(b"BIN"))));
+    writer.set_mode(Mode::Raw).await.unwrap();
+    assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Raw(Bytes::copy_from_slice(binary))));
+
+    // Only the line the cooked read consumed was echoed.
+    assert_eq!(writes.lock().unwrap().concat(), b"BIN\r\n");
+}
+
+#[tokio::test]
+async fn a_line_kill_behind_a_line_does_not_kill_the_line() {
+    let (net, _writes, _mode) = MockNetwork::new();
+    let (mut reader, _writer, feed_tx) =
+        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+
+    // ^U belongs to the second line, which is empty when it is read.
+    feed_tx.send(Bytes::from_static(b"first\r\x15second\r")).await.unwrap();
+    assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Line(Bytes::from_static(b"first"))));
+    assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Line(Bytes::from_static(b"second"))));
+}
+
+#[tokio::test]
+async fn a_raw_read_returns_a_whole_line_left_behind_unedited() {
+    let (net, _writes, _mode) = MockNetwork::new();
+    let (mut reader, writer, feed_tx) =
+        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+
+    // Two lines in one chunk; the second is binary that looks like
+    // editing.  The first cooked read takes the first line only.
+    feed_tx.send(Bytes::from_static(b"one\rtw\x08o\r")).await.unwrap();
+    assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Line(Bytes::from_static(b"one"))));
+    writer.set_mode(Mode::Raw).await.unwrap();
+    assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Raw(Bytes::from_static(b"tw\x08o\r"))));
+}
+
+#[tokio::test]
+async fn unread_bytes_are_edited_only_by_the_cooked_read_that_takes_them() {
+    let (net, _writes, _mode) = MockNetwork::new();
+    let (mut reader, writer, _feed_tx) =
+        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+
+    reader.unread(Bytes::from_static(b"ab\x08c\r")).await.unwrap();
+    assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Line(Bytes::from_static(b"ac"))));
+
+    writer.set_mode(Mode::Raw).await.unwrap();
+    reader.unread(Bytes::from_static(b"ab\x08c\r")).await.unwrap();
+    assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Raw(Bytes::from_static(b"ab\x08c\r"))));
+}
+
+#[tokio::test]
+async fn a_session_reads_binary_straight_after_the_line_that_starts_it() {
+    let (net, _writes, _mode) = MockNetwork::new();
+    let (reader, writer, feed_tx) =
+        spawn(Config { echo: None, line_ending: LineEnding::Cr, mode: Mode::Cooked }, net);
+    let mut tty = Tty::new(reader, writer, None);
+
+    let binary: &[u8] = b"\x15\x17\x08\x0d\x0a\x00";
+    feed_tx.send(Bytes::from([&b"SEND\r"[..], binary].concat())).await.unwrap();
+
+    assert_eq!(within(tty.read_line()).await.unwrap(), "SEND");
+    let mut buf = [0u8; 64];
+    let n = within(tty.read_raw_bytes(&mut buf)).await.unwrap();
+    assert_eq!(&buf[..n], binary);
 }
 
 // ── Tty adapter tests ─────────────────────────────────────
@@ -660,8 +738,8 @@ async fn tty_io_unread_cooked() {
     let line = io.read_line().await.unwrap();
     assert_eq!(line, "first");
 
-    // Unread a complete line (with \n terminator for the TTY).
-    io.unread(b"pushed\n");
+    // Unread a complete line, terminated as input is.
+    io.unread(b"pushed\r");
     let line = io.read_line().await.unwrap();
     assert_eq!(line, "pushed");
 

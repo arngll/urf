@@ -71,13 +71,18 @@ in the task.
 
 The TTY task owns:
 
-- **`line_buf: Vec<u8>`** — accumulated line content in cooked
-  mode.  Persists across mode transitions.  On cooked → raw
-  transition, residual bytes are drained as raw data.
-- **`raw_pending: Vec<u8>`** — unconsumed bytes from raw-mode
-  overflow (when a channel message contained more bytes than
-  `max_size`).  Separate from `line_buf` to prevent binary data
-  from being processed through line editing on a mode switch.
+- **`line_buf: Vec<u8>`** — the line a cooked read is editing:
+  bytes it has taken from `input` and processed.  Persists across
+  mode transitions.  On cooked → raw transition, a partial line is
+  drained as raw data.
+- **`input: BytesMut`** — received bytes no read has consumed,
+  exactly as they arrived.  Input is processed **on demand**: a
+  cooked read edits only the bytes it takes, up to the CR that ends
+  its own line; a raw read takes them untouched.  Bytes behind a
+  completed line are never edited, echoed or discarded ahead of the
+  read that wants them, and **a mode switch never discards input**;
+  it decides only how the next read takes it.  This is what lets a
+  command line and the binary it starts arrive in one frame.
 - **`mode: Mode`** — cooked or raw.
 - **`echo: Option<EchoPolicy>`** — character, line, or none.
 - **`line_ending: LineEnding`** — output line ending convention
@@ -122,15 +127,14 @@ handler-side echo suppression).
 The TTY is persistent across mode transitions.  Its buffers
 survive:
 
-- **Cooked → raw**: the next raw read drains `line_buf` first
-  (as uninterpreted bytes), then pulls new data from the channel.
-- **Raw → cooked**: incoming bytes from the channel start going
-  through line editing.  Any bytes already in `line_buf` (from a
-  previous cooked session) are checked for a complete line first.
+- **Cooked → raw**: the next raw read drains a partial line in
+  `line_buf` first, then `input` (untouched), then pulls new data
+  from the channel.
+- **Raw → cooked**: the next cooked read edits `input` byte by byte,
+  then data from the channel, until a CR completes its line.
 - **Raw overflow**: when a raw read receives more bytes than
-  `max_size`, excess bytes are stored in `raw_pending` (not
-  `line_buf`).  This prevents binary data from being misinterpreted
-  as line-editing input on a subsequent mode switch.
+  `max_size`, the excess stays in `input`, unprocessed, for the
+  next read in whichever mode it is.
 
 No flushing, no parking, no special handoff.
 
@@ -215,7 +219,9 @@ impl TtyReader {
     ///
     /// Used for protocol detection and mode transitions where
     /// the session reads bytes, then decides they belong to a
-    /// different handler.
+    /// different handler.  The bytes go back into `input`, in front:
+    /// a cooked read edits them, a raw read returns them as they
+    /// are.  A line pushed back is terminated as input is, with CR.
     async fn unread(&mut self, bytes: Bytes)
         -> Result<(), ReadError>;
 }
@@ -281,38 +287,40 @@ transport provides its own implementation.
 1. Session calls `reader.read(max_size)`.
 2. TTY task receives the read command.
 3. Enter read loop:
-   a. Check `line_buf` for a complete line (`\n` marker from
-      CR processing).  If found, extract and return it.
-   b. If `line_buf` exceeds `max_size`, discard and return
+   a. Take bytes from `input` one at a time through line editing
+      (backspace, ^U, ^W, tab, CR, NUL/LF stripping), accumulating
+      echo.  **Stop at the CR that completes the line**: the bytes
+      behind it are not this read's and stay in `input`,
+      unprocessed.  Send the echo for the bytes taken (character
+      mode).  If a line completed, return it (echoing it in line
+      mode).
+   b. If `line_buf` exceeds `max_size`, discard it and return
       `ReadError::LineTooLong`.
-   c. `select!` on the command channel (biased first) and the
-      network channel:
+   c. `input` is spent and the line is not done: `select!` on the
+      command channel (biased first) and the network channel:
       - **Session command** (checked first — rare and
         time-sensitive): handle inline (write, set_mode,
         set_echo, flush).  If mode changed to raw, break out
         and re-dispatch as a raw read.  Loop back to (a).
-      - **Network data**: process each byte through line editing
-        (backspace, ^U, ^W, tab, CR, NUL/LF stripping).
-        Accumulate echo bytes.  After processing the chunk, send
-        echo to the network (character mode) or save for line
-        completion (line mode).  Loop back to (a).
+      - **Network data**: append it to `input`, unprocessed.
+        Loop back to (a).
       - **Channel closed**: return `ReadError::Disconnected`.
 
 ### Read (raw mode)
 
 1. Session calls `reader.read(max_size)`.
 2. TTY task receives the read command.
-3. If `raw_pending` has bytes (overflow from a previous raw read):
-   drain up to `max_size` bytes, return as `Read::Raw(bytes)`.
-4. If `line_buf` has residual bytes (from a previous cooked
-   session): drain up to `max_size` bytes, return as
-   `Read::Raw(bytes)`.
+3. If `line_buf` holds a partial line (a cooked read began it and
+   the mode changed): drain up to `max_size` bytes, return as
+   `Read::Raw(bytes)`.  It arrived before anything in `input`.
+4. If `input` has bytes: return up to `max_size` of them as
+   `Read::Raw(bytes)`, untouched.
 5. `select!` on the command channel (biased first) and the
    network channel:
    - **Session command**: same inline handling as cooked mode.
      If mode switches to cooked, re-dispatch as cooked read.
    - **Network data**: return up to `max_size` bytes.  Excess
-     bytes go to `raw_pending`.  No echo, no processing.
+     bytes stay in `input`.  No echo, no processing.
    - **Channel closed**: return `ReadError::Disconnected`.
 
 ### Write
@@ -446,8 +454,8 @@ The TTY subsumes:
   directly into the TTY's cooked-mode processing.  No separate
   struct.
 - **Per-transport buffers** (`line_buf`, `pending`, `raw_pending`)
-  — unified into the TTY's `line_buf`, `raw_pending`, and the
-  mpsc channel.
+  — unified into the TTY's `line_buf`, `input`, and the mpsc
+  channel.
 - **Per-transport mode switching, drain logic, echo handling** —
   centralized in the TTY task.
 
