@@ -8,6 +8,7 @@
 //! command parsing are the responsibility of the UIs, [`super::TextUi`]
 //! and the webmail.
 
+use crate::mail::filters::Filter as _;
 use crate::core::services::forward::{ForwardError, ForwardHandle};
 use crate::mail::BbsConfig;
 use crate::mail::filters;

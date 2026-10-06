@@ -8,6 +8,7 @@
 //! message database via `message::Handle::enqueue_and_mark_routed` and related
 //! methods.
 
+use crate::mail::filters::Filter as _;
 use std::sync::Arc;
 use std::time::Duration;
 

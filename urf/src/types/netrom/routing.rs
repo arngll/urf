@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: ISC
+
+//! NET/ROM routing data types surviving in the session server.
+//!
+//! [`Quality`] is the route-quality newtype used for display and
+//! configuration.  NODES broadcast parsing/encoding lives in the
+//! protocol engine (ukza), not here.
+
+use crate::types::{netrom::Alias, port, station};
+
+/// NET/ROM route quality (1–255).
+///
+/// Wraps [`NonZeroU8`](std::num::NonZeroU8): zero is not a valid
+/// quality — it is a route withdrawal signal.  Use `Option<Quality>`
+/// where withdrawal is possible.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(transparent)]
+pub struct Quality(std::num::NonZeroU8);
+
+impl Quality {
+    /// Maximum route quality.
+    #[cfg(any(test, feature = "test-util"))]
+    pub const MAX: Self = Self(std::num::NonZeroU8::new(255).unwrap());
+
+    /// Create a quality value.  Returns `None` for zero (withdrawal).
+    pub const fn new(value: u8) -> Option<Self> {
+        match std::num::NonZeroU8::new(value) {
+            Some(nz) => Some(Self(nz)),
+            None => None,
+        }
+    }
+
+    /// Get the raw `u8` value (always 1–255).
+    pub(crate) const fn get(self) -> u8 {
+        self.0.get()
+    }
+}
+
+impl From<Quality> for u8 {
+    fn from(q: Quality) -> Self {
+        q.0.get()
+    }
+}
+
+impl std::fmt::Display for Quality {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Destination {
+    pub station: station::Id,
+    pub alias: Option<Alias>,
+    pub neighbor: station::Id,
+    pub quality: Quality,
+    pub word: Word,
+    pub port: port::Name,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Word {
+    Netrom { obsolescence: u8 },
+    Inp3 { hops: u8, rtt: std::time::Duration },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Neighbor {
+    pub station: station::Id,
+    pub port: port::Name,
+    pub quality: Quality,
+    pub locked: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tables {
+    pub destinations: Vec<Destination>,
+    pub neighbors: Vec<Neighbor>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quality_new_zero_returns_none() {
+        assert!(Quality::new(0).is_none());
+    }
+
+    #[test]
+    fn quality_new_nonzero_returns_some() {
+        let q = Quality::new(200).unwrap();
+        assert_eq!(q.get(), 200);
+    }
+
+    #[test]
+    fn quality_max_is_255() {
+        assert_eq!(Quality::MAX.get(), 255);
+    }
+}

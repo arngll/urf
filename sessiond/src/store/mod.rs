@@ -7,16 +7,16 @@
 //!
 //! All stores own a [`rusqlite::Connection`] on a dedicated OS thread.
 
-pub(crate) mod actor;
-pub(crate) mod error;
+pub(crate) use urf::store::{actor, error};
 pub mod hadr;
 pub(crate) mod message;
 pub mod mheard;
 pub mod profile;
-pub(crate) mod schema;
+pub(crate) use urf::store::schema;
 pub mod wp;
 
-pub(crate) use error::StoreError;
+pub(crate) use urf::store::StoreError;
+pub use urf::store::db_path;
 
 use crate::types::station;
 use jiff::Timestamp;
@@ -50,14 +50,6 @@ impl Query {
 /// Where the database called `name` lives under the station's
 /// storage, the directory made if it is not there; `:memory:` for
 /// a station that keeps nothing.
-pub fn db_path(config: &station::Config, name: &str) -> Result<std::path::PathBuf, StoreError> {
-    if config.storage.in_memory() {
-        return Ok(std::path::PathBuf::from(":memory:"));
-    }
-    let dir = &config.storage.sqlite_data_dir;
-    std::fs::create_dir_all(dir)?;
-    Ok(dir.join(name))
-}
 
 /// The station's data stores, each a cloneable handle on a channel
 /// to its own [`actor::DbActor`] thread.

@@ -3,6 +3,7 @@
 
 [workspace]
 members = [
+  "urf",
   "proto/modem",
   "proto/packet",
   "packetd",
@@ -116,6 +117,7 @@ tracing-opentelemetry = "0.32"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "registry", "fmt", "std"] }
 unftp-core = "0.1"
 unicode-width = "0.2"
+urf = { path = "urf" }
 webpki-roots = "1"
 wildmatch = "2.6.1"
 winnow = "1"

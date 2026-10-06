@@ -13,7 +13,7 @@
 //! the session daemon will eventually spawn.
 //! Design: [session-daemon](/docs/design/session-daemon.md)
 
-pub mod auth;
+pub use urf::auth;
 pub(crate) mod bbs;
 pub(crate) mod command;
 pub(crate) mod commands;
@@ -31,15 +31,15 @@ pub mod pop3;
 pub(crate) mod radio;
 pub mod relay;
 pub(crate) mod rhp;
-pub mod serve;
+pub use urf::serve;
 pub mod session;
 pub mod session_router;
 pub mod smtp;
 pub(crate) mod ssh;
 pub(crate) mod telnet;
 pub mod terminals;
-pub mod tls;
-pub(crate) mod tty;
+pub use urf::tls;
+pub(crate) use urf::tty;
 pub mod upnp;
 pub(crate) mod webconfig;
 pub(crate) mod webmail;

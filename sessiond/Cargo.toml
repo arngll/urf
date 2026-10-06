@@ -59,6 +59,7 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["compression-gzip", "compression-deflate", "fs", "set-header", "trace"] }
 packet-api = { workspace = true }
+urf.workspace = true
 aprsd = { path = "../aprsd" }
 unftp-core = "0.1"
 unicode-width = "0.2"
@@ -85,6 +86,7 @@ mail-parser = "0.11.9"
 mail-builder = "1.0.0"
 
 [dev-dependencies]
+urf = { workspace = true, features = ["test-util"] }
 http-body-util = "0.1"
 proptest = "1"
 rustix = { version = "1", features = ["fs"] }

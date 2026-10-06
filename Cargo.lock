@@ -187,6 +187,7 @@ dependencies = [
  "tracing",
  "tracing-log",
  "tracing-subscriber",
+ "urf",
 ]
 
 [[package]]
@@ -5575,6 +5576,7 @@ dependencies = [
  "tracing-subscriber",
  "unftp-core",
  "unicode-width 0.2.2",
+ "urf",
  "webpki-roots",
  "wildmatch",
  "winnow 1.0.4",
@@ -6782,6 +6784,57 @@ name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
+
+[[package]]
+name = "urf"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "argon2 0.5.3",
+ "async-trait",
+ "bitflags 2.13.2",
+ "bytes",
+ "futures-util",
+ "http",
+ "hyper-util",
+ "jiff",
+ "kdl",
+ "keshvar",
+ "lexopt",
+ "log",
+ "num_enum",
+ "opentelemetry",
+ "opentelemetry-appender-tracing",
+ "opentelemetry-otlp",
+ "opentelemetry_sdk",
+ "packet",
+ "proptest",
+ "rand 0.8.8",
+ "rcgen",
+ "rusqlite",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "slotmap",
+ "srp",
+ "strsim 0.11.1",
+ "strum",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "tonic",
+ "tower",
+ "tracing",
+ "tracing-log",
+ "tracing-opentelemetry",
+ "tracing-subscriber",
+ "unicode-width 0.2.2",
+ "winnow 1.0.4",
+]
 
 [[package]]
 name = "url"

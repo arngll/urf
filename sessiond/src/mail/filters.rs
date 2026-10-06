@@ -22,7 +22,13 @@ pub(crate) struct Message<'a> {
     pub length: usize,
 }
 
-impl FbbFilterConfig {
+/// A forwarding filter rule, as the mail engine applies it.  A trait
+/// because the rule is configuration, defined in `urf`.
+trait Rule {
+    fn matches(&self, message: &Message<'_>) -> bool;
+}
+
+impl Rule for FbbFilterConfig {
     fn matches(&self, message: &Message<'_>) -> bool {
         let named = |pattern: &Option<String>, text: &str| {
             pattern.as_ref().is_none_or(|pattern| wildcard_match(pattern, text))
@@ -47,7 +53,18 @@ fn any(patterns: &[String], text: &str) -> bool {
     patterns.iter().any(|pattern| wildcard_match(pattern, text))
 }
 
-impl MailFilterConfig {
+/// What the station's mail filters say to do with a message.  A trait
+/// because the filters are configuration, defined in `urf`.
+pub(crate) trait Filter {
+    fn rejects(&self, message: &Message<'_>) -> bool;
+    fn holds(&self, message: &Message<'_>) -> bool;
+    fn says_a_bad_word(&self, message: &Message<'_>) -> bool;
+    fn refuses(&self, message: &Message<'_>) -> bool;
+    fn by_rule(&self, message: &Message<'_>) -> Option<FilterResult>;
+    fn what_to_do(&self, message: &Message<'_>) -> FilterResult;
+}
+
+impl Filter for MailFilterConfig {
     fn rejects(&self, message: &Message<'_>) -> bool {
         any(&self.rej_from, message.from)
             || any(&self.rej_to, message.to)
@@ -80,7 +97,7 @@ impl MailFilterConfig {
         }
     }
 
-    pub(crate) fn what_to_do(&self, message: &Message<'_>) -> FilterResult {
+    fn what_to_do(&self, message: &Message<'_>) -> FilterResult {
         if self.refuses(message) {
             return FilterResult::Reject;
         }

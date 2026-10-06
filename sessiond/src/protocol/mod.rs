@@ -16,4 +16,4 @@
 
 pub mod abtp;
 pub mod didadit;
-pub mod transport;
+pub use urf::circuit as transport;

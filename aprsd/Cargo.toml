@@ -27,6 +27,7 @@ tracing.workspace = true
 tracing-log.workspace = true
 tracing-subscriber.workspace = true
 packet-api.workspace = true
+urf.workspace = true
 
 [build-dependencies]
 tonic-prost-build.workspace = true
