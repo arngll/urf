@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use testkit::packetd::{Bins, Ether, Station, Ukza};
 use testkit::{Telnet, log_dir, write_file};
-use sessiond::types::station;
+use urf::types::station;
 
 #[test]
 #[ignore = "stands a live ukza up: tools/interop.sh"]
@@ -35,14 +35,14 @@ fn a_caller_reaches_an_operator_at_the_keyboard() {
 
     let identity = dir.join("identity.db");
     let kz2x = station::Callsign::new("KZ2X").unwrap();
-    let credentials = sessiond::identity::Credentials::new(
+    let credentials = urf::identity::Credentials::new(
         &mut rand::thread_rng(),
-        &sessiond::identity::Params::new(8, 1, 1, None).unwrap(),
+        &urf::identity::Params::new(8, 1, 1, None).unwrap(),
         &kz2x,
         "secret",
     )
     .unwrap();
-    sessiond::identity::store::Handle::open(&identity)
+    urf::identity::store::Handle::open(&identity)
         .unwrap()
         .update(&kz2x, move |record| record.set(credentials))
         .unwrap();

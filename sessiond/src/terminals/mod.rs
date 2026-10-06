@@ -24,11 +24,11 @@ use packet_api::{
     listen_request,
 };
 
-use crate::apps::auth::AuthService;
-use crate::core::transport::Protocol;
-use crate::protocol::transport::{Circuit, Received, Sender};
-use crate::types::config::sessions;
-use crate::types::station;
+use urf::auth::AuthService;
+use urf::transport::Protocol;
+use urf::circuit::{Circuit, Received, Sender};
+use urf::types::config::sessions;
+use urf::types::station;
 
 mod ssh;
 mod telnet;
@@ -186,12 +186,12 @@ impl Service {
                     None => None,
                     Some(tls) if tls.cert.is_empty() && tls.key.is_empty() => {
                         let hostname = auth.node_id().to_string();
-                        Some(crate::apps::tls::generate_self_signed(&hostname).map_err(|e| {
+                        Some(urf::tls::generate_self_signed(&hostname).map_err(|e| {
                             Status::failed_precondition(format!("TLS for {address}: {e}"))
                         })?)
                     }
                     Some(tls) => Some(
-                        crate::apps::tls::load_from_pem(
+                        urf::tls::load_from_pem(
                             std::path::Path::new(&tls.cert),
                             std::path::Path::new(&tls.key),
                         )

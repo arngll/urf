@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use proptest::prelude::*;
-use sessiond::protocol::{abtp, didadit};
+use noded::protocol::{abtp, didadit};
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]

@@ -253,7 +253,7 @@ fn check_reports_a_bad_config_and_fails() {
 #[test]
 fn the_reference_config_passes_check() {
     let dir = tempfile::tempdir().unwrap();
-    let examples = sessiond::config::reference::examples("usrv");
+    let examples = urf::config::reference::examples("usrv");
     assert_eq!(examples.len(), 1);
     let config = write_config(dir.path(), &examples[0]);
 
@@ -294,7 +294,7 @@ sessions {{
     runtime.block_on(async {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let channel =
-            sessiond::core::engine::dial(&sessiond::types::config::tnc::Address::Unix(socket.clone()));
+            urf::engine::dial(&urf::types::config::tnc::Address::Unix(socket.clone()));
         let mut client = packet_api::packet_client::PacketClient::new(channel);
         let listener = client
             .listen(packet_api::ListenRequest {

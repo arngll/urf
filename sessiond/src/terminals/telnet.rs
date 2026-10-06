@@ -13,13 +13,13 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use super::{CIRCUIT_QUEUE, Offer};
-use crate::apps::auth::AuthService;
-use crate::apps::serve;
-use crate::apps::telnet::codec::{self, TelnetStream};
-use crate::apps::tls::TlsState;
-use crate::core::transport::Protocol;
-use crate::protocol::transport::{Circuit, Received, pair};
-use crate::types::station;
+use urf::auth::AuthService;
+use urf::serve;
+use crate::telnet::codec::{self, TelnetStream};
+use urf::tls::TlsState;
+use urf::transport::Protocol;
+use urf::circuit::{Circuit, Received, pair};
+use urf::types::station;
 
 const LOGIN_PROMPT: &[u8] = b"user: ";
 const PASSWORD_PROMPT: &[u8] = b"password: ";
@@ -120,11 +120,11 @@ where
         telnet.write_raw(PASSWORD_PROMPT).await?;
         let password = telnet.read_password().await?;
         match auth.verify_password(&operator, password.trim()).await {
-            crate::identity::Verified::Authenticated { .. } => return Ok((user, true)),
-            crate::identity::Verified::Disabled => {
+            urf::identity::Verified::Authenticated { .. } => return Ok((user, true)),
+            urf::identity::Verified::Disabled => {
                 telnet.write_raw(b"Account disabled\r\n").await?;
             }
-            crate::identity::Verified::Failed => {
+            urf::identity::Verified::Failed => {
                 telnet.write_raw(b"Invalid password\r\n").await?;
             }
         }
@@ -135,7 +135,7 @@ where
 async fn srp_login<S>(
     telnet: &mut TelnetStream<S>,
     auth: &AuthService,
-    operator: &crate::types::station::Callsign,
+    operator: &urf::types::station::Callsign,
 ) -> Result<bool, codec::Error>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -173,7 +173,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     enum Got {
-        Received(Result<Received, crate::protocol::transport::Error>),
+        Received(Result<Received, urf::circuit::Error>),
         Event(Option<Result<TelnetEvent, nectar::error::TelnetError>>),
     }
     loop {

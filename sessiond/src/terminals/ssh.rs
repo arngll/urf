@@ -14,12 +14,12 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use super::{CIRCUIT_QUEUE, Offer};
-use crate::apps::auth::AuthService;
-use crate::apps::serve;
-use crate::core::transport::Protocol;
-use crate::identity::Verified;
-use crate::protocol::transport::{Circuit, Received, Sender, pair, pump};
-use crate::types::station;
+use urf::auth::AuthService;
+use urf::serve;
+use urf::transport::Protocol;
+use urf::identity::Verified;
+use urf::circuit::{Circuit, Received, Sender, pair, pump};
+use urf::types::station;
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum HostKeyError {
@@ -137,10 +137,10 @@ impl russh::server::Handler for Caller {
     type Error = russh::Error;
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
-        let Ok(operator) = crate::types::station::Callsign::new(user) else {
+        let Ok(operator) = urf::types::station::Callsign::new(user) else {
             return Ok(Auth::Reject { partial_success: false, proceed_with_methods: None });
         };
-        if self.auth.flags(&operator).contains(crate::identity::Flags::KEY_ONLY) {
+        if self.auth.flags(&operator).contains(urf::identity::Flags::KEY_ONLY) {
             log::info!("SSH from {}: {user} is key only", self.remote);
             return Ok(Auth::Reject { partial_success: false, proceed_with_methods: None });
         }
@@ -158,7 +158,7 @@ impl russh::server::Handler for Caller {
         user: &str,
         public_key: &russh::keys::PublicKey,
     ) -> Result<Auth, Self::Error> {
-        let Ok(operator) = crate::types::station::Callsign::new(user) else {
+        let Ok(operator) = urf::types::station::Callsign::new(user) else {
             return Ok(Auth::Reject { partial_success: false, proceed_with_methods: None });
         };
         let registered = self.auth.ssh_keys(&operator);

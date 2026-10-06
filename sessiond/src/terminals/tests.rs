@@ -17,10 +17,10 @@ use packet_api::{
 };
 
 use super::{Service, serve};
-use crate::apps::auth::{AuthService, Config};
-use crate::identity::{Local, store};
-use crate::test_util::password_hash;
-use crate::types::config::sessions;
+use urf::auth::{AuthService, Config};
+use urf::identity::{Local, store};
+use urf::test_util::password_hash;
+use urf::types::config::sessions;
 
 type Client = PacketClient<tonic::transport::Channel>;
 
@@ -48,7 +48,7 @@ impl Serving {
     }
 
     fn client(&self) -> Client {
-        let channel = crate::core::engine::dial(&crate::types::config::tnc::Address::Unix(
+        let channel = urf::engine::dial(&urf::types::config::tnc::Address::Unix(
             self.socket.clone(),
         ));
         PacketClient::new(channel)
@@ -58,7 +58,7 @@ impl Serving {
 async fn auth_with(users: &[(&str, &str)]) -> AuthService {
     let local = Local::new(store::Handle::in_memory());
     for (call, password) in users {
-        local.set_password(&password_hash(), &crate::test_util::who(call), password).await.unwrap();
+        local.set_password(&password_hash(), &urf::test_util::who(call), password).await.unwrap();
     }
     AuthService::new(Config::for_tests(), local)
 }
@@ -470,7 +470,7 @@ async fn an_ssh_caller_who_authenticates_is_offered_a_shell_circuit_and_an_sftp_
 #[tokio::test]
 async fn a_key_only_operator_is_not_let_in_by_password() {
     let auth = auth_with(&[("K1ABC", "hunter2")]).await;
-    auth.set_flags(&crate::test_util::who("K1ABC"), crate::identity::Flags::KEY_ONLY).unwrap();
+    auth.set_flags(&urf::test_util::who("K1ABC"), urf::identity::Flags::KEY_ONLY).unwrap();
     let serving = Serving::start(auth).await;
     let mut client = serving.client();
     let address = free_address();
@@ -484,7 +484,7 @@ async fn an_ssh_caller_may_authenticate_with_a_registered_public_key() {
     let local = Local::new(store::Handle::in_memory());
     let key = super::ssh::random_ed25519();
     local
-        .set_ssh_keys(&crate::test_util::who("K1ABC"), &key.public_key().to_openssh().unwrap())
+        .set_ssh_keys(&urf::test_util::who("K1ABC"), &key.public_key().to_openssh().unwrap())
         .unwrap();
     let serving = Serving::start(AuthService::new(Config::for_tests(), local)).await;
     let mut client = serving.client();

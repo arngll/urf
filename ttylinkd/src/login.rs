@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-use sessiond::identity::Verified;
-use sessiond::types::station;
+use urf::identity::Verified;
+use urf::types::station;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refused {

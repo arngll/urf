@@ -16,7 +16,7 @@ use nectar::option::TelnetOption;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_util::codec::{FramedRead, FramedWrite};
 
-use crate::apps::tty;
+use urf::tty;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {

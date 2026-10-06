@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 pub use testkit::{ChildGuard, connect, free_ports, write_file};
 
-pub fn password_hash() -> sessiond::identity::Params {
-    sessiond::identity::Params::new(8, 1, 1, None).unwrap()
+pub fn password_hash() -> noded::identity::Params {
+    noded::identity::Params::new(8, 1, 1, None).unwrap()
 }
 
 pub fn station(storage: &Path) -> String {
@@ -164,11 +164,11 @@ impl Daemon {
 /// before a station's first start, with the password its own row
 /// holds rather than a secret the configuration names.
 pub fn add_sysop(data_dir: &Path, call: &str, password: &str) {
-    let operator = sessiond::types::station::Callsign::of(call).expect("a callsign");
+    let operator = noded::types::station::Callsign::of(call).expect("a callsign");
     std::fs::create_dir_all(data_dir).expect("the data directory");
-    let store = sessiond::identity::store::Handle::open(&data_dir.join("identity.db"))
+    let store = noded::identity::store::Handle::open(&data_dir.join("identity.db"))
         .expect("open the identity database");
-    sessiond::identity::add_sysop(
+    noded::identity::add_sysop(
         &store,
         &mut rand::thread_rng(),
         &password_hash(),

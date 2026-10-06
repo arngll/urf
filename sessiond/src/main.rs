@@ -6,10 +6,10 @@
 
 use anyhow::Context as _;
 
-use sessiond::config::schema::Owner;
-use sessiond::config::summary::summary;
-use sessiond::config::{Command, Invocation};
-use sessiond::types::station;
+use urf::config::schema::Owner;
+use urf::config::summary::summary;
+use urf::config::{Command, Invocation};
+use urf::types::station;
 
 fn engine_state(sc: &station::Config) -> String {
     match &sc.tnc {
@@ -33,7 +33,7 @@ async fn main() -> anyhow::Result<()> {
 
     let signals = match invocation.command {
         Command::Run => {
-            sessiond::shutdown::Signals::register().context("Failed to install signal handlers")?
+            urf::shutdown::Signals::register().context("Failed to install signal handlers")?
         }
         Command::Check => return check(&invocation),
         Command::AddSysop(_) => anyhow::bail!("--add-sysop is noded's: noded --add-sysop CALL"),
@@ -41,7 +41,7 @@ async fn main() -> anyhow::Result<()> {
     let sc = invocation.load()?;
     let sc: &station::Config = &sc;
 
-    let _telemetry = sessiond::telemetry::init("usrv", &sc.telemetry)?;
+    let _telemetry = urf::telemetry::init("usrv", &sc.telemetry)?;
 
     let my_id = sc.station.id.clone();
 
@@ -51,11 +51,11 @@ async fn main() -> anyhow::Result<()> {
     let cancel = tokio_util::sync::CancellationToken::new();
     if let Some(sessions) = &sc.sessions {
         let identities =
-            sessiond::identity::store::Handle::open(&sessiond::store::db_path(sc, "identity.db")?)?;
-        let identity = sessiond::identity::Local::new(identities);
-        let auth = sessiond::apps::auth::AuthService::new(sessiond::apps::auth::Config::from(sc), identity);
-        sessiond::apps::terminals::serve(
-            sessiond::apps::terminals::Service::new(auth),
+            urf::identity::store::Handle::open(&urf::store::db_path(sc, "identity.db")?)?;
+        let identity = urf::identity::Local::new(identities);
+        let auth = urf::auth::AuthService::new(urf::auth::Config::from(sc), identity);
+        sessiond::terminals::serve(
+            sessiond::terminals::Service::new(auth),
             &sessions.address,
             cancel.child_token(),
         )

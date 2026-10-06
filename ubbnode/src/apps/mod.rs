@@ -36,8 +36,6 @@ pub mod session;
 pub mod session_router;
 pub mod smtp;
 pub(crate) mod ssh;
-pub(crate) mod telnet;
-pub mod terminals;
 pub use urf::tls;
 pub(crate) use urf::tty;
 pub mod upnp;

@@ -27,13 +27,13 @@ use tokio::sync::{broadcast, mpsc};
 
 use login::Refused;
 use operators::{Answered as Taken, Operators, Unanswered};
-use sessiond::core::engine::{Attached, Listeners};
-use sessiond::core::session::{Answered, Info, Router};
-use sessiond::core::transport::{Address, Connector};
-use sessiond::identity;
-use sessiond::protocol::transport::{Circuit, Received};
-use sessiond::types::config::ttylinkd::Config;
-use sessiond::types::station;
+use urf::engine::{Attached, Listeners};
+use urf::session::{Answered, Info, Router};
+use urf::transport::{Address, Connector};
+use urf::identity;
+use urf::circuit::{Circuit, Received};
+use urf::types::config::ttylinkd::Config;
+use urf::types::station;
 
 /// How much a circuit or a terminal holds before it waits.
 const QUEUE: usize = 64;
@@ -41,15 +41,15 @@ const QUEUE: usize = 64;
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let signals =
-        sessiond::shutdown::Signals::register().context("Failed to install signal handlers")?;
+        urf::shutdown::Signals::register().context("Failed to install signal handlers")?;
     let path = std::env::args().nth(1).context("usage: ttylinkd <config.kdl>")?;
     let text = std::fs::read_to_string(&path).with_context(|| format!("reading {path}"))?;
-    let config = Arc::new(sessiond::config::parse_kdl_ttylinkd_config(&text)?);
+    let config = Arc::new(urf::config::parse_kdl_ttylinkd_config(&text)?);
 
     // The station's one way of setting up logging, so a workspace
     // that unifies features does not end up with two loggers.
     let _telemetry =
-        sessiond::telemetry::init("ttylinkd", &sessiond::types::config::TelemetryConfig::default())?;
+        urf::telemetry::init("ttylinkd", &urf::types::config::TelemetryConfig::default())?;
 
     let serving = answer(config).await?;
     tokio::select! {
@@ -73,8 +73,8 @@ async fn answer(config: Arc<Config>) -> anyhow::Result<impl Future<Output = anyh
     let at = listener.local_addr().unwrap_or(config.talk.operator.address);
     log::info!("ttylinkd is listening for operators on {at}");
 
-    let (monitor, _) = broadcast::channel(sessiond::core::monitor::MONITOR_BROADCAST_CAPACITY);
-    let (datagrams, _) = broadcast::channel(sessiond::core::transport::DATAGRAM_BROADCAST_CAPACITY);
+    let (monitor, _) = broadcast::channel(urf::monitor::MONITOR_BROADCAST_CAPACITY);
+    let (datagrams, _) = broadcast::channel(urf::transport::DATAGRAM_BROADCAST_CAPACITY);
     let attached =
         Attached::attach(&config.daemon, Listeners::at(&config.talk.addresses), monitor, datagrams);
     attached.listen(Arc::new(Talk { config: Arc::clone(&config), operators: operators.clone() }));

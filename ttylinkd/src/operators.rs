@@ -15,8 +15,8 @@ use std::num::NonZeroUsize;
 
 use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot};
-use sessiond::protocol::transport::Sender;
-use sessiond::types::station;
+use urf::circuit::Sender;
+use urf::types::station;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Id(u64);
@@ -230,7 +230,7 @@ mod tests {
     }
 
     fn caller() -> Sender {
-        sessiond::protocol::transport::pair(4).0.sender()
+        urf::circuit::pair(4).0.sender()
     }
 
     fn holding(at_once: usize) -> Terminals {

@@ -17,7 +17,7 @@ use crate::protocol::transport::Delimited;
 /// # Examples
 ///
 /// ```
-/// use sessiond::protocol::abtp::framing;
+/// use noded::protocol::abtp::framing;
 ///
 /// let payload = b"hello";
 /// let framed = framing::encode(payload);
@@ -59,7 +59,7 @@ const COBS_DELIM: u8 = 0x00;
 /// The frames of a COBS stream, each decoded and ended by `0x00`.
 ///
 /// ```
-/// use sessiond::protocol::abtp::framing;
+/// use noded::protocol::abtp::framing;
 /// use bytes::BytesMut;
 /// use tokio_util::codec::Decoder;
 ///

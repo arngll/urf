@@ -252,8 +252,8 @@ impl Frame {
     /// # Examples
     ///
     /// ```
-    /// use sessiond::protocol::abtp::frame::{Frame, FrameHeader, Direction, Kind, TransferType};
-    /// use sessiond::types::abtp::Key;
+    /// use noded::protocol::abtp::frame::{Frame, FrameHeader, Direction, Kind, TransferType};
+    /// use noded::types::abtp::Key;
     ///
     /// let frame = Frame {
     ///     header: FrameHeader {
