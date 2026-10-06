@@ -3,7 +3,7 @@
 //! SQLite-backed stores for noded.
 //!
 //! Each sub-module provides a SQLite `Handle` for a particular storage
-//! concern, over the [`actor::DbActor`] closure-dispatch pattern.
+//! concern, over the [`DbActor`](urf::store::actor::DbActor) closure-dispatch pattern.
 //!
 //! All stores own a [`rusqlite::Connection`] on a dedicated OS thread.
 
@@ -48,7 +48,7 @@ impl Query {
 /// a station that keeps nothing.
 
 /// The station's data stores, each a cloneable handle on a channel
-/// to its own [`actor::DbActor`] thread.
+/// to its own [`DbActor`](urf::store::actor::DbActor) thread.
 #[derive(Clone)]
 pub struct Stores {
     pub profiles: profile::Handle,
@@ -114,7 +114,7 @@ pub(crate) fn param_u64(n: u64) -> i64 {
 /// Data store handles.
 ///
 /// Application-side grouping shared by the mode factories and
-/// [`HttpState`](http::HttpState).
+/// [`HttpState`](crate::http::HttpState).
 #[derive(Clone)]
 pub struct StoreHandles {
     pub messages: message::Handle,

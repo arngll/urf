@@ -300,7 +300,7 @@ impl std::fmt::Debug for SessionsView {
 }
 
 /// Bridge a circuit's inbound data into a
-/// [`SessionEvent`](SessionEvent) channel.
+/// [`SessionEvent`] channel.
 ///
 /// Emits `Connected` once, then `Data` per chunk and `Reset` when the
 /// link beneath starts over, then `Disconnected` when the

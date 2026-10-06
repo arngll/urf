@@ -47,9 +47,9 @@ From the bottom:
    - **`sessiond`** — the session daemon, a binary: it terminates
      telnet and SSH and offers their circuits on the session
      interface (`terminals`, `telnet`).
-   - **`ubbnode`** (package `noded`) — the node, BBS, mail and chat
-     application and every server in front of its stores.  A library
-     (`noded`) for its integration tests, and the binary.  Its
+   - **`ubbnode`** — the node, BBS, mail and chat application and
+     every server in front of its stores.  A library for its
+     integration tests, and the binary.  Its
      modules are siblings, with no `apps/` umbrella: `session` (the
      session modes), `router`, `command`, `node`, `bbs`, `mail`,
      `chat`, `convers`, `forward`, `store`, `http`, the protocol
@@ -87,7 +87,7 @@ and the live interop tests.
    `pub`; nothing else's visibility widens.  `aprsd::types::Position`
    moves to `urf::types`, and `aprsd` re-exports it.
 3. **Move noded's code into `ubbnode`.**  Everything of sessiond's
-   that only noded runs moves to the `noded` library: the
+   that only noded runs moves to the `ubbnode` library: the
    applications, the servers, mail, chat, CONVERS, the remaining
    stores, the services and the MHEARD updater.  `ubbnode` and
    `ttylinkd` stop depending on `sessiond`.
@@ -100,3 +100,66 @@ and the live interop tests.
    import to the level that both sides use.
 6. **Update the documents** that describe the old layout (README,
    `session-daemon.md`, module doc comments).
+
+## Status
+
+All six steps are done (2026-10-06).  After each, the workspace
+built without warnings and its tests passed: 4590 tests, 18 doctests
+and the 11 live interop tests.  The crates `urf`, `ubbnode` and
+`sessiond` have no module cycles.
+
+Where the work went past the plan:
+
+- **noded is `ubbnode`.**  The package, library and binary take the
+  directory's name.  Text that names the program `noded` is
+  unchanged, because changing it changes what other stations and
+  operators see: the FBB SID (`[noded-…]`), the R: line, the chat
+  link version, the default configuration file (`noded.kdl`), the
+  SMTP EHLO name, the telemetry service name, and log messages.
+  That is the owner's decision.
+- **Step 5 broke cycles, not only upward imports.**  Nineteen of
+  noded's modules imported one another in a loop, and urf had two
+  small ones.  Each item that closed a loop moved to the level that
+  both sides use; the table below lists them.
+- **noded's mail filters are traits** (`mail::filters::{Rule,
+  Filter}`), since the configuration they filter by is urf's.
+
+Not done here:
+
+- The design documents under `docs/*/design/` keep the paths they
+  were written with; the table below says where each now is.
+- The tool scripts carried over from the separate repositories
+  (`tools/`, `sessiond/tools/`, `timberwolf/tools/`) still assume
+  those repositories' layouts.
+
+## Where things went
+
+| Was (sessiond, before) | Is |
+|---|---|
+| `types::{abtp, arngll, config, crypto, duration, email, keys, message, netrom, port, rose, station, time}` | `urf::types::…` |
+| `types::{fwd_history, mheard, user, wp}` | `ubbnode::types::…` |
+| `mail::ha` | `urf::types::ha` |
+| `aprsd::types::Position` | `urf::types::geo::Position` (aprsd re-exports it) |
+| `config`, `identity`, `telemetry`, `shutdown`, `test_util` | `urf::…` (`test_util` under the `test-util` feature) |
+| `protocol::transport` | `urf::circuit` |
+| `protocol::{abtp, didadit}` | `ubbnode::protocol::…` |
+| `core::transport`; `core::session::{Info, Answered, Router}` | `urf::transport` |
+| `core::session` (the rest: `Destinations`, `Service`) | `urf::session` |
+| `core::sessions`; `core::transport::spawn_event_shim` | `urf::sessions` |
+| `core::{engine, backoff, events}` | `urf::…` |
+| `core::monitor` | `urf::monitor`, but `spawn_mheard_updater` is `ubbnode::services::mheard` |
+| `core::services` | `ubbnode::services`, but `services::forward` is `ubbnode::forward::service` |
+| `store::{actor, error, schema}`, `store::db_path` | `urf::store` |
+| `store` (the rest) | `ubbnode::store` |
+| `mail::wp::logic` | `ubbnode::store::wp::logic` |
+| `mail`, `chat`, `convers` (the rest) | `ubbnode::…` |
+| `apps::{tty, auth, serve, tls}` | `urf::…` |
+| `apps::{terminals, telnet}` | `sessiond` (a program) |
+| `apps` (`StoreHandles`, `ServiceHandles`, `app_modes`) | `ubbnode::store::StoreHandles`, `ubbnode::services::ServiceHandles`, `ubbnode::wiring` |
+| `apps::session_router` | `ubbnode::router` |
+| `apps::{webmail, webconfig, mail_admin}` | `ubbnode::http::…` |
+| `apps::format` | `ubbnode::command::format` |
+| `apps::node::{command, definitions_parser}` | `ubbnode::command::{stack, definitions_parser}` |
+| `apps::session::mode::line` | `ubbnode::command::line` |
+| `apps::…` (the rest) | `ubbnode::…` |
+| `noded` (usrv's binary crate) | `ubbnode` |

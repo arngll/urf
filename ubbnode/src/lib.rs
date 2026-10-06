@@ -1,60 +1,69 @@
 // SPDX-License-Identifier: ISC
 
-//! usrv — the packet-radio session daemon and its applications.
+//! ubbnode — the node, BBS, mail and chat application, and every server
+//! in front of its stores.
 //!
-//! Split per `docs/design/session-daemon.md`.  This library backs two
-//! binaries: `usrv`, the session daemon (the protocol-engine
-//! interface in [`core::transport`] and — from
-//! phase 4 — the listeners and per-service attachment), and `noded`,
-//! the node/BBS/mail application (the TTY model, session modes, node
-//! commands, BBS, mail, chat, web, and every server front end).
+//! It runs on [`urf`], which holds what every urf program shares, and
+//! takes its circuits from a packet engine and from the session daemon
+//! over the session interface.  Layering:
+//! [the crate layering](/docs/design/layering.md).  Its modules form no
+//! cycle; from the bottom:
 //!
-//! - [`types`] — foundational types (station identity, messages,
-//!   users, config).
-//! - [`protocol`] — session-side protocols: the transport
-//!   `Adapter`, DIDADIT, ABTP.
-//! - [`config`] — KDL configuration parsing.
-//! - [`store`] — SQLite-backed stores.
-//! - [`mail`] — FBB forwarding engine and codecs.
-//! - [`chat`] — chat engine.
-//! - [`core`] — session registry, monitor, service tasks, and the
-//!   engine interface.
-//! - [`apps`] — the applications: session modes, TTY, node
-//!   commands, BBS, and every server front end.
-//! - [`telemetry`] — tracing/OTLP initialization shared by the
-//!   usrv and noded binaries.
+//! - [`types`], [`store`], [`protocol`] — the node's own types, its
+//!   SQLite stores, and the ABTP and DIDADIT protocols.
+//! - [`mail`], [`forward`], [`chat`], [`convers`] — the mail engine and
+//!   FBB/ABTP forwarding, and the chat and CONVERS engines.
+//! - [`session`], [`command`], [`radio`], [`router`] — the session
+//!   modes, the command language they read, the bridge from a circuit
+//!   to a TTY, and routing an arriving circuit to its service.
+//! - [`node`], [`bbs`] — the applications, and [`services`], the
+//!   tasks that run alongside them.
+//! - [`http`] and the protocol servers — the web UI, SMTP, POP3, IMAP,
+//!   NNTP, FTP, finger, the PAT relay, RHP and SFTP.
+//! - [`wiring`] — the registry of application modes the servers
+//!   share.
 
 #![allow(rustdoc::private_intra_doc_links)]
 
+// The node's own types, its stores, and the ABTP and DIDADIT protocols.
+pub mod types;
+pub mod store;
+pub mod protocol;
+
+// The engines: mail and its forwarding, chat and CONVERS.
+pub mod mail;
+pub mod forward;
 pub mod chat;
 pub mod convers;
-pub mod mail;
-pub mod protocol;
-pub mod services;
-pub mod store;
-pub mod types;
-pub mod wiring;
 
-pub(crate) mod bbs;
+// Sessions: the modes, the command language they read, the bridge from a circuit to a TTY, and routing arrivals to a service.
+pub mod session;
 pub mod command;
 pub(crate) mod commands;
-pub mod finger;
-pub mod forward;
-pub mod ftp;
-pub mod http;
-pub mod imap;
-pub mod isp;
-pub mod nntp;
-pub(crate) mod node;
-pub mod pop3;
 pub(crate) mod radio;
+pub mod router;
+
+// The applications, and the services that run alongside them.
+pub(crate) mod node;
+pub(crate) mod bbs;
+pub mod services;
+
+// The servers in front of the stores.
+pub mod http;
+pub mod smtp;
+pub mod pop3;
+pub mod imap;
+pub mod nntp;
+pub mod ftp;
+pub mod finger;
 pub mod relay;
 pub(crate) mod rhp;
-pub mod router;
-pub mod session;
-pub mod smtp;
 pub(crate) mod ssh;
+pub mod isp;
 pub mod upnp;
+
+// The registry of application modes the servers share.
+pub mod wiring;
 
 #[cfg(test)]
 pub(crate) mod test_helpers;

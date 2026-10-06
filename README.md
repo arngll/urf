@@ -36,6 +36,33 @@ World Wide CONVERS, mail/message forwarding, a TTY Link service,
 and an APRS interface.  "Adapters" for KISS TNC emulation and
 AGWPE services are also provided.
 
+## Source Layout
+
+The workspace's crates, from the bottom:
+
+* `proto/modem`, `proto/packet`: the gRPC interfaces to a modem and
+  to the packet protocol layer.
+* `urf`: what every urf program shares: the domain types, the
+  station configuration, circuits, the session interface, the
+  attachment to a packet engine, the monitor, the terminal line
+  discipline (`urf::tty`), identity and authentication, the SQLite
+  store actor, and the accept loop, TLS, telemetry and signal
+  handling.
+* `timberwolf`: the software modem, with its DSP, framing, audio
+  and GPU crates beneath it.
+* `packetd`: the packet protocol layer, over its sans-IO protocol
+  crate `packetd/protocol`.
+* `sessiond`: the session daemon: telnet and SSH, offered as
+  circuits on the session interface.
+* `ubbnode`: the node, BBS, mail and chat application and the
+  servers in front of its stores.
+* `ttylinkd`, `aprsd`, `kissemud`: the TTY Link service, the APRS
+  daemon, and the KISS TNC emulator.
+
+A program depends on `urf` and the gRPC interfaces, never on another
+program, and no crate's modules import one another in a cycle; see
+[the crate layering](docs/design/layering.md).
+
 ## Software Modem
 
 Timberwolf is a software modem that is named in homage to
