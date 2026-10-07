@@ -26,9 +26,9 @@ pub(crate) fn dot_stuffed(text: &str) -> String {
     out
 }
 
-/// A received line with the doubled leading dot taken back off.
+/// A received line with its leading dot taken back off.
 pub(crate) fn unstuffed(line: &str) -> &str {
-    line.strip_prefix('.').filter(|rest| rest.starts_with('.')).unwrap_or(line)
+    line.strip_prefix('.').filter(|rest| !rest.is_empty()).unwrap_or(line)
 }
 
 #[cfg(test)]
