@@ -213,10 +213,10 @@ fn two_links_up_in_the_window_close_the_later_links_and_leave_a_tree() {
 }
 
 fn presence_agrees(network: &Network) {
-    for at in 0..NODES.len() {
+    for (at, node) in NODES.iter().enumerate() {
         let nodes = (0..NODES.len()).filter(|other| *other != at).map(|other| id(NODES[other]));
         let users = (0..NODES.len()).map(|u| (id(USERS[u]), id(NODES[u]), Topic::default()));
-        assert_eq!(network.knows(at), (nodes.collect(), users.collect()), "at {}", NODES[at]);
+        assert_eq!(network.knows(at), (nodes.collect(), users.collect()), "at {node}");
     }
 }
 
@@ -227,7 +227,7 @@ fn presence_agrees_once_the_loop_is_broken() {
 }
 
 fn everyone_hears_everyone(mut network: Network) {
-    for speaker in 0..NODES.len() {
+    for (speaker, said) in USERS.iter().enumerate() {
         let user = network.stations[speaker].user;
         network.stations[speaker].engine.user_input(user, "hello");
         network.settle();
@@ -235,10 +235,9 @@ fn everyone_hears_everyone(mut network: Network) {
         for listener in (0..NODES.len()).filter(|listener| *listener != speaker) {
             assert_eq!(
                 drain(&mut network.stations[listener].local),
-                vec![format!("{}: hello\n", USERS[speaker])],
-                "{} hearing {}",
-                USERS[listener],
-                USERS[speaker]
+                vec![format!("{said}: hello\n")],
+                "{} hearing {said}",
+                USERS[listener]
             );
         }
     }
