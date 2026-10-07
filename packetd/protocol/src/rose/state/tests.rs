@@ -800,6 +800,49 @@ fn t1_and_then_t3_give_a_call_nobody_answers_up() {
     assert!(a.is_closed());
 }
 
+/// A call cleared because T1 or T2 ran out has timed out, even when
+/// the far end then confirms the clear or crosses it with its own.
+#[test]
+#[ignore = "ukza-831.96: a clear on T1 or T2 ends the call as Local once the far end answers it"]
+fn a_clear_on_t1_or_t2_ends_the_call_as_timed_out_when_answered() {
+    let confirmation = Packet {
+        lci: lci(1),
+        body: PacketBody::ClearConfirmation,
+    };
+    let crossing = Packet {
+        lci: lci(1),
+        body: PacketBody::ClearRequest {
+            cause: Cause::NumberBusy,
+            diagnostic: 0,
+            facilities: Bytes::new(),
+        },
+    };
+    for answer in [&confirmation, &crossing] {
+        let (mut a, _) = Call::request(lci(1), facilities(), Params::default());
+        let _ = a.timer_expired();
+        let gone = a.on_packet(answer);
+        assert_eq!(
+            gone.indications,
+            vec![Indication::Closed(Closed::Timeout)],
+            "T1, then {answer:?}"
+        );
+
+        let (mut b, _) = connected();
+        let _ = b.on_packet(&Packet {
+            lci: lci(1),
+            body: PacketBody::Rr { nr: seq(5) },
+        });
+        assert_eq!(b.state(), State::AwaitingResetConfirmation);
+        let _ = b.timer_expired();
+        let gone = b.on_packet(answer);
+        assert_eq!(
+            gone.indications,
+            vec![Indication::Closed(Closed::Timeout)],
+            "T2, then {answer:?}"
+        );
+    }
+}
+
 #[test]
 fn a_deferred_call_is_taken_or_refused_by_the_session() {
     let (mut b, none) = Call::incoming(lci(2), facilities(), Params::default(), true);
