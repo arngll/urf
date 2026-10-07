@@ -56,17 +56,36 @@ pub struct Stores {
 
 /// Open all station-level data stores.
 pub fn open_stores(config: &station::Config) -> Result<Stores, StoreError> {
-    let profiles = profile::Handle::open(&db_path(config, "profiles_node.db")?)?;
-    let wp = wp::Handle::open(&db_path(config, "wp.db")?)?;
-    let hadr = hadr::Handle::open(&db_path(config, "hadr.db")?)?;
+    let profiles = db_path(config, "profiles_node.db")?;
+    let wp = db_path(config, "wp.db")?;
+    let hadr = db_path(config, "hadr.db")?;
+    let mheard = db_path(config, "mheard.db")?;
+    let messages = db_path(config, "messages.db")?;
     let keep = config
         .services
         .as_ref()
         .and_then(|services| services.heard.as_ref())
         .map_or(mheard::KEEP, |heard| heard.keep);
-    let mheard = mheard::Handle::open(&db_path(config, "mheard.db")?, keep)?;
-    let messages = message::Handle::open(&db_path(config, "messages.db")?, &config.station.id)?;
-    Ok(Stores { profiles, wp, hadr, mheard, messages })
+    std::thread::scope(|scope| {
+        let profiles = scope.spawn(|| profile::Handle::open(&profiles));
+        let wp = scope.spawn(|| wp::Handle::open(&wp));
+        let hadr = scope.spawn(|| hadr::Handle::open(&hadr));
+        let mheard = scope.spawn(|| mheard::Handle::open(&mheard, keep));
+        let messages = message::Handle::open(&messages, &config.station.id);
+        Ok(Stores {
+            profiles: opened(profiles)?,
+            wp: opened(wp)?,
+            hadr: opened(hadr)?,
+            mheard: opened(mheard)?,
+            messages: messages?,
+        })
+    })
+}
+
+pub fn opened<T>(
+    opening: std::thread::ScopedJoinHandle<'_, Result<T, StoreError>>,
+) -> Result<T, StoreError> {
+    opening.join().unwrap_or_else(|panicked| std::panic::resume_unwind(panicked))
 }
 
 /// Parse a timestamp from the database.

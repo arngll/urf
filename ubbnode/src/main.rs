@@ -184,8 +184,14 @@ fn wire(sc: &Arc<station::Config>, cancel: &CancellationToken) -> anyhow::Result
         log::info!("Advertising {alias} as reaching {reaching} at quality {quality}");
     }
 
-    let ubbnode::store::Stores { profiles, wp, hadr, mheard, messages } =
-        ubbnode::store::open_stores(sc)?;
+    let identity_db = urf::store::db_path(sc, "identity.db")?;
+    let (stores, identities) = std::thread::scope(|scope| {
+        let identities = scope.spawn(|| urf::identity::store::Handle::open(&identity_db));
+        let stores = ubbnode::store::open_stores(sc);
+        (stores, ubbnode::store::opened(identities))
+    });
+    let ubbnode::store::Stores { profiles, wp, hadr, mheard, messages } = stores?;
+    let identities = identities?;
     if let Err(e) = ubbnode::store::profile::seed_station(
         &profiles,
         my_id.operator(),
@@ -213,7 +219,6 @@ fn wire(sc: &Arc<station::Config>, cancel: &CancellationToken) -> anyhow::Result
         cancel.child_token(),
     );
 
-    let identities = urf::identity::store::Handle::open(&urf::store::db_path(sc, "identity.db")?)?;
     let identity = urf::identity::Local::new(identities);
     let auth = auth::AuthService::new(auth::Config::from(sc.as_ref()), identity);
 
