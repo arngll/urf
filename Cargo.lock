@@ -4057,8 +4057,8 @@ dependencies = [
  "tonic-health",
  "tower",
  "tracing",
- "tracing-log",
  "tracing-subscriber",
+ "urf",
 ]
 
 [[package]]

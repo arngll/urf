@@ -527,12 +527,7 @@ impl Modem for Ether {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    // The bridge for crates that log through `log`, installed by hand:
-    // the workspace builds tracing-subscriber without `tracing-log`.
-    let _ = tracing_log::LogTracer::init();
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .init();
+    let _telemetry = urf::telemetry::init("ether", &urf::telemetry::TelemetryConfig::default())?;
 
     let args = Args::parse();
     let named: Vec<&String> = args

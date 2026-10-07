@@ -30,8 +30,7 @@ crossbeam-channel = "0.5"
 kdl = "6"
 lru = "0.12"
 tracing = "0.1"
-tracing-subscriber.workspace = true
-tracing-log.workspace = true
+urf = { path = "../urf", default-features = false, features = ["telemetry"] }
 anyhow = "1"
 backoff = { version = "0.4", default-features = false }
 clap = { version = "4", features = ["derive"] }
@@ -50,6 +49,7 @@ serde_json = "1"
 tempfile.workspace = true
 
 [dev-dependencies]
+tracing-subscriber.workspace = true
 h2 = "0.4"
 testkit = { path = "testkit" }
 proptest.workspace = true

@@ -134,18 +134,15 @@ fn joined(what: &str, thread: std::thread::JoinHandle<()>) -> bool {
 }
 
 fn main() -> anyhow::Result<()> {
-    // The bridge for crates that log through `log`, installed by hand:
-    // the workspace builds tracing-subscriber without `tracing-log`.
-    let _ = tracing_log::LogTracer::init();
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .init();
-
     let args = Args::parse();
 
     // One runtime for the process.  The modem client and the session
     // server both run on it; neither owns it.
     let runtime = tokio::runtime::Runtime::new()?;
+    let _telemetry = {
+        let _runtime = runtime.enter();
+        urf::telemetry::init("packetd", &urf::telemetry::TelemetryConfig::default())?
+    };
 
     // Load and parse configuration.
     let config_text = std::fs::read_to_string(&args.config)?;
