@@ -1467,7 +1467,6 @@ fn a_call_the_user_does_not_answer_is_cleared_busy_or_absent() {
 /// never came up, and never accepted with no link to splice it to
 /// (`rose_splice.tla`, AcceptedOnlyWithALink).
 #[test]
-#[ignore = "ukza-831.96: a held call is accepted when its link comes up and ends in one pump"]
 fn a_call_whose_link_ends_as_it_comes_up_is_cleared_not_accepted() {
     for (why, cause) in [
         (crate::session::Closed::Normal, Cause::NumberBusy),
