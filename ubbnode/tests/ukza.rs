@@ -100,6 +100,11 @@ fn noded_config_for(
 station {{
     id "{callsign}"
     storage "{}"
+    password_hash {{
+        memory_kib 8
+        passes 1
+        lanes 1
+    }}
 }}
 daemon {{
     address unix "{}"
