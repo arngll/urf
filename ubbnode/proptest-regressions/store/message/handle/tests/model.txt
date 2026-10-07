@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 7f0b4d6303d1d74c217f654bfeb06ae7f6d8c10d2d8da578aa91b845808193b2 # shrinks to ops = [Create { new: New { msg_type: Personal, from: Station(Sender("W1AW")), dst: Station { to: Recipient("N7LEM"), at: None }, bid: None, subject: "", created: 2020-09-13T12:26:59Z, attachments: [], held: false }, body: "" }, Housekeeping(6m 13s, 2020-09-13T12:33:12.5Z)]

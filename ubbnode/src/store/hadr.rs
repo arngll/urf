@@ -382,6 +382,9 @@ fn do_destinations(conn: &Connection) -> Result<Vec<DestinationHistory>, StoreEr
 }
 
 #[cfg(test)]
+mod model;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use urf::types::station;

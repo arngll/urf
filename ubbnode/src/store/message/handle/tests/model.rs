@@ -1,0 +1,506 @@
+// SPDX-License-Identifier: ISC
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use jiff::{SignedDuration, Timestamp};
+use proptest::prelude::*;
+use proptest::test_runner::TestCaseError;
+use urf::store::error::StoreError;
+use urf::types::message;
+use urf::types::station;
+
+use super::super::Handle;
+use crate::store::message::LIST_LIMIT;
+
+const TOS: [&str; 4] = ["N7LEM", "VK2DOT", "WX", "ALL"];
+const ATS: [&str; 2] = ["", "N0ARY.CA.USA"];
+const BIDS: [&str; 4] = ["2_N7LEM", "3_N7LEM", "W1AW-B", "X1"];
+const REMOTES: [&str; 3] = ["N0ARY", "W1AW-2", "VK2DOT"];
+const IDS: u32 = 12;
+
+#[derive(Debug, Clone)]
+enum Op {
+    Create { new: message::New, body: String },
+    Kill(u32),
+    Unkill(u32),
+    KillByIds(Vec<u32>),
+    Hold(u32),
+    Unhold(u32),
+    MarkRead(u32, Timestamp),
+    MarkUnread(u32),
+    MarkDelivered(u32),
+    Route(u32, Vec<usize>, Timestamp),
+    Enqueue(u32, Vec<usize>, Timestamp),
+    ConfirmSent(u32, usize, Timestamp),
+    UnrouteUnsent,
+    Housekeeping(SignedDuration, Timestamp),
+    SetNextId(u32),
+    Reopen,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Outcome<T> {
+    Done(T),
+    DuplicateBid(String),
+    NotFound(u32),
+    NextIdTaken { wanted: u32, max: u32 },
+    Refused,
+}
+
+fn outcome<T>(result: Result<T, StoreError>) -> Outcome<T> {
+    match result {
+        Ok(value) => Outcome::Done(value),
+        Err(StoreError::DuplicateBid(bid)) => Outcome::DuplicateBid(bid.as_str().to_owned()),
+        Err(StoreError::NotFound(id)) => Outcome::NotFound(id.0),
+        Err(StoreError::NextIdTaken { wanted, max }) => {
+            Outcome::NextIdTaken { wanted: wanted.0, max: max.0 }
+        }
+        Err(_) => Outcome::Refused,
+    }
+}
+
+fn timestamp() -> impl Strategy<Value = Timestamp> {
+    (1_600_000_000i64..1_600_000_400, prop_oneof![Just(0i32), Just(500_000_000), 0..1_000_000_000])
+        .prop_map(|(secs, nanos)| Timestamp::new(secs, nanos).unwrap())
+}
+
+fn new_message() -> impl Strategy<Value = message::New> {
+    (
+        prop_oneof![
+            Just(message::Type::Personal),
+            Just(message::Type::Bulletin),
+            Just(message::Type::Traffic)
+        ],
+        0..TOS.len(),
+        0..ATS.len(),
+        proptest::option::of(0..BIDS.len()),
+        ".{0,12}",
+        timestamp(),
+        any::<bool>(),
+    )
+        .prop_map(|(msg_type, to, at, bid, subject, created, held)| message::New {
+            msg_type,
+            from: "W1AW".into(),
+            dst: message::Destination::Station {
+                to: TOS[to].into(),
+                at: message::At::new(ATS[at]),
+            },
+            bid: bid.and_then(|bid| message::Bid::new(BIDS[bid])),
+            subject,
+            created,
+            attachments: Vec::new(),
+            held,
+        })
+}
+
+fn op() -> impl Strategy<Value = Op> {
+    let id = 1..=IDS;
+    let remotes = proptest::collection::vec(0..REMOTES.len(), 0..3);
+    prop_oneof![
+        6 => (new_message(), ".{0,24}").prop_map(|(new, body)| Op::Create { new, body }),
+        2 => id.clone().prop_map(Op::Kill),
+        1 => id.clone().prop_map(Op::Unkill),
+        1 => proptest::collection::vec(id.clone(), 0..4).prop_map(Op::KillByIds),
+        1 => id.clone().prop_map(Op::Hold),
+        1 => id.clone().prop_map(Op::Unhold),
+        2 => (id.clone(), timestamp()).prop_map(|(id, at)| Op::MarkRead(id, at)),
+        1 => id.clone().prop_map(Op::MarkUnread),
+        1 => id.clone().prop_map(Op::MarkDelivered),
+        3 => (id.clone(), remotes.clone(), timestamp())
+            .prop_map(|(id, remotes, at)| Op::Route(id, remotes, at)),
+        1 => (id.clone(), remotes, timestamp())
+            .prop_map(|(id, remotes, at)| Op::Enqueue(id, remotes, at)),
+        3 => (id.clone(), 0..REMOTES.len(), timestamp())
+            .prop_map(|(id, remote, at)| Op::ConfirmSent(id, remote, at)),
+        1 => Just(Op::UnrouteUnsent),
+        1 => (0i64..400, timestamp()).prop_map(|(age, now)| {
+            Op::Housekeeping(SignedDuration::from_secs(age), now)
+        }),
+        1 => (1..=IDS + 4).prop_map(Op::SetNextId),
+        2 => Just(Op::Reopen),
+    ]
+}
+
+#[derive(Debug, Clone)]
+struct Message {
+    header: message::Header,
+    body: String,
+    routed: bool,
+}
+
+#[derive(Debug, Default)]
+struct Model {
+    messages: BTreeMap<u32, Message>,
+    bids: BTreeMap<String, Timestamp>,
+    next: Option<u32>,
+    queue: BTreeSet<(String, u32)>,
+}
+
+fn remote(index: usize) -> station::Id {
+    station::Id::parse(REMOTES[index]).unwrap()
+}
+
+impl Model {
+    fn max_id(&self) -> u32 {
+        self.messages.keys().next_back().copied().unwrap_or(0)
+    }
+
+    fn next_id(&self) -> u32 {
+        self.next.unwrap_or_else(|| self.max_id() + 1)
+    }
+
+    fn change(&mut self, id: u32, f: impl FnOnce(&mut Message)) {
+        if let Some(message) = self.messages.get_mut(&id) {
+            f(message);
+        }
+    }
+
+    fn create(&mut self, new: &message::New, body: &str) -> Outcome<u32> {
+        let id = self.next_id();
+        let bbs = urf::test_util::test_call();
+        let bid = new.bid.clone().unwrap_or_else(|| message::Bid::assigned(message::Id(id), &bbs));
+        if self.bids.contains_key(bid.as_str()) {
+            return Outcome::DuplicateBid(bid.as_str().to_owned());
+        }
+        self.bids.insert(bid.as_str().to_owned(), new.created);
+        let header = message::Header {
+            id: message::Id(id),
+            msg_type: new.msg_type,
+            from: new.from.clone(),
+            dst: new.dst.clone(),
+            bid,
+            subject: new.subject.clone(),
+            body_length: body.len(),
+            created: new.created,
+            read_at: None,
+            forwarded_at: None,
+            attachments: Vec::new(),
+            killed: false,
+            held: new.held,
+            delivered: false,
+        };
+        self.messages.insert(id, Message { header, body: body.to_owned(), routed: false });
+        self.next = Some(id + 1);
+        Outcome::Done(id)
+    }
+
+    fn enqueue(&mut self, id: u32, remotes: &[usize]) -> bool {
+        if !remotes.is_empty() && !self.messages.contains_key(&id) {
+            return false;
+        }
+        for &r in remotes {
+            self.queue.insert((remote(r).to_string(), id));
+        }
+        true
+    }
+
+    fn confirm(&mut self, id: u32, r: usize, now: Timestamp) {
+        self.queue.remove(&(remote(r).to_string(), id));
+        if self.queue.iter().any(|(_, queued)| *queued == id) {
+            return;
+        }
+        self.change(id, |m| {
+            let h = &mut m.header;
+            if h.forwarded_at.is_none() && !h.killed && !h.delivered {
+                h.forwarded_at = Some(now);
+            }
+        });
+    }
+
+    fn unroute_unsent(&mut self) -> Vec<message::Id> {
+        let ids: Vec<u32> = self
+            .messages
+            .iter()
+            .filter(|(_, m)| {
+                m.routed
+                    && m.header.forwarded_at.is_none()
+                    && !m.header.killed
+                    && !m.header.delivered
+            })
+            .map(|(&id, _)| id)
+            .collect();
+        for &id in &ids {
+            self.queue.retain(|(_, queued)| *queued != id);
+            self.change(id, |m| m.routed = false);
+        }
+        ids.into_iter().map(message::Id).collect()
+    }
+
+    fn housekeeping(&mut self, max_age: SignedDuration, now: Timestamp) -> (Vec<u32>, usize) {
+        let purged: Vec<u32> =
+            self.messages.iter().filter(|(_, m)| m.header.killed).map(|(&id, _)| id).collect();
+        for id in &purged {
+            self.messages.remove(id);
+            self.queue.retain(|(_, queued)| queued != id);
+        }
+        let cutoff = now - max_age;
+        let before = self.bids.len();
+        self.bids.retain(|_, created| *created >= cutoff);
+        (purged, before - self.bids.len())
+    }
+
+    fn set_next_id(&mut self, id: u32) -> Outcome<()> {
+        let max = self.max_id();
+        if id <= max {
+            return Outcome::NextIdTaken { wanted: id, max };
+        }
+        self.next = Some(id);
+        Outcome::Done(())
+    }
+
+    fn reopen(&mut self) {
+        for m in self.messages.values() {
+            self.bids.entry(m.header.bid.as_str().to_owned()).or_insert(m.header.created);
+        }
+    }
+
+    fn headers(&self, keep: impl Fn(&message::Header) -> bool) -> Vec<message::Header> {
+        self.messages.values().map(|m| &m.header).filter(|h| keep(h)).cloned().collect()
+    }
+}
+
+struct Subject {
+    _dir: tempfile::TempDir,
+    path: std::path::PathBuf,
+    store: Handle,
+}
+
+impl Subject {
+    fn open() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("messages.db");
+        let store = Handle::open(&path, &urf::test_util::test_call()).unwrap();
+        Self { _dir: dir, path, store }
+    }
+
+    fn reopen(&mut self) {
+        self.store = Handle::open(&self.path, &urf::test_util::test_call()).unwrap();
+    }
+}
+
+fn apply(op: &Op, model: &mut Model, subject: &mut Subject) -> Result<(), TestCaseError> {
+    let store = &subject.store;
+    let id = |n: u32| message::Id(n);
+    let remotes = |rs: &[usize]| rs.iter().map(|&r| remote(r)).collect::<Vec<_>>();
+    match op {
+        Op::Create { new, body } => {
+            let got = outcome(store.create_message(new.clone(), body)).map_done(|id| id.0);
+            prop_assert_eq!(got, model.create(new, body));
+        }
+        Op::Kill(n) => {
+            let want = if model.messages.contains_key(n) {
+                model.change(*n, |m| m.header.killed = true);
+                Outcome::Done(())
+            } else {
+                Outcome::NotFound(*n)
+            };
+            prop_assert_eq!(outcome(store.kill_message(id(*n))), want);
+        }
+        Op::Unkill(n) => {
+            model.change(*n, |m| m.header.killed = false);
+            prop_assert_eq!(outcome(store.unkill_message(id(*n))), Outcome::Done(()));
+        }
+        Op::KillByIds(ns) => {
+            for n in ns {
+                model.change(*n, |m| m.header.killed = true);
+            }
+            let ids: Vec<_> = ns.iter().map(|&n| id(n)).collect();
+            prop_assert_eq!(outcome(store.kill_by_ids(&ids)), Outcome::Done(()));
+        }
+        Op::Hold(n) => {
+            model.change(*n, |m| m.header.held = true);
+            prop_assert_eq!(outcome(store.hold_message(id(*n))), Outcome::Done(()));
+        }
+        Op::Unhold(n) => {
+            model.change(*n, |m| m.header.held = false);
+            prop_assert_eq!(outcome(store.unhold_message(id(*n))), Outcome::Done(()));
+        }
+        Op::MarkRead(n, at) => {
+            model.change(*n, |m| m.header.read_at = Some(*at));
+            prop_assert_eq!(outcome(store.mark_read(id(*n), *at)), Outcome::Done(()));
+        }
+        Op::MarkUnread(n) => {
+            model.change(*n, |m| m.header.read_at = None);
+            prop_assert_eq!(outcome(store.mark_unread(id(*n))), Outcome::Done(()));
+        }
+        Op::MarkDelivered(n) => {
+            model.change(*n, |m| m.header.delivered |= !m.header.killed);
+            prop_assert_eq!(outcome(store.mark_delivered(id(*n))), Outcome::Done(()));
+        }
+        Op::Route(n, rs, at) => {
+            let want = if model.enqueue(*n, rs) {
+                model.change(*n, |m| m.routed = true);
+                Outcome::Done(())
+            } else {
+                Outcome::Refused
+            };
+            prop_assert_eq!(outcome(store.enqueue_and_mark_routed(id(*n), remotes(rs), *at)), want);
+        }
+        Op::Enqueue(n, rs, at) => {
+            let want = if model.enqueue(*n, rs) { Outcome::Done(()) } else { Outcome::Refused };
+            prop_assert_eq!(outcome(store.enqueue_for_remotes(id(*n), remotes(rs), *at)), want);
+        }
+        Op::ConfirmSent(n, r, at) => {
+            model.confirm(*n, *r, *at);
+            prop_assert_eq!(
+                outcome(store.confirm_sent(id(*n), &remote(*r), *at)),
+                Outcome::Done(())
+            );
+        }
+        Op::UnrouteUnsent => {
+            prop_assert_eq!(outcome(store.unroute_unsent()), Outcome::Done(model.unroute_unsent()));
+        }
+        Op::Housekeeping(age, now) => {
+            let got = outcome(store.run_housekeeping(*age, *now)).map_done(|(mut purged, n)| {
+                purged.sort();
+                (purged.into_iter().map(|id| id.0).collect::<Vec<_>>(), n)
+            });
+            prop_assert_eq!(got, Outcome::Done(model.housekeeping(*age, *now)));
+        }
+        Op::SetNextId(n) => {
+            prop_assert_eq!(outcome(store.set_next_id(id(*n))), model.set_next_id(*n));
+        }
+        Op::Reopen => {
+            model.reopen();
+            subject.reopen();
+        }
+    }
+    Ok(())
+}
+
+impl<T> Outcome<T> {
+    fn map_done<U>(self, f: impl FnOnce(T) -> U) -> Outcome<U> {
+        match self {
+            Self::Done(value) => Outcome::Done(f(value)),
+            Self::DuplicateBid(bid) => Outcome::DuplicateBid(bid),
+            Self::NotFound(id) => Outcome::NotFound(id),
+            Self::NextIdTaken { wanted, max } => Outcome::NextIdTaken { wanted, max },
+            Self::Refused => Outcome::Refused,
+        }
+    }
+}
+
+fn agree(model: &Model, store: &Handle) -> Result<(), TestCaseError> {
+    prop_assert_eq!(store.all_headers().unwrap(), model.headers(|_| true));
+    prop_assert_eq!(store.next_id().unwrap(), message::Id(model.next_id()));
+    prop_assert_eq!(
+        store.message_count().unwrap(),
+        model.messages.values().filter(|m| !m.header.killed).count()
+    );
+    for bid in BIDS.iter().copied().map(str::to_owned).chain(model.bids.keys().cloned()) {
+        prop_assert_eq!(
+            store.has_bid(&message::Bid::new(&bid).unwrap()).unwrap(),
+            model.bids.contains_key(&bid),
+            "BID {}",
+            bid
+        );
+    }
+    prop_assert_eq!(
+        store.unrouted().unwrap(),
+        model
+            .messages
+            .iter()
+            .filter(|(_, m)| !m.routed)
+            .map(|(&id, _)| message::Id(id))
+            .collect::<Vec<_>>()
+    );
+    prop_assert_eq!(
+        store.queued().unwrap(),
+        model.queue.iter().map(|(_, id)| message::Id(*id)).collect()
+    );
+    for r in 0..REMOTES.len() {
+        let mut pending = store.pending_for_remote(&remote(r)).unwrap();
+        pending.sort();
+        let want: Vec<_> = model
+            .queue
+            .iter()
+            .filter(|(at, _)| *at == remote(r).to_string())
+            .filter(|(_, id)| {
+                let h = &model.messages[id].header;
+                !h.killed && !h.held && !h.delivered
+            })
+            .map(|(_, id)| message::Id(*id))
+            .collect();
+        prop_assert_eq!(pending, want);
+    }
+    Ok(())
+}
+
+fn views(model: &Model, store: &Handle) -> Result<(), TestCaseError> {
+    let since = message::Id(0);
+    for n in 1..=IDS + 1 {
+        let m = model.messages.get(&n);
+        prop_assert_eq!(store.get_header(message::Id(n)).unwrap(), m.map(|m| m.header.clone()));
+        prop_assert_eq!(
+            outcome(store.read_body(message::Id(n))),
+            m.map_or(Outcome::NotFound(n), |m| Outcome::Done(m.body.clone()))
+        );
+    }
+    let live = |t: message::Type, to: &'static str| {
+        move |h: &message::Header| h.msg_type == t && !h.killed && h.dst.columns().to == to
+    };
+    for to in TOS {
+        let personal = model.headers(live(message::Type::Personal, to));
+        if let Ok(call) = station::Callsign::of(to) {
+            prop_assert_eq!(
+                store.list_for_user(&call, since, LIST_LIMIT).unwrap(),
+                personal.clone()
+            );
+            prop_assert_eq!(
+                store.list_for_user(&call, since, 2).unwrap(),
+                personal.iter().take(2).cloned().collect::<Vec<_>>()
+            );
+            prop_assert_eq!(
+                store.count_new_for(&call).unwrap(),
+                personal.iter().filter(|h| h.read_at.is_none()).count()
+            );
+        }
+        prop_assert_eq!(
+            store.list_bulletins(to, since, LIST_LIMIT).unwrap(),
+            model.headers(live(message::Type::Bulletin, to))
+        );
+    }
+    prop_assert_eq!(store.list_all(since, LIST_LIMIT).unwrap(), model.headers(|h| !h.killed));
+    prop_assert_eq!(
+        store.bulletins_since(since).unwrap(),
+        model.headers(|h| h.msg_type == message::Type::Bulletin && !h.killed && !h.held)
+    );
+    let unread: BTreeSet<String> = model
+        .messages
+        .values()
+        .map(|m| &m.header)
+        .filter(|h| {
+            h.msg_type == message::Type::Personal && h.read_at.is_none() && !h.killed && !h.held
+        })
+        .map(|h| h.dst.columns().to)
+        .collect();
+    prop_assert_eq!(
+        store.who_has_unread().unwrap(),
+        unread.into_iter().map(message::Recipient::from).collect::<Vec<_>>()
+    );
+    Ok(())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    #[test]
+    #[ignore = "usrv-6so.189.6: a BID is expired by its time, not by the text of its time"]
+    fn every_read_of_the_message_store_agrees_with_a_model_across_reopening(
+        ops in proptest::collection::vec(op(), 1..=50)
+    ) {
+        let mut model = Model::default();
+        let mut subject = Subject::open();
+        for op in &ops {
+            if matches!(op, Op::Reopen) {
+                views(&model, &subject.store)?;
+            }
+            apply(op, &mut model, &mut subject)?;
+            agree(&model, &subject.store)?;
+            if matches!(op, Op::Reopen) {
+                views(&model, &subject.store)?;
+            }
+        }
+        views(&model, &subject.store)?;
+    }
+}

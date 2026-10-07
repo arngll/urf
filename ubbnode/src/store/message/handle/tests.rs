@@ -235,6 +235,42 @@ fn purge_killed_removes_messages() {
     assert!(store.get_header(id).unwrap().is_none());
 }
 
+#[test]
+#[ignore = "usrv-6so.189.6: a BID is expired by its time, not by the text of its time"]
+fn a_bid_older_than_the_cutoff_within_the_same_second_expires() {
+    let store = test_store();
+    let mut new = make_message("WX", message::Type::Bulletin);
+    new.created = at(1_000);
+    new.bid = message::Bid::new("WHOLE");
+    store.create_message(new, "body").unwrap();
+    let mut new = make_message("WX", message::Type::Bulletin);
+    new.created = Timestamp::new(1_000, 200_000_000).unwrap();
+    new.bid = message::Bid::new("FRACTION");
+    store.create_message(new, "body").unwrap();
+
+    let now = Timestamp::new(1_000, 500_000_000).unwrap();
+    let (_, expired) = store.run_housekeeping(SignedDuration::ZERO, now).unwrap();
+
+    assert_eq!(expired, 2);
+    assert!(!store.has_bid(&message::Bid::new("WHOLE").unwrap()).unwrap());
+    assert!(!store.has_bid(&message::Bid::new("FRACTION").unwrap()).unwrap());
+}
+
+#[test]
+#[ignore = "usrv-6so.189.6: a BID is expired by its time, not by the text of its time"]
+fn a_bid_newer_than_the_cutoff_within_the_same_second_stays() {
+    let store = test_store();
+    let mut new = make_message("WX", message::Type::Bulletin);
+    new.created = Timestamp::new(1_000, 700_000_000).unwrap();
+    new.bid = message::Bid::new("LATER");
+    store.create_message(new, "body").unwrap();
+
+    let (_, expired) = store.run_housekeeping(SignedDuration::ZERO, at(1_000)).unwrap();
+
+    assert_eq!(expired, 0);
+    assert!(store.has_bid(&message::Bid::new("LATER").unwrap()).unwrap());
+}
+
 // -- Send queue tests ---------------------------------------------------
 
 fn remote(call: &str) -> station::Id {
@@ -615,3 +651,5 @@ fn a_reroute_takes_back_what_was_routed_and_not_sent_and_leaves_the_rest() {
     assert_eq!(store.unrouted().unwrap(), vec![queued, never, local]);
     assert_eq!(store.pending_for_remote(&old).unwrap(), vec![]);
 }
+
+mod model;
