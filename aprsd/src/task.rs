@@ -26,6 +26,7 @@ enum Command {
     Station { call: String, reply: oneshot::Sender<Option<Station>> },
     MessagesPending { reply: oneshot::Sender<usize> },
     SendMessage { addressee: String, text: String, reply: oneshot::Sender<String> },
+    KillObject { name: String, reply: oneshot::Sender<bool> },
     IsLine(String),
 }
 
@@ -61,6 +62,12 @@ impl Handle {
     ) -> Result<String, Gone> {
         let (reply, rx) = oneshot::channel();
         self.tx.send(Command::SendMessage { addressee, text, reply }).await.map_err(|_| Gone)?;
+        rx.await.map_err(|_| Gone)
+    }
+
+    pub(crate) async fn kill_object(&self, name: String) -> Result<bool, Gone> {
+        let (reply, rx) = oneshot::channel();
+        self.tx.send(Command::KillObject { name, reply }).await.map_err(|_| Gone)?;
         rx.await.map_err(|_| Gone)
     }
 
@@ -207,6 +214,9 @@ async fn run(
                 Command::SendMessage { addressee, text, reply } => {
                     let _ = reply.send(engine.queue_message(&addressee, &text, unix_now()));
                 }
+                Command::KillObject { name, reply } => {
+                    let _ = (name, reply.send(false));
+                }
                 Command::IsLine(line) => {
                     let actions = engine.process_is_packet(&line, unix_now());
                     dispatch(actions, &src, &dst, &mut sessions, &aprs_is_tx).await;
@@ -247,6 +257,30 @@ async fn run(
 #[cfg(test)]
 mod tests {
     use super::wire;
+    use super::{Command, Handle};
+
+    #[tokio::test]
+    #[ignore = "uaprsd-9g8: a sysop kills an APRS object through the daemon's service"]
+    async fn an_object_is_killed_through_the_service() {
+        let (tx, mut commands) = tokio::sync::mpsc::channel(1);
+        tokio::spawn(async move {
+            while let Some(command) = commands.recv().await {
+                if let Command::KillObject { name, reply } = command {
+                    let _ = reply.send(name == "LEMFEST");
+                }
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        tokio::spawn(
+            tonic::transport::Server::builder()
+                .add_service(crate::serve::Service::server(Handle { tx }))
+                .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
+        );
+        let client = aprsd::client::Client::connect(&format!("http://{at}")).unwrap();
+        assert_eq!(client.kill_object("LEMFEST").await, Ok(true));
+        assert_eq!(client.kill_object("NOSUCH").await, Ok(false));
+    }
 
     #[test]
     fn a_callsign_with_or_without_an_ssid_is_a_station_and_other_text_is_not() {

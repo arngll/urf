@@ -223,6 +223,14 @@ impl TextUi {
             super::sysop_commands::SysopCommands,
         >::new(super::sysop_commands::definitions().clone(), self.sysop.clone());
         self.stack.push_front(Box::new(sysop));
+        if let Some(aprs) = &self.sysop.aprs {
+            let aprs = crate::command::definitions_parser::DefinitionsParser::<
+                super::service_commands::AprsSysopCommands,
+            >::new(
+                super::service_commands::aprs_sysop_definitions().clone(), aprs.clone()
+            );
+            self.stack.push_front(Box::new(aprs));
+        }
     }
 
     // ── Sysop password ──────────────────────────────────────────

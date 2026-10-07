@@ -80,4 +80,14 @@ impl Client {
             .map_err(|_| Gone)?;
         Ok(reply.into_inner().number)
     }
+
+    pub async fn kill_object(&self, name: &str) -> Result<bool, Gone> {
+        let reply = self
+            .inner
+            .clone()
+            .kill_object(pb::KillObjectRequest { name: name.to_owned() })
+            .await
+            .map_err(|_| Gone)?;
+        Ok(reply.into_inner().killed)
+    }
 }

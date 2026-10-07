@@ -55,6 +55,7 @@ pub(crate) struct SysopHandles {
     pub monitor_tx: broadcast::Sender<MonitorFrame>,
     pub forward: Option<ForwardHandle>,
     pub capture: urf::monitor::Capture,
+    pub aprs: Option<super::service_commands::AprsHandles>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,6 +198,7 @@ mod tests {
         let hadr = crate::store::open_stores(&config).expect("open test stores").hadr;
         let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
         let handles = SysopHandles {
+            aprs: None,
             config: std::sync::Arc::clone(&config),
             sessions: sessions.view(),
             hadr,

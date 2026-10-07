@@ -76,6 +76,7 @@ fn make_ui_with_auth() -> (TextUi, urf::auth::AuthService) {
     let ui = TextUi::new(
         shared.auth.clone(),
         super::super::sysop_commands::SysopHandles {
+            aprs: None,
             config: std::sync::Arc::clone(&shared.config),
             sessions: shared.sessions.view(),
             hadr: shared.hadr.clone(),

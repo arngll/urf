@@ -60,4 +60,12 @@ impl Aprs for Service {
         let number = self.handle.send_message(addressee, text).await.map_err(gone)?;
         Ok(Response::new(pb::SendMessageReply { number }))
     }
+
+    async fn kill_object(
+        &self,
+        request: Request<pb::KillObjectRequest>,
+    ) -> Result<Response<pb::KillObjectReply>, Status> {
+        let _ = self.handle.kill_object(request.into_inner().name).await.map_err(gone)?;
+        Ok(Response::new(pb::KillObjectReply { killed: false }))
+    }
 }

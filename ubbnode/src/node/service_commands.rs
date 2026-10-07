@@ -34,6 +34,7 @@ pub(crate) const MAIL: &str = include_str!("definitions/mail.kdl");
 pub(crate) const CHAT: &str = include_str!("definitions/chat.kdl");
 pub(crate) const CONVERS: &str = include_str!("definitions/convers.kdl");
 pub(crate) const APRS: &str = include_str!("definitions/aprs.kdl");
+pub(crate) const APRS_SYSOP: &str = include_str!("definitions/aprs_sysop.kdl");
 
 macro_rules! parsed_once {
     ($name:ident, $kdl:expr, $set:ty) => {
@@ -50,6 +51,7 @@ parsed_once!(mail_definitions, MAIL, MailCommands);
 parsed_once!(chat_definitions, CHAT, ChatCommands);
 parsed_once!(convers_definitions, CONVERS, ConversCommands);
 parsed_once!(aprs_definitions, APRS, AprsCommands);
+parsed_once!(aprs_sysop_definitions, APRS_SYSOP, AprsSysopCommands);
 
 // ── WP ──────────────────────────────────────────────────────────────
 
@@ -312,6 +314,50 @@ impl Commands for AprsCommands {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AprsSysopCommands {
+    Status,
+    KillObject { name: String },
+}
+
+const APRS_SYSOP_SIGNATURES: &[Signature] = &[Signature {
+    operation: "aprs",
+    params: &[
+        Reads::optional("what", ValueType::Word),
+        Reads::optional("action", ValueType::Word),
+        Reads::optional("name", ValueType::Text),
+    ],
+    quals: &[],
+}];
+
+impl Bound for AprsSysopCommands {
+    const NAME: &'static str = "AprsSysopCommands";
+
+    fn signatures() -> &'static [Signature] {
+        APRS_SYSOP_SIGNATURES
+    }
+
+    fn bind(operation: &str, _bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
+        match operation {
+            "" => Ok(Self::Status),
+            other => Ok(Self::KillObject { name: other.to_owned() }),
+        }
+    }
+}
+
+#[async_trait]
+impl Commands for AprsSysopCommands {
+    type Context = AprsHandles;
+
+    async fn run(
+        self,
+        _context: &mut Self::Context,
+        _state: &mut State,
+    ) -> Result<Evaluated, Diagnostic> {
+        Ok(Evaluated::nothing())
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct AprsHandles {
     pub aprs: aprsd::client::Client,
@@ -376,6 +422,29 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "uaprsd-9g8: a sysop kills an APRS object with APRS OBJECT KILL"]
+    fn a_sysops_aprs_is_the_status_or_kills_an_object() {
+        let bind = |line: &str| {
+            let bound = aprs_sysop_definitions().resolve(line).unwrap();
+            AprsSysopCommands::bind(&bound.verb.bind, &bound)
+        };
+        let usage =
+            || Err(Diagnostic::Usage(aprs_sysop_definitions().command("aprs").unwrap().usage()));
+        assert_eq!(bind("aprs"), Ok(AprsSysopCommands::Status));
+        assert_eq!(bind("ap"), Ok(AprsSysopCommands::Status));
+        assert_eq!(
+            bind("aprs object kill LEMFEST"),
+            Ok(AprsSysopCommands::KillObject { name: "LEMFEST".into() })
+        );
+        assert_eq!(
+            bind("APRS OBJECT KILL W1AW net"),
+            Ok(AprsSysopCommands::KillObject { name: "W1AW net".into() })
+        );
+        assert_eq!(bind("aprs object"), usage());
+        assert_eq!(bind("aprs object kill"), usage());
+    }
+
+    #[test]
     fn each_list_is_held_to_its_command_set() {
         let defs = |kdl: &str| Definitions::parse(kdl).unwrap();
         assert_eq!(defs(WP).aligned_with(WpCommands::signatures()), Ok(()));
@@ -384,6 +453,7 @@ mod tests {
         assert_eq!(defs(CHAT).aligned_with(ChatCommands::signatures()), Ok(()));
         assert_eq!(defs(CONVERS).aligned_with(ConversCommands::signatures()), Ok(()));
         assert_eq!(defs(APRS).aligned_with(AprsCommands::signatures()), Ok(()));
+        assert_eq!(defs(APRS_SYSOP).aligned_with(AprsSysopCommands::signatures()), Ok(()));
         assert_eq!(defs(MAIL).binds(), Some("MailCommands"));
         let mail = defs(MAIL);
         assert_eq!(mail.command("bb").unwrap().bind, "bbs");

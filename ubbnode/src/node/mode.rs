@@ -139,17 +139,21 @@ impl Wired {
                 (),
             )));
         }
-        if let Some(aprs) = &self.aprs {
+        if let Some(aprs) = self.aprs_handles() {
             parsers.push(Box::new(DefinitionsParser::<AprsCommands>::new(
                 service_commands::aprs_definitions().clone(),
-                service_commands::AprsHandles {
-                    aprs: aprs.clone(),
-                    position: self.station.config.station.position,
-                },
+                aprs,
             )));
         }
         parsers.push(Box::new(node));
         CommandStack::new(parsers)
+    }
+
+    fn aprs_handles(&self) -> Option<service_commands::AprsHandles> {
+        self.aprs.as_ref().map(|aprs| service_commands::AprsHandles {
+            aprs: aprs.clone(),
+            position: self.station.config.station.position,
+        })
     }
 
     fn ui(&self) -> TextUi {
@@ -162,6 +166,7 @@ impl Wired {
                 monitor_tx: self.engine.monitor_tx.clone(),
                 forward: self.forward.clone(),
                 capture: self.engine.capture.clone(),
+                aprs: self.aprs_handles(),
             },
             self.stack(),
             self.station.config.station.ctext.clone(),

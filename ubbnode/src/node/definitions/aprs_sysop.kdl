@@ -1,0 +1,12 @@
+binds "AprsSysopCommands"
+command "ap*rs" category="Sysop" help="APRS status, or OBJECT KILL an APRS object" returns="text" {
+    args {
+        param "what" type="word" min=0 help="OBJECT" {
+            values "object"
+        }
+        param "action" type="word" min=0 help="KILL" {
+            values "kill"
+        }
+        param "name" type="text" min=0 help="The object's name"
+    }
+}

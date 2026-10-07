@@ -13,6 +13,7 @@ service Aprs {
   rpc MessagesPending (MessagesPendingRequest) returns (MessagesPendingReply);
   // Queue an APRS message to a station; the number it goes out with.
   rpc SendMessage (SendMessageRequest) returns (SendMessageReply);
+  rpc KillObject (KillObjectRequest) returns (KillObjectReply);
 }
 
 message StationsRequest {}
@@ -43,6 +44,14 @@ message SendMessageRequest {
 message SendMessageReply {
   // The message number the text goes out with.
   string number = 1;
+}
+
+message KillObjectRequest {
+  string name = 1;
+}
+
+message KillObjectReply {
+  bool killed = 1;
 }
 
 message Position {
