@@ -697,6 +697,78 @@ fn a_copy_of_the_sabm_leaves_a_recovering_link_recovering() {
     assert_eq!(effects.indications, vec![], "a copy is not a reset");
 }
 
+/// The caller's XID reaches an answering station right after its UA,
+/// while the link is untouched and the XID's window replaces the
+/// windows.  What the lifetime guard remembers goes with the new
+/// windows, so a copy of the SABM within the lifetime is still answered
+/// again rather than starting the link over (ukza-831.96).
+#[test]
+#[ignore = "ukza-831.96: an XID on an untouched link forgets the SABM the link answered"]
+fn a_copy_of_the_sabm_is_answered_again_after_an_xid_on_the_new_link() {
+    let lifetime = Duration::from_millis(450);
+    let mut ctx = test_ctx().with_frame_lifetime(lifetime);
+    let (link, _) =
+        Link::Disconnected(Disconnected).handle(&mut ctx, Event::FrameReceived(sabm_command()));
+    // The peer's RR says it holds the link, so from here only the
+    // lifetime tells a copy (ukza-831.57).
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(rr(0)));
+
+    let mut peer = super::super::xid::XidParams::capabilities(&ctx.params, false);
+    peer.window_size_rx = 2;
+    let mut xid = inbound_command(UnnumberedKind::Xid);
+    xid.info = Bytes::from(peer.encode());
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(xid));
+    assert_eq!(
+        effects
+            .transmit
+            .iter()
+            .map(|frame| frame.control)
+            .collect::<Vec<_>>(),
+        vec![ControlField::U {
+            kind: UnnumberedKind::Xid,
+            poll_final: PollFinal::Final(Final::Final),
+        }]
+    );
+    assert_eq!(
+        ctx.params.window_size.get(),
+        2,
+        "the XID settled a window of 2"
+    );
+
+    // A frame each way, so that a reset would show in V(S) and V(R).
+    let (link, _) = send(link, &mut ctx);
+    let reply = Frame::command_i(
+        local_id(),
+        remote_id(),
+        Seq::zero(Modulus::Mod8),
+        Seq::new(1, Modulus::Mod8).unwrap(),
+        Poll::NoPoll,
+        super::super::Pid::NoLayer3,
+        Bytes::from_static(b"data"),
+    );
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(reply));
+
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(sabm_command()));
+    assert_eq!(
+        effects,
+        Effects {
+            transmit: vec![Frame::response_u(
+                remote_id(),
+                local_id(),
+                UnnumberedKind::Ua,
+                Final::Final
+            )],
+            ..Effects::EMPTY
+        },
+        "a copy is answered again and is not a reset"
+    );
+    let Link::Connected(connected) = link else {
+        panic!("expected Connected, got {link}");
+    };
+    let one = Seq::new(1, Modulus::Mod8).unwrap();
+    assert_eq!((connected.vs(), connected.windows.rx.vr()), (one, one));
+}
+
 /// A peer that says it is busy is asked again when T1 runs out, even
 /// with nothing outstanding: an RNR that arrives after the RR that
 /// withdrew it would otherwise leave the link silent (ukza-831.51).
