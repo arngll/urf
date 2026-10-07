@@ -352,7 +352,7 @@ fn tag_verifies(key: &Key, data: &[u8], tag: &[u8]) -> bool {
     mac.verify_truncated_left(tag).is_ok()
 }
 
-fn compute_hmac(key: &Key, data: &[u8]) -> [u8; HMAC_TAG_LEN] {
+pub(crate) fn compute_hmac(key: &Key, data: &[u8]) -> [u8; HMAC_TAG_LEN] {
     let mut mac =
         HmacSha256::new_from_slice(key.as_bytes()).expect("HMAC key length is always valid");
     mac.update(data);

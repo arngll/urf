@@ -1,0 +1,122 @@
+// KZ2X — the station.
+//
+// Modeled on the station as https://kz2x.radio/posts/packet/
+// describes it, moved off ax25-tools onto usrv/noded/ukza.  noded is
+// a client of both daemons: usrv brings it telnet and SSH callers,
+// ukza brings it callers off the air, and both arrive as circuits
+// addressed to one of the callsigns below.
+//
+// The SSIDs are the station's own:
+//
+//   KZ2X-1   axpad, the public access dial-through  (KZPAD)
+//   KZ2X-3   the NET/ROM callsign circuits are addressed to
+//   KZ2X-4   ttylinkd, the talk link
+//   KZ2X-5   APRS on 144.390
+//
+// KZ2X-0, KZ2X-2 and KZ2X-15 are port callsigns and belong to ukza.
+
+station {
+    id "KZ2X"
+    locator "FN42ki"
+    position 42.3736 -71.1097
+    ctext "KZ2X Amateur Radio Computing Resource Complex, Cambridge MA.\n"
+    info "KZ2X-1 Unix and public access dial-through for Amateur Radio Timesharing.  Cambridge MA USA\n"
+    storage "/var/lib/noded"
+}
+
+netrom {
+    id "KZ2X-3"
+}
+
+tls {
+    auto_cert #true
+}
+
+daemon {
+    address unix "/run/usrv/sessions.sock"
+}
+
+tnc {
+    address unix "/run/ukza/sessions.sock"
+}
+
+services {
+    // The node's own command prompt.  KZPAD belongs to axpad below,
+    // so the node takes an alias of its own: a caller asking for
+    // KZNODE gets the node, one asking for KZPAD gets axpad.
+    node {
+        address netrom "KZNODE" quality=200
+    }
+
+    // axpad, the public access dial-through, at KZ2X-1 on every port
+    // and at KZPAD over NET/ROM.
+    //
+    // axtip is not in the way any more.  It existed to pull the
+    // caller's callsign and protocol off the socket and hand axpad a
+    // pseudo-tty, and axpad itself buffered output into packets worth
+    // sending.  usrv's TTY does the pty and the buffering for every
+    // session, and hands the program its caller in the environment --
+    // CALLSIGN, NODE, PROTOCOL, REMOTE, PORT, AUTHENTICATED, ROLES,
+    // PACLEN -- so axpad is spawned directly.
+    spawn "TIP" {
+        command "/opt/local/sbin/axpad"
+        address ax25 "KZ2X-1"
+        address netrom "KZPAD" quality=235
+    }
+
+    // ttylinkd at KZ2X-4: the BSD ntalk chat request, one
+    // conversation per call.  Not the node's chat, which is a room
+    // several callers share.
+    spawn "TTYLINK" {
+        command "/opt/local/sbin/ttylinkd" "-f" "/opt/local/etc/ax25/ttylinkd.conf"
+        address ax25 "KZ2X-4"
+    }
+
+    // The CONVERS conference, which NOS and JNOS speak.  KZ2X-7
+    // answers callers from the air and KZCONV advertises it into
+    // NET/ROM; CONVERS at the node prompt reaches the same room.
+    convers {
+        host "kz2x"
+        address ax25 "KZ2X-7"
+        address netrom "KZCONV" quality=180
+        channel "wx" 3
+        channel "swap" 11
+    }
+
+    // The two beacons the station sends.  The first is the Kantronics
+    // node advertisement: CALL/N addressed to ID tells a channel that
+    // the callsign is a node.  The second is the informational one,
+    // digipeated through BROCK.
+    beacons {
+        beacon from="KZ2X-1" to="ID" every="30m" port="vhf0" "KZ2X-1/N"
+        beacon to="BEACON" via="BROCK" every="1h" port="vhf0" \
+            "KZ2X-1 Unix and public access dial-through for Amateur Radio Timesharing.  Cambridge MA USA"
+    }
+
+    // KZ2X-5 on 144.390: beacon, igate and digipeater, which
+    // Direwolf did.
+    aprs {
+        id "KZ2X-5"
+        ports "vhf1"
+        beacon {
+            interval 600
+            symbol "/" "#"
+            status "Cambridge MA USA"
+        }
+        igate {
+            address tcp "noam.aprs2.net" 14580
+            passcode 00000
+        }
+        digipeat {
+            trace "WIDE" hops=2
+        }
+    }
+
+    // usrv binds these and does the login; what it hands over is a
+    // caller already proven, arriving here as a circuit.
+    telnet { address tcp "*" 23 }
+    ssh { address tcp "*" 22 }
+
+    http { address tcp "127.0.0.1" 8080 }
+    finger { address tcp "*" 79 }
+}

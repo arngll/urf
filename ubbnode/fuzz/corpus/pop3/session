@@ -1,0 +1,11 @@
+CAPA
+USER n0call
+PASS password
+STAT
+LIST
+UIDL
+RETR 1
+TOP 1 5
+DELE 1
+RSET
+QUIT

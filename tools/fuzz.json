@@ -22,5 +22,20 @@
     "transmit": {"runs": 30000, "seconds": 1800, "max_len": 512},
     "turbo": {"runs": 200000, "seconds": 1800, "max_len": 4096},
     "viterbi": {"runs": 1000000, "seconds": 3600, "max_len": 4096}
+  },
+  "ubbnode": {
+    "abtp": {"runs": 1000000, "seconds": 2700, "max_len": 1024},
+    "b2": {"runs": 1000000, "seconds": 1200, "max_len": 4096},
+    "config": {"runs": 1200, "seconds": 2400, "max_len": 4096},
+    "didadit": {"runs": 360000, "seconds": 2400, "max_len": 4096},
+    "fbb_proposal": {"runs": 1000000, "seconds": 2400, "max_len": 512},
+    "fbb_transfer": {"runs": 1000000, "seconds": 900, "max_len": 4096},
+    "imap": {"runs": 1000000, "seconds": 3600, "max_len": 512},
+    "lzhuf": {"runs": 90000, "seconds": 2400, "max_len": 4096},
+    "monitor": {"runs": 1000000, "seconds": 2400, "max_len": 512},
+    "nntp": {"runs": 1000000, "seconds": 3600, "max_len": 512},
+    "pop3": {"runs": 1000000, "seconds": 2700, "max_len": 512},
+    "smtp": {"runs": 1000000, "seconds": 2400, "max_len": 512},
+    "telnet": {"runs": 1000000, "seconds": 900, "max_len": 512}
   }
 }

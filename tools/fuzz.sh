@@ -1,7 +1,7 @@
 #!/bin/sh
 # fuzz.sh — the fuzz gate.  It runs every target of every fuzz crate
 # in the workspace once (a crate here is the directory holding a
-# cargo-fuzz fuzz/: packetd and timberwolf), for the executions and
+# cargo-fuzz fuzz/: packetd, timberwolf and ubbnode), for the executions and
 # within the seconds tools/fuzz.json gives it under its crate, from a
 # fixed seed and a scratch copy of its corpus in CRATE/fuzz/corpus/, so
 # the corpus checked in never changes under a run.
@@ -22,7 +22,8 @@
 # tools/fuzz.json does not budget, a budget with no target, or a crate
 # whose targets could not be listed.  docs/timberwolf/design/fuzz-gate.md
 # says how the budgets were measured; packetd's protocol parsers have
-# the million executions ukza ran them for, in a 900-second box.
+# the million executions ukza ran them for, in a 900-second box, and
+# ubbnode's parsers were measured as timberwolf's were.
 #
 # Needs a nightly toolchain and cargo-fuzz; takes hours, so run it
 # detached.  Emits JSON; exit 0 = clean, 2 = blocked, 1 = this script

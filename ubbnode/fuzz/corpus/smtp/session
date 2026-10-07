@@ -1,0 +1,9 @@
+EHLO host
+MAIL FROM:<n1abc@example.org>
+RCPT TO:<n0call@n0call>
+DATA
+Subject: hello
+
+body
+.
+QUIT

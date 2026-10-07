@@ -464,7 +464,7 @@ fn mailbox_name(mailbox: &Mailbox<'_>) -> String {
 
 // ── Sequence set helpers ────────────────────────────────────────
 
-fn sequence_set_to_ranges(set: &SequenceSet, max: u32) -> Vec<(u32, u32)> {
+pub(crate) fn sequence_set_to_ranges(set: &SequenceSet, max: u32) -> Vec<(u32, u32)> {
     let mut ranges = Vec::new();
     for seq in set.0.as_ref() {
         match seq {
@@ -493,7 +493,7 @@ fn seq_or_uid_value(sou: SeqOrUid, max: u32) -> u32 {
 
 /// Simplified fetch item categories.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FetchItem {
+pub(crate) enum FetchItem {
     Flags,
     Envelope,
     InternalDate,
@@ -504,9 +504,11 @@ enum FetchItem {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct Unsupported;
+pub(crate) struct Unsupported;
 
-fn expand_fetch_items(m: &MacroOrMessageDataItemNames<'_>) -> Result<Vec<FetchItem>, Unsupported> {
+pub(crate) fn expand_fetch_items(
+    m: &MacroOrMessageDataItemNames<'_>,
+) -> Result<Vec<FetchItem>, Unsupported> {
     match m {
         MacroOrMessageDataItemNames::Macro(mac) => mac.expand().iter().map(fetch_item).collect(),
         MacroOrMessageDataItemNames::MessageDataItemNames(names) => {

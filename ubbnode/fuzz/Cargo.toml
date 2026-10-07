@@ -1,0 +1,117 @@
+[package]
+name = "ubbnode-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+bytes = "1"
+futures-util = "0.3"
+jiff = "0.2"
+libfuzzer-sys = "0.4"
+nectar = "0.4"
+thiserror = "2"
+tokio = { version = "1", features = ["io-util", "rt"] }
+tokio-util = { version = "0.7", features = ["codec"] }
+ubbnode = { path = "..", features = ["fuzz"] }
+urf = { path = "../../urf" }
+
+[package.metadata.cargo-machete]
+ignored = ["thiserror"]
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "fbb_proposal"
+path = "fuzz_targets/fbb_proposal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fbb_transfer"
+path = "fuzz_targets/fbb_transfer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "b2"
+path = "fuzz_targets/b2.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lzhuf"
+path = "fuzz_targets/lzhuf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "didadit"
+path = "fuzz_targets/didadit.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "abtp"
+path = "fuzz_targets/abtp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "telnet"
+path = "fuzz_targets/telnet.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "smtp"
+path = "fuzz_targets/smtp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pop3"
+path = "fuzz_targets/pop3.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "nntp"
+path = "fuzz_targets/nntp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "imap"
+path = "fuzz_targets/imap.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "monitor"
+path = "fuzz_targets/monitor.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config"
+path = "fuzz_targets/config.rs"
+test = false
+doc = false
+bench = false

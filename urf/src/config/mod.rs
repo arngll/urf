@@ -96,7 +96,7 @@ pub(crate) fn parse_kdl_station_config(input: &str) -> Result<ParsedConfig, Conf
 /// section a binary does not consume is a configuration error, not a
 /// warning, since ignoring it would leave the operator believing a
 /// service is running.
-pub(crate) fn parse_kdl_station_config_for(
+pub fn parse_kdl_station_config_for(
     input: &str,
     reader: schema::Owner,
 ) -> Result<ParsedConfig, ConfigError> {
@@ -137,7 +137,7 @@ pub fn parse_kdl_ttylinkd_config(
 /// Produced by [`parse_kdl_station_config_for`].  Call [`finalize`](Self::finalize)
 /// with the config file path to inject `config_file_path` and derive
 /// `data_dir`, then get back a `Box<station::Config>`.
-pub(crate) struct ParsedConfig(station::Config);
+pub struct ParsedConfig(station::Config);
 
 impl ParsedConfig {
     /// Finalize the config: inject the config file path, derive `data_dir`
