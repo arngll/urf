@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+mod model;
 mod properties;
 
 use super::*;
