@@ -1985,7 +1985,7 @@ fn an_address_without_its_host_or_port_is_refused() {
 fn a_port_with_a_bad_callsign_hamaddr_or_modulation_is_refused() {
     assert_eq!(
         refusal(&config_with_ax25("callsign \"TOOLONG7\"")),
-        "invalid value \"TOOLONG7\" for 'callsign' in node 'port \"vhf\"': invalid callsign: callsign must not exceed 6 characters"
+        "invalid value \"TOOLONG7\" for 'callsign' in node 'port \"vhf\"': callsign base too long (max 6 characters): TOOLONG7"
     );
     assert_eq!(
         refusal(&config_with_ax25("hamaddr \"VK3XX-1-TOOLONG\"")),
@@ -2048,7 +2048,7 @@ fn digipeat_aliases_are_positional_callsigns() {
     );
     assert_eq!(
         refusal(&config_with_ax25("digipeat-aliases \"TOOLONG7\"")),
-        "invalid value \"TOOLONG7\" for 'digipeat-aliases' in node 'port \"vhf\"': invalid callsign: callsign must not exceed 6 characters"
+        "invalid value \"TOOLONG7\" for 'digipeat-aliases' in node 'port \"vhf\"': callsign base too long (max 6 characters): TOOLONG7"
     );
 }
 
@@ -2122,7 +2122,7 @@ fn a_peers_block_may_be_empty_and_names_good_callsigns() {
         refusal(&format!(
             "{MINIMAL_CONFIG}peers {{\n    \"TOOLONG7\" \"v22\"\n}}\n"
         )),
-        "invalid value \"TOOLONG7\" for 'callsign' in node 'peers': invalid callsign: callsign must not exceed 6 characters"
+        "invalid value \"TOOLONG7\" for 'callsign' in node 'peers': callsign base too long (max 6 characters): TOOLONG7"
     );
 }
 
@@ -2156,7 +2156,7 @@ fn a_rose_stanza_with_a_bad_address_prefix_neighbor_port_or_window_is_refused() 
     );
     assert_eq!(
         route("route \"2080\" via=\"TOOLONG7\" port=\"vhf\""),
-        "invalid value \"TOOLONG7\" for 'via' in node 'rose route': invalid callsign: callsign must not exceed 6 characters"
+        "invalid value \"TOOLONG7\" for 'via' in node 'rose route': callsign base too long (max 6 characters): TOOLONG7"
     );
     assert_eq!(
         route("route \"2080\" via=\"VK2RZA\""),
@@ -2186,7 +2186,7 @@ fn a_netrom_stanza_with_a_bad_callsign_or_quality_is_refused() {
     let with = |from: &str, to: &str| refusal(&FULL_CONFIG.replace(from, to));
     assert_eq!(
         with("    ttl 7\n", "    ttl 7\n    callsign \"TOOLONG7\"\n"),
-        "invalid value \"TOOLONG7\" for 'callsign' in node 'netrom': invalid callsign: callsign must not exceed 6 characters"
+        "invalid value \"TOOLONG7\" for 'callsign' in node 'netrom': callsign base too long (max 6 characters): TOOLONG7"
     );
     assert_eq!(
         with("    quality 200\n", ""),
@@ -2213,7 +2213,7 @@ fn a_netrom_route_with_a_bad_callsign_quality_or_inp3_is_refused() {
     };
     assert_eq!(
         with("    route \"TOOLONG7\" port=\"vhf\" quality=200\n"),
-        "invalid value \"TOOLONG7\" for 'callsign' in node 'netrom route': invalid callsign: callsign must not exceed 6 characters"
+        "invalid value \"TOOLONG7\" for 'callsign' in node 'netrom route': callsign base too long (max 6 characters): TOOLONG7"
     );
     assert_eq!(
         with("    route \"VK2RZA\" port=\"vhf\"\n"),

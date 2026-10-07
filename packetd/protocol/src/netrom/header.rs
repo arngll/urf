@@ -51,10 +51,7 @@ impl NodeAddress {
     ) -> Result<Self, E> {
         let (call, sb) = station::subfield(input)?;
         Ok(NodeAddress {
-            id: station::Id {
-                call,
-                ssid: Ssid(sb.ssid()),
-            },
+            id: station::Id::new(call, Ssid::try_from(sb.ssid()).unwrap_or_default()),
         })
     }
 

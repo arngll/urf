@@ -582,6 +582,9 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod callsign_tests;
+
 #[cfg(feature = "full")]
 mod config;
 #[cfg(feature = "full")]

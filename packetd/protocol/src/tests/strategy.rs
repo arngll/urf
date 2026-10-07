@@ -31,16 +31,12 @@ pub(crate) const CASES: u32 = 1024;
 
 /// One to six uppercase letters and digits.
 pub(crate) fn callsign() -> impl Strategy<Value = Callsign> {
-    "[A-Z0-9]{1,6}".prop_map(|text| {
-        let mut bytes = [0u8; 6];
-        bytes[..text.len()].copy_from_slice(text.as_bytes());
-        Callsign(bytes)
-    })
+    "[A-Z0-9]{1,6}".prop_map(|text| Callsign::try_from(text.as_str()).unwrap())
 }
 
 /// Zero to fifteen.
 pub(crate) fn ssid() -> impl Strategy<Value = Ssid> {
-    (0u8..16).prop_map(Ssid)
+    (0u8..16).prop_map(|n| Ssid::from_repr(n).unwrap())
 }
 
 /// A callsign and an SSID.

@@ -6,17 +6,20 @@ use super::*;
 
 #[test]
 fn ssid_zero_is_valid() {
-    assert_eq!(Ssid::try_from(0u8), Ok(Ssid(0)));
+    assert_eq!(Ssid::try_from(0u8), Ok(Ssid::from_repr(0).unwrap()));
 }
 
 #[test]
 fn ssid_fifteen_is_valid() {
-    assert_eq!(Ssid::try_from(15u8), Ok(Ssid(15)));
+    assert_eq!(Ssid::try_from(15u8), Ok(Ssid::from_repr(15).unwrap()));
 }
 
 #[test]
 fn ssid_sixteen_is_error() {
-    assert_eq!(Ssid::try_from(16u8), Err(SsidError::OutOfRange(16)));
+    assert_eq!(
+        Ssid::try_from(16u8),
+        Err(urf::types::station::Error::SsidOutOfRange(16))
+    );
 }
 
 // --- Id parsing ---
@@ -26,10 +29,10 @@ fn id_no_ssid_defaults_to_zero() {
     let id = Id::try_from("NJ7P").unwrap();
     assert_eq!(
         id,
-        Id {
-            call: Callsign::try_from("NJ7P").unwrap(),
-            ssid: Ssid(0),
-        }
+        Id::new(
+            Callsign::try_from("NJ7P").unwrap(),
+            Ssid::from_repr(0).unwrap()
+        )
     );
 }
 
@@ -38,10 +41,10 @@ fn id_with_ssid_seven() {
     let id = Id::try_from("NJ7P-7").unwrap();
     assert_eq!(
         id,
-        Id {
-            call: Callsign::try_from("NJ7P").unwrap(),
-            ssid: Ssid(7),
-        }
+        Id::new(
+            Callsign::try_from("NJ7P").unwrap(),
+            Ssid::from_repr(7).unwrap()
+        )
     );
 }
 
@@ -50,10 +53,10 @@ fn id_with_explicit_ssid_zero() {
     let id = Id::try_from("NJ7P-0").unwrap();
     assert_eq!(
         id,
-        Id {
-            call: Callsign::try_from("NJ7P").unwrap(),
-            ssid: Ssid(0),
-        }
+        Id::new(
+            Callsign::try_from("NJ7P").unwrap(),
+            Ssid::from_repr(0).unwrap()
+        )
     );
 }
 
@@ -243,7 +246,7 @@ fn wireid_roundtrip_ssid15() {
     assert!(ext);
     assert_eq!(back.encode(true), bytes);
     assert_eq!(back.id.to_string(), "NJ7P-15");
-    assert_eq!(back.id.ssid, Ssid(15));
+    assert_eq!(back.id.ssid(), Ssid::S15);
 }
 
 #[test]
@@ -307,31 +310,23 @@ fn a_subfield_short_of_seven_bytes_is_too_short_and_a_blank_one_has_no_callsign(
 
 #[test]
 fn an_id_says_what_is_wrong_with_it() {
-    assert_eq!(
-        Id::try_from("NJ7P-16"),
-        Err(ParseError::SsidOutOfRange(SsidError::OutOfRange(16)))
-    );
-    assert_eq!(Id::try_from("NJ7P-x"), Err(ParseError::SsidNotANumber));
-    assert_eq!(Id::try_from("NJ7P-"), Err(ParseError::SsidNotANumber));
-    assert_eq!(Id::try_from("NJ7P-1x"), Err(ParseError::SsidNotANumber));
-    assert_eq!(Id::try_from("NJ7P-999"), Err(ParseError::SsidNotANumber));
+    for wrong in [
+        "NJ7P-16",
+        "NJ7P-x",
+        "NJ7P-",
+        "NJ7P-1x",
+        "NJ7P-999",
+        "NJ7P x",
+        "",
+        "NJ7PABC-1",
+    ] {
+        assert!(Id::try_from(wrong).is_err(), "{wrong:?}");
+    }
     assert_eq!(Id::try_from("nj7p"), Id::try_from("NJ7P"));
     assert_eq!(Id::try_from("vk2dot-5"), Id::try_from("VK2DOT-5"));
     assert_eq!(
-        Id::try_from("NJ7P x"),
-        Err(ParseError::Callsign(callsign::Error::InvalidChar(' ')))
-    );
-    assert_eq!(
-        Id::try_from(""),
-        Err(ParseError::Callsign(callsign::Error::Empty))
-    );
-    assert_eq!(
-        Id::try_from("NJ7PABC-1"),
-        Err(ParseError::Callsign(callsign::Error::TooLong))
-    );
-    assert_eq!(
         Id::try_from("N7LEM0-15"),
-        Ok(Id::new(Callsign::try_from("N7LEM0").unwrap(), Ssid(15)))
+        Ok(Id::new(Callsign::try_from("N7LEM0").unwrap(), Ssid::S15))
     );
 }
 

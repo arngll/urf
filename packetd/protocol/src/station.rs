@@ -8,13 +8,9 @@
 //! Parsing: `"CALL-N"` where N is 0–15; the `-N` suffix is optional and
 //! defaults to SSID 0.  Display omits `-0`.
 
-use std::fmt;
-
 use bitfield_struct::bitfield;
 
-use winnow::ascii;
 use winnow::error::{FromExternalError, ParserError};
-use winnow::prelude::*;
 
 use crate::callsign::{self, Callsign};
 use crate::wire::{self, Input};
@@ -23,138 +19,14 @@ use crate::wire::{self, Input};
 // Ssid
 // ---------------------------------------------------------------------------
 
-/// Error returned when a value cannot be used as an SSID.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum SsidError {
-    /// Value exceeded the maximum SSID of 15.
-    #[error("SSID {0} out of range (0–15)")]
-    OutOfRange(u8),
-}
-
-/// An SSID (Secondary Station Identifier): a value in the range 0–15.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct Ssid(pub(crate) u8);
-
-impl Ssid {
-    /// The value, 0–15.
-    pub fn get(self) -> u8 {
-        self.0
-    }
-}
-
-impl TryFrom<u8> for Ssid {
-    type Error = SsidError;
-
-    fn try_from(v: u8) -> Result<Self, Self::Error> {
-        if v > 15 {
-            return Err(SsidError::OutOfRange(v));
-        }
-        Ok(Ssid(v))
-    }
-}
+pub use urf::types::station::Ssid;
 
 // ---------------------------------------------------------------------------
 // Id
 // ---------------------------------------------------------------------------
 
-/// Error returned when a string cannot be parsed as a station `Id`.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum ParseError {
-    /// The callsign portion was invalid.
-    #[error("invalid callsign: {0}")]
-    Callsign(#[from] callsign::Error),
-    /// The SSID portion could not be parsed as a number.
-    #[error("SSID is not a valid integer")]
-    SsidNotANumber,
-    /// The SSID value was out of range.
-    #[error(transparent)]
-    SsidOutOfRange(#[from] SsidError),
-}
-
-/// The logical identity of an amateur radio station: callsign plus SSID.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct Id {
-    pub(crate) call: Callsign,
-    pub(crate) ssid: Ssid,
-}
-
-impl Id {
-    /// The station `call`-`ssid`.
-    pub fn new(call: Callsign, ssid: Ssid) -> Self {
-        Self { call, ssid }
-    }
-
-    /// The callsign, without the SSID.
-    pub fn callsign(&self) -> Callsign {
-        self.call
-    }
-
-    /// The SSID.
-    pub fn ssid(&self) -> Ssid {
-        self.ssid
-    }
-}
-
-impl From<Callsign> for Id {
-    fn from(call: Callsign) -> Self {
-        Id {
-            call,
-            ssid: Ssid(0),
-        }
-    }
-}
-
-impl<'a> ParserError<&'a str> for ParseError {
-    type Inner = Self;
-
-    /// Reached only where the digits of an SSID are wanted, after the
-    /// hyphen, and there are none.
-    fn from_input(_: &&'a str) -> Self {
-        Self::SsidNotANumber
-    }
-
-    fn into_inner(self) -> Result<Self, Self> {
-        Ok(self)
-    }
-}
-
-/// The text `CALL` or `CALL-N`, whole: an SSID of 0 to 15 after the
-/// hyphen, or none.
-pub(crate) fn id(input: &mut &str) -> Result<Id, ParseError> {
-    let call = callsign::callsign(input)?;
-    let Some(rest) = input.strip_prefix('-') else {
-        return match input.chars().next() {
-            None => Ok(Id::from(call)),
-            Some(c) => Err(callsign::Error::InvalidChar(c).into()),
-        };
-    };
-    *input = rest;
-    let digits: &str = ascii::digit1::<_, ParseError>.parse_next(input)?;
-    if !input.is_empty() {
-        return Err(ParseError::SsidNotANumber);
-    }
-    let n: u8 = digits.parse().map_err(|_| ParseError::SsidNotANumber)?;
-    let ssid = Ssid::try_from(n)?;
-    Ok(Id { call, ssid })
-}
-
-impl TryFrom<&str> for Id {
-    type Error = ParseError;
-
-    fn try_from(s: &str) -> Result<Self, Self::Error> {
-        id(&mut { s })
-    }
-}
-
-impl fmt::Display for Id {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.call)?;
-        if self.ssid.0 != 0 {
-            write!(f, "-{}", self.ssid.0)?;
-        }
-        Ok(())
-    }
-}
+pub use urf::types::station::Error as ParseError;
+pub use urf::types::station::Id;
 
 // ---------------------------------------------------------------------------
 // Shared shifted-ASCII decode
@@ -180,11 +52,13 @@ pub(crate) fn subfield<'a, E: wire::Error<'a, DecodeError>>(
         }
         *slot = if ch == b' ' { 0 } else { ch };
     }
-    if call[0] == 0 {
+    let len = call.iter().position(|&b| b == 0).unwrap_or(call.len());
+    let text = std::str::from_utf8(&call[..len]).unwrap_or_default();
+    let Ok(call) = Callsign::new(text) else {
         let error = DecodeError::Callsign(callsign::Error::Empty);
         return Err(E::from_external_error(input, error));
-    }
-    Ok((Callsign(call), SsidByte::from_bits(bytes[6])))
+    };
+    Ok((call, SsidByte::from_bits(bytes[6])))
 }
 
 // ---------------------------------------------------------------------------
@@ -292,10 +166,7 @@ impl WireId {
         let (call, sb) = subfield(input)?;
         Ok((
             WireId {
-                id: Id {
-                    call,
-                    ssid: Ssid(sb.ssid()),
-                },
+                id: Id::new(call, Ssid::try_from(sb.ssid()).unwrap_or_default()),
                 c_or_h: sb.c_or_h(),
                 reserved: sb.reserved(),
             },
@@ -314,17 +185,16 @@ impl WireId {
         let mut out = [0u8; 7];
 
         // Bytes 0–5: callsign characters in shifted-ASCII (7-bit value in bits 1–7).
-        let call = self.id.call;
+        let call = self.id.callsign();
         for (i, slot) in out[..6].iter_mut().enumerate() {
-            let ch = call.0[i];
-            let ascii = if ch == 0 { b' ' } else { ch };
+            let ascii = call.as_bytes().get(i).copied().unwrap_or(b' ');
             *slot = CharByte::new().with_ascii(ascii).into_bits();
         }
 
         out[6] = SsidByte::new()
             .with_c_or_h(self.c_or_h)
             .with_reserved(self.reserved)
-            .with_ssid(self.id.ssid.0)
+            .with_ssid(self.id.ssid().get())
             .with_extension(extension)
             .into_bits();
 

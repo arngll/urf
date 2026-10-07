@@ -338,8 +338,8 @@ fn a_frame_is_shown_at_the_modulus_given() {
             Modulus::Mod128
         ),
         "   1.500 sent    N7LEM Frame { path: Path { \
-         dst: WireId { id: Id { call: Callsign([78, 74, 55, 80, 0, 0]), ssid: Ssid(0) }, c_or_h: true, reserved: 3 }, \
-         src: WireId { id: Id { call: Callsign([78, 55, 76, 69, 77, 0]), ssid: Ssid(0) }, c_or_h: false, reserved: 3 }, \
+         dst: WireId { id: Id { call: Callsign(\"NJ7P\"), ssid: S0 }, c_or_h: true, reserved: 3 }, \
+         src: WireId { id: Id { call: Callsign(\"N7LEM\"), ssid: S0 }, c_or_h: false, reserved: 3 }, \
          digipeaters: [] }, \
          control: I { ns: Seq { value: 5, modulus: Mod128 }, nr: Seq { value: 3, modulus: Mod128 }, poll: NoPoll }, \
          pid: Some(NoLayer3), info: b\"\\0\\0\\0\\x01\" }"

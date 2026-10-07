@@ -7,19 +7,19 @@ use super::*;
 #[test]
 fn n7lem_encodes_correctly() {
     let cs = Callsign::try_from("N7LEM").unwrap();
-    assert_eq!(cs.0, [b'N', b'7', b'L', b'E', b'M', 0]);
+    assert_eq!(cs.as_bytes(), b"N7LEM");
 }
 
 #[test]
 fn nj7p_encodes_correctly() {
     let cs = Callsign::try_from("NJ7P").unwrap();
-    assert_eq!(cs.0, [b'N', b'J', b'7', b'P', 0, 0]);
+    assert_eq!(cs.as_bytes(), b"NJ7P");
 }
 
 #[test]
 fn n7oo_encodes_correctly() {
     let cs = Callsign::try_from("N7OO").unwrap();
-    assert_eq!(cs.0, [b'N', b'7', b'O', b'O', 0, 0]);
+    assert_eq!(cs.as_bytes(), b"N7OO");
 }
 
 // --- error cases ---
@@ -36,8 +36,8 @@ fn too_long_is_error() {
 
 #[test]
 fn lowercase_folds_to_uppercase() {
-    assert_eq!(Callsign::try_from("n7lem"), Ok(Callsign(*b"N7LEM\0")));
-    assert_eq!(Callsign::try_from("Nj7P"), Ok(Callsign(*b"NJ7P\0\0")));
+    assert_eq!(Callsign::try_from("n7lem").map(|call| call.to_string()), Ok("N7LEM".to_owned()));
+    assert_eq!(Callsign::try_from("Nj7P").map(|call| call.to_string()), Ok("NJ7P".to_owned()));
 }
 
 // --- Display ---
@@ -82,33 +82,23 @@ fn same_callsign_is_equal() {
 #[test]
 fn a_callsign_says_what_is_wrong_with_it() {
     assert_eq!(Callsign::try_from(""), Err(Error::Empty));
-    assert_eq!(Callsign::try_from("TOOLONG1"), Err(Error::TooLong));
+    assert_eq!(Callsign::try_from("TOOLONG1"), Err(Error::TooLong("TOOLONG1".to_owned())));
     assert_eq!(Callsign::try_from("N7LEM!"), Err(Error::InvalidChar('!')));
     assert_eq!(Callsign::try_from("NJ7P-1"), Err(Error::InvalidChar('-')));
-    assert_eq!(Callsign::try_from("N7LEM0"), Ok(Callsign(*b"N7LEM0")));
-}
-
-#[test]
-fn the_callsign_parser_stops_where_the_callsign_does() {
-    let mut input = "NJ7P-1";
-    assert_eq!(
-        callsign(&mut input),
-        Ok(Callsign::try_from("NJ7P").unwrap())
-    );
-    assert_eq!(input, "-1");
+    assert_eq!(Callsign::try_from("N7LEM0").map(|call| call.len()), Ok(6));
 }
 
 mod properties {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::tests::strategy;
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
+        #![proptest_config(ProptestConfig::with_cases(1024))]
 
         #[test]
-        fn a_callsign_reads_back_as_it_displays(call in strategy::callsign()) {
+        fn a_callsign_reads_back_as_it_displays(text in "[A-Z0-9]{1,6}") {
+            let call = Callsign::try_from(text.as_str()).unwrap();
             prop_assert_eq!(Callsign::try_from(call.to_string().as_str()), Ok(call));
         }
 

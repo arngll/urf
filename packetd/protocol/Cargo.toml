@@ -7,6 +7,7 @@ license.workspace = true
 description = "Sans-IO protocol logic for AX.25, NET/ROM, ROSE and ARNGLL"
 
 [dependencies]
+urf = { path = "../../urf", default-features = false }
 thiserror.workspace = true
 aes = "0.9"
 bitflags = "2"
