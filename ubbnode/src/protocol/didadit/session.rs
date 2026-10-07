@@ -375,11 +375,7 @@ impl DidaditSession {
                     }
                 };
                 let announced = self.info.as_ref().map_or(0, |info| info.file_size);
-                let Some(end) = u32::try_from(data.len())
-                    .ok()
-                    .and_then(|len| offset.checked_add(len))
-                    .filter(|&end| end <= announced)
-                else {
+                let Some(end) = reach(offset, data.len(), announced) else {
                     self.actions.push(Action::Error(format!(
                         "DATA at {offset} for {} bytes is past the {announced} bytes announced",
                         data.len()
@@ -430,7 +426,7 @@ impl DidaditSession {
                 if let Ok(entries) = block::decode_req(&block.payload) {
                     let announced = self.info.as_ref().map_or(0, |info| info.file_size);
                     for &(offset, length) in &entries {
-                        if offset.checked_add(length).is_none_or(|end| end > announced) {
+                        if reach(offset, length, announced).is_none() {
                             self.actions.push(Action::Error(format!(
                                 "REQ at {offset} for {length} bytes is past the {announced} bytes announced"
                             )));
@@ -526,6 +522,10 @@ impl DidaditSession {
     }
 }
 
+fn reach(offset: u32, len: impl TryInto<u32>, limit: u32) -> Option<u32> {
+    len.try_into().ok().and_then(|len| offset.checked_add(len)).filter(|&end| end <= limit)
+}
+
 /// Find the first occurrence of `needle` in `haystack`.
 fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
@@ -534,6 +534,9 @@ fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+#[cfg(kani)]
+mod proofs;
 
 #[cfg(test)]
 mod model;

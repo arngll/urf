@@ -54,5 +54,9 @@
     "types::station::proofs::ascii_of_seven_to_ten_bytes_is_too_long_for_a_callsign",
     "types::station::proofs::ascii_of_six_bytes_is_a_callsign_exactly_when_it_is_letters_and_digits",
     "types::station::proofs::ascii_of_up_to_three_bytes_is_a_callsign_exactly_when_it_is_letters_and_digits"
+  ],
+  "ubbnode": [
+    "protocol::didadit::session::proofs::a_requested_span_reaches_its_end_exactly_when_the_end_is_within_the_limit",
+    "protocol::didadit::session::proofs::a_span_of_bytes_reaches_its_end_exactly_when_the_end_is_within_the_limit"
   ]
 }
