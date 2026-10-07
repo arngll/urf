@@ -15,7 +15,11 @@
 \* A switched call not yet accepted has, on the side it was sent to,
 \* the alternatives the routes name after that neighbor, of which any
 \* subset may be left: those passed over, their links not to be had,
-\* are not tried.  One with none left is not told apart from a call
+\* are not tried.  Nor is one marked out of order: a neighbor that
+\* refuses a call not yet accepted Out of Order is marked so (W2VY:
+\* the most preferred switch "that is not listed as Out of Order";
+\* switch_to_next, next_leg), until its link comes up or the period
+\* runs out (Unmark).  One with none left is not told apart from a call
 \* accepted, since a refusal there crosses to the caller as any clear
 \* does.  A network-level refusal where some are left, "No Path" or
 \* "Out of Order" (W2VY, "The ROSE X.25 Packet Switch", Routing), is
@@ -100,9 +104,10 @@ VARIABLES
     alts,       \* each channel's alternatives left, while its call is not yet accepted
     lost,       \* the neighbor whose calls this step lost, or "none": a ghost
     refused,    \* the channel whose network-level refusal this step sent back, or NoKey: a ghost
+    marked,     \* the neighbors marked out of order
     events
 
-vars == <<pair, up, out, clearing, held, alts, lost, refused, events>>
+vars == <<pair, up, out, clearing, held, alts, lost, refused, marked, events>>
 
 TypeOK ==
     /\ pair \in [Key -> Key \cup {NoKey}]
@@ -113,6 +118,7 @@ TypeOK ==
     /\ alts \in [Key -> SUBSET Sides]
     /\ lost \in Sides \cup {"none"}
     /\ refused \in Key \cup {NoKey}
+    /\ marked \subseteq Sides
     /\ events \in 0..MaxEvents
 
 KeyOf(s, ch) == [side |-> s, ch |-> ch]
@@ -134,9 +140,13 @@ EndPairing(k) ==
 \* A switched call not yet accepted with alternatives left on k.
 Pending(k) == alts[k] # {}
 
+\* Whether a call could go to neighbor t now: its link is up and it is
+\* not marked out of order (next_leg).
+Open(t) == up[t] /\ t \notin marked
+
 \* The alternatives channel k could go to now: a neighbor
-\* left to it whose link is up with a channel free (next_leg).
-Reachable(k) == {t \in alts[k] : up[t] /\ Free(t) # {}}
+\* left to it that is open with a channel free (next_leg).
+Reachable(k) == {t \in alts[k] : Open(t) /\ Free(t) # {}}
 
 Init ==
     /\ pair = [k \in Key |-> NoKey]
@@ -147,6 +157,7 @@ Init ==
     /\ alts = [k \in Key |-> {}]
     /\ lost = "none"
     /\ refused = NoKey
+    /\ marked = {}
     /\ events = 0
 
 \* --- what a neighbor sends -------------------------------------
@@ -227,7 +238,8 @@ Forward(s, ch, kind) ==
 \* that channel, which is given the alternatives after it
 \* (switch_to_next); with
 \* none, or with Retry FALSE, it crosses to the caller as any clear
-\* does, and the step names the channel it came on.
+\* does, and the step names the channel it came on.  A refusal Out of
+\* Order marks the neighbor so; No Path does not.
 NetRefusal(s, ch) ==
     LET k == KeyOf(s, ch)
         c == pair[k]
@@ -235,6 +247,8 @@ NetRefusal(s, ch) ==
     /\ Pending(k)
     /\ k \notin clearing
     /\ c \notin clearing
+    /\ \E outOfOrder \in BOOLEAN :
+         marked' = IF outOfOrder THEN marked \cup {s} ELSE marked
     /\ IF Retry /\ Reachable(k) # {}
          THEN \E t \in Reachable(k), ch2 \in Chan :
                 LET k2 == KeyOf(t, ch2) IN
@@ -250,8 +264,9 @@ NetRefusal(s, ch) ==
          ELSE /\ Forward(s, ch, "ClearRequest")
               /\ refused' = k
 
-\* A CLEAR REQUEST for a free channel is confirmed, as Linux confirms
-\* it.
+\* A CLEAR REQUEST for a free channel is confirmed, as X.25 has a DCE
+\* confirm a clear for a channel in the ready state.  Linux drops it:
+\* rose_route_frame passes on only a CALL REQUEST no route owns.
 ClearForNoCall(s, ch) ==
     /\ ch \in Free(s)
     /\ Sent(s, ch, "ClearConfirmation")
@@ -307,12 +322,12 @@ CallsLost(s) ==
            Asker(n) == CHOOSE k \in moved : to[k] = n
        IN /\ \A k \in moved :
                /\ to[k].side \in alts[k]
-               /\ up[to[k].side]
+               /\ Open(to[k].side)
                /\ to[k].ch \in Free(to[k].side)
                /\ rest[k] \subseteq alts[k] \ {to[k].side}
           /\ \A j, k \in moved : j # k => to[j] # to[k]
           /\ \A k \in Retriable(s) \ moved :
-               \A t \in alts[k] : up[t] => Free(t) \subseteq {n.ch : n \in {m \in asked : m.side = t}}
+               \A t \in alts[k] : Open(t) => Free(t) \subseteq {n.ch : n \in {m \in asked : m.side = t}}
           /\ pair' = [k \in Key |->
                         CASE k \in gone \cup partners -> NoKey
                           [] k \in callers -> to[Mover(k)]
@@ -346,10 +361,19 @@ NeighborRestart(s) ==
     /\ UNCHANGED up
     /\ CallsLost(s)
 
+\* A link that comes up clears the neighbor's mark (neighbor_of,
+\* poll_links).
 LinkUp(s) ==
     /\ ~up[s]
     /\ up' = [up EXCEPT ![s] = TRUE]
+    /\ marked' = marked \ {s}
     /\ UNCHANGED <<pair, out, clearing, held, alts>>
+
+\* The period a neighbor is marked out of order for runs out.
+Unmark(s) ==
+    /\ s \in marked
+    /\ marked' = marked \ {s}
+    /\ UNCHANGED <<pair, up, out, clearing, held, alts>>
 
 \* --- what a neighbor does with what it is sent -------------------
 
@@ -372,7 +396,7 @@ Answers(s) ==
             ELSE /\ out' = [out EXCEPT ![s] = Tail(@)]
                  /\ held' = held \ {k}
                  /\ UNCHANGED <<pair, clearing, alts>>
-    /\ UNCHANGED <<up, events>>
+    /\ UNCHANGED <<up, marked, events>>
     /\ lost' = "none"
     /\ refused' = NoKey
 
@@ -382,7 +406,7 @@ Reads(s) ==
     /\ Len(out[s]) > 0
     /\ Head(out[s]).kind # "ClearRequest"
     /\ out' = [out EXCEPT ![s] = Tail(@)]
-    /\ UNCHANGED <<pair, up, clearing, held, alts, events>>
+    /\ UNCHANGED <<pair, up, clearing, held, alts, marked, events>>
     /\ lost' = "none"
     /\ refused' = NoKey
 
@@ -394,11 +418,13 @@ Starts ==
     /\ events < MaxEvents
     /\ events' = events + 1
     /\ \/ \E s \in Sides: (LinkDown(s) \/ NeighborRestart(s)) /\ refused' = NoKey
+                                /\ UNCHANGED marked
        \/ /\ lost' = "none"
           /\ \/ \E s \in Sides, ch \in Chan:
                   /\ up[s]
                   /\ \/ NetRefusal(s, ch)
                      \/ /\ refused' = NoKey
+                        /\ UNCHANGED marked
                         /\ \/ \E t \in Sides, ch2 \in Chan: Switch(s, ch, t, ch2)
                            \/ Refuse(s, ch)
                            \/ CallOnPaired(s, ch)
@@ -408,6 +434,7 @@ Starts ==
                            \/ \E kind \in Kinds: Dropped(s, ch, kind)
                            \/ \E kind \in Kinds: Ignored(s, ch, kind)
              \/ \E s \in Sides: LinkUp(s) /\ refused' = NoKey
+             \/ \E s \in Sides: Unmark(s) /\ refused' = NoKey
 
 Next ==
     \/ Starts
@@ -502,8 +529,8 @@ NetClearOnlyWhenNoAlternative ==
 
 \* A call not yet accepted, neither side with a clear out, whose
 \* neighbor's calls are lost, is left unpaired only when no alternative
-\* left to it could take the call: every channel free on one whose link
-\* is up went to another call.
+\* left to it could take the call: every channel free on one that is
+\* open went to another call.
 LossTriesAnAlternative ==
     [][\A s \in Sides : lost' = s =>
         \A k \in Key :
@@ -512,7 +539,7 @@ LossTriesAnAlternative ==
              /\ k \notin clearing
              /\ pair[k] \notin clearing
              /\ pair'[pair[k]] = NoKey)
-            => \A t \in alts[k] : up[t] =>
+            => \A t \in alts[k] : Open(t) =>
                  \A ch \in Free(t) : \E c \in Key \ {pair[k]} : pair'[c] = KeyOf(t, ch)]_vars
 
 \* Once a CLEAR REQUEST is out on a paired channel, the pairing ends.

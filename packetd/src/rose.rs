@@ -777,8 +777,9 @@ impl Rose {
     }
 
     /// A packet on a channel free of calls and clears: a call request
-    /// places one, a clear is confirmed as Linux does, and the rest is
-    /// noted.
+    /// places one, a clear is confirmed as X.25 has a DCE in the ready
+    /// state confirm one (Linux drops it: rose_route_frame passes on
+    /// only a call request no route owns), and the rest is noted.
     fn for_free_channel(&mut self, key: CallKey, packet: Packet) {
         match packet.body {
             PacketBody::CallRequest {

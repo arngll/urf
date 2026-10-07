@@ -28,7 +28,9 @@
 \* (rose_splice_accepts_early.cfg), and a cleared call that leaves its
 \* link up (rose_splice_leaves_link.cfg).
 \*
-\* To check: tlc -config rose_splice.cfg rose_splice
+\* To check:
+\*   tlc -deadlock -config rose_splice_uplink.cfg rose_splice
+\*   tlc -deadlock -config rose_splice_downlink.cfg rose_splice
 
 EXTENDS Integers, Sequences
 
@@ -163,11 +165,21 @@ ToUser ==
                    farGot>>
 
 \* The user's link is gone: the call is cleared, once what the user
-\* wrote has gone into it when it is up (the session's goodbye).
+\* wrote has gone into it (the session's goodbye).  A call not yet
+\* accepted waits for the CALL ACCEPTED to send it (Call::goodbye,
+\* ukza-831.96.66), and only T1 drops it (CallTimesOut).
 Clear ==
     /\ link = "gone"
     /\ CallLive
-    /\ call = "up" => toCall = <<>>
+    /\ call \in {"calling", "up"} => toCall = <<>>
+    /\ call' = "clearing"
+    /\ UNCHANGED <<link, wasUp, told, userWrote, farWrote, toCall, toUser,
+                   farGot, userGot>>
+
+\* T1 runs out on the CALL REQUEST: the call is cleared, and what the
+\* user wrote for it is dropped with it.
+CallTimesOut ==
+    /\ call = "calling"
     /\ call' = "clearing"
     /\ UNCHANGED <<link, wasUp, told, userWrote, farWrote, toCall, toUser,
                    farGot, userGot>>
@@ -204,17 +216,18 @@ Splice == Accept \/ ToCall \/ ToUser \/ Clear \/ Confirmed \/ Tell \/ Disconnect
 
 Next ==
     \/ LinkUp \/ LinkEnds \/ UserWrites
-    \/ FarAccepts \/ FarClears \/ FarWrites
+    \/ FarAccepts \/ FarClears \/ FarWrites \/ CallTimesOut
     \/ Splice
 
 \* The splice does what it can; the far end answers a clear and the
-\* link a disconnect.  Neither the far end nor the user need do
-\* anything else.
+\* link a disconnect, and T1 runs out on a call nobody answers.
+\* Neither the far end nor the user need do anything else.
 Spec ==
     /\ Init
     /\ [][Next]_vars
     /\ WF_vars(Splice)
     /\ WF_vars(Confirmed)
+    /\ WF_vars(CallTimesOut)
     /\ WF_vars(link = "closing" /\ LinkEnds)
 
 \* --- what is checked -----------------------------------------------------

@@ -3,7 +3,8 @@
 \* anything a far end can, and timers that may run out.
 \*
 \* Matches protocol/src/rose/state.rs: request, incoming, accept,
-\* clear, goodbye, send, room, on_packet, timer_expired, idle_expired.
+\* clear, goodbye, send, room, on_packet, timer_expired, idle_expired,
+\* redirect.
 \* The states are Linux's six.  Sequence numbers are naturals
 \* here and go on the wire mod 8; the far end sends in order and
 \* its acknowledgments name something we sent or the next number,
@@ -18,8 +19,10 @@
 \* data goes only in Data Transfer; a closed call has no timer
 \* and nothing queued; a reset loses nothing the session wrote,
 \* sending again what was unacknowledged; and what the session wrote
-\* before its goodbye is never added to, so the CLEAR REQUEST the
-\* goodbye waits on is reached.  With Requeue FALSE a reset drops
+\* before its goodbye is never added to: what the CLEAR REQUEST the
+\* goodbye waits on waits for never grows.  That it is reached is not
+\* checked: a far end that stays RNR, or a stalled call with no idle
+\* timer, never gets there.  With Requeue FALSE a reset drops
 \* what was unacknowledged, as the code did before ukza-831.71,
 \* and rose_call_unrequeued.cfg shows ResetLosesNothing fails.
 \*
@@ -41,7 +44,11 @@
 \* Two things end a call from outside it: its neighbor's link going
 \* down, and the neighbor restarting its interface, which clears every
 \* call on it as X.25 has a restart do.  Both are Lost, in any state
-\* but Ready.  What they do to the node's other calls and its switched
+\* but Ready.  A call not yet accepted with an alternative route left
+\* is not lost but redirected (src/rose.rs call_lost,
+\* redirect_to_next; ukza-831.96.73, .76): it stays in Awaiting Call
+\* Accepted with T1 started again, which changes nothing the model
+\* holds, so Lost is the case with none left.  What they do to the node's other calls and its switched
 \* ones is rose_transit.tla's.
 \*
 \* To check: tlc -deadlock -config rose_call.cfg rose_call
@@ -179,7 +186,9 @@ Goodbye ==
        ELSE Clearing /\ idle' = FALSE
     /\ UNCHANGED rejects
 
-\* The far end has acknowledged what the goodbye waited on.
+\* The far end has acknowledged what the goodbye waited on.  In
+\* Awaiting Reset Confirmation only with Requeue FALSE: a requeue keeps
+\* something owed there throughout.
 GoodbyeClears ==
     /\ goodbye
     /\ state \in {"DataTransfer", "AwaitingResetConfirmation"}
@@ -355,8 +364,9 @@ PeerResetConfirm ==
 
 \* The link under the call went, or the neighbor restarted its
 \* interface: the call is over as a link failure and nothing is sent
-\* on it.  src/rose.rs calls_lost drops the call; Lost takes it to
-\* Ready, where nothing more happens to it.
+\* on it.  src/rose.rs calls_lost drops the call, unless it is not yet
+\* accepted and an alternative is left, which redirects it (see the
+\* header); Lost takes it to Ready, where nothing more happens to it.
 Lost ==
     /\ state # "Ready"
     /\ Tick
@@ -425,7 +435,7 @@ TypeOK ==
     /\ peer_busy \in BOOLEAN /\ own_busy \in BOOLEAN
     /\ ack_pending \in BOOLEAN /\ timer \in BOOLEAN
     /\ goodbye \in BOOLEAN
-    /\ rejects \in 0..MaxRejects
+    /\ rejects \in Nat
     /\ written \in Nat
     /\ idle \in BOOLEAN
 
@@ -445,6 +455,7 @@ TimerFitsState ==
     /\ state \in {"Ready", "DeferredCallAcceptance"} => ~timer
     /\ state = "DataTransfer" => (timer = ack_pending)
 
+\* What End leaves, restated: a closed call holds nothing.
 ClosedIsFinal == state = "Ready" => (outbox = 0 /\ Hold = 0 /\ ~timer)
 
 \* The idle timer runs exactly in Data Transfer, when there is one.
@@ -458,7 +469,8 @@ GoodbyeOnlyWhereItWaits ==
     goodbye => state \in WaitingStates
 
 \* Nothing the session writes after its goodbye is taken, so what the
-\* clear waits on only shrinks and the CLEAR REQUEST is reached.
+\* clear waits on never grows.  SessionSend's guard says as much; a
+\* requeue keeps the total owed.
 NothingIsTakenAfterAGoodbye ==
     [][goodbye => outbox' + (vs' - va') <= Owed]_vars
 
