@@ -4,6 +4,9 @@
 //! - Mark (no frequency transition) = same as previous symbol = data bit 1
 //! - Space (frequency transition) = different from previous symbol = data bit 0
 
+#[cfg(kani)]
+mod proofs;
+
 /// Decodes NRZI symbols into data bits.
 ///
 /// A mark symbol (true / no transition) produces data bit 1.

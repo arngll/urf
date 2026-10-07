@@ -19,6 +19,9 @@ const TAP_17: u32 = 16;
 /// Tap position for x^12 (bit index 11, zero-based from LSB).
 const TAP_12: u32 = 11;
 
+#[cfg(kani)]
+mod proofs;
+
 /// G3RUH descrambler.
 ///
 /// Self-synchronizing: the received bit (not the descrambled bit) is shifted

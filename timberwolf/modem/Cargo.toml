@@ -27,3 +27,14 @@ harness = false
 [[bench]]
 name = "realtime"
 harness = false
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+
+# pulp detects SIMD support with global assembly, which Kani cannot
+# model; no proof harness reaches it (tools/kani.sh).
+[package.metadata.kani.flags]
+ignore-global-asm = true
+
+[package.metadata.kani.unstable]
+unstable-options = true

@@ -31,5 +31,13 @@
     "rs::proofs::the_generator_is_primitive",
     "rs::proofs::the_il2p_header_generator_has_no_syndrome",
     "rs::proofs::the_il2p_payload_generator_has_no_syndrome"
+  ],
+  "twmodem": [
+    "g3ruh::descrambler::proofs::a_scrambled_bit_is_the_data_plus_the_bits_sent_twelve_and_seventeen_before",
+    "g3ruh::descrambler::proofs::descrambling_from_the_scramblers_state_gives_back_every_bit",
+    "g3ruh::descrambler::proofs::the_descrambler_locks_within_seventeen_bits_from_any_state",
+    "nrzi::proofs::a_decoder_out_of_step_errs_on_the_first_bit_alone",
+    "nrzi::proofs::a_symbol_flips_once_for_every_zero_sent",
+    "nrzi::proofs::decoding_an_encoding_gives_back_every_bit"
   ]
 }
