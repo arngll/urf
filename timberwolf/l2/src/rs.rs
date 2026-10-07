@@ -124,16 +124,7 @@ impl RsCodec {
         let nroots = self.nroots;
 
         // Step 1: Compute syndromes.
-        let mut syndromes = vec![gf256::new(0); nroots];
-        for i in 0..nroots {
-            let root =
-                gf256::GENERATOR.pow(self.fcr.wrapping_add((i as u8).wrapping_mul(self.prim)));
-            let mut s = gf256::new(0);
-            for j in 0..nn {
-                s = s * root + gf256::new(block[j]);
-            }
-            syndromes[i] = s;
-        }
+        let syndromes = self.syndromes(block);
 
         // All zero syndromes = no errors.
         if syndromes.iter().all(|&s| s == gf256::new(0)) {
@@ -244,6 +235,23 @@ impl RsCodec {
         }
 
         Ok(num_errors)
+    }
+
+    /// The block, read as a polynomial whose last symbol is the constant
+    /// term, evaluated at each root of the generator.  Every one is zero
+    /// exactly when the block is a codeword.  Zeros before a block leave
+    /// its syndromes as they are, so a shortened block's are those of the
+    /// symbols sent.
+    fn syndromes(&self, block: &[u8]) -> Vec<gf256> {
+        (0..self.nroots)
+            .map(|i| {
+                let root =
+                    gf256::GENERATOR.pow(self.fcr.wrapping_add((i as u8).wrapping_mul(self.prim)));
+                block
+                    .iter()
+                    .fold(gf256::new(0), |s, &byte| s * root + gf256::new(byte))
+            })
+            .collect()
     }
 }
 
