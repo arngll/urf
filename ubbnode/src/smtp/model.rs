@@ -246,7 +246,6 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
-    #[ignore = "usrv-6so.189.4: AUTH is taken during a transaction and after a login"]
     fn an_smtp_session_answers_every_line_as_its_model_does(
         ops in proptest::collection::vec((op(), any::<bool>()), 0..60),
     ) {

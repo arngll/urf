@@ -131,6 +131,12 @@ impl Session {
                     Response::Reply("250 OK".into()),
                 ]
             }
+            Request::Auth { .. }
+                if self.authenticated_call.is_some()
+                    || matches!(self.state, State::MailFrom(_) | State::RcptTo { .. }) =>
+            {
+                vec![Response::Reply("503 Bad sequence of commands".into())]
+            }
             Request::Auth { mechanism: _, initial_response } if !initial_response.is_empty() => {
                 self.handle_auth_user(&initial_response)
             }
