@@ -587,5 +587,9 @@ mod callsign_tests;
 
 #[cfg(feature = "full")]
 mod config;
+#[cfg(feature = "packet-api")]
+mod wire;
 #[cfg(feature = "full")]
 pub use config::Config;
+#[cfg(feature = "packet-api")]
+pub use wire::WireError;

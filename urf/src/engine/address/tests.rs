@@ -34,7 +34,10 @@ fn a_station_the_engine_names_reads_back_as_a_station_id() {
 
 #[test]
 fn an_ssid_out_of_range_is_reported_rather_than_truncated() {
-    assert_eq!(station::Id::try_from(&station("N7LEM", 16)).unwrap_err(), Error::Ssid(16));
+    assert_eq!(
+        station::Id::try_from(&station("N7LEM", 16)).unwrap_err(),
+        station::WireError::Ssid(16)
+    );
     assert_eq!(
         station::Id::try_from(&station("N7LEM", 16)).unwrap_err().to_string(),
         "SSID 16 is out of range (0-15)"
@@ -45,7 +48,7 @@ fn an_ssid_out_of_range_is_reported_rather_than_truncated() {
 fn a_callsign_that_is_not_one_is_reported_with_what_the_engine_said() {
     assert_eq!(
         station::Id::try_from(&station("TOOLONGCALL", 0)).unwrap_err(),
-        Error::NotAStation {
+        station::WireError::NotAStation {
             callsign: "TOOLONGCALL".to_owned(),
             source: station::Error::TooLong("TOOLONGCALL".to_owned()),
         }

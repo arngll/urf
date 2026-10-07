@@ -276,7 +276,7 @@ fn event_of(message: Result<Option<FromEngine>, tonic::Status>) -> Option<Event>
 }
 
 fn wire(id: &station::Id) -> Station {
-    Station { callsign: id.callsign().to_string(), ssid: u32::from(id.ssid().get()) }
+    Station::from(id)
 }
 
 impl From<tonic::Status> for Error {

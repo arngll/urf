@@ -22,11 +22,13 @@ telemetry = [
 shutdown = ["dep:tokio"]
 dial = ["dep:tokio", "dep:tonic", "dep:tower", "dep:hyper-util"]
 listen = ["dep:tokio", "dep:tonic", "dep:tokio-stream"]
+packet-api = ["dep:packet-api"]
 full = [
     "telemetry",
     "shutdown",
     "dial",
     "listen",
+    "packet-api",
     "dep:anyhow",
     "dep:argon2",
     "dep:async-trait",

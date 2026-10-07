@@ -138,15 +138,7 @@ fn unix_now() -> u64 {
 /// A callsign as the engine keeps it, `CALL` or `CALL-SSID`, as the
 /// session interface addresses it; none for text that is neither.
 fn wire(id: &str) -> Option<packet_api::Station> {
-    let (callsign, ssid) = match id.split_once('-') {
-        Some((call, ssid)) => (call, ssid.parse::<u32>().ok().filter(|s| *s <= 15)?),
-        None => (id, 0),
-    };
-    // A callsign is uppercase; lowercase letters fold to it.
-    let callsign = callsign.to_ascii_uppercase();
-    let a_callsign = (1..=6).contains(&callsign.len())
-        && callsign.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
-    a_callsign.then_some(packet_api::Station { callsign, ssid })
+    urf::types::station::Id::parse(id).ok().map(packet_api::Station::from)
 }
 
 fn text_of(station: &Option<packet_api::Station>) -> String {

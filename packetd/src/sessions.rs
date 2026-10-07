@@ -76,10 +76,9 @@ const WINDOW: u32 = 16 * 1024;
 use tonic::{Request, Response, Status, Streaming};
 use tracing::{debug, info, warn};
 
-use protocol::Callsign;
 use protocol::ax25::Pid;
 use protocol::netrom::routing::{Alias, Quality};
-use protocol::station::{self, Ssid};
+use protocol::station;
 
 use crate::listener::{self, Address, Kind, Ports};
 use crate::port;
@@ -401,13 +400,7 @@ fn failure_of(why: session::Closed) -> (FailureReason, &'static str) {
 
 /// Parse a station from the wire, saying which field was wrong.
 fn station_of(s: &packet_api::Station, field: &str) -> Result<station::Id, Status> {
-    let call = Callsign::try_from(s.callsign.as_str())
-        .map_err(|e| Status::invalid_argument(format!("{field}: {e}")))?;
-    let ssid = u8::try_from(s.ssid)
-        .ok()
-        .and_then(|n| Ssid::try_from(n).ok())
-        .ok_or_else(|| Status::invalid_argument(format!("{field}: SSID {} is not 0-15", s.ssid)))?;
-    Ok(station::Id::new(call, ssid))
+    station::Id::try_from(s).map_err(|e| Status::invalid_argument(format!("{field}: {e}")))
 }
 
 /// An address on the wire.  `Any` names nothing and is not sent as

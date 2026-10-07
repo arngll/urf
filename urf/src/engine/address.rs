@@ -38,17 +38,8 @@ pub enum Error {
     /// A field the interface requires the engine to set was not set.
     #[error("the engine named no {0}")]
     Absent(&'static str),
-    /// A callsign the engine sent is not one.
-    #[error("\"{callsign}\" is not a station: {source}")]
-    NotAStation {
-        /// The callsign as the engine spelled it.
-        callsign: String,
-        /// Why it is not a callsign.
-        source: station::Error,
-    },
-    /// An SSID outside the four bits AX.25 gives it.
-    #[error("SSID {0} is out of range (0-15)")]
-    Ssid(u32),
+    #[error(transparent)]
+    Station(#[from] station::WireError),
     /// A PID that is not a byte.
     #[error("PID {0} is not a byte")]
     Pid(u32),
@@ -346,26 +337,6 @@ impl TryFrom<&Neighbor> for routing::Neighbor {
 /// failing the whole reply, as a port is in [`offered`].
 pub(crate) fn tables(reply: &RoutesReply) -> routing::Tables {
     routing::Tables { destinations: kept(&reply.destinations), neighbors: kept(&reply.neighbors) }
-}
-
-impl From<&station::Id> for Station {
-    fn from(id: &station::Id) -> Self {
-        Self { callsign: id.callsign().to_string(), ssid: u32::from(id.ssid().as_u8()) }
-    }
-}
-
-impl TryFrom<&Station> for station::Id {
-    type Error = Error;
-
-    fn try_from(station: &Station) -> Result<Self, Error> {
-        let ssid = u8::try_from(station.ssid)
-            .ok()
-            .and_then(station::Ssid::from_repr)
-            .ok_or(Error::Ssid(station.ssid))?;
-        station::Callsign::new(&station.callsign)
-            .map(|call| Self::new(call, ssid))
-            .map_err(|source| Error::NotAStation { callsign: station.callsign.clone(), source })
-    }
 }
 
 impl From<&transport::Endpoint> for Endpoint {

@@ -15,7 +15,7 @@ tokio = { version = "1", features = ["full"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 tonic.workspace = true
 tracing = "0.1"
-urf = { path = "../urf", default-features = false, features = ["telemetry", "shutdown", "dial"] }
+urf = { path = "../urf", default-features = false, features = ["telemetry", "shutdown", "dial", "packet-api"] }
 packet-api = { workspace = true }
 
 [dev-dependencies]

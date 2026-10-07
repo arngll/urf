@@ -103,7 +103,7 @@ fn a_station_crosses_the_wire_by_its_parts() {
     )
     .unwrap_err();
     assert_eq!(bad.code(), tonic::Code::InvalidArgument);
-    assert_eq!(bad.message(), "dst: SSID 16 is not 0-15");
+    assert_eq!(bad.message(), "dst: SSID 16 is out of range (0-15)");
 }
 
 fn test_mac(tx: crossbeam_channel::Sender<Bytes>) -> Arc<port::Mac> {
