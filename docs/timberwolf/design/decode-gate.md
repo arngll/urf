@@ -78,10 +78,22 @@ improvement. `--rebaseline` adds new tracks at zero before comparing, so
 their first bounds are recorded like any other.
 
 The `bpsk-1200-IL2Pc` and `qpsk-3600-IL2Pc` tracks use differential BPSK
-and QPSK per the IL2P v0.6 symbol maps, with the IL2P trailing CRC.
-timberwolf has neither demodulator, so those tracks have no baseline:
-timberwolf-z1r.38.1 (BPSK 1200) and timberwolf-z1r.38.2 (QPSK 3600) add
-them to the gate with the modems.
+and QPSK per the IL2P v0.6 symbol maps, with the IL2P trailing CRC
+(NinoTNC's modes: BPSK at 1200 symbols a second on 1500 Hz, RRC roll-off
+0.9; QPSK at 1800 on 1650 Hz, roll-off 0.3). The decoder's `--modem
+bpsk1200` and `--modem qpsk3600` mix each down at its carrier through the
+audio crate's I/Q adapter and decode it with
+`channel::receive::Differential`, IL2P with the CRC, as the one
+configuration `differential`; their references are `decode.txt`'s frames,
+exact, as for AFSK (timberwolf-z1r.38.1, timberwolf-z1r.38.2).
+
+| BPSK SNR (dB) | -3 | -2 | -1 | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | noiseless |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| frames | 0 | 0 | 3 | 21 | 66 | 78 | 90 | 98 | 100 | 100 | 100 | 100 |
+
+| QPSK SNR (dB) | 2-4 | 5 | 6 | 7 | 8 | 9 | 10-18 | noiseless |
+|---|---|---|---|---|---|---|---|---|
+| frames | 0 | 15 | 51 | 81 | 92 | 99 | 100 | 100 |
 
 The baseline, unique listed frames of 100 per track:
 

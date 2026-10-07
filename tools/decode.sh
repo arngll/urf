@@ -53,8 +53,11 @@ fi
 decoder=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "decode") | .executable' \
     "$decode_tmp/build.json")
 [ -n "$decoder" ] || blocked 'decoder build reported no executable'
+# decode_track TRACK FILE [MODEM]: AFSK's six paths, or the PSK modem named.
 decode_track() {
-    if [ "$mode" = --phase-correction ]; then
+    if [ -n "${3:-}" ]; then
+        "$decoder" "$2" --modem "$3" > "$decode_tmp/frames.json" || blocked "decode failed: $2"
+    elif [ "$mode" = --phase-correction ]; then
         "$decoder" "$2" --phase-correction "$phase" > "$decode_tmp/frames.json" || blocked "decode failed: $2"
     else
         "$decoder" "$2" > "$decode_tmp/frames.json" || blocked "decode failed: $2"
@@ -71,12 +74,16 @@ for track in 01 02 03 04 05 06 07; do
 done
 snr_frames "$snr/decode.txt" | jq -Rsc 'split("\n") | map(select(length > 0))' > "$decode_tmp/snr-frames.json"
 jq -e 'length > 0' "$decode_tmp/snr-frames.json" > /dev/null || blocked "no frames in $snr/decode.txt"
-for file in "$snr"/afsk-1200-ax25/*.wav; do
-    [ -f "$file" ] || blocked "missing $snr/afsk-1200-ax25 audio"
-    track=$(basename "$file" .wav)
-    decode_track "$track" "$file"
-    jq -cn --arg track "$track" --arg sha256 "$digest" --slurpfile frames "$decode_tmp/snr-frames.json" \
-        '{($track): {sha256:$sha256, frames:$frames[0], exact:true}}' >> "$decode_tmp/snr-reference.jsonl"
+# Each modem-test-snr set as directory:modem, AFSK's with none.
+for set in afsk-1200-ax25: bpsk-1200-IL2Pc:bpsk1200 qpsk-3600-IL2Pc:qpsk3600; do
+    directory=${set%%:*}
+    for file in "$snr/$directory"/*.wav; do
+        [ -f "$file" ] || blocked "missing $snr/$directory audio"
+        track=$(basename "$file" .wav)
+        decode_track "$track" "$file" "${set#*:}"
+        jq -cn --arg track "$track" --arg sha256 "$digest" --slurpfile frames "$decode_tmp/snr-frames.json" \
+            '{($track): {sha256:$sha256, frames:$frames[0], exact:true}}' >> "$decode_tmp/snr-reference.jsonl"
+    done
 done
 jq -s 'add' "$decode_tmp/tracks.jsonl" > "$decode_tmp/current.json"
 if [ -f tools/decode-baseline.json ]; then
