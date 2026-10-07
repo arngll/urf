@@ -13,11 +13,13 @@ use packet_api::{
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
+use tokio_stream::StreamExt;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::sync::CancellationToken;
 
 use super::{Service, serve};
 use urf::auth::{AuthService, Config};
+use urf::circuit::{Close, Received, Terminal};
 use urf::identity::{Local, store};
 use urf::test_util::password_hash;
 use urf::types::config::sessions;
@@ -721,4 +723,100 @@ fn the_relay_closes_as_normal_once_the_client_has_disconnected() {
             detail: String::new()
         }))
     );
+}
+
+fn inbound(message: inbound::Message) -> Result<Inbound, tonic::Status> {
+    Ok(Inbound { message: Some(message) })
+}
+
+#[tokio::test]
+async fn a_client_disconnecting_ends_its_circuit_after_what_it_sent() {
+    let (ours, mut theirs) = urf::circuit::pair(8);
+    let (sender, _reader) = ours.split();
+    let mut requests = tokio_stream::iter([
+        inbound(inbound::Message::Take(Take { listener: 1 })),
+        inbound(inbound::Message::Data(b"one".to_vec())),
+        Ok(Inbound { message: None }),
+        inbound(inbound::Message::Binary(true)),
+        inbound(inbound::Message::Disconnect(packet_api::Disconnect {})),
+        inbound(inbound::Message::Data(b"after".to_vec())),
+    ]);
+    super::pump_in(&mut requests, sender).await;
+    assert_eq!(theirs.recv().await, Ok(Received::Data(Bytes::from_static(b"one"))));
+    assert_eq!(theirs.recv().await, Ok(Received::Terminal(Terminal::Binary(true))));
+    assert_eq!(theirs.recv().await, Ok(Received::Closed(Close::normal())));
+    assert_eq!(
+        requests.next().await.map(Result::unwrap),
+        inbound(inbound::Message::Data(b"after".to_vec())).ok()
+    );
+}
+
+#[tokio::test]
+async fn a_client_whose_requests_fail_ends_its_circuit() {
+    let (ours, mut theirs) = urf::circuit::pair(8);
+    let (sender, _reader) = ours.split();
+    let requests = tokio_stream::iter([
+        inbound(inbound::Message::Data(b"one".to_vec())),
+        Err(tonic::Status::cancelled("gone")),
+    ]);
+    super::pump_in(requests, sender).await;
+    assert_eq!(theirs.recv().await, Ok(Received::Data(Bytes::from_static(b"one"))));
+    assert_eq!(theirs.recv().await, Ok(Received::Closed(Close::normal())));
+}
+
+#[tokio::test]
+async fn what_a_client_sends_on_a_circuit_already_ended_ends_its_reading() {
+    for sent in [inbound::Message::Data(b"late".to_vec()), inbound::Message::Binary(true)] {
+        let (ours, theirs) = urf::circuit::pair(8);
+        let (sender, _reader) = ours.split();
+        theirs.disconnect();
+        let mut requests =
+            tokio_stream::iter([inbound(sent), inbound(inbound::Message::Data(b"after".to_vec()))]);
+        super::pump_in(&mut requests, sender).await;
+        assert_eq!(
+            requests.next().await.map(Result::unwrap),
+            inbound(inbound::Message::Data(b"after".to_vec())).ok()
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_server_stopped_lets_go_of_its_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("run").join("usrv.sock");
+    std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+    std::fs::write(&socket, b"stale").unwrap();
+    let cancel = CancellationToken::new();
+    let address = sessions::Address::Unix(socket.clone());
+    let serving =
+        serve(Service::new(auth_with(&[]).await), &address, cancel.clone()).await.unwrap();
+    let mut client = PacketClient::new(urf::engine::dial(&urf::types::config::tnc::Address::Unix(
+        socket.clone(),
+    )));
+    assert_eq!(client.ports(PortsRequest {}).await.unwrap().into_inner().ports, vec![]);
+    drop(client);
+    cancel.cancel();
+    serving.await.unwrap();
+    assert!(!socket.exists());
+}
+
+#[tokio::test]
+async fn a_server_on_tcp_answers_until_stopped() {
+    let address: std::net::SocketAddr = free_address().parse().unwrap();
+    let cancel = CancellationToken::new();
+    let serving =
+        serve(Service::new(auth_with(&[]).await), &sessions::Address::Tcp(address), cancel.clone())
+            .await
+            .unwrap();
+    let channel = tonic::transport::Endpoint::from_shared(format!("http://{address}"))
+        .unwrap()
+        .connect()
+        .await
+        .unwrap();
+    let mut client = PacketClient::new(channel);
+    assert_eq!(client.ports(PortsRequest {}).await.unwrap().into_inner().ports, vec![]);
+    drop(client);
+    cancel.cancel();
+    serving.await.unwrap();
+    assert!(TcpStream::connect(address).await.is_err());
 }

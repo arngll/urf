@@ -314,7 +314,10 @@ fn relayed(received: Result<Received, circuit::Error>) -> Option<from_engine::Me
     })
 }
 
-async fn pump_in(mut requests: Streaming<Inbound>, sender: Sender) {
+async fn pump_in<S>(mut requests: S, sender: Sender)
+where
+    S: Stream<Item = Result<Inbound, Status>> + Unpin,
+{
     while let Some(Ok(request)) = requests.next().await {
         match request.message {
             Some(inbound::Message::Data(data)) => {
