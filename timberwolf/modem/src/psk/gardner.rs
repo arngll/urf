@@ -3,7 +3,7 @@
 //! The Gardner TED operates on complex samples and estimates the timing
 //! error from the midpoint between symbols:
 //!
-//!   e = Re((y[n] - y[n-1]) * conj(y_mid))
+//!   `e = Re((y[n] - y[n-1]) * conj(y_mid))`
 //!
 //! where y_mid is the sample at the midpoint between decision instants.
 //! This works for both QPSK and O-QPSK — the Q offset is handled by
