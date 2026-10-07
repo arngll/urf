@@ -31,7 +31,7 @@ bead of the sweep; each bead lands as one commit.
 | Docs that are not true | A `//!` or `///` that no longer describes the code under it, or sits on the wrong item. |
 | Inexact tests | `contains`, `starts_with`, `len()` or `is_empty()` where the exact value is fixed. |
 | Coverage | Files and functions no test reaches, read from `tools/coverage.sh`: each is a missing test or dead code, and the finding says which. |
-| Gate gaps | Code a [quality gate](/CLAUDE.md#quality-gates) should hold and does not: a codec with no round-trip property, shared state with no loom test, arithmetic with no Kani harness, a parser with no fuzz target, a protocol exchange with no TLA+ spec. |
+| Gate gaps | Code a [quality gate](/CLAUDE.md#quality-checks) should hold and does not: a codec with no round-trip property, shared state with no loom test, arithmetic with no Kani harness, a parser with no fuzz target, a protocol exchange with no TLA+ spec. |
 
 Excluded from every sweep: `.lock().unwrap()` and lock poisoning,
 requests to write new comment text, and style that changes nothing.
