@@ -43,6 +43,10 @@ aprs {
         filter "m/50"
         path "WIDE2-1"
     }
+    weather {
+        address url "http://127.0.0.1:50071"
+        interval "10m"
+    }
     object "LEMFEST" {
         position 47.6 -122.3
         symbol "/" "E"
@@ -76,6 +80,12 @@ name is 1 to 9 printable characters, and it needs a `position` and a
 `symbol`; `comment` is optional.  A sysop's `APRS OBJECT KILL NAME` at
 the node sends the object once as killed and beacons it no more, until
 aprsd starts again; the name is matched exactly, case and all.
+`weather.address` is a weather server, `unix "/path"` or `url
+"http://host:port"`, speaking `proto/weather`; aprsd asks it for the
+conditions every `interval` (default `"30m"`) and beacons them, with
+`position` when there is one and positionless when not, and asks it
+again to answer `?WX?`.  With no `weather` block there is no APRS
+weather, and a `weather` block without an `address` is refused.
 
 ## Building and testing
 

@@ -17,6 +17,7 @@ use tonic::transport::Channel;
 use weather_api::weather_client::WeatherClient;
 
 const COMMANDS: usize = 64;
+const WEATHER_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("the APRS task is gone")]
@@ -115,10 +116,14 @@ async fn ask_weather(
     wanted: aprsd::engine::WeatherFor,
     mailbox: mpsc::Sender<Command>,
 ) {
-    let _ = &mut server;
-    let _ = mailbox
-        .send(Command::Weather { report: aprsd::types::WeatherReport::default(), wanted })
-        .await;
+    match tokio::time::timeout(WEATHER_WAIT, server.current(weather_api::CurrentRequest {})).await {
+        Ok(Ok(reply)) => {
+            let report = aprsd::weather::report_of(&reply.into_inner());
+            let _ = mailbox.send(Command::Weather { report, wanted }).await;
+        }
+        Ok(Err(e)) => tracing::warn!("APRS weather: the server refused: {}", e.message()),
+        Err(_) => tracing::warn!("APRS weather: the server did not answer"),
+    }
 }
 
 fn unix_now() -> u64 {
@@ -300,7 +305,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "uaprsd-661: the task asks the weather server and hands the engine its report"]
     async fn the_weather_server_is_asked_for_the_report() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let at = listener.local_addr().unwrap();

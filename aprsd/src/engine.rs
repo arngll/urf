@@ -97,8 +97,7 @@ pub struct Engine {
     pub loc_heard_count: u32,
     /// When the IGate status beacon is next due.
     next_status: Option<u64>,
-    /// Last weather report (set externally for weather beaconing).
-    pub last_wx_report: Option<crate::types::WeatherReport>,
+    next_weather: Option<u64>,
 }
 
 impl Engine {
@@ -129,7 +128,7 @@ impl Engine {
             max_stations: a.max_stations,
             objects: a.objects.clone(),
             position: a.position,
-            weather: None,
+            weather: a.weather.as_ref().map(|weather| weather.interval),
         };
         Self::new(aprs_config)
     }
@@ -155,7 +154,7 @@ impl Engine {
             msg_gate_count: 0,
             loc_heard_count: 0,
             next_status: None,
-            last_wx_report: None,
+            next_weather: None,
         }
     }
 
@@ -404,9 +403,8 @@ impl Engine {
                 self.transmit_on_all_ports(&mut actions, info.into_bytes());
             }
         } else if query_type.starts_with("WX?") {
-            if let (Some(beacon), Some(report)) = (&self.config.beacon, &self.last_wx_report) {
-                let info = weather::format_wx_position(&beacon.position, b'/', report);
-                self.transmit_on_all_ports(&mut actions, info.into_bytes());
+            if self.config.weather.is_some() {
+                actions.push(Action::AskWeather(WeatherFor::Query));
             }
         } else if query_type.starts_with("IGATE?") {
             let info =
@@ -423,8 +421,30 @@ impl Engine {
         wanted: WeatherFor,
         now: u64,
     ) -> Vec<Action> {
-        let _ = (report, wanted, now);
-        Vec::new()
+        let mut actions = Vec::new();
+        if self.config.rx_only {
+            return actions;
+        }
+        let info = match &self.config.position {
+            Some(position) => weather::format_wx_position(position, b'/', report),
+            None => {
+                let Some(at) = utc(now) else {
+                    return actions;
+                };
+                weather::format_positionless_wx(
+                    report,
+                    at.month() as u8,
+                    at.day() as u8,
+                    at.hour() as u8,
+                    at.minute() as u8,
+                )
+            }
+        };
+        match wanted {
+            WeatherFor::Beacon => self.announce(&mut actions, info),
+            WeatherFor::Query => self.transmit_on_all_ports(&mut actions, info.into_bytes()),
+        }
+        actions
     }
 
     fn hears(&self, port: &str) -> bool {
@@ -488,6 +508,13 @@ impl Engine {
             }
         }
 
+        if let Some(every) = self.config.weather
+            && !self.config.rx_only
+            && due(&mut self.next_weather, now, every.as_secs())
+        {
+            actions.push(Action::AskWeather(WeatherFor::Beacon));
+        }
+
         // IGate status beacon (A7) — emitted hourly.
         if !self.config.rx_only && due(&mut self.next_status, now, STATUS_BEACON_INTERVAL) {
             let info =
@@ -544,11 +571,14 @@ fn object_report(object: &AprsObject, state: ObjState, now: u64) -> String {
 }
 
 fn zulu(now: u64) -> String {
-    i64::try_from(now)
-        .ok()
-        .and_then(|secs| jiff::Timestamp::from_second(secs).ok())
-        .map(|at| at.strftime("%d%H%Mz").to_string())
+    utc(now)
+        .map(|at| format!("{:02}{:02}{:02}z", at.day(), at.hour(), at.minute()))
         .unwrap_or_default()
+}
+
+fn utc(now: u64) -> Option<jiff::civil::DateTime> {
+    let at = jiff::Timestamp::from_second(i64::try_from(now).ok()?).ok()?;
+    Some(at.to_zoned(jiff::tz::TimeZone::UTC).datetime())
 }
 
 /// Check whether an APRS info field is a position report.
@@ -1101,7 +1131,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uaprsd-661: the engine asks the weather server for each weather beacon"]
     fn the_engine_asks_for_the_weather_every_interval() {
         let mut engine = weather_station(Some(Position::new(47.6, -122.3)), false);
         assert_eq!(said(engine.tick(T)), Vec::<String>::new());
@@ -1112,7 +1141,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uaprsd-661: the engine asks the weather server to answer ?WX?"]
     fn a_weather_query_asks_for_the_weather_and_none_without_a_server() {
         let mut engine = weather_station(None, false);
         assert_eq!(
@@ -1136,7 +1164,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uaprsd-661: the weather report is beaconed with the station's position"]
     fn a_weather_report_is_beaconed_at_the_stations_position() {
         let engine = weather_station(Some(Position::new(47.6, -122.3)), false);
         assert_eq!(
@@ -1154,7 +1181,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uaprsd-661: a station with no position sends positionless weather"]
     fn a_station_with_no_position_beacons_positionless_weather() {
         let engine = weather_station(None, false);
         assert_eq!(

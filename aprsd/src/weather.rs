@@ -8,9 +8,25 @@
 use crate::parse::position::encode_uncompressed;
 use crate::types::{Position, Symbol, WeatherReport};
 
+const MPH_PER_M_S: f64 = 2.236_936;
+
 pub fn report_of(report: &weather_api::Report) -> WeatherReport {
-    let _ = report;
-    WeatherReport::default()
+    let mph = |m_s: f64| (m_s * MPH_PER_M_S).round() as u16;
+    let hundredths_inch = |mm: f64| (mm / 0.254).round() as u16;
+    WeatherReport {
+        wind_dir: report.wind_direction_deg.map(|deg| deg.round().rem_euclid(360.0) as u16),
+        wind_speed: report.wind_speed_m_s.map(mph),
+        wind_gust: report.wind_gust_m_s.map(mph),
+        temperature: report.temperature_c.map(|c| (c * 9.0 / 5.0 + 32.0).round() as i16),
+        rain_1h: report.rain_last_hour_mm.map(hundredths_inch),
+        rain_24h: report.rain_last_24h_mm.map(hundredths_inch),
+        rain_midnight: report.rain_since_midnight_mm.map(hundredths_inch),
+        humidity: report.humidity_percent.map(|h| h.round().clamp(0.0, 100.0) as u8),
+        pressure: report.pressure_hpa.map(|hpa| (hpa * 10.0).round() as u32),
+        luminosity: report.luminosity_w_m2.map(|w| w.round() as u16),
+        snow: report.snow_last_24h_mm.map(|mm| (mm / 25.4).round() as u16),
+        raw_rain: None,
+    }
 }
 
 /// Format a weather report as APRS weather data fields.
@@ -157,7 +173,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "uaprsd-661: the weather server's SI report is APRS's units"]
     fn the_weather_servers_report_is_in_aprs_units() {
         let report = weather_api::Report {
             wind_direction_deg: Some(180.4),

@@ -268,7 +268,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uaprsd-661: APRS weather comes from a configured weather server"]
     fn the_weather_server_is_configured() {
         assert_eq!(
             aprs(r#"weather { address url "http://127.0.0.1:50071"; interval "10m" }"#)
@@ -289,7 +288,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uaprsd-661: with no weather server, the weather block is refused as incomplete"]
     fn a_weather_block_with_no_server_is_refused() {
         assert_eq!(
             aprs(r#"weather { interval "10m" }"#),
@@ -589,6 +587,39 @@ fn peer(block: &kdl::KdlDocument, label: &str) -> Result<(String, u16), ConfigEr
     Ok((host.to_owned(), port))
 }
 
+fn service_address(block: &kdl::KdlDocument, label: &str) -> Result<String, ConfigError> {
+    let key = format!("{label}.address");
+    let address = node(block, "address").ok_or_else(|| ConfigError::Missing(key.clone()))?;
+    let kind = address.get(0).and_then(|v| v.as_string()).unwrap_or_default();
+    let value = address.get(1).and_then(|v| v.as_string()).unwrap_or_default();
+    match kind {
+        "unix" if !value.is_empty() => Ok(format!("unix:{value}")),
+        "url" if !value.is_empty() => Ok(value.to_owned()),
+        _ => Err(invalid(&key, kind, "expected unix \"/path\" or url \"http://host:port\"")),
+    }
+}
+
+fn weather(block: &kdl::KdlDocument) -> Result<Option<AprsWeather>, ConfigError> {
+    let Some(n) = node(block, "weather") else {
+        return Ok(None);
+    };
+    let empty = kdl::KdlDocument::new();
+    let d = n.children().unwrap_or(&empty);
+    let address = service_address(d, "aprs.weather")?;
+    let interval = match duration(d, "interval")? {
+        None => std::time::Duration::from_secs(1800),
+        Some(interval) if interval.is_zero() => {
+            return Err(invalid(
+                "weather interval",
+                "0",
+                "an interval of zero never comes round: leave the weather block out to send no weather",
+            ));
+        }
+        Some(interval) => interval,
+    };
+    Ok(Some(AprsWeather { address, interval }))
+}
+
 fn symbol_char(key: &str, value: &kdl::KdlValue) -> Result<u8, ConfigError> {
     let text = value.as_string().ok_or_else(|| invalid(key, value, "expected a string"))?;
     match text.as_bytes() {
@@ -814,7 +845,7 @@ impl AprsConfig {
             igate,
             digipeat,
             objects: objects(block)?,
-            weather: None,
+            weather: weather(block)?,
         })
     }
 }
@@ -826,21 +857,7 @@ impl Daemon {
         let daemon = node(&doc, "daemon")
             .and_then(|n| n.children())
             .ok_or_else(|| ConfigError::Missing("daemon".into()))?;
-        let address =
-            node(daemon, "address").ok_or_else(|| ConfigError::Missing("daemon.address".into()))?;
-        let kind = address.get(0).and_then(|v| v.as_string()).unwrap_or_default();
-        let value = address.get(1).and_then(|v| v.as_string()).unwrap_or_default();
-        let engine = match kind {
-            "unix" if !value.is_empty() => format!("unix:{value}"),
-            "url" if !value.is_empty() => value.to_owned(),
-            _ => {
-                return Err(invalid(
-                    "daemon.address",
-                    kind,
-                    "expected unix \"/path\" or url \"http://host:port\"",
-                ));
-            }
-        };
+        let engine = service_address(daemon, "daemon")?;
         let serve = node(&doc, "serve")
             .and_then(|n| n.children())
             .ok_or_else(|| ConfigError::Missing("serve".into()))?;
