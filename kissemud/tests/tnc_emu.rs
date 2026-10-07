@@ -111,3 +111,189 @@ tnc_emu_port {{
         utncemud.tail()
     );
 }
+
+fn kissemud(dir: &Path, name: &str, sessions: &str, ports: &str) -> testkit::process::ChildGuard {
+    let config = write_file(
+        dir,
+        &format!("{name}.kdl"),
+        &format!("daemon {{\n    address url \"{sessions}\"\n}}\n{ports}"),
+    );
+    testkit::process::spawn_with(
+        Path::new(env!("CARGO_BIN_EXE_kissemud")),
+        &[config.to_str().unwrap()],
+        &dir.join(format!("{name}.log")),
+        &[("RUST_LOG", "debug")],
+    )
+}
+
+#[test]
+#[ignore = "stands a live ukza up: tools/interop.sh"]
+fn what_one_tnc_sends_unproto_another_monitors() {
+    let bins = Bins::from_env();
+    let dir = log_dir();
+    let ether = Ether::start(&bins, &dir, &["2m"]);
+    let near =
+        Ukza::start(&bins, &dir, "n7lem", &Station::new("N7LEM", &ether.at).port("vhf", "2m"));
+    let far = Ukza::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
+
+    let sending = dir.join("tnc0");
+    let hearing = dir.join("tnc1");
+    let sender = kissemud(
+        &dir,
+        "sender",
+        &near.sessions.url(),
+        &format!(
+            "tnc_emu_port {{\n    id \"N7LEM-7\"\n    pty_path \"{}\"\n}}\n",
+            sending.display()
+        ),
+    );
+    let listener = kissemud(
+        &dir,
+        "listener",
+        &far.sessions.url(),
+        &format!(
+            "tnc_emu_port {{\n    id \"W1AW-7\"\n    pty_path \"{}\"\n    port \"vhf\"\n}}\n",
+            hearing.display()
+        ),
+    );
+    sender.says("TNC emulator answers calls to N7LEM-7", Duration::from_secs(10));
+    listener.says("TNC emulator answers calls to W1AW-7", Duration::from_secs(10));
+
+    let mut monitoring = OpenOptions::new().read(true).write(true).open(&hearing).unwrap();
+    raw(&monitoring);
+    let mut heard = String::new();
+    expect(&mut monitoring, &mut heard, "cmd: ", Duration::from_secs(10));
+    monitoring.write_all(b"ECHO OFF\rMON ON\r").unwrap();
+    expect(&mut monitoring, &mut heard, "cmd: cmd: ", Duration::from_secs(10));
+
+    let mut sending = OpenOptions::new().read(true).write(true).open(&sending).unwrap();
+    raw(&sending);
+    let mut seen = String::new();
+    expect(&mut sending, &mut seen, "cmd: ", Duration::from_secs(10));
+    sending.write_all(b"ECHO OFF\rUNPROTO CQ VIA WIDE1-1\rK\rhello all\r").unwrap();
+
+    expect(
+        &mut monitoring,
+        &mut heard,
+        "N7LEM-7>CQ,WIDE1-1:hello all\r\n",
+        Duration::from_secs(30),
+    );
+}
+
+fn host_reply(terminal: &mut std::fs::File) -> Vec<u8> {
+    let mut byte = [0u8; 1];
+    let mut reply = Vec::new();
+    for _ in 0..2 {
+        terminal.read_exact(&mut byte).unwrap();
+        reply.push(byte[0]);
+    }
+    match reply[1] {
+        0 => {}
+        1..=5 => loop {
+            terminal.read_exact(&mut byte).unwrap();
+            reply.push(byte[0]);
+            if byte[0] == 0 {
+                break;
+            }
+        },
+        _ => {
+            terminal.read_exact(&mut byte).unwrap();
+            reply.push(byte[0]);
+            let mut data = vec![0u8; usize::from(byte[0]) + 1];
+            terminal.read_exact(&mut data).unwrap();
+            reply.extend_from_slice(&data);
+        }
+    }
+    reply
+}
+
+fn host_command(terminal: &mut std::fs::File, channel: u8, command: &[u8]) -> Vec<u8> {
+    let mut frame = vec![channel, 1, (command.len() - 1) as u8];
+    frame.extend_from_slice(command);
+    terminal.write_all(&frame).unwrap();
+    host_reply(terminal)
+}
+
+#[test]
+#[ignore = "stands a live ukza up: tools/interop.sh"]
+fn a_caller_reaches_the_host_program_at_a_wa8ded_tnc() {
+    let bins = Bins::from_env();
+    let dir = log_dir();
+    let ether = Ether::start(&bins, &dir, &["2m"]);
+    let answering =
+        Ukza::start(&bins, &dir, "n7lem", &Station::new("N7LEM", &ether.at).port("vhf", "2m"));
+    let calling =
+        Ukza::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
+
+    let pty = dir.join("tnc0");
+    let utncemud = kissemud(
+        &dir,
+        "utncemud",
+        &answering.sessions.url(),
+        &format!(
+            "tnc_emu_port {{\n    id \"N7LEM-7\"\n    pty_path \"{}\"\n    mode \"wa8ded\"\n}}\n",
+            pty.display()
+        ),
+    );
+    utncemud.says("TNC emulator answers calls to N7LEM-7", Duration::from_secs(10));
+
+    let mut terminal = OpenOptions::new().read(true).write(true).open(&pty).unwrap();
+    raw(&terminal);
+    terminal.write_all(b"\x11\x18\x1bJHOST1\r").unwrap();
+    assert_eq!(host_command(&mut terminal, 1, b"G"), [1, 0]);
+    assert_eq!(host_command(&mut terminal, 0, b"I"), b"\x00\x01N7LEM-7\x00");
+
+    let caller = Command::new(bins.call())
+        .args([
+            "N7LEM-7",
+            "--from",
+            "W1AW",
+            "--protocol",
+            "ax25",
+            "--port",
+            "vhf",
+            "--sessions",
+            &calling.sessions.url(),
+            "--send",
+            "hello from W1AW",
+            "--seconds",
+            "20",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run call");
+
+    let deadline = Instant::now() + Duration::from_secs(40);
+    let mut status = Vec::new();
+    let mut data = Vec::new();
+    while !String::from_utf8_lossy(&data).contains("hello from W1AW") {
+        assert!(
+            Instant::now() < deadline,
+            "no call and data within 40s; status {:?}, data {:?}\nutncemud:\n{}",
+            String::from_utf8_lossy(&status),
+            String::from_utf8_lossy(&data),
+            utncemud.tail()
+        );
+        let reply = host_command(&mut terminal, 1, b"G");
+        match reply[1] {
+            3 => status.extend_from_slice(&reply[2..reply.len() - 1]),
+            7 => data.extend_from_slice(&reply[3..]),
+            _ => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+    assert_eq!(String::from_utf8_lossy(&status), "(1) CONNECTED to W1AW");
+
+    terminal.write_all(&[1, 0, 8]).unwrap();
+    terminal.write_all(b"go ahead\r").unwrap();
+    assert_eq!(host_reply(&mut terminal), [1, 0]);
+
+    let out = caller.wait_with_output().expect("the call ends");
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        stdout.contains("go ahead"),
+        "what the host program sent reaches the caller: {stdout:?}\ncaller: {}\nutncemud:\n{}",
+        String::from_utf8_lossy(&out.stderr),
+        utncemud.tail()
+    );
+}
