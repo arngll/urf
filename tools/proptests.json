@@ -155,6 +155,9 @@
   "timberwolf/gpu/src/ldpc.rs::GpuLdpcDecoder": {
     "not_a_codec": "the GPU twin of timberwolf/modem/src/fec/ldpc_bp.rs::BpDecoder: tools/gpu.sh holds its output to the CPU decoder's, whose properties are registered"
   },
+  "timberwolf/gpu/src/scrambler.rs::GpuScramblerViterbi": {
+    "not_a_codec": "the GPU twin of timberwolf/modem/src/g3ruh/descrambler.rs::G3ruhDescrambler on hard decisions: tools/gpu.sh holds its output to the CPU descrambler's, whose properties are registered"
+  },
   "timberwolf/gpu/src/viterbi.rs::GpuViterbi": {
     "not_a_codec": "the GPU twin of timberwolf/modem/src/psk/viterbi.rs::ViterbiDecoder: tools/gpu.sh holds its output to the CPU decoder's, whose properties are registered"
   },
