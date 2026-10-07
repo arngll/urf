@@ -91,12 +91,12 @@ fn frames_queued_together_go_out_in_one_keying() {
     assert_eq!(sent.ptt, vec![Ptt::Keyed, Ptt::Unkeyed]);
     assert_eq!(sent.replies, vec![TxResult::Accepted, TxResult::Accepted]);
     let bits = twmodem::framing::burst(
-        &twmodem::framing::preamble(framing, 1200.0, None),
+        &twmodem::framing::preamble(framing, twmodem::channel::Modulation::Afsk1200, None),
         &[
             twmodem::framing::frame(FIRST, framing).unwrap(),
             twmodem::framing::frame(SECOND, framing).unwrap(),
         ],
-        &twmodem::framing::tail(framing, 1200.0, None),
+        &twmodem::framing::tail(framing, twmodem::channel::Modulation::Afsk1200, None),
     );
     assert_eq!(sent.audio, afsk().burst(&bits, framing));
 }
@@ -120,12 +120,12 @@ fn a_frame_in_another_framing_ends_the_keying_and_keeps_its_place() {
     assert_eq!(sent.replies, vec![TxResult::Accepted; 4]);
     let keying = |frames: &[&[u8]], framing| {
         twmodem::framing::burst(
-            &twmodem::framing::preamble(framing, 1200.0, None),
+            &twmodem::framing::preamble(framing, twmodem::channel::Modulation::Afsk1200, None),
             &frames
                 .iter()
                 .map(|payload| twmodem::framing::frame(payload, framing).unwrap())
                 .collect::<Vec<_>>(),
-            &twmodem::framing::tail(framing, 1200.0, None),
+            &twmodem::framing::tail(framing, twmodem::channel::Modulation::Afsk1200, None),
         )
     };
     let mut encoder = afsk();

@@ -58,18 +58,18 @@ fn soft(bit: bool) -> f32 {
 }
 
 /// One keying of FRAME: preamble, frame and tail.
-fn burst(framing: Framing, bit_rate: f64) -> Result<Vec<bool>, String> {
+fn burst(framing: Framing, modulation: Modulation) -> Result<Vec<bool>, String> {
     Ok(framing::burst(
-        &framing::preamble(framing, bit_rate, None),
+        &framing::preamble(framing, modulation, None),
         &[framing::frame(&FRAME, framing)?],
-        &framing::tail(framing, bit_rate, None),
+        &framing::tail(framing, modulation, None),
     ))
 }
 
 /// The start of FRAME's burst on `modulation`, as f32 samples; complex
 /// samples are I then Q.
 fn modulated(modulation: Modulation, framing: Framing) -> Result<Vec<u8>, String> {
-    let bits = burst(framing, modulation.bit_rate())?;
+    let bits = burst(framing, modulation)?;
     let samples: Vec<f32> = match Tx::new(modulation, 48000.0).burst(&bits, framing) {
         Signal::Real(samples) => samples,
         Signal::Iq(samples) => samples.iter().flat_map(|s| [s.re, s.im]).collect(),

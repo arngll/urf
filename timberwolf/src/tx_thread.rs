@@ -276,8 +276,8 @@ impl Burst {
             modulation: request.modulation,
             framing: request.framing,
             air,
-            preamble: framing::preamble(request.framing, air.bit_rate(), channel.tx_delay),
-            tail: framing::tail(request.framing, air.bit_rate(), channel.tx_tail),
+            preamble: framing::preamble(request.framing, air, channel.tx_delay),
+            tail: framing::tail(request.framing, air, channel.tx_tail),
             frames: Vec::new(),
             replies: Vec::new(),
         };

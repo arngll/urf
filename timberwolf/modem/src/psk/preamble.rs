@@ -234,7 +234,13 @@ mod tests {
         phase: f32,
         delay: usize,
     ) -> (usize, Acquisition) {
-        let bits = framing::preamble(framing, 2.0 * f64::from(symbol_rate), None);
+        let modulation = crate::channel::Modulation::Psk {
+            mode: super::super::Mode::Qpsk,
+            symbol_rate,
+            rrc_alpha: 0.25,
+            coding: Code::None,
+        };
+        let bits = framing::preamble(framing, modulation, None);
         let mut tx = Tx::new(symbol_rate, SAMPLE_RATE, 0.25, 65, Code::None);
         let mut sent = tx.modulate(&bits).to_vec();
         sent.extend_from_slice(tx.finish());

@@ -42,9 +42,9 @@ fn decoded(
     let mut tx = Tx::new(modulation, SAMPLE_RATE);
     let bursts = frames().into_iter().flat_map(|frame| {
         let bits = framing::burst(
-            &framing::preamble(framing, modulation.bit_rate(), None),
+            &framing::preamble(framing, modulation, None),
             &[framing::frame(&frame, framing).unwrap()],
-            &framing::tail(framing, modulation.bit_rate(), None),
+            &framing::tail(framing, modulation, None),
         );
         match tx.burst(&bits, framing) {
             Signal::Iq(samples) => samples,
@@ -98,9 +98,8 @@ fn oqpsk_viterbi_il2p_short_leads(symbol_rate: f32, samples_per_symbol: usize) -
         .collect()
 }
 
-/// K=7 coding turns IL2P's 0x55 preamble into a tone under O-QPSK's
-/// stagger, so the loops end it a quarter turn off as often as not, and
-/// an O-QPSK quarter turn pairs each Q rail with the next symbol's I rail.
+/// The loops can end the preamble a quarter turn off, and an O-QPSK
+/// quarter turn pairs each Q rail with the next symbol's I rail.
 #[test]
 fn an_oqpsk_viterbi_il2p_channel_decodes_every_frame_from_every_start_sample() {
     assert_eq!(
@@ -109,10 +108,10 @@ fn an_oqpsk_viterbi_il2p_channel_decodes_every_frame_from_every_start_sample() {
     );
 }
 
-/// The loops slide along the tone through the preamble and settle as the
-/// sync word arrives.
+/// Under K=7 coding IL2P's 0x55 preamble was a tone under O-QPSK's
+/// stagger, along which the loops slid through the preamble and settled
+/// as the sync word arrived; the coded preamble must carry timing.
 #[test]
-#[ignore = "timberwolf-z1r.54.4: the coded preamble's tone leaves the loops settling on the sync word"]
 fn an_oqpsk_viterbi_il2p_channel_decodes_every_frame_from_every_start_sample_at_16000() {
     assert_eq!(
         oqpsk_viterbi_il2p_short_leads(16000.0, 3),

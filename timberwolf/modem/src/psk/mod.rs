@@ -605,9 +605,17 @@ mod acquisition {
     /// demodulator must be decoding right by the time it ends.
     const LOCK: usize = 128;
 
+    /// Uncoded QPSK at 1600 symbols a second.
+    const QPSK: Modulation = Modulation::Psk {
+        mode: Mode::Qpsk,
+        symbol_rate: 1600.0,
+        rrc_alpha: 0.25,
+        coding: coding::Code::None,
+    };
+
     /// HDLC's 32 flags, then 300 symbols of data.
     fn bits() -> Vec<bool> {
-        let mut bits = framing::preamble(Framing::Hdlc, 3200.0, None);
+        let mut bits = framing::preamble(Framing::Hdlc, QPSK, None);
         bits.extend((0..600).map(|i| (i * 7 + 3) % 11 < 5));
         bits
     }
@@ -631,13 +639,7 @@ mod acquisition {
         phase: f32,
         delay: usize,
     ) -> Vec<u8> {
-        let modulation = Modulation::Psk {
-            mode: Mode::Qpsk,
-            symbol_rate: 1600.0,
-            rrc_alpha: 0.25,
-            coding: coding::Code::None,
-        };
-        let Signal::Iq(sent) = Tx::new(modulation, 48000.0).burst(bits, Framing::Hdlc) else {
+        let Signal::Iq(sent) = Tx::new(QPSK, 48000.0).burst(bits, Framing::Hdlc) else {
             unreachable!("PSK transmits IQ")
         };
         let turn = 2.0 * std::f32::consts::PI * offset_hz / 48000.0;

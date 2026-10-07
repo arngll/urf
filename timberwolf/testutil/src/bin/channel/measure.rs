@@ -112,11 +112,11 @@ fn hex(bytes: &[u8]) -> String {
 
 fn burst(tx: &mut Tx, frame: &[u8], profile: Profile) -> Result<Signal, String> {
     let framing = framing(profile);
-    let rate = modulation(profile).bit_rate();
+    let modulation = modulation(profile);
     let bits = framing::burst(
-        &framing::preamble(framing, rate, None),
+        &framing::preamble(framing, modulation, None),
         &[framing::frame(frame, framing)?],
-        &framing::tail(framing, rate, None),
+        &framing::tail(framing, modulation, None),
     );
     Ok(tx.burst(&bits, framing))
 }

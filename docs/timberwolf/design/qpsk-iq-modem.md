@@ -386,14 +386,35 @@ inverted; under the K=7 code it pairs no two bits of one code symbol.
 O-QPSK therefore adds, for each rotation, a hypothesis that re-pairs the
 rails one rail back, `(I[k-1], Q[k-1])` from the previous symbol's Q rail
 and this symbol's negated I rail: eight hypotheses in all. Which pairing
-the loops end a preamble in is not fixed: the K=7 code turns IL2P's 0x55
-octets into symbols alternating between `(1,1)` and `(0,0)`, and O-QPSK's
-stagger makes that the tone `exp(j*pi*t/T)`, which fixes only the carrier
-phase less `pi*tau/T` of the timing, so the loops slide along that line
-through the preamble and settle on either pairing (timberwolf-z1r.54.3).
-Settling garbles the first data symbols, IL2P's sync word, on every
-hypothesis; timberwolf-z1r.54.4 leaves that to the preamble
-timberwolf-z1r.38.2 chooses.
+the loops end a preamble in is not fixed.
+
+### IL2P's preamble under the K=7 code
+
+The K=7 code turned IL2P's 0x55 octets into symbols alternating between
+`(1,1)` and `(0,0)`, and O-QPSK's stagger makes that the tone
+`exp(j*pi*t/T)`, which fixes only the carrier phase less `pi*tau/T` of
+the timing, so the loops slid along that line through the preamble and
+settled on either pairing (timberwolf-z1r.54.3) as the sync word
+arrived, garbling it on every hypothesis (timberwolf-z1r.54.4). No
+receiver can tell phase from timing in a tone, so the coded preamble
+must carry timing. The preamble and tail octet is therefore chosen by
+framing and modulation (`framing::preamble(framing, modulation, ..)`):
+IL2P under the K=7 code idles with 0xdd, which codes to the four-symbol
+pattern `(0,0),(0,0),(1,1),(0,0)`, both rails equal, not a tone under
+the stagger and repeating within the preamble measurement's four
+symbols. Every period-of-four octet codes to rails that are equal, so
+none gives Oerder and Meyr's estimator a line under O-QPSK; 0xdd gives
+the decision-directed loops one lock instead of a line of them.
+
+Uncoded and LDPC-coded PSK, AFSK and G3RUH keep 0x55: with 0xdd
+uncoded and LDPC IL2P lost frames at both rates (O-QPSK 16000 uncoded
+IL2P's clean control decoded 60 of 80), so the octet changes only
+where the code made the tone. Over the channel gate at 20 seeds the
+Viterbi IL2P cases gain 586 frames (O-QPSK 1600 +180 in 20 cases, none
+worse; O-QPSK 16000 +377, one case 1 frame worse; QPSK 1600 +19; QPSK
+16000 +10), every Viterbi IL2P noise/18 case decodes 80 of 80, and the
+clean O-QPSK Viterbi IL2P channel decodes every frame from every start
+sample at 1600 and 16000 symbols a second.
 
 A hypothesis only delivers frames after the existing protocol checks,
 including FCS. The daemon suppresses duplicate valid payloads through its

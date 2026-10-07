@@ -36,11 +36,10 @@ fuzz_target!(|data: &[u8]| {
     let Ok(frame) = framing::frame(payload, framing) else {
         return;
     };
-    let bit_rate = modulation.bit_rate();
     let bits = framing::burst(
-        &framing::preamble(framing, bit_rate, None),
+        &framing::preamble(framing, modulation, None),
         &[frame],
-        &framing::tail(framing, bit_rate, None),
+        &framing::tail(framing, modulation, None),
     );
     let _ = Tx::new(modulation, 48000.0).burst(&bits, framing);
 });

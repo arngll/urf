@@ -6,6 +6,9 @@ use twl2::ieee802154::Ieee802154Encoder;
 use twl2::il2p::TrailingCrc;
 use twl2::il2p_encode::il2p_encode;
 
+use crate::channel::Modulation;
+use crate::psk::coding::Code;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Framing {
     Hdlc,
@@ -61,8 +64,8 @@ pub fn encode(payload: &[u8], framing: Framing) -> Result<Vec<u8>, String> {
     }
 }
 
-/// The octet a framing keys up and holds the key with, and how many of
-/// it go out when a channel names no tx-delay or tx-tail.
+/// The octet a framing keys up and holds the key with on a modulation,
+/// and how many of it go out when a channel names no tx-delay or tx-tail.
 struct Fill {
     octet: u8,
     lead: usize,
@@ -70,19 +73,34 @@ struct Fill {
 }
 
 impl Framing {
-    fn fill(self) -> Fill {
-        match self {
-            Framing::Hdlc | Framing::Fx25 => Fill {
+    fn fill(self, modulation: Modulation) -> Fill {
+        let il2p = |octet| Fill {
+            octet,
+            lead: 32,
+            tail: 4,
+        };
+        match (self, modulation) {
+            (Framing::Hdlc | Framing::Fx25, _) => Fill {
                 octet: 0x7e,
                 lead: 32,
                 tail: 4,
             },
-            Framing::Il2p(_) => Fill {
-                octet: 0x55,
-                lead: 32,
-                tail: 4,
-            },
-            Framing::Ieee802154 => Fill {
+            // The K=7 code turns 0x55 into symbols alternating (1,1),
+            // (0,0), a tone under O-QPSK's stagger, which fixes the
+            // carrier's phase only less the timing; 0xdd codes to a
+            // four-symbol pattern that is not (timberwolf-z1r.54.4).
+            (
+                Framing::Il2p(_),
+                Modulation::Psk {
+                    coding: Code::ViterbiK7,
+                    ..
+                },
+            ) => il2p(0xdd),
+            (
+                Framing::Il2p(_),
+                Modulation::Afsk1200 | Modulation::G3ruh9600 | Modulation::Psk { .. },
+            ) => il2p(0x55),
+            (Framing::Ieee802154, _) => Fill {
                 octet: 0x00,
                 lead: 0,
                 tail: 0,
@@ -109,30 +127,32 @@ impl Framing {
     }
 }
 
-/// TXDELAY: the framing's idle octets a keying begins with.
+/// TXDELAY: the idle octets a keying of the framing on `modulation`
+/// begins with.
 pub fn preamble(
     framing: Framing,
-    bit_rate: f64,
+    modulation: Modulation,
     tx_delay: Option<std::time::Duration>,
 ) -> Vec<bool> {
-    let fill = framing.fill();
-    idle(
-        framing,
-        flags_for(tx_delay, bit_rate / framing.spreading(), fill.lead),
-    )
+    let fill = framing.fill(modulation);
+    let bit_rate = modulation.bit_rate() / framing.spreading();
+    idle(framing, &fill, flags_for(tx_delay, bit_rate, fill.lead))
 }
 
-/// TXTAIL: the framing's idle octets a keying ends with.
-pub fn tail(framing: Framing, bit_rate: f64, tx_tail: Option<std::time::Duration>) -> Vec<bool> {
-    let fill = framing.fill();
-    idle(
-        framing,
-        flags_for(tx_tail, bit_rate / framing.spreading(), fill.tail),
-    )
+/// TXTAIL: the idle octets a keying of the framing on `modulation` ends
+/// with.
+pub fn tail(
+    framing: Framing,
+    modulation: Modulation,
+    tx_tail: Option<std::time::Duration>,
+) -> Vec<bool> {
+    let fill = framing.fill(modulation);
+    let bit_rate = modulation.bit_rate() / framing.spreading();
+    idle(framing, &fill, flags_for(tx_tail, bit_rate, fill.tail))
 }
 
-fn idle(framing: Framing, octets: usize) -> Vec<bool> {
-    std::iter::repeat_n(framing.fill().octet, octets)
+fn idle(framing: Framing, fill: &Fill, octets: usize) -> Vec<bool> {
+    std::iter::repeat_n(fill.octet, octets)
         .flat_map(|octet| framing.octet_bits(octet))
         .collect()
 }
@@ -176,6 +196,14 @@ fn flags_for(lead: Option<std::time::Duration>, bit_rate: f64, whole_flags: usiz
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 802.15.4's O-QPSK: 32000 chips a second.
+    const DSSS: Modulation = Modulation::Psk {
+        mode: crate::psk::Mode::Oqpsk,
+        symbol_rate: 16000.0,
+        rrc_alpha: 0.25,
+        coding: Code::None,
+    };
     use std::time::Duration;
 
     #[test]
@@ -217,18 +245,18 @@ mod tests {
             .collect();
         let octet = Some(Duration::from_millis(2));
         let framing = Framing::Ieee802154;
-        assert_eq!(preamble(framing, 32000.0, octet), zero_octet);
-        assert_eq!(tail(framing, 32000.0, octet), zero_octet);
+        assert_eq!(preamble(framing, DSSS, octet), zero_octet);
+        assert_eq!(tail(framing, DSSS, octet), zero_octet);
         assert_eq!(
-            preamble(framing, 32000.0, Some(Duration::from_millis(4))),
+            preamble(framing, DSSS, Some(Duration::from_millis(4))),
             zero_octet.repeat(2)
         );
         assert_eq!(
-            tail(framing, 32000.0, Some(Duration::ZERO)),
+            tail(framing, DSSS, Some(Duration::ZERO)),
             Vec::<bool>::new()
         );
-        assert_eq!(preamble(framing, 32000.0, None), Vec::<bool>::new());
-        assert_eq!(tail(framing, 32000.0, None), Vec::<bool>::new());
+        assert_eq!(preamble(framing, DSSS, None), Vec::<bool>::new());
+        assert_eq!(tail(framing, DSSS, None), Vec::<bool>::new());
     }
 
     fn msb_first(octets: &[u8]) -> Vec<bool> {
@@ -236,6 +264,33 @@ mod tests {
             .iter()
             .flat_map(|octet| (0..8).rev().map(move |bit| (octet >> bit) & 1 != 0))
             .collect()
+    }
+
+    #[test]
+    fn il2p_keys_up_with_0xdd_under_the_k7_code_and_0x55_otherwise() {
+        let il2p = Framing::Il2p(TrailingCrc::Absent);
+        let psk = |coding| Modulation::Psk {
+            mode: crate::psk::Mode::Oqpsk,
+            symbol_rate: 1600.0,
+            rrc_alpha: 0.25,
+            coding,
+        };
+        assert_eq!(
+            preamble(il2p, psk(Code::ViterbiK7), None),
+            msb_first(&[0xdd; 32])
+        );
+        assert_eq!(
+            tail(il2p, psk(Code::ViterbiK7), None),
+            msb_first(&[0xdd; 4])
+        );
+        for modulation in [
+            psk(Code::None),
+            psk(Code::LdpcTc512),
+            Modulation::Afsk1200,
+            Modulation::G3ruh9600,
+        ] {
+            assert_eq!(preamble(il2p, modulation, None), msb_first(&[0x55; 32]));
+        }
     }
 
     #[test]
@@ -267,9 +322,9 @@ mod tests {
         ];
         assert_eq!(
             burst(
-                &preamble(Framing::Hdlc, 1200.0, octet),
+                &preamble(Framing::Hdlc, Modulation::Afsk1200, octet),
                 &frames,
-                &tail(Framing::Hdlc, 1200.0, octet)
+                &tail(Framing::Hdlc, Modulation::Afsk1200, octet)
             ),
             expected
         );
