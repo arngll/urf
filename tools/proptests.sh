@@ -7,11 +7,12 @@
 # configuration runs at least 1024 cases.  The comparison is
 # tools/proptests.jq; tools/proptests-test.sh specifies it.
 #
-# The registry is keyed by workspace-relative path, "FILE::TYPE", and
-# names tests as nextest does, "BINARY TEST".  It scans the src/ of
-# every crate the registry names a file in (packetd and its protocol
-# crate), or of the crates `-p CRATE` (repeatable) names; a crate added
-# with -p must have its codecs registered.  A configuration of
+# The registry is keyed by workspace-relative path, "FILE::TYPE" for a
+# method and "FILE::FUNCTION" for a free function, and names tests as
+# nextest does, "BINARY TEST".  It scans the src/ of every crate the
+# registry names a file in (packetd and its protocol crate), or of the
+# crates `-p CRATE` (repeatable) names, less test files and Kani's
+# proofs.rs; a crate added with -p must have its codecs registered.  A configuration of
 # `strategy::CASES` cases counts the CASES its crate's
 # src/tests/strategy.rs sets.
 # Emits JSON; exit 0 = clean, exit 2 = blocked, exit 1 = the tool failed.
@@ -51,7 +52,7 @@ packages=$(cut -d' ' -f1 "$scratch/scope" | sed 's/^/-p /')
 
 ast-grep scan --rule tools/proptests-codecs.yml --json=stream $roots \
     2>"$scratch/error" |
-  jq -s -c '[.[] | select(.file | test("(^|/)(tests/|(tests|[0-9a-zA-Z_-]+[_-]tests)\\.rs$)") | not)
+  jq -s -c '[.[] | select(.file | test("(^|/)(tests/|(tests|proofs|[0-9a-zA-Z_-]+[_-]tests)\\.rs$)") | not)
              | "\(.file)::\(.metaVariables.single.T.text)"] | unique' >"$scratch/codecs"
 
 if ! cargo nextest list $packages --message-format json >"$scratch/list" 2>>"$scratch/error"; then
