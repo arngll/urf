@@ -56,7 +56,6 @@ pub(crate) async fn dial(address: &str) -> Result<PacketClient<Channel>, tonic::
 pub(crate) enum Event {
     Data(Vec<u8>),
     Reset(String),
-    #[cfg_attr(not(test), expect(dead_code))]
     Lost(String),
     Closed(String),
 }
@@ -215,6 +214,11 @@ fn event_of(message: Result<Option<FromEngine>, tonic::Status>) -> Option<Event>
                 .map_or_else(|_| format!("reason {}", c.reason), |r| r.as_str_name().to_owned());
             Event::Closed(format!("{reason} {}", c.detail).trim().to_owned())
         }
+        Ok(Some(FromEngine { message: Some(from_engine::Message::Loss(l)) })) => {
+            let reason = packet_api::LossReason::try_from(l.reason)
+                .map_or_else(|_| format!("reason {}", l.reason), |r| r.as_str_name().to_owned());
+            Event::Lost(format!("{reason} {}", l.detail).trim().to_owned())
+        }
         Ok(Some(_)) => return None,
         Ok(None) => Event::Closed("the engine ended the stream".into()),
         Err(e) => Event::Closed(format!("the stream broke: {e}")),
@@ -250,7 +254,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "utncemud-ste: data the engine lost is an event, with its reason"]
     fn data_the_engine_lost_is_an_event() {
         let loss = packet_api::Loss {
             reason: packet_api::LossReason::Reassembly.into(),

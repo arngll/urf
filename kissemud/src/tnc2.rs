@@ -373,8 +373,9 @@ impl Session {
         actions
     }
 
-    pub fn on_lost(&mut self, _stream: u8) -> Vec<Action> {
-        Vec::new()
+    pub fn on_lost(&mut self, stream: u8) -> Vec<Action> {
+        let call = self.stream_calls.get(stream as usize).map_or_else(String::new, shown);
+        vec![Action::Output(format!("*** DATA LOST from {call}\r\n").into_bytes())]
     }
 
     /// Deliver received data to the PTY.
@@ -626,7 +627,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "utncemud-ste: data the engine lost is shown at the TNC, with who sent it"]
     fn data_the_engine_lost_is_shown_with_who_sent_it() {
         let mut s = make_session();
         s.process_input(b"ECHO OFF\r");
