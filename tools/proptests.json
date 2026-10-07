@@ -1,85 +1,465 @@
 {
-  "packetd/protocol/src/arngll/beacon.rs::Beacon": {"round_trip":"protocol arngll::property_tests::a_beacon_parses_back","never_panics":"protocol arngll::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"},
-  "packetd/protocol/src/arngll/beacon.rs::MacCommand": {"round_trip":"protocol arngll::property_tests::a_mac_command_parses_back","never_panics":"protocol arngll::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"},
-  "packetd/protocol/src/arngll/frame.rs::FrameInfo": {"decode_only":"a secured frame is written by arngll::security sealing it, not by FrameInfo","never_panics":"protocol arngll::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"},
-  "packetd/protocol/src/arngll/frame.rs::Mic": {"covered_by":"packetd/protocol/src/arngll/frame.rs::FrameInfo"},
-  "packetd/protocol/src/arngll/relay.rs::Ack": {"not_a_codec":"asked_by checksums a frame already encoded and decodes nothing; FrameInfo writes and reads the Ack frame"},
-  "packetd/protocol/src/ax25/frame.rs::Addressed": {"round_trip":"protocol ax25::frame::tests::properties::a_frame_read_to_its_addresses_encodes_as_it_came","never_panics":"protocol ax25::frame::tests::properties::any_bytes_parse_or_are_refused"},
-  "packetd/protocol/src/ax25/frame.rs::ControlField": {"covered_by":"packetd/protocol/src/ax25/frame.rs::Frame"},
-  "packetd/protocol/src/ax25/frame.rs::Frame": {"round_trip":"protocol ax25::frame::tests::properties::a_frame_parses_back_at_its_modulus","never_panics":"protocol ax25::frame::tests::properties::any_bytes_parse_or_are_refused"},
-  "packetd/protocol/src/ax25/frame.rs::Path": {"covered_by":"packetd/protocol/src/ax25/frame.rs::Addressed"},
-  "packetd/protocol/src/ax25/xid.rs::XidParams": {"round_trip":"protocol ax25::xid::tests::properties::xid_parameters_parse_back","never_panics":"protocol ax25::xid::tests::properties::any_info_parses_or_is_refused"},
-  "packetd/protocol/src/hamaddr/ham_addr.rs::HamAddr": {"round_trip":"protocol hamaddr::ham_addr::tests::properties::a_callsign_reads_back_from_its_address","never_panics":"protocol hamaddr::ham_addr::tests::properties::any_bytes_or_text_are_an_address_or_are_refused"},
-  "packetd/protocol/src/netrom/frame.rs::Frame": {"round_trip":"protocol netrom::property_tests::a_frame_parses_back","never_panics":"protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"},
-  "packetd/protocol/src/netrom/header.rs::CircuitT1": {"covered_by":"packetd/protocol/src/netrom/header.rs::ConnectRequestInfo"},
-  "packetd/protocol/src/netrom/header.rs::ConnectAckInfo": {"round_trip":"protocol netrom::property_tests::a_connect_ack_parses_back","never_panics":"protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"},
-  "packetd/protocol/src/netrom/header.rs::ConnectRequestInfo": {"round_trip":"protocol netrom::property_tests::a_connect_request_parses_back","never_panics":"protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"},
-  "packetd/protocol/src/netrom/header.rs::NetworkHeader": {"round_trip":"protocol netrom::property_tests::a_network_header_parses_back","never_panics":"protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"},
-  "packetd/protocol/src/netrom/header.rs::NodeAddress": {"round_trip":"protocol netrom::property_tests::a_node_address_parses_back","never_panics":"protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"},
-  "packetd/protocol/src/netrom/header.rs::TransportHeader": {"round_trip":"protocol netrom::property_tests::a_transport_header_parses_back","never_panics":"protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"},
-  "packetd/protocol/src/netrom/inp3.rs::Flags": {"covered_by":"packetd/protocol/src/netrom/inp3.rs::RttMessage"},
-  "packetd/protocol/src/netrom/inp3.rs::Rif": {"round_trip":"protocol netrom::property_tests::a_rif_parses_back","never_panics":"protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"},
-  "packetd/protocol/src/netrom/inp3.rs::Rip": {"covered_by":"packetd/protocol/src/netrom/inp3.rs::Rif"},
-  "packetd/protocol/src/netrom/inp3.rs::RipOption": {"covered_by":"packetd/protocol/src/netrom/inp3.rs::Rif"},
-  "packetd/protocol/src/netrom/inp3.rs::RttMessage": {"round_trip":"protocol netrom::property_tests::an_rtt_message_parses_back","never_panics":"protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"},
-  "packetd/protocol/src/netrom/routing.rs::Nodes": {"round_trip":"protocol netrom::property_tests::a_nodes_broadcast_parses_back","never_panics":"protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"},
-  "packetd/protocol/src/netrom/routing.rs::NodesEntry": {"covered_by":"packetd/protocol/src/netrom/routing.rs::Nodes"},
-  "packetd/protocol/src/rose/access.rs::Access": {"round_trip":"protocol rose::property_tests::an_address_written_after_a_switch_reads_back","never_panics":"protocol rose::property_tests::any_fields_after_a_switch_are_read_or_refused"},
-  "packetd/protocol/src/rose/address.rs::Digit": {"covered_by":"packetd/protocol/src/rose/address.rs::RoseAddress"},
-  "packetd/protocol/src/rose/address.rs::RoseAddress": {"round_trip":"protocol rose::property_tests::an_address_reads_back_as_it_displays","never_panics":"protocol rose::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"},
-  "packetd/protocol/src/rose/facility.rs::Facilities": {"round_trip":"protocol rose::property_tests::facilities_parse_back","never_panics":"protocol rose::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"},
-  "packetd/protocol/src/rose/facility.rs::Failed": {"round_trip":"protocol rose::property_tests::a_failed_station_parses_back","never_panics":"protocol rose::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"},
-  "packetd/protocol/src/rose/packet.rs::Lci": {"covered_by":"packetd/protocol/src/rose/packet.rs::Packet"},
-  "packetd/protocol/src/rose/packet.rs::Packet": {"round_trip":"protocol rose::property_tests::a_packet_parses_back","never_panics":"protocol rose::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"},
-  "packetd/protocol/src/seq.rs::ReceiveWindow<M, T>": {"not_a_codec":"read takes a delivered frame out of the window; it decodes no bytes"},
-  "packetd/protocol/src/station.rs::WireId": {"round_trip":"protocol station::tests::properties::a_subfield_decodes_to_what_encoded_it","never_panics":"protocol station::tests::properties::any_seven_bytes_decode_or_are_refused"},
-  "packetd/src/beacon.rs::Beacons": {"not_a_codec":"frame builds the UI frames a beacon sends; it reads no bytes"},
-  "packetd/src/bin/axudp.rs::Delimited": {"round_trip":"packetd::bin/axudp tests::properties::frames_on_the_stream_decode_in_order","never_panics":"packetd::bin/axudp tests::properties::any_stream_decodes_or_is_skipped"},
-  "packetd/src/config.rs::Config": {"decode_only":"the configuration is read, never written back","never_panics":"packetd::bin/packetd config::tests::properties::any_text_is_a_configuration_or_is_refused"},
-  "ubbnode/src/bbs/controller.rs::Bbs": {"not_a_codec":"read fetches a message from the store; it parses no bytes"},
-  "ubbnode/src/chat/message.rs::Message": {"round_trip":"ubbnode chat::message::tests::properties::a_message_parses_back_from_its_frame","never_panics":"ubbnode chat::message::tests::properties::any_frame_is_a_message_or_is_not"},
-  "ubbnode/src/chat/protocol.rs::Frame": {"round_trip":"ubbnode chat::protocol::tests::properties::frame_round_trip","never_panics":"ubbnode chat::protocol::tests::properties::frame_arbitrary_input"},
-  "ubbnode/src/chat/protocol.rs::LinkMessage": {"round_trip":"ubbnode chat::protocol::tests::properties::link_frame_round_trip","never_panics":"ubbnode chat::protocol::tests::properties::link_arbitrary_input"},
-  "ubbnode/src/command/definitions.rs::Definitions": {"decode_only":"command definitions are written by hand in KDL and nothing writes them","never_panics":"ubbnode command::definitions::properties::any_text_is_definitions_or_is_refused"},
-  "ubbnode/src/command/definitions.rs::ValueType": {"decode_only":"parse reads a value a caller typed; values are not written back as text","never_panics":"ubbnode command::definitions::properties::any_text_is_a_value_or_is_refused"},
-  "ubbnode/src/convers/protocol.rs::Change": {"not_a_codec":"read pairs two channels into a change; it reads no bytes"},
-  "ubbnode/src/convers/protocol.rs::Host": {"round_trip":"ubbnode convers::protocol::tests::properties::host_round_trip","never_panics":"ubbnode convers::protocol::tests::properties::host_arbitrary_input"},
-  "ubbnode/src/http/metrics.rs::Metrics": {"not_a_codec":"encode writes the Prometheus exposition for a scraper; nothing here reads it"},
-  "ubbnode/src/http/ws_io.rs::WsNetworkHandle": {"not_a_codec":"write sends bytes on a WebSocket; it parses nothing"},
-  "ubbnode/src/isp/pop3_client.rs::ReceivedEmail": {"decode_only":"parse reads mail fetched from the ISP's POP3 server, which nothing here writes back","never_panics":"ubbnode isp::pop3_client::tests::properties::any_text_is_a_received_email"},
-  "ubbnode/src/mail/abtp.rs::Envelope": {"round_trip":"ubbnode mail::abtp::tests::properties::an_envelope_and_its_body_decode_back","never_panics":"ubbnode mail::abtp::tests::properties::any_payload_is_an_envelope_or_is_refused"},
-  "ubbnode/src/mail/fbb/b2.rs::Em": {"round_trip":"ubbnode mail::fbb::b2::tests::properties::container_round_trip","never_panics":"ubbnode mail::fbb::b2::tests::properties::arbitrary_input"},
-  "ubbnode/src/mail/fbb/proposal.rs::Disposition": {"round_trip":"ubbnode mail::fbb::proposal::properties::dispositions_round_trip","never_panics":"ubbnode mail::fbb::proposal::properties::dispositions_arbitrary_input"},
-  "ubbnode/src/mail/rfc822.rs::Content": {"decode_only":"parse reads RFC 822 mail from SMTP and POP3 clients; outgoing mail is written by mail-builder","never_panics":"ubbnode mail::rfc822::tests::properties::any_text_is_content"},
-  "ubbnode/src/node/connect.rs::Target": {"decode_only":"parse reads what a user types after CONNECT; nothing writes a target back","never_panics":"ubbnode node::connect::tests::properties::any_text_is_a_target_or_is_refused"},
-  "ubbnode/src/protocol/abtp/frame.rs::Frame": {"round_trip":"ubbnode protocol::abtp::frame::tests::properties::frame_round_trip","never_panics":"ubbnode protocol::abtp::frame::tests::properties::frame_arbitrary_input"},
-  "ubbnode/src/protocol/abtp/frame.rs::FrameHeader": {"covered_by":"ubbnode/src/protocol/abtp/frame.rs::Frame"},
-  "ubbnode/src/protocol/abtp/frame.rs::Kind": {"covered_by":"ubbnode/src/protocol/abtp/frame.rs::Frame"},
-  "ubbnode/src/protocol/abtp/session.rs::Transfer": {"round_trip":"ubbnode protocol::abtp::session::tests::properties::transfer_round_trip","never_panics":"ubbnode protocol::abtp::session::tests::properties::transfer_arbitrary_input"},
-  "ubbnode/src/protocol/didadit/block.rs::Block": {"round_trip":"ubbnode protocol::didadit::block::tests::properties::block_round_trip","never_panics":"ubbnode protocol::didadit::block::tests::properties::block_arbitrary_input"},
-  "ubbnode/src/radio/io.rs::RadioNetworkHandle": {"not_a_codec":"write sends bytes on a radio circuit; it parses nothing"},
-  "ubbnode/src/rhp/types.rs::ErrCode": {"round_trip":"ubbnode rhp::types::tests::properties::response_round_trip","never_panics":"ubbnode rhp::types::tests::properties::response_arbitrary_input"},
-  "ubbnode/src/rhp/types.rs::StatusFlags": {"round_trip":"ubbnode rhp::types::tests::properties::response_round_trip","never_panics":"ubbnode rhp::types::tests::properties::response_arbitrary_input"},
-  "ubbnode/src/session/mod.rs::Loopback": {"not_a_codec":"write hands bytes to the other end of a test loopback; it parses nothing"},
-  "ubbnode/src/session/mode/didadit.rs::Wire": {"not_a_codec":"write sends DIDADIT's bytes on the circuit; it parses nothing"},
-  "ubbnode/src/ssh/sftp.rs::SftpSession": {"not_a_codec":"read and write are SFTP file operations the russh-sftp server decodes"},
-  "urf/src/circuit.rs::Delimited<E>": {"round_trip":"urf circuit::channel_adapter_tests::properties::delimited_frames_come_back_whatever_the_chunks","never_panics":"urf circuit::channel_adapter_tests::properties::any_bytes_are_frames_or_are_passed_over"},
-  "urf/src/config/mod.rs::Invocation": {"not_a_codec":"parse reads the command line a binary was started with, not bytes from a station or a client"},
-  "urf/src/monitor.rs::Decoder": {"decode_only":"the monitor reads the frames the engine reports and writes none","never_panics":"urf monitor::tests::properties::any_frames_are_decoded_or_passed_over"},
-  "urf/src/sessions.rs::Sessions": {"not_a_codec":"write takes the session table's lock; it reads no bytes"},
-  "urf/src/sessions.rs::SessionsView": {"not_a_codec":"read takes the session table's lock; it reads no bytes"},
-  "urf/src/tty.rs::TtyReader": {"not_a_codec":"read takes what a circuit delivered through the line discipline; it parses nothing"},
-  "urf/src/tty.rs::TtyWriter": {"not_a_codec":"write sends bytes on a circuit; it parses nothing"},
-  "urf/src/types/arngll.rs::Address": {"round_trip":"urf types::arngll::tests::proptests::every_string_of_the_alphabet_up_to_twelve_is_an_address","never_panics":"urf types::arngll::tests::proptests::any_text_is_an_address_or_is_refused"},
-  "urf/src/types/config/mod.rs::TimeBand": {"round_trip":"urf types::config::tests::properties::a_time_band_parses_back","never_panics":"urf types::config::tests::properties::any_text_is_a_time_band_or_is_refused"},
-  "urf/src/types/config/services.rs::Name": {"round_trip":"urf types::config::services::tests::properties::a_name_and_a_program_parse_back","never_panics":"urf types::config::services::tests::properties::any_text_is_a_name_and_a_program_or_is_refused"},
-  "urf/src/types/config/services.rs::Program": {"round_trip":"urf types::config::services::tests::properties::a_name_and_a_program_parse_back","never_panics":"urf types::config::services::tests::properties::any_text_is_a_name_and_a_program_or_is_refused"},
-  "urf/src/types/config/tnc.rs::Address": {"round_trip":"urf types::config::tnc::tests::properties::an_address_parses_back","never_panics":"urf types::config::tnc::tests::properties::any_text_is_an_address_or_is_refused"},
-  "urf/src/types/message.rs::Destination": {"decode_only":"parse reads a destination as it is typed; a destination is written as its columns, not as one text","never_panics":"urf types::message::properties::any_text_is_a_destination_or_is_refused"},
-  "urf/src/types/message.rs::Header": {"not_a_codec":"read says whether a message has been read; it reads no bytes"},
-  "urf/src/types/message.rs::Status": {"round_trip":"urf types::message::properties::a_type_and_a_status_serialize_back","never_panics":"urf types::message::properties::any_json_is_a_type_and_a_status_or_is_refused"},
-  "urf/src/types/message.rs::Type": {"round_trip":"urf types::message::properties::a_type_and_a_status_serialize_back","never_panics":"urf types::message::properties::any_json_is_a_type_and_a_status_or_is_refused"},
-  "urf/src/types/netrom/alias.rs::Alias": {"round_trip":"urf types::netrom::alias::tests::properties::an_alias_parses_back","never_panics":"urf types::netrom::alias::tests::properties::any_text_is_an_alias_or_is_refused"},
-  "urf/src/types/rose.rs::Address": {"round_trip":"urf types::rose::tests::proptests::every_ten_digit_string_is_an_address_and_no_other_digit_string_is","never_panics":"urf types::rose::tests::proptests::any_text_is_an_address_or_is_refused"},
-  "urf/src/types/station.rs::Id": {"round_trip":"urf types::station::tests::proptests::id_parse_display_roundtrip","never_panics":"urf types::station::tests::proptests::any_text_is_a_station_or_is_refused"}
+  "packetd/protocol/src/arngll/beacon.rs::Beacon": {
+    "round_trip": "protocol arngll::property_tests::a_beacon_parses_back",
+    "never_panics": "protocol arngll::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  },
+  "packetd/protocol/src/arngll/beacon.rs::MacCommand": {
+    "round_trip": "protocol arngll::property_tests::a_mac_command_parses_back",
+    "never_panics": "protocol arngll::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  },
+  "packetd/protocol/src/arngll/frame.rs::FrameInfo": {
+    "decode_only": "a secured frame is written by arngll::security sealing it, not by FrameInfo",
+    "never_panics": "protocol arngll::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  },
+  "packetd/protocol/src/arngll/frame.rs::Mic": {
+    "covered_by": "packetd/protocol/src/arngll/frame.rs::FrameInfo"
+  },
+  "packetd/protocol/src/arngll/relay.rs::Ack": {
+    "not_a_codec": "asked_by checksums a frame already encoded and decodes nothing; FrameInfo writes and reads the Ack frame"
+  },
+  "packetd/protocol/src/ax25/frame.rs::Addressed": {
+    "round_trip": "protocol ax25::frame::tests::properties::a_frame_read_to_its_addresses_encodes_as_it_came",
+    "never_panics": "protocol ax25::frame::tests::properties::any_bytes_parse_or_are_refused"
+  },
+  "packetd/protocol/src/ax25/frame.rs::ControlField": {
+    "covered_by": "packetd/protocol/src/ax25/frame.rs::Frame"
+  },
+  "packetd/protocol/src/ax25/frame.rs::Frame": {
+    "round_trip": "protocol ax25::frame::tests::properties::a_frame_parses_back_at_its_modulus",
+    "never_panics": "protocol ax25::frame::tests::properties::any_bytes_parse_or_are_refused"
+  },
+  "packetd/protocol/src/ax25/frame.rs::Path": {
+    "covered_by": "packetd/protocol/src/ax25/frame.rs::Addressed"
+  },
+  "packetd/protocol/src/ax25/xid.rs::XidParams": {
+    "round_trip": "protocol ax25::xid::tests::properties::xid_parameters_parse_back",
+    "never_panics": "protocol ax25::xid::tests::properties::any_info_parses_or_is_refused"
+  },
+  "packetd/protocol/src/hamaddr/ham_addr.rs::HamAddr": {
+    "round_trip": "protocol hamaddr::ham_addr::tests::properties::a_callsign_reads_back_from_its_address",
+    "never_panics": "protocol hamaddr::ham_addr::tests::properties::any_bytes_or_text_are_an_address_or_are_refused"
+  },
+  "packetd/protocol/src/netrom/frame.rs::Frame": {
+    "round_trip": "protocol netrom::property_tests::a_frame_parses_back",
+    "never_panics": "protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  },
+  "packetd/protocol/src/netrom/header.rs::CircuitT1": {
+    "covered_by": "packetd/protocol/src/netrom/header.rs::ConnectRequestInfo"
+  },
+  "packetd/protocol/src/netrom/header.rs::ConnectAckInfo": {
+    "round_trip": "protocol netrom::property_tests::a_connect_ack_parses_back",
+    "never_panics": "protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  },
+  "packetd/protocol/src/netrom/header.rs::ConnectRequestInfo": {
+    "round_trip": "protocol netrom::property_tests::a_connect_request_parses_back",
+    "never_panics": "protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  },
+  "packetd/protocol/src/netrom/header.rs::NetworkHeader": {
+    "round_trip": "protocol netrom::property_tests::a_network_header_parses_back",
+    "never_panics": "protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  },
+  "packetd/protocol/src/netrom/header.rs::NodeAddress": {
+    "round_trip": "protocol netrom::property_tests::a_node_address_parses_back",
+    "never_panics": "protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  },
+  "packetd/protocol/src/netrom/header.rs::TransportHeader": {
+    "round_trip": "protocol netrom::property_tests::a_transport_header_parses_back",
+    "never_panics": "protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  },
+  "packetd/protocol/src/netrom/inp3.rs::Flags": {
+    "covered_by": "packetd/protocol/src/netrom/inp3.rs::RttMessage"
+  },
+  "packetd/protocol/src/netrom/inp3.rs::Rif": {
+    "round_trip": "protocol netrom::property_tests::a_rif_parses_back",
+    "never_panics": "protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  },
+  "packetd/protocol/src/netrom/inp3.rs::Rip": {
+    "covered_by": "packetd/protocol/src/netrom/inp3.rs::Rif"
+  },
+  "packetd/protocol/src/netrom/inp3.rs::RipOption": {
+    "covered_by": "packetd/protocol/src/netrom/inp3.rs::Rif"
+  },
+  "packetd/protocol/src/netrom/inp3.rs::RttMessage": {
+    "round_trip": "protocol netrom::property_tests::an_rtt_message_parses_back",
+    "never_panics": "protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  },
+  "packetd/protocol/src/netrom/routing.rs::Nodes": {
+    "round_trip": "protocol netrom::property_tests::a_nodes_broadcast_parses_back",
+    "never_panics": "protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  },
+  "packetd/protocol/src/netrom/routing.rs::NodesEntry": {
+    "covered_by": "packetd/protocol/src/netrom/routing.rs::Nodes"
+  },
+  "packetd/protocol/src/rose/access.rs::Access": {
+    "round_trip": "protocol rose::property_tests::an_address_written_after_a_switch_reads_back",
+    "never_panics": "protocol rose::property_tests::any_fields_after_a_switch_are_read_or_refused"
+  },
+  "packetd/protocol/src/rose/address.rs::Digit": {
+    "covered_by": "packetd/protocol/src/rose/address.rs::RoseAddress"
+  },
+  "packetd/protocol/src/rose/address.rs::RoseAddress": {
+    "round_trip": "protocol rose::property_tests::an_address_reads_back_as_it_displays",
+    "never_panics": "protocol rose::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  },
+  "packetd/protocol/src/rose/facility.rs::Facilities": {
+    "round_trip": "protocol rose::property_tests::facilities_parse_back",
+    "never_panics": "protocol rose::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  },
+  "packetd/protocol/src/rose/facility.rs::Failed": {
+    "round_trip": "protocol rose::property_tests::a_failed_station_parses_back",
+    "never_panics": "protocol rose::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  },
+  "packetd/protocol/src/rose/packet.rs::Lci": {
+    "covered_by": "packetd/protocol/src/rose/packet.rs::Packet"
+  },
+  "packetd/protocol/src/rose/packet.rs::Packet": {
+    "round_trip": "protocol rose::property_tests::a_packet_parses_back",
+    "never_panics": "protocol rose::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  },
+  "packetd/protocol/src/seq.rs::ReceiveWindow<M, T>": {
+    "not_a_codec": "read takes a delivered frame out of the window; it decodes no bytes"
+  },
+  "packetd/protocol/src/station.rs::WireId": {
+    "round_trip": "protocol station::tests::properties::a_subfield_decodes_to_what_encoded_it",
+    "never_panics": "protocol station::tests::properties::any_seven_bytes_decode_or_are_refused"
+  },
+  "packetd/src/beacon.rs::Beacons": {
+    "not_a_codec": "frame builds the UI frames a beacon sends; it reads no bytes"
+  },
+  "packetd/src/bin/axudp.rs::Delimited": {
+    "round_trip": "packetd::bin/axudp tests::properties::frames_on_the_stream_decode_in_order",
+    "never_panics": "packetd::bin/axudp tests::properties::any_stream_decodes_or_is_skipped"
+  },
+  "packetd/src/config.rs::Config": {
+    "decode_only": "the configuration is read, never written back",
+    "never_panics": "packetd::bin/packetd config::tests::properties::any_text_is_a_configuration_or_is_refused"
+  },
+  "timberwolf/audio/src/backend.rs::LoopbackInput": {
+    "not_a_codec": "moves audio samples between a device or buffer and the modem; it reads or writes no bytes"
+  },
+  "timberwolf/audio/src/backend.rs::LoopbackOutput": {
+    "not_a_codec": "moves audio samples between a device or buffer and the modem; it reads or writes no bytes"
+  },
+  "timberwolf/audio/src/backend.rs::NullOutput": {
+    "not_a_codec": "moves audio samples between a device or buffer and the modem; it reads or writes no bytes"
+  },
+  "timberwolf/audio/src/backend.rs::SilenceInput": {
+    "not_a_codec": "moves audio samples between a device or buffer and the modem; it reads or writes no bytes"
+  },
+  "timberwolf/audio/src/cpal_backend.rs::CpalInput": {
+    "not_a_codec": "moves audio samples between a device or buffer and the modem; it reads or writes no bytes"
+  },
+  "timberwolf/audio/src/cpal_backend.rs::CpalOutput": {
+    "not_a_codec": "moves audio samples between a device or buffer and the modem; it reads or writes no bytes"
+  },
+  "timberwolf/gpu/src/ldpc.rs::GpuLdpcDecoder": {
+    "not_a_codec": "the GPU twin of timberwolf/modem/src/fec/ldpc_bp.rs::BpDecoder: tools/gpu.sh holds its output to the CPU decoder's, whose properties are registered"
+  },
+  "timberwolf/gpu/src/viterbi.rs::GpuViterbi": {
+    "not_a_codec": "the GPU twin of timberwolf/modem/src/psk/viterbi.rs::ViterbiDecoder: tools/gpu.sh holds its output to the CPU decoder's, whose properties are registered"
+  },
+  "timberwolf/l2/src/chase.rs::chase_correct": {
+    "round_trip": "twl2::hdlc_properties chase_restores_up_to_three_flipped_bits_it_is_least_sure_of",
+    "never_panics": "twl2::hdlc_properties chase_on_any_bytes_and_magnitudes_returns_only_a_frame_whose_fcs_checks"
+  },
+  "timberwolf/l2/src/fx25.rs::Fx25Decoder": {
+    "round_trip": "twl2::fx25_properties a_frame_decodes_to_itself_through_up_to_t_symbol_errors",
+    "never_panics": "twl2::fx25_properties any_bits_after_any_tag_decode_or_are_refused"
+  },
+  "timberwolf/l2/src/fx25_encode.rs::fx25_encode": {
+    "round_trip": "twl2::fx25_properties a_frame_decodes_to_itself_through_up_to_t_symbol_errors",
+    "never_panics": "twl2::fx25_properties encoding_any_bytes_wraps_them_or_refuses_what_no_tag_holds"
+  },
+  "timberwolf/l2/src/hdlc.rs::HdlcDecoder": {
+    "round_trip": "twl2::hdlc_properties a_frame_decodes_to_itself_hard_and_soft",
+    "never_panics": "twl2::hdlc_properties any_bit_stream_decodes_or_is_refused"
+  },
+  "timberwolf/l2/src/hdlc_encode.rs::hdlc_encode": {
+    "round_trip": "twl2::hdlc_properties a_frame_decodes_to_itself_hard_and_soft",
+    "never_panics": "twl2::hdlc_properties encoding_any_bytes_into_any_buffer_fills_it_or_says_it_is_too_small"
+  },
+  "timberwolf/l2/src/hdlc_encode.rs::hdlc_encode_bits": {
+    "round_trip": "twl2::hdlc_properties the_counted_bits_end_on_the_closing_flag_and_decode_to_the_frame",
+    "never_panics": "twl2::hdlc_properties encoding_any_bytes_into_any_buffer_fills_it_or_says_it_is_too_small"
+  },
+  "timberwolf/l2/src/ieee802154.rs::Ieee802154Decoder": {
+    "round_trip": "twl2::ieee802154_properties a_payload_decodes_to_itself",
+    "never_panics": "twl2::ieee802154_properties any_bytes_after_a_preamble_decode_or_are_refused"
+  },
+  "timberwolf/l2/src/ieee802154.rs::Ieee802154Encoder": {
+    "round_trip": "twl2::ieee802154_properties a_payload_decodes_to_itself",
+    "never_panics": "twl2::ieee802154_properties encoding_any_bytes_into_any_buffer_frames_them_or_says_why_not"
+  },
+  "timberwolf/l2/src/il2p.rs::Il2pDecoder": {
+    "round_trip": "twl2::il2p_round_trip every_encodable_packet_decodes_to_itself",
+    "never_panics": "twl2::il2p_round_trip any_bytes_after_a_sync_word_in_either_polarity_decode_or_are_refused"
+  },
+  "timberwolf/l2/src/il2p.rs::correct": {
+    "covered_by": "timberwolf/l2/src/il2p.rs::Il2pDecoder"
+  },
+  "timberwolf/l2/src/il2p.rs::descramble_block": {
+    "round_trip": "twl2 il2p::tests::a_block_descrambles_to_itself",
+    "never_panics": "twl2 il2p::tests::any_bytes_descramble_to_the_block_that_scrambles_to_them"
+  },
+  "timberwolf/l2/src/il2p.rs::scramble_block": {
+    "round_trip": "twl2 il2p::tests::a_block_descrambles_to_itself",
+    "never_panics": "twl2 il2p::tests::any_bytes_descramble_to_the_block_that_scrambles_to_them"
+  },
+  "timberwolf/l2/src/il2p/hamming.rs::decode": {
+    "round_trip": "twl2 il2p::hamming::tests::a_crc_decodes_to_itself_through_one_flipped_bit_in_each_codeword",
+    "never_panics": "twl2 il2p::hamming::tests::any_bytes_decode_to_a_crc"
+  },
+  "timberwolf/l2/src/il2p/hamming.rs::encode": {
+    "round_trip": "twl2 il2p::hamming::tests::a_crc_decodes_to_itself_through_one_flipped_bit_in_each_codeword",
+    "never_panics": "twl2 il2p::hamming::tests::any_bytes_decode_to_a_crc"
+  },
+  "timberwolf/l2/src/il2p/header.rs::encode": {
+    "covered_by": "timberwolf/l2/src/il2p_encode.rs::il2p_encode"
+  },
+  "timberwolf/l2/src/il2p_encode.rs::il2p_encode": {
+    "round_trip": "twl2::il2p_round_trip every_encodable_packet_decodes_to_itself",
+    "never_panics": "twl2::il2p_round_trip encoding_any_bytes_frames_them_or_refuses_an_empty_or_oversized_payload"
+  },
+  "timberwolf/l2/src/rs.rs::RsCodec": {
+    "round_trip": "twl2::rs_boundary t_errors_correct_to_the_sent_codeword",
+    "never_panics": "twl2::rs_boundary any_block_under_any_code_and_fill_corrects_at_most_t_symbols_outside_the_fill_or_fails"
+  },
+  "timberwolf/modem/src/fec/ldpc.rs::decode": {
+    "round_trip": "twmodem::ldpc_properties a_clean_codeword_decodes_to_its_data",
+    "never_panics": "twmodem::ldpc_properties any_bytes_decode_to_a_data_block_or_to_nothing"
+  },
+  "timberwolf/modem/src/fec/ldpc.rs::encode": {
+    "covered_by": "timberwolf/modem/src/fec/ldpc.rs::decode"
+  },
+  "timberwolf/modem/src/fec/ldpc/stream.rs::encode_bits": {
+    "round_trip": "twmodem::ldpc_properties the_marked_stream_carries_any_bits_padded_to_whole_codewords",
+    "never_panics": "twmodem::ldpc_properties any_bits_after_a_marker_decode_to_whole_data_blocks_or_to_nothing"
+  },
+  "timberwolf/modem/src/fec/ldpc_bp.rs::BpDecoder": {
+    "round_trip": "twmodem::ldpc_properties belief_propagation_decodes_a_clean_codeword_to_itself",
+    "never_panics": "twmodem::ldpc_properties belief_propagation_decides_a_bit_for_any_soft_value"
+  },
+  "timberwolf/modem/src/fec/turbo.rs::Streams<'a>": {
+    "covered_by": "timberwolf/modem/src/fec/turbo.rs::turbo_decode"
+  },
+  "timberwolf/modem/src/fec/turbo.rs::bcjr_decode": {
+    "covered_by": "timberwolf/modem/src/fec/turbo.rs::turbo_decode"
+  },
+  "timberwolf/modem/src/fec/turbo.rs::turbo_decode": {
+    "round_trip": "twmodem::turbo_properties a_clean_channel_decodes_to_the_data",
+    "never_panics": "twmodem::turbo_properties any_soft_streams_decode_to_one_bit_each_or_are_refused_for_their_lengths"
+  },
+  "timberwolf/modem/src/fec/turbo.rs::turbo_encode": {
+    "covered_by": "timberwolf/modem/src/fec/turbo.rs::turbo_decode"
+  },
+  "timberwolf/modem/src/framing.rs::encode": {
+    "round_trip": "twmodem::framing_properties a_payload_every_framing_carries_decodes_to_itself",
+    "never_panics": "twmodem::framing_properties any_payload_is_framed_or_refused_with_a_reason"
+  },
+  "timberwolf/modem/src/g3ruh/descrambler.rs::G3ruhDescrambler": {
+    "round_trip": "twmodem::line_code_properties g3ruh_descrambles_what_it_scrambles",
+    "never_panics": "twmodem::line_code_properties a_descrambler_joining_late_on_any_bits_locks_within_its_register"
+  },
+  "timberwolf/modem/src/g3ruh/descrambler.rs::G3ruhScrambler": {
+    "covered_by": "timberwolf/modem/src/g3ruh/descrambler.rs::G3ruhDescrambler"
+  },
+  "timberwolf/modem/src/nrzi.rs::NrziDecoder": {
+    "round_trip": "twmodem::line_code_properties nrzi_decodes_what_it_encodes",
+    "never_panics": "twmodem::line_code_properties nrzi_reads_a_one_for_every_symbol_that_repeats_the_last"
+  },
+  "timberwolf/modem/src/nrzi.rs::NrziEncoder": {
+    "covered_by": "timberwolf/modem/src/nrzi.rs::NrziDecoder"
+  },
+  "timberwolf/modem/src/psk/coding.rs::Code": {
+    "covered_by": "timberwolf/modem/src/psk/coding.rs::Decoder"
+  },
+  "timberwolf/modem/src/psk/coding.rs::Decoder": {
+    "round_trip": "twmodem psk::coding::tests::a_clean_channel_decodes_to_the_bits_each_code_sent",
+    "never_panics": "twmodem psk::coding::tests::any_soft_symbols_decode_or_wait_for_more"
+  },
+  "timberwolf/modem/src/psk/viterbi.rs::ConvEncoder": {
+    "covered_by": "timberwolf/modem/src/psk/viterbi.rs::ViterbiDecoder"
+  },
+  "timberwolf/modem/src/psk/viterbi.rs::ViterbiDecoder": {
+    "round_trip": "twmodem::viterbi_properties a_clean_channel_decodes_to_the_bits_and_the_tail",
+    "never_panics": "twmodem::viterbi_properties any_soft_values_decode_to_one_bit_a_pair"
+  },
+  "timberwolf/modem/src/psk/viterbi.rs::encode": {
+    "covered_by": "timberwolf/modem/src/psk/viterbi.rs::ViterbiDecoder"
+  },
+  "timberwolf/src/config.rs::DaemonConfig": {
+    "decode_only": "the configuration is read, never written back",
+    "never_panics": "timberwolf config::tests::properties::any_text_is_a_configuration_with_a_channel_or_is_refused"
+  },
+  "timberwolf/src/tx_thread.rs::TxEncoder": {
+    "not_a_codec": "modulates framed bits to audio samples; the modem's decode and channel gates hold what it sends, and framing.rs::encode its bits"
+  },
+  "ubbnode/src/bbs/controller.rs::Bbs": {
+    "not_a_codec": "read fetches a message from the store; it parses no bytes"
+  },
+  "ubbnode/src/chat/message.rs::Message": {
+    "round_trip": "ubbnode chat::message::tests::properties::a_message_parses_back_from_its_frame",
+    "never_panics": "ubbnode chat::message::tests::properties::any_frame_is_a_message_or_is_not"
+  },
+  "ubbnode/src/chat/protocol.rs::Frame": {
+    "round_trip": "ubbnode chat::protocol::tests::properties::frame_round_trip",
+    "never_panics": "ubbnode chat::protocol::tests::properties::frame_arbitrary_input"
+  },
+  "ubbnode/src/chat/protocol.rs::LinkMessage": {
+    "round_trip": "ubbnode chat::protocol::tests::properties::link_frame_round_trip",
+    "never_panics": "ubbnode chat::protocol::tests::properties::link_arbitrary_input"
+  },
+  "ubbnode/src/command/definitions.rs::Definitions": {
+    "decode_only": "command definitions are written by hand in KDL and nothing writes them",
+    "never_panics": "ubbnode command::definitions::properties::any_text_is_definitions_or_is_refused"
+  },
+  "ubbnode/src/command/definitions.rs::ValueType": {
+    "decode_only": "parse reads a value a caller typed; values are not written back as text",
+    "never_panics": "ubbnode command::definitions::properties::any_text_is_a_value_or_is_refused"
+  },
+  "ubbnode/src/convers/protocol.rs::Change": {
+    "not_a_codec": "read pairs two channels into a change; it reads no bytes"
+  },
+  "ubbnode/src/convers/protocol.rs::Host": {
+    "round_trip": "ubbnode convers::protocol::tests::properties::host_round_trip",
+    "never_panics": "ubbnode convers::protocol::tests::properties::host_arbitrary_input"
+  },
+  "ubbnode/src/http/metrics.rs::Metrics": {
+    "not_a_codec": "encode writes the Prometheus exposition for a scraper; nothing here reads it"
+  },
+  "ubbnode/src/http/ws_io.rs::WsNetworkHandle": {
+    "not_a_codec": "write sends bytes on a WebSocket; it parses nothing"
+  },
+  "ubbnode/src/isp/pop3_client.rs::ReceivedEmail": {
+    "decode_only": "parse reads mail fetched from the ISP's POP3 server, which nothing here writes back",
+    "never_panics": "ubbnode isp::pop3_client::tests::properties::any_text_is_a_received_email"
+  },
+  "ubbnode/src/mail/abtp.rs::Envelope": {
+    "round_trip": "ubbnode mail::abtp::tests::properties::an_envelope_and_its_body_decode_back",
+    "never_panics": "ubbnode mail::abtp::tests::properties::any_payload_is_an_envelope_or_is_refused"
+  },
+  "ubbnode/src/mail/fbb/b2.rs::Em": {
+    "round_trip": "ubbnode mail::fbb::b2::tests::properties::container_round_trip",
+    "never_panics": "ubbnode mail::fbb::b2::tests::properties::arbitrary_input"
+  },
+  "ubbnode/src/mail/fbb/proposal.rs::Disposition": {
+    "round_trip": "ubbnode mail::fbb::proposal::properties::dispositions_round_trip",
+    "never_panics": "ubbnode mail::fbb::proposal::properties::dispositions_arbitrary_input"
+  },
+  "ubbnode/src/mail/rfc822.rs::Content": {
+    "decode_only": "parse reads RFC 822 mail from SMTP and POP3 clients; outgoing mail is written by mail-builder",
+    "never_panics": "ubbnode mail::rfc822::tests::properties::any_text_is_content"
+  },
+  "ubbnode/src/node/connect.rs::Target": {
+    "decode_only": "parse reads what a user types after CONNECT; nothing writes a target back",
+    "never_panics": "ubbnode node::connect::tests::properties::any_text_is_a_target_or_is_refused"
+  },
+  "ubbnode/src/protocol/abtp/frame.rs::Frame": {
+    "round_trip": "ubbnode protocol::abtp::frame::tests::properties::frame_round_trip",
+    "never_panics": "ubbnode protocol::abtp::frame::tests::properties::frame_arbitrary_input"
+  },
+  "ubbnode/src/protocol/abtp/frame.rs::FrameHeader": {
+    "covered_by": "ubbnode/src/protocol/abtp/frame.rs::Frame"
+  },
+  "ubbnode/src/protocol/abtp/frame.rs::Kind": {
+    "covered_by": "ubbnode/src/protocol/abtp/frame.rs::Frame"
+  },
+  "ubbnode/src/protocol/abtp/session.rs::Transfer": {
+    "round_trip": "ubbnode protocol::abtp::session::tests::properties::transfer_round_trip",
+    "never_panics": "ubbnode protocol::abtp::session::tests::properties::transfer_arbitrary_input"
+  },
+  "ubbnode/src/protocol/didadit/block.rs::Block": {
+    "round_trip": "ubbnode protocol::didadit::block::tests::properties::block_round_trip",
+    "never_panics": "ubbnode protocol::didadit::block::tests::properties::block_arbitrary_input"
+  },
+  "ubbnode/src/radio/io.rs::RadioNetworkHandle": {
+    "not_a_codec": "write sends bytes on a radio circuit; it parses nothing"
+  },
+  "ubbnode/src/rhp/types.rs::ErrCode": {
+    "round_trip": "ubbnode rhp::types::tests::properties::response_round_trip",
+    "never_panics": "ubbnode rhp::types::tests::properties::response_arbitrary_input"
+  },
+  "ubbnode/src/rhp/types.rs::StatusFlags": {
+    "round_trip": "ubbnode rhp::types::tests::properties::response_round_trip",
+    "never_panics": "ubbnode rhp::types::tests::properties::response_arbitrary_input"
+  },
+  "ubbnode/src/session/mod.rs::Loopback": {
+    "not_a_codec": "write hands bytes to the other end of a test loopback; it parses nothing"
+  },
+  "ubbnode/src/session/mode/didadit.rs::Wire": {
+    "not_a_codec": "write sends DIDADIT's bytes on the circuit; it parses nothing"
+  },
+  "ubbnode/src/ssh/sftp.rs::SftpSession": {
+    "not_a_codec": "read and write are SFTP file operations the russh-sftp server decodes"
+  },
+  "urf/src/circuit.rs::Delimited<E>": {
+    "round_trip": "urf circuit::channel_adapter_tests::properties::delimited_frames_come_back_whatever_the_chunks",
+    "never_panics": "urf circuit::channel_adapter_tests::properties::any_bytes_are_frames_or_are_passed_over"
+  },
+  "urf/src/config/mod.rs::Invocation": {
+    "not_a_codec": "parse reads the command line a binary was started with, not bytes from a station or a client"
+  },
+  "urf/src/monitor.rs::Decoder": {
+    "decode_only": "the monitor reads the frames the engine reports and writes none",
+    "never_panics": "urf monitor::tests::properties::any_frames_are_decoded_or_passed_over"
+  },
+  "urf/src/sessions.rs::Sessions": {
+    "not_a_codec": "write takes the session table's lock; it reads no bytes"
+  },
+  "urf/src/sessions.rs::SessionsView": {
+    "not_a_codec": "read takes the session table's lock; it reads no bytes"
+  },
+  "urf/src/tty.rs::TtyReader": {
+    "not_a_codec": "read takes what a circuit delivered through the line discipline; it parses nothing"
+  },
+  "urf/src/tty.rs::TtyWriter": {
+    "not_a_codec": "write sends bytes on a circuit; it parses nothing"
+  },
+  "urf/src/types/arngll.rs::Address": {
+    "round_trip": "urf types::arngll::tests::proptests::every_string_of_the_alphabet_up_to_twelve_is_an_address",
+    "never_panics": "urf types::arngll::tests::proptests::any_text_is_an_address_or_is_refused"
+  },
+  "urf/src/types/config/mod.rs::TimeBand": {
+    "round_trip": "urf types::config::tests::properties::a_time_band_parses_back",
+    "never_panics": "urf types::config::tests::properties::any_text_is_a_time_band_or_is_refused"
+  },
+  "urf/src/types/config/services.rs::Name": {
+    "round_trip": "urf types::config::services::tests::properties::a_name_and_a_program_parse_back",
+    "never_panics": "urf types::config::services::tests::properties::any_text_is_a_name_and_a_program_or_is_refused"
+  },
+  "urf/src/types/config/services.rs::Program": {
+    "round_trip": "urf types::config::services::tests::properties::a_name_and_a_program_parse_back",
+    "never_panics": "urf types::config::services::tests::properties::any_text_is_a_name_and_a_program_or_is_refused"
+  },
+  "urf/src/types/config/tnc.rs::Address": {
+    "round_trip": "urf types::config::tnc::tests::properties::an_address_parses_back",
+    "never_panics": "urf types::config::tnc::tests::properties::any_text_is_an_address_or_is_refused"
+  },
+  "urf/src/types/message.rs::Destination": {
+    "decode_only": "parse reads a destination as it is typed; a destination is written as its columns, not as one text",
+    "never_panics": "urf types::message::properties::any_text_is_a_destination_or_is_refused"
+  },
+  "urf/src/types/message.rs::Header": {
+    "not_a_codec": "read says whether a message has been read; it reads no bytes"
+  },
+  "urf/src/types/message.rs::Status": {
+    "round_trip": "urf types::message::properties::a_type_and_a_status_serialize_back",
+    "never_panics": "urf types::message::properties::any_json_is_a_type_and_a_status_or_is_refused"
+  },
+  "urf/src/types/message.rs::Type": {
+    "round_trip": "urf types::message::properties::a_type_and_a_status_serialize_back",
+    "never_panics": "urf types::message::properties::any_json_is_a_type_and_a_status_or_is_refused"
+  },
+  "urf/src/types/netrom/alias.rs::Alias": {
+    "round_trip": "urf types::netrom::alias::tests::properties::an_alias_parses_back",
+    "never_panics": "urf types::netrom::alias::tests::properties::any_text_is_an_alias_or_is_refused"
+  },
+  "urf/src/types/rose.rs::Address": {
+    "round_trip": "urf types::rose::tests::proptests::every_ten_digit_string_is_an_address_and_no_other_digit_string_is",
+    "never_panics": "urf types::rose::tests::proptests::any_text_is_an_address_or_is_refused"
+  },
+  "urf/src/types/station.rs::Id": {
+    "round_trip": "urf types::station::tests::proptests::id_parse_display_roundtrip",
+    "never_panics": "urf types::station::tests::proptests::any_text_is_a_station_or_is_refused"
+  }
 }

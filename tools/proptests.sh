@@ -10,11 +10,11 @@
 # The registry is keyed by workspace-relative path, "FILE::TYPE" for a
 # method and "FILE::FUNCTION" for a free function, and names tests as
 # nextest does, "BINARY TEST".  It scans the src/ of every crate the
-# registry names a file in (packetd and its protocol crate), or of the
-# crates `-p CRATE` (repeatable) names, less test files and Kani's
-# proofs.rs; a crate added with -p must have its codecs registered.  A configuration of
-# `strategy::CASES` cases counts the CASES its crate's
-# src/tests/strategy.rs sets.
+# registry names a file in (packetd, its protocol crate and timberwolf's
+# crates), or of the crates `-p CRATE` (repeatable) names, less test
+# files and Kani's proofs.rs; a crate added with -p must have its codecs
+# registered.  A configuration of `strategy::CASES` cases counts the
+# CASES its crate's src/tests/strategy.rs sets.
 # Emits JSON; exit 0 = clean, exit 2 = blocked, exit 1 = the tool failed.
 cd "$(dirname "$0")/.." || exit 1
 
