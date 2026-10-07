@@ -86,7 +86,11 @@
 \*   one of the link's own kind before the peer's first I frame, which
 \*   is the peer asking again because the UA was lost and is answered
 \*   again without a reset.  That is LinBPQ's rule (L2Code.c, a SABM on
-\*   an existing session, case 4) and the code's (ukza-831.57).
+\*   an existing session, case 4), which counts only an I frame
+\*   (SESSACTIVE); the code's (ukza-831.57) counts a supervisory frame
+\*   too (heard_numbered, ukza-831.96.77).  The model has no
+\*   supervisory frame, so heard here is set only by Data, later than
+\*   the code's flag.
 \*   Repeats FALSE takes it away, which is what the model and the code
 \*   did before: every SABM(E) resets.  A SABME to a link that does not
 \*   speak v2.2 is refused with DM and the link comes down.
@@ -102,7 +106,11 @@
 \*   The frame lifetime's SABM(E) copy rule (tx_window.rs repeats).
 \*   The channel keeps each direction in order, so a copy of a SABM(E)
 \*   always arrives before its sender's first I frame, where the rule
-\*   of the link's own kind already answers it.
+\*   of the link's own kind already answers it.  The code's rule
+\*   answers again any SABM(E) of the kind it answered for two
+\*   lifetime turns, after the peer's numbered frames too and for a
+\*   fresh SABM(E) from a peer that called again, where this model
+\*   resets.
 \*   Sequence numbers and what an XID settles beyond the modulus.  A
 \*   sequenced frame is one Data frame, written at the modulus its
 \*   sender's link runs; whether it is read at another is the harm.
@@ -128,6 +136,9 @@
 \* each sent with P set, so F is set on them and the model leaves P
 \* and F out.  A UA or DM with F clear is not an answer (C4.2, C4.6):
 \* error D or nothing, and the request stays out (ukza-831.96.32).
+\* The DM that answers an I frame with no link copies its P, which
+\* ukza never sets on one, so it is DmUnpolled and ends no wait; a
+\* link that is up takes it as the peer's DM all the same.
 \*
 \* Counters make the cost visible: t1s is every T1 expiry, resets is
 \* every SABM(E) that started a link over, lost_requests is every
@@ -155,13 +166,18 @@
 \*                                      call settling for the frame
 \*                                      lifetime before the next
 \*                                      (ukza-831.96.71); it holds at
-\*                                      MaxDelay 3 too.  Without Hold it
-\*                                      is violated: a DM and a UA
-\*                                      answering an abandoned SABME
-\*                                      complete the next call.
+\*                                      MaxDelay 3 too.
+\*   ax25_collision_stale_unheld.cfg    the same without Hold;
+\*                                      AgreeOnModulus is violated: a
+\*                                      DM and a UA answering an
+\*                                      abandoned SABME complete the
+\*                                      next call.
 \*   ax25_collision_misread.cfg         the code, MaxDelay 2;
 \*                                      NoFrameIsReadAtTheWrongWidth
 \*                                      holds, as above.
+\*   ax25_collision_misread_unheld.cfg  the same without Hold;
+\*                                      NoFrameIsReadAtTheWrongWidth
+\*                                      is violated.
 \*   ax25_collision_copies.cfg          the code, MaxDelay 2, Copies;
 \*                                      SafetyInvariant holds with Hold,
 \*                                      and at MaxDelay 3 as well.
@@ -211,7 +227,7 @@ ASSUME Policy \in Policies
 Stations == {"A", "B"}
 Moduli == {8, 128}
 States == {"Disconnected", "Settling", "XidAnswered", "XidSent", "Asking", "Connected"}
-Kinds == {"Sabm", "Ua", "Dm", "XidCmd", "XidRsp", "Data"}
+Kinds == {"Sabm", "Ua", "Dm", "DmUnpolled", "XidCmd", "XidRsp", "Data"}
 Frames == [kind: Kinds, m: {0} \cup Moduli, age: 0..MaxDelay]
 
 VARIABLES
@@ -258,6 +274,9 @@ Lesser(y, m) == IF m = 128 /\ Capability(y) = 128 THEN 128 ELSE 8
 Sabm(m) == [kind |-> "Sabm", m |-> m, age |-> 0]
 Ua == [kind |-> "Ua", m |-> 0, age |-> 0]
 Dm == [kind |-> "Dm", m |-> 0, age |-> 0]
+\* The DM that answers an I frame: F copies P, which ukza never sets on
+\* one (answer_dm, tx_window.rs), so it ends no wait.
+DmUnpolled == [kind |-> "DmUnpolled", m |-> 0, age |-> 0]
 XidCmd(m) == [kind |-> "XidCmd", m |-> m, age |-> 0]
 XidRsp(m) == [kind |-> "XidRsp", m |-> m, age |-> 0]
 Data(m) == [kind |-> "Data", m |-> m, age |-> 0]
@@ -389,11 +408,12 @@ AtDisconnected(y, x, f) ==
        /\ air' = Answered(x, y, Ua)
        /\ UNCHANGED <<request, retries, answered, counters>>
     \/ \* refuse_connection: a SABME to a link that does not speak v2.2.
-       \* answer_command: an I frame, a command, with no link to act on.
+       \* answer_command: an I frame, a command, with no link to act on,
+       \* answered DM with F clear.
        /\ \/ f.kind = "Sabm" /\ f.m = 128 /\ ~SpeaksV22(y)
           \/ f.kind = "Data"
        /\ Room(y)
-       /\ air' = Answered(x, y, Dm)
+       /\ air' = Answered(x, y, IF f.kind = "Data" THEN DmUnpolled ELSE Dm)
        /\ UNCHANGED <<state, request, modulus, retries, heard, answered, counters>>
     \/ \* on_xid_command: the lesser of the two offers, and the station
        \* waits in XidAnswered for the SABM(E).
@@ -404,7 +424,7 @@ AtDisconnected(y, x, f) ==
        /\ UNCHANGED <<request, modulus, retries, heard, answered, counters>>
     \/ \* An answer with no request to go with it.  A UA is errors C and
        \* D (C4.1), reported and nothing else (ukza-831.96.37).
-       /\ f.kind \in {"Ua", "Dm", "XidRsp"}
+       /\ f.kind \in {"Ua", "Dm", "DmUnpolled", "XidRsp"}
        /\ air' = Taken(x)
        /\ UNCHANGED <<state, request, modulus, retries, heard, answered, counters>>
 
@@ -433,9 +453,9 @@ AtXidAnswered(y, x, f) ==
           \/ f.kind = "Data"
        /\ Room(y)
        /\ state' = [state EXCEPT ![y] = "Disconnected"]
-       /\ air' = Answered(x, y, Dm)
+       /\ air' = Answered(x, y, IF f.kind = "Data" THEN DmUnpolled ELSE Dm)
        /\ UNCHANGED <<request, modulus, retries, heard, answered, counters>>
-    \/ /\ f.kind \in {"Ua", "Dm", "XidRsp"}
+    \/ /\ f.kind \in {"Ua", "Dm", "DmUnpolled", "XidRsp"}
        /\ state' = [state EXCEPT ![y] = "Disconnected"]
        /\ air' = Taken(x)
        /\ UNCHANGED <<request, modulus, retries, heard, answered, counters>>
@@ -473,7 +493,7 @@ AtXidSent(y, x, f) ==
        /\ Up(y, f.m)
        /\ air' = Answered(x, y, Ua)
        /\ UNCHANGED <<request, retries, answered, counters>>
-    \/ /\ f.kind \in {"Ua", "Data"}
+    \/ /\ f.kind \in {"Ua", "DmUnpolled", "Data"}
        /\ air' = Taken(x)
        /\ UNCHANGED <<state, request, modulus, retries, heard, answered, counters>>
 
@@ -513,7 +533,7 @@ AtAsking(y, x, f) ==
                /\ UNCHANGED state
        /\ air' = Taken(x)
        /\ UNCHANGED <<attempt, modulus, retries, heard, answered, counters>>
-    \/ /\ f.kind \in {"XidCmd", "XidRsp", "Data"}
+    \/ /\ f.kind \in {"XidCmd", "XidRsp", "DmUnpolled", "Data"}
        /\ air' = Taken(x)
        /\ UNCHANGED <<state, request, modulus, retries, heard, answered, counters>>
 
@@ -544,8 +564,8 @@ AtConnected(y, x, f) ==
        /\ Room(y)
        /\ air' = Answered(x, y, XidRsp(modulus[y]))
        /\ UNCHANGED <<state, request, modulus, retries, heard, answered, counters>>
-    \/ \* on_peer_dm: the link comes down.
-       /\ f.kind = "Dm"
+    \/ \* on_peer_dm: the link comes down, whatever F says.
+       /\ f.kind \in {"Dm", "DmUnpolled"}
        /\ state' = [state EXCEPT ![y] = "Disconnected"]
        /\ air' = Taken(x)
        /\ UNCHANGED <<request, modulus, retries, heard, answered, counters>>

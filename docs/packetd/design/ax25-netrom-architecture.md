@@ -809,7 +809,9 @@ has a station send unsolicited so that it is not taken for an answer,
 and is left alone (ukza-831.96.32).  Linux checks the bit in state 1
 too; LinBPQ does not.  Neither model has P or F: every UA and DM in
 them answers a command sent with P set, and a frame with F clear moves
-no state.
+no state, except the DM that answers an I frame with no link, which
+copies a P ukza never sets and so ends no wait (`DmUnpolled` in
+`ax25_collision.tla`).
 
 Both ends calling at once: the peer's SABM(E) while ours is out is
 answered with UA at the modulus we asked for, and that request is
@@ -980,14 +982,17 @@ knobs `Fallback`, `StaleGuard`, `Confirm` and `Tolerant`.
 
 Not asking twice within a call is not the whole of it.  The model as it
 stands, the code's XID first, any UA taken for the request out and the
-other states as they are, finds the same disagreement across calls once
-a frame can outlive one T1 expiry (`ax25_collision_stale.cfg` and
-`ax25_collision_misread.cfg`, ukza-831.96.71): two stations collide
+other states as they are, found the same disagreement across calls once
+a frame can outlive one T1 expiry, before `Link::Settling` (Hold FALSE:
+`ax25_collision_stale_unheld.cfg` and
+`ax25_collision_misread_unheld.cfg`, ukza-831.96.71): two stations collide
 with different requests and both disconnect, the DM that refused one
 turns the next XID into a SABM, and the UA answering an abandoned SABME
 completes that SABM, one end up at 128 and the other at 8.  Over a
 channel that holds nothing across a T1 expiry the invariants hold
-(`ax25_collision_adopt.cfg`).
+(`ax25_collision_adopt.cfg`), and with the hold they hold across one
+(`ax25_collision_stale.cfg`, `ax25_collision_misread.cfg`; see Stale
+copies and the frame lifetime).
 
 A peer that will not take a SABME says so with DM, and older
 implementations say it with FRMR reporting the control field they
