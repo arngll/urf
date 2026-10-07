@@ -26,3 +26,6 @@
 
 # Per-machine Claude Code permissions; only settings.json is shared
 .claude/settings.local.json
+
+# Claude Code's scratch worktrees
+.claude/worktrees/
