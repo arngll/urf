@@ -210,7 +210,7 @@ impl Session {
         let Some(call) = args.split_whitespace().next() else {
             return vec![Action::Output(b"?Need callsign\r\ncmd: ".to_vec())];
         };
-        let dst = match station::Id::try_from(&*call.to_ascii_uppercase()) {
+        let dst = match station::Id::try_from(call) {
             Ok(dst) => dst,
             Err(e) => {
                 return vec![Action::Output(
@@ -244,7 +244,7 @@ impl Session {
             let said = format!("MYCALL {}\r\n", self.my_id);
             return vec![Action::Output(said.into_bytes()), prompt];
         }
-        match station::Id::try_from(&*args.to_ascii_uppercase()) {
+        match station::Id::try_from(args) {
             Ok(id) => {
                 self.my_id = id;
                 vec![Action::AnswerAs(id), prompt]
@@ -310,7 +310,7 @@ impl Session {
         if args.is_empty() {
             return format!("STREAMCALL {}\r\n", shown(&self.stream_calls[s]));
         }
-        match station::Id::try_from(&*args.to_ascii_uppercase()) {
+        match station::Id::try_from(args) {
             Ok(id) => {
                 self.stream_calls[s] = Some(id);
                 String::new()

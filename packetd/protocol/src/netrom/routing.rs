@@ -171,7 +171,8 @@ impl TryFrom<[u8; 6]> for Alias {
 
     fn try_from(bytes: [u8; 6]) -> Result<Self, Self::Error> {
         if bytes.iter().all(|b| ALIAS_BYTES.contains(b)) {
-            Ok(Self(bytes))
+            // An alias is uppercase, as `new` makes it.
+            Ok(Self(bytes.map(|b| b.to_ascii_uppercase())))
         } else {
             Err(InvalidAlias)
         }

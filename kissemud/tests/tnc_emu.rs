@@ -39,8 +39,10 @@ fn a_caller_reaches_the_program_at_the_emulated_tnc() {
     let bins = Bins::from_env();
     let dir = log_dir();
     let ether = Ether::start(&bins, &dir, &["2m"]);
-    let answering = Ukza::start(&bins, &dir, "n7lem", &Station::new("N7LEM", &ether.at).port("vhf", "2m"));
-    let calling = Ukza::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
+    let answering =
+        Ukza::start(&bins, &dir, "n7lem", &Station::new("N7LEM", &ether.at).port("vhf", "2m"));
+    let calling =
+        Ukza::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
 
     let pty = dir.join("tnc0");
     let config = write_file(

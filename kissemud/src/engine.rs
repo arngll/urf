@@ -31,9 +31,7 @@ pub(crate) enum Error {
 
 /// A client of the engine at `address`: `unix:/path`, or the URL of
 /// its TCP listener.
-pub(crate) async fn dial(
-    address: &str,
-) -> Result<PacketClient<Channel>, tonic::transport::Error> {
+pub(crate) async fn dial(address: &str) -> Result<PacketClient<Channel>, tonic::transport::Error> {
     let channel = match address.strip_prefix("unix:") {
         Some(path) => {
             let path = std::path::PathBuf::from(path);

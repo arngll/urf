@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use packet_api::packet_client::PacketClient;
 use protocol::station;
 use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
@@ -18,7 +19,6 @@ use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::{StreamExt, StreamMap};
 use tonic::transport::Channel;
 use tracing::{debug, error, info, trace};
-use packet_api::packet_client::PacketClient;
 
 use crate::config::Port;
 use crate::engine::{self, Circuit, Event, Uplink};

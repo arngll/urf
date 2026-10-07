@@ -127,6 +127,17 @@ fn wireid_decode_destination_with_ssid_7() {
 
 /// A decoded SSID is the number in bits 1–4 of the SSID byte.
 #[test]
+fn a_lowercase_subfield_decodes_folded_to_uppercase() {
+    let mut bytes = [0u8; 7];
+    for (slot, ch) in bytes.iter_mut().zip(b"n7Lem ") {
+        *slot = ch << 1;
+    }
+    bytes[6] = 0x60;
+    let (wire, _) = WireId::decode(bytes).unwrap();
+    assert_eq!(wire.id, Id::try_from("N7LEM-0").unwrap());
+}
+
+#[test]
 fn a_decoded_ssid_is_the_number_in_bits_one_to_four() {
     let (wire, _) = WireId::decode(DST7_BYTES).unwrap();
     assert_eq!(wire.id.ssid().get(), 7);
@@ -304,10 +315,8 @@ fn an_id_says_what_is_wrong_with_it() {
     assert_eq!(Id::try_from("NJ7P-"), Err(ParseError::SsidNotANumber));
     assert_eq!(Id::try_from("NJ7P-1x"), Err(ParseError::SsidNotANumber));
     assert_eq!(Id::try_from("NJ7P-999"), Err(ParseError::SsidNotANumber));
-    assert_eq!(
-        Id::try_from("nj7p"),
-        Err(ParseError::Callsign(callsign::Error::InvalidChar('n')))
-    );
+    assert_eq!(Id::try_from("nj7p"), Id::try_from("NJ7P"));
+    assert_eq!(Id::try_from("vk2dot-5"), Id::try_from("VK2DOT-5"));
     assert_eq!(
         Id::try_from("NJ7P x"),
         Err(ParseError::Callsign(callsign::Error::InvalidChar(' ')))

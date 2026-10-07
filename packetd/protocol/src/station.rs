@@ -171,7 +171,9 @@ pub(crate) fn subfield<'a, E: wire::Error<'a, DecodeError>>(
     let bytes: [u8; 7] = wire::array(input)?;
     let mut call = [0u8; 6];
     for (byte_index, (slot, &raw)) in call.iter_mut().zip(&bytes).enumerate() {
-        let ch = CharByte::from_bits(raw).ascii();
+        // A callsign is uppercase; a station that sends lowercase is
+        // heard as the uppercase station.
+        let ch = CharByte::from_bits(raw).ascii().to_ascii_uppercase();
         if !matches!(ch, b'A'..=b'Z' | b'0'..=b'9' | b' ') {
             let error = DecodeError::InvalidChar { byte_index, raw };
             return Err(E::from_external_error(input, error));

@@ -61,9 +61,10 @@ impl<'a> ParserError<&'a str> for Error {
     }
 }
 
-/// A callsign character: an uppercase letter or a digit.
+/// A callsign character: a letter of either case, or a digit.  A
+/// callsign is uppercase; lowercase letters fold to it.
 fn is_call_char(c: char) -> bool {
-    matches!(c, 'A'..='Z' | '0'..='9')
+    c.is_ascii_alphanumeric()
 }
 
 /// The callsign at the front of `input`: one to six characters,
@@ -75,7 +76,7 @@ pub(crate) fn callsign(input: &mut &str) -> Result<Callsign, Error> {
     }
     let mut bytes = [0u8; 6];
     for (slot, byte) in bytes.iter_mut().zip(text.bytes()) {
-        *slot = byte;
+        *slot = byte.to_ascii_uppercase();
     }
     Ok(Callsign(bytes))
 }

@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 7fcc48366351c60e05328c2fadc08fb01a2ad976264bfc7e30ee346e75ddcb7e # shrinks to nodes = Nodes { alias: Alias(""), entries: [NodesEntry { destination: Id { call: Callsign([75, 49, 65, 0, 0, 0]), ssid: Ssid(0) }, alias: Alias("  a"), best_neighbor: Id { call: Callsign([75, 49, 65, 0, 0, 0]), ssid: Ssid(0) }, quality: None }] }, paclen = 0

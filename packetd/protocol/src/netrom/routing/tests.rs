@@ -132,6 +132,7 @@ fn an_alias_is_six_uppercase_bytes_and_shows_trimmed() {
 #[test]
 fn six_bytes_are_an_alias_only_in_the_range_text_allows() {
     assert_eq!(Alias::try_from(*b"NODE  "), Ok(alias("NODE")));
+    assert_eq!(Alias::try_from(*b"#lem  "), Ok(alias("#LEM")));
     assert_eq!(Alias::try_from(*b"NO\x80E  "), Err(InvalidAlias));
     assert_eq!(Alias::try_from([0; 6]), Err(InvalidAlias));
 }
@@ -1744,7 +1745,13 @@ mod theorems {
     }
 
     fn any_alias() -> impl Strategy<Value = Alias> {
-        prop::collection::vec(0x20u8..=0x7A, 6).prop_map(|v| Alias(v.try_into().unwrap()))
+        prop::collection::vec(0x20u8..=0x7A, 6).prop_map(|v| {
+            Alias(
+                <[u8; 6]>::try_from(v)
+                    .unwrap()
+                    .map(|b| b.to_ascii_uppercase()),
+            )
+        })
     }
 
     fn any_entry() -> impl Strategy<Value = NodesEntry> {

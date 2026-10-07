@@ -35,8 +35,9 @@ fn too_long_is_error() {
 }
 
 #[test]
-fn lowercase_is_error() {
-    assert!(Callsign::try_from("lower").is_err());
+fn lowercase_folds_to_uppercase() {
+    assert_eq!(Callsign::try_from("n7lem"), Ok(Callsign(*b"N7LEM\0")));
+    assert_eq!(Callsign::try_from("Nj7P"), Ok(Callsign(*b"NJ7P\0\0")));
 }
 
 // --- Display ---
@@ -82,7 +83,7 @@ fn same_callsign_is_equal() {
 fn a_callsign_says_what_is_wrong_with_it() {
     assert_eq!(Callsign::try_from(""), Err(Error::Empty));
     assert_eq!(Callsign::try_from("TOOLONG1"), Err(Error::TooLong));
-    assert_eq!(Callsign::try_from("lower"), Err(Error::InvalidChar('l')));
+    assert_eq!(Callsign::try_from("N7LEM!"), Err(Error::InvalidChar('!')));
     assert_eq!(Callsign::try_from("NJ7P-1"), Err(Error::InvalidChar('-')));
     assert_eq!(Callsign::try_from("N7LEM0"), Ok(Callsign(*b"N7LEM0")));
 }

@@ -103,9 +103,11 @@ fn wire(id: &str) -> Option<packet_api::Station> {
         Some((call, ssid)) => (call, ssid.parse::<u32>().ok().filter(|s| *s <= 15)?),
         None => (id, 0),
     };
+    // A callsign is uppercase; lowercase letters fold to it.
+    let callsign = callsign.to_ascii_uppercase();
     let a_callsign = (1..=6).contains(&callsign.len())
         && callsign.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
-    a_callsign.then(|| packet_api::Station { callsign: callsign.to_owned(), ssid })
+    a_callsign.then_some(packet_api::Station { callsign, ssid })
 }
 
 fn text_of(station: &Option<packet_api::Station>) -> String {
@@ -253,7 +255,11 @@ mod tests {
             wire("N7LEM-9"),
             Some(packet_api::Station { callsign: "N7LEM".into(), ssid: 9 })
         );
-        for text in ["", "N7LEM-16", "n7lem", "TOOLONG1", "WIDE1-1-1"] {
+        assert_eq!(
+            wire("n7lem-9"),
+            Some(packet_api::Station { callsign: "N7LEM".into(), ssid: 9 })
+        );
+        for text in ["", "N7LEM-16", "TOOLONG1", "WIDE1-1-1"] {
             assert_eq!(wire(text), None, "{text}");
         }
     }
