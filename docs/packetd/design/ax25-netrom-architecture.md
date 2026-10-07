@@ -1951,7 +1951,10 @@ sequence at all: the call is reset (ukza-1nl.27).  T1
 and T2 running out clear the call; T3 running out ends it as
 `Closed::Timeout`; the far end's CLEAR REQUEST is confirmed and
 ends it as `Refused` (in state 1) or `Peer`, and its confirmation
-of ours as `Local`.  Defaults are Linux's: T1 200 s, T2 and T3
+of ours, or its CLEAR REQUEST crossing ours, as `Local`, or as
+`Timeout` when ours went because T1 or T2 ran out, so that a user
+whose call through the switch was never accepted is told it timed
+out.  Defaults are Linux's: T1 200 s, T2 and T3
 180 s, hold-back 5 s, window 7, no idle timeout.
 
 The session's goodbye is `goodbye`, not `clear`, and it waits: the

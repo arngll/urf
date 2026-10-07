@@ -803,7 +803,6 @@ fn t1_and_then_t3_give_a_call_nobody_answers_up() {
 /// A call cleared because T1 or T2 ran out has timed out, even when
 /// the far end then confirms the clear or crosses it with its own.
 #[test]
-#[ignore = "ukza-831.96: a clear on T1 or T2 ends the call as Local once the far end answers it"]
 fn a_clear_on_t1_or_t2_ends_the_call_as_timed_out_when_answered() {
     let confirmation = Packet {
         lci: lci(1),

@@ -205,6 +205,9 @@ pub struct Call {
     /// The session has said goodbye and the CLEAR REQUEST is waiting
     /// on what it wrote; see `goodbye`.
     goodbye: bool,
+    /// How the call ends once the far end answers our CLEAR REQUEST:
+    /// `Local`, or `Timeout` when T1 or T2 running out sent it.
+    clearing: Closed,
 }
 
 impl Call {
@@ -277,6 +280,7 @@ impl Call {
             own_busy: false,
             outbox: VecDeque::new(),
             goodbye: false,
+            clearing: Closed::Local,
         }
     }
 
@@ -365,6 +369,7 @@ impl Call {
         }
         self.clear_queues();
         self.state = State::AwaitingClearConfirmation;
+        self.clearing = Closed::Local;
         out.transmit.push(self.packet(PacketBody::ClearRequest {
             cause,
             diagnostic,
@@ -433,9 +438,9 @@ impl Call {
             State::AwaitingClearConfirmation => match &packet.body {
                 PacketBody::ClearRequest { .. } => {
                     self.confirm_clear(&mut out);
-                    self.end(&mut out, Closed::Local);
+                    self.end(&mut out, self.clearing);
                 }
-                PacketBody::ClearConfirmation => self.end(&mut out, Closed::Local),
+                PacketBody::ClearConfirmation => self.end(&mut out, self.clearing),
                 _ => {}
             },
             State::DataTransfer => self.on_data_transfer(packet, &mut out),
@@ -573,14 +578,17 @@ impl Call {
         }
     }
 
-    /// The state's timer ran out: T1 or T2, and the call is cleared;
-    /// T3, and it is gone; the hold-back, and the acknowledgment goes.
+    /// The state's timer ran out: T1 or T2, and the call is cleared,
+    /// to end as timed out; T3, and it is gone; the hold-back, and the acknowledgment goes.
     pub fn timer_expired(&mut self) -> Effects {
         let mut out = Effects::default();
         match self.state {
             State::AwaitingCallAccepted | State::AwaitingResetConfirmation => {
                 self.clear_queues();
                 self.state = State::AwaitingClearConfirmation;
+                // The far end answering this clear does not make it
+                // ours: the call timed out, and the session is told so.
+                self.clearing = Closed::Timeout;
                 out.transmit.push(self.packet(PacketBody::ClearRequest {
                     cause: Cause::DteOriginated,
                     diagnostic: 0,
