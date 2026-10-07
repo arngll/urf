@@ -36,6 +36,7 @@ pub(crate) struct Port {
     /// The station the TNC identifies as and answers calls to;
     /// `MYCALL` at the TNC changes it.
     pub(crate) id: station::Id,
+    pub(crate) port: Option<String>,
 }
 
 /// How many channels a TNC offers: one to twenty-six, lettered A-Z.
@@ -147,7 +148,7 @@ impl Port {
             Some(id) => station::Id::try_from(id)
                 .map_err(|e| invalid("tnc_emu_port id", id, &e.to_string()))?,
         };
-        Ok(Self { enabled, pty_path, streams, id })
+        Ok(Self { enabled, pty_path, streams, id, port: None })
     }
 }
 
@@ -181,12 +182,14 @@ mod tests {
                         pty_path: "/dev/tnc0".into(),
                         streams: Streams::new(4).unwrap(),
                         id: station::Id::try_from("N7LEM-7").unwrap(),
+                        port: None,
                     },
                     Port {
                         enabled: false,
                         pty_path: "/dev/tnc1".into(),
                         streams: Streams::default(),
                         id: station::Id::try_from("N7LEM-8").unwrap(),
+                        port: None,
                     },
                 ],
             }
@@ -223,6 +226,18 @@ mod tests {
         assert_eq!(port("0"), "tnc_emu_port streams = \"0\": expected a count from 1 to 26");
         assert_eq!(port("27"), "tnc_emu_port streams = \"27\": expected a count from 1 to 26");
         assert_eq!(port("300"), "tnc_emu_port streams = \"300\": expected a count from 1 to 26");
+    }
+
+    #[test]
+    #[ignore = "utncemud-k02: a TNC may name the engine's port it is on"]
+    fn a_tnc_may_name_the_port_it_is_on() {
+        let config =
+            parse("tnc_emu_port { id \"N7LEM-7\"; pty_path \"/dev/tnc0\"; port \"vhf\" }").unwrap();
+        assert_eq!(config.ports[0].port.as_deref(), Some("vhf"));
+        assert_eq!(
+            error("tnc_emu_port { id \"N7LEM-7\"; pty_path \"/dev/tnc0\"; port \"\" }"),
+            "tnc_emu_port port = \"\": expected a port's name"
+        );
     }
 
     #[test]

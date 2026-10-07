@@ -9,6 +9,7 @@ use std::fmt;
 use std::num::NonZeroU16;
 
 use crate::config::Streams;
+use crate::path::Path;
 use protocol::station;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +79,12 @@ pub enum Action {
         data: Vec<u8>,
     },
     AnswerAs(station::Id),
+    #[cfg_attr(not(test), expect(dead_code))]
+    Unproto {
+        src: station::Id,
+        path: Path,
+        data: Vec<u8>,
+    },
 }
 
 /// A TNC2 session with multi-stream support.
@@ -432,6 +439,11 @@ impl Session {
         vec![Action::Output(format!("*** DATA LOST from {call}\r\n").into_bytes())]
     }
 
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn on_unproto_failed(&mut self, _why: &str) -> Vec<Action> {
+        Vec::new()
+    }
+
     /// Deliver received data to the PTY.
     pub fn on_data_received(&mut self, _stream: u8, data: &[u8]) -> Vec<Action> {
         vec![Action::Output(data.to_vec())]
@@ -561,6 +573,7 @@ mod tests {
     fn converse_mode() {
         let mut s = make_session();
         s.process_input(b"ECHO OFF\r");
+        s.on_incoming(id("VK2DOT")).unwrap();
         s.process_input(b"CONV\r");
         assert_eq!(*s.mode(), Mode::Converse);
 
@@ -637,6 +650,7 @@ mod tests {
     fn paclen_is_the_longest_packet_the_tnc_sends() {
         let mut s = make_session();
         s.process_input(b"ECHO OFF\r");
+        s.on_incoming(id("VK2DOT")).unwrap();
         s.process_input(b"PACLEN 4\r");
         s.process_input(b"CONV\r");
         let sent = |data: &[u8]| Action::SendData { stream: 0, data: data.to_vec() };
@@ -652,6 +666,7 @@ mod tests {
     fn paclen_is_1_to_255_and_0_is_256() {
         let mut s = make_session();
         s.process_input(b"ECHO OFF\r");
+        s.on_incoming(id("VK2DOT")).unwrap();
         assert_eq!(collect_output(&s.process_input(b"PACLEN 256\r")), b"?Bad PACLEN: 256\r\ncmd: ");
         assert_eq!(collect_output(&s.process_input(b"PACLEN x\r")), b"?Bad PACLEN: x\r\ncmd: ");
         assert_eq!(collect_output(&s.process_input(b"PACLEN\r")), b"PACLEN 236\r\ncmd: ");
@@ -665,6 +680,55 @@ mod tests {
                 Action::SendData { stream: 0, data: data[..256].to_vec() },
                 Action::SendData { stream: 0, data: data[256..].to_vec() },
             ]
+        );
+    }
+
+    #[test]
+    #[ignore = "utncemud-k02: converse mode on a stream not connected sends UI frames to the UNPROTO path"]
+    fn converse_mode_on_a_stream_not_connected_sends_ui_frames_to_the_unproto_path() {
+        let mut s = make_session();
+        s.process_input(b"ECHO OFF\r");
+        assert_eq!(collect_output(&s.process_input(b"UNPROTO\r")), b"UNPROTO CQ\r\ncmd: ");
+        assert_eq!(
+            collect_output(&s.process_input(b"UNPROTO aprs via wide1-1,wide2-1\r")),
+            b"cmd: "
+        );
+        assert_eq!(
+            collect_output(&s.process_input(b"UNPROTO\r")),
+            b"UNPROTO APRS VIA WIDE1-1,WIDE2-1\r\ncmd: "
+        );
+        let path = Path { dst: id("APRS"), via: vec![id("WIDE1-1"), id("WIDE2-1")] };
+        s.process_input(b"PACLEN 4\r");
+        s.process_input(b"CONV\r");
+        assert_eq!(
+            s.process_input(b"hello\r"),
+            [
+                Action::Unproto { src: id("N7LEM"), path: path.clone(), data: b"hell".to_vec() },
+                Action::Unproto { src: id("N7LEM"), path: path.clone(), data: b"o\r".to_vec() },
+            ]
+        );
+        s.process_input(b"\x03MYCALL KZ2X\r");
+        s.process_input(b"TRANS\r");
+        assert_eq!(
+            s.process_input(b"abc"),
+            [Action::Unproto { src: id("KZ2X"), path, data: b"abc".to_vec() }]
+        );
+    }
+
+    #[test]
+    #[ignore = "utncemud-k02: UNPROTO must be a path, and a UI frame not sent is reported"]
+    fn unproto_must_be_a_path_and_a_ui_frame_not_sent_is_reported() {
+        let mut s = make_session();
+        s.process_input(b"ECHO OFF\r");
+        let reason = station::Id::try_from("1234567890").unwrap_err();
+        assert_eq!(
+            collect_output(&s.process_input(b"UNPROTO 1234567890\r")),
+            format!("?Bad UNPROTO: 1234567890: {reason}\r\ncmd: ").into_bytes()
+        );
+        assert_eq!(collect_output(&s.process_input(b"UNPROTO\r")), b"UNPROTO CQ\r\ncmd: ");
+        assert_eq!(
+            collect_output(&s.on_unproto_failed("there is no port named \"hf\"")),
+            b"*** UNPROTO FAILED: there is no port named \"hf\"\r\n"
         );
     }
 

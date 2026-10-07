@@ -271,6 +271,7 @@ impl Emulator {
                     }
                 }
                 Action::AnswerAs(id) => self.answer_as(&id).await,
+                Action::Unproto { .. } => {}
             }
         }
         Ok(())
