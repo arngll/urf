@@ -741,7 +741,11 @@ where it leaves nothing unacknowledged, and only then does the retry
 count start over (SDL C4.5b).  Where frames are still
 unacknowledged it sends them again from V(A), the SDL's "invoke
 retransmission", with T1 running on them, and recovery goes on
-(`TimerRecovery::on_final_response`), so a peer that answers every
+(`TimerRecovery::on_final_response`).  An RNR that answers sends
+nothing: the SDL's "I frame pops off queue" holds what retransmission
+queued while the peer is busy, and Linux's `ax25_kick` sends nothing
+to a busy peer, so the frames go again when T1's next enquiry is
+answered RR.  A peer that answers every
 enquiry and acknowledges nothing is given up on at N2; one whose
 N(R) names a frame never sent is error J, and recovery goes on.
 Giving up at N2 is error I with frames unacknowledged, U with the

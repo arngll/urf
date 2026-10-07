@@ -2862,7 +2862,6 @@ fn timer_recovery_rnr_final_sets_tx_busy() {
 /// holds them while the peer is busy, as Linux requeues them and
 /// ax25_kick sends nothing to a busy peer.  T1 runs on them.
 #[test]
-#[ignore = "ukza-831.96: a final RNR resends at once to a busy peer"]
 fn a_final_rnr_with_frames_unacknowledged_sends_nothing_to_the_busy_peer() {
     let ctx = test_ctx();
     let mut conn = default_connected();

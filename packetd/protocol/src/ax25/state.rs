@@ -2078,7 +2078,11 @@ impl TimerRecovery {
         // short of this does.  Something is not: it goes again from
         // V(A), as the SDL's "invoke retransmission", T1 runs on it,
         // and recovery goes on, so a peer that answers every enquiry
-        // and acknowledges nothing is given up on at N2.
+        // and acknowledges nothing is given up on at N2.  To a peer
+        // that answered RNR nothing goes: the SDL's "I frame pops off
+        // queue" holds what that queued while the peer is busy, as
+        // Linux's ax25_kick does, and T1's next enquiry, answered RR,
+        // is what sends it again.
         if self.inner.va() == self.inner.vs() {
             self.inner.conditions.retry_count = 0;
             let effects = WindowEffects {
@@ -2088,13 +2092,15 @@ impl TimerRecovery {
             };
             return Answered::Recovered(self.inner, effects);
         }
-        let from = self.inner.va();
-        self.inner.windows.tx.retransmit_from(
-            ctx.local_id,
-            ctx.remote_id,
-            self.inner.windows.rx.vr(),
-            from,
-        );
+        if kind != SupervisoryKind::Rnr {
+            let from = self.inner.va();
+            self.inner.windows.tx.retransmit_from(
+                ctx.local_id,
+                ctx.remote_id,
+                self.inner.windows.rx.vr(),
+                from,
+            );
+        }
         let effects = WindowEffects {
             timers: Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3),
             round_trip,
