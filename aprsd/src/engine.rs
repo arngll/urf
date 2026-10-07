@@ -1022,6 +1022,48 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "uaprsd-cnu: digipeat aliases and cross-port digipeating come from configuration"]
+    fn a_configured_alias_is_digipeated_onto_the_cross_ports() {
+        let station = crate::config::AprsConfig {
+            id: "N7LEM-9".into(),
+            ports: vec!["vhf".into(), "uhf".into()],
+            digipeat: crate::config::AprsDigipeat {
+                alias: vec![urf::types::station::Id::parse("RELAY").unwrap()],
+                cross: vec![crate::config::AprsCross {
+                    from: "vhf".into(),
+                    to: vec!["vhf".into(), "uhf".into()],
+                }],
+                ..crate::config::AprsDigipeat::default()
+            },
+            ..crate::config::AprsConfig::default()
+        };
+        let mut engine = Engine::for_service(&station, &[]);
+        let sent_on = |actions: Vec<Action>| -> Vec<String> {
+            actions
+                .into_iter()
+                .filter_map(|a| match a {
+                    Action::TransmitRf { port, .. } => Some(port),
+                    _ => None,
+                })
+                .collect()
+        };
+        let info = b"!4200.00N/07200.00W#";
+        assert_eq!(
+            sent_on(engine.process_rf_frame("W1AW", "APRS", &["RELAY".into()], info, "vhf", 1000)),
+            ["vhf", "uhf"]
+        );
+        assert_eq!(
+            sent_on(engine.process_rf_frame("W2XX", "APRS", &["relay".into()], info, "uhf", 1000)),
+            ["uhf"],
+            "a port with no cross entry digipeats onto itself"
+        );
+        assert_eq!(
+            sent_on(engine.process_rf_frame("W3XX", "APRS", &["OTHER".into()], info, "vhf", 1000)),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
     fn test_msg_gate_count_increments() {
         let config = test_config();
         let mut engine = Engine::new(config);

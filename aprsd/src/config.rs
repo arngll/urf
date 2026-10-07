@@ -88,6 +88,91 @@ mod tests {
         assert!(validate_passcode("W1AW", pc));
     }
 
+    fn aprs(block: &str) -> Result<AprsConfig, ConfigError> {
+        Daemon::parse(&format!(
+            "daemon {{ address unix \"/run/ukza/sessions.sock\" }}\n\
+             serve {{ address tcp \"127.0.0.1\" 60053 }}\n\
+             aprs {{\n    id \"N7LEM-9\"\n{block}\n}}\n"
+        ))
+        .map(|daemon| daemon.aprs)
+    }
+
+    fn id(text: &str) -> urf::types::station::Id {
+        urf::types::station::Id::parse(text).unwrap()
+    }
+
+    #[test]
+    #[ignore = "uaprsd-cnu: digipeat aliases and cross-port digipeating come from configuration"]
+    fn digipeat_aliases_and_cross_ports_are_configured() {
+        let a = aprs(
+            r#"digipeat {
+                alias "relay" "N7LEM-1"
+                alias "WIDE"
+                cross "vhf" "vhf" "uhf"
+                cross "uhf" "vhf"
+                trace "wide" hops=7
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            a.digipeat,
+            AprsDigipeat {
+                alias: vec![id("RELAY"), id("N7LEM-1"), id("WIDE")],
+                cross: vec![
+                    AprsCross { from: "vhf".into(), to: vec!["vhf".into(), "uhf".into()] },
+                    AprsCross { from: "uhf".into(), to: vec!["vhf".into()] },
+                ],
+                trace: vec![AprsPathAlias { call: "WIDE".into(), hops: 7 }],
+                flood: vec![],
+            }
+        );
+    }
+
+    #[test]
+    #[ignore = "uaprsd-cnu: a digipeat alias is a callsign, and a cross entry names its ports once"]
+    fn a_bad_digipeat_alias_or_cross_entry_is_refused() {
+        assert_eq!(
+            aprs(r#"digipeat { alias "TOOLONG1" }"#),
+            Err(ConfigError::Invalid {
+                key: "digipeat alias".into(),
+                value: "TOOLONG1".into(),
+                reason: "expected a callsign such as RELAY or N7LEM-1".into(),
+            })
+        );
+        assert_eq!(
+            aprs(r#"digipeat { alias "RELAY-16" }"#),
+            Err(ConfigError::Invalid {
+                key: "digipeat alias".into(),
+                value: "RELAY-16".into(),
+                reason: "expected a callsign such as RELAY or N7LEM-1".into(),
+            })
+        );
+        assert_eq!(
+            aprs(r#"digipeat { alias }"#),
+            Err(ConfigError::Invalid {
+                key: "digipeat alias".into(),
+                value: "".into(),
+                reason: "expected one or more callsigns".into(),
+            })
+        );
+        assert_eq!(
+            aprs(r#"digipeat { cross "vhf" }"#),
+            Err(ConfigError::Invalid {
+                key: "digipeat cross".into(),
+                value: "vhf".into(),
+                reason: "expected the port heard on and the ports to digipeat onto".into(),
+            })
+        );
+        assert_eq!(
+            aprs(r#"digipeat { cross "vhf" "uhf"; cross "vhf" "hf" }"#),
+            Err(ConfigError::Invalid {
+                key: "digipeat cross".into(),
+                value: "vhf".into(),
+                reason: "a port has one cross entry".into(),
+            })
+        );
+    }
+
     #[test]
     fn test_default_config() {
         let c = Config::default();
@@ -168,8 +253,16 @@ pub struct AprsIgate {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AprsDigipeat {
+    pub alias: Vec<urf::types::station::Id>,
+    pub cross: Vec<AprsCross>,
     pub trace: Vec<AprsPathAlias>,
     pub flood: Vec<AprsPathAlias>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AprsCross {
+    pub from: String,
+    pub to: Vec<String>,
 }
 
 /// A digipeater alias and how many hops it allows, such as WIDE 7.
