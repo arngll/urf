@@ -5,6 +5,8 @@
 
 mod config;
 mod engine;
+#[cfg_attr(not(test), expect(dead_code))]
+mod hostmode;
 mod monitor;
 mod path;
 mod pty;

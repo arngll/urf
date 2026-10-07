@@ -27,6 +27,9 @@ pub(crate) enum Error {
     Refused(String),
     #[error("the call failed: {0}")]
     Failed(String),
+    #[cfg_attr(not(test), expect(dead_code))]
+    #[error("the far end is busy: {0}")]
+    Busy(String),
     #[error("the engine closed the stream without answering")]
     Unanswered,
 }

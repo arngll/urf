@@ -37,6 +37,15 @@ pub(crate) struct Port {
     /// `MYCALL` at the TNC changes it.
     pub(crate) id: station::Id,
     pub(crate) port: Option<String>,
+    pub(crate) mode: Mode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Mode {
+    #[default]
+    Tnc2,
+    #[cfg_attr(not(test), expect(dead_code))]
+    Wa8ded,
 }
 
 /// How many channels a TNC offers: one to twenty-six, lettered A-Z.
@@ -153,7 +162,7 @@ impl Port {
             Some("") => return Err(invalid("tnc_emu_port port", "", "expected a port's name")),
             Some(name) => Some(name.to_owned()),
         };
-        Ok(Self { enabled, pty_path, streams, id, port })
+        Ok(Self { enabled, pty_path, streams, id, port, mode: Mode::default() })
     }
 }
 
@@ -188,6 +197,7 @@ mod tests {
                         streams: Streams::new(4).unwrap(),
                         id: station::Id::try_from("N7LEM-7").unwrap(),
                         port: None,
+                        mode: Mode::Tnc2,
                     },
                     Port {
                         enabled: false,
@@ -195,6 +205,7 @@ mod tests {
                         streams: Streams::default(),
                         id: station::Id::try_from("N7LEM-8").unwrap(),
                         port: None,
+                        mode: Mode::Tnc2,
                     },
                 ],
             }
@@ -241,6 +252,24 @@ mod tests {
         assert_eq!(
             error("tnc_emu_port { id \"N7LEM-7\"; pty_path \"/dev/tnc0\"; port \"\" }"),
             "tnc_emu_port port = \"\": expected a port's name"
+        );
+    }
+
+    #[test]
+    #[ignore = "utncemud-2an: a TNC's mode is TNC2 command mode or WA8DED hostmode"]
+    fn a_tnc_is_in_tnc2_command_mode_or_wa8ded_hostmode() {
+        let port = |mode: &str| {
+            parse(&format!(
+                "tnc_emu_port {{ id \"N7LEM-7\"; pty_path \"/dev/tnc0\"; mode \"{mode}\" }}"
+            ))
+            .map(|config| config.ports[0].mode)
+            .map_err(|e| e.to_string())
+        };
+        assert_eq!(port("tnc2"), Ok(Mode::Tnc2));
+        assert_eq!(port("wa8ded"), Ok(Mode::Wa8ded));
+        assert_eq!(
+            port("kiss"),
+            Err("tnc_emu_port mode = \"kiss\": expected tnc2 or wa8ded".into())
         );
     }
 
