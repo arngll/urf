@@ -489,22 +489,12 @@ fn an_iframe_supersedes_an_rr_naming_the_same_nr() {
     assert_eq!(tw.take_frames(), std::vec![make_iframe(0, 2)]);
 }
 
-/// An RR that acknowledges more than a later I-frame stands.
-#[test]
-fn an_rr_ahead_of_an_iframes_nr_stands() {
-    let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
-    tw.push(make_rr(3));
-    tw.push(make_iframe(0, 2));
-    assert_eq!(tw.take_frames(), std::vec![make_rr(3), make_iframe(0, 2)]);
-}
-
 /// An I-frame supersedes a queued RR however far that RR's N(R) lags
 /// its own.  Every queued RR was V(R) when it was pushed, and V(R) only
 /// advances while the outbox holds anything, so under a DAMA hold an RR
 /// can lag the I-frame's N(R) by more than half the modulus and still
 /// acknowledge less (ukza-831.96).
 #[test]
-#[ignore = "ukza-831.96: an RR lagging an I-frame's N(R) by more than M/2 is kept"]
 fn an_iframe_supersedes_an_rr_lagging_by_more_than_half_the_modulus() {
     let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
     tw.push(make_rr(0));

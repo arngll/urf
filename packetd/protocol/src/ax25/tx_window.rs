@@ -5,7 +5,7 @@
 //! are, with an output queue that applies S-frame suppression rules.
 //!
 //! Suppression rules on the output queue:
-//! - I-frame with N(R) supersedes any queued RR with N(R) ≤ that value
+//! - I-frame supersedes any queued RR, whose N(R) is never ahead of its own
 //! - REJ supersedes any queued RR
 //! - Later RR supersedes earlier RR
 //! - SREJ does not suppress RR
@@ -355,11 +355,14 @@ impl TransmitWindow {
 
     // -- Private suppression dispatch --
 
+    /// Every queued plain RR acknowledges no more than the I-frame:
+    /// each was V(R) when it was pushed, V(R) only advances while the
+    /// outbox holds anything, and an I-frame is built at the current
+    /// V(R).  Comparing the two N(R)s cannot tell an RR lagging by more
+    /// than half the modulus, which a DAMA hold allows, from one ahead,
+    /// and there is no RR ahead to keep (ukza-831.96).
     fn push_iframe(&mut self, frame: Frame) {
-        let nr = iframe_nr(&frame);
-        if let Some(nr) = nr {
-            self.outbox.retain(|f| !is_rr_subsumed_by(f, nr));
-        }
+        self.outbox.retain(|f| !is_plain_rr(f));
         self.outbox.push(frame);
     }
 
@@ -417,33 +420,6 @@ fn iframe_ns(frame: &Frame) -> Option<Seq> {
     match frame.control {
         super::frame::ControlField::I { ns, .. } => Some(ns),
         _ => None,
-    }
-}
-
-fn iframe_nr(frame: &Frame) -> Option<Seq> {
-    match frame.control {
-        super::frame::ControlField::I { nr, .. } => Some(nr),
-        _ => None,
-    }
-}
-
-fn is_rr_subsumed_by(frame: &Frame, nr: Seq) -> bool {
-    match frame.control {
-        // An RR response with F set answers a poll, which the I-frame
-        // does not (see `is_plain_rr`).
-        super::frame::ControlField::S {
-            poll_final: super::frame::PollFinal::Final(Final::Final),
-            ..
-        } => false,
-        super::frame::ControlField::S {
-            kind: SupervisoryKind::Rr,
-            nr: rr_nr,
-            ..
-        } => {
-            let distance = rr_nr.distance_from(nr);
-            distance == 0 || distance >= nr.modulus().value() / 2
-        }
-        _ => false,
     }
 }
 

@@ -83,7 +83,12 @@ Connected accessor methods:
 Applied by the `outbox` portion of TransmitWindow when `push()` is
 called:
 
-1. I-frame with N(R) supersedes any queued RR with N(R) ≤ that value
+1. I-frame supersedes any queued RR.  Each RR was V(R) when it was
+   pushed, V(R) only advances while the outbox holds anything, and an
+   I-frame is built at the current V(R), so no queued RR acknowledges
+   more.  The two N(R)s are not compared: under a DAMA hold an RR can
+   lag by more than half the modulus, which the half-modulus rule
+   reads as ahead (ukza-831.96)
 2. REJ supersedes any queued RR
 3. Later RR supersedes earlier RR
 4. SREJ does not suppress RR (selective retransmit coexists with acks)
