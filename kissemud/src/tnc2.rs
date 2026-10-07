@@ -60,6 +60,13 @@ pub enum Mode {
     Transparent,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Link {
+    Down,
+    Calling,
+    Up,
+}
+
 /// Actions produced by the TNC2 session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -111,7 +118,7 @@ pub struct Session {
     /// Per-stream callsign.
     stream_calls: Vec<Option<station::Id>>,
     /// Per-stream connected state.
-    stream_connected: Vec<bool>,
+    links: Vec<Link>,
     /// Line buffer for command/converse mode.
     line_buf: Vec<u8>,
     line_sent: bool,
@@ -131,7 +138,7 @@ impl Session {
             monitor: false,
             unproto_dest: Path { dst: station::Id::try_from("CQ").unwrap(), via: Vec::new() },
             stream_calls: vec![None; num],
-            stream_connected: vec![false; num],
+            links: vec![Link::Down; num],
             line_buf: Vec::new(),
             line_sent: false,
         }
@@ -212,7 +219,7 @@ impl Session {
 
     fn packet(&self, data: Vec<u8>) -> Action {
         let stream = self.current_stream;
-        if self.stream_connected[stream as usize] {
+        if self.links[stream as usize] == Link::Up {
             Action::SendData { stream, data }
         } else {
             Action::Unproto { src: self.my_id, path: self.unproto_dest.clone(), data }
@@ -236,6 +243,7 @@ impl Session {
             "MYCALL" | "MY" => return self.cmd_mycall(args),
             "DISCONNECT" | "D" => return self.cmd_disconnect(),
             "MONITOR" | "MON" => return self.cmd_monitor(args),
+            "RESET" => return self.cmd_reset(),
             "CONVERS" | "CONV" | "K" => {
                 self.mode = Mode::Converse;
                 return Vec::new();
@@ -256,7 +264,6 @@ impl Session {
             "STREAMCALL" | "SC" => self.cmd_streamcall(args),
             "STREAMSW" | "S" => self.cmd_streamsw(args),
             "STATUS" => self.cmd_status(),
-            "RESET" => self.cmd_reset(),
             "HELP" | "?" => "Commands: CONNECT DISCONNECT CONVERS TRANS MYCALL MONITOR\r\n\
                  ECHO PACLEN UNPROTO USERS STREAMCALL STREAMSW STATUS RESET\r\n"
                 .into(),
@@ -272,34 +279,43 @@ impl Session {
     }
 
     fn cmd_connect(&mut self, args: &str) -> Vec<Action> {
-        let Some(call) = args.split_whitespace().next() else {
+        let stream = self.current_stream;
+        let s = stream as usize;
+        if args.is_empty() {
             return vec![Action::Output(b"?Need callsign\r\ncmd: ".to_vec())];
+        }
+        let state = match self.links[s] {
+            Link::Down => None,
+            Link::Calling => Some("CONNECTING"),
+            Link::Up => Some("CONNECTED"),
         };
-        let dst = match station::Id::try_from(call) {
-            Ok(dst) => dst,
+        if let Some(state) = state {
+            let said =
+                format!("Link state is: {state} to {}\r\ncmd: ", shown(&self.stream_calls[s]));
+            return vec![Action::Output(said.into_bytes())];
+        }
+        let path = match Path::try_from(args) {
+            Ok(path) => path,
             Err(e) => {
                 return vec![Action::Output(
                     format!("*** BAD DEST CALL: {e}\r\ncmd: ").into_bytes(),
                 )];
             }
         };
-        self.stream_calls[self.current_stream as usize] = Some(dst);
+        self.stream_calls[s] = Some(path.dst);
+        self.links[s] = Link::Calling;
         vec![
-            Action::Output(format!("*** CONNECTING to {dst}\r\n").into_bytes()),
-            Action::Connect {
-                stream: self.current_stream,
-                path: Path { dst, via: Vec::new() },
-                user: self.my_id,
-            },
+            Action::Output(format!("*** CONNECTING to {path}\r\n").into_bytes()),
+            Action::Connect { stream, path, user: self.my_id },
         ]
     }
 
     fn cmd_disconnect(&mut self) -> Vec<Action> {
         let s = self.current_stream;
-        if !self.stream_connected[s as usize] {
+        if self.links[s as usize] == Link::Down {
             return vec![Action::Output(b"?Not connected\r\ncmd: ".to_vec())];
         }
-        self.stream_connected[s as usize] = false;
+        self.links[s as usize] = Link::Down;
         vec![
             Action::Output(b"*** DISCONNECTING\r\n".to_vec()),
             Action::Disconnect { stream: s },
@@ -326,9 +342,9 @@ impl Session {
     }
 
     pub fn on_incoming(&mut self, remote: station::Id) -> Option<(u8, Vec<Action>)> {
-        let stream = self.stream_connected.iter().position(|up| !up)?;
+        let stream = self.links.iter().position(|&link| link == Link::Down)?;
         self.stream_calls[stream] = Some(remote);
-        self.stream_connected[stream] = true;
+        self.links[stream] = Link::Up;
         let said = format!("*** CONNECTED to {remote}\r\n");
         Some((stream as u8, vec![Action::Output(said.into_bytes())]))
     }
@@ -417,24 +433,34 @@ impl Session {
         let mut out = String::new();
         for i in 0..self.num_streams as usize {
             let ch = (b'A' + i as u8) as char;
-            let state = if self.stream_connected[i] { "CONNECTED" } else { "DISCONNECTED" };
+            let state = match self.links[i] {
+                Link::Down => "DISCONNECTED",
+                Link::Calling => "CONNECTING",
+                Link::Up => "CONNECTED",
+            };
             out.push_str(&format!("{}: {} {}\r\n", ch, state, shown(&self.stream_calls[i])));
         }
         out
     }
 
-    fn cmd_reset(&mut self) -> String {
-        for i in 0..self.num_streams as usize {
-            self.stream_connected[i] = false;
-            self.stream_calls[i] = None;
+    fn cmd_reset(&mut self) -> Vec<Action> {
+        let mut actions = Vec::new();
+        for (stream, link) in self.links.iter_mut().enumerate() {
+            if *link != Link::Down {
+                actions.push(Action::Disconnect { stream: stream as u8 });
+            }
+            *link = Link::Down;
         }
-        "TNC reset\r\n".into()
+        self.stream_calls.fill(None);
+        actions.push(Action::Output(b"TNC reset\r\ncmd: ".to_vec()));
+        actions
     }
 
     /// Notify the session that a connection was established.
     pub fn on_connected(&mut self, stream: u8) -> Vec<Action> {
-        if (stream as usize) < self.stream_connected.len() {
-            self.stream_connected[stream as usize] = true;
+        match self.links.get_mut(stream as usize) {
+            Some(link) if *link == Link::Calling => *link = Link::Up,
+            _ => return vec![Action::Disconnect { stream }],
         }
         let call = self.stream_calls.get(stream as usize).map_or_else(String::new, shown);
         vec![Action::Output(format!("*** CONNECTED to {call}\r\n").into_bytes())]
@@ -442,8 +468,8 @@ impl Session {
 
     /// Notify the session that a connection was disconnected.
     pub fn on_disconnected(&mut self, stream: u8) -> Vec<Action> {
-        if (stream as usize) < self.stream_connected.len() {
-            self.stream_connected[stream as usize] = false;
+        if let Some(link) = self.links.get_mut(stream as usize) {
+            *link = Link::Down;
         }
         let mut actions = vec![Action::Output(b"*** DISCONNECTED\r\n".to_vec())];
         if self.mode == Mode::Converse {
@@ -484,9 +510,12 @@ impl Session {
         vec![Action::Output(format!("*** MONITOR FAILED: {why}\r\n").into_bytes())]
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
-    pub fn on_connect_failed(&mut self, _stream: u8, _failure: &engine::Error) -> Vec<Action> {
-        Vec::new()
+    pub fn on_connect_failed(&mut self, stream: u8, failure: &engine::Error) -> Vec<Action> {
+        match self.links.get_mut(stream as usize) {
+            Some(link) if *link == Link::Calling => *link = Link::Down,
+            _ => return Vec::new(),
+        }
+        vec![Action::Output(format!("*** CONNECT FAILED: {failure}\r\ncmd: ").into_bytes())]
     }
 
     pub fn on_unproto_failed(&mut self, why: &str) -> Vec<Action> {
@@ -589,7 +618,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "utncemud-2an: a call is to a path, so a bad callsign is named"]
     fn connect_to_a_bad_callsign_is_refused_at_the_prompt() {
         let mut s = make_session();
         s.process_input(b"ECHO OFF\r");
@@ -604,7 +632,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "utncemud-2an: a call goes through the digipeaters given, VIA optional"]
     fn a_call_goes_through_the_digipeaters_given() {
         let mut s = make_session();
         s.process_input(b"ECHO OFF\r");
@@ -622,7 +649,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "utncemud-2an: a call that fails is reported, and frees its stream"]
     fn a_call_that_fails_is_reported_and_frees_its_stream() {
         let mut s = Session::new(id("N7LEM"), Streams::new(2).unwrap());
         s.process_input(b"ECHO OFF\r");
@@ -639,7 +665,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "utncemud-2an: a call being placed holds its stream, and one hung up before it is up is hung up"]
     fn a_call_being_placed_holds_its_stream() {
         let mut s = Session::new(id("N7LEM"), Streams::new(2).unwrap());
         s.process_input(b"ECHO OFF\r");
@@ -649,6 +674,10 @@ mod tests {
         assert_eq!(
             collect_output(&s.process_input(b"STATUS\r")),
             b"A: CONNECTING W1AW\r\nB: CONNECTED KZ2X\r\ncmd: "
+        );
+        assert_eq!(
+            collect_output(&s.process_input(b"C KZ2X\r")),
+            b"Link state is: CONNECTING to W1AW\r\ncmd: "
         );
         assert_eq!(
             s.process_input(b"D\r"),
@@ -846,6 +875,23 @@ mod tests {
     }
 
     #[test]
+    fn reset_hangs_up_every_stream() {
+        let mut s = Session::new(id("N7LEM"), Streams::new(3).unwrap());
+        s.process_input(b"ECHO OFF\r");
+        s.process_input(b"C W1AW\r");
+        s.on_incoming(id("KZ2X")).unwrap();
+        assert_eq!(
+            s.process_input(b"RESET\r"),
+            [
+                Action::Disconnect { stream: 0 },
+                Action::Disconnect { stream: 1 },
+                Action::Output(b"TNC reset\r\ncmd: ".to_vec()),
+            ]
+        );
+        assert_eq!(s.on_connected(0), [Action::Disconnect { stream: 0 }]);
+    }
+
+    #[test]
     fn echo_toggle() {
         let mut s = make_session();
         s.process_input(b"ECHO OFF\r");
@@ -913,7 +959,7 @@ mod tests {
     #[test]
     fn on_connected() {
         let mut s = make_session();
-        s.stream_calls[0] = Some(id("VK2DOT"));
+        s.process_input(b"C VK2DOT\r");
         let actions = s.on_connected(0);
         let output = collect_output(&actions);
         assert!(String::from_utf8_lossy(&output).contains("CONNECTED"));
@@ -922,7 +968,7 @@ mod tests {
     #[test]
     fn on_disconnected_returns_to_command() {
         let mut s = make_session();
-        s.stream_connected[0] = true;
+        s.links[0] = Link::Up;
         s.mode = Mode::Converse;
         let actions = s.on_disconnected(0);
         assert_eq!(*s.mode(), Mode::Command);

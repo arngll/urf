@@ -108,19 +108,19 @@ pub(crate) struct Circuit {
     pub(crate) events: ReceiverStream<Event>,
 }
 
-/// Place a call from `from` to `dst` over AX.25, on `port` or else
+/// Place a call from `from` along `path` over AX.25, on `port` or else
 /// on whichever port the engine chooses.
 pub(crate) async fn call(
     client: &mut PacketClient<Channel>,
     port: Option<&str>,
     from: &station::Id,
-    dst: &station::Id,
+    path: &Path,
 ) -> Result<Circuit, Error> {
     let (to_engine, from_us) = mpsc::channel(QUEUE);
     let endpoint = endpoint::Endpoint::Ax25(Ax25Endpoint {
-        dst: Some(wire(dst)),
+        dst: Some(wire(&path.dst)),
         src: Some(wire(from)),
-        via: Vec::new(),
+        via: path.via.iter().map(wire).collect(),
         port: port.map(str::to_owned),
     });
     to_engine

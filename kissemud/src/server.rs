@@ -116,6 +116,7 @@ async fn tnc_emu_loop(
     let mut client = engine::dial(&engine).await?;
     let (arriving, mut arrivals) = mpsc::channel(4);
     let (hearing, mut heard) = mpsc::channel(QUEUE);
+    let (placing, mut placed) = mpsc::channel(4);
     let port = config.port.as_deref();
     let answering = match answer_as(&mut client, &engine, port, &config.id, arriving.clone()).await
     {
@@ -135,6 +136,7 @@ async fn tnc_emu_loop(
         answering,
         hearing,
         monitoring: None,
+        placing,
         my_id: config.id,
         uplinks: HashMap::new(),
         events: StreamMap::new(),
@@ -187,6 +189,21 @@ async fn tnc_emu_loop(
                 }
             }
 
+            Some((stream, call)) = placed.recv() => {
+                let actions = match call {
+                    Ok(circuit) => {
+                        info!("TNC emu: stream {stream} connected to {}", circuit.remote);
+                        emulator.take(stream, circuit);
+                        emulator.session.on_connected(stream)
+                    }
+                    Err(e) => {
+                        info!("TNC emu: stream {stream}: the call failed: {e}");
+                        emulator.session.on_connect_failed(stream, &e)
+                    }
+                };
+                emulator.dispatch(actions).await?;
+            }
+
             Some(raw) = heard.recv() => {
                 match monitor::Frame::decode(&raw) {
                     Ok(frame) => {
@@ -232,6 +249,7 @@ struct Emulator {
     arriving: mpsc::Sender<Circuit>,
     answering: Option<Answering>,
     hearing: mpsc::Sender<Vec<u8>>,
+    placing: mpsc::Sender<(u8, Result<Circuit, engine::Error>)>,
     monitoring: Option<tokio::task::JoinHandle<()>>,
     my_id: station::Id,
     uplinks: HashMap<u8, Uplink>,
@@ -306,19 +324,14 @@ impl Emulator {
                     self.pty_write(&data).await?;
                 }
                 Action::Connect { stream, path, user } => {
-                    let dst = path.dst;
-                    debug!("TNC emu: stream {stream} connecting to {dst}");
-                    match engine::call(&mut self.client, self.port.as_deref(), &user, &dst).await {
-                        Ok(circuit) => {
-                            self.take(stream, circuit);
-                            let actions = self.session.on_connected(stream);
-                            Box::pin(self.dispatch(actions)).await?;
-                        }
-                        Err(e) => {
-                            let msg = format!("*** CONNECT FAILED: {e}\r\ncmd: ");
-                            self.pty_write(msg.as_bytes()).await?;
-                        }
-                    }
+                    debug!("TNC emu: stream {stream} connecting to {path}");
+                    let mut client = self.client.clone();
+                    let port = self.port.clone();
+                    let placing = self.placing.clone();
+                    tokio::spawn(async move {
+                        let call = engine::call(&mut client, port.as_deref(), &user, &path).await;
+                        let _ = placing.send((stream, call)).await;
+                    });
                 }
                 Action::Disconnect { stream } => {
                     self.events.remove(&stream);
