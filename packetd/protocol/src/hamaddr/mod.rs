@@ -6,6 +6,4 @@
 //!
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
-pub(crate) mod ham_addr;
-pub(crate) mod ham_char;
-pub use ham_addr::{Error, HamAddr, Kind};
+pub use urf::types::arngll::{HamAddr, HamAddrError as Error, Kind};

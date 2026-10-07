@@ -26,8 +26,13 @@ pub enum Error {
     BadChar(char),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Address(String);
+mod ham_addr;
+mod ham_char;
+
+pub use ham_addr::{Error as HamAddrError, HamAddr, Kind};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Address(HamAddr);
 
 impl Address {
     pub fn parse(s: &str) -> Result<Self, Error> {
@@ -46,7 +51,11 @@ impl Address {
         if folded.len() > MAX_CHARS {
             return Err(Error::TooLong(folded));
         }
-        Ok(Self(folded))
+        HamAddr::try_from_callsign(&folded).map(Self).map_err(|_| Error::TooLong(folded))
+    }
+
+    pub fn ham_addr(self) -> HamAddr {
+        self.0
     }
 }
 
@@ -58,7 +67,25 @@ pub enum Direction {
 
 impl fmt::Display for Address {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.0.to_callsign())
+    }
+}
+
+impl fmt::Debug for Address {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Address").field(&self.0.to_callsign()).finish()
+    }
+}
+
+impl PartialOrd for Address {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Address {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0.to_callsign().cmp(&other.0.to_callsign())
     }
 }
 

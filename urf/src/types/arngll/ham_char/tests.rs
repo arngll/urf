@@ -111,11 +111,7 @@ fn a_nul_with_a_character_after_it_is_no_chunk() {
     // ['A', NUL, 'E'], one character long by len(), two by
     // Display, and a station by HamAddr::parse (ukza-1nl.12).
     assert_eq!(Chunk::try_from(1605), Err(InvalidChunk));
-    assert_eq!(
-        Chunk::try_from(1600).map(Chunk::len),
-        Ok(1),
-        "'A' padded with two NULs"
-    );
+    assert_eq!(Chunk::try_from(1600).map(Chunk::len), Ok(1), "'A' padded with two NULs");
     assert_eq!(Chunk::try_from(1640 + 5).map(Chunk::len), Ok(3), "'ABE'");
 }
 
@@ -253,13 +249,9 @@ fn chunk_len_one() {
 
 #[test]
 fn chunk_display_renders_characters_without_nul_padding() {
-    for (encoded, expected) in [
-        (0x5CAC, "N6D"),
-        (0x70F8, "RC"),
-        (0x0640, "A"),
-        (0x0000, ""),
-        (0xED57, "/-^"),
-    ] {
+    for (encoded, expected) in
+        [(0x5CAC, "N6D"), (0x70F8, "RC"), (0x0640, "A"), (0x0000, ""), (0xED57, "/-^")]
+    {
         let chunk = Chunk::try_from(encoded).unwrap();
         assert_eq!(format!("{chunk}"), expected, "chunk {encoded:04X}");
     }

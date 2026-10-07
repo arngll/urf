@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: ISC
+
 //! ARNCE base-40 character set and chunk encoding.
 //!
 //! Each callsign character maps to an index 0–39.  Three characters
@@ -58,11 +60,7 @@ impl HamChar {
 
 impl fmt::Debug for HamChar {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.is_nul() {
-            f.write_str("NUL")
-        } else {
-            write!(f, "'{}'", self.to_ascii() as char)
-        }
+        if self.is_nul() { f.write_str("NUL") } else { write!(f, "'{}'", self.to_ascii() as char) }
     }
 }
 
@@ -127,11 +125,7 @@ impl TryFrom<u16> for Chunk {
 
 impl fmt::Debug for Chunk {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "Chunk({:?}, {:?}, {:?})",
-            self.0[0], self.0[1], self.0[2]
-        )
+        write!(f, "Chunk({:?}, {:?}, {:?})", self.0[0], self.0[1], self.0[2])
     }
 }
 

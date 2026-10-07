@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: ISC
+
 //! ARNCE-encoded amateur radio addresses.
 //!
 //! A `HamAddr` encodes a callsign as 1–4 big-endian u16 chunks, stored in
@@ -9,12 +11,7 @@
 
 use std::fmt;
 
-use winnow::combinator::{eof, repeat, terminated};
-use winnow::error::ParserError;
-use winnow::prelude::*;
-
-use crate::hamaddr::ham_char::{Chunk, HamChar};
-use crate::wire::{self, Input};
+use super::ham_char::{Chunk, HamChar};
 
 // ---------------------------------------------------------------------------
 // Error
@@ -40,20 +37,6 @@ pub enum Error {
     /// first chunk.
     #[error("reserved HAM-64 address {0:04X}-...")]
     Reserved(u16),
-}
-
-impl<'a> ParserError<Input<'a>> for Error {
-    type Inner = Self;
-
-    /// Reached only where the bytes are not two, four, six or eight:
-    /// none, an odd one over, or more than eight.  They are this many.
-    fn from_input(input: &Input<'a>) -> Self {
-        Self::InvalidLength(wire::whole(input))
-    }
-
-    fn into_inner(self) -> Result<Self, Self> {
-        Ok(self)
-    }
 }
 
 /// What a HAM-64 address is, by its first chunk (ARNCE, special
@@ -158,18 +141,11 @@ impl HamAddr {
     /// address, a temporary short address and the reserved forms are
     /// refused, as the specification says a receiver must.
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
-        Self::parser(&mut Input::new(bytes))
-    }
-
-    /// One to four chunks, the whole input, as an address of the kinds
-    /// this link layer takes.
-    fn parser(input: &mut Input<'_>) -> Result<Self, Error> {
-        let chunks: Vec<[u8; 2]> =
-            terminated(repeat(1..=4, wire::array::<2, _>), eof).parse_next(input)?;
-        let mut octets = [0u8; 8];
-        for (slot, byte) in octets.iter_mut().zip(chunks.iter().flatten()) {
-            *slot = *byte;
+        if !matches!(bytes.len(), 2 | 4 | 6 | 8) {
+            return Err(Error::InvalidLength(bytes.len()));
         }
+        let mut octets = [0u8; 8];
+        octets[..bytes.len()].copy_from_slice(bytes);
         let address = Self(octets);
         match address.kind() {
             Kind::Station | Kind::Broadcast | Kind::Ipv6Multicast | Kind::Ipv4Multicast => {
