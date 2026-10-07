@@ -367,7 +367,7 @@ with adaptive traffic shaping:
 - `flush()` sends the buffer contents as one or more AX.25 data
   packets, segmented by paclen.
 - A timer auto-flushes after a configurable delay if no explicit
-  flush occurs (`station.radio_hold`, 20 ms unless the station says,
+  flush occurs (`station.max_data_wait`, 20 ms unless the station says,
   counted from the first byte held); a full paclen goes at once, and
   a switch of mode sends what is held ahead of the change.
 

@@ -474,7 +474,7 @@ async fn station(
             app_modes,
             sessions,
             node_id: me,
-            radio_hold: config.station.radio_hold,
+            max_data_wait: config.station.max_data_wait,
         },
         auth,
         messages.clone(),

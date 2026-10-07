@@ -34,7 +34,7 @@ pub(crate) struct Answered {
 /// the node, the BBS, chat, or an external program, as the
 /// destination callsign decided.
 pub(crate) async fn handle_radio_session(machinery: session::mode::Machinery, answered: Answered) {
-    let session::mode::Machinery { maker, app_modes, sessions, node_id, radio_hold, .. } =
+    let session::mode::Machinery { maker, app_modes, sessions, node_id, max_data_wait, .. } =
         machinery;
     let Answered { key: session_key, remote, circuit, protocol, local_echo, initial, proven } =
         answered;
@@ -43,7 +43,7 @@ pub(crate) async fn handle_radio_session(machinery: session::mode::Machinery, an
     // Spawn TTY with radio network handle.
     let (sender, reader) = circuit.split();
     let terminal = matches!(protocol, Protocol::Telnet | Protocol::Ssh);
-    let hold = if terminal { std::time::Duration::ZERO } else { radio_hold };
+    let hold = if terminal { std::time::Duration::ZERO } else { max_data_wait };
     let network = io::RadioNetworkHandle::new(sender.clone(), state.paclen.clone(), hold);
     let echo = (terminal && !local_echo).then_some(tty::EchoPolicy::Character);
     let mode =
@@ -182,7 +182,7 @@ mod tests {
                     app_modes: _ts.app_modes(),
                     sessions: _ts.sessions.clone(),
                     node_id: id("VK2DOT"),
-                    radio_hold: std::time::Duration::ZERO,
+                    max_data_wait: std::time::Duration::ZERO,
                 },
                 Answered {
                     key,

@@ -189,8 +189,8 @@ fn parse_station_stanza(doc: &KdlDocument) -> Result<config::StationConfig, Conf
     cfg.ctext = kdl_str(doc, "ctext")?.filter(|text| !text.is_empty());
     set_str!(doc, cfg, info);
     set_str!(doc, cfg, locator);
-    if let Some(hold) = kdl_duration(doc, "radio_hold")? {
-        cfg.radio_hold = hold;
+    if let Some(hold) = kdl_duration(doc, "max_data_wait")? {
+        cfg.max_data_wait = hold;
     }
     Ok(cfg)
 }

@@ -215,7 +215,7 @@ static STATION_STANZA: Section = Section {
         with("position", Type::Value, values(2)),
         key("storage", Type::Value),
         owned(key("password_hash", Type::Block(&PASSWORD_HASH)), Owner::Node),
-        owned(key("radio_hold", Type::Value), Owner::Node),
+        owned(key("max_data_wait", Type::Value), Owner::Node),
     ],
 };
 

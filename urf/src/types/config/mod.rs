@@ -338,7 +338,7 @@ pub struct StationConfig {
     pub locator: String,
     pub position: Option<Position>,
     pub password_hash: argon2::Params,
-    pub radio_hold: std::time::Duration,
+    pub max_data_wait: std::time::Duration,
 }
 
 impl StationConfig {
@@ -350,7 +350,7 @@ impl StationConfig {
             locator: String::new(),
             position: None,
             password_hash: argon2::Params::DEFAULT,
-            radio_hold: std::time::Duration::from_millis(20),
+            max_data_wait: std::time::Duration::from_millis(20),
         }
     }
 }

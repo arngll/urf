@@ -398,7 +398,7 @@ pub struct Machinery {
     pub app_modes: Arc<AppModes>,
     pub sessions: urf::sessions::Sessions,
     pub node_id: station::Id,
-    pub radio_hold: std::time::Duration,
+    pub max_data_wait: std::time::Duration,
 }
 
 /// What a mail session needs of the station.

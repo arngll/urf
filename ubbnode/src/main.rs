@@ -280,7 +280,7 @@ fn wire(sc: &Arc<station::Config>, cancel: &CancellationToken) -> anyhow::Result
             app_modes: app_modes.clone(),
             sessions: sessions.clone(),
             node_id: my_id,
-            radio_hold: sc.station.radio_hold,
+            max_data_wait: sc.station.max_data_wait,
         },
         auth.clone(),
         stores.messages.clone(),

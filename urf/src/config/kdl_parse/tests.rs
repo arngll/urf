@@ -239,22 +239,22 @@ station {
             locator: "FN20xx".into(),
             position: None,
             password_hash: crate::identity::Params::DEFAULT,
-            radio_hold: std::time::Duration::from_millis(20),
+            max_data_wait: std::time::Duration::from_millis(20),
         }
     );
     assert_eq!(cfg.storage.sqlite_data_dir, std::path::Path::new("/var/lib/noded"));
 }
 
 #[test]
-fn radio_output_waits_as_long_as_radio_hold_says_and_20ms_unless_it_says() {
+fn radio_output_waits_as_long_as_max_data_wait_says_and_20ms_unless_it_says() {
     let parsed = |line: &str| {
         let doc: KdlDocument =
             format!("station {{\n    id \"N7LEM\"\n    {line}\n}}\n").parse().unwrap();
-        parse_station_config(&doc).map(|cfg| cfg.station.radio_hold)
+        parse_station_config(&doc).map(|cfg| cfg.station.max_data_wait)
     };
     assert_eq!(parsed("").unwrap(), std::time::Duration::from_millis(20));
-    assert_eq!(parsed("radio_hold \"50ms\"").unwrap(), std::time::Duration::from_millis(50));
-    assert_eq!(parsed("radio_hold 0").unwrap(), std::time::Duration::ZERO);
+    assert_eq!(parsed("max_data_wait \"50ms\"").unwrap(), std::time::Duration::from_millis(50));
+    assert_eq!(parsed("max_data_wait 0").unwrap(), std::time::Duration::ZERO);
 }
 
 #[test]

@@ -166,7 +166,7 @@ fn station_stanza(cfg: &station::Config) -> KdlNode {
             integer("lanes", params.p_cost()),
         ],
     ));
-    children.push(duration("radio_hold", station.radio_hold));
+    children.push(duration("max_data_wait", station.max_data_wait));
     block("station", children)
 }
 
