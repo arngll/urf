@@ -22,11 +22,11 @@ use tokio::sync::mpsc;
 
 use lru::LruCache;
 
-use crate::command::definitions::{Definitions, Diagnostic, Invocation, ValueType};
-use crate::command::eval::{Bound, Reads, Signature};
 use crate::chat::message::{Message, MessageBody, Topic};
 use crate::chat::protocol::{self, Ending, Frame, FrameType, LinkMessage, Outbound};
 use crate::chat::types::*;
+use crate::command::definitions::{Definitions, Diagnostic, Invocation, ValueType};
+use crate::command::eval::{Bound, Reads, Signature};
 use urf::types::config::services::Address;
 use urf::types::netrom;
 use urf::types::station;
@@ -1041,10 +1041,9 @@ impl Engine {
             return;
         };
         let Some(other) = known.other_link(heard_on) else { return };
-        let later = known
-            .refs
-            .keys()
-            .fold(heard_on, |later, link| if self.edge(*link) > self.edge(later) { *link } else { later });
+        let later = known.refs.keys().fold(heard_on, |later, link| {
+            if self.edge(*link) > self.edge(later) { *link } else { later }
+        });
         if later == heard_on {
             let why = format!(
                 "Link closed: {heard_of} is already known to {} through {}.",
@@ -2329,7 +2328,10 @@ mod tests {
 
         assert_eq!(
             drain(&mut rx0),
-            vec![line("Link refused: VK2DOT is already known to N7LEM."), Outbound::Close(Ending::Refused)]
+            vec![
+                line("Link refused: VK2DOT is already known to N7LEM."),
+                Outbound::Close(Ending::Refused)
+            ]
         );
         assert_eq!(drain(&mut rx1), vec![]);
         assert_eq!(engine.links[0].life, Life::Idle(Idle));
@@ -2349,7 +2351,10 @@ mod tests {
         engine.link_message_received(LinkId(0), LinkMessage::Handshake("hello".to_string()));
         assert_eq!(
             drain(&mut rx),
-            vec![line("Unexpected line on a chat link; disconnecting."), Outbound::Close(Ending::Refused)]
+            vec![
+                line("Unexpected line on a chat link; disconnecting."),
+                Outbound::Close(Ending::Refused)
+            ]
         );
         assert_eq!(engine.links[0].life, Life::Idle(Idle));
     }
