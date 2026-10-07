@@ -373,6 +373,10 @@ impl Session {
         actions
     }
 
+    pub fn on_lost(&mut self, _stream: u8) -> Vec<Action> {
+        Vec::new()
+    }
+
     /// Deliver received data to the PTY.
     pub fn on_data_received(&mut self, _stream: u8, data: &[u8]) -> Vec<Action> {
         vec![Action::Output(data.to_vec())]
@@ -619,6 +623,15 @@ mod tests {
         assert_eq!(*s.mode(), Mode::Command);
         let output = collect_output(&actions);
         assert!(String::from_utf8_lossy(&output).contains("DISCONNECTED"));
+    }
+
+    #[test]
+    #[ignore = "utncemud-ste: data the engine lost is shown at the TNC, with who sent it"]
+    fn data_the_engine_lost_is_shown_with_who_sent_it() {
+        let mut s = make_session();
+        s.process_input(b"ECHO OFF\r");
+        let (stream, _) = s.on_incoming(id("W1AW")).unwrap();
+        assert_eq!(collect_output(&s.on_lost(stream)), b"*** DATA LOST from W1AW\r\n");
     }
 
     #[test]

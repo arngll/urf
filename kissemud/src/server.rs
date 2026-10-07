@@ -185,6 +185,10 @@ async fn tnc_emu_loop(
                         info!("TNC stream {stream}: link reset {reset}");
                         Vec::new()
                     }
+                    Event::Lost(why) => {
+                        info!("TNC stream {stream}: data lost, {why}");
+                        emulator.session.on_lost(stream)
+                    }
                     Event::Closed(why) => {
                         info!("TNC stream {stream}: closed: {why}");
                         emulator.uplinks.remove(&stream);

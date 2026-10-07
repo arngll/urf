@@ -52,10 +52,12 @@ pub(crate) async fn dial(address: &str) -> Result<PacketClient<Channel>, tonic::
 }
 
 /// What a circuit says, once it is up.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Event {
     Data(Vec<u8>),
     Reset(String),
+    #[cfg_attr(not(test), expect(dead_code))]
+    Lost(String),
     Closed(String),
 }
 
@@ -188,23 +190,8 @@ async fn established(
     let (events_tx, events) = mpsc::channel(QUEUE);
     tokio::spawn(async move {
         loop {
-            let event = match stream.message().await {
-                Ok(Some(FromEngine { message: Some(from_engine::Message::Data(data)) })) => {
-                    Event::Data(data)
-                }
-                Ok(Some(FromEngine { message: Some(from_engine::Message::Reset(r)) })) => {
-                    Event::Reset(r.detail)
-                }
-                Ok(Some(FromEngine { message: Some(from_engine::Message::Close(c)) })) => {
-                    let reason = packet_api::CloseReason::try_from(c.reason).map_or_else(
-                        |_| format!("reason {}", c.reason),
-                        |r| r.as_str_name().to_owned(),
-                    );
-                    Event::Closed(format!("{reason} {}", c.detail).trim().to_owned())
-                }
-                Ok(Some(_)) => continue,
-                Ok(None) => Event::Closed("the engine ended the stream".into()),
-                Err(e) => Event::Closed(format!("the stream broke: {e}")),
+            let Some(event) = event_of(stream.message().await) else {
+                continue;
             };
             let over = matches!(event, Event::Closed(_));
             if events_tx.send(event).await.is_err() || over {
@@ -213,6 +200,25 @@ async fn established(
         }
     });
     Ok(Circuit { remote, up, events: ReceiverStream::new(events) })
+}
+
+fn event_of(message: Result<Option<FromEngine>, tonic::Status>) -> Option<Event> {
+    Some(match message {
+        Ok(Some(FromEngine { message: Some(from_engine::Message::Data(data)) })) => {
+            Event::Data(data)
+        }
+        Ok(Some(FromEngine { message: Some(from_engine::Message::Reset(r)) })) => {
+            Event::Reset(r.detail)
+        }
+        Ok(Some(FromEngine { message: Some(from_engine::Message::Close(c)) })) => {
+            let reason = packet_api::CloseReason::try_from(c.reason)
+                .map_or_else(|_| format!("reason {}", c.reason), |r| r.as_str_name().to_owned());
+            Event::Closed(format!("{reason} {}", c.detail).trim().to_owned())
+        }
+        Ok(Some(_)) => return None,
+        Ok(None) => Event::Closed("the engine ended the stream".into()),
+        Err(e) => Event::Closed(format!("the stream broke: {e}")),
+    })
 }
 
 fn wire(id: &station::Id) -> Station {
@@ -236,5 +242,53 @@ impl fmt::Debug for Uplink {
             Self::Placed(_) => "a placed call",
             Self::Taken(_) => "a taken call",
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "utncemud-ste: data the engine lost is an event, with its reason"]
+    fn data_the_engine_lost_is_an_event() {
+        let loss = packet_api::Loss {
+            reason: packet_api::LossReason::Reassembly.into(),
+            detail: "segments that do not make a whole".into(),
+        };
+        assert_eq!(
+            event_of(Ok(Some(FromEngine { message: Some(from_engine::Message::Loss(loss)) }))),
+            Some(Event::Lost("LOSS_REASON_REASSEMBLY segments that do not make a whole".into()))
+        );
+        let bare = packet_api::Loss { reason: 99, detail: String::new() };
+        assert_eq!(
+            event_of(Ok(Some(FromEngine { message: Some(from_engine::Message::Loss(bare)) }))),
+            Some(Event::Lost("reason 99".into()))
+        );
+    }
+
+    #[test]
+    fn a_circuit_says_its_data_its_resets_and_its_close() {
+        let said = |message| event_of(Ok(Some(FromEngine { message: Some(message) })));
+        assert_eq!(
+            said(from_engine::Message::Data(b"hi\r".to_vec())),
+            Some(Event::Data(b"hi\r".to_vec()))
+        );
+        assert_eq!(
+            said(from_engine::Message::Reset(packet_api::Reset {
+                reason: 1,
+                detail: "SABM".into()
+            })),
+            Some(Event::Reset("SABM".into()))
+        );
+        assert_eq!(
+            said(from_engine::Message::Close(packet_api::Close {
+                reason: 1,
+                detail: String::new()
+            })),
+            Some(Event::Closed("CLOSE_REASON_NORMAL".into()))
+        );
+        assert_eq!(event_of(Ok(None)), Some(Event::Closed("the engine ended the stream".into())));
+        assert_eq!(event_of(Ok(Some(FromEngine { message: None }))), None);
     }
 }
