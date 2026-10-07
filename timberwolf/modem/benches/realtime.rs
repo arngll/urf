@@ -58,6 +58,7 @@ enum Receiver {
     Afsk(receive::Afsk),
     G3ruh(Box<receive::G3ruh>),
     Psk(Box<receive::Psk>),
+    Differential(Box<receive::Differential>),
 }
 
 impl Receiver {
@@ -84,6 +85,17 @@ impl Receiver {
                 coding,
                 framings,
             ))),
+            Modulation::Differential {
+                map,
+                symbol_rate,
+                rrc_alpha,
+            } => Self::Differential(Box::new(receive::Differential::new(
+                map,
+                symbol_rate,
+                SAMPLE_RATE,
+                rrc_alpha,
+                framings,
+            ))),
         }
     }
 
@@ -99,6 +111,9 @@ impl Receiver {
             (Self::Psk(rx), Signal::Iq(samples)) => {
                 samples.chunks(CHUNK).flat_map(|c| rx.process(c)).collect()
             }
+            (Self::Differential(rx), Signal::Iq(samples)) => {
+                samples.chunks(CHUNK).flat_map(|c| rx.process(c)).collect()
+            }
             _ => unreachable!("the transmitter and receiver of one modulation share a domain"),
         }
     }
@@ -108,15 +123,14 @@ impl Receiver {
 /// until there is at least a second of it.
 fn transmission(modulation: Modulation, framings: &[Framing]) -> Signal {
     let mut tx = Tx::new(modulation, SAMPLE_RATE);
-    let rate = modulation.bit_rate();
     let mut bursts = framings.iter().map(|&framing| {
         let frames: Vec<Vec<bool>> = (0..4)
             .map(|index| framing::frame(&payload(index), framing).expect("the frame encodes"))
             .collect();
         let bits = framing::burst(
-            &framing::preamble(framing, rate, None),
+            &framing::preamble(framing, modulation, None),
             &frames,
-            &framing::tail(framing, rate, None),
+            &framing::tail(framing, modulation, None),
         );
         tx.burst(&bits, framing)
     });
