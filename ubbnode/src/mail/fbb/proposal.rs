@@ -656,5 +656,8 @@ mod tests {
     }
 }
 
+#[cfg(kani)]
+mod proofs;
+
 #[cfg(test)]
 mod properties;
