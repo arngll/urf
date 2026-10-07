@@ -226,7 +226,7 @@ fn run(ops: &[(Op, bool)]) -> Result<(), TestCaseError> {
     let node = station::Id::parse("N7LEM").unwrap();
     let mut session = Session::new(node, false);
     let mut model = Model { mode: Mode::Command, transaction: None, login: None };
-    prop_assert_eq!(session.on_connect(), vec![reply("220 N7LEM noded SMTP Service Ready")]);
+    prop_assert_eq!(session.on_connect(), vec![reply("220 N7LEM ubb SMTP Service Ready")]);
     for (op, proves) in ops {
         let mut said = session.process_line(&line(op));
         if let Some(Response::VerifyAuth { operator, .. }) = said.last() {

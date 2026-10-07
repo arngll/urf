@@ -48,7 +48,7 @@ fn delivery(
 }
 
 fn r_lined(body: &str) -> String {
-    format!("R:700101/0000Z 1@KZ2X noded{}\r\n\r\n{body}", env!("CARGO_PKG_VERSION"))
+    format!("R:700101/0000Z 1@KZ2X ubb{}\r\n\r\n{body}", env!("CARGO_PKG_VERSION"))
 }
 
 fn ts(secs: i64) -> Timestamp {
@@ -256,7 +256,7 @@ fn a_forwarded_body_starts_with_this_bbss_r_line_and_its_size_counts_it() {
 
     let queue = engine.build_tx_queue(&id("W1AW"), &store).unwrap();
     let body = format!(
-        "R:260926/1432Z 1@AB8PA.MI.USA.NA noded{}\r\n\r\nHello\n",
+        "R:260926/1432Z 1@AB8PA.MI.USA.NA ubb{}\r\n\r\nHello\n",
         env!("CARGO_PKG_VERSION")
     );
     assert_eq!(String::from_utf8(queue[0].body.clone()).unwrap(), body);
@@ -349,10 +349,10 @@ fn received_at_ab8pa(body: &[u8]) -> (message::Header, Option<(message::Header, 
 #[test]
 fn a_message_whose_r_lines_name_us_twice_is_held_as_looping() {
     let (header, notice) = received_at_ab8pa(
-        b"R:260926/2102Z 2@AB8PB noded0.1.0\r\n\
-          R:260926/2101Z 1@AB8PA.MI.USA.NA noded0.1.0\r\n\
-          R:260926/2100Z 9@AB8PB noded0.1.0\r\n\
-          R:260926/2059Z 7@AB8PA noded0.1.0\r\n\r\nHello\n",
+        b"R:260926/2102Z 2@AB8PB ubb0.1.0\r\n\
+          R:260926/2101Z 1@AB8PA.MI.USA.NA ubb0.1.0\r\n\
+          R:260926/2100Z 9@AB8PB ubb0.1.0\r\n\
+          R:260926/2059Z 7@AB8PA ubb0.1.0\r\n\r\nHello\n",
     );
     assert!(header.held);
     let (notice, text) = notice.expect("a notice");
@@ -366,8 +366,8 @@ fn a_message_whose_r_lines_name_us_twice_is_held_as_looping() {
 #[test]
 fn a_message_whose_r_lines_name_us_once_is_taken() {
     let (header, notice) = received_at_ab8pa(
-        b"R:260926/2102Z 2@AB8PB noded0.1.0\r\n\
-          R:260926/2101Z 1@AB8PA.MI.USA.NA noded0.1.0\r\n\r\nHello\n",
+        b"R:260926/2102Z 2@AB8PB ubb0.1.0\r\n\
+          R:260926/2101Z 1@AB8PA.MI.USA.NA ubb0.1.0\r\n\r\nHello\n",
     );
     assert!(!header.held);
     assert_eq!(notice, None);
@@ -382,27 +382,27 @@ fn held_at_ab8pa(r_line: &str) -> Option<String> {
 #[test]
 fn a_message_its_r_lines_date_more_than_a_week_ahead_is_held() {
     assert_eq!(
-        held_at_ab8pa("R:261004/2106Z 1@AB8PB noded0.1.0").as_deref(),
+        held_at_ab8pa("R:261004/2106Z 1@AB8PB ubb0.1.0").as_deref(),
         Some(
             "Held message 1: its R: lines date it more than a week ahead\nFrom KD8XYZ to KD8QQQ: Round\n"
         )
     );
-    assert_eq!(held_at_ab8pa("R:261004/2104Z 1@AB8PB noded0.1.0"), None, "seven days ahead is not");
+    assert_eq!(held_at_ab8pa("R:261004/2104Z 1@AB8PB ubb0.1.0"), None, "seven days ahead is not");
 }
 
 #[test]
 fn a_message_its_r_lines_date_older_than_the_bid_lifetime_or_max_age_is_held() {
     assert_eq!(
-        held_at_ab8pa("R:260826/2105Z 1@AB8PB noded0.1.0").as_deref(),
+        held_at_ab8pa("R:260826/2105Z 1@AB8PB ubb0.1.0").as_deref(),
         Some("Held message 1: its R: lines date it too long ago\nFrom KD8XYZ to KD8QQQ: Round\n")
     );
-    assert_eq!(held_at_ab8pa("R:260826/2106Z 1@AB8PB noded0.1.0"), None, "thirty days is not");
+    assert_eq!(held_at_ab8pa("R:260826/2106Z 1@AB8PB ubb0.1.0"), None, "thirty days is not");
 }
 
 #[test]
 fn a_message_whose_first_r_line_date_cannot_be_read_is_held() {
     assert_eq!(
-        held_at_ab8pa("R:260926/2100Z 2@AB8PB noded0.1.0\r\nR:2609/2059Z 1@AB8PC").as_deref(),
+        held_at_ab8pa("R:260926/2100Z 2@AB8PB ubb0.1.0\r\nR:2609/2059Z 1@AB8PC").as_deref(),
         Some(
             "Held message 1: the date on its R: lines cannot be read\nFrom KD8XYZ to KD8QQQ: Round\n"
         )

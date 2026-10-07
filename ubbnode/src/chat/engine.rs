@@ -2304,7 +2304,7 @@ mod tests {
                 framed(protocol::frame_keepalive(
                     &id("N7LEM"),
                     &id("VK2DOT"),
-                    &format!("noded-{}", env!("CARGO_PKG_VERSION"))
+                    &format!("unode-{}", env!("CARGO_PKG_VERSION"))
                 )),
             ]
         );

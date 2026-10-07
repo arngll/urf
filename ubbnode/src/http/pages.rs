@@ -576,7 +576,7 @@ mod tests {
         assert!(body.contains(">7<"), "sessions count");
         assert!(body.contains("Sessions"), "Sessions label");
         assert!(body.contains("not attached"), "engine absence is stated");
-        assert!(body.contains("<p>noded 0.1.0</p>"), "{body}");
+        assert!(body.contains("<p>ubbnode 0.1.0</p>"), "{body}");
         assert!(!body.contains("usrv"), "{body}");
     }
 
@@ -591,7 +591,7 @@ mod tests {
         )
         .into_string();
         assert!(body.contains("<tr><td>Station</td><td>N7LEM (TEST)</td></tr>"), "{body}");
-        assert!(body.contains("<tr><td>Version</td><td>noded 0.1.0</td></tr>"), "{body}");
+        assert!(body.contains("<tr><td>Version</td><td>ubbnode 0.1.0</td></tr>"), "{body}");
         assert!(body.contains("<tr><td>Uptime</td><td>1h</td></tr>"), "{body}");
         assert!(body.contains("<tr><td>Sessions</td><td>6</td></tr>"), "{body}");
         assert!(

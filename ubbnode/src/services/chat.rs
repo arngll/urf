@@ -1167,7 +1167,7 @@ mod tests {
         assert_eq!(
             far.recv().await,
             Ok(Received::Data(Bytes::from(format!(
-                "\x01KW1AW VK2DOT noded-{}\r",
+                "\x01KW1AW VK2DOT unode-{}\r",
                 env!("CARGO_PKG_VERSION")
             ))))
         );

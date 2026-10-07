@@ -243,7 +243,7 @@ async fn version_returns_output_and_prompt() {
     let mut ui = make_ui();
     let mut state = test_state();
     let responses = ui.process_line("VERSION", &mut state).await;
-    assert_eq!(responses, vec![Response::Output(format!("noded {}\n", env!("CARGO_PKG_VERSION")))]);
+    assert_eq!(responses, vec![Response::Output(format!("unode {}\n", env!("CARGO_PKG_VERSION")))]);
 }
 
 #[tokio::test]

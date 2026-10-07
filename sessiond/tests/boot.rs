@@ -171,7 +171,7 @@ services {
     assert!(!output.status.success(), "daemon must reject application sections");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("telnet in services belongs in noded's config (noded.kdl)"),
+        stderr.contains("telnet in services belongs in ubbnode's config (ubbnode.kdl)"),
         "error names the offending section, got: {stderr}"
     );
 }
@@ -198,7 +198,7 @@ services {
     assert!(!output.status.success(), "daemon must reject spawn services");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("spawn in services belongs in noded's config (noded.kdl)"),
+        stderr.contains("spawn in services belongs in ubbnode's config (ubbnode.kdl)"),
         "error names spawn services, got: {stderr}"
     );
 }
@@ -245,7 +245,7 @@ fn check_reports_a_bad_config_and_fails() {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("line 5: bbs in services belongs in noded's config (noded.kdl)"),
+        stderr.contains("line 5: bbs in services belongs in ubbnode's config (ubbnode.kdl)"),
         "{stderr}"
     );
 }

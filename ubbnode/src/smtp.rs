@@ -519,7 +519,7 @@ mod tests {
             .await
             .expect("the server closes the connection after QUIT")
             .unwrap();
-        assert_eq!(said, "220 N7LEM noded SMTP Service Ready\r\n221 N7LEM closing connection\r\n");
+        assert_eq!(said, "220 N7LEM ubb SMTP Service Ready\r\n221 N7LEM closing connection\r\n");
         assert!(served.await.unwrap());
     }
 
@@ -602,7 +602,7 @@ mod tests {
     #[test]
     fn the_greeting_names_the_node() {
         let mut session = Session::new(station::Id::parse("N7LEM").unwrap(), false);
-        assert_eq!(session.on_connect(), reply("220 N7LEM noded SMTP Service Ready"));
+        assert_eq!(session.on_connect(), reply("220 N7LEM ubb SMTP Service Ready"));
     }
 
     #[test]

@@ -121,7 +121,7 @@ fn a_user_runs_the_node_and_bbs_commands_over_telnet() {
         let mut alice = login(telnet_port, "K1ABC")?;
         say(&mut alice, "v");
         let version = expect(&mut alice, "N7LEM > ", Duration::from_secs(5))?;
-        if !version.contains(&format!("noded {}", env!("CARGO_PKG_VERSION"))) {
+        if !version.contains(&format!("unode {}", env!("CARGO_PKG_VERSION"))) {
             return Err(format!("version: {version:?}"));
         }
         say(&mut alice, "nosuchcommand");

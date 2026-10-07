@@ -173,13 +173,13 @@ mod tests {
                 message::Id(7),
                 &bbs("AB8PA.MI.USA.NA")
             )),
-            format!("R:260926/1432Z 7@AB8PA.MI.USA.NA noded{V}\r\n\r\nHello\n")
+            format!("R:260926/1432Z 7@AB8PA.MI.USA.NA ubb{V}\r\n\r\nHello\n")
         );
     }
 
     #[test]
     fn a_forwarded_message_gets_its_line_above_the_ones_it_came_with() {
-        let received = format!("R:260925/0900Z 3@AB8PC.OH.USA.NA noded{V}\r\n\r\nHello\n");
+        let received = format!("R:260925/0900Z 3@AB8PC.OH.USA.NA ubb{V}\r\n\r\nHello\n");
         assert_eq!(
             text(&stamp(
                 received.as_bytes(),
@@ -188,8 +188,8 @@ mod tests {
                 &bbs("AB8PA.MI.USA.NA")
             )),
             format!(
-                "R:260926/1432Z 7@AB8PA.MI.USA.NA noded{V}\r\n\
-                 R:260925/0900Z 3@AB8PC.OH.USA.NA noded{V}\r\n\r\nHello\n"
+                "R:260926/1432Z 7@AB8PA.MI.USA.NA ubb{V}\r\n\
+                 R:260925/0900Z 3@AB8PC.OH.USA.NA ubb{V}\r\n\r\nHello\n"
             )
         );
     }

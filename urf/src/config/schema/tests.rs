@@ -43,10 +43,10 @@ fn each_binary_refuses_the_keys_the_other_reads_and_says_where_they_go() {
     assert_eq!(
         misplaced(kdl, &doc, Owner::Daemon),
         [
-            "line 3: ctext in station belongs in noded's config (noded.kdl)",
-            "line 8: isp at the top level belongs in noded's config (noded.kdl)",
-            "line 12: telnet in services belongs in noded's config (noded.kdl)",
-            "line 15: spawn in services belongs in noded's config (noded.kdl)",
+            "line 3: ctext in station belongs in ubbnode's config (ubbnode.kdl)",
+            "line 8: isp at the top level belongs in ubbnode's config (ubbnode.kdl)",
+            "line 12: telnet in services belongs in ubbnode's config (ubbnode.kdl)",
+            "line 15: spawn in services belongs in ubbnode's config (ubbnode.kdl)",
         ]
     );
     assert_eq!(
@@ -62,7 +62,7 @@ fn the_password_hash_work_factor_belongs_to_noded() {
     let doc: KdlDocument = kdl.parse().unwrap();
     assert_eq!(
         misplaced(kdl, &doc, Owner::Daemon),
-        ["line 3: password_hash in station belongs in noded's config (noded.kdl)"]
+        ["line 3: password_hash in station belongs in ubbnode's config (ubbnode.kdl)"]
     );
     assert_eq!(misplaced(kdl, &doc, Owner::Node), Vec::<String>::new());
 }

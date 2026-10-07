@@ -1408,11 +1408,11 @@ fn an_isp_block_names_an_smtp_or_a_pop3_server() {
                 port: 25,
                 security: config::Security::StartTls,
                 login: None,
-                ehlo_name: "noded".into(),
+                ehlo_name: "ubb".into(),
             }),
             pop3: None,
             gmail_mode: false,
-            my_domain: "noded.local".into(),
+            my_domain: "ubb.local".into(),
             poll_interval: Duration::from_secs(300),
             remote_email: None,
         })

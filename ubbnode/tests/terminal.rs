@@ -98,7 +98,7 @@ fn telnet_and_ssh_reach_noded_through_usrv() {
     against(vec![usrv, noded], || {
         let mut user = login(station.telnet, "K1ABC")?;
         say(&mut user, "v");
-        expect(&mut user, "noded", Duration::from_secs(5))?;
+        expect(&mut user, "unode", Duration::from_secs(5))?;
         say(&mut user, "b");
 
         let mut sysop = connect(station.telnet, Duration::from_secs(10));

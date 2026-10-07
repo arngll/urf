@@ -484,7 +484,7 @@ mod tests {
     #[test]
     fn the_greeting_names_the_node() {
         let session = Session::new(station::Id::parse("N7LEM").unwrap());
-        assert_eq!(session.on_connect(), "+OK N7LEM noded POP3 server ready");
+        assert_eq!(session.on_connect(), "+OK N7LEM ubb POP3 server ready");
     }
 
     #[test]
@@ -657,7 +657,7 @@ mod tests {
         served.unwrap();
         assert_eq!(
             heard,
-            "+OK N7LEM noded POP3 server ready\r\n\
+            "+OK N7LEM ubb POP3 server ready\r\n\
              +OK User K1ABC accepted\r\n\
              +OK Maildrop has 1 messages (5 octets)\r\n\
              +OK Message 1 deleted\r\n\

@@ -635,7 +635,7 @@ fn isp() -> BoxedStrategy<cfg::IspConfig> {
                     login: account.clone(),
                 }),
                 gmail_mode,
-                my_domain: my_domain.unwrap_or_else(|| "noded.local".to_owned()),
+                my_domain: my_domain.unwrap_or_else(|| "ubb.local".to_owned()),
                 poll_interval,
                 remote_email,
             }

@@ -507,7 +507,7 @@ mod tests {
         assert_eq!(router.route(at_chat, near).await, Answered::Transfer);
         assert_eq!(ts.sessions.view().len(), 0);
         far.send(bytes::Bytes::from_static(b"*RTL\r")).await.unwrap();
-        let keepalive = format!("noded-{}\r", env!("CARGO_PKG_VERSION"));
+        let keepalive = format!("unode-{}\r", env!("CARGO_PKG_VERSION"));
         let heard = heard_until(&mut far, keepalive.as_bytes()).await;
         assert_eq!(heard, format!("OK\r\x01KN7LEM VK2DOT {keepalive}").into_bytes());
     }
@@ -590,7 +590,7 @@ mod tests {
 
             assert_eq!(
                 String::from_utf8_lossy(&heard_until(&mut far, b"N7LEM > ").await),
-                format!("noded {}\rN7LEM > ", env!("CARGO_PKG_VERSION")),
+                format!("unode {}\rN7LEM > ", env!("CARGO_PKG_VERSION")),
                 "{protocol:?}"
             );
         }
@@ -667,7 +667,7 @@ mod terminal_tests {
 
         assert_eq!(
             String::from_utf8_lossy(&heard_until(&mut far, b"N7LEM > ").await),
-            format!("noded {}\r\nN7LEM > ", env!("CARGO_PKG_VERSION")),
+            format!("unode {}\r\nN7LEM > ", env!("CARGO_PKG_VERSION")),
         );
     }
     #[tokio::test]

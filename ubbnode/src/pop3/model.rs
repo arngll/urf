@@ -211,7 +211,7 @@ proptest! {
     ) {
         let mut session = Session::new(station::Id::parse("N7LEM").unwrap());
         let mut model = Model { stage: Stage::Authorization, sizes, deleted: Vec::new() };
-        prop_assert_eq!(session.on_connect(), "+OK N7LEM noded POP3 server ready");
+        prop_assert_eq!(session.on_connect(), "+OK N7LEM ubb POP3 server ready");
         for (op, proves) in &ops {
             let mut said = session.process_line(&line(op));
             if let Some(Response::FetchMailbox { call, .. }) = said.last() {
