@@ -38,11 +38,23 @@ pub enum Error {
 /// Parsing uppercases, so `"lemhub"` and `"LEMHUB"` are the same
 /// alias.  Comparison is over the parsed value, so a configured
 /// alias matches one received on the air regardless of padding.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+/// What an alias may hold: printable ASCII up to `z`.
+const ALIAS_BYTES: std::ops::RangeInclusive<u8> = 0x20..=0x7A;
+
+/// A node's alias: six bytes, space padded, as it is on the wire.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub struct Alias(String);
+pub struct Alias([u8; WIDTH]);
+
+/// Six bytes that are not an alias.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("not an alias")]
+pub struct InvalidAlias;
 
 impl Alias {
+    /// Six spaces: no alias.
+    pub const BLANK: Self = Self([b' '; WIDTH]);
+
     /// Parse an alias, uppercasing it.
     pub fn parse(s: &str) -> Result<Self, Error> {
         let trimmed = s.trim();
@@ -58,24 +70,77 @@ impl Alias {
         if let Some(bad) = input.chars().next() {
             return Err(Error::InvalidCharacter(bad));
         }
-        Ok(Self(trimmed.to_ascii_uppercase()))
+        Self::new(trimmed).ok_or(Error::Empty)
+    }
+
+    /// An alias from text: one to six characters that LinBPQ would
+    /// accept (0x20 to 0x7A), uppercased.
+    pub fn new(text: &str) -> Option<Self> {
+        let bytes = text.as_bytes();
+        if bytes.is_empty() || bytes.len() > WIDTH {
+            return None;
+        }
+        let mut alias = [b' '; WIDTH];
+        for (slot, b) in alias.iter_mut().zip(bytes) {
+            if !ALIAS_BYTES.contains(b) {
+                return None;
+            }
+            *slot = b.to_ascii_uppercase();
+        }
+        Some(Self(alias))
+    }
+
+    /// The six bytes as they are on the wire.
+    pub const fn bytes(self) -> [u8; WIDTH] {
+        self.0
+    }
+
+    /// Whether it is all spaces.
+    pub fn is_blank(self) -> bool {
+        self == Self::BLANK
+    }
+
+    /// The alias's characters without the padding: ASCII by
+    /// construction.
+    pub fn trimmed(&self) -> &[u8] {
+        let end = self.0.iter().rposition(|&b| b != b' ').map_or(0, |i| i + 1);
+        &self.0[..end]
     }
 
     /// The alias as text, unpadded.
     pub fn as_str(&self) -> &str {
-        &self.0
+        std::str::from_utf8(self.trimmed()).unwrap_or_default()
     }
 
     /// The alias space-padded to its wire width.
     #[cfg(test)]
-    pub(crate) fn to_padded(&self) -> String {
-        format!("{:<WIDTH$}", self.0)
+    pub(crate) fn to_padded(self) -> String {
+        format!("{:<WIDTH$}", self.as_str())
+    }
+}
+
+impl TryFrom<[u8; WIDTH]> for Alias {
+    type Error = InvalidAlias;
+
+    fn try_from(bytes: [u8; WIDTH]) -> Result<Self, Self::Error> {
+        if bytes.iter().all(|b| ALIAS_BYTES.contains(b)) {
+            // An alias is uppercase, as `new` makes it.
+            Ok(Self(bytes.map(|b| b.to_ascii_uppercase())))
+        } else {
+            Err(InvalidAlias)
+        }
     }
 }
 
 impl fmt::Display for Alias {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(self.as_str())
+    }
+}
+
+impl fmt::Debug for Alias {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Alias({self:?})", self = self.as_str())
     }
 }
 
@@ -89,7 +154,7 @@ impl TryFrom<String> for Alias {
 
 impl From<Alias> for String {
     fn from(alias: Alias) -> Self {
-        alias.0
+        alias.as_str().to_owned()
     }
 }
 

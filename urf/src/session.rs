@@ -176,13 +176,10 @@ impl Destinations {
         for address in addresses {
             if let config::services::Address::Netrom { alias, quality } = address {
                 let Some(reaching) = &reaching else {
-                    return Err(Error::Unreachable {
-                        service: name.to_string(),
-                        alias: alias.clone(),
-                    });
+                    return Err(Error::Unreachable { service: name.to_string(), alias: *alias });
                 };
                 self.advertised.push(Advertised {
-                    alias: alias.clone(),
+                    alias: *alias,
                     quality: *quality,
                     reaching: *reaching,
                     service: service.clone(),

@@ -104,7 +104,7 @@ impl TestStation {
     pub(crate) fn station_view(&self) -> crate::session::mode::StationView {
         crate::session::mode::StationView {
             my_id: self.my_id,
-            my_alias: self.my_alias.clone(),
+            my_alias: self.my_alias,
             config: Arc::clone(&self.config),
             monitor_log: self.monitor_log.clone(),
             started_at: self.started_at,

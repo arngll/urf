@@ -213,7 +213,7 @@ pub(crate) fn cmd_linked(sessions: &SessionsView) -> Vec<LinkedEntry> {
 }
 
 fn node_name(dest: &urf::types::netrom::routing::Destination) -> NodeName {
-    NodeName { alias: dest.alias.clone(), station: dest.station }
+    NodeName { alias: dest.alias, station: dest.station }
 }
 
 pub(crate) fn cmd_nodes(tables: &urf::types::netrom::routing::Tables) -> NodesData {

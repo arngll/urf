@@ -63,7 +63,7 @@ impl Config {
             _ => None,
         });
         let alias = addresses.iter().find_map(|a| match a {
-            Address::Netrom { alias, .. } => Some(alias.clone()),
+            Address::Netrom { alias, .. } => Some(*alias),
             _ => None,
         });
         Self {
@@ -75,7 +75,7 @@ impl Config {
                 .map(|c| &c.links)
                 .into_iter()
                 .flatten()
-                .map(|l| LinkCfg { id: l.remote, alias: l.alias.clone() })
+                .map(|l| LinkCfg { id: l.remote, alias: l.alias })
                 .collect(),
         }
     }
@@ -847,7 +847,7 @@ impl Engine {
         // Add remote node
         self.nodes
             .entry(cfg_id)
-            .or_insert_with(|| Node::heard(cfg_id, cfg_alias.clone(), None))
+            .or_insert_with(|| Node::heard(cfg_id, cfg_alias, None))
             .refer(link_id);
         self.heard_of.insert(cfg_id);
 

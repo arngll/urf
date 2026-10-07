@@ -1745,13 +1745,8 @@ mod theorems {
     }
 
     fn any_alias() -> impl Strategy<Value = Alias> {
-        prop::collection::vec(0x20u8..=0x7A, 6).prop_map(|v| {
-            Alias(
-                <[u8; 6]>::try_from(v)
-                    .unwrap()
-                    .map(|b| b.to_ascii_uppercase()),
-            )
-        })
+        prop::collection::vec(0x20u8..=0x7A, 6)
+            .prop_map(|v| Alias::try_from(<[u8; 6]>::try_from(v).unwrap()).unwrap())
     }
 
     fn any_entry() -> impl Strategy<Value = NodesEntry> {

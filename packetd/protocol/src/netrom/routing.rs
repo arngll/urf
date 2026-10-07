@@ -122,83 +122,7 @@ impl fmt::Display for Quality {
     }
 }
 
-/// What an alias may hold: printable ASCII up to `z`.
-const ALIAS_BYTES: std::ops::RangeInclusive<u8> = 0x20..=0x7A;
-
-/// A node's alias: six bytes, space padded, as it is on the wire.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Alias([u8; 6]);
-
-impl Alias {
-    /// Six spaces: no alias.
-    pub const BLANK: Self = Self([b' '; 6]);
-
-    /// An alias from text: one to six characters that LinBPQ would
-    /// accept (0x20 to 0x7A), uppercased.
-    pub fn new(text: &str) -> Option<Self> {
-        let bytes = text.as_bytes();
-        if bytes.is_empty() || bytes.len() > 6 {
-            return None;
-        }
-        let mut alias = [b' '; 6];
-        for (slot, b) in alias.iter_mut().zip(bytes) {
-            if !ALIAS_BYTES.contains(b) {
-                return None;
-            }
-            *slot = b.to_ascii_uppercase();
-        }
-        Some(Self(alias))
-    }
-
-    /// The six bytes as they are on the wire.
-    pub const fn bytes(self) -> [u8; 6] {
-        self.0
-    }
-
-    /// Whether it is all spaces.
-    pub fn is_blank(self) -> bool {
-        self == Self::BLANK
-    }
-}
-
-/// Six bytes that are not an alias.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("not an alias")]
-pub struct InvalidAlias;
-
-impl TryFrom<[u8; 6]> for Alias {
-    type Error = InvalidAlias;
-
-    fn try_from(bytes: [u8; 6]) -> Result<Self, Self::Error> {
-        if bytes.iter().all(|b| ALIAS_BYTES.contains(b)) {
-            // An alias is uppercase, as `new` makes it.
-            Ok(Self(bytes.map(|b| b.to_ascii_uppercase())))
-        } else {
-            Err(InvalidAlias)
-        }
-    }
-}
-
-impl Alias {
-    /// The alias's characters without the padding: ASCII by
-    /// construction.
-    pub fn trimmed(&self) -> &[u8] {
-        let end = self.0.iter().rposition(|&b| b != b' ').map_or(0, |i| i + 1);
-        &self.0[..end]
-    }
-}
-
-impl fmt::Display for Alias {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(str::from_utf8(self.trimmed()).expect("an alias is ASCII"))
-    }
-}
-
-impl fmt::Debug for Alias {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Alias({self:?})", self = self.to_string())
-    }
-}
+pub use urf::types::netrom::{Alias, InvalidAlias};
 
 // ---------------------------------------------------------------------------
 // The NODES broadcast
@@ -312,7 +236,7 @@ impl Nodes {
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(NODES_PREFIX_LEN + self.entries.len() * ENTRY_LEN);
         out.push(NODES_SIGNATURE);
-        out.extend_from_slice(&self.alias.0);
+        out.extend_from_slice(&self.alias.bytes());
         for entry in &self.entries {
             out.extend_from_slice(&entry.encode());
         }
@@ -371,7 +295,7 @@ impl NodesEntry {
     fn encode(&self) -> [u8; ENTRY_LEN] {
         let mut out = [0u8; ENTRY_LEN];
         out[0..7].copy_from_slice(&NodeAddress::from(self.destination).encode());
-        out[7..13].copy_from_slice(&self.alias.0);
+        out[7..13].copy_from_slice(&self.alias.bytes());
         out[13..20].copy_from_slice(&NodeAddress::from(self.best_neighbor).encode());
         out[20] = self.quality.map_or(0, Quality::get);
         out

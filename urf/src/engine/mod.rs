@@ -168,7 +168,7 @@ impl Listeners {
         let mut netrom: BTreeMap<station::Id, Vec<_>> = BTreeMap::new();
         netrom.entry(*netrom_id.unwrap_or(node_id)).or_default();
         for (reaching, alias, quality) in destinations.advertised() {
-            netrom.entry(*reaching).or_default().push((alias.clone(), quality));
+            netrom.entry(*reaching).or_default().push((*alias, quality));
         }
         Self { ax25, netrom, whatever_else: true, telnet: Vec::new(), ssh: Vec::new() }
     }
@@ -182,7 +182,7 @@ impl Listeners {
                     ax25.insert(*id, ports.clone());
                 }
                 config::services::Address::Netrom { alias, quality } => {
-                    aliases.push((alias.clone(), *quality));
+                    aliases.push((*alias, *quality));
                 }
                 config::services::Address::Tcp(_) => {}
             }

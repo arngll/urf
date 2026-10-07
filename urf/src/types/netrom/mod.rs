@@ -6,4 +6,4 @@
 pub(crate) mod alias;
 pub mod routing;
 
-pub use alias::Alias;
+pub use alias::{Alias, InvalidAlias};
