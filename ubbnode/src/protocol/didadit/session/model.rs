@@ -15,6 +15,7 @@ enum Fate {
     Lost,
     Doubled,
     Held,
+    Corrupted,
 }
 
 fn fate() -> impl Strategy<Value = Fate> {
@@ -23,6 +24,7 @@ fn fate() -> impl Strategy<Value = Fate> {
         2 => Just(Fate::Lost),
         1 => Just(Fate::Doubled),
         1 => Just(Fate::Held),
+        1 => Just(Fate::Corrupted),
     ]
 }
 
@@ -30,6 +32,13 @@ fn kind(frame: &[u8]) -> Option<BlockType> {
     let inner = frame.strip_prefix(&[0xC0])?.strip_suffix(&[0xC0])?;
     let wire = framing::decode(inner).ok()?;
     block::Block::decode(&wire).ok().map(|b| b.block_type)
+}
+
+fn corrupted(frame: &[u8]) -> Vec<u8> {
+    let inner = frame.strip_prefix(&[0xC0]).and_then(|f| f.strip_suffix(&[0xC0])).unwrap();
+    let mut wire = framing::decode(inner).unwrap();
+    wire[3] ^= 0x01;
+    framing::encode(&wire)
 }
 
 #[derive(Debug, Default)]
@@ -53,9 +62,20 @@ struct Link {
 
 impl Link {
     fn carry(&mut self, frame: Vec<u8>, to: &mut Vec<u8>) {
-        if kind(&frame) != Some(BlockType::Data) {
-            to.extend_from_slice(&frame);
-            return;
+        match kind(&frame) {
+            Some(BlockType::Data) => {}
+            Some(BlockType::Fin) => {
+                if self.fates.pop_front() == Some(Fate::Corrupted) {
+                    to.extend_from_slice(&corrupted(&frame));
+                } else {
+                    to.extend_from_slice(&frame);
+                }
+                return;
+            }
+            _ => {
+                to.extend_from_slice(&frame);
+                return;
+            }
         }
         match self.fates.pop_front().unwrap_or(Fate::Carried) {
             Fate::Carried => {
@@ -70,6 +90,7 @@ impl Link {
                 to.extend_from_slice(&frame);
             }
             Fate::Held => self.held.push(frame),
+            Fate::Corrupted => to.extend_from_slice(&corrupted(&frame)),
         }
     }
 }
