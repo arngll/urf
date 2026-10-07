@@ -6025,6 +6025,7 @@ dependencies = [
  "humantime",
  "kdl",
  "linux-embedded-hal",
+ "loom",
  "modem",
  "opentelemetry",
  "opentelemetry-otlp",

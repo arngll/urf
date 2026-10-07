@@ -14,5 +14,13 @@
       "packetd::bin/packetd switch::loom_models::one_link_to_a_peer_however_the_threads_interleave",
       "packetd::bin/packetd switch::loom_models::the_link_table_never_passes_its_bound"
     ]
+  },
+  "timberwolf": {
+    "cfg": [
+      "timberwolf_loom"
+    ],
+    "models": [
+      "timberwolf::bin/timberwolf tx_thread::loom_models::a_transmitter_deferring_to_a_carrier_keys_once_it_drops"
+    ]
   }
 }

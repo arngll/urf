@@ -271,9 +271,9 @@ fn build_channel_stats(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sync::{AtomicBool, Mutex};
     use std::collections::HashMap;
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::Ordering;
     use tokio_stream::StreamExt;
 
     /// Build a minimal ModemService with one channel for testing.

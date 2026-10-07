@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use twaudio::backend::AudioOutput;
@@ -18,6 +18,7 @@ use twmodem::channel::{Signal, Tx};
 use crate::channel_access::{Access, Duplex, Slot, contend};
 use crate::config::{self, Modulation, ModulationConfig};
 use crate::ptt::Ptt;
+use crate::sync::AtomicBool;
 use crate::tx::{TxRequest, TxResult};
 use twmodem::framing;
 
@@ -25,7 +26,7 @@ use twmodem::framing;
 /// left keyed regardless of how the scope exits (return, break, panic).
 struct PttGuard<'a> {
     ptt: &'a mut dyn crate::ptt::Ptt,
-    ptt_active: &'a std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ptt_active: &'a Arc<AtomicBool>,
     channel_id: &'a str,
 }
 
@@ -35,8 +36,7 @@ impl Drop for PttGuard<'_> {
             // PTT hardware failed to unkey — flag stays true (PTT IS still active).
             tracing::error!(channel = %self.channel_id, error = %e, "PTT guard: failed to unkey — radio may be stuck keyed");
         } else {
-            self.ptt_active
-                .store(false, std::sync::atomic::Ordering::Relaxed);
+            self.ptt_active.store(false, Ordering::Relaxed);
         }
     }
 }
@@ -368,6 +368,9 @@ pub fn run_tx(
 
     tracing::debug!(channel = %channel.channel_id, "TX thread exiting");
 }
+
+#[cfg(all(test, timberwolf_loom))]
+mod loom_models;
 
 #[cfg(test)]
 mod tests {

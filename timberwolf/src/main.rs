@@ -11,19 +11,21 @@ mod processing;
 mod ptt;
 mod service;
 pub(crate) mod signal_meter;
+mod sync;
 mod telemetry;
 pub(crate) mod tx;
 mod tx_thread;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use anyhow::{Context, Result};
 use clap::Parser;
 use tokio::sync::broadcast;
 
 use config::{DaemonConfig, ListenAddr, Port, TlsConfig};
+use sync::{AtomicBool, Mutex};
 use telemetry::ChannelTelemetry;
 use timberwolf::{channel_access, config};
 use twaudio::backend::{AudioBackend, StreamConfig};

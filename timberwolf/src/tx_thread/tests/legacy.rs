@@ -66,7 +66,7 @@ fn receive(
         48000,
         audio_rx,
         frame_tx,
-        Arc::new(std::sync::Mutex::new(
+        Arc::new(crate::sync::Mutex::new(
             crate::telemetry::ChannelTelemetry::new(),
         )),
         Arc::new(AtomicBool::new(false)),

@@ -8,8 +8,8 @@
 //! conditioning stages, deduplicating decoded frames across all paths.
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 /// Bounded sliding-window deduplication set.
@@ -61,6 +61,7 @@ use twmodem::iq::Iq;
 use twmodem::pipeline::{CondSpec, CorrSpec, PathSpec, TimingSpec, afsk_diversity_specs};
 
 use crate::config;
+use crate::sync::{AtomicBool, Mutex};
 use crate::telemetry::ChannelTelemetry;
 
 const CHUNK_SIZE: usize = 1024;
@@ -434,7 +435,7 @@ pub fn run_reader(
         }
         let n = audio_in.read(&mut audio_buf);
         if n == 0 {
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            crate::sync::idle(std::time::Duration::from_millis(1));
             continue;
         }
 
