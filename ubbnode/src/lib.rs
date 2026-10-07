@@ -71,4 +71,6 @@ mod sync;
 pub mod fuzz;
 
 #[cfg(test)]
+mod sim_tests;
+#[cfg(test)]
 pub(crate) mod test_helpers;

@@ -1,0 +1,617 @@
+// SPDX-License-Identifier: ISC
+
+use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use bytes::Bytes;
+use jiff::Timestamp;
+use rand::rngs::StdRng;
+use rand::{Rng, SeedableRng};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+use crate::forward::service::ForwardHandle;
+use crate::store::message as message_store;
+use urf::circuit::{self, Circuit, Received, Sender, Sent};
+use urf::transport::{
+    Address, Answered, CircuitId, Connector, Endpoint, EngineError, Established, Info, Protocol,
+    Router,
+};
+use urf::types::config::services::{AbtpService, Address as ServiceAddress, Ports, ServicesConfig};
+use urf::types::config::{AbtpPartner, AtCall, ForwardRemoteConfig, MailConfig, StationConfig};
+use urf::types::message;
+use urf::types::station;
+use urf::types::time::Clock;
+
+const FAULTS_FOR: Duration = Duration::from_secs(30 * 60);
+const POSTED_WITHIN: Duration = Duration::from_secs(20 * 60);
+const SETTLED_BY: Duration = Duration::from_secs(4 * 60 * 60);
+const FORWARD_EVERY: Duration = Duration::from_secs(5 * 60);
+const PASSWORD: &str = "s3cret-and-long";
+const CONNECTS: u64 = 1;
+const POSTS: u64 = 2;
+const LINKS: u64 = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Forwarding {
+    Fbb,
+    B1,
+    B2,
+    Abtp,
+}
+
+impl Forwarding {
+    fn of(seed: u64) -> Self {
+        [Self::Fbb, Self::B1, Self::B2, Self::Abtp][usize::try_from(seed % 4).unwrap_or(0)]
+    }
+}
+
+fn draws(seed: u64, channel: u64, n: u64) -> StdRng {
+    let mut hasher = DefaultHasher::new();
+    (seed, channel, n).hash(&mut hasher);
+    StdRng::seed_from_u64(hasher.finish())
+}
+
+fn id(text: &str) -> station::Id {
+    station::Id::parse(text).unwrap_or_else(|e| panic!("{text}: {e}"))
+}
+
+#[derive(Default)]
+struct Air {
+    seed: u64,
+    trace: Mutex<Vec<String>>,
+    calls: Mutex<u64>,
+    live: Mutex<i64>,
+    started: OnceLock<tokio::time::Instant>,
+}
+
+impl Air {
+    fn note(&self, what: String) {
+        let at = self.started.get().map_or(0, |started| started.elapsed().as_millis());
+        self.trace
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(format!("{at} {what}"));
+    }
+
+    fn faulty(&self) -> bool {
+        self.started.get().is_some_and(|started| started.elapsed() < FAULTS_FOR)
+    }
+
+    fn call(&self) -> u64 {
+        let mut calls = self.calls.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *calls += 1;
+        *calls
+    }
+
+    fn live(&self, by: i64) {
+        let mut live = self.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *live += by;
+    }
+
+    fn still_live(&self) -> i64 {
+        *self.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+enum Fate {
+    Heard(Duration),
+    Reset,
+    Lost,
+    Failed,
+}
+
+fn fate(air: &Air, rng: &mut StdRng) -> Fate {
+    let delay = Duration::from_millis(rng.gen_range(20..=2_000));
+    if !air.faulty() {
+        return Fate::Heard(delay);
+    }
+    match rng.gen_range(0..1000) {
+        0..30 => Fate::Reset,
+        30..50 => Fate::Lost,
+        50..80 => Fate::Failed,
+        _ => Fate::Heard(delay),
+    }
+}
+
+struct Reading {
+    events: mpsc::UnboundedReceiver<Received>,
+    closed: CancellationToken,
+}
+
+#[async_trait::async_trait]
+impl circuit::Reader for Reading {
+    async fn recv(&mut self) -> Result<Received, circuit::Error> {
+        tokio::select! {
+            biased;
+            event = self.events.recv() => {
+                Ok(event.unwrap_or_else(|| Received::Closed(circuit::Close::normal())))
+            }
+            () = self.closed.cancelled() => Err(circuit::Error::Disconnected),
+        }
+    }
+}
+
+struct Direction {
+    air: Arc<Air>,
+    call: u64,
+    name: &'static str,
+    from: mpsc::Receiver<Sent>,
+    to: mpsc::UnboundedSender<Received>,
+    back: mpsc::UnboundedSender<Received>,
+    closed: CancellationToken,
+    failed: CancellationToken,
+    rng: StdRng,
+}
+
+impl Direction {
+    async fn carry(mut self) {
+        loop {
+            let data = tokio::select! {
+                biased;
+                () = self.failed.cancelled() => break,
+                data = self.from.recv() => data,
+                () = self.closed.cancelled() => None,
+            };
+            let data = match data {
+                Some(Sent::Data(data)) => data,
+                Some(Sent::Terminal(terminal)) => {
+                    let _ = self.to.send(Received::Terminal(terminal));
+                    continue;
+                }
+                None => {
+                    self.air.note(format!("{} {} hung up", self.call, self.name));
+                    let _ = self.to.send(Received::Closed(circuit::Close::normal()));
+                    self.closed.cancel();
+                    break;
+                }
+            };
+            let digest = {
+                let mut hasher = DefaultHasher::new();
+                data.hash(&mut hasher);
+                hasher.finish()
+            };
+            let what = format!("{} {} {} {digest:016x}", self.call, self.name, data.len());
+            match fate(&self.air, &mut self.rng) {
+                Fate::Heard(delay) => {
+                    tokio::time::sleep(delay).await;
+                    if self.failed.is_cancelled() {
+                        break;
+                    }
+                    self.air.note(format!("{what} heard"));
+                    let _ = self.to.send(Received::Data(data));
+                }
+                Fate::Reset => {
+                    self.air.note(format!("{what} reset"));
+                    let reset = || {
+                        Received::Reset(circuit::Reset {
+                            reason: circuit::ResetReason::Remote,
+                            detail: "SABM while up".to_owned(),
+                        })
+                    };
+                    let _ = self.to.send(reset());
+                    let _ = self.back.send(reset());
+                }
+                Fate::Lost => {
+                    self.air.note(format!("{what} lost"));
+                    let _ = self.to.send(Received::Lost(circuit::Loss {
+                        reason: circuit::LossReason::Reassembly,
+                        detail: "a segment never came".to_owned(),
+                    }));
+                }
+                Fate::Failed => {
+                    self.air.note(format!("{what} failed the link"));
+                    let failure = || {
+                        Received::Closed(circuit::Close {
+                            reason: circuit::Reason::LinkFailure,
+                            detail: "retries exhausted".to_owned(),
+                        })
+                    };
+                    let _ = self.to.send(failure());
+                    let _ = self.back.send(failure());
+                    self.failed.cancel();
+                    self.closed.cancel();
+                    break;
+                }
+            }
+        }
+        self.air.live(-1);
+    }
+}
+
+fn circuit_between(air: &Arc<Air>, call: u64) -> (Circuit, Circuit) {
+    let closed = CancellationToken::new();
+    let failed = CancellationToken::new();
+    let (caller_tx, caller_rx) = mpsc::channel(4);
+    let (answerer_tx, answerer_rx) = mpsc::channel(4);
+    let (to_caller, caller_events) = mpsc::unbounded_channel();
+    let (to_answerer, answerer_events) = mpsc::unbounded_channel();
+    air.live(2);
+    tokio::spawn(
+        Direction {
+            air: air.clone(),
+            call,
+            name: "called",
+            from: caller_rx,
+            to: to_answerer.clone(),
+            back: to_caller.clone(),
+            closed: closed.clone(),
+            failed: failed.clone(),
+            rng: draws(air.seed, LINKS, call * 2),
+        }
+        .carry(),
+    );
+    tokio::spawn(
+        Direction {
+            air: air.clone(),
+            call,
+            name: "answered",
+            from: answerer_rx,
+            to: to_caller,
+            back: to_answerer,
+            closed: closed.clone(),
+            failed,
+            rng: draws(air.seed, LINKS, call * 2 + 1),
+        }
+        .carry(),
+    );
+    let end = |tx, events| {
+        Circuit::new(
+            Sender::new(tx, closed.clone()),
+            Box::new(Reading { events, closed: closed.clone() }),
+        )
+    };
+    (end(caller_tx, caller_events), end(answerer_tx, answerer_events))
+}
+
+struct Line {
+    air: Arc<Air>,
+    me: station::Id,
+    answers: Vec<station::Id>,
+    far: OnceLock<Arc<dyn Router>>,
+    rng: Mutex<StdRng>,
+}
+
+#[async_trait::async_trait]
+impl Connector for Line {
+    async fn connect(&self, endpoint: Endpoint) -> Result<Established, EngineError> {
+        let (dst, protocol) = match &endpoint {
+            Endpoint::Netrom { dst, .. } => (dst.clone(), Protocol::Netrom),
+            Endpoint::Ax25 { dst, .. } => (dst.clone(), Protocol::Ax25),
+            other => return Err(EngineError::Failed(format!("{other} is not on the air"))),
+        };
+        let Some(far) = self.far.get().filter(|_| self.answers.contains(&dst)) else {
+            return Err(EngineError::Failed(format!("{dst} does not answer")));
+        };
+        let call = self.air.call();
+        let refused = self.air.faulty()
+            && self.rng.lock().unwrap_or_else(std::sync::PoisonError::into_inner).gen_ratio(1, 8);
+        if refused {
+            self.air.note(format!("{call} {} to {dst} refused", self.me));
+            return Err(EngineError::Failed(format!("{dst} did not answer")));
+        }
+        self.air.note(format!("{call} {} to {dst} answered", self.me));
+        let (near, far_end) = circuit_between(&self.air, call);
+        let info = Info {
+            remote: Address::Station(self.me.clone()),
+            local: Address::Station(dst),
+            user: Some(self.me.clone()),
+            authenticated: false,
+            local_echo: false,
+            protocol,
+            port: None,
+            circuit: CircuitId(call),
+            service: None,
+        };
+        let far = far.clone();
+        tokio::spawn(async move {
+            let _: Answered = far.route(info, far_end).await;
+        });
+        Ok(Established { id: CircuitId(call), protocol, port: None, circuit: near })
+    }
+
+    async fn send_ui(
+        &self,
+        _port: &urf::types::port::Name,
+        _src: station::Id,
+        _dst: station::Id,
+        _path: &[station::Id],
+        _payload: Bytes,
+    ) -> Result<(), EngineError> {
+        Ok(())
+    }
+
+    fn ports(&self) -> BTreeMap<urf::types::port::Num, urf::transport::Port> {
+        BTreeMap::new()
+    }
+
+    async fn routes(&self) -> Result<urf::types::netrom::routing::Tables, EngineError> {
+        Err(EngineError::NoBackend)
+    }
+
+    async fn status(&self) -> Result<urf::transport::Status, EngineError> {
+        Err(EngineError::NoBackend)
+    }
+
+    fn listen(&self, _router: Arc<dyn Router>) {}
+}
+
+struct Station {
+    id: station::Id,
+    messages: message_store::Handle,
+    forward: ForwardHandle,
+    line: Arc<Line>,
+    router: Arc<dyn Router>,
+}
+
+fn abtp_id(of: &station::Id) -> station::Id {
+    id(&format!("{}-5", of.operator()))
+}
+
+fn partner(peer: &station::Id, forwarding: Forwarding) -> ForwardRemoteConfig {
+    ForwardRemoteConfig {
+        at_calls: vec![AtCall::Named(
+            message::At::new(peer.operator().as_str()).unwrap_or_else(|| panic!("{peer} is a BBS")),
+        )],
+        fwd_interval: Some(FORWARD_EVERY),
+        send_new: true,
+        allow_b1: forwarding == Forwarding::B1,
+        allow_b2: forwarding == Forwarding::B2,
+        abtp: (forwarding == Forwarding::Abtp).then(|| AbtpPartner {
+            password: PASSWORD.to_owned().try_into().unwrap_or_else(|e| panic!("{e:?}")),
+            id: Some(abtp_id(peer)),
+        }),
+        ..ForwardRemoteConfig::new(peer.clone())
+    }
+}
+
+async fn station(
+    air: &Arc<Air>,
+    me: &str,
+    peer: &str,
+    forwarding: Forwarding,
+    n: u64,
+) -> (Station, CancellationToken) {
+    let (me, peer) = (id(me), id(peer));
+    let mut config = urf::test_util::test_config();
+    config.station = StationConfig::new(me.clone());
+    config.services = Some(ServicesConfig {
+        bbs: Some(MailConfig {
+            address: vec![ServiceAddress::Ax25 { id: me.clone(), ports: Ports::Every }],
+            abtp: Some(AbtpService {
+                address: vec![ServiceAddress::Ax25 { id: abtp_id(&me), ports: Ports::Every }],
+            }),
+            forward_remotes: vec![partner(&peer, forwarding)],
+            ..MailConfig::default()
+        }),
+        ..ServicesConfig::default()
+    });
+    let config = Arc::new(config);
+    let crate::store::Stores { profiles, wp, hadr, mheard, messages } =
+        crate::store::open_stores(&config).unwrap_or_else(|e| panic!("stores: {e}"));
+    let identity = urf::test_util::seeded_identity(air.seed.wrapping_add(n));
+    if forwarding == Forwarding::Abtp {
+        identity
+            .set_password(&urf::test_util::password_hash(), peer.operator(), PASSWORD)
+            .await
+            .unwrap_or_else(|e| panic!("{peer}'s password: {e}"));
+    }
+    let auth =
+        urf::auth::AuthService::new(urf::auth::Config::from(config.as_ref()), identity.clone());
+    let clock = Clock::fixed(Timestamp::constant(1_700_000_000, 0));
+    let line = Arc::new(Line {
+        air: air.clone(),
+        me: me.clone(),
+        answers: vec![peer.clone(), abtp_id(&peer)],
+        far: OnceLock::new(),
+        rng: Mutex::new(draws(air.seed, CONNECTS, n)),
+    });
+    let connector: Arc<dyn Connector> = line.clone();
+    let cancel = CancellationToken::new();
+    let stores = crate::store::StoreHandles {
+        messages: messages.clone(),
+        profiles: profiles.clone(),
+        wp,
+        hadr,
+        mheard: mheard.clone(),
+    };
+    let forward = crate::forward::task::spawn_forward_task(
+        crate::forward::task::Setup {
+            clock: clock.clone(),
+            engine: crate::mail::ForwardEngine::from_station_config(&config, me.clone()),
+            housekeeping: crate::mail::HousekeepingConfig::default(),
+            stores: stores.clone(),
+            autofwd: urf::types::config::AutofwdConfig::default(),
+            maint_interval: None,
+            connector: connector.clone(),
+            my_id: me.clone(),
+            wp_enabled: false,
+            wp_broadcast_to: Vec::new(),
+            rng: draws(air.seed, CONNECTS, n + 100),
+        },
+        cancel.child_token(),
+    );
+    let sessions = urf::sessions::Sessions::new();
+    let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
+    let view = crate::session::mode::StationView {
+        my_id: me.clone(),
+        my_alias: None,
+        config: config.clone(),
+        monitor_log: urf::monitor::MonitorLog::new(16),
+        started_at: Timestamp::constant(1_700_000_000, 0),
+    };
+    let engine = crate::session::mode::EngineHandles {
+        connector,
+        sessions: sessions.clone(),
+        monitor_tx,
+        capture: urf::monitor::Capture::default(),
+    };
+    let services = crate::services::ServiceHandles {
+        forward: Some(forward.clone()),
+        bbs_config: crate::mail::BbsConfig::from_station_config(&config),
+        ..crate::services::ServiceHandles::default()
+    };
+    let maker = crate::session::mode::Maker::with_mail(
+        view.clone(),
+        engine.clone(),
+        crate::session::mode::MailHandles {
+            clock: clock.clone(),
+            messages: messages.clone(),
+            profiles,
+            forward: forward.clone(),
+            identity: identity.clone(),
+        },
+    );
+    let app_modes = Arc::new(crate::wiring::app_modes(&view, &engine, &stores, &services, &auth));
+    let router: Arc<dyn Router> = Arc::new(crate::router::ServiceRouter::new(
+        urf::session::Destinations::from_config(&config)
+            .unwrap_or_else(|e| panic!("destinations: {e}")),
+        crate::session::mode::Machinery {
+            clock,
+            maker,
+            app_modes,
+            sessions,
+            node_id: me.clone(),
+            radio_hold: config.station.radio_hold,
+        },
+        auth,
+        messages.clone(),
+        mheard,
+        None,
+    ));
+    (Station { id: me, messages, forward, line, router }, cancel)
+}
+
+struct Post {
+    at: Duration,
+    to: String,
+    subject: String,
+    body: String,
+}
+
+fn posts(seed: u64, n: u64, to: &str) -> Vec<Post> {
+    let mut rng = draws(seed, POSTS, n);
+    let count = rng.gen_range(1..=4);
+    let mut posts: Vec<Post> = (0..count)
+        .map(|k| {
+            let length = rng.gen_range(1..=3_000);
+            let body: String = (0..length)
+                .map(|i| if i % 64 == 63 { '\r' } else { char::from(rng.gen_range(b' '..=b'~')) })
+                .collect();
+            Post {
+                at: Duration::from_millis(
+                    rng.gen_range(0..=u64::try_from(POSTED_WITHIN.as_millis()).unwrap_or(0)),
+                ),
+                to: to.to_owned(),
+                subject: format!("Seed {seed} number {k}"),
+                body,
+            }
+        })
+        .collect();
+    posts.sort_by_key(|post| post.at);
+    posts
+}
+
+async fn post(station: &Station, peer: &station::Id, posts: Vec<Post>) -> Vec<message::Bid> {
+    let started = tokio::time::Instant::now();
+    let mut bids = Vec::new();
+    for post in posts {
+        tokio::time::sleep_until(started + post.at).await;
+        let new = message::New {
+            msg_type: message::Type::Personal,
+            from: station.id.operator().as_str().into(),
+            dst: urf::test_util::station(&post.to, peer.operator().as_str()),
+            subject: post.subject,
+            created: Timestamp::constant(1_700_000_000, 0),
+            ..Default::default()
+        };
+        let msg_id = station
+            .messages
+            .create_message(new, &post.body)
+            .unwrap_or_else(|e| panic!("posting at {}: {e}", station.id));
+        let header = station
+            .messages
+            .get_header(msg_id)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| panic!("#{msg_id} at {}", station.id));
+        bids.push(header.bid);
+        let _ = station.forward.route_pending().await;
+    }
+    bids
+}
+
+fn delivered(at: &Station, from: &Station, bids: &[message::Bid]) -> Result<(), String> {
+    let pending = from
+        .messages
+        .pending_for_remote(&at.id)
+        .map_err(|e| format!("{}'s queue: {e}", from.id))?;
+    if !pending.is_empty() {
+        return Err(format!("{} still holds {pending:?} for {}", from.id, at.id));
+    }
+    let headers = at.messages.all_headers().map_err(|e| format!("{}'s store: {e}", at.id))?;
+    for bid in bids {
+        let copies = headers.iter().filter(|header| header.bid == *bid).count();
+        if copies != 1 {
+            return Err(format!(
+                "{} holds {copies} copies of {bid}, which {} sent",
+                at.id, from.id
+            ));
+        }
+    }
+    let from_headers =
+        from.messages.all_headers().map_err(|e| format!("{}'s store: {e}", from.id))?;
+    for bid in bids {
+        let forwarded = from_headers
+            .iter()
+            .find(|header| header.bid == *bid)
+            .is_some_and(|header| header.forwarded_at.is_some());
+        if !forwarded {
+            return Err(format!("{} has {bid} but {} does not count it forwarded", at.id, from.id));
+        }
+    }
+    Ok(())
+}
+
+fn run(seed: u64) -> Result<Vec<String>, String> {
+    let mut builder = tokio::runtime::Builder::new_current_thread();
+    builder.enable_all().start_paused(true);
+    #[cfg(tokio_unstable)]
+    builder.rng_seed(tokio::runtime::RngSeed::from_bytes(&seed.to_le_bytes()));
+    let runtime = builder.build().map_err(|e| format!("a runtime: {e}"))?;
+    runtime.block_on(simulate(seed))
+}
+
+async fn simulate(seed: u64) -> Result<Vec<String>, String> {
+    let forwarding = Forwarding::of(seed);
+    let air = Arc::new(Air { seed, ..Air::default() });
+    let (a, a_cancel) = station(&air, "N7LEM", "NJ7P", forwarding, 0).await;
+    let (b, b_cancel) = station(&air, "NJ7P", "N7LEM", forwarding, 1).await;
+    let _ = a.line.far.set(b.router.clone());
+    let _ = b.line.far.set(a.router.clone());
+    let started = tokio::time::Instant::now();
+    let _ = air.started.set(started);
+    air.note(format!("seed {seed} forwarding {forwarding:?}"));
+
+    let (a_bids, b_bids) = tokio::join!(
+        post(&a, &b.id, posts(seed, 0, "K1ABC")),
+        post(&b, &a.id, posts(seed, 1, "W1AW")),
+    );
+    tokio::time::sleep_until(started + SETTLED_BY).await;
+
+    let held = delivered(&b, &a, &a_bids).and_then(|()| delivered(&a, &b, &b_bids));
+    let live = air.still_live();
+    a_cancel.cancel();
+    b_cancel.cancel();
+    held?;
+    if live != 0 {
+        return Err(format!("{live} circuit directions still carry at quiescence"));
+    }
+    let trace =
+        std::mem::take(&mut *air.trace.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    Ok(trace)
+}
+
+mod tests;

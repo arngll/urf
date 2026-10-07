@@ -28,6 +28,14 @@ pub fn password_hash() -> crate::identity::Params {
     crate::identity::Params::new(8, 1, 1, None).unwrap()
 }
 
+pub fn seeded_identity(seed: u64) -> crate::identity::Local {
+    use rand::SeedableRng;
+    crate::identity::Local::with_rng(
+        crate::identity::store::Handle::in_memory(),
+        rand::rngs::StdRng::seed_from_u64(seed),
+    )
+}
+
 /// Build a minimal [`station::Config`] with in-memory SQLite databases.
 ///
 /// SQLite stores use `:memory:` for speed and to avoid stray WAL

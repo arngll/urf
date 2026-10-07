@@ -85,8 +85,7 @@ proptest = "1"
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(ubbnode_loom)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(tokio_unstable)", "cfg(ubbnode_loom)"] }
 
 [package.metadata.cargo-machete]
 ignored = ["md-5"]
-

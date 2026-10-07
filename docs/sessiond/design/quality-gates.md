@@ -170,6 +170,53 @@ model's reasoning and citations are in its design document.
 `tools/verify-build.sh` runs `tools/tla-test.sh` and `tools/tla.sh` as
 blocking sections.
 
+## Mail simulation
+
+`ubbnode/src/sim_tests.rs` is a deterministic simulation of two
+stations, N7LEM and NJ7P, forwarding mail to each other
+(usrv-6so.189.13).  Each is ubbnode as `main.rs` wires it: in-memory
+stores, its forward task, and the router, BBS and ABTP modes that answer
+the other's calls.  Between them, in place of the engine, is a
+connector whose circuits pass each piece sent through a faulty link.
+Everything runs on one current-thread tokio runtime with its clock
+paused, so time is virtual and a run's order is the scheduler's alone;
+the stores answer on their own threads, but a caller waits for each
+answer, so they add no order of their own.  Every choice is drawn from
+the seed: what each station posts and when (one to four personal
+messages of up to 3,000 bytes in the first twenty minutes), whether a
+call is answered, and what becomes of each piece.  The seed also picks
+the protocol both stations forward by: FBB with LZHUF bodies (B0), B1,
+B2, or ABTP.  DIDADIT is not among them: a ubbnode BBS never offers it,
+so two ubbnode stations never use it.  The ABTP caller's ephemeral and
+the answering station's challenge are drawn from generators seeded from
+the run, the forward task's and the identity store's, so a handshake's
+bytes are the same each time too.
+
+For the first thirty minutes the link fails as the engine would report
+it at the session interface: a call goes unanswered (one in eight), and
+each piece is delayed by 20 ms to 2 s, in order, or lost with the link
+reset (`Reset` at both ends, 3%), lost and said to be (`Lost` at the far
+end, 2%), or lost with the link (`Closed` with `LinkFailure` at both
+ends, 3%).  Loss, corruption and reordering on the air are AX.25's and
+NET/ROM's to repair beneath the circuit; what reaches a session of
+them is these four.  After thirty minutes the link is clean, and the
+stations run on until four hours have passed, so that the forward
+timer (every five minutes) retries whatever was left.
+
+At the end, for each station's posts: the station holds none still
+queued for the other, the other holds exactly one message with each
+post's BID, and the poster counts each forwarded.  No circuit is still
+carrying.  A run that holds returns its trace, one line for each call
+and each piece's fate with its virtual time, length and digest; every
+seed a multiple of 50 runs twice and must trace the same way.  A
+violation panics with `seed N: why`.  The ordinary test runs seeds 1 to
+4, one of each protocol; the ignored `seeds` test runs `SIM_SEEDS`
+from `SIM_FIRST`, and `tools/sim.sh` runs it beside packetd's.  It
+builds ubbnode's optimized, with debug assertions and overflow checks,
+because the ABTP handshake's arithmetic is slow unoptimized, and with
+`--cfg tokio_unstable`, under which the simulation also seeds the
+runtime's own random choices (which `select!` branch it polls first).
+
 ## Installed tools
 
 The gates use `rust-stats-generator`, `ast-grep`, `rg` and `jq`, and the
