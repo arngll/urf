@@ -3,6 +3,8 @@
 use super::*;
 use std::path::Path;
 
+mod selection_laws;
+
 fn test_stores() -> (message_store::Handle, profile::Handle, crate::store::wp::Handle) {
     let messages =
         message_store::Handle::open(Path::new(":memory:"), &urf::test_util::test_call()).unwrap();
