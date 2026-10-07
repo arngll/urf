@@ -482,7 +482,7 @@ fn views(model: &Model, store: &Handle) -> Result<(), TestCaseError> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
+    #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
     fn every_read_of_the_message_store_agrees_with_a_model_across_reopening(
