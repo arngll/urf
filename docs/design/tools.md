@@ -75,7 +75,7 @@ that no longer exists is rebased by the daily run, not by hand.
 | `mutants.sh` | caught mutants ratchet against a baseline | ukza |
 | `proptests.sh` | property tests run at depth | ukza |
 | `gpu.sh` | every shader in `gpu.json` agrees with its CPU implementation; with no GPU each is skipped, not passed | timberwolf |
-| `sim.sh` | the deterministic simulation's seeds | ukza |
+| `sim.sh` | the deterministic simulations' seeds: packetd's stations, and two ubbnode stations forwarding mail | ukza |
 | `quality.sh`, `inventory` | the gates' combined report | ukza |
 | `decode.sh`, `channel.sh`, `il2p.sh`, `rs.sh` | the modem decodes its corpora and holds its channel minimums; IL2P and RS agree with their references | timberwolf |
 | `bench.sh` | each receiver's real-time margin holds within 10% of this machine's baseline | timberwolf |
