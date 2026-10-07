@@ -9,8 +9,10 @@
 //!
 //! Fields are `pub` to allow disjoint borrowing in `tokio::select!` blocks.
 
+use bytes::{Buf, BytesMut};
 use futures_util::StreamExt;
 use futures_util::sink::SinkExt;
+use nectar::constants::{DO, DONT, IAC, SB, SE, WILL, WONT};
 use nectar::event::TelnetEvent;
 use nectar::option::TelnetOption;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -31,13 +33,75 @@ pub(crate) enum Error {
 /// Maximum line length accepted from a telnet client.
 const MAX_LINE_LENGTH: usize = 4096;
 
+#[derive(Debug, Default)]
+pub(crate) struct Decode {
+    skipping: bool,
+}
+
+impl tokio_util::codec::Decoder for Decode {
+    type Item = TelnetEvent;
+    type Error = nectar::error::TelnetError;
+
+    fn decode(&mut self, buf: &mut BytesMut) -> Result<Option<TelnetEvent>, Self::Error> {
+        loop {
+            if self.skipping {
+                match buf.windows(2).position(|pair| pair == [IAC, SE]) {
+                    Some(end) => {
+                        buf.advance(end + 2);
+                        self.skipping = false;
+                    }
+                    None => {
+                        let keep = usize::from(buf.last() == Some(&IAC));
+                        buf.advance(buf.len() - keep);
+                        return Ok(None);
+                    }
+                }
+            }
+            let Some(&first) = buf.first() else {
+                return Ok(None);
+            };
+            if first != IAC {
+                buf.advance(1);
+                return Ok(Some(TelnetEvent::Character(first)));
+            }
+            let Some(&command) = buf.get(1) else {
+                return Ok(None);
+            };
+            match command {
+                IAC => {
+                    buf.advance(2);
+                    return Ok(Some(TelnetEvent::Character(IAC)));
+                }
+                WILL | WONT | DO | DONT => {
+                    let Some(&option) = buf.get(2) else {
+                        return Ok(None);
+                    };
+                    buf.advance(3);
+                    let option = TelnetOption::from(option);
+                    return Ok(Some(match command {
+                        WILL => TelnetEvent::Will(option),
+                        WONT => TelnetEvent::Wont(option),
+                        DO => TelnetEvent::Do(option),
+                        _ => TelnetEvent::Dont(option),
+                    }));
+                }
+                SB => {
+                    buf.advance(2);
+                    self.skipping = true;
+                }
+                _ => buf.advance(2),
+            }
+        }
+    }
+}
+
 /// Telnet stream wrapper — manages IAC negotiation, echo, and line input.
 ///
 /// Splits the underlying stream into independent read/write halves for
 /// use in concurrent `select!` loops.
 pub(crate) struct TelnetStream<S: AsyncRead + AsyncWrite + Unpin> {
     /// Framed reader decoding telnet events from the client.
-    pub reader: FramedRead<tokio::io::ReadHalf<S>, nectar::TelnetCodec>,
+    pub reader: FramedRead<tokio::io::ReadHalf<S>, Decode>,
     /// Framed writer encoding telnet events to the client.
     pub writer: FramedWrite<tokio::io::WriteHalf<S>, nectar::TelnetCodec>,
     /// Whether the server is responsible for echoing input back.
@@ -55,14 +119,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
     pub(crate) fn new(stream: S) -> Self {
         let (read_half, write_half) = tokio::io::split(stream);
 
-        let mut read_codec = nectar::TelnetCodec::new(MAX_LINE_LENGTH);
-        read_codec.message_mode = false;
-
         let mut write_codec = nectar::TelnetCodec::new(MAX_LINE_LENGTH);
         write_codec.message_mode = false;
 
         Self {
-            reader: FramedRead::new(read_half, read_codec),
+            reader: FramedRead::new(read_half, Decode::default()),
             writer: FramedWrite::new(write_half, write_codec),
             echo: true,
             line_buf: Vec::with_capacity(256),
@@ -326,10 +387,9 @@ mod tests {
         events
     }
 
-    use nectar::constants::{DO, IAC, NOP, SB, SE};
+    use nectar::constants::NOP;
 
     #[tokio::test]
-    #[ignore = "urf-0nr.1: a doubled IAC is one 0xFF"]
     async fn a_doubled_iac_is_read_as_one_0xff() {
         assert_eq!(
             events_from(&[&[b'a', IAC, IAC, b'b']], 3).await,
@@ -342,13 +402,11 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "urf-0nr.1: a doubled IAC is one 0xFF"]
     async fn a_doubled_iac_after_a_command_is_read_as_one_0xff() {
         assert_eq!(events_from(&[&[IAC, NOP, IAC, IAC]], 1).await, [TelnetEvent::Character(IAC)]);
     }
 
     #[tokio::test]
-    #[ignore = "urf-0nr.1: a doubled IAC is one 0xFF"]
     async fn a_doubled_iac_split_across_reads_is_read_as_one_0xff() {
         assert_eq!(
             events_from(&[&[b'a', IAC], &[IAC, b'b']], 3).await,
@@ -361,7 +419,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "urf-0nr.1: the decoder passes a subnegotiation over"]
     async fn a_subnegotiation_is_passed_over() {
         assert_eq!(
             events_from(&[&[IAC, SB, 31, 0, 80, 0, 24, IAC, SE, b'x']], 1).await,
