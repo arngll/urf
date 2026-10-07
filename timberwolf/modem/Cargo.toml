@@ -23,3 +23,7 @@ harness = false
 [[bench]]
 name = "g3ruh"
 harness = false
+
+[[bench]]
+name = "realtime"
+harness = false
