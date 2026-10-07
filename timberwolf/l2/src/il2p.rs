@@ -99,6 +99,11 @@ pub(crate) fn scramble_block(input: &[u8], output: &mut [u8]) {
     let mut state: i32 = 0x00F; // INIT_TX_LSFR
 
     output.fill(0);
+    // The pipeline's five flushed bits stand in for the five skipped at
+    // the start, which an empty block never had.
+    if input.is_empty() {
+        return;
+    }
 
     let mut skipping = true;
     let mut ob = 0usize; // output byte index
@@ -433,7 +438,7 @@ mod tests {
 
         #[test]
         fn any_bytes_descramble_to_the_block_that_scrambles_to_them(
-            wire in prop::collection::vec(any::<u8>(), 1..=MAX_BLOCK_DATA),
+            wire in prop::collection::vec(any::<u8>(), 0..=MAX_BLOCK_DATA),
         ) {
             let mut block = vec![0xa5; wire.len()];
             descramble_block(&wire, &mut block);
@@ -444,7 +449,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "timberwolf-z1r.5: scramble_block flushes its pipeline into an empty block"]
     fn an_empty_block_scrambles_to_nothing() {
         let mut scrambled = [];
         scramble_block(&[], &mut scrambled);
