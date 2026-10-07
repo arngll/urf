@@ -65,7 +65,7 @@ impl Aprs for Service {
         &self,
         request: Request<pb::KillObjectRequest>,
     ) -> Result<Response<pb::KillObjectReply>, Status> {
-        let _ = self.handle.kill_object(request.into_inner().name).await.map_err(gone)?;
-        Ok(Response::new(pb::KillObjectReply { killed: false }))
+        let killed = self.handle.kill_object(request.into_inner().name).await.map_err(gone)?;
+        Ok(Response::new(pb::KillObjectReply { killed }))
     }
 }

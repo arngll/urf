@@ -337,10 +337,19 @@ impl Bound for AprsSysopCommands {
         APRS_SYSOP_SIGNATURES
     }
 
-    fn bind(operation: &str, _bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
-        match operation {
-            "" => Ok(Self::Status),
-            other => Ok(Self::KillObject { name: other.to_owned() }),
+    fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
+        if operation != "aprs" {
+            return Err(Diagnostic::unknown(operation));
+        }
+        let said = |word: &Option<String>, is: &str| {
+            word.as_deref().is_some_and(|w| w.eq_ignore_ascii_case(is))
+        };
+        match (bound.word_opt("what")?, bound.word_opt("action")?, bound.text_opt("name")?) {
+            (None, None, None) => Ok(Self::Status),
+            (what, action, Some(name)) if said(&what, "object") && said(&action, "kill") => {
+                Ok(Self::KillObject { name })
+            }
+            _ => Err(Diagnostic::Usage(bound.verb.usage())),
         }
     }
 }
@@ -351,10 +360,19 @@ impl Commands for AprsSysopCommands {
 
     async fn run(
         self,
-        _context: &mut Self::Context,
+        context: &mut Self::Context,
         _state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
-        Ok(Evaluated::nothing())
+        match self {
+            Self::Status => Ok(Evaluated::text(status(context).await.format())),
+            Self::KillObject { name } => {
+                Ok(Evaluated::text(match context.aprs.kill_object(&name).await {
+                    Ok(true) => format!("APRS object {name} killed\n"),
+                    Ok(false) => format!("*** APRS: there is no object {name}\n"),
+                    Err(e) => format!("*** APRS: {e}\n"),
+                }))
+            }
+        }
     }
 }
 
@@ -422,7 +440,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uaprsd-9g8: a sysop kills an APRS object with APRS OBJECT KILL"]
     fn a_sysops_aprs_is_the_status_or_kills_an_object() {
         let bind = |line: &str| {
             let bound = aprs_sysop_definitions().resolve(line).unwrap();

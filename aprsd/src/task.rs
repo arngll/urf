@@ -215,7 +215,9 @@ async fn run(
                     let _ = reply.send(engine.queue_message(&addressee, &text, unix_now()));
                 }
                 Command::KillObject { name, reply } => {
-                    let _ = (name, reply.send(false));
+                    let killed = engine.kill_object(&name, unix_now());
+                    let _ = reply.send(killed.is_some());
+                    dispatch(killed.unwrap_or_default(), &src, &dst, &mut sessions, &aprs_is_tx).await;
                 }
                 Command::IsLine(line) => {
                     let actions = engine.process_is_packet(&line, unix_now());
@@ -260,7 +262,6 @@ mod tests {
     use super::{Command, Handle};
 
     #[tokio::test]
-    #[ignore = "uaprsd-9g8: a sysop kills an APRS object through the daemon's service"]
     async fn an_object_is_killed_through_the_service() {
         let (tx, mut commands) = tokio::sync::mpsc::channel(1);
         tokio::spawn(async move {
