@@ -1525,6 +1525,35 @@ where to transmit.  The switch determines the output:
 - **Cross-port**: transmit on the port the last hop repeated belongs
   to (`id_to_port`): that is the station that transmits it.
 
+#### n-N aliases
+
+APRS paths name a digipeater by an n-N alias, `WIDEn-N` or `TRACEn-N`:
+`n` the hops the sender asked for and `N` the hops left.  A digipeater
+is not APRS's alone, so the port repeats them, not aprsd: a datagram
+keeps its source and its path, which a program sending through the
+session interface cannot do.
+
+A port's `digipeat-trace` and `digipeat-flood` name n-N aliases and
+the most hops (`n`) the port honours of each.  They apply to UI
+frames only, and only when the port repeats UI frames (`digipeat`
+`on` or `ui-only`).  When the next unrepeated hop of a UI frame is
+`ALIASn-N` for an alias the port names, with `1 <= N <= n <= hops`:
+
+- **Trace:** our port's callsign goes into the path before the hop,
+  marked repeated, and the hop's `N` goes down by one; at zero the hop
+  is marked repeated.  A path of eight digipeaters already has no room
+  for our callsign, and the hop is only decremented.
+- **Flood:** the hop's `N` goes down by one, and at zero it is marked
+  repeated.
+
+An exact alias or callsign match (`digipeat-aliases`, above) is
+tried first.  A UI frame the port has repeated by an n-N alias is not
+repeated again for 30 seconds: one with the same source, destination
+and information field heard again in that time is a copy coming back
+from another digipeater (the APRS duplicate check, as aprsd and
+Direwolf keep it).  The frame leaves by the port's `digipeat-to`, else
+the port that heard it.
+
 #### `arngll::frame`
 
 Core types for ARNGLL frame parsing and encoding, reimplemented from
@@ -2198,6 +2227,8 @@ port "vhf" {
     window-size 7
     digipeat-aliases "RELAY" "WIDE1-1"
     digipeat "on"           // every frame; "ui-only" as LinBPQ's DIGIFLAG -1, or "off"
+    digipeat-trace "WIDE" hops=2   // n-N aliases repeated with our call inserted
+    digipeat-flood "TEMP" hops=2   // n-N aliases repeated without it
     dama-slave #false       // a DAMA master coordinates this channel
     compression #false      // offer LinBPQ's compression when negotiating
     hamaddr "VK3XX-1"        // optional: the port's own HAM-64 address
