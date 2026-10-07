@@ -415,6 +415,41 @@ impl Il2pDecoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn a_block_descrambles_to_itself(
+            block in prop::collection::vec(any::<u8>(), 1..=MAX_BLOCK_DATA),
+        ) {
+            let mut scrambled = vec![0; block.len()];
+            scramble_block(&block, &mut scrambled);
+            let mut descrambled = vec![0; block.len()];
+            descramble_block(&scrambled, &mut descrambled);
+            prop_assert_eq!(descrambled, block);
+        }
+
+        #[test]
+        fn any_bytes_descramble_to_the_block_that_scrambles_to_them(
+            wire in prop::collection::vec(any::<u8>(), 1..=MAX_BLOCK_DATA),
+        ) {
+            let mut block = vec![0xa5; wire.len()];
+            descramble_block(&wire, &mut block);
+            let mut scrambled = vec![0; wire.len()];
+            scramble_block(&block, &mut scrambled);
+            prop_assert_eq!(scrambled, wire);
+        }
+    }
+
+    #[test]
+    #[ignore = "timberwolf-z1r.5: scramble_block flushes its pipeline into an empty block"]
+    fn an_empty_block_scrambles_to_nothing() {
+        let mut scrambled = [];
+        scramble_block(&[], &mut scrambled);
+        assert_eq!(scrambled, [0u8; 0]);
+    }
 
     // -- Sync word detection --
 

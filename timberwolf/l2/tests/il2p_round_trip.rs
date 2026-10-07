@@ -2,7 +2,7 @@
 
 use proptest::prelude::*;
 use twl2::il2p::{Il2pDecoder, TrailingCrc};
-use twl2::il2p_encode::il2p_encode;
+use twl2::il2p_encode::{Il2pEncodeError, il2p_encode};
 
 fn receive(wire: &[u8], crc: TrailingCrc) -> Vec<Vec<u8>> {
     let mut decoder = Il2pDecoder::new(crc);
@@ -68,5 +68,35 @@ proptest! {
     fn every_encodable_packet_decodes_to_itself(packet in packet(), crc in crc()) {
         let wire = il2p_encode(&packet, crc).unwrap();
         prop_assert_eq!(receive(&wire, crc), vec![packet]);
+    }
+
+    #[test]
+    fn encoding_any_bytes_frames_them_or_refuses_an_empty_or_oversized_payload(
+        packet in prop::collection::vec(any::<u8>(), 0..=1100),
+        crc in crc(),
+    ) {
+        match il2p_encode(&packet, crc) {
+            Ok(wire) => prop_assert_eq!(&wire[..3], &[0xf1, 0x5e, 0x48]),
+            Err(Il2pEncodeError::EmptyPayload) => prop_assert!(packet.is_empty()),
+            Err(Il2pEncodeError::PayloadTooLarge(length)) => prop_assert!(length > 1023),
+        }
+    }
+
+    #[test]
+    fn any_bytes_after_a_sync_word_in_either_polarity_decode_or_are_refused(
+        bytes in prop::collection::vec(any::<u8>(), 0..=1400),
+        inverted in any::<bool>(),
+        crc in crc(),
+    ) {
+        let sync = [0xf1u8, 0x5e, 0x48].map(|byte| if inverted { !byte } else { byte });
+        let wire: Vec<u8> = sync.into_iter().chain(bytes).collect();
+        let mut decoder = Il2pDecoder::new(crc);
+        for byte in &wire {
+            for bit in (0..8).rev() {
+                if let Ok(Some(frame)) = decoder.push_bit(byte & (1 << bit) != 0) {
+                    prop_assert!(frame.data.len() <= 1023 + 16);
+                }
+            }
+        }
     }
 }

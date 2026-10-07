@@ -184,6 +184,24 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
+    fn any_block_under_any_code_and_fill_corrects_at_most_t_symbols_outside_the_fill_or_fails(
+        (nroots, fcr, fill) in (1..=64usize, any::<u8>()).prop_flat_map(|(nroots, fcr)| {
+            let k = 255 - nroots;
+            let fill = (0..=k).prop_flat_map(move |start| (start..=k).prop_map(move |end| start..end));
+            (Just(nroots), Just(fcr), fill)
+        }),
+        received in prop::collection::vec(any::<u8>(), 255),
+    ) {
+        let received: [u8; 255] = received.try_into().unwrap();
+        let mut block = received;
+        if let Ok(corrected) = RsCodec::new(nroots, fcr, 1).decode(&mut block, fill.clone()) {
+            prop_assert!(corrected <= nroots / 2);
+            prop_assert_eq!(differences(&block, &received), corrected);
+            prop_assert!(fill.clone().all(|position| block[position] == received[position]));
+        }
+    }
+
+    #[test]
     fn t_errors_correct_to_the_sent_codeword(trial in corrupted(Code::t)) {
         let mut block = trial.received;
         prop_assert_eq!(trial.code.decode(&mut block), Some(trial.code.t()));

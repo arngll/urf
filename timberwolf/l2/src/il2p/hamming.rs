@@ -37,6 +37,30 @@ pub(super) fn decode(wire: &[u8]) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn a_crc_decodes_to_itself_through_one_flipped_bit_in_each_codeword(
+            crc in any::<u16>(),
+            flips in prop::collection::vec(prop::option::of(0..8u8), WIRE_BYTES),
+        ) {
+            let mut wire = encode(crc);
+            for (byte, flip) in wire.iter_mut().zip(flips) {
+                *byte ^= flip.map_or(0, |bit| 1 << bit);
+            }
+            prop_assert_eq!(decode(&wire), crc);
+        }
+
+        #[test]
+        fn any_bytes_decode_to_a_crc(wire in prop::collection::vec(any::<u8>(), 0..=8)) {
+            let low_nibbles = wire.len().min(4) * 4;
+            let mask = u16::try_from((1u32 << low_nibbles) - 1).unwrap();
+            prop_assert_eq!(decode(&wire) & !mask, 0);
+        }
+    }
 
     #[test]
     fn specification_examples() {
