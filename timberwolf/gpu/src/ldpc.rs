@@ -47,22 +47,7 @@ pub struct GpuLdpcDecoder {
 impl GpuLdpcDecoder {
     /// Create a GPU LDPC decoder for the given parity check matrix.
     pub fn new(h: &ParityCheckMatrix) -> Option<Self> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::VULKAN | wgpu::Backends::METAL,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            ..Default::default()
-        }))
-        .ok()?;
-
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("timberwolf-ldpc"),
-            ..Default::default()
-        }))
-        .ok()?;
+        let (device, queue) = crate::device("timberwolf-ldpc")?;
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ldpc_bp"),

@@ -34,22 +34,7 @@ pub struct GpuViterbi {
 impl GpuViterbi {
     /// Create a GPU Viterbi decoder.  Returns `None` if no GPU is available.
     pub fn new() -> Option<Self> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::VULKAN | wgpu::Backends::METAL,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            ..Default::default()
-        }))
-        .ok()?;
-
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("timberwolf-viterbi"),
-            ..Default::default()
-        }))
-        .ok()?;
+        let (device, queue) = crate::device("timberwolf-viterbi")?;
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("viterbi_k7"),

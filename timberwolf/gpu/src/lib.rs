@@ -271,8 +271,7 @@ pub fn adapter_info() -> Option<wgpu::AdapterInfo> {
 /// Whether an adapter of this type is a GPU, not a CPU rasterizer
 /// (llvmpipe, lavapipe) on which the GPU tests are skipped.
 pub fn is_gpu(device_type: wgpu::DeviceType) -> bool {
-    let _ = device_type;
-    todo!("timberwolf-z1r.7")
+    device_type != wgpu::DeviceType::Cpu
 }
 
 /// A device and its queue on the decoders' adapter, if there is one.
@@ -330,7 +329,6 @@ mod tests {
     const SAMPLE_RATE: f32 = 48_000.0;
 
     #[test]
-    #[ignore = "timberwolf-z1r.7: is_gpu is not written"]
     fn every_adapter_but_a_cpu_rasterizer_is_a_gpu() {
         use wgpu::DeviceType::*;
 
