@@ -2881,6 +2881,7 @@ name = "urf"
 version = "0.1.0"
 dependencies = [
  "log",
+ "loom",
  "num_enum",
  "opentelemetry",
  "opentelemetry-appender-tracing",
