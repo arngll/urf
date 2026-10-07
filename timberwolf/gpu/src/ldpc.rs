@@ -36,6 +36,9 @@ pub struct GpuLdpcDecoder {
     // Static buffers (uploaded once).
     row_ptr_buf: wgpu::Buffer,
     col_idx_buf: wgpu::Buffer,
+    /// Each edge's variable, kept to send the channel LLRs out along
+    /// the edges before the first round.
+    col_idx: Vec<usize>,
     num_checks: u32,
     num_vars: u32,
     num_edges: u32,
@@ -126,6 +129,7 @@ impl GpuLdpcDecoder {
             bind_group_layout,
             row_ptr_buf,
             col_idx_buf,
+            col_idx: h.col_idx.clone(),
             num_checks: h.num_checks as u32,
             num_vars: h.num_vars as u32,
             num_edges: h.num_edges() as u32,
@@ -207,8 +211,7 @@ impl GpuLdpcDecoder {
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("v2c"),
-                // Initialize v2c from channel LLRs (expanded by edge index).
-                contents: bytemuck::cast_slice(&self.init_v2c(channel_llr)),
+                contents: bytemuck::cast_slice(&self.first_v2c(channel_llr)),
                 usage: wgpu::BufferUsages::STORAGE,
             });
 
@@ -282,14 +285,10 @@ impl GpuLdpcDecoder {
         }
     }
 
-    /// Initialize v2c messages from channel LLRs (needed for the CSR edge layout).
-    fn init_v2c(&self, _channel_llr: &[f32]) -> Vec<f32> {
-        // We need to read the CSR structure to map edges to variables.
-        // For now, upload zeros and let the first variable node update fix it.
-        // This means the first iteration's check node update uses zeros,
-        // which is equivalent to starting with channel LLR only.
-        // The first variable_node_update will set v2c = channel_llr.
-        vec![0.0f32; self.num_edges as usize]
+    /// The first round's variable-to-check messages: each variable's
+    /// channel LLR, along each of its edges.
+    fn first_v2c(&self, channel_llr: &[f32]) -> Vec<f32> {
+        self.col_idx.iter().map(|&var| channel_llr[var]).collect()
     }
 }
 
@@ -348,13 +347,15 @@ mod tests {
     /// After every number of rounds from 1 to 10, the GPU decoder's
     /// belief in every variable of a seeded noisy TC128 or TC256
     /// codeword is the CPU decoder's, within TOLERANCE of it relative to
-    /// its size.  The two add a variable's check messages in different
-    /// orders, so they agree to rounding, not bit for bit; min-sum then
-    /// passes the rounding on, a minimum or a difference at a time.
+    /// its size (or of 1, when it is smaller).  The two add a
+    /// variable's check messages in different orders, so they agree to
+    /// rounding, not bit for bit, and min-sum passes the rounding on, a
+    /// minimum or a difference at a time.  The worst difference on a
+    /// GTX 1650 is under 3ε; TOLERANCE is 16ε.
     #[test]
-    #[ignore = "timberwolf-z1r.7: the GPU decoder spends its first round sending zeros"]
+    #[ignore = "needs a GPU adapter; tools/gpu.sh runs it"]
     fn gpu_bp_agrees_with_the_cpu_decoder() {
-        const TOLERANCE: f32 = 1e-4;
+        const TOLERANCE: f32 = 16.0 * f32::EPSILON;
 
         for code in [LDPCCode::TC128, LDPCCode::TC256] {
             let h = ParityCheckMatrix::from_code(code);
