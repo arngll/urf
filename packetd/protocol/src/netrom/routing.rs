@@ -40,7 +40,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::num::{NonZeroU8, NonZeroUsize};
+use std::num::NonZeroUsize;
 
 use winnow::combinator::repeat;
 use winnow::error::{FromExternalError, ParserError};
@@ -73,54 +73,7 @@ const NODES_SIGNATURE: u8 = 0xFF;
 // Quality and alias
 // ---------------------------------------------------------------------------
 
-/// A route quality, 1 to 255.  Zero on the wire is not a quality: it
-/// is a withdrawal, and is `None` where an `Option<Quality>` is read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Quality(NonZeroU8);
-
-impl Quality {
-    /// The best there is.
-    pub const MAX: Self = Self(NonZeroU8::new(255).unwrap());
-
-    /// The most a route learned from a neighbor is worth: a route
-    /// told as the best there is came through that neighbor, so it
-    /// is taken one under, and a minimum quality of 255 admits only
-    /// a node's own.
-    pub const RELAYED_MAX: Self = Self(NonZeroU8::new(254).unwrap());
-
-    /// A quality, or `None` for zero.
-    pub const fn new(value: u8) -> Option<Self> {
-        match NonZeroU8::new(value) {
-            Some(q) => Some(Self(q)),
-            None => None,
-        }
-    }
-
-    /// The quality as a number.
-    pub const fn get(self) -> u8 {
-        self.0.get()
-    }
-
-    /// What a route advertised at `advertised` is worth through a
-    /// neighbor of quality `self`: `(self * advertised + 128) / 256`.
-    fn through(self, advertised: Quality) -> Option<Quality> {
-        let q = (u16::from(self.get()) * u16::from(advertised.get()) + 128) / 256;
-        Self::new(q as u8)
-    }
-
-    /// Two thirds of this quality, and never less than 1: what a route
-    /// is worth after the link it uses was lost.
-    fn derated(self) -> Quality {
-        Self::new(u8::try_from(u16::from(self.get()) * 2 / 3).unwrap_or(u8::MAX))
-            .unwrap_or(Self(NonZeroU8::MIN))
-    }
-}
-
-impl fmt::Display for Quality {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
+pub use urf::types::netrom::routing::Quality;
 
 pub use urf::types::netrom::{Alias, InvalidAlias};
 
@@ -1036,7 +989,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
                 }
                 let quality = if via.port == port {
                     Quality::new((u16::from(quality.get()) * 230 / 256) as u8)
-                        .unwrap_or(Quality(NonZeroU8::MIN))
+                        .unwrap_or(Quality::MIN)
                 } else {
                     quality
                 };

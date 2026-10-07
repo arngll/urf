@@ -21,9 +21,16 @@ use crate::types::{netrom::Alias, port, station};
 pub struct Quality(std::num::NonZeroU8);
 
 impl Quality {
-    /// Maximum route quality.
-    #[cfg(any(test, feature = "test-util"))]
+    /// The best there is.
     pub const MAX: Self = Self(std::num::NonZeroU8::new(255).unwrap());
+
+    /// The most a route learned from a neighbor is worth: a route
+    /// told as the best there is came through that neighbor, so it
+    /// is taken one under, and a minimum quality of 255 admits only
+    /// a node's own.
+    pub const RELAYED_MAX: Self = Self(std::num::NonZeroU8::new(254).unwrap());
+
+    pub const MIN: Self = Self(std::num::NonZeroU8::MIN);
 
     /// Create a quality value.  Returns `None` for zero (withdrawal).
     pub const fn new(value: u8) -> Option<Self> {
@@ -36,6 +43,20 @@ impl Quality {
     /// Get the raw `u8` value (always 1–255).
     pub const fn get(self) -> u8 {
         self.0.get()
+    }
+
+    /// What a route advertised at `advertised` is worth through a
+    /// neighbor of quality `self`: `(self * advertised + 128) / 256`.
+    pub fn through(self, advertised: Quality) -> Option<Quality> {
+        let q = (u16::from(self.get()) * u16::from(advertised.get()) + 128) / 256;
+        Self::new(q as u8)
+    }
+
+    /// Two thirds of this quality, and never less than 1: what a route
+    /// is worth after the link it uses was lost.
+    pub fn derated(self) -> Quality {
+        Self::new(u8::try_from(u16::from(self.get()) * 2 / 3).unwrap_or(u8::MAX))
+            .unwrap_or(Self::MIN)
     }
 }
 
