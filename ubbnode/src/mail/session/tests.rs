@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+mod model;
+
 use super::*;
 use crate::mail::fbb::b2;
 use crate::mail::fbb::lzhuf;
