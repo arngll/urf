@@ -245,21 +245,19 @@ fn create_f32_buffer(device: &wgpu::Device, label: &str, data: &[f32]) -> wgpu::
 mod tests {
     use super::*;
 
+    use twmodem::afsk::correlator::Correlator;
+
+    const SAMPLE_RATE: f32 = 48_000.0;
+
     #[test]
-    #[ignore] // Requires a real GPU — llvmpipe crashes on compute shaders.
+    #[ignore = "needs a GPU adapter; tools/gpu.sh runs it"]
     fn gpu_correlator_basic() {
         // Simple test: constant input × constant coefficients = known result.
         let window = 4;
         let coeffs = vec![1.0_f32; window];
         let zeros = vec![0.0_f32; window];
 
-        let gpu = match GpuCorrelator::new(&coeffs, &zeros, &zeros, &zeros) {
-            Some(g) => g,
-            None => {
-                eprintln!("No GPU available, skipping test");
-                return;
-            }
-        };
+        let gpu = GpuCorrelator::new(&coeffs, &zeros, &zeros, &zeros).expect("a GPU adapter");
 
         // Input: window-1 prefix + 4 actual samples, all 1.0.
         let samples = vec![1.0_f32; window + 3]; // 3 prefix + 4 outputs
@@ -271,6 +269,52 @@ mod tests {
         // output = 16.0
         for &v in &output {
             assert!((v - 16.0).abs() < 0.01, "Expected 16.0, got {v}");
+        }
+    }
+
+    /// The GPU correlator gives the CPU correlator's discriminator
+    /// output for every window of seeded noise in [-1, 1).  The two sum
+    /// the window's products in different orders (pulp's SIMD lanes
+    /// with fused multiply-adds against the shader's sequential loop),
+    /// so they agree to a tolerance, not bit for bit.  Each correlation
+    /// is a sum of W products of magnitude under 1, so it is under W
+    /// and its two orders differ by about W·ε; a squared magnitude then
+    /// differs by about 2W·Wε.  The tolerance is 2W²ε, some eight times
+    /// the worst difference measured on a GTX 1650.
+    #[test]
+    #[ignore = "needs a GPU adapter; tools/gpu.sh runs it"]
+    fn gpu_correlator_agrees_with_the_cpu_correlator() {
+        let reference = Correlator::new(SAMPLE_RATE);
+        let tones = reference.tones();
+        let window = tones.mark_cos.len();
+        let gpu = GpuCorrelator::new(
+            tones.mark_cos,
+            tones.mark_sin,
+            tones.space_cos,
+            tones.space_sin,
+        )
+        .expect("a GPU adapter");
+        let tolerance = 2.0 * (window * window) as f32 * f32::EPSILON;
+
+        for seed in 1..=16 {
+            let mut rng = fastrand::Rng::with_seed(seed);
+            let samples: Vec<f32> = (0..4096).map(|_| rng.f32() * 2.0 - 1.0).collect();
+
+            let mut cpu = Correlator::new(SAMPLE_RATE);
+            let expected: Vec<f32> = samples
+                .iter()
+                .map(|&s| cpu.process(s))
+                .skip(window - 1)
+                .collect();
+            let got = gpu.process(&samples);
+
+            assert_eq!(got.len(), expected.len(), "seed {seed}");
+            for (i, (g, e)) in got.iter().zip(&expected).enumerate() {
+                assert!(
+                    (g - e).abs() <= tolerance,
+                    "seed {seed}, output {i}: GPU {g}, CPU {e}, tolerance {tolerance}"
+                );
+            }
         }
     }
 }

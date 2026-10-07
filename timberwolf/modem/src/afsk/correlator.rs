@@ -13,11 +13,19 @@ use crate::simd::dot_product;
 
 use super::{BAUD_RATE, MARK_FREQ, SPACE_FREQ};
 
+/// A correlator's reference tones, one coefficient per window sample.
+pub struct Tones<'a> {
+    pub mark_cos: &'a [f32],
+    pub mark_sin: &'a [f32],
+    pub space_cos: &'a [f32],
+    pub space_sin: &'a [f32],
+}
+
 /// Correlation-based mark/space discriminator.
 ///
 /// Maintains circular buffers of the input signal correlated against
 /// mark and space reference tones using a sliding window.
-pub(crate) struct Correlator {
+pub struct Correlator {
     /// Number of samples in the correlation window.
     window_len: usize,
     /// Precomputed mark reference (sin and cos at mark freq).
@@ -64,6 +72,17 @@ impl Correlator {
             space_cos,
             buf: vec![0.0; window_len],
             pos: 0,
+        }
+    }
+
+    /// The reference tones the window is correlated against, oldest
+    /// sample first: what the GPU correlator (twgpu) is given.
+    pub fn tones(&self) -> Tones<'_> {
+        Tones {
+            mark_cos: &self.mark_cos,
+            mark_sin: &self.mark_sin,
+            space_cos: &self.space_cos,
+            space_sin: &self.space_sin,
         }
     }
 

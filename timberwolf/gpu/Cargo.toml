@@ -10,3 +10,6 @@ bytemuck = { version = "1", features = ["derive"] }
 twmodem = { path = "../modem" }
 labrador-ldpc = "1.2"
 serde_json = "1"
+
+[dev-dependencies]
+fastrand = "2"

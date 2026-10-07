@@ -13,7 +13,7 @@
 
 mod bandpass;
 pub(crate) mod clock_recovery;
-pub(crate) mod correlator;
+pub mod correlator;
 mod discriminator;
 pub(crate) mod emphasis;
 pub mod tx;
