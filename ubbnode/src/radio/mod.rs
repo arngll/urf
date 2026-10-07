@@ -49,7 +49,7 @@ pub(crate) async fn handle_radio_session(machinery: session::mode::Machinery, an
     let mode =
         if initial == session::mode::Next::Abtp { tty::Mode::Raw } else { tty::Mode::Cooked };
     let line_ending = if terminal { tty::LineEnding::CrLf } else { tty::LineEnding::Cr };
-    let tty_config = tty::Config { echo, line_ending, mode };
+    let tty_config = tty::Config { echo, line_ending, mode, charset: tty::Charset::Ascii };
     let (tty_reader, tty_writer, feed_tx) = tty::spawn(tty_config, network);
 
     // Bridging task: SessionEvent → TTY feed channel.

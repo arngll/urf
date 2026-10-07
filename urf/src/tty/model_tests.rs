@@ -104,19 +104,19 @@ fn column(col: usize, character: char) -> usize {
     }
 }
 
-fn width(line: &[u8]) -> usize {
-    match std::str::from_utf8(line) {
-        Ok(text) => text.chars().fold(0, column),
-        Err(_) => line
+fn width(line: &[u8], charset: Charset) -> usize {
+    match std::str::from_utf8(line).ok().filter(|_| charset == Charset::Utf8) {
+        Some(text) => text.chars().fold(0, column),
+        None => line
             .iter()
             .fold(0, |col, &byte| if byte == b'\t' { column(col, '\t') } else { col + 1 }),
     }
 }
 
-fn erase_character(line: &mut Vec<u8>) {
-    let last = match std::str::from_utf8(line) {
-        Ok(text) => text.chars().next_back().map_or(0, char::len_utf8),
-        Err(_) => 1,
+fn erase_character(line: &mut Vec<u8>, charset: Charset) {
+    let last = match std::str::from_utf8(line).ok().filter(|_| charset == Charset::Utf8) {
+        Some(text) => text.chars().next_back().map_or(0, char::len_utf8),
+        None => 1,
     };
     line.truncate(line.len().saturating_sub(last));
 }
@@ -133,6 +133,7 @@ struct Model {
     mode: Mode,
     echo: Option<EchoPolicy>,
     ending: LineEnding,
+    charset: Charset,
     reading: Option<usize>,
     out: Vec<Out>,
 }
@@ -201,9 +202,9 @@ impl Model {
         let mut echo = Vec::new();
         let mut read = None;
         while let Some(byte) = self.input.pop_front() {
-            let before = width(&self.line_buf);
+            let before = width(&self.line_buf, self.charset);
             match byte {
-                0x08 | 0x7F => erase_character(&mut self.line_buf),
+                0x08 | 0x7F => erase_character(&mut self.line_buf, self.charset),
                 0x15 => self.line_buf.clear(),
                 0x17 => {
                     while self.line_buf.last().is_some_and(|&b| is_blank(b)) {
@@ -215,7 +216,7 @@ impl Model {
                 }
                 0x09 => {
                     self.line_buf.push(byte);
-                    echo.resize(echo.len() + width(&self.line_buf) - before, b' ');
+                    echo.resize(echo.len() + width(&self.line_buf, self.charset) - before, b' ');
                 }
                 0x0D => {
                     echo.extend_from_slice(self.ending.as_bytes());
@@ -230,7 +231,7 @@ impl Model {
             }
             if matches!(byte, 0x08 | 0x7F | 0x15 | 0x17) {
                 let erased = before
-                    .checked_sub(width(&self.line_buf))
+                    .checked_sub(width(&self.line_buf, self.charset))
                     .expect("an erase takes back no more columns than the line had");
                 echo.extend(b"\x08 \x08".repeat(erased));
             }
@@ -273,13 +274,13 @@ async fn settle(
 }
 
 async fn check(
-    config: (Mode, Option<EchoPolicy>, LineEnding),
+    config: (Mode, Option<EchoPolicy>, LineEnding, Charset),
     ops: &[Op],
 ) -> Result<(), TestCaseError> {
-    let (mode, echo, ending) = config;
+    let (mode, echo, ending, charset) = config;
     let out = Arc::new(Mutex::new(Vec::new()));
     let (mut reader, writer, feed) =
-        spawn(Config { echo, line_ending: ending, mode }, Network(Arc::clone(&out)));
+        spawn(Config { echo, line_ending: ending, mode, charset }, Network(Arc::clone(&out)));
     let mut feed = Some(feed);
     let mut model = Model {
         line_buf: Vec::new(),
@@ -289,6 +290,7 @@ async fn check(
         mode,
         echo,
         ending,
+        charset,
         reading: None,
         out: Vec::new(),
     };
@@ -331,7 +333,7 @@ proptest! {
 
     #[test]
     fn the_line_discipline_reads_and_echoes_as_its_model_does(
-        config in (mode(), echo(), ending()),
+        config in (mode(), echo(), ending(), prop_oneof![Just(Charset::Ascii), Just(Charset::Utf8)]),
         ops in proptest::collection::vec(op(), 1..48),
     ) {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();

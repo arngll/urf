@@ -242,6 +242,7 @@ mod tests {
             echo: None,
             line_ending: urf::tty::LineEnding::Cr,
             mode: urf::tty::Mode::Cooked,
+            charset: urf::tty::Charset::Ascii,
         };
         urf::tty::spawn(config, Nowhere).1
     }

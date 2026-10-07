@@ -191,6 +191,7 @@ mod tests {
             echo: Some(urf::tty::EchoPolicy::Character),
             line_ending: urf::tty::LineEnding::CrLf,
             mode: urf::tty::Mode::Cooked,
+            charset: urf::tty::Charset::Ascii,
         };
         let (tty_reader, tty_writer, feed_tx) = urf::tty::spawn(config, network);
         tokio::spawn(radio_bridge(reader, feed_tx, tty_writer.clone()));
@@ -418,6 +419,7 @@ mod tests {
             echo: None,
             line_ending: urf::tty::LineEnding::Cr,
             mode: urf::tty::Mode::Cooked,
+            charset: urf::tty::Charset::Ascii,
         }
     }
 
@@ -514,6 +516,7 @@ mod tests {
             echo: None,
             line_ending: urf::tty::LineEnding::Cr,
             mode: urf::tty::Mode::Cooked,
+            charset: urf::tty::Charset::Ascii,
         };
         let network = RadioNetworkHandle::new(sender, Paclen::default(), std::time::Duration::ZERO);
         let (_tty_reader, tty_writer, _feed) = urf::tty::spawn(config, network);

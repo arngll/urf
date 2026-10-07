@@ -78,8 +78,12 @@ async fn run_terminal_session(
     let (write_tx, write_rx) = tokio::sync::mpsc::channel(64);
     let network = super::ws_io::WsNetworkHandle::new(write_tx);
     let echo = Some(tty::EchoPolicy::Line);
-    let tty_config =
-        tty::Config { echo, line_ending: tty::LineEnding::Lf, mode: tty::Mode::Cooked };
+    let tty_config = tty::Config {
+        echo,
+        line_ending: tty::LineEnding::Lf,
+        mode: tty::Mode::Cooked,
+        charset: tty::Charset::Ascii,
+    };
     let (reader, writer, feed_tx) = tty::spawn(tty_config, network);
     tokio::spawn(super::ws_io::ws_bridge(socket, feed_tx, write_rx));
     let io = tty::Tty::new(reader, writer);

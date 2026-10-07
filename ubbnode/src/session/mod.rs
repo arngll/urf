@@ -462,6 +462,7 @@ pub(crate) mod mock_io {
 
     use urf::tty;
 
+    use urf::tty::Charset;
     use urf::tty::Config;
 
     use urf::tty::LineEnding;
@@ -496,7 +497,12 @@ pub(crate) mod mock_io {
     impl MockIo {
         /// A TTY with nothing fed to it yet.
         pub(crate) fn new() -> Self {
-            Self::shaped(Config { echo: None, line_ending: LineEnding::Lf, mode: Mode::Cooked })
+            Self::shaped(Config {
+                echo: None,
+                line_ending: LineEnding::Lf,
+                mode: Mode::Cooked,
+                charset: Charset::Ascii,
+            })
         }
 
         /// A TTY set up as a given transport's is: a terminal echoes

@@ -228,6 +228,7 @@ async fn a_session_is_told_something_by_key_while_it_waits_in_a_read() {
     use urf::sessions::SessionRecord;
     use urf::sessions::Sessions;
     use urf::transport::Protocol;
+    use urf::tty::Charset;
     use urf::tty::Config;
     use urf::tty::EchoPolicy;
     use urf::tty::LineEnding;
@@ -240,12 +241,18 @@ async fn a_session_is_told_something_by_key_while_it_waits_in_a_read() {
                 echo: Some(EchoPolicy::Character),
                 line_ending: LineEnding::CrLf,
                 mode: Mode::Cooked,
+                charset: Charset::Ascii,
             },
             "\r\n*** KZ2X: call from VK2DOT?\r\n",
         ),
         (
             "a radio circuit",
-            Config { echo: None, line_ending: LineEnding::Cr, mode: Mode::Cooked },
+            Config {
+                echo: None,
+                line_ending: LineEnding::Cr,
+                mode: Mode::Cooked,
+                charset: Charset::Ascii,
+            },
             "\r*** KZ2X: call from VK2DOT?\r",
         ),
     ] {

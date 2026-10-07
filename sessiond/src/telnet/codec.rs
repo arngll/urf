@@ -246,7 +246,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
         }
 
         let mut echo_buf = Vec::new();
-        tty::process_byte(&mut self.line_buf, ch, &mut echo_buf, tty::LineEnding::CrLf);
+        tty::process_byte(
+            &mut self.line_buf,
+            ch,
+            &mut echo_buf,
+            tty::LineEnding::CrLf,
+            tty::Charset::Ascii,
+        );
 
         if echo && !echo_buf.is_empty() {
             self.write_raw(&echo_buf).await?;

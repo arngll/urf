@@ -269,7 +269,12 @@ mod tests {
         };
         let (wire_tx, mut wire_rx) = mpsc::unbounded_channel();
         let (reader, writer, feed_tx) = tty::spawn(
-            tty::Config { echo: None, line_ending: tty::LineEnding::Cr, mode: tty::Mode::Raw },
+            tty::Config {
+                echo: None,
+                line_ending: tty::LineEnding::Cr,
+                mode: tty::Mode::Raw,
+                charset: tty::Charset::Ascii,
+            },
             Wire(wire_tx),
         );
         let mut tty = tty::Tty::new(reader, writer);

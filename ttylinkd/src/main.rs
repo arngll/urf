@@ -151,8 +151,12 @@ async fn operator_session<R, W>(
         }
     });
 
-    let config =
-        tty::Config { echo: None, line_ending: tty::LineEnding::CrLf, mode: tty::Mode::Cooked };
+    let config = tty::Config {
+        echo: None,
+        line_ending: tty::LineEnding::CrLf,
+        mode: tty::Mode::Cooked,
+        charset: tty::Charset::Ascii,
+    };
     let (lines, typing, feed) = tty::spawn(config, ToTerminal(to_terminal_too));
     let mut typed = tty::Tty::new(lines, typing);
     let feeding = tokio::spawn(async move {
@@ -241,7 +245,8 @@ async fn serve(config: Arc<Config>, operators: Operators, caller: Caller, circui
     let (sender, reader) = circuit.split();
     let echo = (caller.terminal && !caller.local_echo).then_some(tty::EchoPolicy::Character);
     let line_ending = if caller.terminal { tty::LineEnding::CrLf } else { tty::LineEnding::Cr };
-    let config_tty = tty::Config { echo, line_ending, mode: tty::Mode::Cooked };
+    let config_tty =
+        tty::Config { echo, line_ending, mode: tty::Mode::Cooked, charset: tty::Charset::Ascii };
     let (lines, to_caller, feed) = tty::spawn(config_tty, ToCircuit(sender.clone()));
     let mut tty = tty::Tty::new(lines, to_caller.clone());
     let Taken { id, who: operator, to_terminal } = match operators.answer(to_caller.clone()).await {

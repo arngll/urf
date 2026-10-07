@@ -43,6 +43,7 @@ async fn cooked_simple_line() {
             echo: Some(EchoPolicy::Character),
             line_ending: LineEnding::CrLf,
             mode: Mode::Cooked,
+            charset: Charset::Ascii,
         },
         net,
     );
@@ -57,8 +58,15 @@ async fn cooked_simple_line() {
 #[tokio::test]
 async fn cooked_backspace() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (mut reader, _writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (mut reader, _writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     feed_tx.send(Bytes::from_static(b"hellp\x08o\r")).await.unwrap();
     assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"hello"))));
@@ -67,8 +75,15 @@ async fn cooked_backspace() {
 #[tokio::test]
 async fn cooked_ctrl_u() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (mut reader, _writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (mut reader, _writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     feed_tx.send(Bytes::from_static(b"junk\x15nodes\r")).await.unwrap();
     assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"nodes"))));
@@ -77,8 +92,15 @@ async fn cooked_ctrl_u() {
 #[tokio::test]
 async fn cooked_multi_chunk_line() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (mut reader, _writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (mut reader, _writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     // Line split across two chunks (e.g., two radio packets).
     feed_tx.send(Bytes::from_static(b"hel")).await.unwrap();
@@ -89,8 +111,15 @@ async fn cooked_multi_chunk_line() {
 #[tokio::test]
 async fn raw_read() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (mut reader, _writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Raw }, net);
+    let (mut reader, _writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Raw,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     feed_tx.send(Bytes::from_static(b"\x01\x02\x03")).await.unwrap();
     assert_eq!(reader.read(4096).await, Ok(Read::Raw(Bytes::from_static(b"\x01\x02\x03"))));
@@ -99,8 +128,15 @@ async fn raw_read() {
 #[tokio::test]
 async fn raw_read_max_size() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (mut reader, _writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Raw }, net);
+    let (mut reader, _writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Raw,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     feed_tx.send(Bytes::from_static(b"abcdefgh")).await.unwrap();
     // Read only 3 bytes.
@@ -114,7 +150,12 @@ async fn raw_read_max_size() {
 async fn line_echo_mode() {
     let (net, writes, _mode) = MockNetwork::new();
     let (mut reader, _writer, feed_tx) = spawn(
-        Config { echo: Some(EchoPolicy::Line), line_ending: LineEnding::Cr, mode: Mode::Cooked },
+        Config {
+            echo: Some(EchoPolicy::Line),
+            line_ending: LineEnding::Cr,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
         net,
     );
 
@@ -128,8 +169,15 @@ async fn line_echo_mode() {
 #[tokio::test]
 async fn no_echo_mode() {
     let (net, writes, _mode) = MockNetwork::new();
-    let (mut reader, _writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (mut reader, _writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     feed_tx.send(Bytes::from_static(b"secret\r")).await.unwrap();
     assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"secret"))));
@@ -142,8 +190,15 @@ async fn no_echo_mode() {
 #[tokio::test]
 async fn write_str_converts_line_endings() {
     let (net, writes, _mode) = MockNetwork::new();
-    let (_reader, writer, _feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (_reader, writer, _feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     writer.write_str("hello\nworld\n").await.unwrap();
     // Let the task process.
@@ -156,8 +211,15 @@ async fn write_str_converts_line_endings() {
 #[tokio::test]
 async fn cooked_to_raw_drains_line_buf() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (mut reader, _writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Raw }, net);
+    let (mut reader, _writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Raw,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     // In raw mode, data comes from channel directly.
     feed_tx.send(Bytes::from_static(b"partial")).await.unwrap();
@@ -167,8 +229,15 @@ async fn cooked_to_raw_drains_line_buf() {
 #[tokio::test]
 async fn nul_and_lf_stripped() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (mut reader, _writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (mut reader, _writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     feed_tx.send(Bytes::from_static(b"a\x00b\nc\r")).await.unwrap();
     assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"abc"))));
@@ -177,8 +246,15 @@ async fn nul_and_lf_stripped() {
 #[tokio::test]
 async fn line_too_long() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (mut reader, _writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (mut reader, _writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     // Send 24 bytes, read with max_size 10.
     feed_tx.send(Bytes::from_static(b"this line is way too long")).await.unwrap();
@@ -188,8 +264,15 @@ async fn line_too_long() {
 #[tokio::test]
 async fn escape_sequences_pass_through() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (mut reader, _writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (mut reader, _writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     // Escape sequences (arrow keys) are just bytes — they
     // pass through and accumulate.  ^U clears them all.
@@ -200,8 +283,15 @@ async fn escape_sequences_pass_through() {
 #[tokio::test]
 async fn inline_write_during_read() {
     let (net, writes, _mode) = MockNetwork::new();
-    let (mut reader, writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (mut reader, writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     // Start a read in a background task.
     let read_handle = tokio::spawn(async move { reader.read(4096).await });
@@ -224,8 +314,15 @@ async fn inline_write_during_read() {
 #[tokio::test]
 async fn inline_write_during_raw_read() {
     let (net, writes, _mode) = MockNetwork::new();
-    let (mut reader, writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Raw }, net);
+    let (mut reader, writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Raw,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     // Start a raw read in a background task.
     let read_handle = tokio::spawn(async move { reader.read(4096).await });
@@ -249,8 +346,15 @@ async fn inline_write_during_raw_read() {
 #[tokio::test]
 async fn mode_switch_notifies_network() {
     let (net, _writes, mode_seen) = MockNetwork::new();
-    let (_reader, writer, _feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (_reader, writer, _feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     assert_eq!(*mode_seen.lock().unwrap(), Mode::Cooked);
     writer.set_mode(Mode::Raw).await.unwrap();
@@ -267,6 +371,7 @@ async fn cr_echo_uses_configured_line_ending() {
             echo: Some(EchoPolicy::Character),
             line_ending: LineEnding::Cr,
             mode: Mode::Cooked,
+            charset: Charset::Ascii,
         },
         net,
     );
@@ -290,8 +395,15 @@ async fn extract_line_preserves_trailing_whitespace() {
 #[tokio::test]
 async fn a_raw_read_leaves_what_it_does_not_take() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (mut reader, writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Raw }, net);
+    let (mut reader, writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Raw,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     // Send 8 bytes, read only 3.
     feed_tx.send(Bytes::from_static(b"abcdefgh")).await.unwrap();
@@ -370,7 +482,7 @@ fn extract_line_none_when_incomplete() {
 fn process_byte_backspace() {
     let mut buf = b"ab".to_vec();
     let mut echo = Vec::new();
-    process_byte(&mut buf, 0x08, &mut echo, LineEnding::CrLf);
+    process_byte(&mut buf, 0x08, &mut echo, LineEnding::CrLf, Charset::Ascii);
     assert_eq!(&buf, b"a");
     assert_eq!(&echo, b"\x08 \x08");
 }
@@ -379,16 +491,30 @@ fn process_byte_backspace() {
 fn a_backspace_erases_the_whole_character_of_a_line_in_utf_8() {
     let mut buf = "a\u{8a9e}".as_bytes().to_vec();
     let mut echo = Vec::new();
-    process_byte(&mut buf, 0x08, &mut echo, LineEnding::CrLf);
+    process_byte(&mut buf, 0x08, &mut echo, LineEnding::CrLf, Charset::Utf8);
     assert_eq!(&buf, b"a");
     assert_eq!(&echo, b"\x08 \x08\x08 \x08");
+}
+
+#[test]
+fn a_backspace_erases_the_last_byte_of_a_line_in_ascii() {
+    let mut buf = "a\u{8a9e}".as_bytes().to_vec();
+    let mut echo = Vec::new();
+    process_byte(&mut buf, 0x08, &mut echo, LineEnding::CrLf, Charset::Ascii);
+    assert_eq!(&buf, b"a\xe8\xaa");
+    assert_eq!(&echo, b"\x08 \x08");
+}
+
+#[test]
+fn a_tty_reads_ascii_unless_its_session_says_utf_8() {
+    assert_eq!(Charset::default(), Charset::Ascii);
 }
 
 #[test]
 fn a_backspace_erases_the_last_byte_of_a_line_not_in_utf_8() {
     let mut buf = b"\xff\xe1\xaf\xbf".to_vec();
     let mut echo = Vec::new();
-    process_byte(&mut buf, 0x7F, &mut echo, LineEnding::CrLf);
+    process_byte(&mut buf, 0x7F, &mut echo, LineEnding::CrLf, Charset::Utf8);
     assert_eq!(&buf, b"\xff\xe1\xaf");
     assert_eq!(&echo, b"\x08 \x08");
 }
@@ -401,6 +527,7 @@ async fn a_backspace_after_a_multi_byte_character_leaves_the_tty_reading() {
             echo: Some(EchoPolicy::Character),
             line_ending: LineEnding::CrLf,
             mode: Mode::Cooked,
+            charset: Charset::Ascii,
         },
         net,
     );
@@ -417,7 +544,7 @@ async fn a_backspace_after_a_multi_byte_character_leaves_the_tty_reading() {
 fn process_byte_ctrl_u() {
     let mut buf = b"hello".to_vec();
     let mut echo = Vec::new();
-    process_byte(&mut buf, 0x15, &mut echo, LineEnding::CrLf);
+    process_byte(&mut buf, 0x15, &mut echo, LineEnding::CrLf, Charset::Ascii);
     assert!(buf.is_empty());
     assert_eq!(&echo, b"\x08 \x08\x08 \x08\x08 \x08\x08 \x08\x08 \x08");
 }
@@ -426,7 +553,7 @@ fn process_byte_ctrl_u() {
 fn process_byte_cr_appends_newline() {
     let mut buf = b"line".to_vec();
     let mut echo = Vec::new();
-    process_byte(&mut buf, 0x0D, &mut echo, LineEnding::CrLf);
+    process_byte(&mut buf, 0x0D, &mut echo, LineEnding::CrLf, Charset::Ascii);
     assert_eq!(&buf, b"line\n");
     assert_eq!(&echo, b"\r\n");
 }
@@ -435,7 +562,7 @@ fn process_byte_cr_appends_newline() {
 fn process_byte_cr_echo_bare_cr() {
     let mut buf = b"line".to_vec();
     let mut echo = Vec::new();
-    process_byte(&mut buf, 0x0D, &mut echo, LineEnding::Cr);
+    process_byte(&mut buf, 0x0D, &mut echo, LineEnding::Cr, Charset::Ascii);
     assert_eq!(&buf, b"line\n");
     assert_eq!(&echo, b"\r");
 }
@@ -444,7 +571,7 @@ fn process_byte_cr_echo_bare_cr() {
 fn process_byte_tab_echo() {
     let mut buf = b"ab".to_vec();
     let mut echo = Vec::new();
-    process_byte(&mut buf, 0x09, &mut echo, LineEnding::CrLf);
+    process_byte(&mut buf, 0x09, &mut echo, LineEnding::CrLf, Charset::Ascii);
     assert_eq!(&buf, b"ab\t");
     // "ab" is column 2, next tab stop is 8 → 6 spaces.
     assert_eq!(&echo, b"      ");
@@ -531,8 +658,15 @@ fn convert_bare_cr_to_lf() {
 #[tokio::test]
 async fn unread_prepends_to_next_read() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (mut reader, _writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (mut reader, _writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     // Read a line, decide to unread it, then read again.
     feed_tx.send(Bytes::from_static(b"first\rsecond\r")).await.unwrap();
@@ -551,8 +685,15 @@ async fn unread_prepends_to_next_read() {
 #[tokio::test]
 async fn inline_mode_switch_cooked_to_raw() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (mut reader, writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (mut reader, writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     // Feed a partial line (no CR) — it will be pulled into
     // line_buf by the cooked read.
@@ -584,8 +725,15 @@ async fn read_within(reader: &mut TtyReader, max_size: usize) -> Result<Read, Er
 #[tokio::test]
 async fn input_a_raw_read_left_is_kept_for_the_cooked_read_after_it() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (mut reader, writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Raw }, net);
+    let (mut reader, writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Raw,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     // Eight bytes arrive and a raw read takes three.
     feed_tx.send(Bytes::from_static(b"abcdefgh")).await.unwrap();
@@ -609,6 +757,7 @@ async fn bytes_behind_a_line_are_not_processed_until_a_read_wants_them() {
             echo: Some(EchoPolicy::Character),
             line_ending: LineEnding::CrLf,
             mode: Mode::Cooked,
+            charset: Charset::Ascii,
         },
         net,
     );
@@ -630,8 +779,15 @@ async fn bytes_behind_a_line_are_not_processed_until_a_read_wants_them() {
 #[tokio::test]
 async fn a_line_kill_behind_a_line_does_not_kill_the_line() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (mut reader, _writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (mut reader, _writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     // ^U belongs to the second line, which is empty when it is read.
     feed_tx.send(Bytes::from_static(b"first\r\x15second\r")).await.unwrap();
@@ -642,8 +798,15 @@ async fn a_line_kill_behind_a_line_does_not_kill_the_line() {
 #[tokio::test]
 async fn a_raw_read_returns_a_whole_line_left_behind_unedited() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (mut reader, writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (mut reader, writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     // Two lines in one chunk; the second is binary that looks like
     // editing.  The first cooked read takes the first line only.
@@ -659,8 +822,15 @@ async fn a_raw_read_returns_a_whole_line_left_behind_unedited() {
 #[tokio::test]
 async fn unread_bytes_are_edited_only_by_the_cooked_read_that_takes_them() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (mut reader, writer, _feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (mut reader, writer, _feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     reader.unread(Bytes::from_static(b"ab\x08c\r")).await.unwrap();
     assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Line(Bytes::from_static(b"ac"))));
@@ -676,8 +846,15 @@ async fn unread_bytes_are_edited_only_by_the_cooked_read_that_takes_them() {
 #[tokio::test]
 async fn a_session_reads_binary_straight_after_the_line_that_starts_it() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (reader, writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::Cr, mode: Mode::Cooked }, net);
+    let (reader, writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::Cr,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
     let mut tty = Tty::new(reader, writer);
 
     let binary: &[u8] = b"\x15\x17\x08\x0d\x0a\x00";
@@ -699,6 +876,7 @@ async fn an_echo_the_transport_changes_while_raw_holds_when_lines_resume() {
             echo: Some(EchoPolicy::Character),
             line_ending: LineEnding::CrLf,
             mode: Mode::Cooked,
+            charset: Charset::Ascii,
         },
         net,
     );
@@ -724,6 +902,7 @@ async fn tty_io_read_line() {
             echo: Some(EchoPolicy::Character),
             line_ending: LineEnding::CrLf,
             mode: Mode::Cooked,
+            charset: Charset::Ascii,
         },
         net,
     );
@@ -738,8 +917,15 @@ async fn tty_io_read_line() {
 #[tokio::test]
 async fn tty_io_send_converts_line_endings() {
     let (net, writes, _mode) = MockNetwork::new();
-    let (reader, writer, _feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (reader, writer, _feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     let mut io = Tty::new(reader, writer);
 
@@ -753,8 +939,15 @@ async fn tty_io_send_converts_line_endings() {
 #[tokio::test]
 async fn tty_io_send_raw_no_conversion() {
     let (net, writes, _mode) = MockNetwork::new();
-    let (reader, writer, _feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (reader, writer, _feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     let mut io = Tty::new(reader, writer);
 
@@ -768,8 +961,15 @@ async fn tty_io_send_raw_no_conversion() {
 #[tokio::test]
 async fn tty_io_read_raw_bytes() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (reader, writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (reader, writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     let mut io = Tty::new(reader, writer);
 
@@ -782,8 +982,15 @@ async fn tty_io_read_raw_bytes() {
 #[tokio::test]
 async fn tty_io_unread_raw() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (reader, writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (reader, writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     let mut io = Tty::new(reader, writer);
 
@@ -802,8 +1009,15 @@ async fn tty_io_unread_raw() {
 #[tokio::test]
 async fn tty_io_unread_cooked() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (reader, writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (reader, writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     let mut io = Tty::new(reader, writer);
 
@@ -830,6 +1044,7 @@ async fn tty_io_echo_save_restore() {
             echo: Some(EchoPolicy::Character),
             line_ending: LineEnding::CrLf,
             mode: Mode::Cooked,
+            charset: Charset::Ascii,
         },
         net,
     );
@@ -859,8 +1074,15 @@ async fn tty_io_echo_save_restore() {
 #[tokio::test]
 async fn tty_io_sends_in_the_mode_the_session_asked_for() {
     let (net, writes, mode_seen) = MockNetwork::new();
-    let (reader, writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (reader, writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
     let mut io = Tty::new(reader, writer);
 
     io.set_mode(Mode::Raw);
@@ -883,8 +1105,15 @@ async fn tty_io_sends_in_the_mode_the_session_asked_for() {
 #[tokio::test]
 async fn tty_io_set_mode_deferred() {
     let (net, _writes, mode_seen) = MockNetwork::new();
-    let (reader, writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (reader, writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     let mut io = Tty::new(reader, writer);
 
@@ -905,8 +1134,15 @@ async fn tty_io_set_mode_deferred() {
 #[tokio::test]
 async fn canceled_read_does_not_poison_tty() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (mut reader, _writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (mut reader, _writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     // Simulate tokio::select! canceling a read — exactly what
     // happens in GatewayMode::setup when a Connected event wins
@@ -926,8 +1162,15 @@ async fn canceled_read_does_not_poison_tty() {
 #[tokio::test]
 async fn canceled_read_preserves_partial_input() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (mut reader, _writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (mut reader, _writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     // Feed partial input (no CR) before the read starts.
     feed_tx.send(Bytes::from_static(b"hel")).await.unwrap();
@@ -949,8 +1192,15 @@ async fn canceled_read_preserves_partial_input() {
 #[tokio::test]
 async fn a_line_that_completes_after_its_read_was_canceled_goes_to_the_next_read() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (mut reader, _writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+    let (mut reader, _writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     tokio::select! {
         biased;
@@ -969,8 +1219,15 @@ async fn a_line_that_completes_after_its_read_was_canceled_goes_to_the_next_read
 #[tokio::test]
 async fn an_empty_chunk_does_not_end_a_raw_read() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (mut reader, _writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Raw }, net);
+    let (mut reader, _writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Raw,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     feed_tx.send(Bytes::new()).await.unwrap();
     feed_tx.send(Bytes::from_static(b"data")).await.unwrap();
@@ -980,8 +1237,15 @@ async fn an_empty_chunk_does_not_end_a_raw_read() {
 #[tokio::test]
 async fn bytes_unread_while_a_raw_read_waits_are_what_it_returns() {
     let (net, _writes, _mode) = MockNetwork::new();
-    let (mut reader, writer, feed_tx) =
-        spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Raw }, net);
+    let (mut reader, writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Raw,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
 
     tokio::select! {
         biased;

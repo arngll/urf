@@ -243,6 +243,14 @@ pub struct Config {
     pub line_ending: LineEnding,
     /// Initial terminal mode.
     pub mode: Mode,
+    pub charset: Charset,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Charset {
+    #[default]
+    Ascii,
+    Utf8,
 }
 
 // ── Spawn ────────────────────────────────────────────────────────
@@ -285,6 +293,7 @@ async fn run(
         mode: config.mode,
         echo: config.echo,
         line_ending: config.line_ending,
+        charset: config.charset,
     };
 
     let mut reading = true;
@@ -338,6 +347,7 @@ struct TtyState {
     mode: Mode,
     echo: Option<EchoPolicy>,
     line_ending: LineEnding,
+    charset: Charset,
 }
 
 /// Dispatch a read based on current mode.
@@ -448,7 +458,7 @@ fn edit(state: &mut TtyState, max_size: usize) -> (Vec<u8>, Edited) {
     let mut edited = Edited::Short;
     for &byte in state.input.iter() {
         taken += 1;
-        process_byte(&mut state.line_buf, byte, &mut echo, state.line_ending);
+        process_byte(&mut state.line_buf, byte, &mut echo, state.line_ending, state.charset);
         if byte == b'\r' {
             let line = extract_line(&mut state.line_buf).expect("a CR completes the line");
             edited = Edited::Line(line);
@@ -467,7 +477,13 @@ fn edit(state: &mut TtyState, max_size: usize) -> (Vec<u8>, Edited) {
 ///
 /// Mutates `buf` and appends echo bytes.  On CR, appends `\n` to `buf`
 /// as a line-complete sentinel (see [`extract_line`]).
-pub fn process_byte(buf: &mut Vec<u8>, byte: u8, echo: &mut Vec<u8>, line_ending: LineEnding) {
+pub fn process_byte(
+    buf: &mut Vec<u8>,
+    byte: u8,
+    echo: &mut Vec<u8>,
+    line_ending: LineEnding,
+    _charset: Charset,
+) {
     match byte {
         // Backspace / DEL — erase last character.
         0x08 | 0x7F => {
