@@ -35,6 +35,11 @@ is on, and `enabled #false` keeps a block without starting it.  A TNC
 with no `port` calls on whichever port the engine chooses, and
 answers and sends UNPROTO frames on every port.
 
+`mode` chooses the TNC's front end: `tnc2` (the default), TNC2
+command mode, or `wa8ded`, WA8DED host mode as LinBPQ's emulator and
+the WA8DED host-mode documentation describe it.  A `wa8ded` TNC
+starts in terminal mode and enters host mode on `ESC JHOST1`.
+
 ## Building and testing
 
 The tools emit JSON and exit 0 when clean, 2 when blocked.

@@ -18,14 +18,14 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::{StreamExt, StreamMap};
 use tonic::transport::Channel;
-use tracing::{debug, error, info, trace};
+use tracing::{debug, error, info, trace, warn};
 
-use crate::config::Port;
+use crate::config::{Mode, Port};
 use crate::engine::{self, Circuit, Event, Uplink};
 use crate::monitor;
 use crate::pty::{PtyConfig, open_pty};
 use crate::tnc::{Action, FrontEnd};
-use crate::tnc2::Session;
+use crate::{hostmode, tnc2};
 
 const NO_PROGRAM_POLL: Duration = Duration::from_millis(200);
 const QUEUE: usize = 64;
@@ -46,10 +46,11 @@ pub(crate) fn start_tnc_emulator(config: &Port, engine: &str) -> Result<(), std:
     let master = open_pty(&pty_config)?;
 
     info!(
-        "TNC emulator started: pty={}, streams={}, call={}",
+        "TNC emulator started: pty={}, streams={}, call={}, mode={:?}",
         config.pty_path.display(),
         config.streams,
         config.id,
+        config.mode,
     );
 
     let config = config.clone();
@@ -129,7 +130,10 @@ async fn tnc_emu_loop(
     };
     let mut emulator = Emulator {
         pty,
-        session: Box::new(Session::new(config.id, config.streams)),
+        session: match config.mode {
+            Mode::Tnc2 => Box::new(tnc2::Session::new(config.id, config.streams)),
+            Mode::Wa8ded => Box::new(hostmode::Session::new(config.id, config.streams)),
+        },
         engine,
         port: config.port.clone(),
         client,
@@ -290,6 +294,7 @@ impl Emulator {
         let mut frames = match engine::monitor(&mut self.client, self.port.as_deref()).await {
             Ok(frames) => frames,
             Err(e) => {
+                warn!("TNC emulator cannot monitor: {e}");
                 let actions = self.session.on_monitor_failed(&e.to_string());
                 return Box::pin(self.dispatch(actions)).await;
             }
@@ -358,6 +363,7 @@ impl Emulator {
                     if let Err(e) =
                         engine::send_ui(&mut self.client, port, &src, &path, &data).await
                     {
+                        warn!("TNC emulator cannot send UNPROTO: {e}");
                         let actions = self.session.on_unproto_failed(&e.to_string());
                         Box::pin(self.dispatch(actions)).await?;
                     }

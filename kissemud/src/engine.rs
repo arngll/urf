@@ -27,7 +27,6 @@ pub(crate) enum Error {
     Refused(String),
     #[error("the call failed: {0}")]
     Failed(String),
-    #[cfg_attr(not(test), expect(dead_code))]
     #[error("the far end is busy: {0}")]
     Busy(String),
     #[error("the engine closed the stream without answering")]
@@ -238,9 +237,16 @@ async fn established(
             }
         },
         Some(from_engine::Message::Failed(f)) => {
-            let reason = packet_api::FailureReason::try_from(f.reason)
+            let reason = packet_api::FailureReason::try_from(f.reason);
+            let said = reason
                 .map_or_else(|_| format!("reason {}", f.reason), |r| r.as_str_name().to_owned());
-            return Err(Error::Failed(format!("{reason} {}", f.detail).trim().to_owned()));
+            let said = format!("{said} {}", f.detail).trim().to_owned();
+            return Err(match reason {
+                Ok(packet_api::FailureReason::Busy | packet_api::FailureReason::Refused) => {
+                    Error::Busy(said)
+                }
+                _ => Error::Failed(said),
+            });
         }
         Some(other) => return Err(Error::Failed(format!("the engine said {other:?} first"))),
         None => return Err(Error::Unanswered),

@@ -44,7 +44,6 @@ pub(crate) struct Port {
 pub(crate) enum Mode {
     #[default]
     Tnc2,
-    #[cfg_attr(not(test), expect(dead_code))]
     Wa8ded,
 }
 
@@ -162,7 +161,14 @@ impl Port {
             Some("") => return Err(invalid("tnc_emu_port port", "", "expected a port's name")),
             Some(name) => Some(name.to_owned()),
         };
-        Ok(Self { enabled, pty_path, streams, id, port, mode: Mode::default() })
+        let mode = match text(block, "mode") {
+            None | Some("tnc2") => Mode::Tnc2,
+            Some("wa8ded") => Mode::Wa8ded,
+            Some(other) => {
+                return Err(invalid("tnc_emu_port mode", other, "expected tnc2 or wa8ded"));
+            }
+        };
+        Ok(Self { enabled, pty_path, streams, id, port, mode })
     }
 }
 
@@ -256,7 +262,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "utncemud-2an: a TNC's mode is TNC2 command mode or WA8DED hostmode"]
     fn a_tnc_is_in_tnc2_command_mode_or_wa8ded_hostmode() {
         let port = |mode: &str| {
             parse(&format!(
