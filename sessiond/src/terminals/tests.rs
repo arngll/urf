@@ -632,3 +632,74 @@ async fn a_callsign_the_station_cannot_check_is_offered_unauthenticated() {
     assert_eq!(established.user, station("W1AW"));
     assert!(!established.authenticated, "a typed callsign is a claim, not a proof");
 }
+
+#[test]
+#[ignore = "usrv-6so.189.30: the relay flattens every end to a Normal close"]
+fn the_relay_tells_the_client_of_a_reset_a_loss_and_why_the_circuit_closed() {
+    use urf::circuit::{Close, Loss, LossReason, Reason, Received, Reset, ResetReason};
+
+    assert_eq!(
+        super::relayed(Ok(Received::Reset(Reset {
+            reason: ResetReason::Remote,
+            detail: "SABM while up".to_owned()
+        }))),
+        Some(from_engine::Message::Reset(packet_api::Reset {
+            reason: packet_api::ResetReason::Remote as i32,
+            detail: "SABM while up".to_owned()
+        }))
+    );
+    assert_eq!(
+        super::relayed(Ok(Received::Lost(Loss {
+            reason: LossReason::BoundExceeded,
+            detail: "65537 bytes".to_owned()
+        }))),
+        Some(from_engine::Message::Loss(packet_api::Loss {
+            reason: packet_api::LossReason::BoundExceeded as i32,
+            detail: "65537 bytes".to_owned()
+        }))
+    );
+    for (reason, wire) in [
+        (Reason::Normal, packet_api::CloseReason::Normal),
+        (Reason::RemoteBusy, packet_api::CloseReason::RemoteBusy),
+        (Reason::Timeout, packet_api::CloseReason::Timeout),
+        (Reason::LinkFailure, packet_api::CloseReason::LinkFailure),
+        (Reason::EngineShutdown, packet_api::CloseReason::EngineShutdown),
+        (Reason::EngineFailure, packet_api::CloseReason::Unspecified),
+    ] {
+        assert_eq!(
+            super::relayed(Ok(Received::Closed(Close {
+                reason,
+                detail: "connection reset".to_owned()
+            }))),
+            Some(from_engine::Message::Close(packet_api::Close {
+                reason: wire as i32,
+                detail: "connection reset".to_owned()
+            })),
+            "{reason:?}"
+        );
+    }
+    for loss in [
+        (LossReason::Decompression, packet_api::LossReason::Decompression),
+        (LossReason::Interleaved, packet_api::LossReason::Interleaved),
+        (LossReason::Reassembly, packet_api::LossReason::Reassembly),
+    ] {
+        assert_eq!(
+            super::relayed(Ok(Received::Lost(Loss { reason: loss.0, detail: String::new() }))),
+            Some(from_engine::Message::Loss(packet_api::Loss {
+                reason: loss.1 as i32,
+                detail: String::new()
+            }))
+        );
+    }
+}
+
+#[test]
+fn the_relay_closes_as_normal_once_the_client_has_disconnected() {
+    assert_eq!(
+        super::relayed(Err(urf::circuit::Error::Disconnected)),
+        Some(from_engine::Message::Close(packet_api::Close {
+            reason: packet_api::CloseReason::Normal as i32,
+            detail: String::new()
+        }))
+    );
+}

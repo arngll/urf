@@ -253,6 +253,24 @@ fn refused(reason: FailureReason, detail: String) -> Response<Answered> {
     Response::new(Box::pin(tokio_stream::once(Ok(failed))))
 }
 
+fn relayed(received: Result<Received, circuit::Error>) -> Option<from_engine::Message> {
+    match received {
+        Ok(Received::Data(data)) => Some(from_engine::Message::Data(data.to_vec())),
+        Ok(Received::Terminal(circuit::Terminal::LocalEcho(echoes))) => {
+            Some(from_engine::Message::LocalEcho(echoes))
+        }
+        Ok(
+            Received::Reset(_)
+            | Received::Lost(_)
+            | Received::Terminal(circuit::Terminal::Binary(_)),
+        ) => None,
+        Ok(Received::Closed(_)) | Err(_) => Some(from_engine::Message::Close(packet_api::Close {
+            reason: packet_api::CloseReason::Normal as i32,
+            detail: String::new(),
+        })),
+    }
+}
+
 async fn pump_in(mut requests: Streaming<Inbound>, sender: Sender) {
     while let Some(Ok(request)) = requests.next().await {
         match request.message {
@@ -383,31 +401,17 @@ impl Packet for Service {
                 FromEngine { message: Some(from_engine::Message::Established(established)) };
             if to_client.send(Ok(first)).await.is_ok() {
                 loop {
-                    let message = match reader.recv().await {
-                        Ok(Received::Data(data)) => from_engine::Message::Data(data.to_vec()),
-                        Ok(Received::Terminal(circuit::Terminal::LocalEcho(echoes))) => {
-                            from_engine::Message::LocalEcho(echoes)
-                        }
-                        Ok(
-                            Received::Reset(_)
-                            | Received::Lost(_)
-                            | Received::Terminal(circuit::Terminal::Binary(_)),
-                        ) => continue,
-                        Ok(Received::Closed(_)) | Err(_) => {
-                            let close = packet_api::Close {
-                                reason: packet_api::CloseReason::Normal as i32,
-                                detail: String::new(),
-                            };
-                            let _ = to_client
-                                .send(Ok(FromEngine {
-                                    message: Some(from_engine::Message::Close(close)),
-                                }))
-                                .await;
-                            break;
-                        }
+                    let Some(message) = relayed(reader.recv().await) else {
+                        continue;
                     };
+                    let ended = matches!(message, from_engine::Message::Close(_));
                     if to_client.send(Ok(FromEngine { message: Some(message) })).await.is_err() {
-                        sender.disconnect();
+                        if !ended {
+                            sender.disconnect();
+                        }
+                        break;
+                    }
+                    if ended {
                         break;
                     }
                 }

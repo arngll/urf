@@ -170,6 +170,10 @@ impl Sender {
     pub fn disconnect(&self) {
         self.closed.cancel();
     }
+
+    pub fn close(&self, _close: Close) {
+        self.closed.cancel();
+    }
 }
 
 #[async_trait::async_trait]
@@ -458,6 +462,76 @@ mod channel_adapter_tests {
         a.disconnect();
         assert_eq!(b.recv().await, Ok(Received::Closed(Close::normal())));
         assert_eq!(a.send(Bytes::from_static(b"x")).await, Err(Error::Disconnected));
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-6so.189.30: a pair ends as Normal whatever ended it"]
+    async fn a_pair_closed_for_a_reason_reads_as_that_reason_after_what_was_sent() {
+        let (a, mut b) = pair(4);
+        a.send(Bytes::from_static(b"last")).await.unwrap();
+        let failed = Close { reason: Reason::LinkFailure, detail: "connection reset".to_owned() };
+        a.sender().close(failed.clone());
+        a.sender().close(Close::normal());
+        assert_eq!(b.recv().await, Ok(Received::Data(Bytes::from_static(b"last"))));
+        assert_eq!(b.recv().await, Ok(Received::Closed(failed)));
+        assert_eq!(a.send(Bytes::from_static(b"x")).await, Err(Error::Disconnected));
+    }
+
+    struct Failing;
+
+    impl tokio::io::AsyncRead for Failing {
+        fn poll_read(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            _: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Err(std::io::ErrorKind::ConnectionReset.into()))
+        }
+    }
+
+    impl tokio::io::AsyncWrite for Failing {
+        fn poll_write(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            buf: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            std::task::Poll::Ready(Ok(buf.len()))
+        }
+
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-6so.189.30: a pump whose stream fails ends its circuit as Normal"]
+    async fn a_pumped_stream_that_fails_ends_its_circuit_as_a_link_failure() {
+        let (ours, mut theirs) = pair(4);
+        pump(ours, Failing);
+        assert_eq!(
+            theirs.recv().await,
+            Ok(Received::Closed(Close {
+                reason: Reason::LinkFailure,
+                detail: "connection reset".to_owned()
+            }))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pumped_stream_that_ends_ends_its_circuit_as_normal() {
+        let (ours, mut theirs) = pair(4);
+        pump(ours, tokio::io::join(tokio::io::empty(), tokio::io::sink()));
+        assert_eq!(theirs.recv().await, Ok(Received::Closed(Close::normal())));
     }
 
     #[tokio::test]
