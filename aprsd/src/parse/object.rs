@@ -95,6 +95,32 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "uaprsd-9g8: an object report carries a timestamp, as the APRS spec requires"]
+    fn an_object_report_with_its_timestamp_is_parsed() {
+        use crate::types::{Position, Symbol};
+        assert_eq!(
+            parse_object(b"LEMFEST  *150800z4736.00N/12218.00WEHamfest").ok(),
+            Some(Payload::Object {
+                name: "LEMFEST".into(),
+                state: ObjState::Live,
+                pos: Position::new(47.6, -122.3),
+                symbol: Symbol::new(b'/', b'E'),
+                comment: "Hamfest".into(),
+            })
+        );
+        for stamp in ["092345/", "234517h"] {
+            let report = format!("LEADER   _{stamp}4903.50N/07201.75W>088/036");
+            assert!(
+                matches!(
+                    parse_object(report.as_bytes()),
+                    Ok(Payload::Object { state: ObjState::Killed, .. })
+                ),
+                "{report}"
+            );
+        }
+    }
+
+    #[test]
     fn test_parse_object_killed() {
         let data = b"TestObj  _4903.50N/07201.75W-Gone";
         let result = parse_object(data).unwrap();
