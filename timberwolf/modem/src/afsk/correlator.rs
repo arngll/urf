@@ -8,7 +8,9 @@
 //! over the window. The tone with the higher correlation magnitude wins.
 
 use std::f32::consts::PI;
+use std::num::NonZeroUsize;
 
+use crate::delay_line::DelayLine;
 use crate::simd::dot_product;
 
 use super::{BAUD_RATE, MARK_FREQ, SPACE_FREQ};
@@ -26,18 +28,14 @@ pub struct Tones<'a> {
 /// Maintains circular buffers of the input signal correlated against
 /// mark and space reference tones using a sliding window.
 pub struct Correlator {
-    /// Number of samples in the correlation window.
-    window_len: usize,
     /// Precomputed mark reference (sin and cos at mark freq).
     mark_sin: Vec<f32>,
     mark_cos: Vec<f32>,
     /// Precomputed space reference (sin and cos at space freq).
     space_sin: Vec<f32>,
     space_cos: Vec<f32>,
-    /// Circular buffer of input samples.
-    buf: Vec<f32>,
-    /// Write position in the circular buffer.
-    pos: usize,
+    /// The latest window of input samples.
+    window: DelayLine,
 }
 
 impl Correlator {
@@ -64,14 +62,14 @@ impl Correlator {
             .map(|i| (2.0 * PI * SPACE_FREQ * i as f32 / sample_rate).cos())
             .collect();
 
+        let window_len =
+            NonZeroUsize::new(window_len).expect("a correlation window holds a sample");
         Self {
-            window_len,
             mark_sin,
             mark_cos,
             space_sin,
             space_cos,
-            buf: vec![0.0; window_len],
-            pos: 0,
+            window: DelayLine::new(window_len),
         }
     }
 
@@ -90,11 +88,8 @@ impl Correlator {
     ///
     /// Positive = mark, negative = space.
     pub fn process(&mut self, sample: f32) -> f32 {
-        self.buf[self.pos] = sample;
-        self.pos = (self.pos + 1) % self.window_len;
-
-        // Split circular buffer into two contiguous slices.
-        let (tail, head) = self.buf.split_at(self.pos);
+        self.window.push(sample);
+        let (head, tail) = self.window.oldest_first();
         let h = head.len();
 
         // 4 dot products via pulp SIMD, each split across head + tail.

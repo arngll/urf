@@ -1,6 +1,7 @@
 pub mod afsk;
 pub mod channel;
 pub(crate) mod dc_block;
+pub(crate) mod delay_line;
 pub mod fec;
 pub mod framing;
 pub mod g3ruh;

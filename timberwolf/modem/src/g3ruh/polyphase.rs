@@ -13,7 +13,9 @@
 //! at its own level.
 
 use std::f32::consts::PI;
+use std::num::NonZeroUsize;
 
+use crate::delay_line::DelayLine;
 use crate::simd::dot_product;
 
 /// Polyphase FIR interpolator.
@@ -23,12 +25,8 @@ pub(crate) struct PolyphaseInterpolator {
     /// Sub-filter coefficients: factor sub-filters, each of length sub_len.
     /// Layout: sub_filters[phase][tap].
     sub_filters: Vec<Vec<f32>>,
-    /// Delay line of input samples (length = sub_len).
-    delay: Vec<f32>,
-    /// Write position in the delay line.
-    pos: usize,
-    /// Sub-filter length.
-    sub_len: usize,
+    /// Delay line of input samples, one per sub-filter tap.
+    delay: DelayLine,
 }
 
 impl PolyphaseInterpolator {
@@ -60,9 +58,9 @@ impl PolyphaseInterpolator {
         Self {
             factor,
             sub_filters,
-            delay: vec![0.0; sub_len],
-            pos: 0,
-            sub_len,
+            delay: DelayLine::new(
+                NonZeroUsize::new(sub_len).expect("an interpolator has at least one tap"),
+            ),
         }
     }
 
@@ -70,21 +68,11 @@ impl PolyphaseInterpolator {
     pub fn interpolate(&mut self, sample: f32, output: &mut [f32]) {
         debug_assert!(output.len() >= self.factor);
 
-        // Push sample into delay line.
-        self.delay[self.pos] = sample;
+        self.delay.push(sample);
 
-        // Advance write position (before computing, so pos points past newest).
-        self.pos = (self.pos + 1) % self.sub_len;
-
-        // Split delay into two contiguous slices for vectorizable dot products.
-        // After incrementing pos, delay[pos..] is oldest, delay[..pos] is newest.
-        // Original code paired sub[0] with newest (delay[pos-1]),
-        // sub[sub_len-1] with oldest (delay[pos]).
-        // We read oldest-first: head=delay[pos..], tail=delay[..pos].
-        // So we pair sub in REVERSE with oldest-first data.
-        // delay[pos..] = oldest samples, delay[..pos] = newest.
-        // Sub-filters are pre-reversed: sub[0] pairs with oldest.
-        let (tail, head) = self.delay.split_at(self.pos);
+        // The sub-filters are reversed, so sub[0] pairs with the oldest
+        // sample, and each is dotted with the line's two runs in turn.
+        let (head, tail) = self.delay.oldest_first();
         let head_len = head.len();
 
         for phase in 0..self.factor {

@@ -33,6 +33,10 @@
     "rs::proofs::the_il2p_payload_generator_has_no_syndrome"
   ],
   "twmodem": [
+    "delay_line::proofs::a_four_sample_line_reads_back_its_latest_samples_oldest_first",
+    "delay_line::proofs::a_one_sample_line_reads_back_its_latest_sample",
+    "delay_line::proofs::a_three_sample_line_reads_back_its_latest_samples_oldest_first",
+    "delay_line::proofs::a_two_sample_line_reads_back_its_latest_samples_oldest_first",
     "g3ruh::descrambler::proofs::a_scrambled_bit_is_the_data_plus_the_bits_sent_twelve_and_seventeen_before",
     "g3ruh::descrambler::proofs::descrambling_from_the_scramblers_state_gives_back_every_bit",
     "g3ruh::descrambler::proofs::the_descrambler_locks_within_seventeen_bits_from_any_state",
