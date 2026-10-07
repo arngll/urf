@@ -37,7 +37,7 @@ fn station_lines(sc: &station::Config) -> Vec<String> {
         None => "tnc: not attached".to_string(),
     });
     if let Some(sessions) = &sc.sessions {
-        out.push(format!("sessions: {}", sessions.address));
+        out.push(format!("sessions: {}", listen(&sessions.address)));
     }
     if let Some(daemon) = &sc.daemon {
         out.push(format!("daemon: {}", daemon.address));
@@ -174,6 +174,13 @@ fn bindings(tcp: &[TcpBinding]) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+fn listen(address: &crate::listen::Listen) -> String {
+    match address {
+        crate::listen::Listen::Tcp(addr) => format!("tcp {addr}"),
+        crate::listen::Listen::Unix(path) => format!("unix {}", path.display()),
+    }
 }
 
 fn addresses(address: &[Address]) -> String {
