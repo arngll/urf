@@ -263,6 +263,18 @@ fn adapter() -> Option<wgpu::Adapter> {
     .ok()
 }
 
+/// What the decoders' adapter is, if there is one.
+pub fn adapter_info() -> Option<wgpu::AdapterInfo> {
+    adapter().map(|adapter| adapter.get_info())
+}
+
+/// Whether an adapter of this type is a GPU, not a CPU rasterizer
+/// (llvmpipe, lavapipe) on which the GPU tests are skipped.
+pub fn is_gpu(device_type: wgpu::DeviceType) -> bool {
+    let _ = device_type;
+    todo!("timberwolf-z1r.7")
+}
+
 /// A device and its queue on the decoders' adapter, if there is one.
 fn device(label: &str) -> Option<(wgpu::Device, wgpu::Queue)> {
     pollster::block_on(adapter()?.request_device(&wgpu::DeviceDescriptor {
@@ -316,6 +328,17 @@ mod tests {
     use twmodem::afsk::correlator::Correlator;
 
     const SAMPLE_RATE: f32 = 48_000.0;
+
+    #[test]
+    #[ignore = "timberwolf-z1r.7: is_gpu is not written"]
+    fn every_adapter_but_a_cpu_rasterizer_is_a_gpu() {
+        use wgpu::DeviceType::*;
+
+        assert_eq!(
+            [Other, IntegratedGpu, DiscreteGpu, VirtualGpu, Cpu].map(is_gpu),
+            [true, true, true, true, false]
+        );
+    }
 
     #[test]
     #[ignore = "needs a GPU adapter; tools/gpu.sh runs it"]
