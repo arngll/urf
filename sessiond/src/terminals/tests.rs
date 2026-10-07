@@ -259,6 +259,26 @@ async fn a_telnet_caller_whose_connection_is_reset_ends_the_circuit_as_a_link_fa
 }
 
 #[tokio::test]
+async fn a_client_that_drops_its_circuit_hangs_up_on_the_caller_at_once() {
+    let serving = Serving::start(auth_with(&[]).await).await;
+    let mut client = serving.client();
+    let address = free_address();
+    let listener = client.listen(telnet(&address)).await.unwrap().into_inner().listener;
+    let (to_usrv, accepting) = accept(&client, listener);
+
+    let mut caller = TcpStream::connect(&address).await.unwrap();
+    expect(&mut caller, "user: ").await;
+    caller.write_all(b"K1ABC\r\n").await.unwrap();
+    let (_, circuit) = offered(accepting).await;
+
+    drop(circuit);
+    drop(to_usrv);
+    let mut rest = Vec::new();
+    let read = tokio::time::timeout(Duration::from_secs(2), caller.read_to_end(&mut rest)).await;
+    assert!(matches!(read, Ok(Ok(_))), "the caller was not hung up on: {read:?}");
+}
+
+#[tokio::test]
 async fn a_telnet_caller_that_refuses_echo_is_offered_as_echoing_locally() {
     let serving = Serving::start(auth_with(&[("K1ABC", "hunter2")]).await).await;
     let mut client = serving.client();
