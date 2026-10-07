@@ -653,12 +653,7 @@ fn duration(
             .map_err(|_| not_a_duration());
     }
     let text = value.as_string().ok_or_else(not_a_duration)?;
-    let span = text.parse::<jiff::Span>().map_err(|_| not_a_duration())?;
-    span.to_duration(jiff::SpanRelativeTo::days_are_24_hours())
-        .map_err(|_| not_a_duration())?
-        .try_into()
-        .map(Some)
-        .map_err(|_| not_a_duration())
+    urf::types::duration::parse(text).map(Some).ok_or_else(not_a_duration)
 }
 
 fn peer(block: &kdl::KdlDocument, label: &str) -> Result<(String, u16), ConfigError> {

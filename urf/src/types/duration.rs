@@ -15,6 +15,11 @@ pub fn friendly(d: std::time::Duration) -> String {
         .map_or_else(|_| format!("{dur:#}"), |s| format!("{s:#}"))
 }
 
+pub fn parse(text: &str) -> Option<std::time::Duration> {
+    let span = text.parse::<jiff::Span>().ok()?;
+    span.to_duration(jiff::SpanRelativeTo::days_are_24_hours()).ok()?.try_into().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

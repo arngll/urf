@@ -273,12 +273,8 @@ fn kdl_duration(doc: &KdlDocument, key: &str) -> Result<Option<Duration>, Config
 }
 
 fn duration_of(key: &str, s: &str) -> Result<Duration, ConfigError> {
-    let not_a_duration = || invalid(key, s, "not a duration such as \"24h\" or \"90m\"");
-    let span = s.parse::<jiff::Span>().map_err(|_| not_a_duration())?;
-    span.to_duration(jiff::SpanRelativeTo::days_are_24_hours())
-        .map_err(|_| not_a_duration())?
-        .try_into()
-        .map_err(|_| not_a_duration())
+    crate::types::duration::parse(s)
+        .ok_or_else(|| invalid(key, s, "not a duration such as \"24h\" or \"90m\""))
 }
 
 fn node_u16_args(node: &KdlNode, key: &str) -> Result<Vec<u16>, ConfigError> {
