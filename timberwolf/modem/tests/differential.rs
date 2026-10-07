@@ -108,3 +108,16 @@ fn losses(
 fn bpsk_1200_decodes_every_frame_from_any_carrier_phase_offset_and_start() {
     assert_eq!(losses(BPSK, &[-25.0, 0.0, 25.0], 6), Vec::new());
 }
+
+/// QPSK 3600: 1800 symbols a second, RRC roll-off 0.3.
+const QPSK: Modulation = Modulation::Differential {
+    map: Map::Qpsk,
+    symbol_rate: 1800.0,
+    rrc_alpha: 0.3,
+};
+
+#[test]
+#[ignore = "timberwolf-z1r.38.2: no QPSK differential map"]
+fn qpsk_3600_decodes_every_frame_from_any_carrier_phase_offset_and_start() {
+    assert_eq!(losses(QPSK, &[-25.0, 0.0, 25.0], 4), Vec::new());
+}
