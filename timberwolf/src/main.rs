@@ -185,6 +185,7 @@ async fn main() -> Result<()> {
         let telem = Arc::new(Mutex::new(ChannelTelemetry::new()));
 
         let dcd_active = Arc::new(AtomicBool::new(false));
+        let dcd_muted = Arc::new(AtomicBool::new(false));
 
         // Per-channel TX thread: owns audio output, PTT, all TX encoders.
         let (tx_send, ptt_active) = {
@@ -225,6 +226,7 @@ async fn main() -> Result<()> {
             let transmitter = tx_thread::Transmitter::new(
                 ch.access,
                 dcd_active.clone(),
+                dcd_muted.clone(),
                 audio_out,
                 ptt_impl,
                 ptt_active.clone(),

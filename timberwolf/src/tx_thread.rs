@@ -136,6 +136,7 @@ impl Clock for SystemClock {
 pub struct Transmitter {
     pub access: Access,
     pub dcd: Arc<AtomicBool>,
+    pub dcd_muted: Arc<AtomicBool>,
     pub clock: Box<dyn Clock>,
     pub draw: Box<dyn FnMut() -> u8 + Send>,
     pub audio: Box<dyn AudioOutput>,
@@ -148,6 +149,7 @@ impl Transmitter {
     pub fn new(
         access: Access,
         dcd: Arc<AtomicBool>,
+        dcd_muted: Arc<AtomicBool>,
         audio: Box<dyn AudioOutput>,
         ptt: Box<dyn Ptt>,
         ptt_active: Arc<AtomicBool>,
@@ -156,6 +158,7 @@ impl Transmitter {
         Self {
             access,
             dcd,
+            dcd_muted,
             clock: Box::new(SystemClock),
             draw: Box::new(move || rng.u8(..)),
             audio,
@@ -391,6 +394,7 @@ mod tests {
         Transmitter {
             access: Access::default(),
             dcd: Arc::new(AtomicBool::new(false)),
+            dcd_muted: Arc::new(AtomicBool::new(false)),
             clock: Box::new(SystemClock),
             draw: Box::new(|| 0),
             audio: Box::new(audio),

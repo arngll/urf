@@ -101,6 +101,7 @@ fn send(
     let mut transmitter = Transmitter {
         access,
         dcd: dcd.clone(),
+        dcd_muted: Arc::new(AtomicBool::new(false)),
         clock: Box::new(Clock {
             air: air.clone(),
             start: Instant::now(),
@@ -192,20 +193,20 @@ fn a_frame_the_output_stalls_on_is_cut_off_at_the_limit_and_refused() {
 }
 
 struct Observed {
-    ptt_active: Arc<AtomicBool>,
+    flag: Arc<AtomicBool>,
     seen: Arc<Mutex<Vec<bool>>>,
 }
 
 impl crate::ptt::Ptt for Observed {
     fn key(&mut self) -> anyhow::Result<()> {
-        let active = self.ptt_active.load(Ordering::Relaxed);
-        self.seen.lock().unwrap().push(active);
+        let set = self.flag.load(Ordering::Relaxed);
+        self.seen.lock().unwrap().push(set);
         Ok(())
     }
 
     fn unkey(&mut self) -> anyhow::Result<()> {
-        let active = self.ptt_active.load(Ordering::Relaxed);
-        self.seen.lock().unwrap().push(active);
+        let set = self.flag.load(Ordering::Relaxed);
+        self.seen.lock().unwrap().push(set);
         Ok(())
     }
 }
@@ -216,7 +217,7 @@ fn ptt_active_reports_keyed_only_while_ptt_is_keyed() {
     let (output, _input) = twaudio::backend::loopback_pair(16);
     let mut transmitter = on_a_clear_channel(output);
     transmitter.ptt = Box::new(Observed {
-        ptt_active: transmitter.ptt_active.clone(),
+        flag: transmitter.ptt_active.clone(),
         seen: seen.clone(),
     });
     assert_eq!(
@@ -228,6 +229,47 @@ fn ptt_active_reports_keyed_only_while_ptt_is_keyed() {
     );
     assert_eq!(*seen.lock().unwrap(), vec![false, false]);
     assert!(!transmitter.ptt_active.load(Ordering::Relaxed));
+}
+
+#[test]
+fn carrier_detect_is_muted_from_before_key_up_until_after_unkey() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (output, _input) = twaudio::backend::loopback_pair(16);
+    let mut transmitter = on_a_clear_channel(output);
+    transmitter.ptt = Box::new(Observed {
+        flag: transmitter.dcd_muted.clone(),
+        seen: seen.clone(),
+    });
+    assert_eq!(
+        transmitter.play(&[0.0; 4], "keying-test"),
+        TxResult::Accepted
+    );
+    assert_eq!(*seen.lock().unwrap(), vec![true, true]);
+    assert!(!transmitter.dcd_muted.load(Ordering::Relaxed));
+}
+
+struct Jammed;
+
+impl crate::ptt::Ptt for Jammed {
+    fn key(&mut self) -> anyhow::Result<()> {
+        Err(anyhow::anyhow!("the relay is jammed"))
+    }
+
+    fn unkey(&mut self) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_radio_that_fails_to_key_leaves_carrier_detect_listening() {
+    let (output, _input) = twaudio::backend::loopback_pair(16);
+    let mut transmitter = on_a_clear_channel(output);
+    transmitter.ptt = Box::new(Jammed);
+    assert_eq!(
+        transmitter.play(&[0.0; 4], "keying-test"),
+        TxResult::Error("PTT key: the relay is jammed".into())
+    );
+    assert!(!transmitter.dcd_muted.load(Ordering::Relaxed));
 }
 
 struct Stuck;
@@ -252,4 +294,16 @@ fn a_radio_that_fails_to_unkey_is_reported_keyed() {
         TxResult::Accepted
     );
     assert!(transmitter.ptt_active.load(Ordering::Relaxed));
+}
+
+#[test]
+fn a_radio_that_fails_to_unkey_keeps_carrier_detect_muted() {
+    let (output, _input) = twaudio::backend::loopback_pair(16);
+    let mut transmitter = on_a_clear_channel(output);
+    transmitter.ptt = Box::new(Stuck);
+    assert_eq!(
+        transmitter.play(&[0.0; 4], "keying-test"),
+        TxResult::Accepted
+    );
+    assert!(transmitter.dcd_muted.load(Ordering::Relaxed));
 }

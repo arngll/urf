@@ -96,14 +96,16 @@ Assumptions:
   The reader thread mutes `DcdTracker` while the channel's PTT is
   keyed, as Dire Wolf mutes its demodulator input (demod.c
   `demod_mute_input`); a carrier heard before key-up still runs out
-  its hold.  The mute reads the reported PTT flag, which the TX thread
-  sets once the radio has keyed and clears before it unkeys
-  (timberwolf-z1r.45; the loom model
-  `ptt_is_reported_on_only_while_the_radio_is_keyed` holds it), so
-  carrier detect still listens between key-up and the flag.  The loom
-  model `carrier_detect_is_muted_whenever_the_radio_is_keyed` states
-  the stronger mute and stays ignored until the owner decides whether
-  muting gets a flag of its own.
+  its hold.  The mute reads a flag of its own, which the TX thread
+  sets before the radio keys and clears only once it has unkeyed; a
+  radio that fails to unkey stays muted, and one that fails to key
+  is not.  The loom model
+  `carrier_detect_is_muted_whenever_the_radio_is_keyed` holds it.
+  The reported PTT flag is the other way about: set once the radio
+  has keyed and cleared before it unkeys (timberwolf-z1r.45; the loom
+  model `ptt_is_reported_on_only_while_the_radio_is_keyed` holds it).
+  The owner ruled on 2026-10-07 that muting gets its own flag, so
+  that carrier detect never listens between key-up and the PTT flag.
 * The persistence draw is not a probability.  A station that loses the
   draw does not key in that slot, and strong fairness on Key says every
   draw may win.  KISS's P = p * 256 - 1 makes p at least 1/256, so every

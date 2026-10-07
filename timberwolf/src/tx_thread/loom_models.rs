@@ -2,8 +2,8 @@
 
 //! Every interleaving of a channel's TX thread with the threads that
 //! read its keying and carrier state: the reader, which sets carrier
-//! detect and mutes it by the PTT flag, and the service, which reports
-//! the flag.
+//! detect and mutes it by the mute flag, and the service, which reports
+//! the PTT flag.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -82,7 +82,12 @@ impl AudioOutput for Speaker {
 
 /// A half-duplex transmitter keying `radio` that always draws to send
 /// once the channel is clear.
-fn transmitter(radio: &Radio, dcd: &Arc<AtomicBool>, ptt_active: &Arc<AtomicBool>) -> Transmitter {
+fn transmitter(
+    radio: &Radio,
+    dcd: &Arc<AtomicBool>,
+    dcd_muted: &Arc<AtomicBool>,
+    ptt_active: &Arc<AtomicBool>,
+) -> Transmitter {
     Transmitter {
         access: Access {
             persistence: Persistence(255),
@@ -90,6 +95,7 @@ fn transmitter(radio: &Radio, dcd: &Arc<AtomicBool>, ptt_active: &Arc<AtomicBool
             duplex: Duplex::Half,
         },
         dcd: Arc::clone(dcd),
+        dcd_muted: Arc::clone(dcd_muted),
         clock: Box::new(Clock {
             start: Instant::now(),
             elapsed: Duration::ZERO,
@@ -104,11 +110,11 @@ fn transmitter(radio: &Radio, dcd: &Arc<AtomicBool>, ptt_active: &Arc<AtomicBool
 /// The reader, reading the flag it mutes carrier detect by, as
 /// `run_reader` does, between two looks at the radio: when the radio
 /// is keyed at both, the flag between them is set.
-fn watch(radio: &Radio, ptt_active: &Arc<AtomicBool>) -> loom::thread::JoinHandle<()> {
-    let (radio, ptt_active) = (radio.clone(), Arc::clone(ptt_active));
+fn watch(radio: &Radio, dcd_muted: &Arc<AtomicBool>) -> loom::thread::JoinHandle<()> {
+    let (radio, dcd_muted) = (radio.clone(), Arc::clone(dcd_muted));
     loom::thread::spawn(move || {
         let before = radio.keyed.load(Ordering::Acquire);
-        let muted = ptt_active.load(Ordering::Acquire);
+        let muted = dcd_muted.load(Ordering::Acquire);
         let after = radio.keyed.load(Ordering::Acquire);
         assert!(
             muted || !(before && after),
@@ -162,14 +168,14 @@ fn request(
 /// The reader never hears its own transmitter: carrier detect is
 /// muted before the radio keys and until after it unkeys.
 #[test]
-#[ignore = "timberwolf-z1r.8: one flag both mutes carrier detect and reports PTT, which z1r.45 sets only once the radio has keyed; the owner decides whether muting gets a flag of its own"]
 fn carrier_detect_is_muted_whenever_the_radio_is_keyed() {
     loom::model(|| {
         let radio = Radio::new();
         let dcd = Arc::new(AtomicBool::new(false));
+        let dcd_muted = Arc::new(AtomicBool::new(false));
         let ptt_active = Arc::new(AtomicBool::new(false));
-        let reader = watch(&radio, &ptt_active);
-        let result = play(transmitter(&radio, &dcd, &ptt_active));
+        let reader = watch(&radio, &dcd_muted);
+        let result = play(transmitter(&radio, &dcd, &dcd_muted, &ptt_active));
         reader.join().expect("the reader");
         assert_eq!(result, crate::tx::TxResult::Accepted);
     });
@@ -182,9 +188,10 @@ fn ptt_is_reported_on_only_while_the_radio_is_keyed() {
     loom::model(|| {
         let radio = Radio::new();
         let dcd = Arc::new(AtomicBool::new(false));
+        let dcd_muted = Arc::new(AtomicBool::new(false));
         let ptt_active = Arc::new(AtomicBool::new(false));
         let service = report(&radio, &ptt_active);
-        let result = play(transmitter(&radio, &dcd, &ptt_active));
+        let result = play(transmitter(&radio, &dcd, &dcd_muted, &ptt_active));
         service.join().expect("the service");
         assert_eq!(result, crate::tx::TxResult::Accepted);
     });
@@ -198,6 +205,7 @@ fn the_radio_keys_once_per_burst_and_is_always_released() {
     loom::model(|| {
         let radio = Radio::new();
         let dcd = Arc::new(AtomicBool::new(false));
+        let dcd_muted = Arc::new(AtomicBool::new(false));
         let ptt_active = Arc::new(AtomicBool::new(false));
         let (requests, queue) = std::sync::mpsc::channel();
         let (unsendable, refused) = request(Modulation::G3ruh9600);
@@ -207,7 +215,7 @@ fn the_radio_keys_once_per_burst_and_is_always_released() {
         drop(requests);
 
         let service = report(&radio, &ptt_active);
-        let transmitter = transmitter(&radio, &dcd, &ptt_active);
+        let transmitter = transmitter(&radio, &dcd, &dcd_muted, &ptt_active);
         loom::thread::spawn(move || {
             run_tx(
                 Transmitting {
@@ -228,6 +236,7 @@ fn the_radio_keys_once_per_burst_and_is_always_released() {
         assert_eq!(radio.keyings.load(Ordering::Relaxed), 1);
         assert!(!radio.keyed.load(Ordering::Relaxed));
         assert!(!ptt_active.load(Ordering::Relaxed));
+        assert!(!dcd_muted.load(Ordering::Relaxed));
         assert!(matches!(
             refused.blocking_recv(),
             Ok(crate::tx::TxResult::Error(_))
@@ -243,12 +252,13 @@ fn a_transmitter_deferring_to_a_carrier_keys_once_it_drops() {
     loom::model(|| {
         let radio = Radio::new();
         let dcd = Arc::new(AtomicBool::new(true));
+        let dcd_muted = Arc::new(AtomicBool::new(false));
         let ptt_active = Arc::new(AtomicBool::new(false));
         let reader = {
             let dcd = Arc::clone(&dcd);
             loom::thread::spawn(move || dcd.store(false, Ordering::Relaxed))
         };
-        let mut transmitter = transmitter(&radio, &dcd, &ptt_active);
+        let mut transmitter = transmitter(&radio, &dcd, &dcd_muted, &ptt_active);
         let result = {
             let dcd = Arc::clone(&dcd);
             loom::thread::spawn(move || {
