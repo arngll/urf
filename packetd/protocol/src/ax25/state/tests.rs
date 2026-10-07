@@ -2300,6 +2300,125 @@ fn connected_rnr_sets_tx_busy() {
     );
 }
 
+// --- T1 and T3 follow acknowledgments (SDL C4.7, check I frames acknowledged) ---
+
+/// A link with `count` frames out, taken off the air.
+fn sent(ctx: &LinkContext, count: u8) -> Connected {
+    let mut conn = default_connected();
+    for i in 0..count {
+        let _ = conn
+            .on_data_request(ctx, super::super::Pid::NoLayer3, Bytes::from(vec![i]))
+            .expect("room");
+    }
+    conn.take_frames();
+    conn
+}
+
+/// Everything acknowledged: T1 stops and T3 watches the idle link.
+fn all_acknowledged(ctx: &LinkContext) -> Timers {
+    Timers::stop(TimerId::T1).and_start(TimerId::T3, ctx.params.idle_timeout)
+}
+
+#[test]
+#[ignore = "ukza-831.96: an I frame's N(R) leaves T1 and T3 alone"]
+fn an_i_frame_that_acknowledges_everything_stops_t1_and_starts_t3() {
+    let ctx = test_ctx();
+    let mut conn = sent(&ctx, 1);
+    let effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 1, b"x"));
+    assert_eq!(
+        effects.timers,
+        all_acknowledged(&ctx).and_start(TimerId::T2, ctx.params.resp_delay)
+    );
+}
+
+#[test]
+#[ignore = "ukza-831.96: an I frame's N(R) leaves T1 and T3 alone"]
+fn an_i_frame_that_acknowledges_some_starts_t1_over() {
+    let ctx = test_ctx();
+    let mut conn = sent(&ctx, 2);
+    let effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 1, b"x"));
+    assert_eq!(
+        effects.timers,
+        Timers::start(TimerId::T1, ctx.timing.t1()).and_start(TimerId::T2, ctx.params.resp_delay)
+    );
+}
+
+#[test]
+#[ignore = "ukza-831.96: an RR that acknowledges some leaves T1 at its old deadline"]
+fn an_rr_that_acknowledges_some_starts_t1_over() {
+    let ctx = test_ctx();
+    let mut conn = sent(&ctx, 2);
+    let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 1, false));
+    assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()));
+}
+
+#[test]
+#[ignore = "ukza-831.96: an RR that acknowledges everything starts no T3"]
+fn an_rr_that_acknowledges_everything_stops_t1_and_starts_t3() {
+    let ctx = test_ctx();
+    let mut conn = sent(&ctx, 2);
+    let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
+    assert_eq!(effects.timers, all_acknowledged(&ctx));
+}
+
+#[test]
+#[ignore = "ukza-831.96: a REJ leaves T1 at its old deadline"]
+fn a_rej_sends_again_with_t1_started_over_and_t3_stopped() {
+    let ctx = test_ctx();
+    let mut conn = sent(&ctx, 2);
+    let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rej, 1, false));
+    assert_eq!(
+        effects.timers,
+        Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3)
+    );
+    let again: Vec<u8> = conn
+        .take_frames()
+        .iter()
+        .filter_map(|f| match f.control {
+            ControlField::I { ns, .. } => Some(ns.value()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(again, vec![1]);
+}
+
+#[test]
+#[ignore = "ukza-831.96: the first frame out leaves T3 running"]
+fn the_first_frame_out_starts_t1_and_stops_t3() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let effects = conn
+        .on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"x"))
+        .expect("room");
+    assert_eq!(
+        effects.timers,
+        Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3)
+    );
+}
+
+#[test]
+#[ignore = "ukza-831.96: a link that comes up on our call starts no T3"]
+fn a_link_that_comes_up_on_the_ua_starts_t3() {
+    let mut ctx = test_ctx();
+    let (_, effects) = up(SabmSent::new().on_ua(&mut ctx, &ua_frame()));
+    assert_eq!(effects.timers, all_acknowledged(&ctx));
+}
+
+/// In recovery only the final response stops T1, and T3 does not run
+/// beside it (SDL C4.5; Linux's state 4 takes N(R) and nothing else).
+#[test]
+fn in_timer_recovery_an_i_frame_leaves_t1_and_t3_alone() {
+    let ctx = test_ctx();
+    let mut tr = TimerRecovery {
+        inner: sent(&ctx, 1),
+    };
+    let effects = tr.on_i_frame(&ctx, &inbound_i_frame(0, 1, b"x"));
+    assert_eq!(
+        effects.timers,
+        Timers::start(TimerId::T2, ctx.params.resp_delay)
+    );
+}
+
 #[test]
 fn connected_s_frame_invalid_nr_is_error_j() {
     let ctx = test_ctx();

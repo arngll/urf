@@ -2633,6 +2633,16 @@ fn a_link_under_a_master_lets_its_own_timers_lie_and_ends_when_the_master_stops(
     );
 }
 
+/// Under a master T3 is what notices the master has gone, T1 saying
+/// nothing, so the first frame out, which stops T3 on a standard link
+/// (SDL C4.4, I frame pops off queue), leaves it watching.
+#[test]
+fn under_a_master_the_first_frame_out_leaves_t3_watching_the_master() {
+    let (link, mut ctx) = under_master();
+    let (_, effects) = link.handle(&mut ctx, data(b"held"));
+    assert_eq!(effects.timers.t3, None);
+}
+
 #[test]
 fn a_poll_that_acknowledges_nothing_sends_the_frames_again_and_gives_up_at_n2() {
     let (link, mut ctx) = under_master();
