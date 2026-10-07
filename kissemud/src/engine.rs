@@ -16,6 +16,8 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::Channel;
 
+use crate::path::Path;
+
 /// How much a circuit holds in either direction before it waits.
 const QUEUE: usize = 8;
 
@@ -106,10 +108,11 @@ pub(crate) struct Circuit {
     pub(crate) events: ReceiverStream<Event>,
 }
 
-/// Place a call from `from` to `dst` over AX.25, on whichever port
-/// the engine chooses.
+/// Place a call from `from` to `dst` over AX.25, on `port` or else
+/// on whichever port the engine chooses.
 pub(crate) async fn call(
     client: &mut PacketClient<Channel>,
+    port: Option<&str>,
     from: &station::Id,
     dst: &station::Id,
 ) -> Result<Circuit, Error> {
@@ -118,7 +121,7 @@ pub(crate) async fn call(
         dst: Some(wire(dst)),
         src: Some(wire(from)),
         via: Vec::new(),
-        port: None,
+        port: port.map(str::to_owned),
     });
     to_engine
         .send(Outbound {
@@ -130,16 +133,17 @@ pub(crate) async fn call(
     established(stream, Uplink::Placed(to_engine)).await
 }
 
-/// Listen for calls to `id` over AX.25 on every port.
+/// Listen for calls to `id` over AX.25 on `port`, or on every port.
 pub(crate) async fn listen(
     client: &mut PacketClient<Channel>,
+    port: Option<&str>,
     id: &station::Id,
 ) -> Result<u64, Error> {
     let reply = client
         .listen(packet_api::ListenRequest {
             listen: Some(packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
                 station: Some(wire(id)),
-                ports: Vec::new(),
+                ports: port.into_iter().map(str::to_owned).collect(),
             })),
             backlog: None,
         })
@@ -163,6 +167,44 @@ pub(crate) async fn accept(
         .map_err(|_| Error::Unanswered)?;
     let stream = client.accept(ReceiverStream::new(from_us)).await?.into_inner();
     established(stream, Uplink::Taken(to_engine)).await
+}
+
+pub(crate) async fn send_ui(
+    client: &mut PacketClient<Channel>,
+    port: Option<&str>,
+    src: &station::Id,
+    path: &Path,
+    data: &[u8],
+) -> Result<(), Error> {
+    let ports = match port {
+        Some(port) => vec![port.to_owned()],
+        None => client
+            .ports(packet_api::PortsRequest {})
+            .await?
+            .into_inner()
+            .ports
+            .into_iter()
+            .map(|p| p.name)
+            .collect(),
+    };
+    for port in ports {
+        client
+            .send_msg(packet_api::SendMsgRequest {
+                port,
+                addressing: Some(packet_api::send_msg_request::Addressing::Ax25(
+                    packet_api::Ax25Datagram {
+                        src: Some(wire(src)),
+                        dst: Some(wire(&path.dst)),
+                        via: path.via.iter().map(wire).collect(),
+                        pid: None,
+                    },
+                )),
+                payload: data.to_vec(),
+                ack: None,
+            })
+            .await?;
+    }
+    Ok(())
 }
 
 /// The first message on a circuit's stream says whether there is a

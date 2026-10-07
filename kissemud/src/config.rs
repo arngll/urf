@@ -148,7 +148,12 @@ impl Port {
             Some(id) => station::Id::try_from(id)
                 .map_err(|e| invalid("tnc_emu_port id", id, &e.to_string()))?,
         };
-        Ok(Self { enabled, pty_path, streams, id, port: None })
+        let port = match text(block, "port") {
+            None => None,
+            Some("") => return Err(invalid("tnc_emu_port port", "", "expected a port's name")),
+            Some(name) => Some(name.to_owned()),
+        };
+        Ok(Self { enabled, pty_path, streams, id, port })
     }
 }
 
@@ -229,7 +234,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "utncemud-k02: a TNC may name the engine's port it is on"]
     fn a_tnc_may_name_the_port_it_is_on() {
         let config =
             parse("tnc_emu_port { id \"N7LEM-7\"; pty_path \"/dev/tnc0\"; port \"vhf\" }").unwrap();

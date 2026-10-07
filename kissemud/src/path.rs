@@ -25,14 +25,35 @@ const MAX_VIA: usize = 8;
 impl TryFrom<&str> for Path {
     type Error = Error;
 
-    fn try_from(_text: &str) -> Result<Self, Error> {
-        Err(Error::Empty)
+    fn try_from(text: &str) -> Result<Self, Error> {
+        let mut words = text.split([' ', ',']).filter(|w| !w.is_empty()).peekable();
+        let dst = words.next().ok_or(Error::Empty)?;
+        if words
+            .peek()
+            .is_some_and(|w| w.eq_ignore_ascii_case("V") || w.eq_ignore_ascii_case("VIA"))
+        {
+            words.next();
+        }
+        let call = |w: &str| {
+            station::Id::try_from(w).map_err(|e| Error::Callsign(w.to_owned(), e.to_string()))
+        };
+        let dst = call(dst)?;
+        let via = words.map(call).collect::<Result<Vec<_>, _>>()?;
+        if via.len() > MAX_VIA {
+            return Err(Error::TooLong);
+        }
+        Ok(Self { dst, via })
     }
 }
 
 impl fmt::Display for Path {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.dst.fmt(f)
+        self.dst.fmt(f)?;
+        for (n, hop) in self.via.iter().enumerate() {
+            f.write_str(if n == 0 { " VIA " } else { "," })?;
+            hop.fmt(f)?;
+        }
+        Ok(())
     }
 }
 
@@ -45,7 +66,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "utncemud-k02: a path is a callsign and up to eight digipeaters, VIA optional"]
     fn a_path_is_a_callsign_and_up_to_eight_digipeaters() {
         assert_eq!(Path::try_from("cq"), Ok(Path { dst: id("CQ"), via: vec![] }));
         let aprs = Path { dst: id("APRS"), via: vec![id("WIDE1-1"), id("WIDE2-1")] };

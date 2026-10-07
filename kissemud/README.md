@@ -30,8 +30,10 @@ tnc_emu_port {
 `url "http://host:port"`.  One `tnc_emu_port` per TNC: `id` is the
 station it identifies as and answers calls to, `pty_path` where the
 PTY is presented (a symlink to the slave device), `streams` how many
-channels it offers (1 to 26, default 1), and `enabled #false` keeps a
-block without starting it.
+channels it offers (1 to 26, default 1), `port` the engine's port it
+is on, and `enabled #false` keeps a block without starting it.  A TNC
+with no `port` calls on whichever port the engine chooses, and
+answers and sends UNPROTO frames on every port.
 
 ## Building and testing
 

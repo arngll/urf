@@ -79,7 +79,6 @@ pub enum Action {
         data: Vec<u8>,
     },
     AnswerAs(station::Id),
-    #[cfg_attr(not(test), expect(dead_code))]
     Unproto {
         src: station::Id,
         path: Path,
@@ -105,7 +104,7 @@ pub struct Session {
     /// MONITOR flag.
     monitor: bool,
     /// UNPROTO destination.
-    unproto_dest: String,
+    unproto_dest: Path,
     /// Per-stream callsign.
     stream_calls: Vec<Option<station::Id>>,
     /// Per-stream connected state.
@@ -127,7 +126,7 @@ impl Session {
             stream_switch_char: b'|',
             echo: true,
             monitor: false,
-            unproto_dest: "CQ".into(),
+            unproto_dest: Path { dst: station::Id::try_from("CQ").unwrap(), via: Vec::new() },
             stream_calls: vec![None; num],
             stream_connected: vec![false; num],
             line_buf: Vec::new(),
@@ -173,7 +172,7 @@ impl Session {
                     if !line.is_empty() || self.line_sent {
                         let mut data = line.into_bytes();
                         data.push(b'\r');
-                        actions.push(Action::SendData { stream: self.current_stream, data });
+                        actions.push(self.packet(data));
                     }
                     self.line_sent = false;
                 }
@@ -195,7 +194,7 @@ impl Session {
                 }
                 if self.mode == Mode::Converse && self.line_buf.len() == self.paclen.get() {
                     let data = std::mem::take(&mut self.line_buf);
-                    actions.push(Action::SendData { stream: self.current_stream, data });
+                    actions.push(self.packet(data));
                     self.line_sent = true;
                 }
             }
@@ -204,10 +203,17 @@ impl Session {
         actions
     }
 
-    fn packets<'a>(&self, data: &'a [u8]) -> impl Iterator<Item = Action> + 'a {
+    fn packets<'a>(&'a self, data: &'a [u8]) -> impl Iterator<Item = Action> + 'a {
+        data.chunks(self.paclen.get()).map(|piece| self.packet(piece.to_vec()))
+    }
+
+    fn packet(&self, data: Vec<u8>) -> Action {
         let stream = self.current_stream;
-        data.chunks(self.paclen.get())
-            .map(move |piece| Action::SendData { stream, data: piece.to_vec() })
+        if self.stream_connected[stream as usize] {
+            Action::SendData { stream, data }
+        } else {
+            Action::Unproto { src: self.my_id, path: self.unproto_dest.clone(), data }
+        }
     }
 
     /// Process a TNC2 command line.
@@ -358,8 +364,13 @@ impl Session {
         if args.is_empty() {
             format!("UNPROTO {}\r\n", self.unproto_dest)
         } else {
-            self.unproto_dest = args.to_ascii_uppercase();
-            String::new()
+            match Path::try_from(args) {
+                Ok(path) => {
+                    self.unproto_dest = path;
+                    String::new()
+                }
+                Err(e) => format!("?Bad UNPROTO: {e}\r\n"),
+            }
         }
     }
 
@@ -439,9 +450,8 @@ impl Session {
         vec![Action::Output(format!("*** DATA LOST from {call}\r\n").into_bytes())]
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
-    pub fn on_unproto_failed(&mut self, _why: &str) -> Vec<Action> {
-        Vec::new()
+    pub fn on_unproto_failed(&mut self, why: &str) -> Vec<Action> {
+        vec![Action::Output(format!("*** UNPROTO FAILED: {why}\r\n").into_bytes())]
     }
 
     /// Deliver received data to the PTY.
@@ -607,6 +617,7 @@ mod tests {
     #[test]
     fn transparent_mode() {
         let mut s = make_session();
+        s.on_incoming(id("VK2DOT")).unwrap();
         s.process_input(b"TRANS\r");
         assert_eq!(*s.mode(), Mode::Transparent);
 
@@ -684,7 +695,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "utncemud-k02: converse mode on a stream not connected sends UI frames to the UNPROTO path"]
     fn converse_mode_on_a_stream_not_connected_sends_ui_frames_to_the_unproto_path() {
         let mut s = make_session();
         s.process_input(b"ECHO OFF\r");
@@ -716,7 +726,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "utncemud-k02: UNPROTO must be a path, and a UI frame not sent is reported"]
     fn unproto_must_be_a_path_and_a_ui_frame_not_sent_is_reported() {
         let mut s = make_session();
         s.process_input(b"ECHO OFF\r");
