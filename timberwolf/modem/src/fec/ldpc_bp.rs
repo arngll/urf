@@ -120,27 +120,7 @@ impl BpDecoder {
         channel_llr: &[f32],
         max_iter: usize,
     ) -> Result<Vec<bool>, LengthMismatch> {
-        if channel_llr.len() != self.h.num_vars {
-            return Err(LengthMismatch {
-                variables: self.h.num_vars,
-                soft_values: channel_llr.len(),
-            });
-        }
-        Ok(self.decode_matched(channel_llr, max_iter))
-    }
-
-    fn decode_matched(&mut self, channel_llr: &[f32], max_iter: usize) -> Vec<bool> {
-        // Initialize messages.
-        self.c2v.fill(0.0);
-
-        // Initialize v2c from channel LLRs.
-        for check in 0..self.h.num_checks {
-            let start = self.h.row_ptr[check];
-            let end = self.h.row_ptr[check + 1];
-            for idx in start..end {
-                self.v2c[idx] = channel_llr[self.h.col_idx[idx]];
-            }
-        }
+        self.start(channel_llr)?;
 
         for _iter in 0..max_iter {
             // Check node update (min-sum).
@@ -152,11 +132,45 @@ impl BpDecoder {
             // Early termination: check if all parity checks are satisfied.
             let decisions = self.hard_decisions(channel_llr);
             if self.all_checks_satisfied(&decisions) {
-                return decisions;
+                return Ok(decisions);
             }
         }
 
-        self.hard_decisions(channel_llr)
+        Ok(self.hard_decisions(channel_llr))
+    }
+
+    /// Each variable's belief, its channel LLR plus every check's
+    /// message to it, after exactly `iterations` rounds of message
+    /// passing, not stopping when the parity checks are met: the soft
+    /// output the GPU decoder (twgpu) is held to.
+    pub fn beliefs(
+        &mut self,
+        channel_llr: &[f32],
+        iterations: usize,
+    ) -> Result<Vec<f32>, LengthMismatch> {
+        self.start(channel_llr)?;
+        for _ in 0..iterations {
+            self.check_node_update();
+            self.variable_node_update(channel_llr);
+        }
+        Ok(self.current_beliefs(channel_llr))
+    }
+
+    /// Clear the check messages and send each variable's channel LLR
+    /// to its checks, if there is one LLR for each variable.
+    fn start(&mut self, channel_llr: &[f32]) -> Result<(), LengthMismatch> {
+        if channel_llr.len() != self.h.num_vars {
+            return Err(LengthMismatch {
+                variables: self.h.num_vars,
+                soft_values: channel_llr.len(),
+            });
+        }
+
+        self.c2v.fill(0.0);
+        for (v2c, &var) in self.v2c.iter_mut().zip(&self.h.col_idx) {
+            *v2c = channel_llr[var];
+        }
+        Ok(())
     }
 
     /// Min-sum check node update.
@@ -211,19 +225,21 @@ impl BpDecoder {
         }
     }
 
+    /// Each variable's channel LLR plus the checks' messages to it.
+    fn current_beliefs(&self, channel_llr: &[f32]) -> Vec<f32> {
+        let mut var_sum = channel_llr.to_vec();
+        for (&var, &c2v) in self.h.col_idx.iter().zip(&self.c2v) {
+            var_sum[var] += c2v;
+        }
+        var_sum
+    }
+
     /// Hard decisions based on current beliefs.
     fn hard_decisions(&self, channel_llr: &[f32]) -> Vec<bool> {
-        let mut var_sum = channel_llr.to_vec();
-
-        for check in 0..self.h.num_checks {
-            let start = self.h.row_ptr[check];
-            let end = self.h.row_ptr[check + 1];
-            for idx in start..end {
-                var_sum[self.h.col_idx[idx]] += self.c2v[idx];
-            }
-        }
-
-        var_sum.iter().map(|&llr| llr < 0.0).collect()
+        self.current_beliefs(channel_llr)
+            .iter()
+            .map(|&llr| llr < 0.0)
+            .collect()
     }
 
     /// Check if all parity checks are satisfied by the given decisions.

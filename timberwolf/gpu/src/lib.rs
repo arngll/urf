@@ -241,6 +241,43 @@ fn create_f32_buffer(device: &wgpu::Device, label: &str, data: &[f32]) -> wgpu::
     })
 }
 
+/// Copy `buffer` out once the work `encoder` records is done, and wait
+/// for it.
+fn read_back<T: Pod>(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    mut encoder: wgpu::CommandEncoder,
+    buffer: &wgpu::Buffer,
+) -> Vec<T> {
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("readback"),
+        size: buffer.size(),
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    encoder.copy_buffer_to_buffer(buffer, 0, &readback, 0, buffer.size());
+    queue.submit(Some(encoder.finish()));
+
+    let slice = readback.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |result| {
+        // The receiver waits below, so it is still there to be told.
+        let _ = tx.send(result);
+    });
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("GPU poll failed");
+    rx.recv()
+        .expect("the map callback ran")
+        .expect("the readback buffer mapped");
+
+    let data = slice.get_mapped_range().expect("have data");
+    let values = bytemuck::cast_slice(&data).to_vec();
+    drop(data);
+    readback.unmap();
+    values
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

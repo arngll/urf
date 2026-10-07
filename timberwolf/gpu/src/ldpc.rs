@@ -10,6 +10,8 @@ use wgpu::util::DeviceExt;
 
 use twmodem::fec::ldpc_bp::ParityCheckMatrix;
 
+use crate::{bgl_entry, buf_entry};
+
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
 struct Params {
@@ -130,15 +132,48 @@ impl GpuLdpcDecoder {
         })
     }
 
-    /// Decode received LLR values on the GPU.
+    /// Decode received LLR values on the GPU: the hard decisions after
+    /// `max_iter` rounds of message passing.
     pub fn decode(&self, channel_llr: &[f32], max_iter: usize) -> Vec<bool> {
+        let mut run = self.iterate(channel_llr, max_iter);
+        let num_words = self.num_vars.div_ceil(32);
+        {
+            let mut pass = run
+                .encoder
+                .begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("decision"),
+                    timestamp_writes: None,
+                });
+            pass.set_pipeline(&self.decision_pipeline);
+            pass.set_bind_group(0, &run.bind_group, &[]);
+            pass.dispatch_workgroups(num_words.div_ceil(64), 1, 1);
+        }
+        let words: Vec<u32> =
+            crate::read_back(&self.device, &self.queue, run.encoder, &run.decoded);
+
+        (0..self.num_vars as usize)
+            .map(|i| (words[i / 32] >> (i % 32)) & 1 != 0)
+            .collect()
+    }
+
+    /// Each variable's belief, its channel LLR plus every check's
+    /// message to it, after exactly `iterations` rounds of message
+    /// passing: what `twmodem::fec::ldpc_bp::BpDecoder::beliefs`
+    /// computes on the CPU.
+    pub fn beliefs(&self, channel_llr: &[f32], iterations: usize) -> Vec<f32> {
+        let run = self.iterate(channel_llr, iterations);
+        crate::read_back(&self.device, &self.queue, run.encoder, &run.beliefs)
+    }
+
+    /// Record `iterations` rounds of message passing over `channel_llr`.
+    fn iterate(&self, channel_llr: &[f32], iterations: usize) -> Run {
         assert_eq!(channel_llr.len(), self.num_vars as usize);
 
         let params = Params {
             num_checks: self.num_checks,
             num_vars: self.num_vars,
             num_edges: self.num_edges,
-            max_iter: max_iter as u32,
+            max_iter: iterations as u32,
             alpha: 0.75,
             _pad0: 0,
             _pad1: 0,
@@ -177,25 +212,18 @@ impl GpuLdpcDecoder {
                 usage: wgpu::BufferUsages::STORAGE,
             });
 
-        let beliefs_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+        let beliefs = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("beliefs"),
             size: (self.num_vars as u64) * 4,
-            usage: wgpu::BufferUsages::STORAGE,
-            mapped_at_creation: false,
-        });
-
-        let num_words = self.num_vars.div_ceil(32) as u64;
-        let decoded_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("decoded"),
-            size: num_words * 4,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
 
-        let readback_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("readback"),
+        let num_words = self.num_vars.div_ceil(32) as u64;
+        let decoded = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("decoded"),
             size: num_words * 4,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
 
@@ -209,14 +237,13 @@ impl GpuLdpcDecoder {
                 buf_entry(3, &llr_buf),
                 buf_entry(4, &c2v_buf),
                 buf_entry(5, &v2c_buf),
-                buf_entry(6, &beliefs_buf),
-                buf_entry(7, &decoded_buf),
+                buf_entry(6, &beliefs),
+                buf_entry(7, &decoded),
             ],
         });
 
         let check_wg = self.num_checks.div_ceil(64);
         let var_wg = self.num_vars.div_ceil(64);
-        let decision_wg = (num_words as u32).div_ceil(64);
 
         let mut encoder = self
             .device
@@ -224,8 +251,7 @@ impl GpuLdpcDecoder {
                 label: Some("ldpc_enc"),
             });
 
-        // Run iterations.
-        for _ in 0..max_iter {
+        for _ in 0..iterations {
             // Check node update.
             {
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -248,44 +274,12 @@ impl GpuLdpcDecoder {
             }
         }
 
-        // Hard decisions.
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("decision"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.decision_pipeline);
-            pass.set_bind_group(0, &bind_group, &[]);
-            pass.dispatch_workgroups(decision_wg, 1, 1);
+        Run {
+            encoder,
+            bind_group,
+            beliefs,
+            decoded,
         }
-
-        encoder.copy_buffer_to_buffer(&decoded_buf, 0, &readback_buf, 0, num_words * 4);
-        self.queue.submit(Some(encoder.finish()));
-
-        // Read back.
-        let slice = readback_buf.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |result| {
-            tx.send(result).unwrap();
-        });
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("GPU poll failed");
-        rx.recv().unwrap().unwrap();
-
-        let data = slice.get_mapped_range().expect("have data");
-        let words: &[u32] = bytemuck::cast_slice(&data);
-
-        let mut bits = Vec::with_capacity(self.num_vars as usize);
-        for i in 0..self.num_vars as usize {
-            let word = words[i / 32];
-            bits.push((word >> (i % 32)) & 1 != 0);
-        }
-
-        drop(data);
-        readback_buf.unmap();
-
-        bits
     }
 
     /// Initialize v2c messages from channel LLRs (needed for the CSR edge layout).
@@ -299,44 +293,28 @@ impl GpuLdpcDecoder {
     }
 }
 
-fn bgl_entry(binding: u32, ty: wgpu::BufferBindingType) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty,
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    }
-}
-
-fn buf_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
-    wgpu::BindGroupEntry {
-        binding,
-        resource: buffer.as_entire_binding(),
-    }
+/// One decode's iterations, recorded but not yet submitted, and the
+/// buffers its result is read from.
+struct Run {
+    encoder: wgpu::CommandEncoder,
+    bind_group: wgpu::BindGroup,
+    beliefs: wgpu::Buffer,
+    decoded: wgpu::Buffer,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use labrador_ldpc::LDPCCode;
+    use twmodem::fec::ldpc_bp::BpDecoder;
 
     #[test]
-    #[ignore] // Requires a real GPU.
+    #[ignore = "needs a GPU adapter; tools/gpu.sh runs it"]
     fn gpu_ldpc_decode_clean() {
         let code = LDPCCode::TC128;
         let h = ParityCheckMatrix::from_code(code);
 
-        let gpu = match GpuLdpcDecoder::new(&h) {
-            Some(g) => g,
-            None => {
-                eprintln!("No GPU available, skipping test");
-                return;
-            }
-        };
+        let gpu = GpuLdpcDecoder::new(&h).expect("a GPU adapter");
 
         let data: Vec<u8> = (0..8).collect();
         let mut codeword = vec![0u8; code.n() / 8];
@@ -365,5 +343,54 @@ mod tests {
             .collect();
 
         assert_eq!(decoded_bytes, data, "GPU LDPC decode should match input");
+    }
+
+    /// After every number of rounds from 1 to 10, the GPU decoder's
+    /// belief in every variable of a seeded noisy TC128 or TC256
+    /// codeword is the CPU decoder's, within TOLERANCE of it relative to
+    /// its size.  The two add a variable's check messages in different
+    /// orders, so they agree to rounding, not bit for bit; min-sum then
+    /// passes the rounding on, a minimum or a difference at a time.
+    #[test]
+    #[ignore = "timberwolf-z1r.7: the GPU decoder spends its first round sending zeros"]
+    fn gpu_bp_agrees_with_the_cpu_decoder() {
+        const TOLERANCE: f32 = 1e-4;
+
+        for code in [LDPCCode::TC128, LDPCCode::TC256] {
+            let h = ParityCheckMatrix::from_code(code);
+            let gpu = GpuLdpcDecoder::new(&h).expect("a GPU adapter");
+            let mut cpu = BpDecoder::new(code);
+
+            for seed in 1..=8 {
+                let mut rng = fastrand::Rng::with_seed(seed);
+                let data: Vec<u8> = (0..code.k() / 8).map(|_| rng.u8(..)).collect();
+                let mut codeword = vec![0u8; code.n() / 8];
+                code.copy_encode(&data, &mut codeword);
+                // BPSK, 0 as +1, in uniform noise up to 1: some symbols
+                // land on the wrong side, so the checks have work to do.
+                let llr: Vec<f32> = (0..code.n())
+                    .map(|i| {
+                        let symbol = if (codeword[i / 8] >> (7 - i % 8)) & 1 == 0 {
+                            1.0
+                        } else {
+                            -1.0
+                        };
+                        2.0 * (symbol + rng.f32() * 2.0 - 1.0)
+                    })
+                    .collect();
+
+                for iterations in 1..=10 {
+                    let expected = cpu.beliefs(&llr, iterations).unwrap();
+                    let got = gpu.beliefs(&llr, iterations);
+                    for (var, (g, e)) in got.iter().zip(&expected).enumerate() {
+                        assert!(
+                            (g - e).abs() <= TOLERANCE * e.abs().max(1.0),
+                            "{code:?}, seed {seed}, {iterations} rounds, variable {var}: \
+                             GPU {g}, CPU {e}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
