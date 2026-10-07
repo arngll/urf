@@ -335,7 +335,173 @@ mod tests {
         let mut handle = RadioNetworkHandle::new(sender, paclen, std::time::Duration::ZERO);
         far.disconnect();
         handle.write(b"hello world").await;
+        handle.out.closed().await;
         assert_eq!(far.recv().await, Ok(Received::Closed(Close::normal())));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn output_held_for_a_circuit_the_far_end_hung_up_ends_the_writer_when_the_hold_does() {
+        let (near, far) = pair(16);
+        let (sender, _reader) = near.split();
+        let mut handle = RadioNetworkHandle::new(sender, Paclen::default(), HOLD);
+        let began = tokio::time::Instant::now();
+        handle.write(b"held").await;
+        far.disconnect();
+        handle.out.closed().await;
+        assert_eq!(began.elapsed(), HOLD);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_flush_to_a_circuit_the_far_end_hung_up_returns_and_ends_the_writer() {
+        let (near, far) = pair(16);
+        let (sender, _reader) = near.split();
+        let mut handle = RadioNetworkHandle::new(sender, Paclen::default(), HOLD);
+        handle.write(b"held").await;
+        far.disconnect();
+        handle.flush().await;
+        handle.out.closed().await;
+        handle.flush().await;
+    }
+
+    #[tokio::test]
+    async fn a_flush_queued_behind_a_write_that_fails_returns() {
+        let (near, far) = pair(16);
+        let (sender, _reader) = near.split();
+        let mut handle =
+            RadioNetworkHandle::new(sender, Paclen::default(), std::time::Duration::ZERO);
+        far.disconnect();
+        handle.write(b"lost").await;
+        handle.flush().await;
+        assert!(handle.out.is_closed());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_switch_of_mode_on_a_circuit_the_far_end_hung_up_ends_the_writer() {
+        let (near, far) = pair(16);
+        let (sender, _reader) = near.split();
+        let mut handle = RadioNetworkHandle::new(sender, Paclen::default(), HOLD);
+        handle.write(b"held").await;
+        far.disconnect();
+        handle.set_mode(urf::tty::Mode::Raw).await;
+        handle.out.closed().await;
+
+        let (near, far) = pair(16);
+        let (sender, _reader) = near.split();
+        let mut handle = RadioNetworkHandle::new(sender, Paclen::default(), HOLD);
+        far.disconnect();
+        handle.set_mode(urf::tty::Mode::Raw).await;
+        handle.out.closed().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn output_held_when_the_tty_lets_go_of_its_handle_goes_at_once() {
+        let (near, mut far) = pair(16);
+        let (sender, _reader) = near.split();
+        let mut handle = RadioNetworkHandle::new(sender, Paclen::default(), HOLD);
+        let began = tokio::time::Instant::now();
+        handle.write(b"73").await;
+        drop(handle);
+        assert_eq!(hear(&mut far).await, data(b"73"));
+        assert_eq!(began.elapsed(), std::time::Duration::ZERO);
+    }
+
+    struct Unheard;
+
+    impl NetworkHandle for Unheard {
+        async fn write(&mut self, _data: &[u8]) {}
+        async fn flush(&mut self) {}
+        async fn set_mode(&mut self, _mode: urf::tty::Mode) {}
+    }
+
+    fn config() -> urf::tty::Config {
+        urf::tty::Config {
+            echo: None,
+            line_ending: urf::tty::LineEnding::Cr,
+            mode: urf::tty::Mode::Cooked,
+        }
+    }
+
+    fn a_writer_whose_tty_has_ended() -> urf::tty::TtyWriter {
+        std::thread::spawn(|| {
+            let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+            let (_reader, writer, _feed) =
+                runtime.block_on(async { urf::tty::spawn(config(), Unheard) });
+            writer
+        })
+        .join()
+        .unwrap()
+    }
+
+    type Step = Result<Received, urf::circuit::Error>;
+
+    struct Script(std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<Step>>>);
+
+    #[async_trait::async_trait]
+    impl urf::circuit::Reader for Script {
+        async fn recv(&mut self) -> Step {
+            self.0.lock().unwrap().pop_front().unwrap_or(Err(urf::circuit::Error::Disconnected))
+        }
+    }
+
+    async fn bridged(
+        script: Vec<Step>,
+        tty: urf::tty::TtyWriter,
+        fed: bool,
+    ) -> (Vec<Bytes>, usize) {
+        let unread = std::sync::Arc::new(std::sync::Mutex::new(script.into()));
+        let (feed_tx, mut feed_rx) = mpsc::channel(8);
+        if !fed {
+            feed_rx.close();
+        }
+        radio_bridge(Box::new(Script(std::sync::Arc::clone(&unread))), feed_tx, tty).await;
+        let mut taken = Vec::new();
+        while let Some(bytes) = feed_rx.recv().await {
+            taken.push(bytes);
+        }
+        let left = unread.lock().unwrap().len();
+        (taken, left)
+    }
+
+    #[tokio::test]
+    async fn the_bridge_feeds_data_past_a_reset_and_a_mode_until_the_circuit_is_gone() {
+        let (_reader, tty, _feed) = urf::tty::spawn(config(), Unheard);
+        let reset = urf::circuit::Reset {
+            reason: urf::circuit::ResetReason::Remote,
+            detail: String::new(),
+        };
+        let script = vec![
+            Ok(data(b"one")),
+            Ok(Received::Reset(reset)),
+            Ok(Received::Terminal(urf::circuit::Terminal::Binary(true))),
+            Ok(data(b"two")),
+            Err(urf::circuit::Error::Disconnected),
+            Ok(data(b"never")),
+        ];
+        let fed = vec![Bytes::from_static(b"one"), Bytes::from_static(b"two")];
+        assert_eq!(bridged(script, tty, true).await, (fed, 1));
+    }
+
+    #[tokio::test]
+    async fn the_bridge_ends_when_its_tty_no_longer_takes_input() {
+        let (_reader, tty, _feed) = urf::tty::spawn(config(), Unheard);
+        let script = vec![Ok(data(b"one")), Ok(data(b"never"))];
+        assert_eq!(bridged(script, tty, false).await, (Vec::new(), 1));
+    }
+
+    #[tokio::test]
+    async fn the_bridge_ends_when_its_tty_cannot_be_told_of_a_loss() {
+        let loss = Loss { reason: LossReason::Reassembly, detail: String::new() };
+        let script = vec![Ok(Received::Lost(loss)), Ok(data(b"never"))];
+        assert_eq!(bridged(script, a_writer_whose_tty_has_ended(), true).await, (Vec::new(), 1));
+    }
+
+    #[tokio::test]
+    async fn the_bridge_ends_when_its_tty_cannot_take_the_callers_echo() {
+        let script = vec![
+            Ok(Received::Terminal(urf::circuit::Terminal::LocalEcho(true))),
+            Ok(data(b"never")),
+        ];
+        assert_eq!(bridged(script, a_writer_whose_tty_has_ended(), true).await, (Vec::new(), 1));
     }
 
     #[tokio::test]
