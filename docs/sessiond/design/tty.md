@@ -299,8 +299,8 @@ transport provides its own implementation.
       unprocessed.  Send the echo for the bytes taken (character
       mode).  If a line completed, return it (echoing it in line
       mode).
-   b. If `line_buf` exceeds `max_size`, discard it and return
-      `ReadError::LineTooLong`.
+   b. As each byte is taken, if `line_buf` exceeds `max_size`,
+      discard it and return `ReadError::LineTooLong`.
    c. `input` is spent and the line is not done: `select!` on the
       command channel (biased first) and the network channel:
       - **Session command** (checked first — rare and
