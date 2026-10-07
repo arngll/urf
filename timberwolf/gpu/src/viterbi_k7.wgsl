@@ -104,6 +104,10 @@ fn viterbi_decode(@builtin(local_invocation_id) lid: vec3<u32>) {
         workgroupBarrier();
     }
 
+    // The traceback reads survivors every thread wrote to storage;
+    // workgroupBarrier orders workgroup memory only.
+    storageBarrier();
+
     // Traceback (single-threaded by state 0).
     if state != 0u {
         return;
