@@ -237,6 +237,27 @@ async fn a_telnet_caller_who_logs_in_is_offered_as_a_circuit_with_their_callsign
 }
 
 #[tokio::test]
+#[ignore = "usrv-6so.189.30: a telnet caller's broken connection ends its circuit as Normal"]
+async fn a_telnet_caller_whose_connection_is_reset_ends_the_circuit_as_a_link_failure() {
+    let serving = Serving::start(auth_with(&[]).await).await;
+    let mut client = serving.client();
+    let address = free_address();
+    let listener = client.listen(telnet(&address)).await.unwrap().into_inner().listener;
+    let (_to_usrv, accepting) = accept(&client, listener);
+
+    let mut caller = TcpStream::connect(&address).await.unwrap();
+    expect(&mut caller, "user: ").await;
+    caller.write_all(b"K1ABC\r\n").await.unwrap();
+    let (_, mut circuit) = offered(accepting).await;
+
+    caller.set_zero_linger().unwrap();
+    drop(caller);
+    let close = closed(&mut circuit).await;
+    assert_eq!(close.reason, packet_api::CloseReason::LinkFailure as i32);
+    assert_eq!(close.detail, "Connection reset by peer (os error 104)");
+}
+
+#[tokio::test]
 async fn a_telnet_caller_that_refuses_echo_is_offered_as_echoing_locally() {
     let serving = Serving::start(auth_with(&[("K1ABC", "hunter2")]).await).await;
     let mut client = serving.client();
