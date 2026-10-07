@@ -36,6 +36,8 @@ pub mod engine;
 pub mod events;
 #[cfg(feature = "full")]
 pub mod identity;
+#[cfg(feature = "kdl")]
+pub mod kdl;
 #[cfg(feature = "listen")]
 pub mod listen;
 #[cfg(feature = "full")]

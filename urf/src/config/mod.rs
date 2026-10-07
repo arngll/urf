@@ -32,6 +32,12 @@ pub enum ConfigError {
     Misplaced(Vec<String>),
 }
 
+impl From<crate::kdl::Invalid> for ConfigError {
+    fn from(invalid: crate::kdl::Invalid) -> Self {
+        Self::InvalidValue { key: invalid.key, value: invalid.value, reason: invalid.reason }
+    }
+}
+
 /// What a binary was asked to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {

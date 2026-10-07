@@ -584,24 +584,22 @@ pub enum ConfigError {
     Invalid { key: String, value: String, reason: String },
 }
 
+impl From<urf::kdl::Invalid> for ConfigError {
+    fn from(invalid: urf::kdl::Invalid) -> Self {
+        Self::Invalid { key: invalid.key, value: invalid.value, reason: invalid.reason }
+    }
+}
+
 fn invalid(key: &str, value: impl std::fmt::Display, reason: impl Into<String>) -> ConfigError {
-    ConfigError::Invalid { key: key.to_owned(), value: value.to_string(), reason: reason.into() }
+    urf::kdl::invalid(key, value, reason).into()
 }
 
 fn node<'a>(block: &'a kdl::KdlDocument, key: &str) -> Option<&'a kdl::KdlNode> {
-    block.nodes().iter().find(|n| n.name().value() == key)
+    urf::kdl::kdl_node(block, key)
 }
 
 fn text(block: &kdl::KdlDocument, key: &str) -> Result<Option<String>, ConfigError> {
-    let Some(n) = node(block, key) else {
-        return Ok(None);
-    };
-    let value = n.get(0).ok_or_else(|| invalid(key, "", "expected a string"))?;
-    value
-        .as_string()
-        .map(str::to_owned)
-        .map(Some)
-        .ok_or_else(|| invalid(key, value, "expected a string"))
+    Ok(urf::kdl::kdl_str(block, key)?)
 }
 
 fn positional_strings(block: &kdl::KdlDocument, key: &str) -> Result<Vec<String>, ConfigError> {
@@ -612,29 +610,16 @@ fn strings_of(n: &kdl::KdlNode, key: &str) -> Result<Vec<String>, ConfigError> {
     n.entries()
         .iter()
         .filter(|e| e.name().is_none())
-        .map(|e| {
-            e.value()
-                .as_string()
-                .map(str::to_owned)
-                .ok_or_else(|| invalid(key, e.value(), "expected a string"))
-        })
+        .map(|e| Ok(urf::kdl::string_of(key, e.value())?))
         .collect()
 }
 
 fn integer(block: &kdl::KdlDocument, key: &str) -> Result<Option<i128>, ConfigError> {
-    let Some(n) = node(block, key) else {
-        return Ok(None);
-    };
-    let value = n.get(0).ok_or_else(|| invalid(key, "", "expected an integer"))?;
-    value.as_integer().map(Some).ok_or_else(|| invalid(key, value, "expected an integer"))
+    Ok(urf::kdl::kdl_integer(block, key)?)
 }
 
 fn boolean(block: &kdl::KdlDocument, key: &str) -> Result<Option<bool>, ConfigError> {
-    let Some(n) = node(block, key) else {
-        return Ok(None);
-    };
-    let value = n.get(0).ok_or_else(|| invalid(key, "", "expected #true or #false"))?;
-    value.as_bool().map(Some).ok_or_else(|| invalid(key, value, "expected #true or #false"))
+    Ok(urf::kdl::kdl_bool(block, key)?)
 }
 
 /// A duration as `"30m"`, `"24h"`, or a count of seconds.
@@ -642,18 +627,7 @@ fn duration(
     block: &kdl::KdlDocument,
     key: &str,
 ) -> Result<Option<std::time::Duration>, ConfigError> {
-    let Some(n) = node(block, key) else {
-        return Ok(None);
-    };
-    let value = n.get(0).ok_or_else(|| invalid(key, "", "expected a duration"))?;
-    let not_a_duration = || invalid(key, value, "not a duration such as \"24h\" or \"90m\"");
-    if let Some(secs) = value.as_integer() {
-        return u64::try_from(secs)
-            .map(|s| Some(std::time::Duration::from_secs(s)))
-            .map_err(|_| not_a_duration());
-    }
-    let text = value.as_string().ok_or_else(not_a_duration)?;
-    urf::types::duration::parse(text).map(Some).ok_or_else(not_a_duration)
+    Ok(urf::kdl::kdl_duration(block, key)?)
 }
 
 fn peer(block: &kdl::KdlDocument, label: &str) -> Result<(String, u16), ConfigError> {

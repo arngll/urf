@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: ISC
+
+use std::time::Duration;
+
+use kdl::{KdlDocument, KdlNode, KdlValue};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invalid {
+    pub key: String,
+    pub value: String,
+    pub reason: String,
+}
+
+pub fn duration_text(text: &str) -> Option<Duration> {
+    let span = text.parse::<jiff::Span>().ok()?;
+    span.to_duration(jiff::SpanRelativeTo::days_are_24_hours()).ok()?.try_into().ok()
+}
+
+pub fn invalid(key: &str, value: impl std::fmt::Display, reason: impl Into<String>) -> Invalid {
+    Invalid { key: key.to_string(), value: value.to_string(), reason: reason.into() }
+}
+
+pub fn shown(value: &KdlValue) -> String {
+    match value {
+        KdlValue::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// Find a node by name in a KDL document.
+pub fn kdl_node<'a>(doc: &'a KdlDocument, key: &str) -> Option<&'a KdlNode> {
+    nodes_named(doc, key).next()
+}
+
+pub fn nodes_named<'a, 'b>(
+    doc: &'a KdlDocument,
+    name: &'b str,
+) -> impl Iterator<Item = &'a KdlNode> + use<'a, 'b> {
+    doc.nodes().iter().filter(move |n| n.name().value() == name)
+}
+
+pub fn kdl_value<'a>(doc: &'a KdlDocument, key: &str) -> Result<Option<&'a KdlValue>, Invalid> {
+    let Some(node) = kdl_node(doc, key) else { return Ok(None) };
+    node.get(0).map(Some).ok_or_else(|| invalid(key, "", "expected a value"))
+}
+
+pub fn string_of(key: &str, value: &KdlValue) -> Result<String, Invalid> {
+    match value {
+        KdlValue::String(s) => Ok(s.clone()),
+        other => Err(invalid(key, shown(other), "expected a string")),
+    }
+}
+
+/// Extract the first positional argument from a named node as a string.
+pub fn kdl_str(doc: &KdlDocument, key: &str) -> Result<Option<String>, Invalid> {
+    kdl_value(doc, key)?.map(|v| string_of(key, v)).transpose()
+}
+
+/// Extract a boolean value from a named node.
+pub fn kdl_bool(doc: &KdlDocument, key: &str) -> Result<Option<bool>, Invalid> {
+    match kdl_value(doc, key)? {
+        None => Ok(None),
+        Some(KdlValue::Bool(b)) => Ok(Some(*b)),
+        Some(other) => Err(invalid(key, shown(other), "expected #true or #false")),
+    }
+}
+
+pub fn integer_of(key: &str, value: &KdlValue) -> Result<i128, Invalid> {
+    match value {
+        KdlValue::Integer(n) => Ok(*n),
+        other => Err(invalid(key, shown(other), "expected an integer")),
+    }
+}
+
+/// Extract the first positional argument as an i128 integer.
+pub fn kdl_integer(doc: &KdlDocument, key: &str) -> Result<Option<i128>, Invalid> {
+    kdl_value(doc, key)?.map(|v| integer_of(key, v)).transpose()
+}
+
+pub fn ranged<T: TryFrom<i128>>(key: &str, n: i128, lo: i128, hi: i128) -> Result<T, Invalid> {
+    T::try_from(n)
+        .ok()
+        .filter(|_| (lo..=hi).contains(&n))
+        .ok_or_else(|| invalid(key, n, format!("expected an integer from {lo} to {hi}")))
+}
+
+pub fn kdl_u16(doc: &KdlDocument, key: &str) -> Result<Option<u16>, Invalid> {
+    kdl_integer(doc, key)?.map(|n| ranged(key, n, 0, u16::MAX.into())).transpose()
+}
+
+pub fn kdl_u32(doc: &KdlDocument, key: &str) -> Result<Option<u32>, Invalid> {
+    kdl_integer(doc, key)?.map(|n| ranged(key, n, 0, u32::MAX.into())).transpose()
+}
+
+pub fn kdl_u64(doc: &KdlDocument, key: &str) -> Result<Option<u64>, Invalid> {
+    kdl_integer(doc, key)?.map(|n| ranged(key, n, 0, u64::MAX.into())).transpose()
+}
+
+pub fn kdl_usize(doc: &KdlDocument, key: &str) -> Result<Option<usize>, Invalid> {
+    kdl_integer(doc, key)?.map(|n| ranged(key, n, 0, usize::MAX as i128)).transpose()
+}
+
+/// Extract a `char` from a named node.
+pub fn kdl_char(doc: &KdlDocument, key: &str) -> Result<Option<char>, Invalid> {
+    let Some(s) = kdl_str(doc, key)? else { return Ok(None) };
+    let mut chars = s.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) => Ok(Some(c)),
+        _ => Err(invalid(key, s, "expected a single character")),
+    }
+}
+
+/// Get the children document of a named node.
+pub fn kdl_children<'a>(doc: &'a KdlDocument, key: &str) -> Option<&'a KdlDocument> {
+    kdl_node(doc, key)?.children()
+}
+
+/// Parse a `Duration` from a KDL node.
+///
+/// Accepts three formats:
+/// - Human-readable string: `field "2h30m"` → `Duration::from_secs(9000)`
+///   Supports days (`d`), hours (`h`), minutes (`m`), seconds (`s`), and ISO 8601 (`PT...`).
+/// - Integer seconds: `field 10` → `Duration::from_secs(10)`
+/// - Block: `field { secs 10 nanos 0 }` → `Duration::new(10, 0)`
+pub fn kdl_duration(doc: &KdlDocument, key: &str) -> Result<Option<Duration>, Invalid> {
+    let Some(node) = kdl_node(doc, key) else { return Ok(None) };
+    if let Some(children) = node.children() {
+        let secs = kdl_u64(children, "secs")?.unwrap_or(0);
+        let nanos = kdl_u32(children, "nanos")?.unwrap_or(0);
+        return Ok(Some(Duration::new(secs, nanos)));
+    }
+    let value = node.get(0).ok_or_else(|| invalid(key, "", "expected a duration"))?;
+    match value {
+        KdlValue::String(s) => duration_of(key, s).map(Some),
+        KdlValue::Integer(n) => {
+            ranged::<u64>(key, *n, 0, u64::MAX.into()).map(|secs| Some(Duration::from_secs(secs)))
+        }
+        other => Err(invalid(key, shown(other), "expected a duration")),
+    }
+}
+
+pub fn duration_of(key: &str, s: &str) -> Result<Duration, Invalid> {
+    duration_text(s).ok_or_else(|| invalid(key, s, "not a duration such as \"24h\" or \"90m\""))
+}

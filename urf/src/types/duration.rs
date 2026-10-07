@@ -16,8 +16,7 @@ pub fn friendly(d: std::time::Duration) -> String {
 }
 
 pub fn parse(text: &str) -> Option<std::time::Duration> {
-    let span = text.parse::<jiff::Span>().ok()?;
-    span.to_duration(jiff::SpanRelativeTo::days_are_24_hours()).ok()?.try_into().ok()
+    crate::kdl::duration_text(text)
 }
 
 #[cfg(test)]

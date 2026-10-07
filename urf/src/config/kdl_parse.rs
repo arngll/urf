@@ -31,6 +31,10 @@ use crate::types::netrom;
 use crate::types::station;
 
 use crate::config::ConfigError;
+use crate::kdl::{
+    duration_of, integer_of, kdl_bool, kdl_char, kdl_children, kdl_duration, kdl_node, kdl_str,
+    kdl_u16, kdl_u32, kdl_usize, nodes_named, ranged, shown, string_of,
+};
 
 // ---------------------------------------------------------------------------
 // Field-setting macros
@@ -87,106 +91,7 @@ macro_rules! set_string_list {
 // ---------------------------------------------------------------------------
 
 fn invalid(key: &str, value: impl std::fmt::Display, reason: impl Into<String>) -> ConfigError {
-    ConfigError::InvalidValue {
-        key: key.to_string(),
-        value: value.to_string(),
-        reason: reason.into(),
-    }
-}
-
-fn shown(value: &KdlValue) -> String {
-    match value {
-        KdlValue::String(s) => s.clone(),
-        other => other.to_string(),
-    }
-}
-
-/// Find a node by name in a KDL document.
-fn kdl_node<'a>(doc: &'a KdlDocument, key: &str) -> Option<&'a KdlNode> {
-    nodes_named(doc, key).next()
-}
-
-fn nodes_named<'a, 'b>(
-    doc: &'a KdlDocument,
-    name: &'b str,
-) -> impl Iterator<Item = &'a KdlNode> + use<'a, 'b> {
-    doc.nodes().iter().filter(move |n| n.name().value() == name)
-}
-
-fn kdl_value<'a>(doc: &'a KdlDocument, key: &str) -> Result<Option<&'a KdlValue>, ConfigError> {
-    let Some(node) = kdl_node(doc, key) else { return Ok(None) };
-    node.get(0).map(Some).ok_or_else(|| invalid(key, "", "expected a value"))
-}
-
-fn string_of(key: &str, value: &KdlValue) -> Result<String, ConfigError> {
-    match value {
-        KdlValue::String(s) => Ok(s.clone()),
-        other => Err(invalid(key, shown(other), "expected a string")),
-    }
-}
-
-/// Extract the first positional argument from a named node as a string.
-fn kdl_str(doc: &KdlDocument, key: &str) -> Result<Option<String>, ConfigError> {
-    kdl_value(doc, key)?.map(|v| string_of(key, v)).transpose()
-}
-
-/// Extract a boolean value from a named node.
-fn kdl_bool(doc: &KdlDocument, key: &str) -> Result<Option<bool>, ConfigError> {
-    match kdl_value(doc, key)? {
-        None => Ok(None),
-        Some(KdlValue::Bool(b)) => Ok(Some(*b)),
-        Some(other) => Err(invalid(key, shown(other), "expected #true or #false")),
-    }
-}
-
-fn integer_of(key: &str, value: &KdlValue) -> Result<i128, ConfigError> {
-    match value {
-        KdlValue::Integer(n) => Ok(*n),
-        other => Err(invalid(key, shown(other), "expected an integer")),
-    }
-}
-
-/// Extract the first positional argument as an i128 integer.
-fn kdl_integer(doc: &KdlDocument, key: &str) -> Result<Option<i128>, ConfigError> {
-    kdl_value(doc, key)?.map(|v| integer_of(key, v)).transpose()
-}
-
-fn ranged<T: TryFrom<i128>>(key: &str, n: i128, lo: i128, hi: i128) -> Result<T, ConfigError> {
-    T::try_from(n)
-        .ok()
-        .filter(|_| (lo..=hi).contains(&n))
-        .ok_or_else(|| invalid(key, n, format!("expected an integer from {lo} to {hi}")))
-}
-
-fn kdl_u16(doc: &KdlDocument, key: &str) -> Result<Option<u16>, ConfigError> {
-    kdl_integer(doc, key)?.map(|n| ranged(key, n, 0, u16::MAX.into())).transpose()
-}
-
-fn kdl_u32(doc: &KdlDocument, key: &str) -> Result<Option<u32>, ConfigError> {
-    kdl_integer(doc, key)?.map(|n| ranged(key, n, 0, u32::MAX.into())).transpose()
-}
-
-fn kdl_u64(doc: &KdlDocument, key: &str) -> Result<Option<u64>, ConfigError> {
-    kdl_integer(doc, key)?.map(|n| ranged(key, n, 0, u64::MAX.into())).transpose()
-}
-
-fn kdl_usize(doc: &KdlDocument, key: &str) -> Result<Option<usize>, ConfigError> {
-    kdl_integer(doc, key)?.map(|n| ranged(key, n, 0, usize::MAX as i128)).transpose()
-}
-
-/// Extract a `char` from a named node.
-fn kdl_char(doc: &KdlDocument, key: &str) -> Result<Option<char>, ConfigError> {
-    let Some(s) = kdl_str(doc, key)? else { return Ok(None) };
-    let mut chars = s.chars();
-    match (chars.next(), chars.next()) {
-        (Some(c), None) => Ok(Some(c)),
-        _ => Err(invalid(key, s, "expected a single character")),
-    }
-}
-
-/// Get the children document of a named node.
-fn kdl_children<'a>(doc: &'a KdlDocument, key: &str) -> Option<&'a KdlDocument> {
-    kdl_node(doc, key)?.children()
+    crate::kdl::invalid(key, value, reason).into()
 }
 
 fn station_id_of(key: &str, s: &str) -> Result<station::Id, ConfigError> {
@@ -229,7 +134,7 @@ fn kdl_string_list(doc: &KdlDocument, key: &str) -> Result<Vec<String>, ConfigEr
     dash_items(doc, key)
         .map(|n| {
             let value = n.get(0).ok_or_else(|| invalid(key, "", "expected a value"))?;
-            string_of(key, value)
+            Ok(string_of(key, value)?)
         })
         .collect()
 }
@@ -248,40 +153,11 @@ where
     nodes_named(doc, singular_name).filter_map(|n| n.children().map(&parser)).collect()
 }
 
-/// Parse a `Duration` from a KDL node.
-///
-/// Accepts three formats:
-/// - Human-readable string: `field "2h30m"` → `Duration::from_secs(9000)`
-///   Supports days (`d`), hours (`h`), minutes (`m`), seconds (`s`), and ISO 8601 (`PT...`).
-/// - Integer seconds: `field 10` → `Duration::from_secs(10)`
-/// - Block: `field { secs 10 nanos 0 }` → `Duration::new(10, 0)`
-fn kdl_duration(doc: &KdlDocument, key: &str) -> Result<Option<Duration>, ConfigError> {
-    let Some(node) = kdl_node(doc, key) else { return Ok(None) };
-    if let Some(children) = node.children() {
-        let secs = kdl_u64(children, "secs")?.unwrap_or(0);
-        let nanos = kdl_u32(children, "nanos")?.unwrap_or(0);
-        return Ok(Some(Duration::new(secs, nanos)));
-    }
-    let value = node.get(0).ok_or_else(|| invalid(key, "", "expected a duration"))?;
-    match value {
-        KdlValue::String(s) => duration_of(key, s).map(Some),
-        KdlValue::Integer(n) => {
-            ranged::<u64>(key, *n, 0, u64::MAX.into()).map(|secs| Some(Duration::from_secs(secs)))
-        }
-        other => Err(invalid(key, shown(other), "expected a duration")),
-    }
-}
-
-fn duration_of(key: &str, s: &str) -> Result<Duration, ConfigError> {
-    crate::types::duration::parse(s)
-        .ok_or_else(|| invalid(key, s, "not a duration such as \"24h\" or \"90m\""))
-}
-
 fn node_u16_args(node: &KdlNode, key: &str) -> Result<Vec<u16>, ConfigError> {
     node.entries()
         .iter()
         .filter(|e| e.name().is_none())
-        .map(|e| integer_of(key, e.value()).and_then(|n| ranged(key, n, 0, u16::MAX.into())))
+        .map(|e| Ok(integer_of(key, e.value()).and_then(|n| ranged(key, n, 0, u16::MAX.into()))?))
         .collect()
 }
 
@@ -424,7 +300,7 @@ fn positional_values<'a>(doc: &'a KdlDocument, key: &str) -> impl Iterator<Item 
 }
 
 fn positional_strings(doc: &KdlDocument, key: &str) -> Result<Vec<String>, ConfigError> {
-    positional_values(doc, key).map(|value| string_of(key, value)).collect()
+    positional_values(doc, key).map(|value| Ok(string_of(key, value)?)).collect()
 }
 
 fn parse_position(doc: &KdlDocument) -> Result<Option<config::Position>, ConfigError> {
@@ -875,7 +751,7 @@ fn parse_beacons(doc: &KdlDocument) -> Result<Vec<config::services::BeaconConfig
         };
         let every = named("every")
             .ok_or_else(|| ConfigError::Missing("beacon every".into()))
-            .and_then(|s| duration_of("beacon every", &s))?;
+            .and_then(|s| Ok(duration_of("beacon every", &s)?))?;
         beacons.push(config::services::BeaconConfig {
             name: named("name").unwrap_or_else(|| to.to_string()),
             from: call("from")?,
