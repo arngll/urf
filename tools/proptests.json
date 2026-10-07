@@ -413,7 +413,8 @@
     "not_a_codec": "read takes the session table's lock; it reads no bytes"
   },
   "urf/src/tty.rs::TtyReader": {
-    "not_a_codec": "read takes what a circuit delivered through the line discipline; it parses nothing"
+    "not_a_codec": "read takes what a circuit delivered through the line discipline; it parses nothing",
+    "model": "urf tty::model_tests::the_line_discipline_reads_and_echoes_as_its_model_does"
   },
   "urf/src/tty.rs::TtyWriter": {
     "not_a_codec": "write sends bytes on a circuit; it parses nothing"
