@@ -7,19 +7,19 @@
       "path-1": 804,
       "path-2": 828,
       "path-3": 818,
-      "path-4": 772,
+      "path-4": 778,
       "path-5": 773
     }
   },
   "wa8lmf02": {
     "sha256": "7a57698a65c70344b91dc5e510e5c24f9e469e300f07f1963fa892d2dc1c1e61",
     "counts": {
-      "multi": 794,
+      "multi": 795,
       "path-0": 485,
       "path-1": 499,
       "path-2": 639,
       "path-3": 579,
-      "path-4": 784,
+      "path-4": 785,
       "path-5": 794
     }
   },
@@ -43,7 +43,7 @@
       "path-1": 86,
       "path-2": 94,
       "path-3": 89,
-      "path-4": 81,
+      "path-4": 84,
       "path-5": 89
     }
   },
@@ -175,7 +175,7 @@
       "path-1": 45,
       "path-2": 81,
       "path-3": 72,
-      "path-4": 2,
+      "path-4": 3,
       "path-5": 5
     }
   },
@@ -187,7 +187,7 @@
       "path-1": 78,
       "path-2": 94,
       "path-3": 94,
-      "path-4": 24,
+      "path-4": 26,
       "path-5": 43
     }
   },
@@ -199,7 +199,7 @@
       "path-1": 95,
       "path-2": 100,
       "path-3": 99,
-      "path-4": 53,
+      "path-4": 54,
       "path-5": 70
     }
   },
@@ -211,7 +211,7 @@
       "path-1": 99,
       "path-2": 100,
       "path-3": 99,
-      "path-4": 90,
+      "path-4": 92,
       "path-5": 94
     }
   },
@@ -223,7 +223,7 @@
       "path-1": 99,
       "path-2": 100,
       "path-3": 100,
-      "path-4": 99,
+      "path-4": 100,
       "path-5": 99
     }
   },
@@ -285,6 +285,186 @@
       "path-3": 100,
       "path-4": 100,
       "path-5": 100
+    }
+  },
+  "bpsk_1200_IL2Pc_00dB": {
+    "sha256": "49af4cf26f21e7cbb3fef3757c1e50d1cf6b0eb3d2f1c28cb6c32cfb3e9c1e5a",
+    "counts": {
+      "differential": 21
+    }
+  },
+  "bpsk_1200_IL2Pc_-01dB": {
+    "sha256": "209d94d78b532eca25a02d264df10cedae4b6226ce2f6efcaf8676ab5cc6e4ed",
+    "counts": {
+      "differential": 3
+    }
+  },
+  "bpsk_1200_IL2Pc_01dB": {
+    "sha256": "543350b2bb9d27eb6e932297f37c6a90fd20a89dbd78f360a3325451ae6d8ae3",
+    "counts": {
+      "differential": 66
+    }
+  },
+  "bpsk_1200_IL2Pc_-02dB": {
+    "sha256": "708e45fe92e29c129f75ac4750740ea417e192a930da3a1a6155e6333b391023",
+    "counts": {
+      "differential": 0
+    }
+  },
+  "bpsk_1200_IL2Pc_02dB": {
+    "sha256": "7a937882032247208c2de7a7df6c282ec5aeb1b2c6aa91acb6aff834472724d7",
+    "counts": {
+      "differential": 78
+    }
+  },
+  "bpsk_1200_IL2Pc_-03dB": {
+    "sha256": "850f50026d1b73af0e46f85cfe0471e7e82da95f8ced595d996e398c11ee8867",
+    "counts": {
+      "differential": 0
+    }
+  },
+  "bpsk_1200_IL2Pc_03dB": {
+    "sha256": "ae2738e0a5694c5cfc6347e9a198bde01ade3d9c9f5d8a70e3a011b9e67b576d",
+    "counts": {
+      "differential": 90
+    }
+  },
+  "bpsk_1200_IL2Pc_04dB": {
+    "sha256": "3811b2417c8f4ab143d1553628693eaf3ce88c3a95fd99613593d7af9309ba31",
+    "counts": {
+      "differential": 98
+    }
+  },
+  "bpsk_1200_IL2Pc_05dB": {
+    "sha256": "6089ab5abf145c7e257d36015d0d3f3a642c08884814ad4ef79a06565c50559b",
+    "counts": {
+      "differential": 100
+    }
+  },
+  "bpsk_1200_IL2Pc_06dB": {
+    "sha256": "390b1d262e488f5786a3880f1fad7885002513232b10bf0d84d9af5ad895d956",
+    "counts": {
+      "differential": 100
+    }
+  },
+  "bpsk_1200_IL2Pc_07dB": {
+    "sha256": "d3fc47e5abae367496d4ece9c35e847d28da8cadd0e334061734e6e61a345cbe",
+    "counts": {
+      "differential": 100
+    }
+  },
+  "bpsk_1200_IL2Pc": {
+    "sha256": "b335d340b001caff5b0ab76813f64c264e86f178fb45258f46df7ed6ae9d1a7f",
+    "counts": {
+      "differential": 100
+    }
+  },
+  "qpsk_3600_IL2Pc_02dB": {
+    "sha256": "a067efd2a0de982fd1e294dc7cb977bfa2321f0239660f44e229f7f352a78f08",
+    "counts": {
+      "differential": 0
+    }
+  },
+  "qpsk_3600_IL2Pc_03dB": {
+    "sha256": "09431e757f5f804c9e4bef5b713f566cf72b5798bd534041e2c46c7b189f5218",
+    "counts": {
+      "differential": 0
+    }
+  },
+  "qpsk_3600_IL2Pc_04dB": {
+    "sha256": "9f874b9357df369df747ef18b6783f72b9d3bdb51aeaa02a69daf1b455dbe3c2",
+    "counts": {
+      "differential": 0
+    }
+  },
+  "qpsk_3600_IL2Pc_05dB": {
+    "sha256": "6b6177e6e6a11d9df61915978d2df469376faedebf1ce8638fe9d07649646b50",
+    "counts": {
+      "differential": 15
+    }
+  },
+  "qpsk_3600_IL2Pc_06dB": {
+    "sha256": "bd2cecca6506020e11e4c6fef4f92e4236b061a6ec88afb456c60f9e56b0c4de",
+    "counts": {
+      "differential": 51
+    }
+  },
+  "qpsk_3600_IL2Pc_07dB": {
+    "sha256": "bf4fad72fb45660705fda51fbd3498ee8ccb0e56c8dcb0f64135c18239f95178",
+    "counts": {
+      "differential": 81
+    }
+  },
+  "qpsk_3600_IL2Pc_08dB": {
+    "sha256": "7a5254d1585038ecb3735d1f2519d4b3d0539f1b0ddaf55cf043bdcf9eeda04e",
+    "counts": {
+      "differential": 92
+    }
+  },
+  "qpsk_3600_IL2Pc_09dB": {
+    "sha256": "f87a1f910a8a4ffc6e980b16a496748d56126092f2f33d7dca6a5901eff7c988",
+    "counts": {
+      "differential": 99
+    }
+  },
+  "qpsk_3600_IL2Pc_10dB": {
+    "sha256": "5f0c534e2e9a4fa5ea8408e93121e10a2435d871b6bbb8a470469075f0113083",
+    "counts": {
+      "differential": 100
+    }
+  },
+  "qpsk_3600_IL2Pc_11dB": {
+    "sha256": "9984ed91c87bb1a430c352a4af8d42e7824dc4be6193c79ba568e699af9b8155",
+    "counts": {
+      "differential": 100
+    }
+  },
+  "qpsk_3600_IL2Pc_12dB": {
+    "sha256": "37403f5427cfca29f85196f328df1c7fa5d71e42f6b4f94b9a801908969555c5",
+    "counts": {
+      "differential": 100
+    }
+  },
+  "qpsk_3600_IL2Pc_13dB": {
+    "sha256": "3fe9e9897244dfeabdeeadea014d86033fbbb731ce4897c4f3d5ef1653c5e638",
+    "counts": {
+      "differential": 100
+    }
+  },
+  "qpsk_3600_IL2Pc_14dB": {
+    "sha256": "472caa1bd3221572b0b9214001f1f0b0583371b3f3f74a5abc707893bfa60276",
+    "counts": {
+      "differential": 100
+    }
+  },
+  "qpsk_3600_IL2Pc_15dB": {
+    "sha256": "6f7dc7351bb2b5839d38ac7b31f36f331ec455a4b407e9764d81a2104ad2c481",
+    "counts": {
+      "differential": 100
+    }
+  },
+  "qpsk_3600_IL2Pc_16dB": {
+    "sha256": "c087d9758ee3c9eb878761478882082af629d97913ac4f0c2377c2f4d256736d",
+    "counts": {
+      "differential": 100
+    }
+  },
+  "qpsk_3600_IL2Pc_17dB": {
+    "sha256": "a4f5e5038d2507e03408f4d6acfef6ece921f8f7569e5abbc5e466d8f1a960e5",
+    "counts": {
+      "differential": 100
+    }
+  },
+  "qpsk_3600_IL2Pc_18dB": {
+    "sha256": "b0310acdcad5da38d8d7e1b5ef43c05338ae73da9c35b52a134d038efee06e10",
+    "counts": {
+      "differential": 100
+    }
+  },
+  "qpsk_3600_IL2Pc": {
+    "sha256": "114ddf3bb292ccf08f9c6ae75641994ee2853bf26ecaaa761b7a051bfbafcd08",
+    "counts": {
+      "differential": 100
     }
   }
 }
