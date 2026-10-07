@@ -140,7 +140,10 @@ pub(crate) mod outbound {
         }
 
         pub(crate) fn on_timeout(&mut self) -> Result<Vec<Step>, Error> {
-            Ok(Vec::new())
+            self.session.on_timeout();
+            let mut steps = Vec::new();
+            self.collect(&mut steps)?;
+            Ok(steps)
         }
 
         pub(crate) fn unanswered(&self) -> usize {

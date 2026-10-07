@@ -98,15 +98,24 @@ async fn exchange(
     if perform(fwd, remote, l4, steps, ledger).await? {
         return Ok(());
     }
+    let mut silent = Duration::ZERO;
     loop {
-        let frame = match frames.next(l4, ANSWER_WAIT).await {
-            Ok(frame) => frame,
-            Err(gone @ Gone::Silent(_)) => return Err(Error::Gone(gone)),
+        let steps = match frames.next(l4, RETRANSMIT_WAIT).await {
+            Ok(frame) => {
+                silent = Duration::ZERO;
+                outbound.on_frame(&frame)?
+            }
+            Err(Gone::Silent(waited)) => {
+                silent += waited;
+                if silent >= ANSWER_WAIT {
+                    return Err(Error::Gone(Gone::Silent(ANSWER_WAIT)));
+                }
+                outbound.on_timeout()?
+            }
             Err(gone) => {
                 return Err(Error::Unanswered { gone, unanswered: outbound.unanswered() });
             }
         };
-        let steps = outbound.on_frame(&frame)?;
         if perform(fwd, remote, l4, steps, ledger).await? {
             return Ok(());
         }

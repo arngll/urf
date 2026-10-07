@@ -112,6 +112,19 @@ pub(crate) struct Sent {
     pub crc32: Option<u32>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Exchange {
+    number: u16,
+    transfer: Transfer,
+}
+
+#[derive(Debug)]
+struct Unanswered {
+    number: u16,
+    init: Option<Vec<u8>>,
+    last: Vec<u8>,
+}
+
 /// A buffered out-of-order frame (payload + flags).
 #[derive(Debug, Clone)]
 struct BufferedFrame {
@@ -172,7 +185,12 @@ pub(crate) struct AbtpSession {
     stage: Stage,
     /// HMAC-SHA256 session key derived from SRP-6a.
     session_key: Key,
-    answering: Option<TransferType>,
+    answering: Option<Exchange>,
+    answered: Option<(Exchange, Vec<u8>)>,
+    heard_init: u16,
+    outgoing: u16,
+    init: Option<(u16, Vec<u8>)>,
+    unanswered: Option<Unanswered>,
     /// Next sequence number to send.
     next_seq: u16,
     /// Sent frames keyed by sequence number (for retransmission).
@@ -199,6 +217,11 @@ impl AbtpSession {
             stage: Stage::Ready,
             session_key: session_key.clone(),
             answering: None,
+            answered: None,
+            heard_init: 0,
+            outgoing: 0,
+            init: None,
+            unanswered: None,
             next_seq: 0,
             sent_frames: VecDeque::new(),
             received_frames: BTreeMap::new(),
@@ -239,11 +262,12 @@ impl AbtpSession {
             kind: Kind::Init,
             direction: transfer.direction,
             transfer_type: transfer.transfer_type,
-            seq: 0,
+            seq: self.outgoing,
             retx_index: 0,
         };
         let frame = Frame { header, payload };
         let encoded = frame.encode(&self.session_key);
+        self.init = Some((self.outgoing, encoded.clone()));
         self.actions.push(Action::SendFrame(encoded));
         Ok(())
     }
@@ -251,7 +275,7 @@ impl AbtpSession {
     /// Begin a new transfer as the sender.
     pub(crate) fn begin_send(&mut self, transfer: Transfer) -> Result<(), Error> {
         self.expect(State::Ready)?;
-        self.answering = Some(transfer.transfer_type);
+        self.unanswered = None;
         self.stage = Stage::Sending(transfer);
         self.next_seq = 0;
         self.sent_frames.clear();
@@ -273,6 +297,7 @@ impl AbtpSession {
 
         self.tx_crc.update(data);
         let mut count = 0;
+        let mut last = None;
 
         let chunks: Vec<&[u8]> =
             if data.is_empty() { vec![&[]] } else { data.chunks(frame::MAX_PAYLOAD_LEN).collect() };
@@ -297,12 +322,16 @@ impl AbtpSession {
             if self.sent_frames.len() > RETX_CACHE {
                 self.sent_frames.pop_front();
             }
+            last = Some(encoded.clone());
             self.actions.push(Action::SendFrame(encoded));
             count += 1;
         }
 
         let crc32 = is_last.then(|| {
             self.stage = Stage::Ready;
+            let number = self.outgoing;
+            let init = self.init.take().filter(|(n, _)| *n == number).map(|(_, frame)| frame);
+            self.unanswered = last.map(|last| Unanswered { number, init, last });
             self.tx_crc.clone().finalize()
         });
 
@@ -316,7 +345,8 @@ impl AbtpSession {
     /// Begin receiving a transfer.
     pub(crate) fn begin_receive(&mut self, transfer: Transfer) -> Result<(), Error> {
         self.expect(State::Ready)?;
-        self.answering = Some(transfer.transfer_type);
+        self.answering = Some(Exchange { number: self.heard_init, transfer: transfer.clone() });
+        self.answered = None;
         self.stage = Stage::Receiving(transfer);
         self.next_expected_seq = 0;
         self.received_frames.clear();
@@ -340,21 +370,43 @@ impl AbtpSession {
                         decoded.payload.len()
                     ))
                 })?;
-                self.actions.push(Action::Acknowledged { crc32: u32::from_le_bytes(crc32) });
+                if self.answers(decoded.header.seq) {
+                    self.actions.push(Action::Acknowledged { crc32: u32::from_le_bytes(crc32) });
+                }
                 return Ok(());
             }
             Kind::Nak => {
-                let reason = String::from_utf8_lossy(&decoded.payload).into_owned();
-                self.actions.push(Action::Refused(reason));
+                if self.answers(decoded.header.seq) {
+                    let reason = String::from_utf8_lossy(&decoded.payload).into_owned();
+                    self.actions.push(Action::Refused(reason));
+                }
                 return Ok(());
             }
             // INIT frame in Ready state: decode transfer metadata and
             // notify the caller.  The caller decides whether to accept
             // (by calling `begin_receive`).
             Kind::Init => {
+                let transfer = Transfer::decode_init(&decoded.payload);
+                if let Some(transfer) = &transfer
+                    && self.state() != State::Sending
+                    && self
+                        .answering
+                        .as_ref()
+                        .is_some_and(|a| a.number == decoded.header.seq && a.transfer == *transfer)
+                {
+                    if let Some((exchange, frame)) = &self.answered
+                        && Some(exchange) == self.answering.as_ref()
+                    {
+                        self.actions.push(Action::SendFrame(frame.clone()));
+                    }
+                    return Ok(());
+                }
                 self.expect(State::Ready)?;
-                if let Some(transfer) = Transfer::decode_init(&decoded.payload) {
-                    self.answering = Some(transfer.transfer_type);
+                if let Some(transfer) = transfer {
+                    self.heard_init = decoded.header.seq;
+                    self.answering =
+                        Some(Exchange { number: decoded.header.seq, transfer: transfer.clone() });
+                    self.answered = None;
                     self.actions.push(Action::TransferRequested(transfer));
                 }
                 return Ok(());
@@ -443,7 +495,12 @@ impl AbtpSession {
         Ok(missing)
     }
 
-    pub(crate) fn on_timeout(&mut self) {}
+    pub(crate) fn on_timeout(&mut self) {
+        if let Some(unanswered) = &self.unanswered {
+            self.actions.extend(unanswered.init.iter().cloned().map(Action::SendFrame));
+            self.actions.push(Action::SendFrame(unanswered.last.clone()));
+        }
+    }
 
     pub(crate) fn acknowledge(&mut self, crc32: u32) -> Result<(), Error> {
         self.expect(State::Ready)?;
@@ -468,19 +525,30 @@ impl AbtpSession {
     }
 
     fn answer(&mut self, kind: Kind, payload: Vec<u8>) -> Result<(), Error> {
-        let transfer_type = self.answering.ok_or(Error::NoTransfer)?;
+        let exchange = self.answering.clone().ok_or(Error::NoTransfer)?;
         let frame = Frame {
             header: FrameHeader {
                 kind,
                 direction: Direction::Pull,
-                transfer_type,
-                seq: 0,
+                transfer_type: exchange.transfer.transfer_type,
+                seq: exchange.number,
                 retx_index: 0,
             },
             payload,
         };
-        self.actions.push(Action::SendFrame(frame.encode(&self.session_key)));
+        let encoded = frame.encode(&self.session_key);
+        self.answered = Some((exchange, encoded.clone()));
+        self.actions.push(Action::SendFrame(encoded));
         Ok(())
+    }
+
+    fn answers(&mut self, number: u16) -> bool {
+        if self.unanswered.as_ref().is_none_or(|u| u.number != number) {
+            return false;
+        }
+        self.unanswered = None;
+        self.outgoing = self.outgoing.wrapping_add(1);
+        true
     }
 
     // -----------------------------------------------------------------------
