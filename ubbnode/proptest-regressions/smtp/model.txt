@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 3e3b005c45e10fb640f620fe12e9409a0eceb01d95e972f2546d009ba2b5357c # shrinks to ops = [(AuthInitial("K1XYZ"), false), (Encoded("N0ABC"), true), (Mail("K1XYZ"), false), (AuthLogin, false), (Ehlo, false), (Rcpt(0), false)]
