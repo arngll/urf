@@ -43,7 +43,6 @@ const DEMODULATORS: usize = 2;
 /// Every chunk the reader takes from the sound card reaches every
 /// demodulator, once and in order, wherever the shutdown falls.
 #[test]
-#[ignore = "timberwolf-z1r.8: a demodulator stops at shutdown with chunks the reader sent still queued"]
 fn every_chunk_read_reaches_every_demodulator_once_in_order() {
     bounded().check(|| {
         let shutdown = Arc::new(AtomicBool::new(false));
@@ -52,9 +51,8 @@ fn every_chunk_read_reaches_every_demodulator_once_in_order() {
         let demodulators: Vec<_> = ins
             .into_iter()
             .map(|audio_rx| {
-                let shutdown = Arc::clone(&shutdown);
                 loom::thread::spawn(move || {
-                    chunks(&audio_rx, &shutdown)
+                    chunks(&audio_rx)
                         .map(|chunk| chunk.to_vec())
                         .collect::<Vec<_>>()
                 })

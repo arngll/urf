@@ -21,6 +21,7 @@
     ],
     "models": [
       "timberwolf::bin/timberwolf processing::loom_models::a_batch_of_frames_is_counted_whole_and_never_lost",
+      "timberwolf::bin/timberwolf processing::loom_models::every_chunk_read_reaches_every_demodulator_once_in_order",
       "timberwolf::bin/timberwolf tx_thread::loom_models::a_transmitter_deferring_to_a_carrier_keys_once_it_drops",
       "timberwolf::bin/timberwolf tx_thread::loom_models::ptt_is_reported_on_only_while_the_radio_is_keyed",
       "timberwolf::bin/timberwolf tx_thread::loom_models::the_radio_keys_once_per_burst_and_is_always_released"

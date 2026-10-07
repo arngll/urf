@@ -69,7 +69,6 @@ fn receive(
         Arc::new(crate::sync::Mutex::new(
             crate::telemetry::ChannelTelemetry::new(),
         )),
-        Arc::new(AtomicBool::new(false)),
     );
     let mut frames = Vec::new();
     while let Ok(frame) = frame_rx.try_recv() {

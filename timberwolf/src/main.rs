@@ -351,7 +351,6 @@ async fn main() -> Result<()> {
             let sample_rate = ch.sample_rate;
             let frame_broadcast = frame_tx.clone();
             let telem = telem.clone();
-            let shutdown = shutdown_flag.clone();
 
             tracing::info!(
                 channel = %ch.id,
@@ -371,7 +370,6 @@ async fn main() -> Result<()> {
                         audio_rx,
                         frame_broadcast,
                         telem,
-                        shutdown,
                     );
                 })
                 .with_context(|| format!("spawning demod for channel '{}'", ch.id))?;

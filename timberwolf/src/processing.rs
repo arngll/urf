@@ -121,18 +121,12 @@ fn emit_events(
     emitter.flush_telemetry();
 }
 
-/// The audio chunks a demodulator thread takes from the reader, until
-/// shutdown or until the reader is gone.
-fn chunks<'a>(
-    audio_rx: &'a channel::Receiver<Arc<[f32]>>,
-    shutdown: &'a AtomicBool,
-) -> impl Iterator<Item = Arc<[f32]>> + 'a {
-    std::iter::from_fn(move || {
-        if shutdown.load(Ordering::Relaxed) {
-            return None;
-        }
-        audio_rx.recv().ok()
-    })
+/// The audio chunks a demodulator thread takes from the reader: every
+/// one the reader sends, until the reader is gone.  A demodulator does
+/// not stop at shutdown itself; the reader stops, and its demodulators
+/// finish what it sent them.
+fn chunks(audio_rx: &channel::Receiver<Arc<[f32]>>) -> impl Iterator<Item = Arc<[f32]>> + '_ {
+    audio_rx.iter()
 }
 
 /// Run the RX processing loop for one channel and one modulation.
@@ -140,7 +134,6 @@ fn chunks<'a>(
 /// This runs on a dedicated OS thread (not async). It reads audio,
 /// demodulates, decodes, and sends frames to the broadcast channel.
 /// TX is handled by a separate per-channel TX thread.
-#[allow(clippy::too_many_arguments)]
 pub fn run_channel(
     channel_id: String,
     modulation: config::ModulationConfig,
@@ -149,7 +142,6 @@ pub fn run_channel(
     audio_rx: channel::Receiver<Arc<[f32]>>,
     frame_tx: broadcast::Sender<modem_api::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
-    shutdown: Arc<AtomicBool>,
 ) {
     match modulation {
         config::ModulationConfig::Afsk1200(ref paths) => {
@@ -161,7 +153,6 @@ pub fn run_channel(
                 audio_rx,
                 frame_tx,
                 shared_telemetry,
-                shutdown,
             );
         }
         config::ModulationConfig::G3ruh9600 => {
@@ -172,7 +163,6 @@ pub fn run_channel(
                 audio_rx,
                 frame_tx,
                 shared_telemetry,
-                shutdown,
             );
         }
         config::ModulationConfig::Qpsk(ref psk) | config::ModulationConfig::Oqpsk(ref psk) => {
@@ -190,7 +180,6 @@ pub fn run_channel(
                 audio_rx,
                 frame_tx,
                 shared_telemetry,
-                shutdown,
             );
         }
     }
@@ -201,7 +190,6 @@ pub fn run_channel(
 /// Multiple demod paths share conditioning and correlator stages.
 /// Each path has its own NRZI decoder and L2 decoders.  Frames are
 /// deduplicated across all paths.
-#[allow(clippy::too_many_arguments)]
 fn run_afsk_pipeline(
     channel_id: String,
     framings: Vec<config::Framing>,
@@ -210,7 +198,6 @@ fn run_afsk_pipeline(
     audio_rx: channel::Receiver<Arc<[f32]>>,
     frame_tx: broadcast::Sender<modem_api::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
-    shutdown: Arc<AtomicBool>,
 ) {
     let start_time = Instant::now();
     let sr = sample_rate as f32;
@@ -224,7 +211,7 @@ fn run_afsk_pipeline(
 
     let mut emitter = FrameEmitter::new(channel_id.clone(), frame_tx, shared_telemetry.clone());
 
-    for chunk in chunks(&audio_rx, &shutdown) {
+    for chunk in chunks(&audio_rx) {
         let samples = &*chunk;
 
         let events = receiver.process(samples);
@@ -259,7 +246,6 @@ fn run_g3ruh(
     audio_rx: channel::Receiver<Arc<[f32]>>,
     frame_tx: broadcast::Sender<modem_api::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
-    shutdown: Arc<AtomicBool>,
 ) {
     let start_time = Instant::now();
     let sr = sample_rate as f32;
@@ -268,7 +254,7 @@ fn run_g3ruh(
     let mut receiver = twmodem::channel::receive::G3ruh::new(sr, &framings);
     let mut emitter = FrameEmitter::new(channel_id.clone(), frame_tx, shared_telemetry.clone());
 
-    for chunk in chunks(&audio_rx, &shutdown) {
+    for chunk in chunks(&audio_rx) {
         let samples = &*chunk;
 
         let events = receiver.process(samples);
@@ -307,7 +293,6 @@ fn run_psk(
     audio_rx: channel::Receiver<Arc<[f32]>>,
     frame_tx: broadcast::Sender<modem_api::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
-    shutdown: Arc<AtomicBool>,
 ) {
     let start_time = Instant::now();
     let sr = sample_rate as f32;
@@ -333,7 +318,7 @@ fn run_psk(
     let mut emitter = FrameEmitter::new(channel_id.clone(), frame_tx, shared_telemetry.clone());
     let mut iq_buf = vec![Iq::default(); CHUNK_SIZE * 2];
 
-    for chunk in chunks(&audio_rx, &shutdown) {
+    for chunk in chunks(&audio_rx) {
         let samples = &*chunk;
 
         let num_iq = iq_adapter.to_iq(samples, &mut iq_buf);
@@ -622,7 +607,6 @@ mod tests {
 
         let telem = Arc::new(Mutex::new(ChannelTelemetry::new()));
         let (frame_tx, _) = broadcast::channel(16);
-        let shutdown = Arc::new(AtomicBool::new(false));
 
         // Should exit immediately (channel closed).
         run_channel(
@@ -633,7 +617,6 @@ mod tests {
             rx,
             frame_tx,
             telem.clone(),
-            shutdown,
         );
 
         // Signal fields untouched by demod thread.

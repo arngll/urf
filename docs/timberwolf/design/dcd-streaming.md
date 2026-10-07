@@ -83,7 +83,11 @@ format required by any modulation on the channel.
 
 **Demod threads become simpler:** receive audio chunks from the reader,
 run only pipeline → L2 decode → frame emit.  No `SignalMeter`, no
-telemetry mutex access for signal levels.
+telemetry mutex access for signal levels.  A demod thread runs until
+the reader is gone, not until the shutdown flag: at shutdown the
+reader stops and drops its senders, and each demod thread finishes
+the chunks it was sent, so none is lost (the loom model
+`every_chunk_read_reaches_every_demodulator_once_in_order`).
 
 **`main.rs` spawn loop transformation:** The current loop at
 `main.rs:242` iterates `ch.modulations`, calling `backend.open_input()`

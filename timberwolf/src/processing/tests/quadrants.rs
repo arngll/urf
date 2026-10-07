@@ -57,7 +57,6 @@ fn receive(mode: Mode, rate: f32, chunk: usize, quadrant: usize, corrupt: bool) 
         audio_rx,
         frame_tx,
         Arc::new(Mutex::new(ChannelTelemetry::new())),
-        Arc::new(AtomicBool::new(false)),
     );
     let mut frames = Vec::new();
     while let Ok(frame) = frame_rx.try_recv() {

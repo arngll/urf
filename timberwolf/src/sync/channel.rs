@@ -92,6 +92,11 @@ impl<T> Receiver<T> {
             state = self.0.changed.wait(state).expect("the channel");
         }
     }
+
+    /// The messages as they arrive, until every sender is gone.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = T> + '_ {
+        std::iter::from_fn(|| self.recv().ok())
+    }
 }
 
 impl<T> Drop for Receiver<T> {
