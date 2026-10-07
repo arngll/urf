@@ -329,7 +329,6 @@ async fn local_echo(circuit: &mut tonic::Streaming<FromEngine>) -> bool {
 }
 
 #[tokio::test]
-#[ignore = "urf-6ur: telnet's echo negotiation reaches the client"]
 async fn a_telnet_caller_that_takes_up_or_gives_up_its_echo_says_so_on_its_circuit() {
     let serving = Serving::start(auth_with(&[("K1ABC", "hunter2")]).await).await;
     let mut client = serving.client();

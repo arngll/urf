@@ -193,7 +193,7 @@ impl TtyWriter {
     }
 
     /// Change echo policy.
-    pub(crate) async fn set_echo(&self, echo: Option<EchoPolicy>) -> Result<(), Error> {
+    pub async fn set_echo(&self, echo: Option<EchoPolicy>) -> Result<(), Error> {
         self.cmd_tx.send(Cmd::SetEcho(echo)).await.map_err(|_| Error::Disconnected)
     }
 
@@ -729,8 +729,6 @@ pub struct Tty {
     wanted: Mode,
     /// The mode the TTY is actually in.
     actual: Mode,
-    /// Echo policy to restore when leaving raw mode.
-    cooked_echo: Option<EchoPolicy>,
     /// Bytes pushed back via [`Tty::unread`].
     unread_buf: Vec<u8>,
 }
@@ -748,33 +746,14 @@ impl Tty {
     }
 
     /// Build one from a TTY reader/writer pair.
-    ///
-    /// `echo` is the echo policy used in cooked mode; it is saved
-    /// and restored across raw/cooked transitions.
-    pub fn new(reader: TtyReader, writer: TtyWriter, echo: Option<EchoPolicy>) -> Self {
-        Self {
-            reader,
-            writer,
-            wanted: Mode::Cooked,
-            actual: Mode::Cooked,
-            cooked_echo: echo,
-            unread_buf: Vec::new(),
-        }
+    pub fn new(reader: TtyReader, writer: TtyWriter) -> Self {
+        Self { reader, writer, wanted: Mode::Cooked, actual: Mode::Cooked, unread_buf: Vec::new() }
     }
 
-    /// Sync TTY mode and echo to match the mode the session wants.
+    /// Sync TTY mode to match the mode the session wants.
     async fn sync_mode(&mut self) -> Result<(), Error> {
         if self.wanted != self.actual {
-            match self.wanted {
-                Mode::Raw => {
-                    self.writer.set_echo(None).await?;
-                    self.writer.set_mode(Mode::Raw).await?;
-                }
-                Mode::Cooked => {
-                    self.writer.set_mode(Mode::Cooked).await?;
-                    self.writer.set_echo(self.cooked_echo).await?;
-                }
-            }
+            self.writer.set_mode(self.wanted).await?;
             self.actual = self.wanted;
         }
         Ok(())

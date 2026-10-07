@@ -488,7 +488,13 @@ to the TTY channel.  The telnet protocol handles binary
 transparency natively (IAC IAC escapes literal 0xFF), so IAC
 processing remains active regardless of TTY mode.  Telnet option
 negotiation (WILL/DO ECHO, SGA) is handled by the transport and
-translated into `set_echo` calls on the `TtyWriter`.
+translated into `set_echo` calls on the `TtyWriter`: a caller that
+refuses or requests ECHO after its circuit is up says so on the
+circuit (`Terminal::LocalEcho`), and the radio bridge, which reads
+the circuit in the node, sets the echo policy to none while the
+caller echoes and back to character echo when it stops.  The policy
+the transport sets holds across raw and cooked: raw reads never
+echo, so a mode switch leaves the policy alone.
 
 ## Password Input
 

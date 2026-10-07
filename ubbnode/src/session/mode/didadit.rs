@@ -275,7 +275,7 @@ mod tests {
             tty::Config { echo: None, line_ending: tty::LineEnding::Cr, mode: tty::Mode::Raw },
             Wire(wire_tx),
         );
-        let mut tty = tty::Tty::new(reader, writer, None);
+        let mut tty = tty::Tty::new(reader, writer);
         let mut state = State::new(id("N7LEM"), Proven::Nothing, id("VK2DOT"));
         let name = format!("{stored}_Notes.txt");
         let mut mode =

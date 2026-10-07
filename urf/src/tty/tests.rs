@@ -640,7 +640,7 @@ async fn a_session_reads_binary_straight_after_the_line_that_starts_it() {
     let (net, _writes, _mode) = MockNetwork::new();
     let (reader, writer, feed_tx) =
         spawn(Config { echo: None, line_ending: LineEnding::Cr, mode: Mode::Cooked }, net);
-    let mut tty = Tty::new(reader, writer, None);
+    let mut tty = Tty::new(reader, writer);
 
     let binary: &[u8] = b"\x15\x17\x08\x0d\x0a\x00";
     feed_tx.send(Bytes::from([&b"SEND\r"[..], binary].concat())).await.unwrap();
@@ -654,7 +654,6 @@ async fn a_session_reads_binary_straight_after_the_line_that_starts_it() {
 // ── Tty adapter tests ─────────────────────────────────────
 
 #[tokio::test]
-#[ignore = "urf-6ur: an echo the transport sets holds across raw and cooked"]
 async fn an_echo_the_transport_changes_while_raw_holds_when_lines_resume() {
     let (net, writes, _mode) = MockNetwork::new();
     let (reader, writer, feed_tx) = spawn(
@@ -666,7 +665,7 @@ async fn an_echo_the_transport_changes_while_raw_holds_when_lines_resume() {
         net,
     );
     let transport = writer.clone();
-    let mut tty = Tty::new(reader, writer, Some(EchoPolicy::Character));
+    let mut tty = Tty::new(reader, writer);
 
     tty.set_mode(Mode::Raw);
     feed_tx.send(Bytes::from_static(b"bin")).await.unwrap();
@@ -691,7 +690,7 @@ async fn tty_io_read_line() {
         net,
     );
 
-    let mut io = Tty::new(reader, writer, Some(EchoPolicy::Character));
+    let mut io = Tty::new(reader, writer);
 
     feed_tx.send(Bytes::from_static(b"hello\r")).await.unwrap();
     let line = io.read_line().await.unwrap();
@@ -704,7 +703,7 @@ async fn tty_io_send_converts_line_endings() {
     let (reader, writer, _feed_tx) =
         spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
 
-    let mut io = Tty::new(reader, writer, None);
+    let mut io = Tty::new(reader, writer);
 
     io.send("hello\nworld\n").await.unwrap();
     tokio::task::yield_now().await;
@@ -719,7 +718,7 @@ async fn tty_io_send_raw_no_conversion() {
     let (reader, writer, _feed_tx) =
         spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
 
-    let mut io = Tty::new(reader, writer, None);
+    let mut io = Tty::new(reader, writer);
 
     io.send_raw(b"\x01\x02\n\x03").await.unwrap();
     tokio::task::yield_now().await;
@@ -734,7 +733,7 @@ async fn tty_io_read_raw_bytes() {
     let (reader, writer, feed_tx) =
         spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
 
-    let mut io = Tty::new(reader, writer, None);
+    let mut io = Tty::new(reader, writer);
 
     feed_tx.send(Bytes::from_static(b"\x01\x02\x03")).await.unwrap();
     let mut buf = [0u8; 10];
@@ -748,7 +747,7 @@ async fn tty_io_unread_raw() {
     let (reader, writer, feed_tx) =
         spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
 
-    let mut io = Tty::new(reader, writer, None);
+    let mut io = Tty::new(reader, writer);
 
     // Read raw bytes.
     feed_tx.send(Bytes::from_static(b"\x01\x02")).await.unwrap();
@@ -768,7 +767,7 @@ async fn tty_io_unread_cooked() {
     let (reader, writer, feed_tx) =
         spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
 
-    let mut io = Tty::new(reader, writer, None);
+    let mut io = Tty::new(reader, writer);
 
     // Read a line.
     feed_tx.send(Bytes::from_static(b"first\rsecond\r")).await.unwrap();
@@ -797,7 +796,7 @@ async fn tty_io_echo_save_restore() {
         net,
     );
 
-    let mut io = Tty::new(reader, writer, Some(EchoPolicy::Character));
+    let mut io = Tty::new(reader, writer);
 
     // Switch to raw — echo should be suppressed.
     io.set_mode(Mode::Raw);
@@ -824,7 +823,7 @@ async fn tty_io_sends_in_the_mode_the_session_asked_for() {
     let (net, writes, mode_seen) = MockNetwork::new();
     let (reader, writer, feed_tx) =
         spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
-    let mut io = Tty::new(reader, writer, None);
+    let mut io = Tty::new(reader, writer);
 
     io.set_mode(Mode::Raw);
     feed_tx.send(Bytes::from_static(b"\x01")).await.unwrap();
@@ -849,7 +848,7 @@ async fn tty_io_set_mode_deferred() {
     let (reader, writer, feed_tx) =
         spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
 
-    let mut io = Tty::new(reader, writer, None);
+    let mut io = Tty::new(reader, writer);
 
     // set_mode is sync and deferred — the network handle isn't
     // notified until the next read or write.

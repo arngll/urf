@@ -15,6 +15,7 @@ use crate::session::Paclen;
 use urf::circuit::Reader;
 use urf::circuit::Received;
 use urf::circuit::Sender;
+use urf::circuit::Terminal;
 use urf::sessions::Tell;
 use urf::tty;
 
@@ -56,7 +57,7 @@ impl tty::NetworkHandle for RadioNetworkHandle {
 pub(super) async fn radio_bridge(
     mut reader: Box<dyn Reader>,
     feed_tx: mpsc::Sender<Bytes>,
-    tell: std::sync::Arc<dyn Tell>,
+    tty: tty::TtyWriter,
 ) {
     // Anything but data — a close or our own disconnect — ends the bridge.
     loop {
@@ -71,11 +72,17 @@ pub(super) async fn radio_bridge(
             }
             Ok(Received::Lost(loss)) => {
                 log::warn!("radio session: data lost, {loss}");
-                if !tell.tell("*** Data lost; please send it again\n").await {
+                if !tty.tell("*** Data lost; please send it again\n").await {
                     break;
                 }
             }
-            Ok(Received::Terminal(_)) => {}
+            Ok(Received::Terminal(Terminal::LocalEcho(echoes))) => {
+                let echo = (!echoes).then_some(tty::EchoPolicy::Character);
+                if tty.set_echo(echo).await.is_err() {
+                    break;
+                }
+            }
+            Ok(Received::Terminal(Terminal::Binary(_))) => {}
             Ok(Received::Closed(_)) | Err(_) => break,
         }
     }
@@ -93,7 +100,6 @@ mod tests {
     use urf::tty::NetworkHandle;
 
     #[tokio::test]
-    #[ignore = "urf-6ur: a caller's terminal taking up its echo stops the TTY's"]
     async fn a_caller_taking_up_its_own_echo_stops_the_ttys_and_giving_it_up_restarts_it() {
         let (near, mut far) = pair(16);
         let (sender, reader) = near.split();
@@ -104,8 +110,8 @@ mod tests {
             mode: urf::tty::Mode::Cooked,
         };
         let (tty_reader, tty_writer, feed_tx) = urf::tty::spawn(config, network);
-        tokio::spawn(radio_bridge(reader, feed_tx, std::sync::Arc::new(tty_writer.clone())));
-        let mut tty = urf::tty::Tty::new(tty_reader, tty_writer, None);
+        tokio::spawn(radio_bridge(reader, feed_tx, tty_writer.clone()));
+        let mut tty = urf::tty::Tty::new(tty_reader, tty_writer);
         let far_sender = far.sender();
         let mut heard = Vec::new();
         let mut hear_until = async |far: &mut urf::circuit::Circuit, needle: &[u8]| {
@@ -183,30 +189,30 @@ mod tests {
         assert_eq!(far.recv().await, Ok(Received::Closed(Close::normal())));
     }
 
-    #[derive(Default)]
-    struct Told(std::sync::Mutex<Vec<String>>);
-
-    #[async_trait::async_trait]
-    impl Tell for Told {
-        async fn tell(&self, text: &str) -> bool {
-            self.0.lock().unwrap().push(text.to_owned());
-            true
-        }
-    }
-
     #[tokio::test]
     async fn data_the_engine_lost_asks_the_user_to_send_it_again() {
         let (script, received) = mpsc::channel(4);
         let (feed_tx, mut feed_rx) = mpsc::channel(4);
-        let told = std::sync::Arc::new(Told::default());
+        let (near, mut far) = pair(16);
+        let (sender, _reader) = near.split();
+        let config = urf::tty::Config {
+            echo: None,
+            line_ending: urf::tty::LineEnding::Cr,
+            mode: urf::tty::Mode::Cooked,
+        };
+        let network = RadioNetworkHandle::new(sender, Paclen::default());
+        let (_tty_reader, tty_writer, _feed) = urf::tty::spawn(config, network);
         let loss = Loss { reason: LossReason::Reassembly, detail: String::new() };
         script.send(Ok(Received::Lost(loss))).await.unwrap();
         script.send(Ok(Received::Data(Bytes::from_static(b"B\r")))).await.unwrap();
         script.send(Ok(Received::Closed(Close::normal()))).await.unwrap();
 
-        radio_bridge(Box::new(Scripted(received)), feed_tx, told.clone()).await;
+        radio_bridge(Box::new(Scripted(received)), feed_tx, tty_writer).await;
 
-        assert_eq!(*told.0.lock().unwrap(), ["*** Data lost; please send it again\n"]);
+        assert_eq!(
+            far.recv().await,
+            Ok(Received::Data(Bytes::from_static(b"*** Data lost; please send it again\r")))
+        );
         assert_eq!(feed_rx.recv().await, Some(Bytes::from_static(b"B\r")));
         assert_eq!(feed_rx.recv().await, None);
     }

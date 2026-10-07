@@ -224,11 +224,18 @@ where
                     }
                     other => Some(other),
                 };
-                if let Some(other) = after
-                    && telnet.answer(&other).await.is_err()
-                {
-                    circuit.disconnect();
-                    return;
+                if let Some(other) = after {
+                    let echoed = telnet.echo;
+                    if telnet.answer(&other).await.is_err() {
+                        circuit.disconnect();
+                        return;
+                    }
+                    if telnet.echo != echoed {
+                        let local_echo = Terminal::LocalEcho(!telnet.echo);
+                        if circuit.sender().set_terminal(local_echo).await.is_err() {
+                            return;
+                        }
+                    }
                 }
             }
         }

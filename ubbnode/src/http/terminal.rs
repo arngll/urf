@@ -82,7 +82,7 @@ async fn run_terminal_session(
         tty::Config { echo, line_ending: tty::LineEnding::Lf, mode: tty::Mode::Cooked };
     let (reader, writer, feed_tx) = tty::spawn(tty_config, network);
     tokio::spawn(super::ws_io::ws_bridge(socket, feed_tx, write_rx));
-    let io = tty::Tty::new(reader, writer, echo);
+    let io = tty::Tty::new(reader, writer);
 
     let maker = state.maker.clone();
     let app_modes = state.app_modes.clone();

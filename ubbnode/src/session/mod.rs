@@ -511,15 +511,9 @@ pub(crate) mod mock_io {
         /// A TTY set up as a given transport's is: a terminal echoes
         /// and ends lines CRLF, a radio circuit does neither.
         pub(crate) fn shaped(config: Config) -> Self {
-            let echo = config.echo;
             let written: Written = Arc::new(Mutex::new(Vec::new()));
             let (reader, writer, feed) = tty::spawn(config, Loopback(Arc::clone(&written)));
-            Self {
-                tty: Some(Tty::new(reader, writer.clone(), echo)),
-                feed: Some(feed),
-                written,
-                writer,
-            }
+            Self { tty: Some(Tty::new(reader, writer.clone())), feed: Some(feed), written, writer }
         }
 
         /// A TTY fed exactly these bytes, then closed.
