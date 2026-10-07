@@ -12,9 +12,10 @@
 # nextest does, "BINARY TEST".  It scans the src/ of every crate the
 # registry names a file in (packetd, its protocol crate and timberwolf's
 # crates), or of the crates `-p CRATE` (repeatable) names, less test
-# files and Kani's proofs.rs; a crate added with -p must have its codecs
-# registered.  A configuration of `strategy::CASES` cases counts the
-# CASES its crate's src/tests/strategy.rs sets.
+# files, Kani's proofs.rs and loom's loom_models.rs; a crate added with
+# -p must have its codecs registered.  A configuration of
+# `strategy::CASES` cases counts the CASES its crate's
+# src/tests/strategy.rs sets.
 # Emits JSON; exit 0 = clean, exit 2 = blocked, exit 1 = the tool failed.
 cd "$(dirname "$0")/.." || exit 1
 
@@ -52,7 +53,7 @@ packages=$(cut -d' ' -f1 "$scratch/scope" | sed 's/^/-p /')
 
 ast-grep scan --rule tools/proptests-codecs.yml --json=stream $roots \
     2>"$scratch/error" |
-  jq -s -c '[.[] | select(.file | test("(^|/)(tests/|(tests|proofs|[0-9a-zA-Z_-]+[_-]tests)\\.rs$)") | not)
+  jq -s -c '[.[] | select(.file | test("(^|/)(tests/|(tests|proofs|loom_models|[0-9a-zA-Z_-]+[_-]tests)\\.rs$)") | not)
              | "\(.file)::\(.metaVariables.single.T.text)"] | unique' >"$scratch/codecs"
 
 if ! cargo nextest list $packages --message-format json >"$scratch/list" 2>>"$scratch/error"; then
