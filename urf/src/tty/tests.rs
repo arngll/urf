@@ -654,6 +654,32 @@ async fn a_session_reads_binary_straight_after_the_line_that_starts_it() {
 // ── Tty adapter tests ─────────────────────────────────────
 
 #[tokio::test]
+#[ignore = "urf-6ur: an echo the transport sets holds across raw and cooked"]
+async fn an_echo_the_transport_changes_while_raw_holds_when_lines_resume() {
+    let (net, writes, _mode) = MockNetwork::new();
+    let (reader, writer, feed_tx) = spawn(
+        Config {
+            echo: Some(EchoPolicy::Character),
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+        },
+        net,
+    );
+    let transport = writer.clone();
+    let mut tty = Tty::new(reader, writer, Some(EchoPolicy::Character));
+
+    tty.set_mode(Mode::Raw);
+    feed_tx.send(Bytes::from_static(b"bin")).await.unwrap();
+    let mut buf = [0u8; 8];
+    within(tty.read_raw_bytes(&mut buf)).await.unwrap();
+    transport.set_echo(None).await.unwrap();
+
+    feed_tx.send(Bytes::from_static(b"hi\r")).await.unwrap();
+    assert_eq!(within(tty.read_line()).await.unwrap(), "hi");
+    assert_eq!(all_writes(&writes), b"");
+}
+
+#[tokio::test]
 async fn tty_io_read_line() {
     let (net, _writes, _mode) = MockNetwork::new();
     let (reader, writer, feed_tx) = spawn(

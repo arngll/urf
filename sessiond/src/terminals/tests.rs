@@ -314,6 +314,43 @@ async fn a_client_going_binary_asks_the_telnet_caller_for_binary_both_ways_and_b
     assert!(ended.windows(3).any(|w| w == [IAC, WONT, BINARY]), "{ended:?}");
 }
 
+async fn local_echo(circuit: &mut tonic::Streaming<FromEngine>) -> bool {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match circuit.message().await.unwrap().and_then(|m| m.message) {
+                Some(from_engine::Message::LocalEcho(echoes)) => return echoes,
+                Some(from_engine::Message::Data(_)) => {}
+                other => panic!("expected local_echo, got {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("local_echo within five seconds")
+}
+
+#[tokio::test]
+#[ignore = "urf-6ur: telnet's echo negotiation reaches the client"]
+async fn a_telnet_caller_that_takes_up_or_gives_up_its_echo_says_so_on_its_circuit() {
+    let serving = Serving::start(auth_with(&[("K1ABC", "hunter2")]).await).await;
+    let mut client = serving.client();
+    let address = free_address();
+    let listener = client.listen(telnet(&address)).await.unwrap().into_inner().listener;
+    let (_to_usrv, accepting) = accept(&client, listener);
+
+    let mut caller = TcpStream::connect(&address).await.unwrap();
+    expect(&mut caller, "user: ").await;
+    caller.write_all(b"K1ABC\r\n").await.unwrap();
+    expect(&mut caller, "password: ").await;
+    caller.write_all(b"hunter2\r\n").await.unwrap();
+    let (established, mut circuit) = offered(accepting).await;
+    assert!(!established.local_echo);
+
+    caller.write_all(&[IAC, DONT, 0x01]).await.unwrap();
+    assert!(local_echo(&mut circuit).await, "DONT ECHO: the caller echoes for itself");
+    caller.write_all(&[IAC, DO, 0x01]).await.unwrap();
+    assert!(!local_echo(&mut circuit).await, "DO ECHO: the station echoes again");
+}
+
 #[tokio::test]
 async fn a_callsign_without_credentials_is_admitted_as_itself() {
     let serving = Serving::start(auth_with(&[]).await).await;

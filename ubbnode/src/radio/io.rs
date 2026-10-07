@@ -93,6 +93,45 @@ mod tests {
     use urf::tty::NetworkHandle;
 
     #[tokio::test]
+    #[ignore = "urf-6ur: a caller's terminal taking up its echo stops the TTY's"]
+    async fn a_caller_taking_up_its_own_echo_stops_the_ttys_and_giving_it_up_restarts_it() {
+        let (near, mut far) = pair(16);
+        let (sender, reader) = near.split();
+        let network = RadioNetworkHandle::new(sender, Paclen::default());
+        let config = urf::tty::Config {
+            echo: Some(urf::tty::EchoPolicy::Character),
+            line_ending: urf::tty::LineEnding::CrLf,
+            mode: urf::tty::Mode::Cooked,
+        };
+        let (tty_reader, tty_writer, feed_tx) = urf::tty::spawn(config, network);
+        tokio::spawn(radio_bridge(reader, feed_tx, std::sync::Arc::new(tty_writer.clone())));
+        let mut tty = urf::tty::Tty::new(tty_reader, tty_writer, None);
+        let far_sender = far.sender();
+        let mut heard = Vec::new();
+        let mut hear_until = async |far: &mut urf::circuit::Circuit, needle: &[u8]| {
+            while !heard.windows(needle.len()).any(|w| w == needle) {
+                match tokio::time::timeout(std::time::Duration::from_secs(5), far.recv()).await {
+                    Ok(Ok(Received::Data(data))) => heard.extend_from_slice(&data),
+                    other => panic!("{other:?} before {needle:?} in {heard:?}"),
+                }
+            }
+            std::mem::take(&mut heard)
+        };
+
+        far_sender.set_terminal(urf::circuit::Terminal::LocalEcho(true)).await.unwrap();
+        far.send(Bytes::from_static(b"quiet\r")).await.unwrap();
+        assert_eq!(tty.read_line().await.unwrap(), "quiet");
+        tty.send("one\n").await.unwrap();
+        assert_eq!(hear_until(&mut far, b"one\r\n").await, b"one\r\n");
+
+        far_sender.set_terminal(urf::circuit::Terminal::LocalEcho(false)).await.unwrap();
+        far.send(Bytes::from_static(b"loud\r")).await.unwrap();
+        assert_eq!(tty.read_line().await.unwrap(), "loud");
+        tty.send("two\n").await.unwrap();
+        assert_eq!(hear_until(&mut far, b"two\r\n").await, b"loud\r\ntwo\r\n");
+    }
+
+    #[tokio::test]
     async fn a_switch_of_mode_tells_the_circuit_whether_it_carries_binary() {
         let (near, mut far) = pair(16);
         let (sender, _reader) = near.split();
