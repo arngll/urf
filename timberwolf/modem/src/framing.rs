@@ -85,6 +85,9 @@ impl Framing {
                 lead: 32,
                 tail: 4,
             },
+            // IL2P v0.6's PSK preamble: zeros, which its differential maps
+            // send as a carrier reversed every symbol.
+            (Framing::Il2p(_), Modulation::Differential { .. }) => il2p(0x00),
             // The K=7 code turns 0x55 into symbols alternating (1,1),
             // (0,0), a tone under O-QPSK's stagger, which fixes the
             // carrier's phase only less the timing; 0xdd codes to a
@@ -98,10 +101,7 @@ impl Framing {
             ) => il2p(0xdd),
             (
                 Framing::Il2p(_),
-                Modulation::Afsk1200
-                | Modulation::G3ruh9600
-                | Modulation::Psk { .. }
-                | Modulation::Differential { .. },
+                Modulation::Afsk1200 | Modulation::G3ruh9600 | Modulation::Psk { .. },
             ) => il2p(0x55),
             (Framing::Ieee802154, _) => Fill {
                 octet: 0x00,
@@ -297,7 +297,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "timberwolf-z1r.38.1: IL2P keys up differential PSK with 0x55"]
     fn il2p_on_its_v0_6_differential_psk_keys_up_with_zeros() {
         let il2p = Framing::Il2p(TrailingCrc::Present);
         let bpsk = Modulation::Differential {

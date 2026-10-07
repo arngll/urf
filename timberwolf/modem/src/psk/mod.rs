@@ -1,4 +1,4 @@
-//! O-QPSK / QPSK complex baseband demodulator.
+//! BPSK, QPSK and O-QPSK complex baseband demodulator.
 //!
 //! Design: [QPSK/I/Q Modem](../../docs/design/qpsk-iq-modem.md)
 //!
@@ -29,6 +29,7 @@ use timing::Recovery;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
+    Bpsk,
     Qpsk,
     Oqpsk,
 }
@@ -36,8 +37,16 @@ pub enum Mode {
 impl Mode {
     fn delay(self, samples_per_symbol: f32) -> f32 {
         match self {
-            Self::Qpsk => 0.0,
+            Self::Bpsk | Self::Qpsk => 0.0,
             Self::Oqpsk => samples_per_symbol / 2.0,
+        }
+    }
+
+    /// The constellation the mode's symbols lie on.
+    pub fn constellation(self) -> Constellation {
+        match self {
+            Self::Bpsk => Constellation::Bpsk,
+            Self::Qpsk | Self::Oqpsk => Constellation::Qpsk,
         }
     }
 }
@@ -63,10 +72,12 @@ const SHIFT_ABOVE: f32 = 0.125;
 /// whose 0x55 octets are one repeated QPSK point and carry no timing.
 const GARDNER_BANDWIDTH: f32 = 0.01;
 
-/// The fewest samples a symbol at which Gardner's detector times QPSK:
-/// at 16000 symbols a second's 3 its midpoint is interpolated between
-/// samples a third of a symbol apart.
-const GARDNER_SAMPLES_PER_SYMBOL: f32 = 10.0;
+/// The fewest samples a symbol at which Gardner's detector times BPSK
+/// and QPSK: at 16000 symbols a second's 3 its midpoint is interpolated
+/// between samples a third of a symbol apart.  On KK4HEJ's tracks it
+/// decodes more than the decision-directed loop at NinoTNC's BPSK, 6
+/// samples a symbol.
+const GARDNER_SAMPLES_PER_SYMBOL: f32 = 4.0;
 
 /// A symbol timing detector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,12 +90,15 @@ pub enum Detector {
 
 impl Detector {
     /// The detector that times `mode` at `samples_per_symbol`: Gardner's
-    /// for QPSK sampled finely enough to place its midpoint, decisions
-    /// otherwise.  O-QPSK keeps the decision-directed loop at every rate.
+    /// for BPSK and QPSK sampled finely enough to place its midpoint,
+    /// decisions otherwise.  O-QPSK keeps the decision-directed loop at
+    /// every rate.
     fn timing(mode: Mode, samples_per_symbol: f32) -> Self {
         match mode {
-            Mode::Qpsk if samples_per_symbol >= GARDNER_SAMPLES_PER_SYMBOL => Self::Gardner,
-            Mode::Qpsk | Mode::Oqpsk => Self::DecisionDirected,
+            Mode::Bpsk | Mode::Qpsk if samples_per_symbol >= GARDNER_SAMPLES_PER_SYMBOL => {
+                Self::Gardner
+            }
+            Mode::Bpsk | Mode::Qpsk | Mode::Oqpsk => Self::DecisionDirected,
         }
     }
 }
@@ -220,8 +234,8 @@ impl OqpskDemodBuilder {
                 self.sample_rate,
                 self.rrc_taps,
             ),
-            costas: CostasLoop::new(Constellation::Qpsk, self.costas_bw),
-            preamble: preamble::Preamble::new(sps),
+            costas: CostasLoop::new(self.mode.constellation(), self.costas_bw),
+            preamble: preamble::Preamble::new(sps, self.mode.constellation()),
             ted: Timing::new(detector, sps, self.ted_bw),
             mode: self.mode,
             i_delay: delay::Delay::new(self.mode.delay(sps)),
@@ -279,9 +293,9 @@ impl OqpskDemod {
             return;
         };
         match self.mode {
-            Mode::Qpsk if self.is_off(&burst) => self.take(&burst),
+            Mode::Bpsk | Mode::Qpsk if self.is_off(&burst) => self.take(&burst),
             Mode::Oqpsk if self.is_detuned(burst.frequency) => self.costas.retune(burst.frequency),
-            Mode::Qpsk | Mode::Oqpsk => {}
+            Mode::Bpsk | Mode::Qpsk | Mode::Oqpsk => {}
         }
     }
 
@@ -333,7 +347,7 @@ impl OqpskDemod {
             let aligned = iq(self.i_delay.push(corrected.re), corrected.im);
             if let Some(symbol_sample) = self.ted.push(aligned) {
                 self.costas.track(symbol_sample, self.samples_per_symbol);
-                let soft = demap(Constellation::Qpsk, symbol_sample);
+                let soft = demap(self.mode.constellation(), symbol_sample);
                 self.symbol_buf.push(soft);
             }
         }

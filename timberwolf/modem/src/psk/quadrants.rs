@@ -8,8 +8,10 @@ use crate::iq::{Iq, iq};
 
 const QUADRANTS: usize = 4;
 
+/// A demodulator for each of the constellation's rotations onto itself:
+/// four quarter turns for QPSK and O-QPSK, two half turns for BPSK.
 pub struct Quadrants {
-    demods: [OqpskDemod; QUADRANTS],
+    demods: Vec<OqpskDemod>,
     rotated: Vec<Iq>,
     restaggers: Restaggers,
 }
@@ -17,12 +19,14 @@ pub struct Quadrants {
 impl Quadrants {
     pub fn new(mode: Mode, symbol_rate: f32, sample_rate: f32, rrc_alpha: f32) -> Self {
         Self {
-            demods: std::array::from_fn(|_| {
-                OqpskDemodBuilder::new(symbol_rate, sample_rate)
-                    .mode(mode)
-                    .rrc_alpha(rrc_alpha)
-                    .build()
-            }),
+            demods: (0..mode.constellation().order())
+                .map(|_| {
+                    OqpskDemodBuilder::new(symbol_rate, sample_rate)
+                        .mode(mode)
+                        .rrc_alpha(rrc_alpha)
+                        .build()
+                })
+                .collect(),
             rotated: Vec::new(),
             restaggers: Restaggers::new(mode),
         }
@@ -30,21 +34,22 @@ impl Quadrants {
 
     /// How many hypotheses `process` hands its consumer symbols for.
     pub fn hypotheses(&self) -> usize {
-        QUADRANTS + self.restaggers.count()
+        self.demods.len() + self.restaggers.count()
     }
 
     pub fn process(&mut self, samples: &[Iq], mut consume: impl FnMut(usize, &[SoftSymbol])) {
-        for (quadrant, demod) in self.demods.iter_mut().enumerate() {
+        let quarters = QUADRANTS / self.demods.len();
+        for (rotation, demod) in self.demods.iter_mut().enumerate() {
             self.rotated.clear();
             self.rotated
-                .extend(samples.iter().map(|sample| match quadrant {
+                .extend(samples.iter().map(|sample| match rotation * quarters {
                     0 => *sample,
                     1 => iq(-sample.im, sample.re),
                     2 => -*sample,
                     _ => iq(sample.im, -sample.re),
                 }));
             self.restaggers
-                .emit(quadrant, demod.process(&self.rotated), &mut consume);
+                .emit(rotation, demod.process(&self.rotated), &mut consume);
         }
     }
 }

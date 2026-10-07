@@ -41,6 +41,7 @@ fn receive(mode: Mode, rate: f32, chunk: usize, quadrant: usize, corrupt: bool) 
     let modulation = match mode {
         Mode::Qpsk => config::Modulation::Qpsk,
         Mode::Oqpsk => config::Modulation::Oqpsk,
+        Mode::Bpsk => panic!("the daemon configures no BPSK channel"),
     };
     run_psk(
         "quadrant-test".into(),

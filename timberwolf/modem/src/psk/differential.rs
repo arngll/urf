@@ -2,9 +2,18 @@
 
 //! IL2P v0.6's differential PSK symbol maps, NinoTNC's PSK modes: data
 //! rides on the change of carrier phase from one symbol to the next, not
-//! on the phase itself.  Not yet implemented (timberwolf-z1r.38.1).
+//! on the phase itself, so the receiver needs no reference for the
+//! carrier's absolute phase.
+//!
+//! BPSK: a 1 bit is no change, a 0 bit half a turn.  The phases here are
+//! counted in steps of the constellation's ambiguity (half a turn for
+//! BPSK), counterclockwise, and a step count is a point of timberwolf's
+//! constellation (`Constellation::map`): BPSK's 0 is +1, each next one a
+//! step further on.
 //!
 //! Design: [QPSK/I/Q Modem](../../../docs/design/qpsk-iq-modem.md)
+
+use super::Mode;
 
 /// A differential symbol map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -14,44 +23,112 @@ pub enum Map {
 }
 
 impl Map {
+    /// The coherent mode that carries the map's symbols.
+    pub fn mode(self) -> Mode {
+        match self {
+            Self::Bpsk => Mode::Bpsk,
+        }
+    }
+
     /// Bits each symbol carries.
     pub fn bits_per_symbol(self) -> usize {
         match self {
             Self::Bpsk => 1,
         }
     }
+
+    fn steps(self) -> u8 {
+        match self {
+            Self::Bpsk => 2,
+        }
+    }
+
+    /// The steps `bits` (one symbol's, the first the most significant)
+    /// turn the carrier through.
+    fn step(self, bits: u8) -> u8 {
+        match self {
+            Self::Bpsk => u8::from(bits & 1 == 0),
+        }
+    }
+
+    /// The bits a turn through `steps` carries.
+    fn bits(self, steps: u8) -> u8 {
+        match self {
+            Self::Bpsk => u8::from(steps == 0),
+        }
+    }
+
+    /// The constellation's symbol at `steps` from its first point.
+    fn symbol(self, steps: u8) -> u8 {
+        match self {
+            Self::Bpsk => steps,
+        }
+    }
+
+    /// The steps the constellation's `symbol` lies from its first point.
+    fn steps_to(self, symbol: u8) -> u8 {
+        match self {
+            Self::Bpsk => symbol & 1,
+        }
+    }
 }
 
 /// Turns data bits into constellation symbols, each the last turned by
-/// its bits' change of phase.
+/// its bits' change of phase.  The first symbol turns from the
+/// constellation's first point.
 #[derive(Debug, Clone)]
-pub struct Encoder;
+pub struct Encoder {
+    map: Map,
+    steps: u8,
+}
 
 impl Encoder {
-    pub fn new(_map: Map) -> Self {
-        Self
+    pub fn new(map: Map) -> Self {
+        Self { map, steps: 0 }
     }
 
-    /// The constellation symbols of `bits`: none yet.
-    pub fn encode(&mut self, _bits: &[bool]) -> Vec<u8> {
-        Vec::new()
+    /// The constellation symbols of `bits`, `bits_per_symbol` a symbol;
+    /// a final partial symbol is padded with 1 bits, no change.
+    pub fn encode(&mut self, bits: &[bool]) -> Vec<u8> {
+        bits.chunks(self.map.bits_per_symbol())
+            .map(|chunk| {
+                let symbol_bits = (0..self.map.bits_per_symbol()).fold(0, |symbol, at| {
+                    symbol << 1 | u8::from(chunk.get(at).copied().unwrap_or(true))
+                });
+                self.steps = (self.steps + self.map.step(symbol_bits)) % self.map.steps();
+                self.map.symbol(self.steps)
+            })
+            .collect()
     }
 }
 
 /// Recovers data bits from the changes between successive constellation
-/// symbols.
+/// symbols as a coherent demodulator decides them.
 #[derive(Debug, Clone)]
-pub struct Decoder;
+pub struct Decoder {
+    map: Map,
+    previous: Option<u8>,
+}
 
 impl Decoder {
-    pub fn new(_map: Map) -> Self {
-        Self
+    pub fn new(map: Map) -> Self {
+        Self {
+            map,
+            previous: None,
+        }
     }
 
-    /// The bits the change from the previous symbol to `symbol` carries:
-    /// none yet.
-    pub fn decode(&mut self, _symbol: u8) -> impl Iterator<Item = bool> + use<> {
-        std::iter::empty()
+    /// The bits the change from the previous symbol to `symbol` carries,
+    /// the first the most significant; none for the first symbol.
+    pub fn decode(&mut self, symbol: u8) -> impl Iterator<Item = bool> + use<> {
+        let steps = self.map.steps_to(symbol);
+        let bits = self.previous.replace(steps).map(|previous| {
+            let turn = (steps + self.map.steps() - previous) % self.map.steps();
+            self.map.bits(turn)
+        });
+        let width = self.map.bits_per_symbol();
+        bits.into_iter()
+            .flat_map(move |bits| (0..width).rev().map(move |at| bits >> at & 1 != 0))
     }
 }
 
@@ -64,7 +141,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "timberwolf-z1r.38.1: no differential encoder"]
     fn bpsk_keeps_the_phase_for_a_1_and_reverses_it_for_a_0() {
         assert_eq!(
             Encoder::new(Map::Bpsk).encode(&bits("1100101")),
@@ -73,13 +149,11 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "timberwolf-z1r.38.1: no differential encoder"]
     fn il2p_v0_6s_psk_preamble_of_zeros_reverses_the_carrier_every_symbol() {
         assert_eq!(Encoder::new(Map::Bpsk).encode(&[false; 4]), [1, 0, 1, 0]);
     }
 
     #[test]
-    #[ignore = "timberwolf-z1r.38.1: no differential decoder"]
     fn decoding_the_changes_recovers_the_bits_from_either_starting_rotation() {
         let sent = bits("11100001001011");
         // +1, then the symbols of `sent` from it.

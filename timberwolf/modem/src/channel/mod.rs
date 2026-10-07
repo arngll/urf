@@ -37,7 +37,9 @@ impl Modulation {
         match self {
             Self::Afsk1200 => 1200.0,
             Self::G3ruh9600 => 9600.0,
-            Self::Psk { symbol_rate, .. } => f64::from(symbol_rate) * 2.0,
+            Self::Psk {
+                mode, symbol_rate, ..
+            } => f64::from(symbol_rate) * f64::from(mode.constellation().bits_per_symbol()),
             Self::Differential {
                 map, symbol_rate, ..
             } => f64::from(symbol_rate) * map.bits_per_symbol() as f64,

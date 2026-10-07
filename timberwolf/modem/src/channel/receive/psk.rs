@@ -8,7 +8,9 @@ use twl2::ieee802154::Ieee802154Decoder;
 
 pub struct Psk {
     demod: Quadrants,
-    paths: Vec<Path>,
+    /// Each hypothesis's paths, one for each way of splitting its bits
+    /// into code symbols.
+    paths: Vec<Vec<Path>>,
 }
 
 impl Psk {
@@ -22,7 +24,13 @@ impl Psk {
     ) -> Self {
         let demod = Quadrants::new(mode, symbol_rate, sample_rate, rrc_alpha);
         let paths = (0..demod.hypotheses())
-            .map(|_| Path::new(coding, framings))
+            .map(|_| {
+                coding
+                    .decoders(mode.constellation())
+                    .into_iter()
+                    .map(|fec| Path::new(fec, framings))
+                    .collect()
+            })
             .collect();
         Self { demod, paths }
     }
@@ -30,7 +38,9 @@ impl Psk {
     pub fn process(&mut self, samples: &[Iq]) -> Vec<Event> {
         let mut events = Vec::new();
         self.demod.process(samples, |hypothesis, soft| {
-            self.paths[hypothesis].process(soft, &mut events);
+            for path in &mut self.paths[hypothesis] {
+                path.process(soft, &mut events);
+            }
         });
         events
     }
@@ -43,9 +53,9 @@ struct Path {
 }
 
 impl Path {
-    fn new(coding: coding::Code, framings: &[Framing]) -> Self {
+    fn new(fec: coding::Decoder, framings: &[Framing]) -> Self {
         Self {
-            fec: coding.decoder(),
+            fec,
             frames: Frames::new(framings),
             ieee: framings.contains(&Framing::Ieee802154).then(Ieee::new),
         }

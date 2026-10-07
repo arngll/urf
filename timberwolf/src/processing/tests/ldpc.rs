@@ -42,6 +42,7 @@ fn receive(mode: Mode, rate: f32, chunk: usize) -> Vec<Vec<u8>> {
     let modulation = match mode {
         Mode::Qpsk => config::Modulation::Qpsk,
         Mode::Oqpsk => config::Modulation::Oqpsk,
+        Mode::Bpsk => panic!("the daemon configures no BPSK channel"),
     };
     run_psk(
         "ldpc-test".into(),

@@ -31,19 +31,21 @@
 //! as IL2P's one repeated point, has no timing in it, and the line's
 //! magnitude against the window's energy says so.
 //!
-//! The carrier's phase is the fourth power's: QPSK's points raised to
-//! the fourth power are all -1, so the sum of the window's decision
-//! samples raised to the fourth power, turned by the measured frequency
-//! to the present sample, has phase four times the carrier's plus π,
-//! which gives the carrier's within the constellation's 90-degree
-//! ambiguity.
+//! The carrier's phase is the M-th power's, M the constellation's
+//! order: QPSK's points raised to the fourth power are all -1, BPSK's
+//! squared all 1, so the sum of the window's decision samples raised to
+//! the M-th power, turned by the measured frequency to the present
+//! sample, has phase M times the carrier's plus that of the points'
+//! power, which gives the carrier's within the constellation's
+//! ambiguity (90 degrees for QPSK, 180 for BPSK).
 //!
 //! Design: [QPSK/I/Q Modem](../../../docs/design/qpsk-iq-modem.md)
 
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::TAU;
 
 use crate::iq::Iq;
 
+use super::constellation::Constellation;
 use super::delay::Line;
 
 /// The symbols a preamble's pattern repeats over.
@@ -87,6 +89,7 @@ pub(super) struct Acquisition {
 
 pub(super) struct Preamble {
     samples_per_symbol: f32,
+    constellation: Constellation,
     /// The window's samples and the period before it.
     samples: Line<Iq>,
     /// The window's products r(n)·conj(r(n - P)).
@@ -101,10 +104,11 @@ pub(super) struct Preamble {
 }
 
 impl Preamble {
-    pub(super) fn new(samples_per_symbol: f32) -> Self {
+    pub(super) fn new(samples_per_symbol: f32, constellation: Constellation) -> Self {
         let samples = |symbols: f32| (symbols * samples_per_symbol).round() as usize;
         Self {
             samples_per_symbol,
+            constellation,
             samples: Line::new(samples(WINDOW_SYMBOLS + PERIOD_SYMBOLS)),
             products: Line::new(samples(WINDOW_SYMBOLS)),
             sum: Iq::default(),
@@ -186,11 +190,12 @@ impl Preamble {
     /// The carrier's phase at the present sample, from the window's
     /// decision instants, `instant` samples from the present one less
     /// whole symbols, turned by `frequency` to the present, when their
-    /// fourth powers agree.
+    /// M-th powers agree.
     fn phase(&self, frequency: f32, instant: f32) -> Option<f32> {
         let sps = self.samples_per_symbol;
+        let order = self.constellation.order() as i32;
         let oldest = (self.products.len() - 1) as f32;
-        let (fourth, magnitude) = (1..)
+        let (power, magnitude) = (1..)
             .map(|symbols| symbols as f32 * sps - instant)
             .take_while(|&age| age < oldest)
             .map(|age| {
@@ -198,14 +203,13 @@ impl Preamble {
                 let weight = age - newer;
                 let point = self.samples.ago(newer as usize) * (1.0 - weight)
                     + self.samples.ago(newer as usize + 1) * weight;
-                let point = point * Iq::from_polar(1.0, frequency * age);
-                let square = point * point;
-                square * square
+                (point * Iq::from_polar(1.0, frequency * age)).powi(order)
             })
-            .fold((Iq::default(), 0.0), |(sum, magnitude), fourth| {
-                (sum + fourth, magnitude + fourth.norm())
+            .fold((Iq::default(), 0.0), |(sum, magnitude), power| {
+                (sum + power, magnitude + power.norm())
             });
-        (fourth.norm() > AGREEING_ABOVE * magnitude).then(|| (fourth.arg() - PI) / 4.0)
+        let points = self.constellation.map(0).powi(order).arg();
+        (power.norm() > AGREEING_ABOVE * magnitude).then(|| (power.arg() - points) / order as f32)
     }
 }
 
@@ -247,7 +251,7 @@ mod tests {
         let turn = TAU * offset_hz / SAMPLE_RATE;
         let mut rrc_i = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
         let mut rrc_q = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
-        let mut preamble = Preamble::new(SAMPLE_RATE / symbol_rate);
+        let mut preamble = Preamble::new(SAMPLE_RATE / symbol_rate, Constellation::Qpsk);
         std::iter::repeat_n(Iq::default(), delay)
             .chain(
                 sent.into_iter()

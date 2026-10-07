@@ -70,7 +70,7 @@ fn decoded(
 
 #[test]
 fn a_clean_1600_symbol_a_second_channel_decodes_every_frame() {
-    for mode in [Mode::Qpsk, Mode::Oqpsk] {
+    for mode in [Mode::Bpsk, Mode::Qpsk, Mode::Oqpsk] {
         for coding in [Code::None, Code::ViterbiK7, Code::LdpcTc512] {
             for framing in [
                 Framing::Hdlc,

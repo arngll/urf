@@ -105,7 +105,6 @@ fn losses(
 }
 
 #[test]
-#[ignore = "timberwolf-z1r.38.1: no differential PSK modem"]
 fn bpsk_1200_decodes_every_frame_from_any_carrier_phase_offset_and_start() {
     assert_eq!(losses(BPSK, &[-25.0, 0.0, 25.0], 6), Vec::new());
 }

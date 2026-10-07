@@ -21,6 +21,7 @@ impl Modem {
             Self::Psk { mode, rate } => format!(
                 "{}{rate}",
                 match mode {
+                    Mode::Bpsk => "bpsk",
                     Mode::Qpsk => "qpsk",
                     Mode::Oqpsk => "oqpsk",
                 }

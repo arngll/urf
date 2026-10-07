@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use super::constellation::SoftSymbol;
+use super::constellation::{Constellation, SoftSymbol};
 use super::viterbi::{ConvEncoder, Stream};
 use crate::fec::ldpc::stream;
 
@@ -46,12 +46,49 @@ impl Code {
             Self::LdpcTc512 => Decoder::Ldpc(stream::Receiver::default()),
         }
     }
+
+    /// A decoder for each way a receiver of `constellation`'s symbols can
+    /// split its channel bits into the code's symbols: one, but for the
+    /// K=7 code on BPSK, whose bit pairs can start on either symbol.
+    pub fn decoders(self, constellation: Constellation) -> Vec<Decoder> {
+        match (self, constellation) {
+            (Self::ViterbiK7, Constellation::Bpsk) => vec![
+                Decoder::Viterbi(Box::default()),
+                Decoder::Viterbi(Box::new(Viterbi {
+                    // An erasure, so that pairs start a bit later.
+                    pending: Some(0.0),
+                    ..Viterbi::default()
+                })),
+            ],
+            _ => vec![self.decoder()],
+        }
+    }
 }
 
 pub enum Decoder {
     None,
-    Viterbi(Box<Stream>),
+    Viterbi(Box<Viterbi>),
     Ldpc(stream::Receiver),
+}
+
+/// The streaming Viterbi decoder fed one channel LLR at a time: a BPSK
+/// symbol carries one, so a code symbol's pair can span two.
+#[derive(Default)]
+pub struct Viterbi {
+    stream: Stream,
+    pending: Option<f32>,
+}
+
+impl Viterbi {
+    fn push(&mut self, llr: f32) -> Option<bool> {
+        match self.pending.take() {
+            Some(first) => self.stream.push(first, llr),
+            None => {
+                self.pending = Some(llr);
+                None
+            }
+        }
+    }
 }
 
 fn hard_bits(symbols: &[SoftSymbol]) -> impl Iterator<Item = bool> + '_ {
@@ -68,8 +105,8 @@ impl Decoder {
             Self::None => hard_bits(symbols).collect(),
             Self::Viterbi(decoder) => symbols
                 .iter()
-                .filter(|symbol| symbol.num_bits == 2)
-                .filter_map(|symbol| decoder.push(symbol.llr[0], symbol.llr[1]))
+                .flat_map(|symbol| symbol.llr.into_iter().take(usize::from(symbol.num_bits)))
+                .filter_map(|llr| decoder.push(llr))
                 .collect(),
             Self::Ldpc(decoder) => hard_bits(symbols)
                 .filter_map(|bit| decoder.push(bit))

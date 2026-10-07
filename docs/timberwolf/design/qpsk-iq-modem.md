@@ -259,9 +259,12 @@ of the nominal period in either direction. The proportional correction
 applies to the next interval. The first symbol establishes history.
 
 Gardner's detector, `e = Re((current - previous) * conj(midpoint))`, in
-`psk::gardner`, times QPSK at 10 or more samples a symbol (1600 symbols
-a second at 48 kHz), at a loop bandwidth of 0.01 (timberwolf-z1r.54);
-the builder chooses it by mode and rate unless told a detector. On a
+`psk::gardner`, times BPSK and QPSK at 4 or more samples a symbol (QPSK
+at 1600 symbols a second at 48 kHz; NinoTNC's BPSK 1200 at
+7200 Hz), at a loop bandwidth of 0.01 (timberwolf-z1r.54); the builder
+chooses it by mode and rate unless told a detector. On KK4HEJ's BPSK
+tracks it decodes 756 listed frames where the decision-directed loop,
+whose sign decisions on BPSK's empty Q rail are noise, decodes 612. On a
 burst that starts a third of a symbol off, the four-symbol pattern of
 HDLC's flags held it at a false equilibrium through the whole
 preamble; it now takes the decision instant measured over the
@@ -386,7 +389,30 @@ inverted; under the K=7 code it pairs no two bits of one code symbol.
 O-QPSK therefore adds, for each rotation, a hypothesis that re-pairs the
 rails one rail back, `(I[k-1], Q[k-1])` from the previous symbol's Q rail
 and this symbol's negated I rail: eight hypotheses in all. Which pairing
-the loops end a preamble in is not fixed.
+the loops end a preamble in is not fixed (see IL2P's preamble under the
+K=7 code, below).
+
+Coherent BPSK (`psk::Mode::Bpsk`) has two rotations, half turns, so two
+demodulators. Its symbols carry one bit, so under the K=7 code the
+receiver cannot tell which of two successive bits begins a code symbol's
+pair: each rotation feeds two Viterbi decoders, the second paired one
+bit later (`Code::decoders`).
+
+A hypothesis only delivers frames after the existing protocol checks,
+including FCS. The daemon suppresses duplicate valid payloads through its
+existing frame emitter. Rejected hypotheses still contribute per-path
+failure observations, like AFSK diversity paths. This requires four PSK
+demodulators per configured PSK receive path, and for O-QPSK eight FEC and
+framing paths; real-time cost is measured by the performance gate.
+
+Exact configured tests cover QPSK and O-QPSK at 1600 and 16000 symbols/s,
+all four rotations, and 1024-float and single-IQ-sample input chunks.
+They require one exact payload and reject a frame with a corrupted FCS.
+A clean BPSK, QPSK and O-QPSK channel at 1600 symbols/s decodes every
+frame of every coding and framing, and a clean O-QPSK Viterbi IL2P
+channel at 1600 and 16000 symbols/s every frame from each start sample
+through a symbol. The coherent modes use no differential encoding; IL2P
+v0.6's differential maps are a modulation of their own, below.
 
 ### IL2P's preamble under the K=7 code
 
@@ -416,19 +442,32 @@ worse; O-QPSK 16000 +377, one case 1 frame worse; QPSK 1600 +19; QPSK
 clean O-QPSK Viterbi IL2P channel decodes every frame from every start
 sample at 1600 and 16000 symbols a second.
 
-A hypothesis only delivers frames after the existing protocol checks,
-including FCS. The daemon suppresses duplicate valid payloads through its
-existing frame emitter. Rejected hypotheses still contribute per-path
-failure observations, like AFSK diversity paths. This requires four PSK
-demodulators per configured PSK receive path, and for O-QPSK eight FEC and
-framing paths; real-time cost is measured by the performance gate.
+### IL2P v0.6 differential PSK (NinoTNC)
 
-Exact configured tests cover QPSK and O-QPSK at 1600 and 16000 symbols/s,
-all four rotations, and 1024-float and single-IQ-sample input chunks.
-They require one exact payload and reject a frame with a corrupted FCS.
-A clean O-QPSK Viterbi IL2P channel at 1600 symbols/s must decode every
-frame from each start sample through a symbol.
-No differential encoding or transmitter wire-format change is introduced.
+IL2P v0.6 defines PSK symbol maps that carry data in the change of
+carrier phase from one symbol to the next: for BPSK a 1 bit is no
+change and a 0 bit half a turn; its recommended preamble is 0 bits,
+the carrier reversed every symbol. NinoTNC's BPSK mode sends it at 1200
+symbols a second on a 1500 Hz carrier with RRC roll-off 0.9, as
+KK4HEJ's modem-test-snr tracks record it at 7200 samples a second.
+
+`channel::Modulation::Differential { map, symbol_rate, rrc_alpha }` is
+that modulation. `psk::differential::Encoder` turns data bits into the
+constellation symbols that carry their changes and the coherent PSK
+transmitter (`psk::tx::Tx` in the map's mode) shapes them;
+`framing::preamble` idles IL2P on it with zero octets.
+`channel::receive::Differential` runs the coherent demodulator in the
+map's mode (RRC, the preamble measurement, Costas, timing) and
+`psk::differential::Decoder` recovers the bits from the change between
+successive decisions, so whichever rotation the carrier loop locks at,
+one path decodes: no rotation hypotheses. The preamble measurement takes
+the carrier's phase from the decision samples raised to the
+constellation's order (squared for BPSK), within its ambiguity.
+
+The receiver has no AGC: the Costas and Gardner errors scale with the
+input level. On the BPSK tracks a level 6 dB lower or higher than
+recorded decodes 754 and 762 listed frames against 756, 12 dB lower
+711 and 12 dB higher 739.
 
 ### Viterbi decoder (optional FEC)
 
@@ -549,7 +588,7 @@ code serves here, operating on complex samples instead of real.
 
 - **RRC filter**: reuse `modem/src/g3ruh/rrc_filter.rs`, extend for
   complex samples or run two instances (I and Q independently).
-- **Timing recovery**: Gardner's (`psk::gardner`) for QPSK at 10 or more samples a symbol, the decision-directed Mueller–Muller loop otherwise.
+- **Timing recovery**: Gardner's (`psk::gardner`) for BPSK and QPSK at 4 or more samples a symbol, the decision-directed Mueller–Muller loop otherwise.
 - **Viterbi**: the GPU compute shader (`gpu/src/viterbi_scrambler.wgsl`)
   is the wrong trellis (scrambler, not convolutional code), but the
   dispatch structure applies. New shader for the K=7 convolutional code.

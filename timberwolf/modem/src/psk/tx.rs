@@ -50,6 +50,7 @@ impl Tx {
 
     pub fn mode(mut self, mode: Mode) -> Self {
         self.mode = mode;
+        self.constellation = mode.constellation();
         self.q_delay = Delay::new(mode.delay(self.samples_per_symbol as f32));
         self
     }
