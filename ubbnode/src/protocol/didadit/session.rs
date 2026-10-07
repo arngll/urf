@@ -266,6 +266,17 @@ impl DidaditSession {
         for frame_data in frames {
             match Block::decode(&frame_data) {
                 Ok(block) => self.process_block(&block),
+                Err(block::BlockError::CrcMismatch { .. })
+                    if self.role == Role::Receiver && self.state == State::Transferring =>
+                {
+                    if frame_data.first().and_then(|&b| BlockType::try_from(b).ok())
+                        == Some(BlockType::Fin)
+                    {
+                        let file_size = self.info.as_ref().map_or(0, |info| info.file_size);
+                        let req = block::encode_req(&self.missing(file_size));
+                        self.send_block(&req);
+                    }
+                }
                 Err(e) => {
                     self.actions.push(Action::Error(format!("block decode error: {e}")));
                 }
