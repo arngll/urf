@@ -485,13 +485,20 @@ PeerRej ==
                     delivered, up, last_consumed>>
     /\ UNCHANGED <<disconnect_requested, disc_owed, recall>>
 
-\* Peer sends RNR: enter_tx_busy.
+\* Peer sends RNR(nr): its N(R) is taken, as any S frame's is
+\* (on_s_frame; SDL C4.4b: RNR, V(A) <- N(R)), then enter_tx_busy.
+\* The model took none, which trace validation found (ukza-831.10).
 PeerSendsRnr ==
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
+    /\ \E nr \in 0..(Modulus - 1) :
+        /\ NrInWindow(nr, tx_low, tx_high)
+        /\ IF nr # tx_low
+           THEN TxAckUpTo(nr) /\ rejects' = 0
+           ELSE UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, rejects, reestablishes, acknowledged>>
     /\ flow_state' = SetTxBusy(flow_state)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
+    /\ UNCHANGED <<tx_high,
                     outbox_i, outbox_rr, outbox_other, outbox_polls,
                     recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, reject_vars,
@@ -499,7 +506,7 @@ PeerSendsRnr ==
                     peer_vs, peer_va, peer_sent,
                     decompress_buf, compression_losses, peer_in_batch,
                     delivered, up, last_consumed>>
-    /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes, acknowledged, recall>>
+    /\ UNCHANGED <<disconnect_requested, disc_owed, recall>>
 
 \* Peer polls: an RR or I command with P=1.  Answered at once with
 \* an RR (or RNR) response, F=1, at V(R) (answer_poll), which nothing

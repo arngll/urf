@@ -294,13 +294,17 @@ PeerAcks ==
                     link_state, retry_count,
                     peer_vs, our_ids, routing_vars, delivered_count>>
 
+\* RNR takes its N(R) as any S frame does (SDL C4.4b, on_s_frame).
 PeerSendsRnr ==
     /\ ~rt_active
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
+    /\ \E nr \in 0..(Modulus - 1) :
+        /\ NrInWindow(nr, tx_low, tx_high)
+        /\ tx_low' = nr
     /\ flow_state' = SetTxBusy(flow_state)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<send_vars, outbox_vars, recv_vars,
+    /\ UNCHANGED <<tx_high, outbox_vars, recv_vars,
                     window_size, reject_exception,
                     link_state, retry_count,
                     peer_vs, our_ids, routing_vars, delivered_count>>
