@@ -987,6 +987,42 @@ fn connected_t2_expired_sends_rr_when_ack_pending() {
     ));
 }
 
+/// An I frame filed in timer recovery is owed an acknowledgment as one
+/// filed in Connected is, and T2 sends it: SDL C4.5's LM-SEIZE confirm
+/// with acknowledge pending, and Linux's ax25_std_t2timer_expiry in any
+/// state.
+#[test]
+#[ignore = "ukza-831.96: T2 sends nothing in timer recovery"]
+fn t2_acknowledges_what_arrived_in_timer_recovery() {
+    let mut ctx = test_ctx();
+    let (link, _) = send(connected_link(&mut ctx), &mut ctx);
+    let (link, _) = link.handle(&mut ctx, Event::T1Expired);
+    let zero = Seq::zero(Modulus::Mod8);
+    let i_frame = Frame::command_i(
+        local_id(),
+        remote_id(),
+        zero,
+        zero,
+        Poll::NoPoll,
+        super::super::Pid::NoLayer3,
+        Bytes::from_static(b"data"),
+    );
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(i_frame));
+
+    let (link, effects) = link.handle(&mut ctx, Event::T2Expired);
+    assert!(matches!(link, Link::TimerRecovery(_)), "{link}");
+    assert_eq!(
+        effects.transmit,
+        [Frame::response_s(
+            remote_id(),
+            local_id(),
+            SupervisoryKind::Rr,
+            Seq::new(1, Modulus::Mod8).unwrap(),
+            Final::NotFinal,
+        )]
+    );
+}
+
 // --- Connected: T3 expired → enters TimerRecovery ---
 
 #[test]
