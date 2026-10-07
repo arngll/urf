@@ -61,6 +61,14 @@ impl ParityCheckMatrix {
     }
 }
 
+/// Soft values that are not one for each of a code's variable nodes.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("belief propagation needs {variables} soft values, not {soft_values}")]
+pub struct LengthMismatch {
+    pub variables: usize,
+    pub soft_values: usize,
+}
+
 /// Min-sum belief propagation LDPC decoder.
 ///
 /// Operates on LLR values: positive = bit more likely 0,
@@ -105,11 +113,23 @@ impl BpDecoder {
     /// Decode received LLR values.
     ///
     /// `channel_llr[i]` is the channel LLR for variable node i.
-    /// Returns hard-decision bits after `max_iter` iterations.
-    pub fn decode(&mut self, channel_llr: &[f32], max_iter: usize) -> Vec<bool> {
-        let n = self.h.num_vars;
-        assert_eq!(channel_llr.len(), n);
+    /// Returns hard-decision bits after `max_iter` iterations, or the
+    /// lengths when there is not one LLR for each variable node.
+    pub fn decode(
+        &mut self,
+        channel_llr: &[f32],
+        max_iter: usize,
+    ) -> Result<Vec<bool>, LengthMismatch> {
+        if channel_llr.len() != self.h.num_vars {
+            return Err(LengthMismatch {
+                variables: self.h.num_vars,
+                soft_values: channel_llr.len(),
+            });
+        }
+        Ok(self.decode_matched(channel_llr, max_iter))
+    }
 
+    fn decode_matched(&mut self, channel_llr: &[f32], max_iter: usize) -> Vec<bool> {
         // Initialize messages.
         self.c2v.fill(0.0);
 
@@ -258,7 +278,7 @@ mod tests {
             .collect();
 
         let mut decoder = BpDecoder::new(code);
-        let decoded = decoder.decode(&llr, 50);
+        let decoded = decoder.decode(&llr, 50).unwrap();
 
         // Convert bits back to bytes and check.
         let decoded_bytes: Vec<u8> = (0..code.n() / 8)
@@ -300,7 +320,7 @@ mod tests {
             .collect();
 
         let mut decoder = BpDecoder::new(code);
-        let decoded = decoder.decode(&llr, 100);
+        let decoded = decoder.decode(&llr, 100).unwrap();
 
         let decoded_bytes: Vec<u8> = (0..8)
             .map(|i| {

@@ -70,7 +70,7 @@ proptest! {
     ) {
         let sent = bits_msb_first(&encode(code, &data));
         let llrs: Vec<f32> = sent.iter().map(|&bit| if bit { -confidence } else { confidence }).collect();
-        prop_assert_eq!(BpDecoder::new(code).decode(&llrs, 20), sent);
+        prop_assert_eq!(BpDecoder::new(code).decode(&llrs, 20), Ok(sent));
     }
 
     #[test]
@@ -81,7 +81,7 @@ proptest! {
         }),
         iterations in 0..=20usize,
     ) {
-        prop_assert_eq!(BpDecoder::new(code).decode(&llrs, iterations).len(), code.n());
+        prop_assert_eq!(BpDecoder::new(code).decode(&llrs, iterations).map(|bits| bits.len()), Ok(code.n()));
     }
 
     #[test]

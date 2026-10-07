@@ -41,7 +41,7 @@ fn main() {
         let mut cpu_ok = true;
         for _ in 0..iterations {
             let mut dec = BpDecoder::new(code);
-            let decoded = dec.decode(&llr, max_iter);
+            let decoded = dec.decode(&llr, max_iter).expect("one LLR a variable");
             let decoded_bytes: Vec<u8> = (0..k_bytes)
                 .map(|i| {
                     let mut byte = 0u8;
