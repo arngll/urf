@@ -964,7 +964,7 @@ impl AprsConfig {
             objects: objects(block)?,
             weather: weather(block)?,
             gps: gps(block)?,
-            killed_objects: None,
+            killed_objects: text(block, "killed_objects")?.map(std::path::PathBuf::from),
         })
     }
 }

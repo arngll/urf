@@ -36,7 +36,7 @@ async fn dial(
     Ok(PacketClient::new(channel))
 }
 
-async fn run(config: Daemon) -> anyhow::Result<()> {
+async fn run(mut config: Daemon) -> anyhow::Result<()> {
     let mut sessions = dial(&config.engine)
         .await
         .with_context(|| format!("reaching the engine at {}", config.engine))?;
@@ -49,6 +49,11 @@ async fn run(config: Daemon) -> anyhow::Result<()> {
         .into_iter()
         .map(|p| p.name)
         .collect();
+    if let Some(path) = &config.aprs.killed_objects {
+        let killed = aprsd::killed::load(path)
+            .with_context(|| format!("reading killed objects from {}", path.display()))?;
+        config.aprs.objects.retain(|object| !killed.contains(object.name.as_str()));
+    }
     let engine = Engine::for_service(&config.aprs, &offered);
     tracing::info!(
         "APRS as {} on ports {:?} through {}",
@@ -82,6 +87,7 @@ async fn run(config: Daemon) -> anyhow::Result<()> {
         sessions,
         uplink.as_ref().map(|(_, (tx, _))| tx.clone()),
         weather,
+        config.aprs.killed_objects.clone(),
         cancel.child_token(),
     );
     if let Some(gps) = &config.aprs.gps {

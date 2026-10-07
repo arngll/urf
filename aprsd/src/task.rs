@@ -72,8 +72,14 @@ impl Handle {
 
     pub(crate) async fn kill_object(&self, name: String) -> Result<bool, Gone> {
         let (reply, rx) = oneshot::channel();
-        self.tx.send(Command::KillObject { name, reply }).await.map_err(|_| Gone)?;
-        rx.await.map_err(|_| Gone)
+        self.tx.send(Command::KillObject { name: name.clone(), reply }).await.map_err(|_| Gone)?;
+        let killed = rx.await.map_err(|_| Gone)?;
+        if let (true, Some(path)) = (killed, &self.killed)
+            && let Err(e) = aprsd::killed::record(path, &name)
+        {
+            tracing::warn!("object {name} killed, but not recorded in {}: {e}", path.display());
+        }
+        Ok(killed)
     }
 
     pub(crate) async fn fix(&self, fix: aprsd::gps::Fix) -> Result<(), Gone> {
@@ -102,12 +108,13 @@ pub(crate) fn spawn(
     sessions: PacketClient<Channel>,
     aprs_is_tx: Option<mpsc::Sender<String>>,
     weather: Option<WeatherClient<Channel>>,
+    killed: Option<std::path::PathBuf>,
     cancel: CancellationToken,
 ) -> Handle {
     let (tx, rx) = mpsc::channel(COMMANDS);
     let outlets = Outlets { sessions, aprs_is_tx, weather, mailbox: tx.clone() };
     tokio::spawn(run(engine, outlets, rx, cancel));
-    Handle { tx, killed: None }
+    Handle { tx, killed }
 }
 
 struct Outlets {

@@ -81,8 +81,10 @@ is an APRS object the station beacons, to APRS-IS and on its ports,
 from when it starts and then every `interval` (default `"30m"`): its
 name is 1 to 9 printable characters, and it needs a `position` and a
 `symbol`; `comment` is optional.  A sysop's `APRS OBJECT KILL NAME` at
-the node sends the object once as killed and beacons it no more, until
-aprsd starts again; the name is matched exactly, case and all.
+the node sends the object once as killed and beacons it no more; the
+name is matched exactly, case and all.  `killed_objects` names a file
+each kill is written to, one name a line, and an object it names stays
+killed when aprsd starts again; without it a kill lasts until then.
 `weather.address` is a weather server, `unix "/path"` or `url
 "http://host:port"`, speaking `proto/weather`; aprsd asks it for the
 conditions every `interval` (default `"30m"`) and beacons them, with

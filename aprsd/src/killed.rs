@@ -3,12 +3,19 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-pub fn load(_path: &Path) -> std::io::Result<HashSet<String>> {
-    todo!()
+pub fn load(path: &Path) -> std::io::Result<HashSet<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(text.lines().map(str::to_owned).collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(HashSet::new()),
+        Err(e) => Err(e),
+    }
 }
 
-pub fn record(_path: &Path, _name: &str) -> std::io::Result<()> {
-    todo!()
+pub fn record(path: &Path, name: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+    writeln!(file, "{name}")?;
+    file.sync_all()
 }
 
 #[cfg(test)]
