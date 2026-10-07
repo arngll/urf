@@ -22,6 +22,8 @@ use urf::store::schema::MESSAGE_SCHEMA;
 use urf::types::message;
 use urf::types::station;
 
+const BIDS_RECORDED: i64 = 1;
+
 // ---------------------------------------------------------------------------
 // Handle — the public API
 // ---------------------------------------------------------------------------
@@ -86,14 +88,24 @@ impl Handle {
         self.db.call(move |conn| {
             let tx = conn.unchecked_transaction()?;
             tx.execute(
-                "UPDATE message_headers SET bid = id || '_' || ?1 WHERE bid = '' OR bid IS NULL",
+                "INSERT OR IGNORE INTO msg_bids (bid, created) \
+                 SELECT id || '_' || ?1, created FROM message_headers \
+                 WHERE bid = '' OR bid IS NULL",
                 params![bbs],
             )?;
             tx.execute(
-                "INSERT OR IGNORE INTO msg_bids (bid, created) \
-                 SELECT bid, created FROM message_headers",
-                [],
+                "UPDATE message_headers SET bid = id || '_' || ?1 WHERE bid = '' OR bid IS NULL",
+                params![bbs],
             )?;
+            let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            if version < BIDS_RECORDED {
+                tx.execute(
+                    "INSERT OR IGNORE INTO msg_bids (bid, created) \
+                     SELECT bid, created FROM message_headers",
+                    [],
+                )?;
+                tx.execute_batch(&format!("PRAGMA user_version = {BIDS_RECORDED}"))?;
+            }
             tx.commit()
         })
     }
