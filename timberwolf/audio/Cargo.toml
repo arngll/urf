@@ -9,3 +9,11 @@ ringbuf = "0.4"
 thiserror = "2"
 tracing = "0.1"
 twmodem = { path = "../modem" }
+
+# loom stands in for std's atomics when the loom models run
+# (RUSTFLAGS='--cfg timberwolf_loom', tools/loom.sh).
+[target.'cfg(timberwolf_loom)'.dependencies]
+loom = "0.7.2"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(timberwolf_loom)"] }

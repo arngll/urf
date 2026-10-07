@@ -5,11 +5,18 @@
 //! `AudioInput`/`AudioOutput` traits.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
+
+// The output callback and the writer share when the device finishes
+// playing: loom's atomic when the loom models run.
+#[cfg(timberwolf_loom)]
+use loom::sync::atomic::AtomicU64;
+#[cfg(not(timberwolf_loom))]
+use std::sync::atomic::AtomicU64;
 
 use crate::backend::{
     AudioBackend, AudioInput, AudioOutput, BackendError, DeviceInfo, StreamConfig,
@@ -106,11 +113,9 @@ impl AudioBackend for CpalBackend {
         // The consumer lives in the cpal callback (real-time thread).
         let cons = Arc::new(std::sync::Mutex::new(cons));
         let cons_cb = Arc::clone(&cons);
-        let sounding = Arc::new(Sounding {
-            started: Instant::now(),
-            samples_per_sec: f64::from(config.sample_rate) * f64::from(config.channels),
-            until_nanos: AtomicU64::new(0),
-        });
+        let sounding = Arc::new(Sounding::new(
+            f64::from(config.sample_rate) * f64::from(config.channels),
+        ));
         let sounding_cb = Arc::clone(&sounding);
 
         let stream = device
@@ -118,10 +123,8 @@ impl AudioBackend for CpalBackend {
                 &stream_config,
                 move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
                     if let Ok(mut c) = cons_cb.try_lock() {
-                        let n = c.pop_slice(data);
-                        // Zero-fill any samples we couldn't provide.
-                        data[n..].fill(0.0);
-                        sounding_cb.took(n, info);
+                        let now = sounding_cb.started.elapsed();
+                        play(&mut *c, &sounding_cb, data, latency(info), now);
                     } else {
                         data.fill(0.0);
                     }
@@ -201,8 +204,68 @@ impl AudioOutput for CpalOutput {
     }
 
     fn unplayed(&self) -> Duration {
-        self.sounding.unplayed(self.prod.occupied_len())
+        remaining(&self.prod, &self.sounding, self.sounding.started.elapsed())
     }
+}
+
+/// The samples queued between the writer and the output callback.
+trait Queued {
+    /// How many samples are queued.
+    fn queued(&self) -> usize;
+}
+
+/// The output callback's end of the queue.
+trait Drain: Queued {
+    /// Move up to `out.len()` queued samples into `out`; how many moved.
+    fn drain(&mut self, out: &mut [f32]) -> usize;
+}
+
+impl Queued for ringbuf::HeapProd<f32> {
+    fn queued(&self) -> usize {
+        self.occupied_len()
+    }
+}
+
+impl Queued for ringbuf::HeapCons<f32> {
+    fn queued(&self) -> usize {
+        self.occupied_len()
+    }
+}
+
+impl Drain for ringbuf::HeapCons<f32> {
+    fn drain(&mut self, out: &mut [f32]) -> usize {
+        self.pop_slice(out)
+    }
+}
+
+/// The output callback's turn at `now`: fill the device's buffer `out`
+/// from `queue`, zero-filling what the queue lacks, and record when
+/// what the device took finishes playing.
+fn play(
+    queue: &mut impl Drain,
+    sounding: &Sounding,
+    out: &mut [f32],
+    latency: Duration,
+    now: Duration,
+) {
+    let taken = queue.drain(out);
+    out[taken..].fill(0.0);
+    sounding.took(taken, latency, now);
+}
+
+/// How long the writer's `queue` and the device take, from `now`, to
+/// finish playing.
+fn remaining(queue: &impl Queued, sounding: &Sounding, now: Duration) -> Duration {
+    sounding.unplayed(queue.queued(), now)
+}
+
+/// How far behind the callback the device plays what it is given.
+fn latency(info: &cpal::OutputCallbackInfo) -> Duration {
+    let stamp = info.timestamp();
+    stamp
+        .playback
+        .duration_since(&stamp.callback)
+        .unwrap_or_default()
 }
 
 /// How long an output takes to finish playing: the samples still
@@ -227,28 +290,30 @@ struct Sounding {
 }
 
 impl Sounding {
-    fn took(&self, samples: usize, info: &cpal::OutputCallbackInfo) {
+    fn new(samples_per_sec: f64) -> Self {
+        Self {
+            started: Instant::now(),
+            samples_per_sec,
+            until_nanos: AtomicU64::new(0),
+        }
+    }
+
+    /// The device took `samples` at `now`, to play `latency` later.
+    fn took(&self, samples: usize, latency: Duration, now: Duration) {
         if samples == 0 {
             return;
         }
-        let stamp = info.timestamp();
-        let latency = stamp
-            .playback
-            .duration_since(&stamp.callback)
-            .unwrap_or_default();
-        let until = self.started.elapsed()
-            + latency
-            + Duration::from_secs_f64(samples as f64 / self.samples_per_sec);
+        let until = now + latency + Duration::from_secs_f64(samples as f64 / self.samples_per_sec);
         self.until_nanos
             .store(until.as_nanos() as u64, Ordering::Relaxed);
     }
 
-    fn unplayed(&self, queued_samples: usize) -> Duration {
+    fn unplayed(&self, queued_samples: usize, now: Duration) -> Duration {
         unplayed(
             queued_samples,
             self.samples_per_sec,
             Duration::from_nanos(self.until_nanos.load(Ordering::Relaxed)),
-            self.started.elapsed(),
+            now,
         )
     }
 }
@@ -279,6 +344,9 @@ fn find_device(
         .find(|d| d.name().map(|n| n == id).unwrap_or(false))
         .ok_or_else(|| BackendError::DeviceNotFound(id.into()))
 }
+
+#[cfg(all(test, timberwolf_loom))]
+mod loom_models;
 
 #[cfg(test)]
 mod tests {
