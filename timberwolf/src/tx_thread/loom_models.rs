@@ -14,6 +14,10 @@ use loom::sync::atomic::AtomicUsize;
 use super::*;
 use crate::channel_access::Persistence;
 
+// Every thread the model checks runs on a thread of its own: loom 0.7
+// interleaves the model's main thread with the others only after its
+// first access, so a check made there misses interleavings.
+
 /// The radio as the air sees it: keyed or not, and how many times it
 /// has been keyed.  Keying publishes everything the TX thread did
 /// before it, as the transmitter going on the air would.
@@ -129,6 +133,13 @@ fn report(radio: &Radio, ptt_active: &Arc<AtomicBool>) -> loom::thread::JoinHand
     })
 }
 
+/// The TX thread, keying `transmitter` for one short frame.
+fn play(mut transmitter: Transmitter) -> crate::tx::TxResult {
+    loom::thread::spawn(move || transmitter.play(&[0.0; 4], "loom"))
+        .join()
+        .expect("the TX thread")
+}
+
 const FRAME: &[u8] = b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0loom";
 
 /// A frame for `modulation`, and where its answer arrives.
@@ -158,7 +169,7 @@ fn carrier_detect_is_muted_whenever_the_radio_is_keyed() {
         let dcd = Arc::new(AtomicBool::new(false));
         let ptt_active = Arc::new(AtomicBool::new(false));
         let reader = watch(&radio, &ptt_active);
-        let result = transmitter(&radio, &dcd, &ptt_active).play(&[0.0; 4], "loom");
+        let result = play(transmitter(&radio, &dcd, &ptt_active));
         reader.join().expect("the reader");
         assert_eq!(result, crate::tx::TxResult::Accepted);
     });
@@ -173,7 +184,7 @@ fn ptt_is_reported_on_only_while_the_radio_is_keyed() {
         let dcd = Arc::new(AtomicBool::new(false));
         let ptt_active = Arc::new(AtomicBool::new(false));
         let service = report(&radio, &ptt_active);
-        let result = transmitter(&radio, &dcd, &ptt_active).play(&[0.0; 4], "loom");
+        let result = play(transmitter(&radio, &dcd, &ptt_active));
         service.join().expect("the service");
         assert_eq!(result, crate::tx::TxResult::Accepted);
     });
@@ -196,17 +207,22 @@ fn the_radio_keys_once_per_burst_and_is_always_released() {
         drop(requests);
 
         let service = report(&radio, &ptt_active);
-        run_tx(
-            Transmitting {
-                channel_id: "loom".into(),
-                modulations: vec![ModulationConfig::Afsk1200(vec![])],
-                sample_rate: 48000,
-                tx_delay: None,
-                tx_tail: None,
-            },
-            transmitter(&radio, &dcd, &ptt_active),
-            queue,
-        );
+        let transmitter = transmitter(&radio, &dcd, &ptt_active);
+        loom::thread::spawn(move || {
+            run_tx(
+                Transmitting {
+                    channel_id: "loom".into(),
+                    modulations: vec![ModulationConfig::Afsk1200(vec![])],
+                    sample_rate: 48000,
+                    tx_delay: None,
+                    tx_tail: None,
+                },
+                transmitter,
+                queue,
+            );
+        })
+        .join()
+        .expect("the TX thread");
         service.join().expect("the service");
 
         assert_eq!(radio.keyings.load(Ordering::Relaxed), 1);
@@ -233,9 +249,16 @@ fn a_transmitter_deferring_to_a_carrier_keys_once_it_drops() {
             loom::thread::spawn(move || dcd.store(false, Ordering::Relaxed))
         };
         let mut transmitter = transmitter(&radio, &dcd, &ptt_active);
-        transmitter.wait_for_clear_channel();
-        assert!(!dcd.load(Ordering::Relaxed), "keyed over a carrier");
-        let result = transmitter.play(&[0.0; 4], "loom");
+        let result = {
+            let dcd = Arc::clone(&dcd);
+            loom::thread::spawn(move || {
+                transmitter.wait_for_clear_channel();
+                assert!(!dcd.load(Ordering::Relaxed), "keyed over a carrier");
+                transmitter.play(&[0.0; 4], "loom")
+            })
+        }
+        .join()
+        .expect("the TX thread");
         reader.join().expect("the reader");
         assert_eq!(result, crate::tx::TxResult::Accepted);
         assert_eq!(radio.keyings.load(Ordering::Relaxed), 1);

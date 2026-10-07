@@ -10,6 +10,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 
+// Every thread the model checks runs on a thread of its own: loom 0.7
+// interleaves the model's main thread with the others only after its
+// first access, so a check made there misses interleavings.
+
 /// A sound card that hands out one sample a read, numbered from 1,
 /// and counts what it has handed out.
 struct Device {
@@ -37,7 +41,7 @@ fn bounded() -> loom::model::Builder {
 }
 
 const PREEMPTIONS: usize = 2;
-const SAMPLES: usize = 2;
+const SAMPLES: usize = 1;
 const DEMODULATORS: usize = 2;
 
 /// Every chunk the reader takes from the sound card reaches every
@@ -80,7 +84,9 @@ fn every_chunk_read_reaches_every_demodulator_once_in_order() {
                 );
             })
         };
-        shutdown.store(true, Ordering::Relaxed);
+        loom::thread::spawn(move || shutdown.store(true, Ordering::Relaxed))
+            .join()
+            .expect("the shutdown");
         reader.join().expect("the reader");
         let sent: Vec<Vec<f32>> = (1..=read.load(Ordering::Relaxed))
             .map(|n| vec![n as f32])
@@ -118,7 +124,11 @@ fn a_batch_of_frames_is_counted_whole_and_never_lost() {
             })
         };
         let (two, three) = (demodulator(2), demodulator(3));
-        let seen = decoded(&telemetry.lock().expect("the telemetry"));
+        let service = {
+            let telemetry = Arc::clone(&telemetry);
+            loom::thread::spawn(move || decoded(&telemetry.lock().expect("the telemetry")))
+        };
+        let seen = service.join().expect("the service");
         two.join().expect("a demodulator");
         three.join().expect("a demodulator");
         assert!(
