@@ -239,9 +239,23 @@ station {
             locator: "FN20xx".into(),
             position: None,
             password_hash: crate::identity::Params::DEFAULT,
+            radio_hold: std::time::Duration::from_millis(20),
         }
     );
     assert_eq!(cfg.storage.sqlite_data_dir, std::path::Path::new("/var/lib/noded"));
+}
+
+#[test]
+#[ignore = "urf-a4o: radio_hold says how long radio output waits for more"]
+fn radio_output_waits_as_long_as_radio_hold_says_and_20ms_unless_it_says() {
+    let parsed = |line: &str| {
+        let doc: KdlDocument =
+            format!("station {{\n    id \"N7LEM\"\n    {line}\n}}\n").parse().unwrap();
+        parse_station_config(&doc).map(|cfg| cfg.station.radio_hold)
+    };
+    assert_eq!(parsed("").unwrap(), std::time::Duration::from_millis(20));
+    assert_eq!(parsed("radio_hold \"50ms\"").unwrap(), std::time::Duration::from_millis(50));
+    assert_eq!(parsed("radio_hold 0").unwrap(), std::time::Duration::ZERO);
 }
 
 #[test]

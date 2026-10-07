@@ -41,7 +41,11 @@ pub(crate) async fn handle_radio_session(machinery: session::mode::Machinery, an
 
     // Spawn TTY with radio network handle.
     let (sender, reader) = circuit.split();
-    let network = io::RadioNetworkHandle::new(sender.clone(), state.paclen.clone());
+    let network = io::RadioNetworkHandle::new(
+        sender.clone(),
+        state.paclen.clone(),
+        std::time::Duration::ZERO,
+    );
     let terminal = matches!(protocol, Protocol::Telnet | Protocol::Ssh);
     let echo = (terminal && !local_echo).then_some(tty::EchoPolicy::Character);
     let mode =

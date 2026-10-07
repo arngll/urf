@@ -8,7 +8,6 @@
 //! Rate 1/3 native (systematic + 2 parity), puncturable to 1/2.
 //! Provides ~2-3 dB coding gain over K=7 Viterbi at BER 10^-5.
 
-
 /// Constituent RSC encoder: K=4, feedback poly = 13₈, feedforward poly = 15₈.
 /// 8 states (3 memory elements).
 const NUM_STATES: usize = 8;

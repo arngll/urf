@@ -154,6 +154,7 @@ fn station_stanza() -> BoxedStrategy<cfg::StationConfig> {
             locator,
             position,
             password_hash,
+            radio_hold: std::time::Duration::from_millis(20),
         })
         .boxed()
 }

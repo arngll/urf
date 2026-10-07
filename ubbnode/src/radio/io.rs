@@ -26,7 +26,8 @@ pub(crate) struct RadioNetworkHandle {
 }
 
 impl RadioNetworkHandle {
-    pub(crate) fn new(sender: Sender, paclen: Paclen) -> Self {
+    pub(crate) fn new(sender: Sender, paclen: Paclen, hold: std::time::Duration) -> Self {
+        let _ = hold;
         Self { sender, paclen }
     }
 }
@@ -103,7 +104,7 @@ mod tests {
     async fn a_caller_taking_up_its_own_echo_stops_the_ttys_and_giving_it_up_restarts_it() {
         let (near, mut far) = pair(16);
         let (sender, reader) = near.split();
-        let network = RadioNetworkHandle::new(sender, Paclen::default());
+        let network = RadioNetworkHandle::new(sender, Paclen::default(), std::time::Duration::ZERO);
         let config = urf::tty::Config {
             echo: Some(urf::tty::EchoPolicy::Character),
             line_ending: urf::tty::LineEnding::CrLf,
@@ -137,11 +138,80 @@ mod tests {
         assert_eq!(hear_until(&mut far, b"two\r\n").await, b"loud\r\ntwo\r\n");
     }
 
+    async fn hear(far: &mut urf::circuit::Circuit) -> Received {
+        tokio::time::timeout(std::time::Duration::from_secs(3600), far.recv())
+            .await
+            .expect("the circuit hears something within the hour")
+            .expect("the circuit is up")
+    }
+
+    fn data(bytes: &'static [u8]) -> Received {
+        Received::Data(Bytes::from_static(bytes))
+    }
+
+    const HOLD: std::time::Duration = std::time::Duration::from_millis(20);
+
+    #[tokio::test(start_paused = true)]
+    #[ignore = "urf-a4o: radio output is held for more"]
+    async fn writes_within_the_hold_go_out_as_one_packet_when_it_ends() {
+        let (near, mut far) = pair(16);
+        let (sender, _reader) = near.split();
+        let mut handle = RadioNetworkHandle::new(sender, Paclen::default(), HOLD);
+        let began = tokio::time::Instant::now();
+        handle.write(b"hel").await;
+        handle.write(b"lo").await;
+        assert_eq!(hear(&mut far).await, data(b"hello"));
+        assert_eq!(began.elapsed(), HOLD);
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[ignore = "urf-a4o: radio output is held for more"]
+    async fn a_full_paclen_goes_at_once_and_the_rest_when_the_hold_ends() {
+        let (near, mut far) = pair(16);
+        let (sender, _reader) = near.split();
+        let paclen = Paclen::default();
+        paclen.set(std::num::NonZeroU16::new(4).unwrap());
+        let mut handle = RadioNetworkHandle::new(sender, paclen, HOLD);
+        let began = tokio::time::Instant::now();
+        handle.write(b"hello w").await;
+        assert_eq!(hear(&mut far).await, data(b"hell"));
+        assert_eq!(began.elapsed(), std::time::Duration::ZERO);
+        assert_eq!(hear(&mut far).await, data(b"o w"));
+        assert_eq!(began.elapsed(), HOLD);
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[ignore = "urf-a4o: radio output is held for more"]
+    async fn a_flush_sends_what_is_held_at_once() {
+        let (near, mut far) = pair(16);
+        let (sender, _reader) = near.split();
+        let mut handle = RadioNetworkHandle::new(sender, Paclen::default(), HOLD);
+        let began = tokio::time::Instant::now();
+        handle.write(b"prompt> ").await;
+        handle.flush().await;
+        assert_eq!(hear(&mut far).await, data(b"prompt> "));
+        assert_eq!(began.elapsed(), std::time::Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[ignore = "urf-a4o: radio output is held for more"]
+    async fn a_switch_of_mode_sends_what_is_held_ahead_of_it() {
+        let (near, mut far) = pair(16);
+        let (sender, _reader) = near.split();
+        let mut handle = RadioNetworkHandle::new(sender, Paclen::default(), HOLD);
+        handle.write(b"go\r").await;
+        handle.write(b"ahead\r").await;
+        handle.set_mode(urf::tty::Mode::Raw).await;
+        assert_eq!(hear(&mut far).await, data(b"go\rahead\r"));
+        assert_eq!(hear(&mut far).await, Received::Terminal(urf::circuit::Terminal::Binary(true)));
+    }
+
     #[tokio::test]
     async fn a_switch_of_mode_tells_the_circuit_whether_it_carries_binary() {
         let (near, mut far) = pair(16);
         let (sender, _reader) = near.split();
-        let mut handle = RadioNetworkHandle::new(sender, Paclen::default());
+        let mut handle =
+            RadioNetworkHandle::new(sender, Paclen::default(), std::time::Duration::ZERO);
         handle.set_mode(urf::tty::Mode::Raw).await;
         handle.set_mode(urf::tty::Mode::Cooked).await;
         assert_eq!(far.recv().await, Ok(Received::Terminal(urf::circuit::Terminal::Binary(true))));
@@ -154,7 +224,7 @@ mod tests {
         let (sender, _reader) = near.split();
         let paclen = Paclen::default();
         paclen.set(std::num::NonZeroU16::new(4).unwrap());
-        let mut handle = RadioNetworkHandle::new(sender, paclen);
+        let mut handle = RadioNetworkHandle::new(sender, paclen, std::time::Duration::ZERO);
         handle.write(b"hello world").await;
         let mut pieces = Vec::new();
         for _ in 0..3 {
@@ -170,7 +240,8 @@ mod tests {
     async fn without_a_paclen_a_write_goes_out_whole() {
         let (near, mut far) = pair(16);
         let (sender, _reader) = near.split();
-        let mut handle = RadioNetworkHandle::new(sender, Paclen::default());
+        let mut handle =
+            RadioNetworkHandle::new(sender, Paclen::default(), std::time::Duration::ZERO);
         handle.write(b"hello world").await;
         assert!(
             matches!(far.recv().await, Ok(Received::Data(data)) if &data[..] == b"hello world")
@@ -183,7 +254,7 @@ mod tests {
         let (sender, _reader) = near.split();
         let paclen = Paclen::default();
         paclen.set(std::num::NonZeroU16::new(4).unwrap());
-        let mut handle = RadioNetworkHandle::new(sender, paclen);
+        let mut handle = RadioNetworkHandle::new(sender, paclen, std::time::Duration::ZERO);
         far.disconnect();
         handle.write(b"hello world").await;
         assert_eq!(far.recv().await, Ok(Received::Closed(Close::normal())));
@@ -200,7 +271,7 @@ mod tests {
             line_ending: urf::tty::LineEnding::Cr,
             mode: urf::tty::Mode::Cooked,
         };
-        let network = RadioNetworkHandle::new(sender, Paclen::default());
+        let network = RadioNetworkHandle::new(sender, Paclen::default(), std::time::Duration::ZERO);
         let (_tty_reader, tty_writer, _feed) = urf::tty::spawn(config, network);
         let loss = Loss { reason: LossReason::Reassembly, detail: String::new() };
         script.send(Ok(Received::Lost(loss))).await.unwrap();
