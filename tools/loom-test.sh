@@ -1,11 +1,12 @@
 #!/bin/sh
 # loom-test.sh — specification for tools/loom.sh: a tools/test.sh that
-# exits nonzero with no report blocks, and says so, and a clean report
-# of the listed models passes.  It runs this repo's loom.sh and
-# inventory.jq on a fixture crate with one loom model, listed in the
-# fixture's loom.json, beside a tools/test.sh that prints $REPORT and
-# exits $STATUS; then with a fixture that does not build, so the
-# listing fails.
+# exits nonzero with no report blocks, and says so, a clean report of
+# the listed models passes, and a crate is built with the cfgs
+# loom.json lists for it.  It runs this repo's loom.sh and inventory.jq
+# on a fixture crate with one loom model, listed in the fixture's
+# loom.json under a cfg the model needs, beside a tools/test.sh that
+# prints $REPORT and exits $STATUS; then with a fixture that does not
+# build, so the listing fails.
 # Emits JSON; exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 
@@ -17,7 +18,8 @@ mkdir -p "$fixture/src" "$fixture/tools"
 cp tools/loom.sh tools/inventory.jq "$fixture/tools/"
 printf '#!/bin/sh\nprintf %%s "$REPORT"\nexit "$STATUS"\n' >"$fixture/tools/test.sh"
 chmod +x "$fixture/tools/test.sh"
-echo '["fixture model::loom_models::holds"]' >"$fixture/tools/loom.json"
+echo '{"fixture": {"cfg": ["fixture_loom"],
+  "models": ["fixture model::loom_models::holds"]}}' >"$fixture/tools/loom.json"
 cat >"$fixture/Cargo.toml" <<'EOF'
 [package]
 name = "fixture"
@@ -28,6 +30,7 @@ edition = "2021"
 EOF
 cat >"$fixture/src/lib.rs" <<'EOF'
 mod model {
+    #[cfg(fixture_loom)]
     mod loom_models {
         #[test]
         fn holds() {}
@@ -50,14 +53,16 @@ unlisted=$(run 0 '{"errors": [], "blocked": false, "nextest": {"status": 0},
 
 report=$(jq -nc --argjson silent "$silent" --argjson clean "$clean" \
   --argjson unlisted "$unlisted" '
-  def outcome: {status, blocked: .report.blocked, error: .report.error,
+  def outcome: {status, blocked: .report.blocked, error: .report.crates.fixture.error,
                 inventory: .report.inventory};
   [
     {name: "a test.sh that exits nonzero with no report blocks",
      got: ($silent | outcome),
      want: {status: 2, blocked: true,
-            error: "tools/test.sh exited 1 with no report", inventory: null}},
-    {name: "a clean report of the listed models passes",
+            error: "tools/test.sh exited 1 with no report",
+            inventory: {blocked: true, listed: 1, missing: [], unlisted: [],
+                        failed: ["fixture model::loom_models::holds"]}}},
+    {name: "a clean report of the listed models, built with their cfg, passes",
      got: ($clean | outcome),
      want: {status: 0, blocked: false, error: null,
             inventory: {blocked: false, listed: 1, missing: [],

@@ -7,7 +7,7 @@ use std::process::Command;
 fn run(mode: &str) -> Vec<u8> {
     let output = Command::new("sh")
         .args([
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/channel.sh"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/channel.sh"),
             mode,
         ])
         .output()

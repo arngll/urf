@@ -1,8 +1,9 @@
 #!/bin/sh
 # tla-test.sh — specification for the TLA+ gate in tla.jq: how TLC's
 # output reads as a result, and how the manifest, the recorded results
-# and the files on disk decide the gate.  Each case states the exact
-# result.  Emits JSON; exit 0 = every case holds, exit 2 = blocked.
+# and the files on disk decide the gate, across every project's
+# docs/<project>/formal and narrowed to a model.  Each case states the
+# exact result.  Emits JSON; exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 
 report=$(jq -nc -L tools '
@@ -19,7 +20,7 @@ report=$(jq -nc -L tools '
            "Model checking completed. No error has been found.",
            "172584 states generated, 151776 distinct states found, 0 states left on queue.",
            "The depth of the complete state graph search is 3."]
-          | lines | parse(0),
+          | lines | parse(0; []),
      want: {tlc: "2.19", outcome: "holds", invariant: null,
             generated: 172584, distinct: 151776, depth: 3}},
 
@@ -29,33 +30,59 @@ report=$(jq -nc -L tools '
            "Error: The behavior up to this point is:",
            "499841 states generated, 139830 distinct states found, 85539 states left on queue.",
            "The depth of the complete state graph search is 13."]
-          | lines | parse(12),
+          | lines | parse(12; []),
      want: {tlc: "2.19", outcome: "violates", invariant: "DeliveredInOrder",
             generated: 499841, distinct: 139830, depth: 13}},
 
     {name: "an action property violation names the property",
      got: ["TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)",
-           "Error: Action property HBitsAreNeverCleared is violated.",
+           "Error: Action property NothingAfterFq is violated.",
            "Error: The behavior up to this point is:",
-           "30 states generated, 12 distinct states found, 4 states left on queue.",
+           "2 states generated, 2 distinct states found, 0 states left on queue.",
            "The depth of the complete state graph search is 2."]
-          | lines | parse(12),
-     want: {tlc: "2.19", outcome: "violates", invariant: "HBitsAreNeverCleared",
-            generated: 30, distinct: 12, depth: 2}},
+          | lines | parse(13; ["Grows", "NothingAfterFq"]),
+     want: {tlc: "2.19", outcome: "violates", invariant: "NothingAfterFq",
+            generated: 2, distinct: 2, depth: 2}},
 
-    {name: "a violated temporal property is a violation",
+    {name: "a violated temporal property is named when the config checks only it",
      got: ["TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)",
            "Error: Temporal properties were violated.",
            "20 states generated, 10 distinct states found, 0 states left on queue."]
-          | lines | parse(13),
+          | lines | parse(13; ["EverySessionEnds"]),
+     want: {tlc: "2.19", outcome: "violates", invariant: "EverySessionEnds",
+            generated: 20, distinct: 10, depth: null}},
+
+    {name: "a violated temporal property among several is not named",
+     got: ["TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)",
+           "Error: Temporal properties were violated.",
+           "20 states generated, 10 distinct states found, 0 states left on queue."]
+          | lines | parse(13; ["EverySessionEnds", "EveryQueuedMessageSettles"]),
      want: {tlc: "2.19", outcome: "violates", invariant: "temporal properties",
             generated: 20, distinct: 10, depth: null}},
 
     {name: "anything else is an error",
      got: ["TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)",
-           "Error: Missing input TLA+ module."] | lines | parse(1),
+           "Error: Missing input TLA+ module."] | lines | parse(1; []),
      want: {tlc: "2.19", outcome: "error", invariant: null,
             generated: null, distinct: null, depth: null}},
+
+    {name: "a config names its properties",
+     got: ["\\* SPDX-License-Identifier: ISC",
+           "CONSTANTS",
+           "    Batch = 2",
+           "SPECIFICATION Spec",
+           "INVARIANTS",
+           "    TypeOK",
+           "PROPERTIES",
+           "    EverySessionEnds \\* the hang-up",
+           "    EveryQueuedMessageSettles",
+           "PROPERTY NothingAfterFq",
+           "CHECK_DEADLOCK FALSE"] | lines | properties,
+     want: ["EverySessionEnds", "EveryQueuedMessageSettles", "NothingAfterFq"]},
+
+    {name: "a config with no properties names none",
+     got: ["SPECIFICATION Spec", "INVARIANT TypeOK"] | lines | properties,
+     want: []},
 
     {name: "a current result with its expected outcome passes",
      got: check({"a.cfg": holds}; {"a.cfg": result("holds")}; disk),
@@ -71,6 +98,14 @@ report=$(jq -nc -L tools '
        {config: "b.cfg", problem: "unexpected",
         expected: {outcome: "violates", invariant: "P"},
         got: {outcome: "violates", invariant: "Q"}}]}},
+
+    {name: "an expected temporal violation must name the expected property",
+     got: check({"a.cfg": {spec: "s", expect: "violates", invariant: "EverySessionEnds"}};
+                {"a.cfg": (result("violates") | .invariant = "temporal properties")}; disk),
+     want: {blocked: true, configs: 1, problems: [
+       {config: "a.cfg", problem: "unexpected",
+        expected: {outcome: "violates", invariant: "EverySessionEnds"},
+        got: {outcome: "violates", invariant: "temporal properties"}}]}},
 
     {name: "a model that stops catching its seeded bug blocks",
      got: check({"a.cfg": {spec: "s", expect: "violates", invariant: "P"}};
@@ -102,7 +137,41 @@ report=$(jq -nc -L tools '
      want: {blocked: true, configs: 1, problems: [
        {config: "a.cfg", problem: "unexpected",
         expected: {outcome: "holds", invariant: null},
-        got: {outcome: "error", invariant: null}}]}}
+        got: {outcome: "error", invariant: null}}]}},
+
+    {name: "no configs at all pass",
+     got: check({}; {}; {}),
+     want: {blocked: false, configs: 0, problems: []}},
+
+    {name: "every formal directory is checked, its problems named by path",
+     got: check_all([
+       {dir: "docs/a/formal", manifest: {"x.cfg": holds}, results: {"x.cfg": result("holds")},
+        disk: {"x.cfg": {tla: "t1", cfg: "c1"}}},
+       {dir: "docs/b/formal", manifest: {"x.cfg": holds}, results: {},
+        disk: {"x.cfg": {tla: "t1", cfg: "c1"}}}]),
+     want: {blocked: true, configs: 2, problems: [
+       {config: "docs/b/formal/x.cfg", problem: "no result", expected: null, got: null}]}},
+
+    {name: "no formal directories pass",
+     got: check_all([]),
+     want: {blocked: false, configs: 0, problems: []}},
+
+    {name: "a model narrows to its configs, listed or named after it",
+     got: {dir: "d",
+           manifest: {"m.cfg": {spec: "m", expect: "holds"},
+                      "m_bug.cfg": {spec: "m", expect: "violates", invariant: "P"},
+                      "m_other.cfg": {spec: "other", expect: "holds"},
+                      "n.cfg": {spec: "n", expect: "holds"}},
+           results: {},
+           disk: {"m.cfg": {}, "m_bug.cfg": {}, "m_other.cfg": {}, "m_new.cfg": {},
+                  "n.cfg": {}, "mx.cfg": {}}}
+          | narrow(["m"]) | {manifest: (.manifest | keys), disk: (.disk | keys)},
+     want: {manifest: ["m.cfg", "m_bug.cfg"], disk: ["m.cfg", "m_bug.cfg", "m_new.cfg"]}},
+
+    {name: "no model narrows to nothing",
+     got: {dir: "d", manifest: {"m.cfg": holds}, results: {}, disk: {"m.cfg": {}}} | narrow([])
+          | {manifest: (.manifest | keys), disk: (.disk | keys)},
+     want: {manifest: ["m.cfg"], disk: ["m.cfg"]}}
   ]
   | map(select(.got != .want) | {name, got, want}) as $failures
   | {cases: length, failed: ($failures | length), failures: $failures,

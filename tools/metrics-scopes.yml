@@ -1,10 +1,14 @@
-# metrics-scopes.yml — the ast-grep rules whose matches metrics.sh
-# reads beside rust-stats-generator's report of the tree.  The analyzer
-# reports a file's functions in source order without their lines, so
-# `function` names each one where it stands; `trait-impl` gives the
-# Self type the analyzer leaves out of a trait impl's functions, and the
-# `test-*` rules find the test code whose functions and clones the
-# snapshot leaves out.
+# metrics-scopes.yml — the ast-grep rules whose matches tools/metrics.sh
+# reads beside rust-stats-generator's report of the workspace.
+#
+# The analyzer reports a file's functions in source order without their
+# lines or enclosing scopes, so `function` names each one where it
+# stands, and `module`, `trait`, `impl` and `trait_impl` give the
+# scopes that qualify it (their rule ids are the words of its key, as in
+# `module tests::impl Show for A`).  The `test-*` rules find the test
+# code whose functions and clones the snapshot counts apart from the
+# code that ships, and `source` gives the text of every file, whose
+# lines the analyzer numbers in its clone pairs.
 id: function
 language: Rust
 rule:
@@ -17,6 +21,46 @@ rule:
   has:
     field: name
     pattern: $NAME
+---
+id: module
+language: Rust
+rule:
+  kind: mod_item
+  has:
+    field: name
+    pattern: $NAME
+---
+id: trait
+language: Rust
+rule:
+  kind: trait_item
+  has:
+    field: name
+    pattern: $NAME
+---
+id: impl
+language: Rust
+rule:
+  kind: impl_item
+  has:
+    field: type
+    pattern: $SELF
+  not:
+    has:
+      field: trait
+      pattern: $TRAIT
+---
+id: trait_impl
+language: Rust
+rule:
+  kind: impl_item
+  all:
+    - has:
+        field: type
+        pattern: $SELF
+    - has:
+        field: trait
+        pattern: $TRAIT
 ---
 # An item under #[cfg(test)], #[cfg(kani)] or #[cfg(all(test, ...))].
 # Doc comments and other attributes may sit between the attribute and
@@ -39,8 +83,43 @@ rule:
           - kind: line_comment
           - kind: block_comment
 ---
-# A module under such an attribute whose body is a file of its own,
-# name.rs beside the declaring module.
+# The attribute that opens a test item: with the item's first line, the
+# header that a clone may not run across.
+id: test-attribute
+language: Rust
+rule:
+  kind: attribute_item
+  regex: '^#\[cfg\((test|kani|all\(test, [a-z_]+\))\)\]$'
+  precedes:
+    any:
+      - kind: mod_item
+      - kind: function_item
+      - kind: impl_item
+      - kind: const_item
+    stopBy:
+      not:
+        any:
+          - kind: attribute_item
+          - kind: line_comment
+          - kind: block_comment
+---
+# A #[test] function, in a test module or not.
+id: test-function
+language: Rust
+rule:
+  kind: function_item
+  follows:
+    kind: attribute_item
+    regex: '^#\[test\]$'
+    stopBy:
+      not:
+        any:
+          - kind: attribute_item
+          - kind: line_comment
+          - kind: block_comment
+---
+# A test module whose body is a file of its own: name.rs or name/mod.rs
+# beside the declaring module, and the modules under it.
 id: test-module-file
 language: Rust
 rule:
@@ -69,23 +148,28 @@ rule:
   kind: inner_attribute_item
   regex: '^#!\[cfg\(test\)\]$'
 ---
-# The text of every file, whose lines the analyzer counts in its clone
-# pairs.
 id: source
 language: Rust
 rule:
   kind: source_file
 ---
-# An impl of a trait: its Self type is part of the key of each function
-# in it.
-id: trait-impl
+# An item under a #[cfg(...)]: the attribute tells apart the variants
+# of a function that one configuration or another compiles.
+id: cfg
 language: Rust
 rule:
-  kind: impl_item
-  all:
-    - has:
-        field: type
-        pattern: $SELF
-    - has:
-        field: trait
-        pattern: $TRAIT
+  any:
+    - kind: function_item
+    - kind: function_signature_item
+    - kind: impl_item
+    - kind: mod_item
+    - kind: trait_item
+  follows:
+    kind: attribute_item
+    pattern: '#[cfg($$$C)]'
+    stopBy:
+      not:
+        any:
+          - kind: attribute_item
+          - kind: line_comment
+          - kind: block_comment

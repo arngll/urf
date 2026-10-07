@@ -29,7 +29,7 @@ fn set_case(data: &mut Value, case: &str, minimum: u64, sigma: f64, decoded: Val
 fn report(data: Value) -> (Option<i32>, Value) {
     let mut child = Command::new("sh")
         .args([
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/channel.sh"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/channel.sh"),
             "--compare",
         ])
         .stdin(Stdio::piped())

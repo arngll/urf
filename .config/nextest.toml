@@ -1,0 +1,32 @@
+# The workspace's nextest configuration; nextest reads only this one,
+# at the workspace root.  The union of what packetd, sessiond and
+# timberwolf each configured in their own repositories.
+
+[profile.default]
+# A red run reports every test, not only those before the first
+# failure; tools/test-test.sh specifies it.
+fail-fast = false
+# A hung test is terminated and named rather than holding the run
+# forever (sessiond); tools/test-test.sh specifies it.
+slow-timeout = { period = "60s", terminate-after = 60 }
+
+# How many of packetd's tests that stand stations up -- a real LinBPQ,
+# or three or four daemons on one ether -- run at once.
+#
+# Not for the CPU: it is the ports.  Each of these tests takes five to
+# seven of them from `free_ports`, which can only probe a port and let
+# it go again -- the process that binds it is a child spawned
+# afterwards -- so every port has a window in which anything else on
+# the machine can take it first.  Four at a time keeps the suite quick
+# and the window narrow (ukza-7fy.29).  The hazard belongs to
+# `free_ports`, so the filter is every packetd integration test: one
+# added later is covered without anyone remembering to add it.
+# nextest rejects a filter naming no package; tools/test-test.sh, which
+# runs this file on a fixture, renames packetd to the fixture.
+
+[test-groups]
+stations = { max-threads = 4 }
+
+[[profile.default.overrides]]
+filter = 'package(packetd) and kind(test)'
+test-group = 'stations'

@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: ISC
 
-use std::process::Command;
+//! The workspace coverage gate, tools/coverage.sh, in the modes that run
+//! no tests: its self-test, a comparison of two snapshots, and its
+//! refusal to ratchet a narrowed run.
+
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+const TOOLS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools");
 
 #[test]
-fn coverage_ratchet_uses_exact_counts_and_complete_workspace_scope() {
-    let output = Command::new("jq")
-        .args(["-n", "-L", "tools", "-f", "tools/coverage-tests.jq"])
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
+fn coverage_self_test_holds() {
+    let output = Command::new("sh")
+        .arg(format!("{TOOLS}/coverage-test.sh"))
         .output()
         .unwrap();
     assert!(
@@ -16,28 +22,24 @@ fn coverage_ratchet_uses_exact_counts_and_complete_workspace_scope() {
         String::from_utf8_lossy(&output.stderr)
     );
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["passed"], 24);
+    assert_eq!(report["failed"], 0);
     assert_eq!(report["failures"], serde_json::json!([]));
     assert_eq!(report["blocked"], false);
 }
 
 #[test]
 fn coverage_command_compares_snapshots_without_running_tests() {
-    use std::io::Write;
-    use std::process::Stdio;
     let snapshot = serde_json::json!({
-        "schema":1,"scope":"workspace-cpu","excluded":["gpu"],
-        "sources":["src/a.rs"],"files":{"src/a.rs":{"covered":80,"count":100}}
+        "schema": 2, "lines": [80, 100],
+        "files": {"timberwolf/modem/src/a.rs": {"lines": [80, 100]}}
     });
     for (covered, blocked) in [(80, false), (79, true)] {
         let mut current = snapshot.clone();
-        current["files"]["src/a.rs"]["covered"] = serde_json::json!(covered);
-        let input = serde_json::json!({"baseline":snapshot,"current":current});
+        current["lines"] = serde_json::json!([covered, 100]);
+        current["files"]["timberwolf/modem/src/a.rs"]["lines"] = serde_json::json!([covered, 100]);
+        let input = serde_json::json!({"baseline": snapshot, "current": current});
         let mut child = Command::new("sh")
-            .args([
-                concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/coverage.sh"),
-                "--compare",
-            ])
+            .args([format!("{TOOLS}/coverage.sh"), "--compare".to_string()])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -67,10 +69,10 @@ fn coverage_ratchet_rejects_filtered_measurements_before_collection() {
     for mode in ["--check", "--rebaseline"] {
         let output = Command::new("sh")
             .args([
-                concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/coverage.sh"),
-                mode,
-                "-p",
-                "twmodem",
+                format!("{TOOLS}/coverage.sh"),
+                mode.to_string(),
+                "-p".to_string(),
+                "twmodem".to_string(),
             ])
             .output()
             .unwrap();
@@ -79,27 +81,8 @@ fn coverage_ratchet_rejects_filtered_measurements_before_collection() {
         assert_eq!(
             report,
             serde_json::json!({
-                "blocked":true,"error":"ratchet requires complete workspace scope"
+                "blocked": true, "error": "ratchet requires complete workspace scope"
             })
         );
     }
-}
-
-#[test]
-fn coverage_report_separates_gpu_and_rejects_missing_sources() {
-    let output = Command::new("jq")
-        .args(["-n", "-L", "tools", "-f", "tools/coverage-report-tests.jq"])
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["passed"], 10);
-    assert_eq!(report["failures"], serde_json::json!([]));
-    assert_eq!(report["blocked"], false);
 }

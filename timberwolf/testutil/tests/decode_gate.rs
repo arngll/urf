@@ -19,7 +19,7 @@ fn input() -> Value {
 }
 
 fn compare(input: Value, status: i32, violations: Value) -> Value {
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/decode.sh");
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/decode.sh");
     let mut child = Command::new("sh")
         .args([script, "--compare"])
         .stdin(Stdio::piped())

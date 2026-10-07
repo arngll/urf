@@ -1,32 +1,66 @@
 #!/bin/sh
-# kani.sh — run every Kani proof harness in the protocol crate
+# kani.sh — run every Kani proof harness in the workspace
 # (`#[cfg(kani)] mod proofs` beside the code it proves) and report
-# each one.  The harnesses that ran are held to tools/kani.json through
-# tools/inventory.jq: one deleted, renamed or failing blocks, and so
-# does a new one until it is listed.  Emits JSON, with the comparison
-# under `inventory`; exit 0 = every listed harness verified, exit 2 =
-# blocked.
+# each one.  tools/kani.json lists the harnesses by crate:
+#
+#   {"protocol": ["seq::proofs::advancing_is_modular_addition", ...]}
+#
+# Kani runs on every crate kani.json names and every crate whose
+# src/ holds a `cfg(kani)`, or on the crates `-p CRATE` (repeatable)
+# names.  The harnesses that ran, named "CRATE HARNESS", are held to
+# kani.json through tools/inventory.jq: one deleted, renamed or failing
+# blocks, and so does a new one until it is listed.  Emits JSON, with
+# the comparison under `inventory`; exit 0 = every listed harness
+# verified, exit 2 = blocked, exit 1 = the tool failed.
 cd "$(dirname "$0")/.." || exit 1
 
-log=$(mktemp)
-trap 'rm -f "$log"' EXIT
+usage() {
+  jq -nc --arg e "$1" '{blocked: true, error: "\($e); usage: tools/kani.sh [-p CRATE ...]"}'
+  exit 2
+}
 
-cargo kani -p protocol >"$log" 2>&1
-status=$?
+listed=tools/kani.json
+crates=
+while [ $# -gt 0 ]; do
+  case $1 in
+    -p) [ $# -ge 2 ] || usage "-p needs a crate"; crates="$crates $2"; shift 2 ;;
+    *) usage "unknown argument $1" ;;
+  esac
+done
 
-jq -R -s -c -L tools --argjson status "$status" --slurpfile listed tools/kani.json '
+scratch=$(mktemp -d) || exit 1
+trap 'rm -rf "$scratch"' EXIT
+
+if [ -z "$crates" ]; then
+  cargo metadata --no-deps --format-version 1 >"$scratch/metadata" 2>"$scratch/error" || {
+    jq -nc --rawfile e "$scratch/error" '{blocked: true, error: ($e | .[-2000:])}'; exit 1; }
+  proving=$(jq -r '.packages[] | "\(.name) \(.manifest_path | rtrimstr("Cargo.toml"))src"' \
+    "$scratch/metadata" | while read -r name src; do
+      rg -q --glob '*.rs' 'cfg\(kani\)' "$src" 2>/dev/null && echo "$name"
+    done)
+  crates=$( { jq -r 'keys[]' "$listed"; printf '%s\n' $proving; } | sort -u)
+fi
+
+for crate in $crates; do
+  cargo kani -p "$crate" >"$scratch/log" 2>&1
+  status=$?
+  jq -R -s -c --arg crate "$crate" --argjson status "$status" '
+    split("\n") as $lines
+    | [$lines[] | capture("^Checking harness (?<name>\\S+)\\.\\.\\.$")? | .name] as $names
+    | [$lines[] | capture("^VERIFICATION:- (?<result>\\S+)$")? | .result] as $results
+    | {crate: $crate, status: $status,
+       harnesses: [range(0; $names | length) as $i
+                   | {name: $names[$i], verified: ($results[$i] == "SUCCESSFUL")}],
+       error: (if $status != 0 and ($names | length) == 0
+               then $lines | map(select(test("^error"))) | .[:10] | join("\n")
+               else null end)}' "$scratch/log" || exit 1
+done | jq -s -c -L tools --slurpfile listed "$listed" --arg crates "$crates" '
   include "inventory";
-  split("\n") as $lines
-  | [range(0; $lines | length) as $i
-     | $lines[$i] | capture("^Checking harness (?<name>\\S+)\\.\\.\\.$")?
-     | .name] as $names
-  | [$lines[] | capture("^VERIFICATION:- (?<result>\\S+)$")? | .result] as $results
-  | {harnesses: [range(0; $names | length) as $i
-                 | {name: $names[$i], verified: ($results[$i] == "SUCCESSFUL")}],
-     status: $status,
-     error: (if $status != 0 and ($names | length) == 0
-             then $lines | map(select(test("^error"))) | .[:10] | join("\n")
-             else null end)}
-  | .inventory = compare($listed[0]; [.harnesses[] | {name, ok: .verified}])
-  | .blocked = (.status != 0 or .inventory.blocked)
-  | ., if .blocked then "" | halt_error(2) else empty end' "$log"
+  ($crates | split("\\s+"; null) | map(select(length > 0))) as $in
+  | {crates: map({key: .crate, value: {status, error}}) | from_entries,
+     harnesses: [.[] | .crate as $c | .harnesses[] | {crate: $c, name, verified}]}
+  | .inventory = compare([$listed[0] | to_entries[] | select(.key | IN($in[]))
+                          | .key as $c | .value[] | "\($c) \(.)"];
+                         [.harnesses[] | {name: "\(.crate) \(.name)", ok: .verified}])
+  | .blocked = (any(.crates[]; .status != 0) or .inventory.blocked)
+  | ., if .blocked then "" | halt_error(2) else empty end'

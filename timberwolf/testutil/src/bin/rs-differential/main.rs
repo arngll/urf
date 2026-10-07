@@ -14,7 +14,7 @@
 //! reads FX.25's with the zero fill in place, where a correction fails the
 //! block as timberwolf's decoder does.  The report is JSON on stdout.
 //!
-//! Design: [RS correction boundary](../../../../docs/design/rs-boundary.md)
+//! Design: [RS correction boundary](../../../../../docs/timberwolf/design/rs-boundary.md)
 
 use std::error::Error;
 use std::ops::Range;

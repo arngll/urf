@@ -1,29 +1,114 @@
 #!/bin/sh
-# fuzz.sh — run every fuzz target in fuzz/ for a fixed number of
-# executions from a fixed seed, starting from a scratch copy of its
-# corpus in fuzz/corpus/ so that the corpus checked in never changes
-# under a run.  FUZZ_RUNS sets the executions per target (default
-# 1000000).  A crash, hang or out-of-memory leaves its input in
-# fuzz/artifacts/<target>/, to become a regression test.
-# Emits JSON; exit 0 = every target ran clean, exit 2 = blocked.
-cd "$(dirname "$0")/.." || exit 1
+# fuzz.sh — the fuzz gate.  It runs every target of every fuzz crate
+# in the workspace once (a crate here is the directory holding a
+# cargo-fuzz fuzz/: packetd and timberwolf), for the executions and
+# within the seconds tools/fuzz.json gives it under its crate, from a
+# fixed seed and a scratch copy of its corpus in CRATE/fuzz/corpus/, so
+# the corpus checked in never changes under a run.
+#
+#   tools/fuzz.sh [-p CRATE]...    run the crates named, or every one
+#   tools/fuzz.sh --compare        report on {budgets, listed, unlisted,
+#                                  runs, override} read from stdin
+#
+# FUZZ_RUNS replaces every target's executions for a short run.  A
+# crash, hang or out-of-memory leaves its input in
+# CRATE/fuzz/artifacts/<target>/, to become a regression test.
+# tools/fuzz.jq reads the runs; `--compare` runs nothing, and
+# tools/fuzz-test.sh specifies the gate that way and, with a stub
+# cargo, how this script drives cargo-fuzz.
+#
+# The gate blocks on a crash, a hang, an out-of-memory, a run its time
+# budget stopped short of its executions, a target a crate has that
+# tools/fuzz.json does not budget, a budget with no target, or a crate
+# whose targets could not be listed.  docs/timberwolf/design/fuzz-gate.md
+# says how the budgets were measured; packetd's protocol parsers have
+# the million executions ukza ran them for, in a 900-second box.
+#
+# Needs a nightly toolchain and cargo-fuzz; takes hours, so run it
+# detached.  Emits JSON; exit 0 = clean, 2 = blocked, 1 = this script
+# failed.
+cd "$(git rev-parse --show-toplevel)" || exit 1
 
-runs=${FUZZ_RUNS:-1000000}
-scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT
+report() {
+  jq -c -L tools 'include "fuzz"; report | ., if .blocked then "" | halt_error(2) else empty end'
+}
 
-for target in $(cargo +nightly fuzz list 2>/dev/null); do
-  mkdir -p "$scratch/$target"
-  cp fuzz/corpus/"$target"/* "$scratch/$target/" 2>/dev/null
-  cargo +nightly fuzz run "$target" "$scratch/$target" -- \
-    -runs="$runs" -seed=1 -max_len=512 -timeout=10 -rss_limit_mb=2048 \
-    >"$scratch/$target.log" 2>&1
-  jq -Rsc --arg target "$target" --argjson status "$?" '
-    {target: $target, clean: ($status == 0),
-     done: ([match("Done (\\d+) runs"; "g").captures[0].string | tonumber] | first // 0),
-     failure: (if $status == 0 then null
-               else split("\n") | map(select(test("ERROR: libFuzzer|panicked at|SUMMARY:|Test unit written")))
-                    | .[:6] | join("\n") end)}' "$scratch/$target.log"
-done | jq -sc --argjson runs "$runs" '
-  {runs: $runs, targets: ., blocked: (length == 0 or any(.[]; .clean | not))}
-  | ., if .blocked then "" | halt_error(2) else empty end'
+usage() {
+  jq -nc '{blocked: true, error: "usage: tools/fuzz.sh [-p CRATE]... | --compare"}'
+  exit 2
+}
+only=
+case "${1-}" in
+  --compare) [ $# -eq 1 ] || usage; report; exit ;;
+esac
+while [ $# -gt 0 ]; do
+  case $1 in
+    -p) [ $# -ge 2 ] || usage; only="$only $2"; shift 2 ;;
+    *) usage ;;
+  esac
+done
+
+scratch=$(mktemp -d) || exit 1
+trap 'rm -rf "$scratch"' EXIT HUP INT TERM
+
+# The fuzz crates: every fuzz/ whose manifest says cargo-fuzz, named by
+# the directory holding it.
+find . \( -name target -o -name .git -o -name .jj \) -prune -o \
+  -path '*/fuzz/Cargo.toml' -print | sort | while read -r manifest; do
+  grep -q '^cargo-fuzz *= *true' "$manifest" || continue
+  crate=${manifest%/fuzz/Cargo.toml}
+  echo "${crate#./}"
+done >"$scratch/crates" || exit 1
+if [ -n "$only" ]; then
+  for crate in $only; do
+    grep -qx "$crate" "$scratch/crates" ||
+      { jq -nc --arg c "$crate" '{blocked: true, error: "no fuzz crate \($c)"}'; exit 2; }
+  done
+  printf '%s\n' $only >"$scratch/crates"
+fi
+
+# The budget tools/fuzz.json gives target $2 of crate $1 for $3: runs,
+# seconds or max_len.
+budget() {
+  jq -r --arg c "$1" --arg t "$2" --arg k "$3" '.[$c][$t][$k] // empty' tools/fuzz.json
+}
+
+: >"$scratch/listed"
+: >"$scratch/unlisted"
+: >"$scratch/runs"
+while read -r crate; do
+  if ! (cd "$crate" && cargo +nightly fuzz list) >"$scratch/targets" 2>"$scratch/error"; then
+    jq -nc --arg crate "$crate" --rawfile error "$scratch/error" '{($crate): $error}' \
+      >>"$scratch/unlisted"
+    continue
+  fi
+  jq -Rsc --arg crate "$crate" '{($crate): split("\n") | map(select(length > 0))}' \
+    "$scratch/targets" >>"$scratch/listed"
+  for target in $(cat "$scratch/targets"); do
+    seconds=$(budget "$crate" "$target" seconds)
+    [ -n "$seconds" ] || continue
+    runs=${FUZZ_RUNS:-$(budget "$crate" "$target" runs)}
+    max_len=$(budget "$crate" "$target" max_len)
+    corpus=$scratch/corpus/$crate/$target
+    mkdir -p "$corpus"
+    cp "$crate/fuzz/corpus/$target"/* "$corpus/" 2>/dev/null
+    (cd "$crate" && cargo +nightly fuzz run "$target" "$corpus" -- \
+      -runs="$runs" -seed=1 -max_len="$max_len" \
+      -max_total_time="$seconds" -timeout=10 -rss_limit_mb=2048 -malloc_limit_mb=512) \
+      >"$scratch/log" 2>&1
+    status=$?
+    tail -n 200 "$scratch/log" >"$scratch/tail"
+    jq -nc --arg crate "$crate" --arg target "$target" --argjson status "$status" \
+      --rawfile log "$scratch/tail" '{crate: $crate, target: $target, status: $status, log: $log}' \
+      >>"$scratch/runs"
+  done
+done <"$scratch/crates"
+
+jq -n --slurpfile budgets tools/fuzz.json --rawfile crates "$scratch/crates" \
+  --slurpfile listed "$scratch/listed" --slurpfile unlisted "$scratch/unlisted" \
+  --slurpfile runs "$scratch/runs" --arg override "${FUZZ_RUNS-}" --arg only "$only" '
+  ($crates | split("\n") | map(select(length > 0))) as $crates
+  | {budgets: ($budgets[0]
+               | if $only == "" then . else with_entries(select(.key as $k | $crates | index($k))) end),
+     listed: ($listed | add // {}), unlisted: ($unlisted | add // {}),
+     runs: $runs, override: ($override | tonumber? // null)}' | report

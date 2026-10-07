@@ -1,18 +1,34 @@
 #!/bin/sh
 # check.sh — quick compile check; emit JSON diagnostics only.
-# Exit 0 = clean, exit 2 = errors/warnings.
-cd "$(git rev-parse --show-toplevel)" || exit 1
+# Usage: tools/check.sh [-p CRATE]...   (default: the whole workspace)
+# Exit 0 = clean, exit 2 = errors/warnings, or cargo failing with no
+# error to say why (a crate -p names that is not in the workspace),
+# exit 1 = bad usage.
+cd "$(dirname "$0")/.." || exit 1
+top=$(git rev-parse --show-toplevel 2>/dev/null) && cd "$top"
 
-cargo check -q --workspace --all-targets --message-format=json 2>/dev/null | jq -s '
-  [.[] | select(.reason == "compiler-message") | .message
-      | select(.level == "warning" or .level == "error")
-      | (.spans[] | select(.is_primary)) as $primary
-      | {level, code: .code.code, message: .message,
-         file: $primary.file_name, line: $primary.line_start,
-         col: $primary.column_start,
-         src: ($primary.text[0].text // null),
-         fix: ([.children[] | (.spans // [])[]
-                | .suggested_replacement // empty] | .[0] // null)}]
-  | unique
-  | if length > 0 then ., "" | halt_error(2)
-    else {ok: true, diagnostics: 0} end'
+usage() {
+  jq -nc --arg error "$1" '{error: $error, usage: "tools/check.sh [-p CRATE]..."}'
+  exit 1
+}
+packages=
+while [ $# -gt 0 ]; do
+  case $1 in
+    -p|--package) [ $# -ge 2 ] || usage "$1 needs a crate"
+                  packages="$packages -p $2"; shift 2 ;;
+    -p*) packages="$packages -p ${1#-p}"; shift ;;
+    --package=*) packages="$packages -p ${1#--package=}"; shift ;;
+    *) usage "unknown argument: $1" ;;
+  esac
+done
+scope=${packages:---workspace}
+
+log=$(mktemp) || exit 1
+trap 'rm -f "$log"' EXIT HUP INT TERM
+
+{
+  # shellcheck disable=SC2086 # $scope is words: -p CRATE ... or --workspace
+  cargo check -q $scope --all-targets --message-format=json 2>"$log"
+  jq -nc -L tools --arg tool cargo-check --argjson status "$?" \
+    --rawfile stderr "$log" --arg root "" 'include "diagnostics"; process_record'
+} | jq -L tools -s 'include "diagnostics"; findings | verdict'

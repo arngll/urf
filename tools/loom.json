@@ -1,11 +1,18 @@
-[
-  "packetd::bin/ukza acks::loom_models::forgetting_one_sender_never_loses_another",
-  "packetd::bin/ukza beacon::loom_models::a_beacon_falls_due_once_however_many_threads_look",
-  "packetd::bin/ukza beacon::loom_models::a_request_while_a_beacon_goes_out_is_never_lost",
-  "packetd::bin/ukza listener::loom_models::two_services_registering_at_once_are_told_apart",
-  "packetd::bin/ukza security::loom_models::a_frame_heard_twice_at_once_is_taken_once",
-  "packetd::bin/ukza security::loom_models::two_senders_never_take_the_same_counter",
-  "packetd::bin/ukza subscribers::loom_models::pruning_never_takes_a_live_subscriber",
-  "packetd::bin/ukza switch::loom_models::one_link_to_a_peer_however_the_threads_interleave",
-  "packetd::bin/ukza switch::loom_models::the_link_table_never_passes_its_bound"
-]
+{
+  "packetd": {
+    "cfg": [
+      "ukza_loom"
+    ],
+    "models": [
+      "packetd::bin/packetd acks::loom_models::forgetting_one_sender_never_loses_another",
+      "packetd::bin/packetd beacon::loom_models::a_beacon_falls_due_once_however_many_threads_look",
+      "packetd::bin/packetd beacon::loom_models::a_request_while_a_beacon_goes_out_is_never_lost",
+      "packetd::bin/packetd listener::loom_models::two_services_registering_at_once_are_told_apart",
+      "packetd::bin/packetd security::loom_models::a_frame_heard_twice_at_once_is_taken_once",
+      "packetd::bin/packetd security::loom_models::two_senders_never_take_the_same_counter",
+      "packetd::bin/packetd subscribers::loom_models::pruning_never_takes_a_live_subscriber",
+      "packetd::bin/packetd switch::loom_models::one_link_to_a_peer_however_the_threads_interleave",
+      "packetd::bin/packetd switch::loom_models::the_link_table_never_passes_its_bound"
+    ]
+  }
+}

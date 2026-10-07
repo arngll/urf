@@ -1,16 +1,21 @@
 #!/bin/sh
-# quality.sh — every quality gate, one after another, and one report.
-# CLAUDE.md's Quality gates table names them and their bounds.
+# quality.sh — every quality gate of docs/design/tools.md, one after
+# another, and one report.
 #
-# verify-build (format, lint, tests under coverage, the metrics, codec
-# property and TLA+ gates and the specifications of the gates), the
-# loom models, the Kani proofs, the fuzz targets, the mutants of the
-# working change, and the simulation.  Fuzzing is short here,
-# FUZZ_RUNS executions a target (default 10000); tools/fuzz.sh on its
-# own runs the full million.  Mutation is of the lines the working
-# change touches; `tools/mutants.sh --run` mutates the whole crate.
-# A gate whose script is not yet written is named under `missing`
-# (tracked under ukza-831) and does not block.
+# verify-build (check, lint and test), coverage, metrics, the TLA+
+# gate, the codec property gate, the loom models, the Kani proofs, the
+# fuzz targets, the mutants of the working change, the simulation, and
+# the modem's decode, channel, IL2P and RS gates; QUALITY_GATES (a
+# space-separated list of gate names) runs others instead.  The live
+# interop tests are not among them: they need LinBPQ and JNOS2 running.
+# Fuzzing is short here, FUZZ_RUNS executions a target (default
+# 10000); tools/fuzz.sh on its own runs its full time box.  Mutation is
+# of the lines the working change touches; `tools/mutants.sh --run`
+# mutates whole crates.  A gate whose script is not there is named
+# under `missing` and does not block.
+#
+# QUALITY_TIMEOUT (seconds), or QUALITY_TIMEOUT_<GATE> for one gate,
+# stops a gate that runs longer; it then blocks.
 #
 # Each gate's own report is kept in QUALITY_DIR (default
 # target/quality) as <gate>.json, with what it wrote to standard error
@@ -21,14 +26,27 @@ cd "$(dirname "$0")/.." || exit 1
 
 out=${QUALITY_DIR:-target/quality}
 mkdir -p "$out" || exit 1
-export FUZZ_RUNS="${FUZZ_RUNS:-10000}"
+# FUZZ_RUNS set and empty runs each target's full time box (tools/daily.sh).
+export FUZZ_RUNS="${FUZZ_RUNS-10000}"
 
-for gate in verify-build loom kani fuzz mutants sim; do
+gates=${QUALITY_GATES:-verify-build coverage metrics tla proptests loom kani fuzz mutants sim
+  decode channel il2p rs}
+
+for gate in $gates; do
   if [ ! -x "tools/$gate.sh" ]; then
     jq -nc -L tools --arg gate "$gate" 'include "quality"; missing($gate)'
     continue
   fi
-  "tools/$gate.sh" >"$out/$gate.json" 2>"$out/$gate.log"
+  # QUALITY_TIMEOUT_<GATE> (upper-cased, - as _) or QUALITY_TIMEOUT:
+  # the seconds a gate may run, then it is stopped (status 124, or 137
+  # once killed) and blocks.  Unset, a gate runs as long as it takes.
+  var=QUALITY_TIMEOUT_$(printf '%s' "$gate" | tr '[:lower:]-' '[:upper:]_')
+  limit=$(eval "printf '%s' \"\${$var:-\${QUALITY_TIMEOUT-}}\"")
+  if [ -n "$limit" ]; then
+    timeout --kill-after=60 "$limit" "tools/$gate.sh" >"$out/$gate.json" 2>"$out/$gate.log"
+  else
+    "tools/$gate.sh" >"$out/$gate.json" 2>"$out/$gate.log"
+  fi
   status=$?
   reports=$(jq -s -c . "$out/$gate.json" 2>/dev/null) || reports='[]'
   jq -nc -L tools --arg gate "$gate" --argjson status "$status" \

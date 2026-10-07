@@ -53,7 +53,12 @@ report=$(jq -nc -L tools '
      got: check({"a.rs::A": tested}; ["a.rs::A"]; tests;
                 [{file: "a.rs", cases: 1024}, {file: "b.rs", cases: 256}]),
      want: {blocked: true, codecs: 1, problems: [
-       {codec: null, problem: "b.rs runs 256 cases, fewer than 1024"}]}}
+       {codec: null, problem: "b.rs runs 256 cases, fewer than 1024"}]}},
+
+    {name: "the registry narrows to the crates scanned",
+     got: scoped({"c/src/a.rs::A": tested, "c/sub/src/a.rs::B": tested, "c/srcx.rs::C": tested};
+                 ["c/src"]) | keys,
+     want: ["c/src/a.rs::A"]}
   ]
   | map(select(.got != .want) | {name, got, want}) as $failures
   | {cases: length, failed: ($failures | length), failures: $failures,

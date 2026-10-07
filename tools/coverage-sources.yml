@@ -1,0 +1,40 @@
+# coverage-sources.yml — the ast-grep rules of coverage.sh's source
+# inventory, which coverage.jq's sources/1 reads: every file a
+# workspace run must measure, so that a file no test links cannot fall
+# out of the ratchet unseen.  This one: a function with a body, in a
+# file that is not test code by its name.
+id: source-fn
+language: Rust
+ignores:
+  - '**/tests.rs'
+  - '**/*_tests.rs'
+  - '**/*-tests.rs'
+  - '**/tests/**'
+  - '**/examples/**'
+  - '**/benches/**'
+rule:
+  kind: function_item
+  has:
+    field: body
+    kind: block
+---
+# A module of its own file declared under #[cfg(test)], #[cfg(kani)]
+# or #[cfg(all(test, x))]: a plain test run measures none of it (a
+# Kani proof or a loom model), or it is test code.
+id: gated-module
+language: Rust
+rule:
+  kind: mod_item
+  not:
+    has:
+      field: body
+      kind: declaration_list
+  follows:
+    kind: attribute_item
+    regex: '^#\[cfg\((test|kani|all\(test, [a-z_]+\))\)\]$'
+    stopBy:
+      not:
+        any:
+          - kind: attribute_item
+          - kind: line_comment
+          - kind: block_comment

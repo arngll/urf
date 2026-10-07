@@ -1,8 +1,16 @@
 #!/bin/sh
-# interop.sh — build LinBPQ and JNOS2, then run the tests that stand them up.
-# Emits the same JSON shape as test.sh, nextest's status included.
-# Exit 0 = clean, 2 = blocked: an error, a failed test, no test run,
-# or nextest exiting nonzero.
+# interop.sh — the live tests: build the workspace's binaries, build or
+# find LinBPQ and JNOS2, then run every `#[ignore]`d test that stands
+# them up -- packetd against LinBPQ and JNOS2, and the workspace's
+# daemons (sessiond, ubbnode, ttylinkd, kissemud, aprsd) against a
+# live packetd.
+#
+#   tools/interop.sh [-p CRATE]...
+#
+# Emits the same JSON shape as test.sh, nextest's status included,
+# with where it found packetd, LinBPQ and JNOS2.  Exit 0 = clean, 2 =
+# blocked: an error, a failed test, no test run, nextest exiting
+# nonzero, or a dependency missing; 1 = this script failed.
 #
 # These tests are `#[ignore]`d, so `cargo nextest run` reports them as
 # ignored rather than counting them as passed.  Nothing ran them, and a
@@ -11,9 +19,17 @@
 #
 # The selection is `--run-ignored only`: every ignored test in the
 # workspace, not a list of binaries to keep in sync.  A list is the
-# thing that rots.  The simulation's module is left out: its ignored
-# tests are its seeds and the properties it does not yet hold, and
-# tools/sim.sh is what runs it.
+# thing that rots.  What is left out is named in $skip below, and each
+# skipped test is listed under `tests.skipped`:
+#   - packetd's simulation module: its ignored tests are its seeds and
+#     the properties it does not yet hold, and tools/sim.sh runs it;
+#   - twgpu: its ignored tests need a real GPU, not a live daemon;
+#   - twmodem's psk_clean: ignored as a known failure
+#     (timberwolf-z1r.54.4), not as a live test.
+#
+# The workspace's binaries are built first and UKZA_BIN names the
+# directory they land in, which must hold packetd, ether and call
+# (packetd/testkit/src/packetd.rs).
 #
 # LINBPQ_BIN, if set, is taken as the operator's word for where a
 # built LinBPQ is, and is neither built over nor removed.  Otherwise
@@ -31,6 +47,13 @@
 # serial locks, and it runs headless, with no console to take a
 # terminal.
 #
+# A LinBPQ or JNOS2 that is not there -- no source, a LINBPQ_BIN or
+# JNOS2_BIN that names nothing built, or a build that fails -- is a
+# missing dependency, not a failure: the tests that need it ($needs_*
+# below) are not run, the reason is under `missing`, and the tests
+# are listed under `tests.missing_dependency` with what they need.
+# Everything else still runs, and the gate is blocked.
+#
 # Serially: each test takes five to seven ports from `free_ports`,
 # which can only probe a port and let it go, so the more at once the
 # wider the window for something else to take one.
@@ -39,42 +62,61 @@ cd "$(git rev-parse --show-toplevel)" || exit 1
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
 export NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1
 
+skip='(package(packetd) & test(/^sim_tests::/)) | package(twgpu) | binary_id(twmodem::psk_clean)'
+needs_linbpq='binary_id(packetd::linbpq) | binary_id(packetd::digipeat)'
+needs_jnos2='binary_id(packetd::jnos2)'
+
+usage() {
+  jq -nc '{blocked: true, error: "usage: tools/interop.sh [-p CRATE]..."}'
+  exit 2
+}
+packages=
+while [ $# -gt 0 ]; do
+  case $1 in
+    -p) [ $# -ge 2 ] || usage; packages="$packages -p $2"; shift 2 ;;
+    *) usage ;;
+  esac
+done
+# Package names hold no spaces, so $packages splits as it should.
+selection=${packages:---workspace}
+
+cache=${TMPDIR:-/tmp}
+
+linbpq_missing=
 if [ -n "$LINBPQ_BIN" ]; then
   # The operator said where it is.  Never build over it, and never
   # delete it: this script only ever removes the cache it makes itself.
-  [ -x "$LINBPQ_BIN/linbpq" ] || {
-    echo "LINBPQ_BIN=$LINBPQ_BIN holds no built linbpq" >&2
-    exit 2
-  }
+  [ -x "$LINBPQ_BIN/linbpq" ] || linbpq_missing="LINBPQ_BIN=$LINBPQ_BIN holds no built linbpq"
 else
   src=${LINBPQ_SRC:-/home/cross/reference/linbpq}
-  build=${TMPDIR:-/tmp}/linbpq-interop-build
-  if [ ! -x "$build/linbpq" ]; then
-    [ -d "$src" ] || { echo "no LinBPQ source at $src (set LINBPQ_SRC)" >&2; exit 2; }
-    rm -rf "$build" || exit 2
-    cp -r "$src" "$build" || exit 2
+  build=$cache/linbpq-interop-build
+  if [ -x "$build/linbpq" ]; then
+    :
+  elif [ ! -d "$src" ]; then
+    linbpq_missing="no LinBPQ source at $src (set LINBPQ_SRC or LINBPQ_BIN)"
+  else
+    rm -rf "$build" && cp -r "$src" "$build" || exit 1
     (cd "$build" && make -j"$(nproc)") >"$build/build.log" 2>&1
     [ -x "$build/linbpq" ] || {
-      echo "LinBPQ did not build; see $build/build.log" >&2
+      linbpq_missing="LinBPQ did not build; see $build/build.log"
       tail -n 20 "$build/build.log" >&2
-      exit 2
     }
   fi
-  export LINBPQ_BIN="$build"
+  [ -n "$linbpq_missing" ] || export LINBPQ_BIN="$build"
 fi
 
+jnos2_missing=
 if [ -n "$JNOS2_BIN" ]; then
-  [ -x "$JNOS2_BIN" ] || {
-    echo "JNOS2_BIN=$JNOS2_BIN is no built jnos" >&2
-    exit 2
-  }
+  [ -x "$JNOS2_BIN" ] || jnos2_missing="JNOS2_BIN=$JNOS2_BIN is no built jnos"
 else
   src=${JNOS2_SRC:-/home/cross/reference/jnos2}
-  build=${TMPDIR:-/tmp}/jnos2-interop-build
-  if [ ! -x "$build/jnos" ]; then
-    [ -d "$src/2.0q" ] || { echo "no JNOS2 source at $src (set JNOS2_SRC)" >&2; exit 2; }
-    rm -rf "$build" || exit 2
-    cp -r "$src/2.0q" "$build" || exit 2
+  build=$cache/jnos2-interop-build
+  if [ -x "$build/jnos" ]; then
+    :
+  elif [ ! -d "$src/2.0q" ]; then
+    jnos2_missing="no JNOS2 source at $src (set JNOS2_SRC or JNOS2_BIN)"
+  else
+    rm -rf "$build" && cp -r "$src/2.0q" "$build" || exit 1
     (
       cd "$build" &&
         tar xf "$src/jnos_ax25_v2.2_patch.3.tar" &&
@@ -86,24 +128,62 @@ else
         make -j"$(nproc)"
     ) >"$build.log" 2>&1
     [ -x "$build/jnos" ] || {
-      echo "JNOS2 did not build; see $build.log" >&2
+      jnos2_missing="JNOS2 did not build; see $build.log"
       tail -n 20 "$build.log" >&2
-      exit 2
     }
   fi
-  export JNOS2_BIN="$build/jnos"
+  [ -n "$jnos2_missing" ] || export JNOS2_BIN="$build/jnos"
 fi
+[ -z "$linbpq_missing" ] || unset LINBPQ_BIN
+[ -z "$jnos2_missing" ] || unset JNOS2_BIN
 
-log=$(mktemp) || exit 2
+# The tests to run: everything ignored but what is skipped and what
+# waits on a missing dependency.
+waiting=
+[ -z "$linbpq_missing" ] || waiting=$needs_linbpq
+[ -z "$jnos2_missing" ] || waiting="${waiting:+$waiting | }$needs_jnos2"
+run="not ($skip)${waiting:+ & not ($waiting)}"
+
+target=$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory) || exit 1
+export UKZA_BIN="$target/debug"
+
+log=$(mktemp) || exit 1
 trap 'rm -f "$log"' EXIT HUP INT TERM
 
+# list FILTER REASON [NEEDS]: the ignored tests FILTER selects, as
+# {reason, test, needs} records.
+list() {
+  # shellcheck disable=SC2086
+  cargo nextest list $selection --run-ignored only -E "$1" -T oneline 2>/dev/null |
+    jq -Rc --arg reason "$2" --arg needs "${3-}" \
+      '{reason: $reason, test: .} + if $needs == "" then {} else {needs: $needs} end'
+}
+
 {
-  cargo nextest run --workspace --run-ignored only -E 'not test(/^sim_tests::/)' --test-threads 1 \
-    --cargo-message-format json --message-format libtest-json-plus 2>"$log"
-  printf '{"reason":"nextest","status":%d,"stderr":%s}\n' "$?" \
+  cargo build --workspace --bins --message-format json 2>"$log"
+  status=$?
+  printf '{"reason":"build","status":%d,"stderr":%s}\n' "$status" \
     "$(tail -n 30 "$log" | jq -Rs .)"
-} | jq -s -L tools '
+  if [ "$status" -eq 0 ]; then
+    # shellcheck disable=SC2086
+    cargo nextest run $selection --run-ignored only -E "$run" --test-threads 1 \
+      --cargo-message-format json --message-format libtest-json-plus 2>"$log"
+    printf '{"reason":"nextest","status":%d,"stderr":%s}\n' "$?" \
+      "$(tail -n 30 "$log" | jq -Rs .)"
+  fi
+  list "$skip" skipped
+  [ -z "$linbpq_missing" ] || list "$needs_linbpq" missing_dependency linbpq
+  [ -z "$jnos2_missing" ] || list "$needs_jnos2" missing_dependency jnos2
+} | jq -s -L tools --arg linbpq "$linbpq_missing" --arg jnos2 "$jnos2_missing" '
   include "test-report";
-  {linbpq: env.LINBPQ_BIN, jnos2: env.JNOS2_BIN} + report
+  . as $in
+  | ([.[] | select(.reason == "build")] | first) as $build
+  | {packetd: env.UKZA_BIN, linbpq: env.LINBPQ_BIN, jnos2: env.JNOS2_BIN,
+     missing: ({linbpq: $linbpq, jnos2: $jnos2} | with_entries(select(.value != "")))}
+    + report
+  | if $build.status == 0 then . else .build = $build end
   | .tests.ran = (.tests.passed + .tests.failed)
+  | .tests.skipped = [$in[] | select(.reason == "skipped") | .test]
+  | .tests.missing_dependency = [$in[] | select(.reason == "missing_dependency") | {test, needs}]
+  | .blocked = (.blocked or (.missing | length) > 0)
   | ., if .blocked then "" | halt_error(2) else empty end'

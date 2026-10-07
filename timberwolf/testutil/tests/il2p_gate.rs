@@ -18,7 +18,7 @@ fn report() -> Value {
 fn compare(data: Value, status: i32, violations: Value) {
     let mut child = Command::new("sh")
         .args([
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/il2p.sh"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/il2p.sh"),
             "--compare",
         ])
         .stdin(Stdio::piped())

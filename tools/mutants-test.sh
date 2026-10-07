@@ -8,8 +8,8 @@ cd "$(dirname "$0")/.." || exit 1
 report=$(jq -nc -L tools '
   include "mutants";
   def mutant($at; $line; $mutated):
-    {name: "protocol/src/a.rs:\($at):44: replace + with - in F::to_vec",
-     diff: (["--- protocol/src/a.rs",
+    {name: "packetd/protocol/src/a.rs:\($at):44: replace + with - in F::to_vec",
+     diff: (["--- packetd/protocol/src/a.rs",
              "+++ replace + with - in F::to_vec",
              "@@ -\($at),3 +\($at),3 @@",
              "     pub fn to_vec(&self) -> Vec<u8> {",
@@ -25,21 +25,21 @@ report=$(jq -nc -L tools '
   [
     {name: "a mutant is named less its line and column, and by the line it mutates",
      got: header_max(558) | key,
-     want: "protocol/src/a.rs: replace + with - in F::to_vec: let header_max = 2 - /* ~ changed by cargo-mutants ~ */ 8;"},
+     want: "packetd/protocol/src/a.rs: replace + with - in F::to_vec: let header_max = 2 - /* ~ changed by cargo-mutants ~ */ 8;"},
 
     {name: "two mutants of one name in one function have two names",
      got: [header_max(558), length_bound(571)] | map(key),
-     want: ["protocol/src/a.rs: replace + with - in F::to_vec: let header_max = 2 - /* ~ changed by cargo-mutants ~ */ 8;",
-            "protocol/src/a.rs: replace + with - in F::to_vec: let n = out.len() - /* ~ changed by cargo-mutants ~ */ 1;"]},
+     want: ["packetd/protocol/src/a.rs: replace + with - in F::to_vec: let header_max = 2 - /* ~ changed by cargo-mutants ~ */ 8;",
+            "packetd/protocol/src/a.rs: replace + with - in F::to_vec: let n = out.len() - /* ~ changed by cargo-mutants ~ */ 1;"]},
 
     {name: "a mutant an edit elsewhere moves keeps its name",
      got: header_max(600) | key,
      want: header_max(558) | key},
 
     {name: "cargo-mutants names are named by the mutants they name",
-     got: ["protocol/src/a.rs:571:44: replace + with - in F::to_vec"]
+     got: ["packetd/protocol/src/a.rs:571:44: replace + with - in F::to_vec"]
           | named([header_max(558), length_bound(571)]),
-     want: ["protocol/src/a.rs: replace + with - in F::to_vec: let n = out.len() - /* ~ changed by cargo-mutants ~ */ 1;"]}
+     want: ["packetd/protocol/src/a.rs: replace + with - in F::to_vec: let n = out.len() - /* ~ changed by cargo-mutants ~ */ 1;"]}
   ]
   | map(select(.got != .want) | {name, got, want}) as $failures
   | {cases: length, failed: ($failures | length), failures: $failures,

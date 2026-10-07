@@ -1,8 +1,9 @@
 # proptests.jq — the pure half of the codec property gate.
 #
-# $registry names, for every codec tools/proptests-codecs.yml finds,
-# the test that shows it round-trips and the test that shows it never
-# panics on bytes it did not write: {round_trip, never_panics}, or
+# $registry is keyed by workspace-relative path, "FILE::TYPE", and
+# names, for every codec tools/proptests-codecs.yml finds, the test
+# that shows it round-trips and the test that shows it never panics
+# on bytes it did not write: {round_trip, never_panics}, or
 # {covered_by} for a part a whole codec's properties exercise, or
 # {decode_only, never_panics} for a decoder nothing here encodes for, or
 # {not_a_codec} with the reason the rule found it anyway.  $codecs is
@@ -35,3 +36,8 @@ def check($registry; $codecs; $tests; $cases):
   + [ $cases[] | select(.cases < floor)
       | {codec: null, problem: "\(.file) runs \(.cases) cases, fewer than \(floor)"} ]
   | {blocked: (length > 0), codecs: ($registry | length), problems: .};
+
+# $registry narrowed to the codecs in files under $roots, the src/
+# directories of the crates the gate scans.
+def scoped($registry; $roots):
+  $registry | with_entries(select(.key as $k | any($roots[]; . as $r | $k | startswith($r + "/"))));

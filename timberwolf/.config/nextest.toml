@@ -1,4 +1,0 @@
-[profile.default]
-# A red run reports every test, not only those before the first
-# failure; tools/test-test.sh specifies it.
-fail-fast = false

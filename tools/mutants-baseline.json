@@ -1,5 +1,7 @@
 {
-  "caught": 1618,
-  "missed": [],
-  "timeout": 16
+  "protocol": {
+    "caught": 1618,
+    "missed": [],
+    "timeout": 16
+  }
 }
