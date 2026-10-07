@@ -602,21 +602,26 @@ PeerLosesFrame(wb) ==
 \* here too.  Its N(S) is what it had; a well-behaved peer's PID is
 \* too.  The frame may be one the peer lost, filling the gap, one held
 \* past V(R), or one below it.
-PeerResendsIFrame(wb) ==
+PeerResendsIFrameNs(wb, ns) ==
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
-    /\ \E back \in 1..Len(peer_sent) :
-       \E pid \in IF wb THEN {peer_sent[Len(peer_sent) - back + 1]} ELSE PidTypes :
-       /\ InsertIFrame(ModSub(peer_vs, back), pid)
-       /\ PiggybackedNr
-       /\ total_events' = total_events + 1
-       /\ UNCHANGED <<tx_high, outbox_i, outbox_polls,
-                       recv_read, recv_head, window_size,
-                       link_state, retry_count,
-                       peer_vs, peer_sent, peer_in_batch,
-                       decompress_buf, compression_losses,
-                       delivered, up, last_consumed>>
+    /\ LET back == ModSub(peer_vs, ns) IN
+       /\ back \in 1..Len(peer_sent)
+       /\ \E pid \in IF wb THEN {peer_sent[Len(peer_sent) - back + 1]} ELSE PidTypes :
+              InsertIFrame(ns, pid)
+    /\ PiggybackedNr
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<tx_high, outbox_i, outbox_polls,
+                    recv_read, recv_head, window_size,
+                    link_state, retry_count,
+                    peer_vs, peer_sent, peer_in_batch,
+                    decompress_buf, compression_losses,
+                    delivered, up, last_consumed>>
     /\ UNCHANGED <<disconnect_requested, disc_owed, recall>>
+
+\* Any of the peer's last frames, sent again.
+PeerResendsIFrame(wb) ==
+    \E back \in 1..Len(peer_sent) : PeerResendsIFrameNs(wb, ModSub(peer_vs, back))
 
 \* take_data: the link thread's drain takes from the read cursor into
 \* the session channel (link_thread.rs, take_one), in recovery too.

@@ -24,6 +24,9 @@ use crate::station;
 use crate::tests::strategy;
 use crate::timers::TimerChange;
 
+#[path = "trace_tests.rs"]
+mod trace;
+
 /// What a station speaks: its version and what it offers, and whether
 /// it knows XID at all.
 #[derive(Debug, Clone, Copy)]
@@ -89,7 +92,8 @@ fn no_xid() -> Station {
 
 /// One end: its link, the timers it has running, what its session
 /// has written that the link has not yet taken, what its session has
-/// been handed, and whether its link was ever reset or lost.
+/// been handed, whether its link was ever reset or lost, and, when the
+/// run records one, its trace.
 struct End {
     ctx: LinkContext,
     link: Link,
@@ -99,6 +103,7 @@ struct End {
     refused: Option<Bytes>,
     delivered: Vec<u32>,
     reset: bool,
+    trace: Option<Vec<String>>,
 }
 
 const T1: usize = 0;
@@ -125,6 +130,26 @@ impl End {
             refused: None,
             delivered: Vec::new(),
             reset: false,
+            trace: None,
+        }
+    }
+
+    /// Start this end's trace with the link as it is.
+    fn record_from_here(&mut self) {
+        self.trace = Some(vec![trace::observe(&self.link, "start", None)]);
+    }
+
+    /// The link after `event`, when this end keeps a trace.
+    fn record(&mut self, event: &str, ns: Option<u8>) {
+        if let Some(lines) = &mut self.trace {
+            lines.push(trace::observe(&self.link, event, ns));
+        }
+    }
+
+    /// Write this end's trace, if it keeps one, as `name` in `dir`.
+    fn write_trace(&self, dir: &std::path::Path, name: &str) {
+        if let Some(lines) = &self.trace {
+            trace::write(dir, name, &trace::header(&self.ctx), lines);
         }
     }
 
@@ -132,6 +157,8 @@ impl End {
     /// what goes on the air is returned.  A station with no XID in it
     /// answers an XID command with DM, its link none the wiser.
     fn handle(&mut self, event: Event) -> Vec<Frame> {
+        let label = trace::event(&event);
+        let ns = trace::received_ns(&event);
         if let Event::FrameReceived(frame) = &event
             && !self.answers_xid
             && frame.command_response() == CommandResponse::Command
@@ -148,6 +175,7 @@ impl End {
             } else {
                 Final::NotFinal
             };
+            self.record(&label, ns);
             return vec![Frame::response_u(
                 self.ctx.remote_id,
                 self.ctx.local_id,
@@ -158,8 +186,10 @@ impl End {
         let link = std::mem::replace(&mut self.link, Link::Disconnected(Disconnected));
         let (link, effects) = link.handle(&mut self.ctx, event);
         self.link = link;
+        self.record(&label, ns);
         let mut out = self.apply(effects);
         while let Some((_, data, effects)) = self.link.take_rx_data(&self.ctx) {
+            self.record("take", None);
             self.delivered.push(number(&data));
             out.extend(self.apply(effects));
         }
@@ -267,6 +297,11 @@ fn run(
 ) -> Result<(), TestCaseError> {
     let mut caller = End::new("N7LEM", "NJ7P", caller);
     let mut called = End::new("NJ7P", "N7LEM", called);
+    let slot = trace::slot();
+    if slot.is_some() {
+        caller.record_from_here();
+        called.record_from_here();
+    }
     // The channel: frames in flight, and which end each is for.
     let mut air: Vec<(bool, Frame)> = caller
         .handle(Event::ConnectRequest)
@@ -355,6 +390,10 @@ fn run(
                 .into_iter()
                 .map(|frame| (!at_caller, frame)),
         );
+    }
+    if let Some((dir, run)) = slot {
+        caller.write_trace(&dir, &format!("{run:04}-caller.jsonl"));
+        called.write_trace(&dir, &format!("{run:04}-called.jsonl"));
     }
     if !caller.reset && !called.reset {
         prop_assert_eq!(called.delivered, written);

@@ -27,6 +27,15 @@
 # `-p PROJECT` (docs/PROJECT/formal) and `-m MODEL` (a specification's
 # name, without .tla) narrow either half; both repeat.
 #
+# `--traces` checks the code against ax25_connected.tla (ukza-831.10):
+# it runs the paired AX.25 property tests with AX25_TRACE_DIR set, so
+# that the first TLA_TRACE_RUNS runs of each (default 10: six tests,
+# 120 traces) record a trace of both ends, and asks TLC whether
+# ax25_connected_trace.tla admits each, through tools/tla.jq.  It writes a summary and blocks when a
+# trace is rejected or TLC could not decide one; each such trace and
+# TLC's output are kept in target/tla-traces/.  It takes long; run it
+# detached, as --run.
+#
 # TLC uses TLA_WORKERS threads (default 8), not every core: the
 # machine is shared with builds and other runs.  TLC keeps its state in
 # a scratch directory, never docs/*/formal/states.  Two runs may finish
@@ -40,12 +49,13 @@ usage() {
   exit 2
 }
 
-run=false projects= models=
+run=false traces=false projects= models=
 while [ $# -gt 0 ]; do
   case $1 in
     -p) [ $# -ge 2 ] || usage "-p needs a project"; projects="$projects $2"; shift 2 ;;
     -m) [ $# -ge 2 ] || usage "-m needs a model"; models="$models ${2%.tla}"; shift 2 ;;
     --run) run=true; shift ;;
+    --traces) traces=true; shift ;;
     -*) usage "unknown option $1" ;;
     *) $run || usage "a configuration is named only with --run"; break ;;
   esac
@@ -95,6 +105,51 @@ gate() {
       | narrow($specs)' || return 1
   done | jq -sc -L tools 'include "tla"; check_all(.)'
 }
+
+# Record traces from the paired tests and check each against the model.
+check_traces() {
+  formal=docs/packetd/formal kept=target/tla-traces
+  rm -rf "$kept" && mkdir -p "$kept" "$scratch/traces" || return 1
+  for test in $(sed -n 's/^    fn \([a-z0-9_]*\)($/\1/p' packetd/protocol/src/ax25/paired/tests.rs); do
+    mkdir -p "$scratch/traces/$test"
+    AX25_TRACE_DIR="$scratch/traces/$test" AX25_TRACE_LIMIT="${TLA_TRACE_RUNS:-10}" \
+      cargo test -q -p protocol --lib "ax25::paired::$test" >"$scratch/cargo" 2>&1 || {
+        jq -nc --arg t "$test" --rawfile out "$scratch/cargo" \
+          '{test: $t, error: "the test failed", output: ($out | .[-2000:])}'
+        return 1
+      }
+  done
+  for trace in "$scratch"/traces/*/*.jsonl; do
+    [ -e "$trace" ] || continue
+    name=$(basename "$(dirname "$trace")")-$(basename "$trace" .jsonl)
+    work=$scratch/check
+    rm -rf "$work" && mkdir -p "$work" || return 1
+    cp "$formal/ax25_connected.tla" "$formal/ax25_connected_trace.tla" "$work/"
+    jq -rs -L tools 'include "tla"; trace_module(.[1:])' "$trace" >"$work/ax25_trace_data.tla" &&
+      jq -rs -L tools 'include "tla"; trace_config(.[0]; .[1:])' "$trace" >"$work/trace.cfg" ||
+      return 1
+    (cd "$work" && "${TLC:-tlc}" -deadlock -workers "${TLA_WORKERS:-8}" -metadir "$work/states" \
+       -config trace.cfg ax25_connected_trace) >"$work/out" 2>&1
+    status=$?
+    verdict=$(jq -Rsr -L tools --argjson s "$status" 'include "tla"; trace_verdict($s)' "$work/out")
+    if [ "$verdict" != accepted ]; then
+      cp "$trace" "$kept/$name.jsonl" && cp "$work/out" "$kept/$name.tlc"
+    fi
+    jq -nc --arg t "$name" --arg v "$verdict" --argjson n "$(($(wc -l <"$trace") - 1))" \
+      '{trace: $t, steps: $n, verdict: $v}'
+  done | jq -sc '{traces: length,
+                  accepted: map(select(.verdict == "accepted")) | length,
+                  rejected: map(select(.verdict == "rejected") | .trace),
+                  errors: map(select(.verdict == "error") | .trace)}
+                 | .blocked = (.traces == 0 or (.rejected + .errors | length > 0))'
+}
+
+if $traces; then
+  report=$(check_traces) || { printf '%s\n' "$report"; exit 1; }
+  printf '%s\n' "$report"
+  printf '%s' "$report" | jq -e '.blocked | not' >/dev/null || exit 2
+  exit 0
+fi
 
 if ! $run; then
   report=$(gate) || exit 1

@@ -168,6 +168,59 @@ report=$(jq -nc -L tools '
           | narrow(["m"]) | {manifest: (.manifest | keys), disk: (.disk | keys)},
      want: {manifest: ["m.cfg", "m_bug.cfg"], disk: ["m.cfg", "m_bug.cfg", "m_new.cfg"]}},
 
+    {name: "a trace becomes the module ax25_trace_data",
+     got: trace_module([{e: "start", link: "Disconnected"},
+                        {e: "Ua", link: "Connected", m: 8, vs: 0, rxb: false, rej: true}]),
+     want: (["---- MODULE ax25_trace_data ----",
+             "EXTENDS Sequences",
+             "Trace == <<",
+             "    [e |-> \"start\", link |-> \"Disconnected\"],",
+             "    [e |-> \"Ua\", link |-> \"Connected\", m |-> 8, vs |-> 0, rxb |-> FALSE, rej |-> TRUE]",
+             ">>",
+             "====", ""] | lines)},
+
+    {name: "a trace configuration takes the modulus of the link that came up and the largest window",
+     got: trace_config({n2: 10, modulus: 128};
+                       [{link: "Disconnected"}, {link: "Connected", m: 8, ws: 4},
+                        {link: "Connected", m: 8, ws: 2}]),
+     want: (["CONSTANTS",
+             "    Modulus = 8",
+             "    MaxWindowSize = 4",
+             "    MaxRetries = 10",
+             "    MaxFrames = 1000000",
+             "    MaxDecompressBuf = 1",
+             "    UpCapacity = 2",
+             "    AnswersCrossingDisc = TRUE",
+             "    BoundReestablish = TRUE",
+             "    RecallsUnacknowledged = TRUE",
+             "    MaxHidden = 7",
+             "INIT TraceInit",
+             "NEXT TraceNext",
+             "VIEW TraceView",
+             "CONSTRAINT TraceConstraint",
+             "INVARIANT TraceComplete", ""] | lines)},
+
+    {name: "a trace whose link never came up takes the modulus of its header and a window of 1",
+     got: trace_config({n2: 3, modulus: 128}; [{link: "Disconnected"}])
+          | split("\n") | .[1:3],
+     want: ["    Modulus = 128", "    MaxWindowSize = 1"]},
+
+    {name: "a trace TLC matched to its end is accepted",
+     got: ["Error: Invariant TraceComplete is violated.",
+           "Error: The behavior up to this point is:"] | lines | trace_verdict(12),
+     want: "accepted"},
+
+    {name: "a trace TLC could not match to its end is rejected",
+     got: ["Model checking completed. No error has been found.",
+           "650 states generated, 137 distinct states found, 0 states left on queue."]
+          | lines | trace_verdict(0),
+     want: "rejected"},
+
+    {name: "a trace TLC could not decide is an error",
+     got: ["Error: Successor state is not completely specified by action TraceNext."]
+          | lines | trace_verdict(12),
+     want: "error"},
+
     {name: "no model narrows to nothing",
      got: {dir: "d", manifest: {"m.cfg": holds}, results: {}, disk: {"m.cfg": {}}} | narrow([])
           | {manifest: (.manifest | keys), disk: (.disk | keys)},

@@ -102,3 +102,56 @@ def check_all($formals):
     | .problems |= map(.config = "\($dir)/\(.config)") ]
   | {blocked: any(.[]; .blocked), configs: (map(.configs) | add // 0),
      problems: (map(.problems) | add // [])};
+
+# --- trace validation (tla.sh --traces, ukza-831.10) ---
+
+# One observation of a trace as a TLA+ record: strings quoted,
+# booleans TRUE or FALSE, numbers as they are.
+def tla_value:
+  if type == "string" then tojson
+  elif type == "boolean" then (if . then "TRUE" else "FALSE" end)
+  else tostring end;
+
+def tla_record:
+  "[" + (to_entries | map("\(.key) |-> \(.value | tla_value)") | join(", ")) + "]";
+
+# The module ax25_trace_data for a trace's observations, $rows.
+def trace_module($rows):
+  "---- MODULE ax25_trace_data ----\n"
+  + "EXTENDS Sequences\n"
+  + "Trace == <<\n"
+  + ($rows | map("    " + tla_record) | join(",\n"))
+  + "\n>>\n====\n";
+
+# The TLC configuration that checks a trace: its header, $header, says
+# N2 and the modulus, which the first observation of a link that is up
+# says instead when there is one; the window is the largest observed.
+def trace_config($header; $rows):
+  ([$rows[] | select(.m != null) | .m] | first // $header.modulus) as $modulus
+  | ([$rows[] | .ws // empty] | max // 1) as $window
+  | [ "CONSTANTS",
+      "    Modulus = \($modulus)",
+      "    MaxWindowSize = \($window)",
+      "    MaxRetries = \($header.n2)",
+      "    MaxFrames = 1000000",
+      "    MaxDecompressBuf = 1",
+      "    UpCapacity = 2",
+      "    AnswersCrossingDisc = TRUE",
+      "    BoundReestablish = TRUE",
+      "    RecallsUnacknowledged = TRUE",
+      "    MaxHidden = \($window + 3)",
+      "INIT TraceInit",
+      "NEXT TraceNext",
+      "VIEW TraceView",
+      "CONSTRAINT TraceConstraint",
+      "INVARIANT TraceComplete" ]
+  | join("\n") + "\n";
+
+# What TLC's output, with its exit status, says of a trace: accepted
+# when it found the whole trace matched, rejected when its search ended
+# without, and an error otherwise.
+def trace_verdict($status):
+  if test("(?m)^Error: Invariant TraceComplete is violated\\.$") then "accepted"
+  elif $status == 0 and test("(?m)^Model checking completed\\. No error has been found\\.$")
+    then "rejected"
+  else "error" end;
