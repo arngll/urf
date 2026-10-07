@@ -260,11 +260,12 @@ applies to the next interval. The first symbol establishes history.
 
 Gardner's detector, `e = Re((current - previous) * conj(midpoint))`, in
 `psk::gardner`, times BPSK and QPSK at 4 or more samples a symbol (QPSK
-at 1600 symbols a second at 48 kHz; NinoTNC's BPSK 1200 at
+at 1600 symbols a second at 48 kHz; NinoTNC's BPSK 1200 and QPSK 3600 at
 7200 Hz), at a loop bandwidth of 0.01 (timberwolf-z1r.54); the builder
 chooses it by mode and rate unless told a detector. On KK4HEJ's BPSK
 tracks it decodes 756 listed frames where the decision-directed loop,
-whose sign decisions on BPSK's empty Q rail are noise, decodes 612. On a
+whose sign decisions on BPSK's empty Q rail are noise, decodes 612; on
+the QPSK tracks, at 4 samples a symbol, 1338 against 1314. On a
 burst that starts a third of a symbol off, the four-symbol pattern of
 HDLC's flags held it at a false equilibrium through the whole
 preamble; it now takes the decision instant measured over the
@@ -446,10 +447,15 @@ sample at 1600 and 16000 symbols a second.
 
 IL2P v0.6 defines PSK symbol maps that carry data in the change of
 carrier phase from one symbol to the next: for BPSK a 1 bit is no
-change and a 0 bit half a turn; its recommended preamble is 0 bits,
-the carrier reversed every symbol. NinoTNC's BPSK mode sends it at 1200
-symbols a second on a 1500 Hz carrier with RRC roll-off 0.9, as
-KK4HEJ's modem-test-snr tracks record it at 7200 samples a second.
+change and a 0 bit half a turn; for QPSK each dibit, its first bit the
+more significant, turns the carrier 11 = 0, 10 = +90, 01 = +270 and
+00 = +180 degrees. The recommended preamble is 0 bits, the carrier
+reversed every symbol. NinoTNC's BPSK mode sends them at 1200 symbols a
+second on a 1500 Hz carrier with RRC roll-off 0.9, its QPSK mode at
+1800 symbols a second on 1650 Hz with roll-off 0.3, as KK4HEJ's
+modem-test-snr tracks record them at 7200 samples a second. The QPSK
+map's points are timberwolf's Gray constellation, 45 degrees and each
+quarter turn on: 00, 10, 11, 01.
 
 `channel::Modulation::Differential { map, symbol_rate, rrc_alpha }` is
 that modulation. `psk::differential::Encoder` turns data bits into the

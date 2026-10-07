@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: ISC
 
-//! IL2P v0.6's differential PSK symbol maps, NinoTNC's PSK modes: data
-//! rides on the change of carrier phase from one symbol to the next, not
-//! on the phase itself, so the receiver needs no reference for the
-//! carrier's absolute phase.
+//! IL2P v0.6's differential PSK symbol maps, NinoTNC's BPSK and QPSK
+//! modes: data rides on the change of carrier phase from one symbol to
+//! the next, not on the phase itself, so the receiver needs no
+//! reference for the carrier's absolute phase.
 //!
-//! BPSK: a 1 bit is no change, a 0 bit half a turn.  The phases here are
-//! counted in steps of the constellation's ambiguity (half a turn for
-//! BPSK), counterclockwise, and a step count is a point of timberwolf's
-//! constellation (`Constellation::map`): BPSK's 0 is +1, each next one a
-//! step further on.
+//! BPSK: a 1 bit is no change, a 0 bit half a turn.  QPSK: each dibit,
+//! its first bit the more significant, turns the carrier 11 = 0, 10 =
+//! +90, 01 = +270 and 00 = +180 degrees.  The phases here are counted
+//! in steps of the constellation's ambiguity (half a turn for BPSK, a
+//! quarter for QPSK), counterclockwise, and a step count is a point of
+//! timberwolf's constellation (`Constellation::map`): BPSK's 0 is +1,
+//! QPSK's 0 the point at 45 degrees, each next one a step further on.
 //!
 //! Design: [QPSK/I/Q Modem](../../../docs/design/qpsk-iq-modem.md)
 
@@ -21,9 +23,21 @@ pub enum Map {
     /// One bit a symbol: 1 is no change, 0 half a turn.
     Bpsk,
     /// Two bits a symbol: 11 no change, 10 a quarter turn, 00 half a
-    /// turn, 01 three quarters.  Not yet mapped (timberwolf-z1r.38.2).
+    /// turn, 01 three quarters.
     Qpsk,
 }
+
+/// QPSK's Gray symbols, by the step from 45 degrees they lie at.
+const QPSK_SYMBOLS: [u8; 4] = [0b00, 0b10, 0b11, 0b01];
+
+/// The steps from 45 degrees QPSK's Gray symbols lie at, by symbol.
+const QPSK_STEPS_TO: [u8; 4] = [0, 3, 1, 2];
+
+/// QPSK's steps, by the dibit that turns the carrier through them.
+const QPSK_STEPS: [u8; 4] = [2, 3, 1, 0];
+
+/// QPSK's dibits, by the steps they turn the carrier through.
+const QPSK_DIBITS: [u8; 4] = [0b11, 0b10, 0b00, 0b01];
 
 impl Map {
     /// The coherent mode that carries the map's symbols.
@@ -50,37 +64,35 @@ impl Map {
     }
 
     /// The steps `bits` (one symbol's, the first the most significant)
-    /// turn the carrier through: none yet for QPSK.
+    /// turn the carrier through.
     fn step(self, bits: u8) -> u8 {
         match self {
             Self::Bpsk => u8::from(bits & 1 == 0),
-            Self::Qpsk => 0,
+            Self::Qpsk => QPSK_STEPS[usize::from(bits & 0b11)],
         }
     }
 
-    /// The bits a turn through `steps` carries: none yet for QPSK.
+    /// The bits a turn through `steps` carries.
     fn bits(self, steps: u8) -> u8 {
         match self {
             Self::Bpsk => u8::from(steps == 0),
-            Self::Qpsk => 0,
+            Self::Qpsk => QPSK_DIBITS[usize::from(steps)],
         }
     }
 
-    /// The constellation's symbol at `steps` from its first point: the
-    /// first yet for QPSK.
+    /// The constellation's symbol at `steps` from its first point.
     fn symbol(self, steps: u8) -> u8 {
         match self {
             Self::Bpsk => steps,
-            Self::Qpsk => 0,
+            Self::Qpsk => QPSK_SYMBOLS[usize::from(steps)],
         }
     }
 
-    /// The steps the constellation's `symbol` lies from its first point:
-    /// none yet for QPSK.
+    /// The steps the constellation's `symbol` lies from its first point.
     fn steps_to(self, symbol: u8) -> u8 {
         match self {
             Self::Bpsk => symbol & 1,
-            Self::Qpsk => 0,
+            Self::Qpsk => QPSK_STEPS_TO[usize::from(symbol & 0b11)],
         }
     }
 }
@@ -166,7 +178,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "timberwolf-z1r.38.2: no QPSK differential map"]
     fn qpsk_turns_each_dibit_through_il2p_v0_6s_phase_change() {
         // From 45 degrees (00): 11 stays, 10 to 135 (10), 00 to 315 (01),
         // 01 to 225 (11), 00 to 45 (00).
@@ -177,30 +188,11 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "timberwolf-z1r.38.2: no QPSK differential map"]
     fn il2p_v0_6s_qpsk_preamble_of_zeros_reverses_the_carrier_every_symbol() {
         assert_eq!(
             Encoder::new(Map::Qpsk).encode(&[false; 8]),
             [0b11, 0b00, 0b11, 0b00]
         );
-    }
-
-    #[test]
-    #[ignore = "timberwolf-z1r.38.2: no QPSK differential map"]
-    fn decoding_the_dibits_recovers_them_from_any_starting_rotation() {
-        let sent = bits("11100001001011");
-        // 45 degrees, then the symbols of `sent` from it.
-        let symbols = [0b00, 0b00, 0b10, 0b01, 0b11, 0b00, 0b10, 0b10];
-        // Each Gray symbol's neighbour a quarter turn counterclockwise.
-        let quarter = |symbol: u8| [0b10, 0b00, 0b11, 0b01][usize::from(symbol)];
-        for turns in 0..4 {
-            let mut decoder = Decoder::new(Map::Qpsk);
-            let received: Vec<bool> = symbols
-                .iter()
-                .flat_map(|&symbol| decoder.decode((0..turns).fold(symbol, |s, _| quarter(s))))
-                .collect();
-            assert_eq!(received, sent, "turned {turns} quarters");
-        }
     }
 
     #[test]
@@ -215,6 +207,23 @@ mod tests {
                 .flat_map(|&symbol| decoder.decode(symbol ^ turns))
                 .collect();
             assert_eq!(received, sent, "turned {turns}");
+        }
+    }
+
+    #[test]
+    fn decoding_the_dibits_recovers_them_from_any_starting_rotation() {
+        let sent = bits("11100001001011");
+        // 45 degrees, then the symbols of `sent` from it.
+        let symbols = [0b00, 0b00, 0b10, 0b01, 0b11, 0b00, 0b10, 0b10];
+        // Each Gray symbol's neighbour a quarter turn counterclockwise.
+        let quarter = |symbol: u8| [0b10, 0b00, 0b11, 0b01][usize::from(symbol)];
+        for turns in 0..4 {
+            let mut decoder = Decoder::new(Map::Qpsk);
+            let received: Vec<bool> = symbols
+                .iter()
+                .flat_map(|&symbol| decoder.decode((0..turns).fold(symbol, |s, _| quarter(s))))
+                .collect();
+            assert_eq!(received, sent, "turned {turns} quarters");
         }
     }
 }

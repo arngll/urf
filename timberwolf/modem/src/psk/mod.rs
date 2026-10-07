@@ -76,7 +76,7 @@ const GARDNER_BANDWIDTH: f32 = 0.01;
 /// and QPSK: at 16000 symbols a second's 3 its midpoint is interpolated
 /// between samples a third of a symbol apart.  On KK4HEJ's tracks it
 /// decodes more than the decision-directed loop at NinoTNC's BPSK, 6
-/// samples a symbol.
+/// samples a symbol, and QPSK, 4.
 const GARDNER_SAMPLES_PER_SYMBOL: f32 = 4.0;
 
 /// A symbol timing detector.

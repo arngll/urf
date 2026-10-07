@@ -117,7 +117,6 @@ const QPSK: Modulation = Modulation::Differential {
 };
 
 #[test]
-#[ignore = "timberwolf-z1r.38.2: no QPSK differential map"]
 fn qpsk_3600_decodes_every_frame_from_any_carrier_phase_offset_and_start() {
     assert_eq!(losses(QPSK, &[-25.0, 0.0, 25.0], 4), Vec::new());
 }
