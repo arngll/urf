@@ -992,7 +992,6 @@ fn connected_t2_expired_sends_rr_when_ack_pending() {
 /// with acknowledge pending, and Linux's ax25_std_t2timer_expiry in any
 /// state.
 #[test]
-#[ignore = "ukza-831.96: T2 sends nothing in timer recovery"]
 fn t2_acknowledges_what_arrived_in_timer_recovery() {
     let mut ctx = test_ctx();
     let (link, _) = send(connected_link(&mut ctx), &mut ctx);

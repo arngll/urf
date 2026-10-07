@@ -845,6 +845,12 @@ impl TimerRecovery {
                 (Link::AwaitingRelease(next), out)
             }
             Event::T1Expired => retried(tr.on_t1_expired(ctx), Link::TimerRecovery),
+            // What arrived during recovery is owed its acknowledgment as
+            // in Connected (SDL C4.5's LM-SEIZE confirm).
+            Event::T2Expired => {
+                tr.inner.on_t2_expired(ctx);
+                (Link::TimerRecovery(tr), Effects::EMPTY)
+            }
             Event::LifetimeExpired => {
                 let out = tr.inner.on_lifetime_expired(ctx);
                 (Link::TimerRecovery(tr), out.into())

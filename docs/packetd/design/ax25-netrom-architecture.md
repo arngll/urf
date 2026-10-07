@@ -1445,7 +1445,9 @@ the buffer are the same number (ukza-7fy.20).
 
 Each frame received restarts T2; any frame with N(R) that goes out
 first (an I-frame, the RNR that enters busy, the RR that clears it)
-satisfies it; on expiry the link sends RR with V(R).  Taking a frame
+satisfies it; on expiry the link sends RR with V(R), in timer
+recovery as in Connected (SDL C4.5's LM-SEIZE confirm with
+acknowledge pending; Linux's `ax25_std_t2timer_expiry`).  Taking a frame
 tells the peer nothing it does not know, except where it made room:
 that withdraws the RNR with an RR at the same N(R).
 
