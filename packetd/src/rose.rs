@@ -358,7 +358,7 @@ impl Rose {
     }
 
     fn run(mut self) {
-        info!(address = %self.address, "rose started");
+        info!(address = %self.address.hyphenated(), "rose started");
         self.tend();
         loop {
             let timeout = self
@@ -942,7 +942,7 @@ impl Rose {
             .values()
             .any(|t| t.same_call(&src, facilities));
         if looping {
-            info!(neighbor = %via.id, %lci, called = %dest, "ROSE: a call looping back; not obtainable");
+            info!(neighbor = %via.id, %lci, called = %dest.hyphenated(), "ROSE: a call looping back; not obtainable");
             self.refuse(key, Cause::NotObtainable);
             return;
         }
@@ -950,12 +950,12 @@ impl Rose {
         let there = match self.next_leg(&mut alternatives) {
             Ok(there) => there,
             Err(cause) => {
-                info!(neighbor = %via.id, %lci, called = %dest, ?cause, "ROSE: a call for another node; refused");
+                info!(neighbor = %via.id, %lci, called = %dest.hyphenated(), ?cause, "ROSE: a call for another node; refused");
                 self.refuse(key, cause);
                 return;
             }
         };
-        info!(neighbor = %via.id, %lci, called = %dest, calling = %src,
+        info!(neighbor = %via.id, %lci, called = %dest.hyphenated(), calling = %src.hyphenated(),
             next = %there.0.id, next_lci = %there.1, "ROSE: call switched");
         let transit = Transit {
             other: there,
@@ -1163,7 +1163,7 @@ impl Rose {
         while let Ok(user) = self.users.try_recv() {
             let (user_call, called) = user.key;
             let dst = user.access.address(self.address);
-            info!(%user_call, %called, %dst, port = %user.port, "ROSE: a user's call through this switch");
+            info!(%user_call, %called, dst = %dst.hyphenated(), port = %user.port, "ROSE: a user's call through this switch");
             let (attachment, call) = session::attach();
             self.splices.push(Splice::new(call, user.session));
             self.place(
@@ -1217,7 +1217,7 @@ impl Rose {
             rand: Some(self.next_call_id()),
             failed: None,
         };
-        info!(%dst, %called, %user, neighbor = %via.id, %lci, "ROSE: placing a call");
+        info!(dst = %dst.hyphenated(), %called, %user, neighbor = %via.id, %lci, "ROSE: placing a call");
         let (call, effects) = Call::request(lci, facilities, self.params);
         let key = (via, lci);
         self.calls.insert(

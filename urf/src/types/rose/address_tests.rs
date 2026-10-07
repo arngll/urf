@@ -2,6 +2,8 @@
 
 use super::*;
 
+type RoseAddress = Address;
+
 impl RoseAddress {
     /// The null address (all zeros).
     pub const NULL: Self = Self([0; 5]);
@@ -21,15 +23,16 @@ fn parse_with_hyphen() {
 
 #[test]
 fn display() {
-    let addr = RoseAddress([0x20, 0x80, 0x93, 0x12, 0x14]);
-    assert_eq!(addr.to_string(), "2080-931214");
+    let addr = Address([0x20, 0x80, 0x93, 0x12, 0x14]);
+    assert_eq!(addr.hyphenated(), "2080-931214");
+    assert_eq!(addr.to_string(), "2080931214");
 }
 
 #[test]
 fn roundtrip() {
     let original = "2080-931214";
     let addr = RoseAddress::parse_str(original).unwrap();
-    assert_eq!(addr.to_string(), original);
+    assert_eq!(addr.hyphenated(), original);
 }
 
 #[test]
@@ -40,7 +43,7 @@ fn dnic() {
 
 #[test]
 fn null_address() {
-    assert_eq!(RoseAddress::NULL.to_string(), "0000-000000");
+    assert_eq!(RoseAddress::NULL.hyphenated(), "0000-000000");
     assert_eq!(RoseAddress::NULL.dnic(), 0);
 }
 
@@ -51,10 +54,7 @@ fn bad_length() {
 
 #[test]
 fn bad_digit() {
-    assert_eq!(
-        RoseAddress::parse_str("208093121X"),
-        Err(ParseError::BadDigit('X'))
-    );
+    assert_eq!(RoseAddress::parse_str("208093121X"), Err(ParseError::BadDigit('X')));
 }
 
 #[test]
@@ -95,10 +95,7 @@ fn the_ten_digits_pack_into_five_bytes_and_back() {
     assert_eq!(addr.0, [0x20, 0x80, 0x93, 0x12, 0x14]);
     assert_eq!(addr.nibbles(), digits);
     assert_eq!(addr.dnic(), 2080);
-    assert_eq!(
-        RoseAddress::from_bytes([0x20, 0x8A, 0, 0, 0]),
-        Err(ParseError::BadNibble(0xA))
-    );
+    assert_eq!(RoseAddress::from_bytes([0x20, 0x8A, 0, 0, 0]), Err(ParseError::BadNibble(0xA)));
 }
 
 /// A digit is zero to nine, and a nibble above nine is none.
@@ -113,7 +110,7 @@ fn a_digit_is_zero_to_nine() {
 #[test]
 fn debug_names_the_type_round_the_displayed_address() {
     assert_eq!(
-        format!("{:?}", RoseAddress([0x20, 0x80, 0x93, 0x12, 0x14])),
+        format!("{:?}", Address([0x20, 0x80, 0x93, 0x12, 0x14])),
         "RoseAddress(2080-931214)"
     );
 }

@@ -141,8 +141,8 @@ fn parse_call_request() {
     assert_eq!(pkt.lci, Lci::try_from(1).unwrap());
     match &pkt.body {
         PacketBody::CallRequest { dest, src, .. } => {
-            assert_eq!(dest.to_string(), "2080-931214");
-            assert_eq!(src.to_string(), "2080-123456");
+            assert_eq!(dest.hyphenated(), "2080-931214");
+            assert_eq!(src.hyphenated(), "2080-123456");
         }
         other => panic!("expected CallRequest, got {other:?}"),
     }

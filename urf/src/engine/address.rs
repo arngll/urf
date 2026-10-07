@@ -358,7 +358,7 @@ impl From<&transport::Endpoint> for Endpoint {
             }
             transport::Endpoint::Rose { dst, user, called } => {
                 endpoint::Endpoint::Rose(RoseEndpoint {
-                    dst: Some(X121 { address: dst.as_str().to_owned() }),
+                    dst: Some(X121 { address: dst.digits() }),
                     user: Some(user.into()),
                     called: called.as_ref().map(Station::from),
                 })

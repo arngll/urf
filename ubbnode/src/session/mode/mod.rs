@@ -471,7 +471,7 @@ impl Maker {
 
         let called = match &endpoint {
             Endpoint::Ax25 { dst, .. } | Endpoint::Netrom { dst, .. } => Address::Station(*dst),
-            Endpoint::Rose { dst, .. } => Address::X121(dst.clone()),
+            Endpoint::Rose { dst, .. } => Address::X121(*dst),
         };
         let connecting = self.engine.connector.connect(endpoint);
         let mut typed = Vec::new();
