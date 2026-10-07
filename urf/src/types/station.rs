@@ -280,6 +280,9 @@ impl TryFrom<String> for Id {
 
 // ── Tests ───────────────────────────────────────────────────────────
 
+#[cfg(kani)]
+mod proofs;
+
 #[cfg(test)]
 mod tests {
     use super::*;
