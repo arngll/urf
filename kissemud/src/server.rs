@@ -24,7 +24,8 @@ use crate::config::Port;
 use crate::engine::{self, Circuit, Event, Uplink};
 use crate::monitor;
 use crate::pty::{PtyConfig, open_pty};
-use crate::tnc2::{Action, Session};
+use crate::tnc::{Action, FrontEnd};
+use crate::tnc2::Session;
 
 const NO_PROGRAM_POLL: Duration = Duration::from_millis(200);
 const QUEUE: usize = 64;
@@ -128,7 +129,7 @@ async fn tnc_emu_loop(
     };
     let mut emulator = Emulator {
         pty,
-        session: Session::new(config.id, config.streams),
+        session: Box::new(Session::new(config.id, config.streams)),
         engine,
         port: config.port.clone(),
         client,
@@ -142,7 +143,8 @@ async fn tnc_emu_loop(
         events: StreamMap::new(),
     };
 
-    emulator.pty_write(b"cmd: ").await?;
+    let greeting = emulator.session.greeting();
+    emulator.dispatch(greeting).await?;
 
     let mut read_buf = [0u8; 512];
 
@@ -219,7 +221,7 @@ async fn tnc_emu_loop(
                     Event::Data(data) => emulator.session.on_data_received(stream, &data),
                     Event::Reset(reset) => {
                         info!("TNC stream {stream}: link reset {reset}");
-                        Vec::new()
+                        emulator.session.on_reset(stream)
                     }
                     Event::Lost(why) => {
                         info!("TNC stream {stream}: data lost, {why}");
@@ -242,7 +244,7 @@ async fn tnc_emu_loop(
 
 struct Emulator {
     pty: AsyncFd<nix::pty::PtyMaster>,
-    session: Session,
+    session: Box<dyn FrontEnd>,
     engine: String,
     port: Option<String>,
     client: PacketClient<Channel>,

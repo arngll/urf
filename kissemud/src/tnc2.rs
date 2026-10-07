@@ -12,6 +12,7 @@ use crate::config::Streams;
 use crate::engine;
 use crate::monitor;
 use crate::path::Path;
+use crate::tnc::{Action, FrontEnd};
 use protocol::station;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,35 +66,6 @@ enum Link {
     Down,
     Calling,
     Up,
-}
-
-/// Actions produced by the TNC2 session.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Action {
-    /// Send text to the PTY (back to the user/application).
-    Output(Vec<u8>),
-    /// Initiate a connection to a remote station.
-    Connect {
-        stream: u8,
-        path: Path,
-        user: station::Id,
-    },
-    /// Disconnect the current stream.
-    Disconnect {
-        stream: u8,
-    },
-    /// Send data on the current stream.
-    SendData {
-        stream: u8,
-        data: Vec<u8>,
-    },
-    AnswerAs(station::Id),
-    Monitor(bool),
-    Unproto {
-        src: station::Id,
-        path: Path,
-        data: Vec<u8>,
-    },
 }
 
 /// A TNC2 session with multi-stream support.
@@ -152,65 +124,6 @@ impl Session {
     #[cfg(test)]
     pub fn current_stream(&self) -> u8 {
         self.current_stream
-    }
-
-    /// Process raw input bytes from the PTY.
-    pub fn process_input(&mut self, data: &[u8]) -> Vec<Action> {
-        let mut actions = Vec::new();
-
-        if self.mode == Mode::Transparent {
-            return self.packets(data).collect();
-        }
-
-        for &byte in data {
-            // Stream switch character exits converse mode
-            if self.mode == Mode::Converse && byte == self.stream_switch_char {
-                self.mode = Mode::Command;
-                actions.push(Action::Output(b"cmd: ".to_vec()));
-                self.line_buf.clear();
-                continue;
-            }
-
-            if byte == b'\r' || byte == b'\n' {
-                let line = String::from_utf8_lossy(&self.line_buf).to_string();
-                self.line_buf.clear();
-
-                if self.mode == Mode::Command {
-                    actions.append(&mut self.process_command(&line));
-                } else {
-                    // Converse mode -- send non-empty lines as data
-                    if !line.is_empty() || self.line_sent {
-                        let mut data = line.into_bytes();
-                        data.push(b'\r');
-                        actions.push(self.packet(data));
-                    }
-                    self.line_sent = false;
-                }
-            } else if byte == 0x03 {
-                // Ctrl-C returns to command mode
-                self.mode = Mode::Command;
-                actions.push(Action::Output(b"\r\ncmd: ".to_vec()));
-                self.line_buf.clear();
-            } else if byte == 0x08 || byte == 0x7F {
-                // Backspace / Delete
-                self.line_buf.pop();
-                if self.echo {
-                    actions.push(Action::Output(vec![0x08, b' ', 0x08]));
-                }
-            } else {
-                self.line_buf.push(byte);
-                if self.echo {
-                    actions.push(Action::Output(vec![byte]));
-                }
-                if self.mode == Mode::Converse && self.line_buf.len() == self.paclen.get() {
-                    let data = std::mem::take(&mut self.line_buf);
-                    actions.push(self.packet(data));
-                    self.line_sent = true;
-                }
-            }
-        }
-
-        actions
     }
 
     fn packets<'a>(&'a self, data: &'a [u8]) -> impl Iterator<Item = Action> + 'a {
@@ -341,14 +254,6 @@ impl Session {
         }
     }
 
-    pub fn on_incoming(&mut self, remote: station::Id) -> Option<(u8, Vec<Action>)> {
-        let stream = self.links.iter().position(|&link| link == Link::Down)?;
-        self.stream_calls[stream] = Some(remote);
-        self.links[stream] = Link::Up;
-        let said = format!("*** CONNECTED to {remote}\r\n");
-        Some((stream as u8, vec![Action::Output(said.into_bytes())]))
-    }
-
     fn cmd_monitor(&mut self, args: &str) -> Vec<Action> {
         let prompt = Action::Output(b"cmd: ".to_vec());
         if args.is_empty() {
@@ -455,9 +360,82 @@ impl Session {
         actions.push(Action::Output(b"TNC reset\r\ncmd: ".to_vec()));
         actions
     }
+}
+
+impl FrontEnd for Session {
+    fn greeting(&self) -> Vec<Action> {
+        vec![Action::Output(b"cmd: ".to_vec())]
+    }
+
+    /// Process raw input bytes from the PTY.
+    fn process_input(&mut self, data: &[u8]) -> Vec<Action> {
+        let mut actions = Vec::new();
+
+        if self.mode == Mode::Transparent {
+            return self.packets(data).collect();
+        }
+
+        for &byte in data {
+            // Stream switch character exits converse mode
+            if self.mode == Mode::Converse && byte == self.stream_switch_char {
+                self.mode = Mode::Command;
+                actions.push(Action::Output(b"cmd: ".to_vec()));
+                self.line_buf.clear();
+                continue;
+            }
+
+            if byte == b'\r' || byte == b'\n' {
+                let line = String::from_utf8_lossy(&self.line_buf).to_string();
+                self.line_buf.clear();
+
+                if self.mode == Mode::Command {
+                    actions.append(&mut self.process_command(&line));
+                } else {
+                    // Converse mode -- send non-empty lines as data
+                    if !line.is_empty() || self.line_sent {
+                        let mut data = line.into_bytes();
+                        data.push(b'\r');
+                        actions.push(self.packet(data));
+                    }
+                    self.line_sent = false;
+                }
+            } else if byte == 0x03 {
+                // Ctrl-C returns to command mode
+                self.mode = Mode::Command;
+                actions.push(Action::Output(b"\r\ncmd: ".to_vec()));
+                self.line_buf.clear();
+            } else if byte == 0x08 || byte == 0x7F {
+                // Backspace / Delete
+                self.line_buf.pop();
+                if self.echo {
+                    actions.push(Action::Output(vec![0x08, b' ', 0x08]));
+                }
+            } else {
+                self.line_buf.push(byte);
+                if self.echo {
+                    actions.push(Action::Output(vec![byte]));
+                }
+                if self.mode == Mode::Converse && self.line_buf.len() == self.paclen.get() {
+                    let data = std::mem::take(&mut self.line_buf);
+                    actions.push(self.packet(data));
+                    self.line_sent = true;
+                }
+            }
+        }
+
+        actions
+    }
+
+    fn on_incoming(&mut self, remote: station::Id) -> Option<(u8, Vec<Action>)> {
+        let stream = self.links.iter().position(|&link| link == Link::Down)?;
+        self.stream_calls[stream] = Some(remote);
+        self.links[stream] = Link::Up;
+        let said = format!("*** CONNECTED to {remote}\r\n");
+        Some((stream as u8, vec![Action::Output(said.into_bytes())]))
+    }
 
     /// Notify the session that a connection was established.
-    pub fn on_connected(&mut self, stream: u8) -> Vec<Action> {
+    fn on_connected(&mut self, stream: u8) -> Vec<Action> {
         match self.links.get_mut(stream as usize) {
             Some(link) if *link == Link::Calling => *link = Link::Up,
             _ => return vec![Action::Disconnect { stream }],
@@ -467,7 +445,7 @@ impl Session {
     }
 
     /// Notify the session that a connection was disconnected.
-    pub fn on_disconnected(&mut self, stream: u8) -> Vec<Action> {
+    fn on_disconnected(&mut self, stream: u8) -> Vec<Action> {
         if let Some(link) = self.links.get_mut(stream as usize) {
             *link = Link::Down;
         }
@@ -479,12 +457,12 @@ impl Session {
         actions
     }
 
-    pub fn on_lost(&mut self, stream: u8) -> Vec<Action> {
+    fn on_lost(&mut self, stream: u8) -> Vec<Action> {
         let call = self.stream_calls.get(stream as usize).map_or_else(String::new, shown);
         vec![Action::Output(format!("*** DATA LOST from {call}\r\n").into_bytes())]
     }
 
-    pub fn on_monitored(&mut self, frame: &monitor::Frame) -> Vec<Action> {
+    fn on_monitored(&mut self, frame: &monitor::Frame) -> Vec<Action> {
         if !self.monitor || !frame.carries_information() {
             return Vec::new();
         }
@@ -506,11 +484,11 @@ impl Session {
         vec![Action::Output(line)]
     }
 
-    pub fn on_monitor_failed(&mut self, why: &str) -> Vec<Action> {
+    fn on_monitor_failed(&mut self, why: &str) -> Vec<Action> {
         vec![Action::Output(format!("*** MONITOR FAILED: {why}\r\n").into_bytes())]
     }
 
-    pub fn on_connect_failed(&mut self, stream: u8, failure: &engine::Error) -> Vec<Action> {
+    fn on_connect_failed(&mut self, stream: u8, failure: &engine::Error) -> Vec<Action> {
         match self.links.get_mut(stream as usize) {
             Some(link) if *link == Link::Calling => *link = Link::Down,
             _ => return Vec::new(),
@@ -518,13 +496,17 @@ impl Session {
         vec![Action::Output(format!("*** CONNECT FAILED: {failure}\r\ncmd: ").into_bytes())]
     }
 
-    pub fn on_unproto_failed(&mut self, why: &str) -> Vec<Action> {
+    fn on_unproto_failed(&mut self, why: &str) -> Vec<Action> {
         vec![Action::Output(format!("*** UNPROTO FAILED: {why}\r\n").into_bytes())]
     }
 
     /// Deliver received data to the PTY.
-    pub fn on_data_received(&mut self, _stream: u8, data: &[u8]) -> Vec<Action> {
+    fn on_data_received(&mut self, _stream: u8, data: &[u8]) -> Vec<Action> {
         vec![Action::Output(data.to_vec())]
+    }
+
+    fn on_reset(&mut self, _stream: u8) -> Vec<Action> {
+        Vec::new()
     }
 }
 

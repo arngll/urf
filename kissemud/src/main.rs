@@ -9,6 +9,7 @@ mod monitor;
 mod path;
 mod pty;
 mod server;
+mod tnc;
 mod tnc2;
 
 use anyhow::Context;
