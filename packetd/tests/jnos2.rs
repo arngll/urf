@@ -219,14 +219,18 @@ impl Dialed {
         let (to_engine, from_us) = tokio::sync::mpsc::channel(8);
         to_engine
             .send(packet_api::Outbound {
-                message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
-                    endpoint: Some(packet_api::endpoint::Endpoint::Ax25(packet_api::Ax25Endpoint {
-                        dst: Some(station(dst)),
-                        src: Some(station(src)),
-                        via: vec![],
-                        port: Some("kiss".into()),
-                    })),
-                })),
+                message: Some(packet_api::outbound::Message::Endpoint(
+                    packet_api::Endpoint {
+                        endpoint: Some(packet_api::endpoint::Endpoint::Ax25(
+                            packet_api::Ax25Endpoint {
+                                dst: Some(station(dst)),
+                                src: Some(station(src)),
+                                via: vec![],
+                                port: Some("kiss".into()),
+                            },
+                        )),
+                    },
+                )),
             })
             .await
             .unwrap();

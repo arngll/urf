@@ -12,14 +12,16 @@ use std::time::Duration;
 
 /// Serve `service` on a free port, and say where.
 async fn served(service: Service) -> String {
-    let bound = packetd::listen::bind(&packetd::listen::Listen::Tcp("127.0.0.1:0".parse().unwrap()))
-        .await
-        .unwrap();
+    let bound = packetd::listen::bind(&packetd::listen::Listen::Tcp(
+        "127.0.0.1:0".parse().unwrap(),
+    ))
+    .await
+    .unwrap();
     let address = format!("http://{}", bound.at().unwrap());
     let server = server(service.clone());
-    tokio::spawn(
-        async move { packetd::listen::serve(service.incoming(bound.incoming()), server).await },
-    );
+    tokio::spawn(async move {
+        packetd::listen::serve(service.incoming(bound.incoming()), server).await
+    });
     address
 }
 
@@ -1109,7 +1111,9 @@ async fn a_client_that_outruns_the_link_is_stopped_within_the_window() {
     tokio::time::timeout(
         Duration::from_secs(5),
         to_engine.send(Inbound {
-            message: Some(packet_api::inbound::Message::Data(b"the last word".to_vec())),
+            message: Some(packet_api::inbound::Message::Data(
+                b"the last word".to_vec(),
+            )),
         }),
     )
     .await
@@ -1449,14 +1453,18 @@ async fn connect_ax25(
     let (to_engine, from_client) = tokio::sync::mpsc::channel(1);
     to_engine
         .send(packet_api::Outbound {
-            message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
-                endpoint: Some(packet_api::endpoint::Endpoint::Ax25(packet_api::Ax25Endpoint {
-                    dst: Some(wire_station(id(dst))),
-                    src: Some(wire_station(id(src))),
-                    via: vec![],
-                    port,
-                })),
-            })),
+            message: Some(packet_api::outbound::Message::Endpoint(
+                packet_api::Endpoint {
+                    endpoint: Some(packet_api::endpoint::Endpoint::Ax25(
+                        packet_api::Ax25Endpoint {
+                            dst: Some(wire_station(id(dst))),
+                            src: Some(wire_station(id(src))),
+                            via: vec![],
+                            port,
+                        },
+                    )),
+                },
+            )),
         })
         .await
         .unwrap();
@@ -1612,14 +1620,18 @@ async fn a_call_on_a_port_this_engine_does_not_offer_is_refused() {
     let (to_engine, from_client) = tokio::sync::mpsc::channel(1);
     to_engine
         .send(packet_api::Outbound {
-            message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
-                endpoint: Some(packet_api::endpoint::Endpoint::Ax25(packet_api::Ax25Endpoint {
-                    dst: Some(wire_station(id("W1AW"))),
-                    src: Some(wire_station(id("NJ7P"))),
-                    via: vec![],
-                    port: Some(String::new()),
-                })),
-            })),
+            message: Some(packet_api::outbound::Message::Endpoint(
+                packet_api::Endpoint {
+                    endpoint: Some(packet_api::endpoint::Endpoint::Ax25(
+                        packet_api::Ax25Endpoint {
+                            dst: Some(wire_station(id("W1AW"))),
+                            src: Some(wire_station(id("NJ7P"))),
+                            via: vec![],
+                            port: Some(String::new()),
+                        },
+                    )),
+                },
+            )),
         })
         .await
         .unwrap();
@@ -2050,14 +2062,16 @@ async fn a_netrom_circuit_between_two_nodes_is_learned_placed_accepted_and_spoke
     // B calls N7LEM over NET/ROM for VK2DOT-5.
     let (to_b, from_client) = tokio::sync::mpsc::channel(4);
     to_b.send(packet_api::Outbound {
-        message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
-            endpoint: Some(packet_api::endpoint::Endpoint::Netrom(
-                packet_api::NetromEndpoint {
-                    dst: Some(wire_station(id("N7LEM"))),
-                    user: Some(wire_station(id("VK2DOT-5"))),
-                },
-            )),
-        })),
+        message: Some(packet_api::outbound::Message::Endpoint(
+            packet_api::Endpoint {
+                endpoint: Some(packet_api::endpoint::Endpoint::Netrom(
+                    packet_api::NetromEndpoint {
+                        dst: Some(wire_station(id("N7LEM"))),
+                        user: Some(wire_station(id("VK2DOT-5"))),
+                    },
+                )),
+            },
+        )),
     })
     .await
     .unwrap();
@@ -2332,14 +2346,16 @@ async fn a_netrom_call_to_an_alias_reaches_the_application_advertised_under_it()
     // B calls the alias; the circuit reaches N7LEM-2.
     let (to_b, from_client) = tokio::sync::mpsc::channel(4);
     to_b.send(packet_api::Outbound {
-        message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
-            endpoint: Some(packet_api::endpoint::Endpoint::Netrom(
-                packet_api::NetromEndpoint {
-                    dst: Some(wire_station(id("LEMCHT"))),
-                    user: Some(wire_station(id("VK2DOT-5"))),
-                },
-            )),
-        })),
+        message: Some(packet_api::outbound::Message::Endpoint(
+            packet_api::Endpoint {
+                endpoint: Some(packet_api::endpoint::Endpoint::Netrom(
+                    packet_api::NetromEndpoint {
+                        dst: Some(wire_station(id("LEMCHT"))),
+                        user: Some(wire_station(id("VK2DOT-5"))),
+                    },
+                )),
+            },
+        )),
     })
     .await
     .unwrap();
@@ -2426,15 +2442,19 @@ async fn a_rose_call_between_two_nodes_is_restarted_placed_taken_and_spoken_on()
     // B calls N7LEM-9 at A's address for VK2DOT-5.
     let (to_b, from_client) = tokio::sync::mpsc::channel(4);
     to_b.send(packet_api::Outbound {
-        message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
-            endpoint: Some(packet_api::endpoint::Endpoint::Rose(packet_api::RoseEndpoint {
-                dst: Some(packet_api::X121 {
-                    address: "2080000001".into(),
-                }),
-                user: Some(wire_station(id("VK2DOT-5"))),
-                called: Some(wire_station(id("N7LEM-9"))),
-            })),
-        })),
+        message: Some(packet_api::outbound::Message::Endpoint(
+            packet_api::Endpoint {
+                endpoint: Some(packet_api::endpoint::Endpoint::Rose(
+                    packet_api::RoseEndpoint {
+                        dst: Some(packet_api::X121 {
+                            address: "2080000001".into(),
+                        }),
+                        user: Some(wire_station(id("VK2DOT-5"))),
+                        called: Some(wire_station(id("N7LEM-9"))),
+                    },
+                )),
+            },
+        )),
     })
     .await
     .unwrap();
@@ -2566,15 +2586,19 @@ async fn a_rose_call_to_an_address_nobody_routes_fails_as_no_route() {
     let mut on_a = client(&a).await;
     let (to_a, from_client) = tokio::sync::mpsc::channel(4);
     to_a.send(packet_api::Outbound {
-        message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
-            endpoint: Some(packet_api::endpoint::Endpoint::Rose(packet_api::RoseEndpoint {
-                dst: Some(packet_api::X121 {
-                    address: "3020000001".into(),
-                }),
-                user: Some(wire_station(id("N7LEM-5"))),
-                called: None,
-            })),
-        })),
+        message: Some(packet_api::outbound::Message::Endpoint(
+            packet_api::Endpoint {
+                endpoint: Some(packet_api::endpoint::Endpoint::Rose(
+                    packet_api::RoseEndpoint {
+                        dst: Some(packet_api::X121 {
+                            address: "3020000001".into(),
+                        }),
+                        user: Some(wire_station(id("N7LEM-5"))),
+                        called: None,
+                    },
+                )),
+            },
+        )),
     })
     .await
     .unwrap();
@@ -2601,14 +2625,16 @@ async fn a_netrom_call_to_a_node_nobody_has_heard_of_fails_as_no_route() {
     let mut on_a = client(&a).await;
     let (to_a, from_client) = tokio::sync::mpsc::channel(1);
     to_a.send(packet_api::Outbound {
-        message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
-            endpoint: Some(packet_api::endpoint::Endpoint::Netrom(
-                packet_api::NetromEndpoint {
-                    dst: Some(wire_station(id("NOBODY"))),
-                    user: Some(wire_station(id("N7LEM-1"))),
-                },
-            )),
-        })),
+        message: Some(packet_api::outbound::Message::Endpoint(
+            packet_api::Endpoint {
+                endpoint: Some(packet_api::endpoint::Endpoint::Netrom(
+                    packet_api::NetromEndpoint {
+                        dst: Some(wire_station(id("NOBODY"))),
+                        user: Some(wire_station(id("N7LEM-1"))),
+                    },
+                )),
+            },
+        )),
     })
     .await
     .unwrap();
@@ -2946,7 +2972,8 @@ async fn an_arngll_message_names_its_relay_and_a_send_may_ask_for_no_acknowledgm
     // Sent through the relay asking for no acknowledgment: once,
     // toward the relay, and the reply says nobody answered.
     let mut request = arngll_send("N7LEM", b"through");
-    if let Some(packet_api::send_msg_request::Addressing::Arngll(arngll)) = &mut request.addressing {
+    if let Some(packet_api::send_msg_request::Addressing::Arngll(arngll)) = &mut request.addressing
+    {
         arngll.relay = Some(packet_api::HamAddress {
             address: "W1AW".into(),
         });
@@ -3181,7 +3208,8 @@ async fn an_ack_in_another_stations_name_does_not_acknowledge_a_send() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_send_through_a_relay_is_acknowledged_in_its_destinations_name() {
     let mut request = arngll_send("N7LEM", b"through");
-    if let Some(packet_api::send_msg_request::Addressing::Arngll(arngll)) = &mut request.addressing {
+    if let Some(packet_api::send_msg_request::Addressing::Arngll(arngll)) = &mut request.addressing
+    {
         arngll.relay = Some(packet_api::HamAddress {
             address: "W1AW".into(),
         });
@@ -3489,19 +3517,21 @@ async fn a_watcher_sees_frames_received_and_transmitted_and_stations_heard() {
         .expect("an event");
     assert_eq!(
         event.event,
-        Some(packet_api::event::Event::Frame(packet_api::MonitoredFrame {
-            port: "vhf".to_owned(),
-            src: Some(wire_station(id("N7LEM"))),
-            dst: Some(wire_station(id("APRS"))),
-            via: vec![wire_station(id("WIDE1-1"))],
-            frame: raw.to_vec(),
-            at_unix_ms: match &event.event {
-                Some(packet_api::event::Event::Frame(f)) => f.at_unix_ms,
-                _ => 0,
-            },
-            transmitted: false,
-            protocol: packet_api::FrameProtocol::Ax25 as i32,
-        }))
+        Some(packet_api::event::Event::Frame(
+            packet_api::MonitoredFrame {
+                port: "vhf".to_owned(),
+                src: Some(wire_station(id("N7LEM"))),
+                dst: Some(wire_station(id("APRS"))),
+                via: vec![wire_station(id("WIDE1-1"))],
+                frame: raw.to_vec(),
+                at_unix_ms: match &event.event {
+                    Some(packet_api::event::Event::Frame(f)) => f.at_unix_ms,
+                    _ => 0,
+                },
+                transmitted: false,
+                protocol: packet_api::FrameProtocol::Ax25 as i32,
+            }
+        ))
     );
     let event = tokio::time::timeout(Duration::from_secs(5), watching.message())
         .await
@@ -3756,14 +3786,16 @@ async fn a_call_on_a_protocol_the_engine_does_not_speak_fails_as_not_supported()
     let (_to_engine, from_client) = tokio::sync::mpsc::channel(1);
     _to_engine
         .send(packet_api::Outbound {
-            message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
-                endpoint: Some(packet_api::endpoint::Endpoint::Netrom(
-                    packet_api::NetromEndpoint {
-                        dst: Some(wire_station(id("W1AW"))),
-                        user: Some(wire_station(id("N7LEM"))),
-                    },
-                )),
-            })),
+            message: Some(packet_api::outbound::Message::Endpoint(
+                packet_api::Endpoint {
+                    endpoint: Some(packet_api::endpoint::Endpoint::Netrom(
+                        packet_api::NetromEndpoint {
+                            dst: Some(wire_station(id("W1AW"))),
+                            user: Some(wire_station(id("N7LEM"))),
+                        },
+                    )),
+                },
+            )),
         })
         .await
         .unwrap();

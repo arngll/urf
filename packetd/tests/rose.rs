@@ -33,15 +33,19 @@ async fn place_rose_call(
     let address = protocol::rose::address::RoseAddress::parse_str(dst).unwrap();
     to_engine
         .send(packet_api::Outbound {
-            message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
-                endpoint: Some(packet_api::endpoint::Endpoint::Rose(packet_api::RoseEndpoint {
-                    dst: Some(packet_api::X121 {
-                        address: address.digits(),
-                    }),
-                    user: Some(station(user)),
-                    called: Some(station(called)),
-                })),
-            })),
+            message: Some(packet_api::outbound::Message::Endpoint(
+                packet_api::Endpoint {
+                    endpoint: Some(packet_api::endpoint::Endpoint::Rose(
+                        packet_api::RoseEndpoint {
+                            dst: Some(packet_api::X121 {
+                                address: address.digits(),
+                            }),
+                            user: Some(station(user)),
+                            called: Some(station(called)),
+                        },
+                    )),
+                },
+            )),
         })
         .await
         .unwrap();

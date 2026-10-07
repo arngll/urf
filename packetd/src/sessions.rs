@@ -92,10 +92,10 @@ use protocol::rose::address::RoseAddress;
 
 use packet_api::packet_server::Packet;
 use packet_api::{
-    CircuitStatus, CloseReply, CloseRequest, Established, Failed, FailureReason,
-    FromEngine, Inbound, ListenReply, ListenRequest, ListenerStatus, Message, Outbound, Port,
-    PortsReply, PortsRequest, RecvMsgRequest, RoutesReply, RoutesRequest, SendMsgReply,
-    SendMsgRequest, StatusReply, StatusRequest,
+    CircuitStatus, CloseReply, CloseRequest, Established, Failed, FailureReason, FromEngine,
+    Inbound, ListenReply, ListenRequest, ListenerStatus, Message, Outbound, Port, PortsReply,
+    PortsRequest, RecvMsgRequest, RoutesReply, RoutesRequest, SendMsgReply, SendMsgRequest,
+    StatusReply, StatusRequest,
 };
 
 /// The stream every circuit RPC returns.
@@ -1106,10 +1106,7 @@ impl Packet for Service {
         Ok(Response::new(ListenReply { listener: key }))
     }
 
-    async fn hangup(
-        &self,
-        request: Request<CloseRequest>,
-    ) -> Result<Response<CloseReply>, Status> {
+    async fn hangup(&self, request: Request<CloseRequest>) -> Result<Response<CloseReply>, Status> {
         let connection = connection_of(&request)?;
         let key = request.into_inner().listener;
         let entry = self.lock_listeners().remove(&(connection, key));
@@ -1417,9 +1414,9 @@ impl Packet for Service {
                 Ok(packet_api::FrameProtocol::Netrom) => Ok(crate::monitor::Protocol::Netrom),
                 Ok(packet_api::FrameProtocol::Rose) => Ok(crate::monitor::Protocol::Rose),
                 Ok(packet_api::FrameProtocol::Arngll) => Ok(crate::monitor::Protocol::Arngll),
-                Ok(packet_api::FrameProtocol::Unspecified) | Err(_) => Err(Status::invalid_argument(
-                    format!("{p} is not a frame protocol"),
-                )),
+                Ok(packet_api::FrameProtocol::Unspecified) | Err(_) => Err(
+                    Status::invalid_argument(format!("{p} is not a frame protocol")),
+                ),
             })
             .collect::<Result<_, _>>()?;
         let stations = request

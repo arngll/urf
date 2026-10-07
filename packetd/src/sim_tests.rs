@@ -23,12 +23,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use packetd::fault::{Impairments, draw};
 use protocol::ax25::{Addressed, Frame, Modulus, Pid};
 use protocol::hamaddr::HamAddr;
 use protocol::netrom::routing::Via;
 use protocol::rose::address::RoseAddress;
 use protocol::station;
-use packetd::fault::{Impairments, draw};
 
 use crate::config::{NetromConfig, PortNetrom, StaticRoute};
 use crate::link_thread::{LinkThread, Woke};

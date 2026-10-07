@@ -8,9 +8,9 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use packet_api::packet_client::PacketClient;
 use protocol::ax25::{CommandResponse, ControlField, Frame, Modulus, UnnumberedKind};
 use tokio_stream::StreamExt;
-use packet_api::packet_client::PacketClient;
 
 pub use packetd::dial;
 
@@ -229,7 +229,10 @@ pub async fn greet_and_wait(listening: Listening, greeting: &str) -> bool {
     taken.say(greeting).await;
     let mut closed = false;
     while let Some(Ok(msg)) = taken.circuit.next().await {
-        if matches!(msg.message, Some(packet_api::from_engine::Message::Close(_))) {
+        if matches!(
+            msg.message,
+            Some(packet_api::from_engine::Message::Close(_))
+        ) {
             closed = true;
             break;
         }
