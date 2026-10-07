@@ -60,6 +60,8 @@
     "mail::fbb::proposal::proofs::a_trailer_verifies_exactly_when_it_cancels_the_sum",
     "mail::fbb::proposal::proofs::an_ascii_line_of_up_to_8_bytes_adds_each_byte_and_its_cr_to_the_sum",
     "protocol::didadit::session::proofs::a_requested_span_reaches_its_end_exactly_when_the_end_is_within_the_limit",
-    "protocol::didadit::session::proofs::a_span_of_bytes_reaches_its_end_exactly_when_the_end_is_within_the_limit"
+    "protocol::didadit::session::proofs::a_span_of_bytes_reaches_its_end_exactly_when_the_end_is_within_the_limit",
+    "session::proofs::a_port_from_1_to_16_joins_the_set_by_its_bit_and_no_other_port_does",
+    "session::proofs::a_set_holds_a_port_exactly_when_the_ports_bit_is_set"
   ]
 }
