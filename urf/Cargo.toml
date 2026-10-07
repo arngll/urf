@@ -8,7 +8,21 @@ description = "What every urf program shares: domain types, configuration, circu
 
 [features]
 default = ["full"]
+telemetry = [
+    "dep:log",
+    "dep:opentelemetry",
+    "dep:opentelemetry-appender-tracing",
+    "dep:opentelemetry-otlp",
+    "dep:opentelemetry_sdk",
+    "dep:tracing",
+    "dep:tracing-log",
+    "dep:tracing-opentelemetry",
+    "dep:tracing-subscriber",
+]
+shutdown = ["dep:tokio"]
 full = [
+    "telemetry",
+    "shutdown",
     "dep:anyhow",
     "dep:argon2",
     "dep:async-trait",

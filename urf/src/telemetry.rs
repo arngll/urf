@@ -23,13 +23,41 @@
 //! The returned [`TelemetryGuard`] performs RAII shutdown of the
 //! OpenTelemetry providers when dropped.
 
-use crate::types::config::TelemetryConfig;
 use opentelemetry::trace::TracerProvider as _;
 use opentelemetry_otlp::WithExportConfig as _;
 use opentelemetry_sdk::logs::SdkLoggerProvider;
 use opentelemetry_sdk::trace::SdkTracerProvider;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::layer::SubscriberExt as _;
+
+/// OpenTelemetry and logging configuration.
+///
+/// Environment variables override config file values per the OTel specification:
+/// - `OTEL_EXPORTER_OTLP_ENDPOINT` overrides [`otlp_endpoint`](Self::otlp_endpoint)
+/// - `OTEL_SERVICE_NAME` overrides [`service_name`](Self::service_name)
+/// - `RUST_LOG` overrides [`log_filter`](Self::log_filter)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TelemetryConfig {
+    /// OTLP exporter endpoint (e.g. `"http://localhost:4317"`).
+    ///
+    /// When set, traces and logs are exported via OTLP/gRPC.
+    /// Override: `OTEL_EXPORTER_OTLP_ENDPOINT`.
+    pub otlp_endpoint: Option<String>,
+    /// OpenTelemetry service name; the binary's own name when unset.
+    ///
+    /// Override: `OTEL_SERVICE_NAME`.
+    pub service_name: Option<String>,
+    /// Tracing filter directive (e.g. `"info"`, `"usrv=debug,tower=warn"`).
+    ///
+    /// Override: `RUST_LOG`.
+    pub log_filter: String,
+}
+
+impl Default for TelemetryConfig {
+    fn default() -> Self {
+        Self { otlp_endpoint: None, service_name: None, log_filter: "info".into() }
+    }
+}
 
 /// RAII guard that shuts down OpenTelemetry providers on drop.
 ///

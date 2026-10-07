@@ -140,9 +140,11 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
-    tracing_subscriber::fmt()
-        .with_env_filter(&args.log_level)
-        .init();
+    let telemetry = urf::telemetry::TelemetryConfig {
+        log_filter: args.log_level.clone(),
+        ..urf::telemetry::TelemetryConfig::default()
+    };
+    let _telemetry = urf::telemetry::init("timberwolf", &telemetry)?;
 
     // Load configuration.
     let config_text = std::fs::read_to_string(&args.config)
@@ -443,22 +445,16 @@ async fn main() -> Result<()> {
     // Wait for shutdown signal or server exit.
     // SIGHUP triggers config reload without shutting down.
     let config_path = args.config.clone();
-    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        .expect("failed to register SIGTERM handler");
-    let mut sighup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())
-        .expect("failed to register SIGHUP handler");
+    let mut signals = urf::shutdown::Signals::register_with_reload()
+        .context("registering the signal handlers")?;
 
     loop {
         tokio::select! {
-            _ = tokio::signal::ctrl_c() => {
-                tracing::info!("received SIGINT, shutting down");
-                break;
-            }
-            _ = sigterm.recv() => {
-                tracing::info!("received SIGTERM, shutting down");
-                break;
-            }
-            _ = sighup.recv() => {
+            asked = signals.next() => {
+                if asked == urf::shutdown::Asked::Stop {
+                    tracing::info!("received a shutdown signal, shutting down");
+                    break;
+                }
                 tracing::info!("received SIGHUP, reloading config");
                 match std::fs::read_to_string(&config_path)
                     .map_err(anyhow::Error::from)

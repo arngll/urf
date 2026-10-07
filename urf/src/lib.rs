@@ -42,11 +42,11 @@ pub mod serve;
 pub mod session;
 #[cfg(feature = "full")]
 pub mod sessions;
-#[cfg(feature = "full")]
+#[cfg(feature = "shutdown")]
 pub mod shutdown;
 #[cfg(feature = "full")]
 pub mod store;
-#[cfg(feature = "full")]
+#[cfg(feature = "telemetry")]
 pub mod telemetry;
 #[cfg(feature = "full")]
 pub mod tls;

@@ -2971,7 +2971,7 @@ dependencies = [
  "tonic",
  "tower",
  "tracing",
- "tracing-subscriber",
+ "urf",
 ]
 
 [[package]]
@@ -6103,10 +6103,10 @@ dependencies = [
  "tokio-stream",
  "tonic",
  "tracing",
- "tracing-subscriber",
  "twaudio",
  "twl2",
  "twmodem",
+ "urf",
 ]
 
 [[package]]
