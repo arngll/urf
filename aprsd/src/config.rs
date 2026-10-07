@@ -180,6 +180,15 @@ mod tests {
     }
 
     #[test]
+    fn killed_objects_are_kept_in_the_file_named() {
+        assert_eq!(
+            aprs(r#"killed_objects "/var/lib/uaprsd/killed""#).unwrap().killed_objects,
+            Some(std::path::PathBuf::from("/var/lib/uaprsd/killed"))
+        );
+        assert_eq!(aprs("").unwrap().killed_objects, None);
+    }
+
+    #[test]
     fn objects_are_configured() {
         let a = aprs(
             r#"object "LEMFEST" {
@@ -429,6 +438,7 @@ pub struct AprsConfig {
     pub objects: Vec<AprsObject>,
     pub weather: Option<AprsWeather>,
     pub gps: Option<AprsGps>,
+    pub killed_objects: Option<std::path::PathBuf>,
 }
 
 impl Default for AprsConfig {
@@ -446,6 +456,7 @@ impl Default for AprsConfig {
             objects: Vec::new(),
             weather: None,
             gps: None,
+            killed_objects: None,
         }
     }
 }
@@ -953,6 +964,7 @@ impl AprsConfig {
             objects: objects(block)?,
             weather: weather(block)?,
             gps: gps(block)?,
+            killed_objects: None,
         })
     }
 }

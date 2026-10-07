@@ -38,6 +38,7 @@ pub(crate) enum Command {
 #[derive(Clone)]
 pub(crate) struct Handle {
     tx: mpsc::Sender<Command>,
+    killed: Option<std::path::PathBuf>,
 }
 
 impl Handle {
@@ -106,7 +107,7 @@ pub(crate) fn spawn(
     let (tx, rx) = mpsc::channel(COMMANDS);
     let outlets = Outlets { sessions, aprs_is_tx, weather, mailbox: tx.clone() };
     tokio::spawn(run(engine, outlets, rx, cancel));
-    Handle { tx }
+    Handle { tx, killed: None }
 }
 
 struct Outlets {
@@ -287,7 +288,7 @@ async fn run(
 
 #[cfg(test)]
 pub(crate) fn handle(tx: mpsc::Sender<Command>) -> Handle {
-    Handle { tx }
+    Handle { tx, killed: None }
 }
 
 #[cfg(test)]
@@ -347,12 +348,33 @@ mod tests {
         let at = listener.local_addr().unwrap();
         tokio::spawn(
             tonic::transport::Server::builder()
-                .add_service(crate::serve::Service::server(Handle { tx }))
+                .add_service(crate::serve::Service::server(Handle { tx, killed: None }))
                 .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
         );
         let client = aprsd::client::Client::connect(&format!("http://{at}")).unwrap();
         assert_eq!(client.kill_object("LEMFEST").await, Ok(true));
         assert_eq!(client.kill_object("NOSUCH").await, Ok(false));
+    }
+
+    #[tokio::test]
+    async fn an_object_killed_is_recorded_in_the_killed_objects_file() {
+        let (tx, mut commands) = tokio::sync::mpsc::channel(1);
+        tokio::spawn(async move {
+            while let Some(command) = commands.recv().await {
+                if let Command::KillObject { name, reply } = command {
+                    let _ = reply.send(name == "LEMFEST");
+                }
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("killed");
+        let handle = Handle { tx, killed: Some(path.clone()) };
+        assert_eq!(handle.kill_object("NOSUCH".into()).await, Ok(false));
+        assert_eq!(handle.kill_object("LEMFEST".into()).await, Ok(true));
+        assert_eq!(
+            aprsd::killed::load(&path).unwrap(),
+            std::collections::HashSet::from(["LEMFEST".to_owned()])
+        );
     }
 
     #[test]

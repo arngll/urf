@@ -175,6 +175,7 @@ dependencies = [
  "nmea",
  "packet",
  "prost",
+ "tempfile",
  "testkit",
  "thiserror 2.0.21",
  "tokio",

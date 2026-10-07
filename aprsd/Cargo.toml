@@ -34,4 +34,5 @@ weather-api.workspace = true
 tonic-prost-build.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 testkit = { path = "../packetd/testkit" }
