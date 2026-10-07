@@ -101,14 +101,16 @@ pub fn afsk_diversity_specs(sample_rate: f32) -> Vec<PathSpec> {
                 phase_correction: 0.05,
             },
         },
-        // De-emphasized conditioning group.
+        // De-emphasized conditioning group.  Of the corrections that hold
+        // every path's count on every decode-gate track, the default
+        // correlator's 0.10 alone raises the union (timberwolf-z1r.57).
         PathSpec {
             cond: deemph.clone(),
             corr: CorrSpec {
                 window_len: window_default,
             },
             timing: TimingSpec {
-                phase_correction: 0.07,
+                phase_correction: 0.10,
             },
         },
         PathSpec {
@@ -275,7 +277,6 @@ mod tests {
     /// corrections that keep every path's count on every gate track, the
     /// de-emphasized default path's 0.10 raises the union.
     #[test]
-    #[ignore = "timberwolf-z1r.57: the de-emphasized default path still corrects by 0.07"]
     fn the_diversity_paths_correct_their_timing_by_the_searched_amounts() {
         let corrections: Vec<f32> = afsk_diversity_specs(48000.0)
             .iter()
