@@ -27,6 +27,26 @@ pub enum HdlcError {
     EncodeBufTooSmall { needed: usize, available: usize },
 }
 
+/// Bit stuffing: a zero sent after every five ones in a row, so that no
+/// frame shows the six ones of a flag.
+#[derive(Debug, Default)]
+pub(crate) struct Stuffer {
+    /// Ones sent in a row since the last zero, sent or stuffed.
+    ones: u8,
+}
+
+impl Stuffer {
+    /// Count `bit` as sent, and say whether a stuffed zero follows it.
+    pub(crate) fn zero_after(&mut self, bit: bool) -> bool {
+        self.ones = if bit { self.ones + 1 } else { 0 };
+        let stuff = self.ones == 5;
+        if stuff {
+            self.ones = 0;
+        }
+        stuff
+    }
+}
+
 /// Internal decoder state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -295,6 +315,21 @@ impl Default for HdlcDecoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zero_is_stuffed_after_five_ones_in_a_row_and_no_sooner() {
+        let mut stuffer = Stuffer::default();
+        let sent = [
+            true, true, true, true, false, true, true, true, true, true, true,
+        ];
+        let stuffed: Vec<bool> = sent.iter().map(|&bit| stuffer.zero_after(bit)).collect();
+        assert_eq!(
+            stuffed,
+            [
+                false, false, false, false, false, false, false, false, false, true, false
+            ]
+        );
+    }
 
     /// Decode an HDLC byte stream by feeding each byte MSB-first.
     fn decode_hdlc_bytes(hdlc_bytes: &[u8]) -> Result<Option<Bytes>, HdlcError> {

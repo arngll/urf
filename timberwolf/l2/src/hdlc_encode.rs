@@ -5,7 +5,7 @@
 //! applies bit stuffing, and wraps the result in opening and closing flags.
 
 use crate::fcs::{crc16_hdlc, reverse_bits};
-use crate::hdlc::HdlcError;
+use crate::hdlc::{HdlcError, Stuffer};
 
 /// Encode a raw frame into an HDLC bit sequence, as [`hdlc_encode`]
 /// does, and return how many bits it is: the closing flag's last bit
@@ -47,22 +47,14 @@ pub fn hdlc_encode(frame: &[u8], buf: &mut [u8]) -> Result<usize, HdlcError> {
     let fcs_hi = (fcs >> 8) as u8;
 
     // Bit-reverse each frame byte and each FCS byte, then bit-stuff MSB-first.
-    let mut ones_count: u8 = 0;
+    let mut stuffer = Stuffer::default();
     for &orig_byte in frame.iter().chain(&[fcs_lo, fcs_hi]) {
         let reversed = reverse_bits(orig_byte);
         for bit_idx in (0..8).rev() {
             let bit = (reversed >> bit_idx) & 1 != 0;
-            if bit {
-                writer.write_bit(true)?;
-                ones_count += 1;
-                if ones_count == 5 {
-                    // Stuff a zero after five consecutive ones.
-                    writer.write_bit(false)?;
-                    ones_count = 0;
-                }
-            } else {
+            writer.write_bit(bit)?;
+            if stuffer.zero_after(bit) {
                 writer.write_bit(false)?;
-                ones_count = 0;
             }
         }
     }
