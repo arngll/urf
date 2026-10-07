@@ -100,6 +100,8 @@ struct Double {
     status: Mutex<StatusReply>,
     monitored: Mutex<Vec<Event>>,
     received: Mutex<Vec<packet_api::Message>>,
+    monitor_fails: Mutex<Option<Status>>,
+    receiving_fails: Mutex<Option<Status>>,
 }
 
 /// The engine's half of a circuit stream.
@@ -130,6 +132,8 @@ impl Double {
             status: Mutex::new(StatusReply::default()),
             monitored: Mutex::new(Vec::new()),
             received: Mutex::new(Vec::new()),
+            monitor_fails: Mutex::new(None),
+            receiving_fails: Mutex::new(None),
         };
         (Arc::new(double), overheard)
     }
@@ -163,6 +167,16 @@ impl Double {
 
     fn receiving(self: &Arc<Self>, messages: Vec<packet_api::Message>) -> &Arc<Self> {
         *self.received.lock().unwrap() = messages;
+        self
+    }
+
+    fn failing_the_monitor(self: &Arc<Self>, status: Status) -> &Arc<Self> {
+        *self.monitor_fails.lock().unwrap() = Some(status);
+        self
+    }
+
+    fn failing_to_receive(self: &Arc<Self>, status: Status) -> &Arc<Self> {
+        *self.receiving_fails.lock().unwrap() = Some(status);
         self
     }
 }
@@ -361,6 +375,9 @@ impl Packet for Double {
         &self,
         _: Request<RecvMsgRequest>,
     ) -> Result<Response<Self::RecvMsgStream>, Status> {
+        if let Some(status) = self.receiving_fails.lock().unwrap().clone() {
+            return Err(status);
+        }
         let messages: Vec<Result<packet_api::Message, Status>> =
             self.received.lock().unwrap().iter().cloned().map(Ok).collect();
         Ok(Response::new(Box::pin(
@@ -372,6 +389,9 @@ impl Packet for Double {
         &self,
         _: Request<MonitorRequest>,
     ) -> Result<Response<Self::MonitorStream>, Status> {
+        if let Some(status) = self.monitor_fails.lock().unwrap().clone() {
+            return Err(status);
+        }
         let events: Vec<Result<Event, Status>> =
             self.monitored.lock().unwrap().iter().cloned().map(Ok).collect();
         Ok(Response::new(Box::pin(
@@ -1432,11 +1452,11 @@ async fn an_engine_lost_after_it_answered_is_tried_again_soonest() {
     backoff.wait();
 
     let lost = attaching(sessions.clone(), &mut backoff).await;
-    assert_eq!(lost.map_err(|status| status.code()), Err(tonic::Code::Unavailable));
+    assert_eq!(lost.code(), tonic::Code::Unavailable);
     assert_eq!(backoff.wait(), FIRST_RETRY);
 
     let lost = attaching(sessions, &mut backoff).await;
-    assert_eq!(lost.map_err(|status| status.code()), Err(tonic::Code::Unavailable));
+    assert_eq!(lost.code(), tonic::Code::Unavailable);
     assert_eq!(backoff.wait(), FIRST_RETRY);
 }
 
@@ -1451,15 +1471,42 @@ async fn an_engine_that_never_answers_is_tried_again_ever_later() {
     let mut backoff = Backoff::new(FIRST_RETRY, LONGEST_RETRY);
 
     let lost = attaching(sessions.clone(), &mut backoff).await;
-    assert_eq!(lost.map_err(|status| status.code()), Err(tonic::Code::Unavailable));
+    assert_eq!(lost.code(), tonic::Code::Unavailable);
     assert_eq!(backoff.wait(), FIRST_RETRY);
 
     let lost = attaching(sessions, &mut backoff).await;
-    assert_eq!(lost.map_err(|status| status.code()), Err(tonic::Code::Unavailable));
+    assert_eq!(lost.code(), tonic::Code::Unavailable);
     assert_eq!(backoff.wait(), FIRST_RETRY * 2);
 }
 
-async fn attaching(sessions: Interface, backoff: &mut Backoff) -> Result<(), Box<tonic::Status>> {
+#[tokio::test]
+async fn a_monitor_the_engine_fails_to_give_ends_the_attachment() {
+    let (double, _overheard) =
+        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
+    double.failing_the_monitor(Status::unavailable("the monitor is down"));
+    let sessions = PacketClient::new(dial(&serve(double).await));
+    let mut backoff = Backoff::new(FIRST_RETRY, LONGEST_RETRY);
+
+    let lost = attaching(sessions, &mut backoff).await;
+    assert_eq!((lost.code(), lost.message()), (tonic::Code::Unavailable, "the monitor is down"));
+}
+
+#[tokio::test]
+async fn datagrams_the_engine_fails_to_give_end_the_attachment() {
+    let (double, _overheard) =
+        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
+    double.failing_to_receive(Status::unavailable("the datagram feed is down"));
+    let sessions = PacketClient::new(dial(&serve(double).await));
+    let mut backoff = Backoff::new(FIRST_RETRY, LONGEST_RETRY);
+
+    let lost = attaching(sessions, &mut backoff).await;
+    assert_eq!(
+        (lost.code(), lost.message()),
+        (tonic::Code::Unavailable, "the datagram feed is down")
+    );
+}
+
+async fn attaching(sessions: Interface, backoff: &mut Backoff) -> Box<tonic::Status> {
     let (monitor, _) = broadcast::channel(16);
     let (datagrams, _) = broadcast::channel(16);
     let feeds = Feeds { monitor, datagrams };

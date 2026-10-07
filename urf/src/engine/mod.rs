@@ -439,6 +439,7 @@ impl Attached {
             listeners,
             feeds,
             ports.clone(),
+            router.clone(),
             waiting,
             detached.clone(),
         ));
@@ -565,24 +566,22 @@ async fn run(
     listeners: Listeners,
     feeds: Feeds,
     ports: Arc<RwLock<BTreeMap<port::Num, transport::Port>>>,
+    _held: watch::Sender<Option<Arc<dyn transport::Router>>>,
     mut router: watch::Receiver<Option<Arc<dyn transport::Router>>>,
     detached: CancellationToken,
 ) {
     let mut backoff = Backoff::new(FIRST_RETRY, LONGEST_RETRY);
-    loop {
-        let outcome = tokio::select! {
-            () = detached.cancelled() => return,
-            outcome = attach(sessions.clone(), &listeners, &feeds, &ports, &mut router, &mut backoff) => outcome,
-        };
-        match outcome {
-            Ok(()) => return,
-            Err(status) => log::warn!("the protocol engine is out of reach: {}", status.message()),
-        }
-        tokio::select! {
-            () = detached.cancelled() => return,
-            () = tokio::time::sleep(backoff.wait()) => {}
-        }
-    }
+    detached
+        .run_until_cancelled(async {
+            loop {
+                let status =
+                    attach(sessions.clone(), &listeners, &feeds, &ports, &mut router, &mut backoff)
+                        .await;
+                log::warn!("the protocol engine is out of reach: {}", status.message());
+                tokio::time::sleep(backoff.wait()).await;
+            }
+        })
+        .await;
 }
 
 /// One attachment: what usrv does with the engine while it is there.
@@ -598,8 +597,11 @@ async fn attach(
     ports: &RwLock<BTreeMap<port::Num, transport::Port>>,
     router: &mut watch::Receiver<Option<Arc<dyn transport::Router>>>,
     backoff: &mut Backoff,
-) -> Result<(), Box<tonic::Status>> {
-    let reply = sessions.ports(PortsRequest {}).await.map_err(Box::new)?;
+) -> Box<tonic::Status> {
+    let reply = match sessions.ports(PortsRequest {}).await {
+        Ok(reply) => reply,
+        Err(status) => return Box::new(status),
+    };
     backoff.reset();
     let offered = address::offered(reply.get_ref());
     log::info!("the protocol engine offers {} port(s)", offered.len());
@@ -612,16 +614,13 @@ async fn attach(
     watching.spawn(heartbeat(sessions.clone()));
 
     if requests.is_empty() {
-        return Err(watched(&mut watching).await);
+        return watched(&mut watching).await;
     }
 
     // Nothing may be accepted before there is somewhere to send it.
     let router = tokio::select! {
-        router = wanted(router) => match router {
-            Some(router) => router,
-            None => return Ok(()),
-        },
-        over = watched(&mut watching) => return Err(over),
+        router = wanted(router) => router,
+        over = watched(&mut watching) => return over,
     };
 
     let mut registered = Vec::new();
@@ -646,7 +645,7 @@ async fn answer(
     watching: &mut JoinSet<Result<Watch, Box<tonic::Status>>>,
     router: &Arc<dyn transport::Router>,
     registered: &mut Vec<u64>,
-) -> Result<(), Box<tonic::Status>> {
+) -> Box<tonic::Status> {
     let mut accepts = JoinSet::new();
     let mut answering: BTreeMap<u64, config::services::Name> = BTreeMap::new();
     for Wanted { request, service } in requests {
@@ -675,7 +674,7 @@ async fn answer(
             {
                 log::warn!("the protocol engine will not listen for {what}: {}", status.message());
             }
-            Err(status) => return Err(Box::new(status)),
+            Err(status) => return Box::new(status),
         }
     }
     log::info!("the protocol engine holds {} listener(s) for this station", registered.len());
@@ -696,15 +695,15 @@ async fn answer(
                     arrived(router, &established, circuit, service).await;
                 }
                 Ok(Err(refused)) => {
-                    return Err(Box::new(tonic::Status::unavailable(refused.to_string())));
+                    return Box::new(tonic::Status::unavailable(refused.to_string()));
                 }
                 // A panic in an accept is a bug, not a lost engine, but
                 // the attachment cannot go on a listener short either.
                 Err(panicked) => {
-                    return Err(Box::new(tonic::Status::internal(panicked.to_string())));
+                    return Box::new(tonic::Status::internal(panicked.to_string()));
                 }
             },
-            over = watched(watching) => return Err(over),
+            over = watched(watching) => return over,
         }
     }
 }
@@ -716,13 +715,13 @@ enum Watch {
 
 async fn wanted(
     router: &mut watch::Receiver<Option<Arc<dyn transport::Router>>>,
-) -> Option<Arc<dyn transport::Router>> {
+) -> Arc<dyn transport::Router> {
     loop {
         let current = router.borrow_and_update().clone();
         if let Some(router) = current {
-            return Some(router);
+            return router;
         }
-        router.changed().await.ok()?;
+        let _ = router.changed().await;
     }
 }
 
