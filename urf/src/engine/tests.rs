@@ -50,6 +50,8 @@ enum Answer {
     /// feels the circuit's window rather than a queue of its own.
     Deaf(Established),
     Talkative(Established),
+    Monologue(Established, u64),
+    Break(Established, Status),
     Hangup(Established, Close),
     Interrupt(Established, Reset),
     Lose(Established, Loss),
@@ -218,6 +220,32 @@ impl Packet for Double {
                     listening.notified().await;
                     drain(from_client, heard).await;
                     drop(tx);
+                });
+            }
+            Answer::Break(established, status) => {
+                let _ =
+                    tx.send(Ok(engine_says(from_engine::Message::Established(established)))).await;
+                let _ = tx.send(Err(status)).await;
+            }
+            Answer::Monologue(established, length) => {
+                let _ =
+                    tx.send(Ok(engine_says(from_engine::Message::Established(established)))).await;
+                let talked = self.talked.clone();
+                tokio::spawn(async move {
+                    let _held = from_client;
+                    let chunk = vec![0x42; 1024];
+                    for _ in 0..length {
+                        if tx
+                            .send(Ok(engine_says(from_engine::Message::Data(chunk.clone()))))
+                            .await
+                            .is_err()
+                        {
+                            return;
+                        }
+                        talked.fetch_add(1, Ordering::Relaxed);
+                    }
+                    let close = Close { reason: CloseReason::Normal as i32, detail: String::new() };
+                    let _ = tx.send(Ok(engine_says(from_engine::Message::Close(close)))).await;
                 });
             }
             Answer::Hangup(established, close) => {
@@ -996,6 +1024,59 @@ async fn a_session_that_stops_reading_stops_the_engine() {
     }
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(talked.load(Ordering::Relaxed) as usize > absorbed, "the engine never resumed");
+}
+
+#[tokio::test]
+async fn a_stream_nobody_reads_any_longer_is_read_to_its_end_so_the_engine_says_all_it_has() {
+    let monologue = 4 * u64::from(WINDOW) / 1024;
+    let (double, _overheard) = Double::new(
+        Answer::Monologue(established("N7LEM", "VK2DOT", Some("port1")), monologue),
+        &[1],
+    );
+    let talked = double.talked.clone();
+    let engine = attach(double).await;
+
+    let (_sending, unsent) = mpsc::channel(super::circuit::QUEUE);
+    let first =
+        Outbound { message: Some(outbound::Message::Endpoint((&a_call_to("VK2DOT")).into())) };
+    let mut stream = engine
+        .sessions
+        .clone()
+        .dial(super::circuit::requests(first, unsent, CancellationToken::new()))
+        .await
+        .expect("the engine answered")
+        .into_inner();
+    super::circuit::opened(&mut stream).await.expect("the engine opened the circuit");
+
+    let (asks, asked) = mpsc::channel(1);
+    drop(asks);
+    let (relayed, mut handed_on) = mpsc::channel(1);
+    tokio::time::timeout(Duration::from_secs(10), super::circuit::relay(stream, asked, relayed))
+        .await
+        .expect("the relay read the stream to its end");
+    assert_eq!(talked.load(Ordering::Relaxed), monologue);
+    assert!(handed_on.recv().await.is_none(), "nobody asked, so nothing was handed on");
+}
+
+#[tokio::test]
+async fn a_circuit_stream_that_fails_is_the_engine_failing() {
+    let (double, _overheard) = Double::new(
+        Answer::Break(
+            established("N7LEM", "VK2DOT", Some("port1")),
+            Status::internal("the link thread panicked"),
+        ),
+        &[1],
+    );
+    let engine = attach(double).await;
+    let mut circuit =
+        engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").circuit;
+    assert_eq!(
+        circuit.recv().await,
+        Ok(Received::Closed(circuit::Close {
+            reason: circuit::Reason::EngineFailure,
+            detail: "the link thread panicked".to_owned(),
+        }))
+    );
 }
 
 #[tokio::test]

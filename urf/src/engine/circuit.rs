@@ -221,7 +221,7 @@ fn received(next: Option<Result<FromEngine, Status>>) -> Received {
     }
 }
 
-async fn relay(
+pub(super) async fn relay(
     mut from_engine: Streaming<FromEngine>,
     mut asked: mpsc::Receiver<()>,
     tx: mpsc::Sender<Result<FromEngine, Status>>,
