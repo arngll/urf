@@ -358,10 +358,9 @@ time-sensitive:
 - **`set_echo`**: takes effect immediately.
 - **`flush`**: forwarded to `NetworkHandle::flush()`.
 
-## Output Buffering and Traffic Shaping
+## Output Buffering
 
-The `NetworkHandle` for radio transports implements buffered output
-with adaptive traffic shaping:
+The `NetworkHandle` for radio transports implements buffered output:
 
 - `write()` appends to an internal buffer.
 - `flush()` sends the buffer contents as one or more AX.25 data
@@ -371,16 +370,9 @@ with adaptive traffic shaping:
   counted from the first byte held); a full paclen goes at once, and
   a switch of mode sends what is held ahead of the change.
 
-The radio `NetworkHandle` has access to channel state (DCD,
-interlock) via the port task's watch channels, enabling adaptive
-behavior:
-
-- **Channel clear, large queue**: batch into larger packets
-  (up to paclen), send at higher cadence.
-- **Channel contended**: throttle — smaller packets, longer
-  inter-packet delays.
-- **Idle after output**: hold briefly (a few ms) to let the
-  session generate more data before committing to a packet.
+The node does not pace output by channel state: channel access is
+the engine's (packetd's p-persistence and RNR), and the circuit's
+flow control is the backpressure the node feels.
 
 This means a typical BBS interaction produces minimal packets:
 
