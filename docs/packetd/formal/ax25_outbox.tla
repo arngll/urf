@@ -73,11 +73,12 @@ VARIABLES
     answer_owed,            \* An F-set RR is queued and not yet sent
     turn,                   \* What the step just taken sent as a DAMA turn
     drained,                \* The step just taken drained outside a turn
+    told,                   \* The newest N(R) the peer has been sent
     total_events
 
 vars == <<vs, va, vr, pending_count, window_size,
           outbox, transmitted, mastered, peer_busy, answer_owed,
-          turn, drained,
+          turn, drained, told,
           total_events>>
 
 \* ================================================================
@@ -100,31 +101,29 @@ FilterOut(seq, pred(_)) == SelectSeq(seq, LAMBDA e : ~pred(e))
 \* (is_plain_rr, tx_window.rs; ukza-831.96.40).
 IsPlainRR(e) == e.type = "RR" /\ ~e.fin
 
-\* One N(R) is behind another when the modular distance from it is
-\* at least half the modulus, or they are equal.  Ordered against
-\* each other rather than against a base: N(R) is receive-side, and
-\* the earlier form of this compared them through V(A), which is
-\* transmit-side and says nothing about them (ukza-48x).
-Behind(a, b) == LET d == ModSub(a, b) IN d = 0 \/ d >= Modulus \div 2
-
 \* How far an N(R) lags the receive state.  Every N(R) in the outbox
 \* was V(R) when it was pushed, so this orders them without the
 \* half-modulus rule's ambiguity at exactly half a modulus.
 LagsVr(x) == ModSub(vr, x)
 
-\* Predicate: entry is an RR an I-frame with this N(R) supersedes.
-\* An RR with F set answers a poll, which an I-frame does not, so it
-\* is never superseded (is_rr_subsumed_by, tx_window.rs).
-IsRRSubsumedBy(e, nr) ==
-    /\ e.type = "RR"
-    /\ ~e.fin
-    /\ Behind(e.nr, nr)
+\* The newest N(R) a sequence of frames tells the peer, or what it
+\* knew if they are none.
+Newest(ob) ==
+    IF ob = <<>> THEN told
+    ELSE CHOOSE x \in {ob[i].nr : i \in 1..Len(ob)} :
+             \A i \in 1..Len(ob) : LagsVr(x) <= LagsVr(ob[i].nr)
 
 \* Push a frame, applying suppression rules.
 \* Returns the new outbox.
+\*
+\* An I-frame supersedes every plain RR queued: each was V(R) when it
+\* was pushed, the I-frame's N(R) is V(R) now, and V(R) only advances
+\* while anything is queued.  An RR with F set answers a poll, which an
+\* I-frame does not, so it stays (push_iframe, tx_window.rs).  The
+\* half-modulus test that stood here kept a plain RR lagging by more
+\* than half the modulus, as under a DAMA hold (ukza-831.96).
 PushI(ob, ns_val, nr) ==
-    \* I-frame supersedes any RR with N(R) ≤ this N(R).
-    LET filtered == FilterOut(ob, LAMBDA e : IsRRSubsumedBy(e, nr))
+    LET filtered == FilterOut(ob, LAMBDA e : IsPlainRR(e))
     IN Append(filtered, IEntry(ns_val, nr))
 
 \* Later RR supersedes any earlier RR but a poll answer.
@@ -160,6 +159,7 @@ Init ==
     /\ answer_owed = FALSE
     /\ mastered = FALSE
     /\ drained = FALSE
+    /\ told = 0
     /\ total_events = 0
 
 \* ================================================================
@@ -181,19 +181,22 @@ SendData ==
     /\ vs' = ModNext(vs)
     /\ outbox' = PushI(outbox, vs, vr)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<va, vr, window_size, mastered, transmitted, peer_busy, answer_owed>>
+    /\ UNCHANGED <<va, vr, window_size, told, mastered, transmitted, peer_busy, answer_owed>>
     /\ Quiet
 
-\* Receive I-frame from peer: advance V(R), queue an RR ack.
-\* (Simplified: no recv_window, just V(R) advance and ack.)
+\* Receive I-frame from peer: advance V(R).  The acknowledgment is
+\* owed, and T2 sends it (ProduceRR) unless a frame with N(R) goes
+\* first: file() sets ack_pending and starts T2, and on_t2_expired
+\* queues the RR, which a DAMA hold may keep past later arrivals.
+\* (Simplified: no recv_window, just V(R) advance.)
 PeerSendsFrame ==
     /\ total_events < MaxFrames
-    /\ Len(outbox) < MaxOutbox
+    \* The peer sends no more than its window past what it has heard
+    \* acknowledged.
+    /\ ModSub(ModNext(vr), told) <= window_size
     /\ vr' = ModNext(vr)
-    \* Ack the received frame with RR.
-    /\ outbox' = PushRR(outbox, ModNext(vr))
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, pending_count, window_size, mastered, transmitted, peer_busy, answer_owed>>
+    /\ UNCHANGED <<vs, va, pending_count, window_size, told, mastered, outbox, transmitted, peer_busy, answer_owed>>
     /\ Quiet
 
 \* Peer acks our frames: advance V(A).
@@ -210,7 +213,7 @@ PeerAcks ==
            /\ pending_count' = pending_count - drain
            /\ va' = nr
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, vr, window_size, mastered, outbox, transmitted, peer_busy, answer_owed>>
+    /\ UNCHANGED <<vs, vr, window_size, told, mastered, outbox, transmitted, peer_busy, answer_owed>>
     /\ Quiet
 
 \* The peer says its receiver is busy (RNR), or that it is not (RR or
@@ -219,7 +222,7 @@ PeerFlow ==
     /\ total_events < MaxFrames
     /\ peer_busy' = ~peer_busy
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, mastered, outbox, transmitted,
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, told, mastered, outbox, transmitted,
                    answer_owed>>
     /\ Quiet
 
@@ -229,7 +232,7 @@ ProduceREJ ==
     /\ Len(outbox) < MaxOutbox
     /\ outbox' = PushREJ(outbox, vr)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, mastered, transmitted, peer_busy, answer_owed>>
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, told, mastered, transmitted, peer_busy, answer_owed>>
     /\ Quiet
 
 \* Our receiver is busy: produce RNR.
@@ -238,16 +241,16 @@ ProduceRNR ==
     /\ Len(outbox) < MaxOutbox
     /\ outbox' = PushRNR(outbox, vr)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, mastered, transmitted, peer_busy, answer_owed>>
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, told, mastered, transmitted, peer_busy, answer_owed>>
     /\ Quiet
 
-\* Produce a standalone RR (e.g., T2 expiry, ack_pending).
+\* T2 runs out with an acknowledgment owed: a standalone RR at V(R).
 ProduceRR ==
     /\ total_events < MaxFrames
     /\ Len(outbox) < MaxOutbox
     /\ outbox' = PushRR(outbox, vr)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, mastered, transmitted, peer_busy, answer_owed>>
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, told, mastered, transmitted, peer_busy, answer_owed>>
     /\ Quiet
 
 \* A poll whose answer waits in the outbox: an RR with F set.  Off
@@ -259,7 +262,7 @@ AnswerPoll ==
     /\ Len(outbox) < MaxOutbox
     /\ outbox' = PushFinalRR(outbox, vr)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, mastered, transmitted, peer_busy>>
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, told, mastered, transmitted, peer_busy>>
     /\ answer_owed' = TRUE
     /\ Quiet
 
@@ -270,7 +273,7 @@ MasterSpeaks ==
     /\ total_events < MaxFrames
     /\ mastered' = TRUE
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, outbox,
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, told, outbox,
                    transmitted, peer_busy, answer_owed>>
     /\ Quiet
 
@@ -299,6 +302,7 @@ Turn ==
                     ELSE PushPieces(answers, 0, pending_count)
         IN /\ turn' = sent
            /\ transmitted' = transmitted + Len(sent)
+           /\ told' = Newest(sent)
     /\ outbox' = <<>>
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<vs, va, vr, pending_count, window_size, mastered, peer_busy>>
@@ -312,6 +316,7 @@ DrainOutbox ==
     /\ ~mastered
     /\ outbox # <<>>
     /\ transmitted' = transmitted + Len(outbox)
+    /\ told' = Newest(outbox)
     /\ outbox' = <<>>
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<vs, va, vr, pending_count, window_size, mastered, peer_busy>>
@@ -350,6 +355,7 @@ TypeOK ==
     /\ answer_owed \in BOOLEAN
     /\ mastered \in BOOLEAN
     /\ drained \in BOOLEAN
+    /\ told \in 0..(Modulus - 1)
     /\ Len(outbox) <= MaxOutbox
     /\ \A i \in 1..Len(outbox) :
         /\ outbox[i].type \in FrameTypes
@@ -373,8 +379,8 @@ AtMostOneRR ==
     IN rr_count <= 1
 
 \* No stale RR: an RR in the outbox never acknowledges less than a
-\* queued I-frame does.  PushI removes every RR its N(R) subsumes,
-\* and V(R) only advances, so an RR that outlives an I-frame was
+\* queued I-frame does.  PushI removes every plain RR queued, and
+\* V(R) only advances, so an RR that outlives an I-frame was
 \* pushed after it and acknowledges at least as much.
 \*
 \* Stated over the whole outbox rather than over position.  The
@@ -417,13 +423,13 @@ HeldUntilPolled ==
 AnswerSurvives ==
     answer_owed => \E i \in 1..Len(outbox) : outbox[i].fin
 
-\* RNR is never removed by suppression.
-\* (Structural: PushI/PushRR/PushREJ only filter RR entries.)
-\* Checked as: count of RNR in outbox only grows or stays same
-\* between pushes.  Hard to express as a state invariant, so we
-\* check the weaker property: RNR entries are never absent when
-\* they should be present.  The structural guarantee comes from
-\* code review, not the model.
+\* The RNRs queued.
+RnrCount(ob) == Cardinality({i \in 1..Len(ob) : ob[i].type = "RNR"})
+
+\* RNR is never removed by suppression: only a step that sends takes
+\* one out of the outbox (ukza-831.96).
+RnrSurvives ==
+    [][RnrCount(outbox') < RnrCount(outbox) => transmitted' > transmitted]_vars
 
 SafetyInvariant ==
     /\ TypeOK
