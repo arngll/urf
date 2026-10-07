@@ -15,7 +15,7 @@ use std::num::NonZeroUsize;
 
 use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot};
-use urf::circuit::Sender;
+use urf::tty::TtyWriter;
 use urf::types::station;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -34,7 +34,7 @@ struct Seat {
 
 enum Terminal {
     Idle(mpsc::Sender<Bytes>),
-    Talking { to_terminal: mpsc::Sender<Bytes>, to_caller: Sender },
+    Talking { to_terminal: mpsc::Sender<Bytes>, to_caller: TtyWriter },
 }
 
 impl Terminal {
@@ -96,7 +96,7 @@ impl Terminals {
     ///
     /// Taking marks them busy, so two calls arriving together do not
     /// both reach the same operator.
-    fn answer(&mut self, to_caller: Sender) -> Result<Answered, Unanswered> {
+    fn answer(&mut self, to_caller: TtyWriter) -> Result<Answered, Unanswered> {
         if self.attached.is_empty() {
             return Err(Unanswered::Away);
         }
@@ -113,7 +113,7 @@ impl Terminals {
         Ok(Answered { id: *id, who: seat.who.clone(), to_terminal })
     }
 
-    fn typed(&self, id: Id) -> Option<Sender> {
+    fn typed(&self, id: Id) -> Option<TtyWriter> {
         match &self.attached.get(&id)?.terminal {
             Terminal::Talking { to_caller, .. } => Some(to_caller.clone()),
             Terminal::Idle(_) => None,
@@ -131,8 +131,8 @@ enum Command {
     Attach { who: station::Callsign, to_terminal: mpsc::Sender<Bytes>, reply: oneshot::Sender<Id> },
     Detach(Id),
     Attached { reply: oneshot::Sender<usize> },
-    Answer { to_caller: Sender, reply: oneshot::Sender<Result<Answered, Unanswered>> },
-    Typed { id: Id, reply: oneshot::Sender<Option<Sender>> },
+    Answer { to_caller: TtyWriter, reply: oneshot::Sender<Result<Answered, Unanswered>> },
+    Typed { id: Id, reply: oneshot::Sender<Option<TtyWriter>> },
     Done(Id),
 }
 
@@ -197,7 +197,7 @@ impl Operators {
         self.ask(|reply| Command::Attached { reply }).await.unwrap_or(0)
     }
 
-    pub async fn answer(&self, to_caller: Sender) -> Result<Answered, Unanswered> {
+    pub async fn answer(&self, to_caller: TtyWriter) -> Result<Answered, Unanswered> {
         self.ask(|reply| Command::Answer { to_caller, reply })
             .await
             .unwrap_or(Err(Unanswered::Away))
@@ -207,7 +207,7 @@ impl Operators {
     ///
     /// Nowhere when no call is up: what an operator types to an
     /// empty room is theirs.
-    pub async fn typed(&self, id: Id) -> Option<Sender> {
+    pub async fn typed(&self, id: Id) -> Option<TtyWriter> {
         self.ask(|reply| Command::Typed { id, reply }).await.flatten()
     }
 
@@ -229,22 +229,35 @@ mod tests {
         mpsc::channel(4).0
     }
 
-    fn caller() -> Sender {
-        urf::circuit::pair(4).0.sender()
+    struct Nowhere;
+
+    impl urf::tty::NetworkHandle for Nowhere {
+        async fn write(&mut self, _data: &[u8]) {}
+        async fn flush(&mut self) {}
+        async fn set_mode(&mut self, _mode: urf::tty::Mode) {}
+    }
+
+    fn caller() -> TtyWriter {
+        let config = urf::tty::Config {
+            echo: None,
+            line_ending: urf::tty::LineEnding::Cr,
+            mode: urf::tty::Mode::Cooked,
+        };
+        urf::tty::spawn(config, Nowhere).1
     }
 
     fn holding(at_once: usize) -> Terminals {
         Terminals::new(NonZeroUsize::new(at_once).unwrap())
     }
 
-    #[test]
-    fn a_call_reaching_an_empty_shack_is_told_nobody_is_home() {
+    #[tokio::test]
+    async fn a_call_reaching_an_empty_shack_is_told_nobody_is_home() {
         let mut operators = holding(1);
         assert_eq!(operators.answer(caller()).unwrap_err(), Unanswered::Away);
     }
 
-    #[test]
-    fn a_call_reaching_the_one_operator_who_is_talking_is_told_they_are_busy() {
+    #[tokio::test]
+    async fn a_call_reaching_the_one_operator_who_is_talking_is_told_they_are_busy() {
         let mut operators = holding(1);
         operators.attach(who("KZ2X"), terminal());
 
@@ -261,8 +274,8 @@ mod tests {
         assert!(operators.answer(caller()).is_ok(), "and idle again once it ends");
     }
 
-    #[test]
-    fn a_second_operator_takes_the_second_call() {
+    #[tokio::test]
+    async fn a_second_operator_takes_the_second_call() {
         let mut operators = holding(2);
         operators.attach(who("KZ2X"), terminal());
         operators.attach(who("KZ2X"), terminal());
@@ -277,8 +290,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_station_holds_no_more_at_once_than_it_said() {
+    #[tokio::test]
+    async fn a_station_holds_no_more_at_once_than_it_said() {
         let mut operators = holding(1);
         operators.attach(who("KZ2X"), terminal());
         operators.attach(who("KZ2X"), terminal());
@@ -291,8 +304,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_operator_who_goes_away_mid_conversation_frees_the_slot() {
+    #[tokio::test]
+    async fn an_operator_who_goes_away_mid_conversation_frees_the_slot() {
         let mut operators = holding(1);
         let id = operators.attach(who("KZ2X"), terminal());
         operators.answer(caller()).expect("the operator is idle");

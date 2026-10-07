@@ -27,11 +27,12 @@ use tokio::sync::{broadcast, mpsc};
 
 use login::Refused;
 use operators::{Answered as Taken, Operators, Unanswered};
-use urf::circuit::{Circuit, Received};
+use urf::circuit::{Circuit, Reader, Received, Terminal};
 use urf::engine::{Attached, Listeners};
 use urf::identity;
 use urf::transport::{Address, Connector, Protocol};
 use urf::transport::{Answered, Info, Router};
+use urf::tty;
 use urf::types::config::ttylinkd::Config;
 use urf::types::station;
 
@@ -128,10 +129,11 @@ async fn operator_session<R, W>(
     operators: Operators,
     who: station::Callsign,
 ) where
-    R: tokio::io::AsyncRead + Unpin,
+    R: tokio::io::AsyncRead + Unpin + Send + 'static,
     W: tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     let (to_terminal, mut out) = mpsc::channel::<Bytes>(QUEUE);
+    let to_terminal_too = to_terminal.clone();
     let Some(id) = operators.attach(who.clone(), to_terminal).await else {
         log::error!("operator {who}: no operators task to hold the terminal");
         let _ = write.write_all(b"ttylinkd: the station is shutting down.\r\n").await;
@@ -148,19 +150,34 @@ async fn operator_session<R, W>(
         }
     });
 
-    // The terminal is held until the operator drops it; what
-    // they type while no call is up is theirs to keep.
-    let mut buf = [0u8; 1024];
-    loop {
-        match read.read(&mut buf).await {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
-                if let Some(talking) = operators.typed(id).await {
-                    let _ = talking.send(Bytes::copy_from_slice(&buf[..n])).await;
+    let config =
+        tty::Config { echo: None, line_ending: tty::LineEnding::CrLf, mode: tty::Mode::Cooked };
+    let (lines, typing, feed) = tty::spawn(config, ToTerminal(to_terminal_too));
+    let mut typed = tty::Tty::new(lines, typing);
+    let feeding = tokio::spawn(async move {
+        let mut buf = [0u8; 1024];
+        loop {
+            match read.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if feed.send(Bytes::copy_from_slice(&buf[..n])).await.is_err() {
+                        break;
+                    }
                 }
             }
         }
+    });
+
+    // The terminal is held until the operator drops it; what
+    // they type while no call is up is theirs to keep.
+    while let Ok(line) = typed.read_line().await {
+        if let Some(talking) = operators.typed(id).await {
+            let mut said = line.to_vec();
+            said.push(b'\n');
+            let _ = talking.write_text(Bytes::from(said)).await;
+        }
     }
+    feeding.abort();
     writing.abort();
     operators.detach(id).await;
     log::info!("operator {who} ({id}) went away");
@@ -211,7 +228,6 @@ impl Router for Talk {
     }
 }
 
-#[expect(dead_code, reason = "urf-hr1: a caller's line discipline follows its protocol")]
 struct Caller {
     who: Address,
     terminal: bool,
@@ -219,9 +235,15 @@ struct Caller {
 }
 
 /// Answer one call: put an operator on it, or say why not.
-async fn serve(config: Arc<Config>, operators: Operators, caller: Caller, mut circuit: Circuit) {
+async fn serve(config: Arc<Config>, operators: Operators, caller: Caller, circuit: Circuit) {
     let who = caller.who;
-    let Taken { id, who: operator, to_terminal } = match operators.answer(circuit.sender()).await {
+    let (sender, reader) = circuit.split();
+    let echo = (caller.terminal && !caller.local_echo).then_some(tty::EchoPolicy::Character);
+    let line_ending = if caller.terminal { tty::LineEnding::CrLf } else { tty::LineEnding::Cr };
+    let config_tty = tty::Config { echo, line_ending, mode: tty::Mode::Cooked };
+    let (lines, to_caller, feed) = tty::spawn(config_tty, ToCircuit(sender.clone()));
+    let mut tty = tty::Tty::new(lines, to_caller.clone());
+    let Taken { id, who: operator, to_terminal } = match operators.answer(to_caller.clone()).await {
         Ok(taken) => taken,
         Err(why) => {
             let said = match why {
@@ -229,28 +251,79 @@ async fn serve(config: Arc<Config>, operators: Operators, caller: Caller, mut ci
                 Unanswered::Away => &config.talk.away,
             };
             log::info!("{who}: {why:?}, with {} terminal(s) attached", operators.attached().await);
-            let _ = circuit.send(Bytes::from(format!("{said}\r\n"))).await;
-            circuit.disconnect();
+            let _ = tty.send(&format!("{said}\n")).await;
+            let _ = tty.flush().await;
+            sender.disconnect();
             return;
         }
     };
+    tokio::spawn(from_circuit(reader, feed, to_caller));
 
     log::info!("{who} is talking to operator {operator} ({id})");
     let _ = to_terminal.send(Bytes::from(format!("{} {who}\r\n", config.talk.offer))).await;
-    let _ = circuit.send(Bytes::from(format!("{operator} here.  Go ahead.\r\n"))).await;
+    let _ = tty.send(&format!("{operator} here.  Go ahead.\n")).await;
 
     // From here it is a relay: what the caller sends reaches the
     // terminal, and what the terminal types reaches the caller.
-    while let Ok(Received::Data(data)) = circuit.recv().await {
-        if to_terminal.send(data).await.is_err() {
+    while let Ok(line) = tty.read_line().await {
+        let mut said = line.to_vec();
+        said.extend_from_slice(b"\r\n");
+        if to_terminal.send(Bytes::from(said)).await.is_err() {
             break;
         }
     }
 
     let _ = to_terminal.send(Bytes::from(format!("*** {who} hung up.\r\n"))).await;
     operators.done(id).await;
-    circuit.disconnect();
+    sender.disconnect();
     log::info!("{who} hung up on operator {operator} ({id})");
+}
+
+struct ToCircuit(urf::circuit::Sender);
+
+impl tty::NetworkHandle for ToCircuit {
+    async fn write(&mut self, data: &[u8]) {
+        let _ = self.0.send(Bytes::copy_from_slice(data)).await;
+    }
+
+    async fn flush(&mut self) {}
+
+    async fn set_mode(&mut self, mode: tty::Mode) {
+        let _ = self.0.set_terminal(Terminal::Binary(mode == tty::Mode::Raw)).await;
+    }
+}
+
+struct ToTerminal(mpsc::Sender<Bytes>);
+
+impl tty::NetworkHandle for ToTerminal {
+    async fn write(&mut self, data: &[u8]) {
+        let _ = self.0.send(Bytes::copy_from_slice(data)).await;
+    }
+
+    async fn flush(&mut self) {}
+
+    async fn set_mode(&mut self, _mode: tty::Mode) {}
+}
+
+async fn from_circuit(mut reader: Box<dyn Reader>, feed: mpsc::Sender<Bytes>, tty: tty::TtyWriter) {
+    loop {
+        match reader.recv().await {
+            Ok(Received::Data(data)) => {
+                if feed.send(data).await.is_err() {
+                    break;
+                }
+            }
+            Ok(Received::Terminal(Terminal::LocalEcho(echoes))) => {
+                if tty.set_echo((!echoes).then_some(tty::EchoPolicy::Character)).await.is_err() {
+                    break;
+                }
+            }
+            Ok(
+                Received::Reset(_) | Received::Lost(_) | Received::Terminal(Terminal::Binary(_)),
+            ) => {}
+            Ok(Received::Closed(_)) | Err(_) => break,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -341,7 +414,6 @@ talk {
     }
 
     #[tokio::test]
-    #[ignore = "urf-hr1: a caller's line discipline follows its protocol"]
     async fn a_radio_callers_edited_line_reaches_the_operator_whole_and_is_not_echoed() {
         let mut talk = talking(caller(false, false)).await;
         talk.circuit.send(Bytes::from_static(b"helo\x08lo\r")).await.unwrap();
@@ -354,7 +426,6 @@ talk {
     }
 
     #[tokio::test]
-    #[ignore = "urf-hr1: a caller's line discipline follows its protocol"]
     async fn a_telnet_caller_is_echoed_and_its_lines_end_crlf() {
         let mut talk = talking(caller(true, false)).await;
         talk.circuit.send(Bytes::from_static(b"abc\r")).await.unwrap();
@@ -369,7 +440,6 @@ talk {
     }
 
     #[tokio::test]
-    #[ignore = "urf-hr1: a caller's line discipline follows its protocol"]
     async fn a_telnet_caller_that_echoes_for_itself_is_not_echoed() {
         let mut talk = talking(caller(true, true)).await;
         talk.circuit.send(Bytes::from_static(b"abc\r")).await.unwrap();

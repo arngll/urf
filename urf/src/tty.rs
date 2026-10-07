@@ -178,7 +178,7 @@ impl TtyWriter {
             .map_err(|_| Error::Disconnected)
     }
 
-    pub(crate) async fn write_text(&self, data: Bytes) -> Result<(), Error> {
+    pub async fn write_text(&self, data: Bytes) -> Result<(), Error> {
         self.cmd_tx.send(Cmd::Write { data, convert: true }).await.map_err(|_| Error::Disconnected)
     }
 
