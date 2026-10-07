@@ -137,6 +137,11 @@ impl DidaditSession {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_block_size(info: InfoFields, block_size: std::num::NonZeroU16) -> Self {
+        Self { block_size: block_size.get().into(), ..Self::new_sender(info) }
+    }
+
     /// Create a new receiver session.
     ///
     /// The session waits for the sender's handshake initiation.
@@ -474,6 +479,9 @@ fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod model;
 
 #[cfg(test)]
 mod tests {
