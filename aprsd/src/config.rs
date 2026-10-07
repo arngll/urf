@@ -172,6 +172,99 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "uaprsd-9g8: APRS objects come from configuration"]
+    fn objects_are_configured() {
+        let a = aprs(
+            r#"object "LEMFEST" {
+                position 47.6 -122.3
+                symbol "/" "E"
+                comment "Hamfest"
+                interval "10m"
+            }
+            object "W1AW net" {
+                position 41.7 -72.7
+                symbol "\\" "n"
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            a.objects,
+            [
+                AprsObject {
+                    name: crate::types::ObjectName::parse("LEMFEST").unwrap(),
+                    position: Position::new(47.6, -122.3),
+                    symbol: Symbol::new(b'/', b'E'),
+                    comment: "Hamfest".into(),
+                    interval: std::time::Duration::from_secs(600),
+                },
+                AprsObject {
+                    name: crate::types::ObjectName::parse("W1AW net").unwrap(),
+                    position: Position::new(41.7, -72.7),
+                    symbol: Symbol::new(b'\\', b'n'),
+                    comment: String::new(),
+                    interval: std::time::Duration::from_secs(1800),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    #[ignore = "uaprsd-9g8: an object is named once, has a position and a symbol, and comes round"]
+    fn a_bad_object_is_refused() {
+        let body = r#"position 47.6 -122.3; symbol "/" "E""#;
+        assert_eq!(
+            aprs(&format!(r#"object "TOOLONGNAME" {{ {body} }}"#)),
+            Err(ConfigError::Invalid {
+                key: "object".into(),
+                value: "TOOLONGNAME".into(),
+                reason: "expected a name of 1 to 9 printable characters".into(),
+            })
+        );
+        assert_eq!(
+            aprs(r#"object "LEMFEST" { symbol "/" "E" }"#),
+            Err(ConfigError::Missing("aprs.object \"LEMFEST\" position".into()))
+        );
+        assert_eq!(
+            aprs(r#"object "LEMFEST" { position 47.6 -122.3 }"#),
+            Err(ConfigError::Missing("aprs.object \"LEMFEST\" symbol".into()))
+        );
+        assert_eq!(
+            aprs(&format!(r#"object "LEMFEST" {{ {body}; interval 0 }}"#)),
+            Err(ConfigError::Invalid {
+                key: "object interval".into(),
+                value: "0".into(),
+                reason: "an interval of zero never comes round: leave the object out to send none"
+                    .into(),
+            })
+        );
+        assert_eq!(
+            aprs(&format!(r#"object "LEMFEST" {{ {body} }}; object "LEMFEST" {{ {body} }}"#)),
+            Err(ConfigError::Invalid {
+                key: "object".into(),
+                value: "LEMFEST".into(),
+                reason: "an object is named once".into(),
+            })
+        );
+    }
+
+    #[test]
+    #[ignore = "uaprsd-9g8: an object's name is 1 to 9 printable characters"]
+    fn an_object_name_is_one_to_nine_printable_characters() {
+        use crate::types::{BadObjectName, ObjectName};
+        assert_eq!(
+            ObjectName::parse("LEMFEST").map(|n| n.as_str().to_owned()),
+            Ok("LEMFEST".into())
+        );
+        assert_eq!(
+            ObjectName::parse("W1AW net!").map(|n| n.as_str().to_owned()),
+            Ok("W1AW net!".into())
+        );
+        for bad in ["", "TENLETTERS", "TRAILING ", "TAB\tNAME", "NAMÉ"] {
+            assert_eq!(ObjectName::parse(bad), Err(BadObjectName), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn test_default_config() {
         let c = Config::default();
         assert_eq!(c.max_stations, 5000);
@@ -197,6 +290,7 @@ pub struct AprsConfig {
     pub beacon: Option<AprsBeacon>,
     pub igate: Option<AprsIgate>,
     pub digipeat: AprsDigipeat,
+    pub objects: Vec<AprsObject>,
 }
 
 impl Default for AprsConfig {
@@ -211,8 +305,18 @@ impl Default for AprsConfig {
             beacon: None,
             igate: None,
             digipeat: AprsDigipeat::default(),
+            objects: Vec::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AprsObject {
+    pub name: crate::types::ObjectName,
+    pub position: Position,
+    pub symbol: Symbol,
+    pub comment: String,
+    pub interval: std::time::Duration,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -601,6 +705,7 @@ impl AprsConfig {
             beacon,
             igate,
             digipeat,
+            objects: Vec::new(),
         })
     }
 }

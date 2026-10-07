@@ -79,6 +79,23 @@ pub enum ObjState {
     Killed,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectName(String);
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("expected a name of 1 to 9 printable characters")]
+pub struct BadObjectName;
+
+impl ObjectName {
+    pub fn parse(text: &str) -> Result<Self, BadObjectName> {
+        Ok(Self(text.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// Parsed APRS message.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Message {

@@ -391,11 +391,13 @@ impl Engine {
 
     /// Kill an existing APRS object. It will be transmitted once as killed
     /// and then removed on the next aging cycle.
-    pub fn kill_object(&mut self, name: &str) {
+    pub fn kill_object(&mut self, name: &str, now: u64) -> Option<Vec<Action>> {
+        let _ = now;
         if let Some(obj) = self.objects.iter_mut().find(|o| o.name == name) {
             obj.alive = false;
             obj.last_tx = 0; // Force immediate transmission of the kill.
         }
+        None
     }
 
     /// Format an APRS object packet info field.
@@ -899,7 +901,7 @@ mod tests {
         assert_eq!(engine.objects().len(), 1);
         assert!(engine.objects()[0].alive);
 
-        engine.kill_object("MyObj");
+        engine.kill_object("MyObj", 0);
         assert!(!engine.objects()[0].alive);
     }
 
@@ -1065,6 +1067,86 @@ mod tests {
             sent_on(engine.process_rf_frame("W3XX", "APRS", &["OTHER".into()], info, "vhf", 1000)),
             Vec::<String>::new()
         );
+    }
+
+    const T: u64 = 1_800_000_000;
+
+    fn with_an_object(rx_only: bool) -> Engine {
+        Engine::for_service(
+            &crate::config::AprsConfig {
+                id: "N7LEM-9".into(),
+                ports: vec!["vhf".into()],
+                rx_only,
+                objects: vec![crate::config::AprsObject {
+                    name: crate::types::ObjectName::parse("LEMFEST").unwrap(),
+                    position: Position::new(47.6, -122.3),
+                    symbol: Symbol::new(b'/', b'E'),
+                    comment: "Hamfest".into(),
+                    interval: Duration::from_secs(600),
+                }],
+                ..crate::config::AprsConfig::default()
+            },
+            &[],
+        )
+    }
+
+    fn said(actions: Vec<Action>) -> Vec<String> {
+        actions
+            .into_iter()
+            .map(|action| match action {
+                Action::TransmitRf { port, info } => {
+                    format!("{port}: {}", String::from_utf8(info).unwrap())
+                }
+                Action::SendToIs { line } => format!("is: {line}"),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "uaprsd-9g8: APRS objects come from configuration and are beaconed until killed"]
+    fn a_configured_object_is_beaconed_from_the_first_tick_every_interval() {
+        let mut engine = with_an_object(false);
+        assert_eq!(
+            said(engine.tick(T)),
+            [
+                "is: N7LEM-9>APBPQR:;LEMFEST  *150800z4736.00N/12218.00WEHamfest",
+                "vhf: ;LEMFEST  *150800z4736.00N/12218.00WEHamfest",
+            ]
+        );
+        assert_eq!(said(engine.tick(T + 599)), Vec::<String>::new());
+        assert_eq!(
+            said(engine.tick(T + 600)),
+            [
+                "is: N7LEM-9>APBPQR:;LEMFEST  *150810z4736.00N/12218.00WEHamfest",
+                "vhf: ;LEMFEST  *150810z4736.00N/12218.00WEHamfest",
+            ]
+        );
+    }
+
+    #[test]
+    #[ignore = "uaprsd-9g8: a killed object is sent once as killed and dropped"]
+    fn a_killed_object_is_sent_once_as_killed_and_beaconed_no_more() {
+        let mut engine = with_an_object(false);
+        engine.tick(T);
+        assert_eq!(
+            engine.kill_object("LEMFEST", T + 60).map(said),
+            Some(vec![
+                "is: N7LEM-9>APBPQR:;LEMFEST  _150801z4736.00N/12218.00WEHamfest".to_owned(),
+                "vhf: ;LEMFEST  _150801z4736.00N/12218.00WEHamfest".to_owned(),
+            ])
+        );
+        assert_eq!(said(engine.tick(T + 600)), Vec::<String>::new());
+        assert_eq!(engine.kill_object("LEMFEST", T + 601).map(said), None, "killed already");
+        assert_eq!(engine.kill_object("NOSUCH", T + 601).map(said), None);
+    }
+
+    #[test]
+    #[ignore = "uaprsd-9g8: a receive-only station sends no object"]
+    fn a_receive_only_station_sends_no_object() {
+        let mut engine = with_an_object(true);
+        assert_eq!(said(engine.tick(T)), Vec::<String>::new());
+        assert_eq!(engine.kill_object("LEMFEST", T + 1).map(said), Some(vec![]));
     }
 
     #[test]
