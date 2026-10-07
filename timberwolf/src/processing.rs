@@ -61,7 +61,7 @@ use twmodem::iq::Iq;
 use twmodem::pipeline::{CondSpec, CorrSpec, PathSpec, TimingSpec, afsk_diversity_specs};
 
 use crate::config;
-use crate::sync::{AtomicBool, Mutex};
+use crate::sync::{AtomicBool, Mutex, channel};
 use crate::telemetry::ChannelTelemetry;
 
 const CHUNK_SIZE: usize = 1024;
@@ -121,6 +121,20 @@ fn emit_events(
     emitter.flush_telemetry();
 }
 
+/// The audio chunks a demodulator thread takes from the reader, until
+/// shutdown or until the reader is gone.
+fn chunks<'a>(
+    audio_rx: &'a channel::Receiver<Arc<[f32]>>,
+    shutdown: &'a AtomicBool,
+) -> impl Iterator<Item = Arc<[f32]>> + 'a {
+    std::iter::from_fn(move || {
+        if shutdown.load(Ordering::Relaxed) {
+            return None;
+        }
+        audio_rx.recv().ok()
+    })
+}
+
 /// Run the RX processing loop for one channel and one modulation.
 ///
 /// This runs on a dedicated OS thread (not async). It reads audio,
@@ -132,7 +146,7 @@ pub fn run_channel(
     modulation: config::ModulationConfig,
     framings: Vec<config::Framing>,
     sample_rate: u32,
-    audio_rx: crossbeam_channel::Receiver<Arc<[f32]>>,
+    audio_rx: channel::Receiver<Arc<[f32]>>,
     frame_tx: broadcast::Sender<modem_api::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
     shutdown: Arc<AtomicBool>,
@@ -193,7 +207,7 @@ fn run_afsk_pipeline(
     framings: Vec<config::Framing>,
     custom_paths: &[config::AfskPathConfig],
     sample_rate: u32,
-    audio_rx: crossbeam_channel::Receiver<Arc<[f32]>>,
+    audio_rx: channel::Receiver<Arc<[f32]>>,
     frame_tx: broadcast::Sender<modem_api::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
     shutdown: Arc<AtomicBool>,
@@ -210,14 +224,7 @@ fn run_afsk_pipeline(
 
     let mut emitter = FrameEmitter::new(channel_id.clone(), frame_tx, shared_telemetry.clone());
 
-    loop {
-        if shutdown.load(Ordering::Relaxed) {
-            break;
-        }
-        let chunk = match audio_rx.recv() {
-            Ok(c) => c,
-            Err(_) => break,
-        };
+    for chunk in chunks(&audio_rx, &shutdown) {
         let samples = &*chunk;
 
         let events = receiver.process(samples);
@@ -249,7 +256,7 @@ fn run_g3ruh(
     channel_id: String,
     framings: Vec<config::Framing>,
     sample_rate: u32,
-    audio_rx: crossbeam_channel::Receiver<Arc<[f32]>>,
+    audio_rx: channel::Receiver<Arc<[f32]>>,
     frame_tx: broadcast::Sender<modem_api::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
     shutdown: Arc<AtomicBool>,
@@ -261,14 +268,7 @@ fn run_g3ruh(
     let mut receiver = twmodem::channel::receive::G3ruh::new(sr, &framings);
     let mut emitter = FrameEmitter::new(channel_id.clone(), frame_tx, shared_telemetry.clone());
 
-    loop {
-        if shutdown.load(Ordering::Relaxed) {
-            break;
-        }
-        let chunk = match audio_rx.recv() {
-            Ok(c) => c,
-            Err(_) => break,
-        };
+    for chunk in chunks(&audio_rx, &shutdown) {
         let samples = &*chunk;
 
         let events = receiver.process(samples);
@@ -304,7 +304,7 @@ fn run_psk(
     psk_config: config::PskConfig,
     mode: twmodem::psk::Mode,
     mod_type: config::Modulation,
-    audio_rx: crossbeam_channel::Receiver<Arc<[f32]>>,
+    audio_rx: channel::Receiver<Arc<[f32]>>,
     frame_tx: broadcast::Sender<modem_api::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
     shutdown: Arc<AtomicBool>,
@@ -333,14 +333,7 @@ fn run_psk(
     let mut emitter = FrameEmitter::new(channel_id.clone(), frame_tx, shared_telemetry.clone());
     let mut iq_buf = vec![Iq::default(); CHUNK_SIZE * 2];
 
-    loop {
-        if shutdown.load(Ordering::Relaxed) {
-            break;
-        }
-        let chunk = match audio_rx.recv() {
-            Ok(c) => c,
-            Err(_) => break,
-        };
+    for chunk in chunks(&audio_rx, &shutdown) {
         let samples = &*chunk;
 
         let num_iq = iq_adapter.to_iq(samples, &mut iq_buf);
@@ -407,7 +400,7 @@ pub fn run_reader(
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
     dcd_active: Arc<AtomicBool>,
     dcd_tx: broadcast::Sender<modem_api::DcdEvent>,
-    audio_outs: Vec<crossbeam_channel::Sender<Arc<[f32]>>>,
+    audio_outs: Vec<channel::Sender<Arc<[f32]>>>,
     hw_channels: u16,
     shutdown: Arc<AtomicBool>,
     dcd_hold_ms: f64,
@@ -607,6 +600,9 @@ impl FrameEmitter {
     }
 }
 
+#[cfg(all(test, timberwolf_loom))]
+mod loom_models;
+
 #[cfg(test)]
 mod tests {
     mod dsss;
@@ -621,7 +617,7 @@ mod tests {
         // Structural proof: run_channel accepts Receiver<Arc<[f32]>>,
         // not AudioInput.  When the channel is immediately closed,
         // the demod thread exits without writing signal fields.
-        let (tx, rx) = crossbeam_channel::bounded::<Arc<[f32]>>(1);
+        let (tx, rx) = channel::bounded::<Arc<[f32]>>(1);
         drop(tx); // close immediately
 
         let telem = Arc::new(Mutex::new(ChannelTelemetry::new()));
@@ -651,8 +647,8 @@ mod tests {
     fn fan_out_delivers_identical_chunks() {
         let samples: Arc<[f32]> = vec![1.0, 2.0, 3.0, 4.0].into();
 
-        let (tx1, rx1) = crossbeam_channel::bounded::<Arc<[f32]>>(4);
-        let (tx2, rx2) = crossbeam_channel::bounded::<Arc<[f32]>>(4);
+        let (tx1, rx1) = channel::bounded::<Arc<[f32]>>(4);
+        let (tx2, rx2) = channel::bounded::<Arc<[f32]>>(4);
 
         // Simulate reader sending to two consumers.
         let txs = vec![tx1, tx2];
@@ -693,7 +689,7 @@ mod tests {
         let shutdown = Arc::new(AtomicBool::new(false));
 
         // No demod consumers — just testing the reader's DCD output.
-        let audio_outs: Vec<crossbeam_channel::Sender<Arc<[f32]>>> = vec![];
+        let audio_outs: Vec<channel::Sender<Arc<[f32]>>> = vec![];
 
         // Run reader in a thread (it blocks on audio_in.read).
         let reader_shutdown = shutdown.clone();

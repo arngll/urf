@@ -293,7 +293,7 @@ async fn main() -> Result<()> {
         let mut audio_txs = Vec::new();
         let mut audio_rxs = Vec::new();
         for _ in &ch.modulations {
-            let (tx, rx) = crossbeam_channel::bounded::<std::sync::Arc<[f32]>>(4);
+            let (tx, rx) = sync::channel::bounded::<Arc<[f32]>>(4);
             audio_txs.push(tx);
             audio_rxs.push(rx);
         }

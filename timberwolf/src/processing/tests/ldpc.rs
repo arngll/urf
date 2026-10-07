@@ -33,7 +33,7 @@ fn signal(mode: Mode, rate: f32) -> Vec<f32> {
 }
 
 fn receive(mode: Mode, rate: f32, chunk: usize) -> Vec<Vec<u8>> {
-    let (audio_tx, audio_rx) = crossbeam_channel::unbounded();
+    let (audio_tx, audio_rx) = crate::sync::channel::unbounded();
     for samples in signal(mode, rate).chunks(chunk) {
         audio_tx.send(Arc::from(samples)).unwrap();
     }

@@ -27,7 +27,7 @@ fn signal(chip_offset: usize, sample_offset: usize) -> Vec<f32> {
 }
 
 fn receive(signal: &[f32], chunk: usize) -> Vec<Vec<u8>> {
-    let (audio_tx, audio_rx) = crossbeam_channel::unbounded();
+    let (audio_tx, audio_rx) = crate::sync::channel::unbounded();
     for samples in signal.chunks(chunk) {
         audio_tx.send(Arc::from(samples)).unwrap();
     }

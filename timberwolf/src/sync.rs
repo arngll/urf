@@ -10,6 +10,17 @@ pub(crate) use loom::sync::{Mutex, atomic::AtomicBool};
 #[cfg(not(timberwolf_loom))]
 pub(crate) use std::sync::{Mutex, atomic::AtomicBool};
 
+/// Channels between threads: crossbeam's, or, under loom, a stand-in
+/// for them built on loom's primitives.
+#[cfg(timberwolf_loom)]
+pub(crate) mod channel;
+#[cfg(not(timberwolf_loom))]
+pub(crate) mod channel {
+    #[cfg(test)]
+    pub(crate) use crossbeam_channel::unbounded;
+    pub(crate) use crossbeam_channel::{Receiver, Sender, bounded};
+}
+
 /// Wait for a thread that has nothing to do yet: a short sleep, or,
 /// under loom, a yield that lets the model run the other threads.
 pub(crate) fn idle(duration: std::time::Duration) {
