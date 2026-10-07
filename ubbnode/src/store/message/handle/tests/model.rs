@@ -485,7 +485,6 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
     #[test]
-    #[ignore = "usrv-6so.189.6: a BID is expired by its time, not by the text of its time"]
     fn every_read_of_the_message_store_agrees_with_a_model_across_reopening(
         ops in proptest::collection::vec(op(), 1..=50)
     ) {

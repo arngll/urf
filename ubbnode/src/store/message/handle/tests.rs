@@ -236,7 +236,6 @@ fn purge_killed_removes_messages() {
 }
 
 #[test]
-#[ignore = "usrv-6so.189.6: a BID is expired by its time, not by the text of its time"]
 fn a_bid_older_than_the_cutoff_within_the_same_second_expires() {
     let store = test_store();
     let mut new = make_message("WX", message::Type::Bulletin);
@@ -257,7 +256,6 @@ fn a_bid_older_than_the_cutoff_within_the_same_second_expires() {
 }
 
 #[test]
-#[ignore = "usrv-6so.189.6: a BID is expired by its time, not by the text of its time"]
 fn a_bid_newer_than_the_cutoff_within_the_same_second_stays() {
     let store = test_store();
     let mut new = make_message("WX", message::Type::Bulletin);
