@@ -324,8 +324,11 @@ transport provides its own implementation.
    network channel:
    - **Session command**: same inline handling as cooked mode.
      If mode switches to cooked, re-dispatch as cooked read.
+     Otherwise loop back to (3): bytes an `unread` put in front
+     are returned ahead of anything still to arrive.
    - **Network data**: return up to `max_size` bytes.  Excess
-     bytes stay in `input`.  No echo, no processing.
+     bytes stay in `input`.  No echo, no processing.  An empty
+     chunk is no data: the read goes on waiting.
    - **Channel closed**: return `ReadError::Disconnected`.
 
 ### Write

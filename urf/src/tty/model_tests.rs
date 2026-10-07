@@ -277,7 +277,7 @@ async fn check(
         let expected = model.step(op);
         settle(&reader, feed.as_ref(), model.queued.len()).await?;
         if let Some(expected) = expected {
-            let read = tokio::time::timeout(Duration::from_secs(5), reader.read(max)).await;
+            let read = tokio::time::timeout(Duration::from_secs(1), reader.read(max)).await;
             prop_assert_eq!(read, Ok(expected), "after {:?}", op);
         } else if model.reading.is_some() {
             prop_assert!(poll_once(pin!(reader.read(max))).is_pending(), "after {:?}", op);
@@ -291,7 +291,6 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
-    #[ignore = "usrv-6so.189.4: a raw read ends on an empty chunk and passes over bytes unread while it waits"]
     fn the_line_discipline_reads_and_echoes_as_its_model_does(
         config in (mode(), echo(), ending()),
         ops in proptest::collection::vec(op(), 1..48),

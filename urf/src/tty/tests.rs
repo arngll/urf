@@ -929,7 +929,6 @@ async fn a_line_that_completes_after_its_read_was_canceled_goes_to_the_next_read
 }
 
 #[tokio::test]
-#[ignore = "usrv-6so.189.4: an empty chunk ends a raw read with no bytes"]
 async fn an_empty_chunk_does_not_end_a_raw_read() {
     let (net, _writes, _mode) = MockNetwork::new();
     let (mut reader, _writer, feed_tx) =
@@ -941,7 +940,6 @@ async fn an_empty_chunk_does_not_end_a_raw_read() {
 }
 
 #[tokio::test]
-#[ignore = "usrv-6so.189.4: a waiting raw read returns later input ahead of bytes unread"]
 async fn bytes_unread_while_a_raw_read_waits_are_what_it_returns() {
     let (net, _writes, _mode) = MockNetwork::new();
     let (mut reader, writer, feed_tx) =

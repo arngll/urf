@@ -574,21 +574,21 @@ async fn read_raw(
     cmd_rx: &mut mpsc::Receiver<Cmd>,
     max_size: usize,
 ) -> ReadInner {
-    // A line a cooked read had begun comes first: it arrived first.
-    if !state.line_buf.is_empty() {
-        let n = state.line_buf.len().min(max_size);
-        let drained: Vec<u8> = state.line_buf.drain(..n).collect();
-        return ReadInner::Done(Ok(Read::Raw(Bytes::from(drained))));
-    }
-
-    // Then input no read has consumed, untouched.
-    if !state.input.is_empty() {
-        let n = state.input.len().min(max_size);
-        return ReadInner::Done(Ok(Read::Raw(state.input.split_to(n).freeze())));
-    }
-
-    // Pull from the network channel, handling interleaved commands.
     loop {
+        // A line a cooked read had begun comes first: it arrived first.
+        if !state.line_buf.is_empty() {
+            let n = state.line_buf.len().min(max_size);
+            let drained: Vec<u8> = state.line_buf.drain(..n).collect();
+            return ReadInner::Done(Ok(Read::Raw(Bytes::from(drained))));
+        }
+
+        // Then input no read has consumed, untouched.
+        if !state.input.is_empty() {
+            let n = state.input.len().min(max_size);
+            return ReadInner::Done(Ok(Read::Raw(state.input.split_to(n).freeze())));
+        }
+
+        // Pull from the network channel, handling interleaved commands.
         tokio::select! {
             biased;
 
@@ -603,17 +603,17 @@ async fn read_raw(
             }
 
             data = feed_rx.recv() => {
-                let Some(data) = data else {
+                let Some(mut data) = data else {
                     return ReadInner::Done(Err(Error::Disconnected));
                 };
-                let n = data.len().min(max_size);
-                if n == data.len() {
-                    return ReadInner::Done(Ok(Read::Raw(data)));
-                }
                 // More data than requested: take what the read
                 // asked for; the rest waits, unprocessed, in input.
-                state.input.extend_from_slice(&data[n..]);
-                return ReadInner::Done(Ok(Read::Raw(data.slice(..n))));
+                if data.len() > max_size {
+                    state.input.extend_from_slice(&data.split_off(max_size));
+                }
+                if !data.is_empty() {
+                    return ReadInner::Done(Ok(Read::Raw(data)));
+                }
             }
         }
     }
