@@ -87,6 +87,8 @@ The TTY task owns:
 - **`echo: Option<EchoPolicy>`** — character, line, or none.
 - **`line_ending: LineEnding`** — output line ending convention
   (fixed per transport, set at construction).
+- **`charset: Charset`** — ASCII or UTF-8, how the line editor reads
+  `line_buf` (see Encoding); ASCII unless the session says.
 - **`feed_rx: mpsc::Receiver<Bytes>`** — input from the network.
   The TTY pulls from this when it needs more data.
 - **`cmd_rx: mpsc::Receiver<Cmd>`** — commands from the session.
@@ -509,12 +511,15 @@ arbitrary byte sequences; encoding validation is the session's
 responsibility, if it needs it at all.  Session parsers should be
 written in terms of `&[u8]`, not `&str`.
 
-The line editor reads `line_buf` as text only where it is text.
-While `line_buf` is valid UTF-8, BS and DEL erase its last character,
-however many bytes that is, and visual columns (for tab echo,
-backspace erase, ^U/^W) are each character's display width, so a CJK
-character is two columns.  While it is not, BS and DEL erase its last
-byte and each byte is one column (ASCII/Latin-1).  Either way, an
+The line editor reads `line_buf` in the session's character set,
+`Config::charset`, ASCII unless the session says UTF-8: nothing tells
+the TTY that the distant end speaks UTF-8.  In ASCII, BS and DEL erase
+the last byte and each byte is one column.  In UTF-8, while `line_buf`
+is valid UTF-8, BS and DEL erase its last character, however many
+bytes that is, and visual columns (for tab echo, backspace erase,
+^U/^W) are each character's display width, so a CJK character is two
+columns; while it is not, BS and DEL erase its last byte and each byte
+is one column.  Either way, an
 erase never takes back more columns than the line had.  Where a line
 mixes UTF-8 with bytes that are not, the columns echoed may not match
 what the caller's terminal shows.  That is acceptable for packet radio,

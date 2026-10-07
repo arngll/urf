@@ -482,43 +482,44 @@ pub fn process_byte(
     byte: u8,
     echo: &mut Vec<u8>,
     line_ending: LineEnding,
-    _charset: Charset,
+    charset: Charset,
 ) {
     match byte {
         // Backspace / DEL — erase last character.
         0x08 | 0x7F => {
             if !buf.is_empty() {
-                let old_width = visual_width(buf);
+                let old_width = visual_width(buf, charset);
                 let last = std::str::from_utf8(buf)
                     .ok()
+                    .filter(|_| charset == Charset::Utf8)
                     .and_then(|text| text.chars().next_back())
                     .map_or(1, char::len_utf8);
                 buf.truncate(buf.len() - last);
-                push_erase(echo, old_width - visual_width(buf));
+                push_erase(echo, old_width - visual_width(buf, charset));
             }
         }
         // Tab — advance to next 8-column stop.
         0x09 => {
-            let col = visual_width(buf);
+            let col = visual_width(buf, charset);
             let next_stop = (col / TAB_STOP + 1) * TAB_STOP;
             buf.push(b'\t');
             echo.extend(std::iter::repeat_n(b' ', next_stop - col));
         }
         // ^U — kill line.
         0x15 => {
-            push_erase(echo, visual_width(buf));
+            push_erase(echo, visual_width(buf, charset));
             buf.clear();
         }
         // ^W — kill word.
         0x17 => {
-            let old_width = visual_width(buf);
+            let old_width = visual_width(buf, charset);
             // Strip trailing whitespace, then back to previous whitespace.
             let trimmed =
                 buf.len() - buf.iter().rev().take_while(|&&c| c == b' ' || c == b'\t').count();
             let word_start =
                 buf[..trimmed].iter().rposition(|&c| c == b' ' || c == b'\t').map_or(0, |p| p + 1);
             buf.truncate(word_start);
-            push_erase(echo, old_width - visual_width(buf));
+            push_erase(echo, old_width - visual_width(buf, charset));
         }
         // CR — line complete.
         0x0D => {
@@ -546,16 +547,16 @@ fn extract_line(buf: &mut Vec<u8>) -> Option<Vec<u8>> {
     Some(line)
 }
 
-/// Compute the visual column width of a byte buffer interpreted as UTF-8.
+/// Compute the visual column width of a byte buffer interpreted in `charset`.
 ///
 /// Tabs advance to the next 8-column boundary.  Characters are measured
 /// using their Unicode display width (CJK ideographs count as 2 columns).
 /// Invalid UTF-8 sequences and control characters count as 1 column each,
 /// matching the replacement-character behavior of most terminals.
-fn visual_width(buf: &[u8]) -> usize {
+fn visual_width(buf: &[u8], charset: Charset) -> usize {
     let mut col = 0;
-    match std::str::from_utf8(buf) {
-        Ok(s) => {
+    match std::str::from_utf8(buf).ok().filter(|_| charset == Charset::Utf8) {
+        Some(s) => {
             for ch in s.chars() {
                 if ch == '\t' {
                     col = (col / TAB_STOP + 1) * TAB_STOP;
@@ -565,7 +566,7 @@ fn visual_width(buf: &[u8]) -> usize {
             }
         }
         // Non-UTF-8 input (rare in packet radio): fall back to byte counting.
-        Err(_) => {
+        None => {
             for &b in buf {
                 if b == b'\t' {
                     col = (col / TAB_STOP + 1) * TAB_STOP;

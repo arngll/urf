@@ -422,46 +422,46 @@ async fn a_raw_read_leaves_what_it_does_not_take() {
 
 #[test]
 fn visual_width_plain() {
-    assert_eq!(visual_width(b"hello"), 5);
+    assert_eq!(visual_width(b"hello", Charset::Ascii), 5);
 }
 
 #[test]
 fn visual_width_tab_at_zero() {
-    assert_eq!(visual_width(b"\t"), 8);
+    assert_eq!(visual_width(b"\t", Charset::Ascii), 8);
 }
 
 #[test]
 fn visual_width_tab_after_text() {
-    assert_eq!(visual_width(b"ab\t"), 8);
+    assert_eq!(visual_width(b"ab\t", Charset::Ascii), 8);
 }
 
 #[test]
 fn visual_width_tab_at_boundary() {
-    assert_eq!(visual_width(b"12345678\t"), 16);
+    assert_eq!(visual_width(b"12345678\t", Charset::Ascii), 16);
 }
 
 #[test]
 fn visual_width_multibyte_utf8() {
     // U+00E9 "e with accent" is 2 bytes in UTF-8 but 1 column wide.
-    assert_eq!(visual_width("caf\u{00E9}".as_bytes()), 4);
+    assert_eq!(visual_width("caf\u{00E9}".as_bytes(), Charset::Utf8), 4);
 }
 
 #[test]
 fn visual_width_cjk_wide() {
     // U+4E16 "world" (CJK) is 3 bytes in UTF-8 but 2 columns wide.
-    assert_eq!(visual_width("\u{4E16}".as_bytes()), 2);
+    assert_eq!(visual_width("\u{4E16}".as_bytes(), Charset::Utf8), 2);
 }
 
 #[test]
 fn visual_width_mixed_ascii_and_utf8() {
     // "hi" (2 cols) + U+4E16 (2 cols) + tab from col 4 -> 8 = 8.
-    assert_eq!(visual_width("hi\u{4E16}\t".as_bytes()), 8);
+    assert_eq!(visual_width("hi\u{4E16}\t".as_bytes(), Charset::Utf8), 8);
 }
 
 #[test]
 fn visual_width_invalid_utf8_fallback() {
     // Invalid UTF-8: each byte counts as 1 column.
-    assert_eq!(visual_width(&[0xFF, 0xFE, 0x61]), 3);
+    assert_eq!(visual_width(&[0xFF, 0xFE, 0x61], Charset::Ascii), 3);
 }
 
 #[test]
