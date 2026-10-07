@@ -226,4 +226,39 @@ mod tests {
             assert_eq!(received, sent, "turned {turns} quarters");
         }
     }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn the_changes_decode_to_the_bits_sent_from_any_starting_rotation(
+            qpsk in proptest::prelude::any::<bool>(),
+            sent in proptest::collection::vec(proptest::prelude::any::<bool>(), 0..=600),
+            turns in 0..4u8,
+        ) {
+            let map = if qpsk { Map::Qpsk } else { Map::Bpsk };
+            let turned = |symbol: u8| map.symbol((map.steps_to(symbol) + turns) % map.steps());
+            let symbols = std::iter::once(map.symbol(0)).chain(Encoder::new(map).encode(&sent));
+            let mut decoder = Decoder::new(map);
+            let received: Vec<bool> =
+                symbols.flat_map(|symbol| decoder.decode(turned(symbol))).collect();
+            let mut padded = sent.clone();
+            padded.resize(sent.len().next_multiple_of(map.bits_per_symbol()), true);
+            proptest::prop_assert_eq!(received, padded);
+        }
+
+        #[test]
+        fn any_symbols_decode_to_a_symbols_bits_for_each_change(
+            qpsk in proptest::prelude::any::<bool>(),
+            symbols in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..=600),
+        ) {
+            let map = if qpsk { Map::Qpsk } else { Map::Bpsk };
+            let mut decoder = Decoder::new(map);
+            let received = symbols.iter().flat_map(|&symbol| decoder.decode(symbol)).count();
+            proptest::prop_assert_eq!(
+                received,
+                symbols.len().saturating_sub(1) * map.bits_per_symbol()
+            );
+        }
+    }
 }
