@@ -383,6 +383,24 @@ mod tests {
     }
 
     #[test]
+    fn the_readme_example_is_a_configuration() {
+        let readme = include_str!("../README.md");
+        let example = readme.split("```kdl\n").nth(1).and_then(|r| r.split("```").next()).unwrap();
+        let aprs = Daemon::parse(example).unwrap().aprs;
+        assert_eq!(
+            (
+                aprs.id.as_str(),
+                aprs.digipeat.alias.len(),
+                aprs.digipeat.cross.len(),
+                aprs.objects.len(),
+                aprs.weather.is_some(),
+                aprs.gps.is_some(),
+            ),
+            ("N7LEM-9", 2, 1, 1, true, true)
+        );
+    }
+
+    #[test]
     fn test_default_config() {
         let c = Config::default();
         assert_eq!(c.max_stations, 5000);
