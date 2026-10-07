@@ -222,4 +222,76 @@ mod tests {
         assert_eq!(route(" GBR . EU ").elements(), ["WW", "EU", "GBR"]);
         assert_eq!(Address::of_route("", false), None);
     }
+
+    mod properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn area() -> impl Strategy<Value = String> {
+            prop::sample::select(vec![
+                "WW", "WWW", "ww", "EU", "EURO", "MEDR", "NA", "NOAM", "noam", "OC", "AUNZ", "AS",
+                "MARS", "GBR", "gbr", "USA", "DEU", "AUS", "FRA", "JPN", "#AZ", "#23", "NSW", "MI",
+                "VK2DOT", "N7LEM", "GB7XYZ", "#DEUTSCH", "ALL", " EU ",
+            ])
+            .prop_map(str::to_owned)
+        }
+
+        fn text() -> impl Strategy<Value = String> {
+            prop::collection::vec(area(), 1..6).prop_map(|areas| areas.join("."))
+        }
+
+        fn address() -> impl Strategy<Value = Address> {
+            (text(), any::<bool>(), any::<bool>()).prop_map(|(text, four, route)| {
+                let read = if route { Address::of_route } else { Address::of_message };
+                read(&text, four).expect("a nonempty area is an address")
+            })
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(1024))]
+
+            #[test]
+            fn an_address_covers_itself(a in address()) {
+                prop_assert!(a.covers(&a));
+            }
+
+            #[test]
+            fn covering_is_transitive(a in address(), b in address(), c in address()) {
+                if a.covers(&b) && b.covers(&c) {
+                    prop_assert!(a.covers(&c), "{a:?} covers {b:?} covers {c:?}");
+                }
+            }
+
+            #[test]
+            fn an_area_narrowed_twice_is_under_where_it_began(
+                wide in text(),
+                middle in text(),
+                narrow in text(),
+                four in any::<bool>(),
+                route in any::<bool>(),
+            ) {
+                let read = |text: &str| {
+                    if route { Address::of_route(text, four) } else { Address::of_message(text, four) }
+                        .expect("a nonempty area is an address")
+                };
+                let b = format!("{middle}.{wide}");
+                let c = format!("{narrow}.{b}");
+                let (a, b, c) = (read(&wide), read(&b), read(&c));
+                prop_assert!(a.covers(&b) && b.covers(&c), "{a:?} {b:?} {c:?}");
+                prop_assert!(a.covers(&c), "{a:?} covers {b:?} covers {c:?}");
+            }
+
+            #[test]
+            fn distinct_routes_never_cover_each_other(a in address(), b in address()) {
+                if a != b {
+                    prop_assert!(!(a.covers(&b) && b.covers(&a)), "{a:?} and {b:?}");
+                }
+            }
+
+            #[test]
+            fn the_world_covers_every_area_but_a_local_list(a in address()) {
+                prop_assert_eq!(Address::world().covers(&a), !a.is_local(), "{:?}", a);
+            }
+        }
+    }
 }
