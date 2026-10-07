@@ -21,3 +21,17 @@ fn malformed_codeword_lengths_return_none_for_every_code() {
         }
     }
 }
+
+#[test]
+#[ignore = "timberwolf-z1r.5: belief propagation asserts the soft values match the code's length"]
+fn belief_propagation_refuses_soft_values_of_any_other_length() {
+    use twmodem::fec::ldpc_bp::BpDecoder;
+    for (code, variables) in [(LDPCCode::TC128, 128), (LDPCCode::TC512, 512)] {
+        for length in [0, 1, variables - 1, variables + 1] {
+            assert_eq!(
+                format!("{:?}", BpDecoder::new(code).decode(&vec![1.0; length], 10)),
+                format!("Err(LengthMismatch {{ variables: {variables}, soft_values: {length} }})")
+            );
+        }
+    }
+}

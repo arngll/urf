@@ -79,3 +79,6 @@ impl Decoder {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
