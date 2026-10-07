@@ -274,3 +274,43 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod shaders {
+    use std::path::Path;
+
+    use wgpu::naga::front::wgsl;
+    use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+
+    /// Every shader in src/ parses and validates as WGSL, so that a
+    /// broken one is caught without the GPU its agreement test needs.
+    #[test]
+    fn every_shader_validates() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut shaders: Vec<_> = std::fs::read_dir(&src)
+            .expect("the crate's src directory")
+            .map(|entry| entry.expect("a directory entry").path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "wgsl"))
+            .collect();
+        shaders.sort();
+
+        let names: Vec<_> = shaders.iter().filter_map(|path| path.file_name()).collect();
+        assert_eq!(
+            names,
+            [
+                "correlator.wgsl",
+                "ldpc_bp.wgsl",
+                "viterbi_k7.wgsl",
+                "viterbi_scrambler.wgsl"
+            ]
+        );
+        for path in &shaders {
+            let source = std::fs::read_to_string(path).expect("a readable shader");
+            let module = wgsl::parse_str(&source)
+                .unwrap_or_else(|e| panic!("{}: {}", path.display(), e.emit_to_string(&source)));
+            Validator::new(ValidationFlags::all(), Capabilities::default())
+                .validate(&module)
+                .unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
+        }
+    }
+}
