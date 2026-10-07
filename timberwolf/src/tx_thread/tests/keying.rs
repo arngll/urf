@@ -211,7 +211,7 @@ impl crate::ptt::Ptt for Observed {
 }
 
 #[test]
-fn ptt_active_reports_keyed_only_once_ptt_has_keyed() {
+fn ptt_active_reports_keyed_only_while_ptt_is_keyed() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let (output, _input) = twaudio::backend::loopback_pair(16);
     let mut transmitter = on_a_clear_channel(output);
@@ -226,6 +226,30 @@ fn ptt_active_reports_keyed_only_once_ptt_has_keyed() {
         },
         TxResult::Accepted
     );
-    assert_eq!(*seen.lock().unwrap(), vec![false, true]);
+    assert_eq!(*seen.lock().unwrap(), vec![false, false]);
     assert!(!transmitter.ptt_active.load(Ordering::Relaxed));
+}
+
+struct Stuck;
+
+impl crate::ptt::Ptt for Stuck {
+    fn key(&mut self) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn unkey(&mut self) -> anyhow::Result<()> {
+        Err(anyhow::anyhow!("the relay is stuck"))
+    }
+}
+
+#[test]
+fn a_radio_that_fails_to_unkey_is_reported_keyed() {
+    let (output, _input) = twaudio::backend::loopback_pair(16);
+    let mut transmitter = on_a_clear_channel(output);
+    transmitter.ptt = Box::new(Stuck);
+    assert_eq!(
+        transmitter.play(&[0.0; 4], "keying-test"),
+        TxResult::Accepted
+    );
+    assert!(transmitter.ptt_active.load(Ordering::Relaxed));
 }

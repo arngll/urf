@@ -32,11 +32,13 @@ struct PttGuard<'a> {
 
 impl Drop for PttGuard<'_> {
     fn drop(&mut self) {
+        // Report PTT off before the radio unkeys, so that no reader of
+        // the flag sees it on for a released radio.
+        self.ptt_active.store(false, Ordering::Release);
         if let Err(e) = self.ptt.unkey() {
-            // PTT hardware failed to unkey — flag stays true (PTT IS still active).
+            // The radio may still be keyed: report it on again.
+            self.ptt_active.store(true, Ordering::Release);
             tracing::error!(channel = %self.channel_id, error = %e, "PTT guard: failed to unkey — radio may be stuck keyed");
-        } else {
-            self.ptt_active.store(false, Ordering::Relaxed);
         }
     }
 }
@@ -181,7 +183,8 @@ impl Transmitter {
         if let Err(e) = self.ptt.key() {
             return TxResult::Error(format!("PTT key: {}", e));
         }
-        self.ptt_active.store(true, Ordering::Relaxed);
+        // Release: a reader that sees PTT on sees the radio keyed.
+        self.ptt_active.store(true, Ordering::Release);
         let _guard = PttGuard {
             ptt: self.ptt.as_mut(),
             ptt_active: &self.ptt_active,

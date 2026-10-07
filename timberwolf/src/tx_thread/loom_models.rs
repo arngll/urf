@@ -167,7 +167,6 @@ fn carrier_detect_is_muted_whenever_the_radio_is_keyed() {
 /// The service reports PTT on only while the radio is keyed: the flag
 /// is set once the radio has keyed and cleared before it unkeys.
 #[test]
-#[ignore = "timberwolf-z1r.8: the TX thread unkeys the radio before it reports PTT off"]
 fn ptt_is_reported_on_only_while_the_radio_is_keyed() {
     loom::model(|| {
         let radio = Radio::new();
@@ -184,7 +183,6 @@ fn ptt_is_reported_on_only_while_the_radio_is_keyed() {
 /// the radio once, for the frame, and leaves it released with PTT
 /// reported off, while the service looks on.
 #[test]
-#[ignore = "timberwolf-z1r.8: the TX thread unkeys the radio before it reports PTT off"]
 fn the_radio_keys_once_per_burst_and_is_always_released() {
     loom::model(|| {
         let radio = Radio::new();

@@ -47,7 +47,7 @@ pub struct ChannelHandle {
 impl ChannelHandle {
     /// Whether the transmitter is currently keyed.
     pub fn is_ptt_active(&self) -> bool {
-        self.ptt_active.load(std::sync::atomic::Ordering::Relaxed)
+        self.ptt_active.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Whether carrier is currently detected.
