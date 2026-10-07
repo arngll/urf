@@ -6,7 +6,7 @@
 //! answers when a command needs the messages; the selection
 //! commands are worth one, and READ, KILL and LIST take one.
 //!
-//! Design: [command-definitions](/docs/design/command-definitions.md)
+//! Design: [command-definitions](/docs/sessiond/design/command-definitions.md)
 
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};

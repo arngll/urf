@@ -352,7 +352,7 @@ disconnected.
 
 ## A circuit's life, checked
 
-[circuit_lifecycle.tla](/docs/formal/circuit_lifecycle.tla) is a
+[circuit_lifecycle.tla](/docs/sessiond/formal/circuit_lifecycle.tla) is a
 TLA+ specification of one circuit from open to close across the
 three parties to it: the session (noded's modes, which read until
 an end, may write, and may hang up), usrv's client of the interface

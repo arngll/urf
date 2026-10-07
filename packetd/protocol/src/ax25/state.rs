@@ -867,7 +867,7 @@ impl Asked for Tentative {
 /// while the peer came up at 128 on the SABME.  So a UA before T1
 /// expires is still the link at modulo 128, and at T1 the call goes on
 /// with SABM.  A copy that outlives a whole T1 is the stale frame
-/// [ax25_collision_stale.cfg](/docs/formal/ax25_collision_stale.cfg)
+/// [ax25_collision_stale.cfg](/docs/packetd/formal/ax25_collision_stale.cfg)
 /// records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Refused;
@@ -2630,7 +2630,7 @@ fn came_up(
 /// two stations that asked each other for different things have
 /// nothing to agree on yet, and starting over is what the
 /// specification has them do.  Checked in
-/// [ax25_collision.tla](/docs/formal/ax25_collision.tla).
+/// [ax25_collision.tla](/docs/packetd/formal/ax25_collision.tla).
 fn collided_differently(ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
     let effects = Effects {
         transmit: vec![response_u_echoing(ctx, UnnumberedKind::Dm, frame)],
@@ -3011,7 +3011,7 @@ impl<M: Asked> Asking<M> {
     /// with `v20+` and was wrong; asking again with SABM would put a
     /// second modulus into a session that has already settled one,
     /// which is what the fallback used to do
-    /// ([ax25_collision.tla](/docs/formal/ax25_collision.tla)).  The
+    /// ([ax25_collision.tla](/docs/packetd/formal/ax25_collision.tla)).  The
     /// tentative SABME settled nothing, and a DM to it is the version
     /// refused: the link waits out T1 as [`Refused`] and then asks with
     /// SABM, unless the session has hung up meanwhile.

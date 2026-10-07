@@ -6,7 +6,7 @@
 //! a command in the body's scope that `[name]` calls.  A call to a
 //! macro is worth its body evaluated in that scope.
 //!
-//! Design: [command-definitions](/docs/design/command-definitions.md)
+//! Design: [command-definitions](/docs/sessiond/design/command-definitions.md)
 
 use std::collections::BTreeMap;
 

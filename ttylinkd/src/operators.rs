@@ -2,7 +2,7 @@
 
 //! Who is at the keyboard, and whether they can be put on the air.
 //!
-//! Design: [keyboard-to-keyboard](/docs/design/keyboard-to-keyboard.md)
+//! Design: [keyboard-to-keyboard](/docs/sessiond/design/keyboard-to-keyboard.md)
 //!
 //! An operator attaches a terminal and is then idle or in a
 //! conversation.  A call reaches an idle one, or it does not, and the

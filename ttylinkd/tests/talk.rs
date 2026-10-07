@@ -2,7 +2,7 @@
 
 //! A person calls, and a person answers.
 //!
-//! Design: [keyboard-to-keyboard](/docs/design/keyboard-to-keyboard.md)
+//! Design: [keyboard-to-keyboard](/docs/sessiond/design/keyboard-to-keyboard.md)
 //!
 //! The whole of the epic in one test: two ukza on one ether, a
 //! ttylinkd registered at a talk address on the first, an operator

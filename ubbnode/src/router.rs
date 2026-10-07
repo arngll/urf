@@ -2,7 +2,7 @@
 
 //! Router for incoming engine sessions.
 //!
-//! Design: [session-daemon](/docs/design/session-daemon.md)
+//! Design: [session-daemon](/docs/sessiond/design/session-daemon.md)
 //!
 //! [`ServiceRouter`] answers an incoming session as the service the
 //! caller asked for: it resolves the called callsign against

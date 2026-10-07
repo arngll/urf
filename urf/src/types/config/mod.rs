@@ -7,7 +7,7 @@
 //!
 //! The [`services`] submodule contains address and service types for the
 //! unified service hierarchy.
-//! Design: [services-config](/docs/design/services-config.md)
+//! Design: [services-config](/docs/sessiond/design/services-config.md)
 
 pub mod services;
 pub mod sessions;

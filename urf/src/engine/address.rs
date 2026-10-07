@@ -2,7 +2,7 @@
 
 //! The session interface's addresses, in usrv's terms.
 //!
-//! Design: [session-interface](/docs/design/session-interface.md)
+//! Design: [session-interface](/docs/sessiond/design/session-interface.md)
 //!
 //! The interface addresses a station as a callsign string and an
 //! SSID integer, which is the widest thing a proto3 message can say.

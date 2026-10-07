@@ -82,7 +82,7 @@ impl crate::command::eval::Bound for UiCommands {
 
 /// Node command text UI.
 ///
-/// Design: [composable-commands](/docs/design/composable-commands.md)
+/// Design: [composable-commands](/docs/sessiond/design/composable-commands.md)
 ///
 /// Wraps a [`CommandStack`](crate::command::stack::CommandStack) of composable
 /// parsers with decomposed handles for sysop authentication.  Each

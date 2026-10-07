@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Design: [authentication](/docs/design/authentication.md)
+//! Design: [authentication](/docs/sessiond/design/authentication.md)
 
 use axum::extract::FromRequestParts;
 use axum::http::StatusCode;

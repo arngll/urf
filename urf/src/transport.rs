@@ -2,7 +2,7 @@
 
 //! Control-plane seam to the protocol engine.
 //!
-//! Design: [extraction](/docs/design/extraction.md)
+//! Design: [extraction](/docs/sessiond/design/extraction.md)
 //!
 //! The session server never touches a frame.  Everything below the
 //! session layer — AX.25 links, NET/ROM circuits, digipeating,

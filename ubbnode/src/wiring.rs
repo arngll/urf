@@ -15,7 +15,7 @@ use session::mode::{AppModeFactory, AppModeFuture, AppModes, EngineHandles, Kind
 
 // ── Application sub-structs ──────────────────────────────────────
 //
-// Design: [maker-decomposition](/docs/design/maker-decomposition.md)
+// Design: [maker-decomposition](/docs/sessiond/design/maker-decomposition.md)
 
 // ── Application mode registry assembly ───────────────────────────
 

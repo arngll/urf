@@ -2,7 +2,7 @@
 
 //! The conference: who is on which channel, here and elsewhere.
 //!
-//! Design: [convers](/docs/design/convers.md)
+//! Design: [convers](/docs/sessiond/design/convers.md)
 //!
 //! Sans-IO.  Everything that happens is a method returning what to
 //! say and to whom; delivering them is the caller's business.

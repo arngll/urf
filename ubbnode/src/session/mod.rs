@@ -2,7 +2,7 @@
 
 //! Transport-agnostic interactive command session.
 //!
-//! Design: [session-modes](/docs/design/session-modes.md)
+//! Design: [session-modes](/docs/sessiond/design/session-modes.md)
 //!
 //! Provides two layers of abstraction:
 //!

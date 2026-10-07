@@ -1,6 +1,6 @@
 # Chat link model
 
-Bead `usrv-6so.189.12`. [`docs/formal/chat_links.tla`](/docs/formal/chat_links.tla)
+Bead `usrv-6so.189.12`. [`docs/formal/chat_links.tla`](/docs/sessiond/formal/chat_links.tla)
 specifies BPQ chat nodes linked in a graph that may have cycles: links
 coming up and going down, users joining and leaving and changing
 topic, the gossip of user, topic and node presence between nodes, and
@@ -254,7 +254,7 @@ Neither shows a message twice or keeps a frame circulating.
 ## Breaking loops
 
 usrv finds a cycle of links and breaks it (usrv-6so.189.52), as its
-CONVERS does ([convers](/docs/design/convers.md)) and as JNOS2 does
+CONVERS does ([convers](/docs/sessiond/design/convers.md)) and as JNOS2 does
 (`convers.c` 2920-2941), rather than keep LinBPQ's window.
 `BreakLoops` is that behavior. The configurations that show one of
 LinBPQ's or an old usrv's quirks keep it off, so each still shows
@@ -308,7 +308,7 @@ the one thing it names.
   closed a link as a loop, or dropped it on `OK` because its node
   became known meanwhile, waits a minute before asking, then twice
   as long each time up to ten minutes, as CONVERS does
-  ([chat-link-tasks](/docs/design/chat-link-tasks.md)); an end that
+  ([chat-link-tasks](/docs/sessiond/design/chat-link-tasks.md)); an end that
   only saw its link close waits the usual 5 seconds. A triangle
   configured on purpose settles with one link down, or two if its
   links came up at once, until the node cut off calls back.

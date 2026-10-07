@@ -2,7 +2,7 @@
 
 //! Transport adapter: the interface between transport and session.
 //!
-//! Design: [session-wiring](/docs/design/session-wiring.md)
+//! Design: [session-wiring](/docs/sessiond/design/session-wiring.md)
 //!
 //! A [`Circuit`] is given by the transport (an in-memory pair, the
 //! engine's gRPC stream).  The session owns it and calls `send`/`recv`

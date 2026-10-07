@@ -2,7 +2,7 @@
 
 //! Entry point for the usrv session daemon.
 //!
-//! Design: [session-daemon](/docs/design/session-daemon.md)
+//! Design: [session-daemon](/docs/sessiond/design/session-daemon.md)
 
 mod telnet;
 mod terminals;

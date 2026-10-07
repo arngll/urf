@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Design: [session-interface](/docs/design/session-interface.md)
+//! Design: [session-interface](/docs/sessiond/design/session-interface.md)
 
 use std::net::SocketAddr;
 use std::time::Duration;

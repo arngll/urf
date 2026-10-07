@@ -1,8 +1,8 @@
 # Service daemons: uaprsd, utncemud, and the monitor's MQTT feed in ukza
 
 Ruled by the owner on 2026-09-22, deciding the questions
-[aprs-placement](/docs/design/aprs-placement.md) and
-[tnc-emu-placement](/docs/design/tnc-emu-placement.md) left open:
+[aprs-placement](/docs/sessiond/design/aprs-placement.md) and
+[tnc-emu-placement](/docs/sessiond/design/tnc-emu-placement.md) left open:
 APRS and the TNC emulator leave usrv for daemons of their own, and
 the MQTT monitoring bridge leaves usrv for ukza.
 
@@ -43,7 +43,7 @@ path with each hop's repeated mark, the protocol, what the control
 field says, the PID, the length, the text, and the time.  The status
 beacon (callsign, uptime, version) goes with it.  Its configuration is
 a `mqtt` stanza in ukza's file; usrv's `services.mqtt` goes.  usrv's
-monitor rendering (`core/monitor.rs`, [monitor](/docs/design/monitor.md))
+monitor rendering (`core/monitor.rs`, [monitor](/docs/sessiond/design/monitor.md))
 stays for the terminal `MONITOR` command.
 
 ## utncemud

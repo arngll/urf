@@ -2,7 +2,7 @@
 
 //! Session operating modes.
 //!
-//! Design: [session-modes](/docs/design/session-modes.md)
+//! Design: [session-modes](/docs/sessiond/design/session-modes.md)
 //!
 //! A session runs one [`Mode`] at a time.  Each mode owns its command
 //! loop, parser, controller, and persistent state.  Modes return
@@ -278,7 +278,7 @@ pub(crate) type AppModeFactory = Box<dyn Fn(&State) -> AppModeFuture + Send + Sy
 
 /// Registry of application mode factories, keyed by [`Kind`].
 ///
-/// Design: [session-daemon](/docs/design/session-daemon.md)
+/// Design: [session-daemon](/docs/sessiond/design/session-daemon.md)
 ///
 /// The binary assembles the registry at startup and hands it to each
 /// [`Session`](super::Session); the machinery consults it for
@@ -316,7 +316,7 @@ impl AppModes {
 
 // ── Maker sub-structs ────────────────────────────────────────
 //
-// Design: [maker-decomposition](/docs/design/maker-decomposition.md)
+// Design: [maker-decomposition](/docs/sessiond/design/maker-decomposition.md)
 
 /// Read-only view of station identity and infrastructure.
 ///
@@ -370,7 +370,7 @@ pub struct EngineHandles {
 
 /// Constructs machinery session modes from station sub-handles.
 ///
-/// Design: [maker-decomposition](/docs/design/maker-decomposition.md)
+/// Design: [maker-decomposition](/docs/sessiond/design/maker-decomposition.md)
 ///
 /// Holds the daemon-side sub-structs only: station identity and the
 /// protocol-engine handles.  Application modes are

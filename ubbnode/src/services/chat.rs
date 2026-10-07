@@ -2,7 +2,7 @@
 
 //! Chat system async task.
 //!
-//! Design: [chat-link-tasks](/docs/design/chat-link-tasks.md)
+//! Design: [chat-link-tasks](/docs/sessiond/design/chat-link-tasks.md)
 //!
 //! The chat engine runs as an independent async task with a mailbox
 //! (`Command`) for incoming commands.  Each configured link gets its

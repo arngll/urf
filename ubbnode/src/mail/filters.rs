@@ -2,7 +2,7 @@
 
 //! What a message must pass before it is kept: the operator's filters.
 //!
-//! Design: [mail-filters](/docs/design/mail-filters.md)
+//! Design: [mail-filters](/docs/sessiond/design/mail-filters.md)
 
 use wildmatch::WildMatch;
 

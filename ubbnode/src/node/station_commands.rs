@@ -8,8 +8,8 @@
 //! reads them and writes nothing back, so the sysop's ROUTES SET,
 //! LOCK and CLEAR have no home here.
 //!
-//! Design: [session-interface](/docs/design/session-interface.md),
-//! [command-definitions](/docs/design/command-definitions.md)
+//! Design: [session-interface](/docs/sessiond/design/session-interface.md),
+//! [command-definitions](/docs/sessiond/design/command-definitions.md)
 
 use crate::command::definitions::Binding;
 use async_trait::async_trait;

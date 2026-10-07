@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Design: [command-definitions](/docs/design/command-definitions.md)
+//! Design: [command-definitions](/docs/sessiond/design/command-definitions.md)
 
 use std::sync::LazyLock;
 use std::sync::{Arc, Mutex};

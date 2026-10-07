@@ -223,7 +223,7 @@ detailed usage references.
   - `coverage.sh`: the tests under `cargo llvm-cov`; totals and
     per-file line, function and region coverage, least covered first.
     It blocks only when a test fails, never on the numbers.  The
-    quality sweeps read it: [quality-sweeps](/docs/design/quality-sweeps.md).
+    quality sweeps read it: [quality-sweeps](/docs/sessiond/design/quality-sweeps.md).
   - `tla.sh`: the TLA+ gate.  It reads `docs/formal/results.json`
     against `docs/formal/manifest.json` and the specs on disk, and
     blocks on a missing, stale or unexpected result; `tla.sh --run

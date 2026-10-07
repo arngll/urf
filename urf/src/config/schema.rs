@@ -2,7 +2,7 @@
 
 //! The configuration schema, and the audit that holds a file to it.
 //!
-//! Design: [config-schema](/docs/design/config-schema.md)
+//! Design: [config-schema](/docs/sessiond/design/config-schema.md)
 //!
 //! Every section of the configuration file declares the keys it
 //! accepts and what each one takes — a value, a block, repeated

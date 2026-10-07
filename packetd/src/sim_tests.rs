@@ -15,7 +15,7 @@
 //! wrote.  Then N7LEM hangs up, and the stations are left to run until
 //! nothing is left to do.
 //!
-//! Design: [simulation](/docs/design/simulation.md)
+//! Design: [simulation](/docs/packetd/design/simulation.md)
 
 use std::collections::{BTreeMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};

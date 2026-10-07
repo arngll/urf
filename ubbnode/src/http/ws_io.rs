@@ -2,7 +2,7 @@
 
 //! WebSocket transport handle and bridging task for the TTY layer.
 //!
-//! Design: [http-terminal](/docs/design/http-terminal.md)
+//! Design: [http-terminal](/docs/sessiond/design/http-terminal.md)
 //!
 //! [`WsNetworkHandle`] implements [`tty::NetworkHandle`](urf::tty::NetworkHandle),
 //! sending TTY output back through the WebSocket as text messages.

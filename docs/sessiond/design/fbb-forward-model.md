@@ -1,6 +1,6 @@
 # FBB forwarding model
 
-Bead `usrv-6so.189.10`. [`docs/formal/fbb_forward.tla`](/docs/formal/fbb_forward.tla)
+Bead `usrv-6so.189.10`. [`docs/formal/fbb_forward.tla`](/docs/sessiond/formal/fbb_forward.tla)
 specifies the FBB forwarding exchange between two BBSes: the SID
 exchange, proposal batches, the `FS` answers, the bodies, the turns,
 `FF` and `FQ`, who hangs up, and lost links. It is written from the

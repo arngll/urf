@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! Design: [session-daemon](/docs/design/session-daemon.md),
-//! [authentication](/docs/design/authentication.md)
+//! Design: [session-daemon](/docs/sessiond/design/session-daemon.md),
+//! [authentication](/docs/sessiond/design/authentication.md)
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};

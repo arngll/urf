@@ -2,7 +2,7 @@
 
 //! Two-process boot test, daemon half.
 //!
-//! Design: [session-daemon](/docs/design/session-daemon.md).
+//! Design: [session-daemon](/docs/sessiond/design/session-daemon.md).
 //!
 //! The usrv binary is the session daemon: it boots from a config
 //! containing only daemon sections, and it rejects application

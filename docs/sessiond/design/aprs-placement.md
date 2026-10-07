@@ -113,4 +113,4 @@ application.  The owner decides; this document records the case.
 ## Decision
 
 On 2026-09-22 the owner ruled for the daemon; the plan is
-[service-daemons](/docs/design/service-daemons.md).
+[service-daemons](/docs/sessiond/design/service-daemons.md).

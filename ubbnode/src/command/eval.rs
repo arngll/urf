@@ -1,6 +1,6 @@
 //! Evaluates a parsed command and returns its value.
 //!
-//! Design: [command-definitions](/docs/design/command-definitions.md)
+//! Design: [command-definitions](/docs/sessiond/design/command-definitions.md)
 //
 // SPDX-License-Identifier: ISC
 

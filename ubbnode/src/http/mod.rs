@@ -36,7 +36,7 @@ use urf::tls::TlsState;
 
 /// Decomposed HTTP application state.
 ///
-/// Design: [maker-decomposition](/docs/design/maker-decomposition.md)
+/// Design: [maker-decomposition](/docs/sessiond/design/maker-decomposition.md)
 ///
 /// Holds the domain-grouped sub-structs, the machinery
 /// [`Maker`](session::mode::Maker) and application mode registry

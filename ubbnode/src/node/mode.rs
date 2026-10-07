@@ -2,8 +2,8 @@
 
 //! Node command session mode.
 //!
-//! Design: [session-modes](/docs/design/session-modes.md),
-//! [session-daemon](/docs/design/session-daemon.md)
+//! Design: [session-modes](/docs/sessiond/design/session-modes.md),
+//! [session-daemon](/docs/sessiond/design/session-daemon.md)
 //!
 //! The node's [`TextUi`] under a [`LineMode`] is the mode for
 //! interactive node command sessions — the default mode entered on

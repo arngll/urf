@@ -2,7 +2,7 @@
 
 //! Entry point for noded, the node/BBS/mail application.
 //!
-//! Design: [session-daemon](/docs/design/session-daemon.md)
+//! Design: [session-daemon](/docs/sessiond/design/session-daemon.md)
 //!
 //! Sets up tracing, parses the KDL configuration,
 //! opens the stores, wires the session subsystems, and starts every

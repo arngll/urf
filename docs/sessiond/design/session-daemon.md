@@ -279,7 +279,7 @@ Every phase lands gate-green with the station fully functional.
    holds the listening attachment to ukza and the daemon's attachment
    only dials out (`Listeners::none()`): two attachments listening
    would answer the same callers twice.  The TNC emulators are
-   utncemud's ([service-daemons](/docs/design/service-daemons.md)),
+   utncemud's ([service-daemons](/docs/sessiond/design/service-daemons.md)),
    each with an attachment of its own that listens at its MYCALL.
    Phase 4 as ruled leaves this so: radio circuits reach noded from
    ukza, terminal circuits reach it from usrv.

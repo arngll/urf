@@ -1,7 +1,7 @@
 # The TNC emulator: in the session daemon, or a daemon of its own
 
 Asked by the owner on 2026-09-21, alongside
-[aprs-placement](/docs/design/aprs-placement.md).  This revisits the
+[aprs-placement](/docs/sessiond/design/aprs-placement.md).  This revisits the
 ruling of 2026-09-16 (usrv-6ta, scope.md) that TNC emulation stays in
 the session daemon, at the owner's request.  It is an analysis and a
 recommendation, not a decision.
@@ -101,4 +101,4 @@ making as a pattern, not for the emulator alone.  The owner decides.
 ## Decision
 
 On 2026-09-22 the owner ruled for the daemon; the plan is
-[service-daemons](/docs/design/service-daemons.md).
+[service-daemons](/docs/sessiond/design/service-daemons.md).

@@ -2,7 +2,7 @@
 
 //! Message routing: which partners a message is forwarded to.
 //!
-//! Design: [mail-routing](/docs/design/mail-routing.md)
+//! Design: [mail-routing](/docs/sessiond/design/mail-routing.md)
 
 use crate::store::profile;
 use crate::store::wp;

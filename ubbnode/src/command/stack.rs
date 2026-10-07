@@ -2,7 +2,7 @@
 
 //! Composable command parser architecture.
 //!
-//! Design: [composable-commands](/docs/design/composable-commands.md)
+//! Design: [composable-commands](/docs/sessiond/design/composable-commands.md)
 //!
 //! [`CommandParser`] is a trait implemented by each category of commands
 //! (base, NETROM, mail, sysop, etc.).  [`CommandStack`] composes parsers

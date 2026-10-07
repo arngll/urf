@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Design: [session-daemon](/docs/design/session-daemon.md).
+//! Design: [session-daemon](/docs/sessiond/design/session-daemon.md).
 
 use std::sync::Arc;
 use std::time::Duration;

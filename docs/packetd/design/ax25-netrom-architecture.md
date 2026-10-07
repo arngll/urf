@@ -848,7 +848,7 @@ Taking the peer's request departs from both the text and the SDL,
 whose states 1 and 5 (C4.2, C4.6b) answer the same request with UA
 and keep our own outstanding, as LinBPQ does while its SABM is out
 (L2STATE 2).  So the three candidate behaviors were compared in
-[ax25_collision.tla](/docs/formal/ax25_collision.tla) before the
+[ax25_collision.tla](/docs/packetd/formal/ax25_collision.tla) before the
 code changed: keep ours out and let T1 send it again (`Sdl`), take the
 request we answered (`Adopt`), or take it at T1 instead (`AdoptOnT1`).
 Only taking it brings the pair up after a lost SABM(E) with no T1
@@ -1427,7 +1427,7 @@ however far its extent reaches, so what says the receiver is full is
 what it holds, not what it spans.
 
 The model says so too, now.  When the split was written into
-[ax25_connected.tla](/docs/formal/ax25_connected.tla), the variable
+[ax25_connected.tla](/docs/packetd/formal/ax25_connected.tla), the variable
 that stands for what we owe the peer was left in the `UNCHANGED` of
 the one action that sets it, and TLA+ reads that as a contradiction:
 every arrival that advanced V(R) became unreachable, so nothing was

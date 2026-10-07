@@ -18,7 +18,7 @@
 //! takes nothing: the call stays for the next.
 //!
 //! Design: usrv's `docs/design/session-interface.md`, and
-//! [ax25-netrom-architecture](/docs/design/ax25-netrom-architecture.md).
+//! [ax25-netrom-architecture](/docs/packetd/design/ax25-netrom-architecture.md).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;

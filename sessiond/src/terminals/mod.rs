@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! Design: [session-interface](/docs/design/session-interface.md),
-//! [session-daemon](/docs/design/session-daemon.md)
+//! Design: [session-interface](/docs/sessiond/design/session-interface.md),
+//! [session-daemon](/docs/sessiond/design/session-daemon.md)
 
 use std::collections::HashMap;
 use std::net::SocketAddr;

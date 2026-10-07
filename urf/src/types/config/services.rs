@@ -2,7 +2,7 @@
 
 //! Service types for the unified service hierarchy.
 //!
-//! Design: [services-config](/docs/design/services-config.md)
+//! Design: [services-config](/docs/sessiond/design/services-config.md)
 //!
 //! Every service declares where it is reachable.  Internet services
 //! (telnet, ssh, http, etc.) hold [`TcpBinding`] entries directly.

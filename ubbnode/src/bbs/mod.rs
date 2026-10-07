@@ -11,8 +11,8 @@
 //!   definitions on a command stack, each an operation over the
 //!   controller, and text rendering.
 //!
-//! Design: [bbs-mvc](/docs/design/bbs-mvc.md),
-//! [command-definitions](/docs/design/command-definitions.md)
+//! Design: [bbs-mvc](/docs/sessiond/design/bbs-mvc.md),
+//! [command-definitions](/docs/sessiond/design/command-definitions.md)
 
 pub(crate) mod commands;
 pub(crate) mod controller;

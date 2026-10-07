@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Design: [session-daemon](/docs/design/session-daemon.md), Testing.
+//! Design: [session-daemon](/docs/sessiond/design/session-daemon.md), Testing.
 
 use std::io::Write;
 use std::time::Duration;

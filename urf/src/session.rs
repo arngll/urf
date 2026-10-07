@@ -2,7 +2,7 @@
 
 //! Routing for incoming engine sessions.
 //!
-//! Design: [session-daemon](/docs/design/session-daemon.md)
+//! Design: [session-daemon](/docs/sessiond/design/session-daemon.md)
 //!
 //! When the protocol engine delivers an incoming session (a network
 //! circuit or a direct link), the [`Router`](crate::transport::Router) selects the service that

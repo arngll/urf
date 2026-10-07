@@ -913,7 +913,7 @@ services {
 
 // ── Strict parsing regressions ───────────────────────────────
 //
-// Design: [config-schema](/docs/design/config-schema.md).  Each
+// Design: [config-schema](/docs/sessiond/design/config-schema.md).  Each
 // config below reads a key the parser reaches only on some
 // paths, or by looking in more than one place; the schema must
 // accept every one, and the parser must read what it accepts.

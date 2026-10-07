@@ -5,7 +5,7 @@
 //! PACLEN, IDLETIME), what the node knows about itself (VERSION, DATE,
 //! USERS, INFO, STATS, DUMP, TELSTATUS, LINKED), and CONNECT.
 //!
-//! Design: [command-definitions](/docs/design/command-definitions.md)
+//! Design: [command-definitions](/docs/sessiond/design/command-definitions.md)
 
 use crate::command::definitions::Binding;
 use jiff::Timestamp;

@@ -2,7 +2,7 @@
 
 //! Each protocol through a live ukza reaches noded.
 //!
-//! Design: [session-daemon](/docs/design/session-daemon.md).
+//! Design: [session-daemon](/docs/sessiond/design/session-daemon.md).
 //!
 //! Two or three ukza instances share `ether` channels — a modem with
 //! no radio in it — or a pair of `axudp` modems peered over UDP, and

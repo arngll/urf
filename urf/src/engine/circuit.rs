@@ -2,7 +2,7 @@
 
 //! One circuit's reading half, a [`Reader`] over its own gRPC stream.
 //!
-//! Design: [session-interface](/docs/design/session-interface.md)
+//! Design: [session-interface](/docs/sessiond/design/session-interface.md)
 //!
 //! A circuit is a stream of its own, for that circuit's data and
 //! nothing else, and each stream has its own flow-control window.

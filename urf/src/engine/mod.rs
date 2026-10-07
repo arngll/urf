@@ -2,7 +2,7 @@
 
 //! The protocol engine, attached.
 //!
-//! Design: [session-interface](/docs/design/session-interface.md)
+//! Design: [session-interface](/docs/sessiond/design/session-interface.md)
 //!
 //! [`crate::transport::Connector`] declares what usrv asks of
 //! the protocol engine; [`crate::transport::Unattached`] is the
