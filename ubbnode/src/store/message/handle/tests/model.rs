@@ -248,11 +248,7 @@ impl Model {
         Outcome::Done(())
     }
 
-    fn reopen(&mut self) {
-        for m in self.messages.values() {
-            self.bids.entry(m.header.bid.as_str().to_owned()).or_insert(m.header.created);
-        }
-    }
+    fn reopen(&mut self) {}
 
     fn headers(&self, keep: impl Fn(&message::Header) -> bool) -> Vec<message::Header> {
         self.messages.values().map(|m| &m.header).filter(|h| keep(h)).cloned().collect()

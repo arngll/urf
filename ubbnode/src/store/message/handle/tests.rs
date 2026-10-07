@@ -256,6 +256,40 @@ fn a_bid_older_than_the_cutoff_within_the_same_second_expires() {
 }
 
 #[test]
+fn a_store_from_before_bids_were_recorded_knows_its_messages_bids_once_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("messages.db");
+    let store = Handle::open(&path, &urf::test_util::test_call()).unwrap();
+    let mut new = make_message("WX", message::Type::Bulletin);
+    new.bid = message::Bid::new("OLDER");
+    store.create_message(new, "body").unwrap();
+    drop(store);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch("DROP TABLE msg_bids; PRAGMA user_version = 0;").unwrap();
+    drop(conn);
+
+    let store = Handle::open(&path, &urf::test_util::test_call()).unwrap();
+
+    assert!(store.has_bid(&message::Bid::new("OLDER").unwrap()).unwrap());
+}
+
+#[test]
+fn an_expired_bid_stays_expired_when_the_store_is_opened_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("messages.db");
+    let store = Handle::open(&path, &urf::test_util::test_call()).unwrap();
+    let mut new = make_message("WX", message::Type::Bulletin);
+    new.created = at(1_000);
+    new.bid = message::Bid::new("STALE");
+    store.create_message(new, "body").unwrap();
+    store.run_housekeeping(SignedDuration::ZERO, at(2_000)).unwrap();
+
+    let store = Handle::open(&path, &urf::test_util::test_call()).unwrap();
+
+    assert!(!store.has_bid(&message::Bid::new("STALE").unwrap()).unwrap());
+}
+
+#[test]
 fn a_bid_newer_than_the_cutoff_within_the_same_second_stays() {
     let store = test_store();
     let mut new = make_message("WX", message::Type::Bulletin);
