@@ -3,19 +3,22 @@
 //! Design: [session-interface](/docs/sessiond/design/session-interface.md)
 
 use std::net::SocketAddr;
+use std::pin::Pin;
+use std::sync::{Arc, OnceLock};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::{FutureExt, StreamExt};
 use nectar::event::TelnetEvent;
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use super::{CIRCUIT_QUEUE, Offer};
 use crate::telnet::codec::{self, TelnetStream};
 use urf::auth::AuthService;
-use urf::circuit::{Circuit, Received, Terminal, pair};
+use urf::circuit::{Circuit, Close, Reason, Received, Terminal, pair};
 use urf::serve;
 use urf::tls::TlsState;
 use urf::transport::Protocol;
@@ -53,7 +56,8 @@ async fn caller<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let mut telnet = TelnetStream::new(stream);
+    let broke = Arc::new(OnceLock::new());
+    let mut telnet = TelnetStream::new(Watched { io: stream, broke: broke.clone() });
     telnet.negotiate().await?;
     telnet.write_raw(LOGIN_PROMPT).await?;
     let (user, authenticated) = if let Ok(user) =
@@ -86,8 +90,63 @@ where
             return Ok(());
         }
     }
-    bridge(telnet, ours).await;
+    bridge(telnet, ours, &broke).await;
     Ok(())
+}
+
+struct Watched<S> {
+    io: S,
+    broke: Arc<OnceLock<String>>,
+}
+
+impl<S> Watched<S> {
+    fn noted<T>(&self, polled: Poll<std::io::Result<T>>) -> Poll<std::io::Result<T>> {
+        if let Poll::Ready(Err(e)) = &polled {
+            let _ = self.broke.set(e.to_string());
+        }
+        polled
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Watched<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let polled = Pin::new(&mut self.io).poll_read(cx, buf);
+        self.noted(polled)
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        let polled = Pin::new(&mut self.io).poll_write(cx, buf);
+        self.noted(polled)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        let polled = Pin::new(&mut self.io).poll_flush(cx);
+        self.noted(polled)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        let polled = Pin::new(&mut self.io).poll_shutdown(cx);
+        self.noted(polled)
+    }
+}
+
+fn hang_up(circuit: &Circuit, broke: &OnceLock<String>) {
+    match broke.get() {
+        Some(why) => {
+            circuit.sender().close(Close { reason: Reason::LinkFailure, detail: why.clone() });
+        }
+        None => circuit.disconnect(),
+    }
 }
 
 async fn login<S>(
@@ -168,7 +227,7 @@ where
     }
 }
 
-async fn bridge<S>(mut telnet: TelnetStream<S>, mut circuit: Circuit)
+async fn bridge<S>(mut telnet: TelnetStream<S>, mut circuit: Circuit, broke: &OnceLock<String>)
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -184,13 +243,13 @@ where
         match got {
             Got::Received(Ok(Received::Data(data))) => {
                 if telnet.write_raw(&data).await.is_err() {
-                    circuit.disconnect();
+                    hang_up(&circuit, broke);
                     return;
                 }
             }
             Got::Received(Ok(Received::Terminal(Terminal::Binary(binary)))) => {
                 if telnet.set_binary(binary).await.is_err() {
-                    circuit.disconnect();
+                    hang_up(&circuit, broke);
                     return;
                 }
             }
@@ -200,7 +259,7 @@ where
             Got::Received(Ok(Received::Closed(_)) | Err(_)) => return,
             Got::Event(event) => {
                 let Some(Ok(event)) = event else {
-                    circuit.disconnect();
+                    hang_up(&circuit, broke);
                     return;
                 };
                 let after = match event {
@@ -227,7 +286,7 @@ where
                 if let Some(other) = after {
                     let echoed = telnet.echo;
                     if telnet.answer(&other).await.is_err() {
-                        circuit.disconnect();
+                        hang_up(&circuit, broke);
                         return;
                     }
                     if telnet.echo != echoed {

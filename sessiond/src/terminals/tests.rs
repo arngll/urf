@@ -237,7 +237,6 @@ async fn a_telnet_caller_who_logs_in_is_offered_as_a_circuit_with_their_callsign
 }
 
 #[tokio::test]
-#[ignore = "usrv-6so.189.30: a telnet caller's broken connection ends its circuit as Normal"]
 async fn a_telnet_caller_whose_connection_is_reset_ends_the_circuit_as_a_link_failure() {
     let serving = Serving::start(auth_with(&[]).await).await;
     let mut client = serving.client();

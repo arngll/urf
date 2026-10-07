@@ -442,6 +442,7 @@ where it differs from the design, and names the bead that fixes it.
 | `silent_reset` | a reset is not told | NothingLostUnsaid |
 | `unreserved` | `Close` has no reserved slot and is dropped when the stream is full | BothSidesAgree |
 | `flattened` | every close is sent as `Normal` | BothSidesAgree |
+| `terminals_flattened` | sessiond's terminal server sends every end of the circuit it relays as `Close` with reason `Normal`, tells no reset or loss, and ends a caller's circuit as `Normal` when the TCP or SSH connection beneath it fails (before usrv-6so.189.30) | BothSidesAgree |
 | `read_past_close` | the session reads on after `Closed` | EndsOnce |
 | `drain_after_close` | the window is delivered after the `Close` | NoDataAfterClosed |
 | `stale_call` | a placed call is forgotten after the next is placed | IdsNeverConfused |
@@ -450,7 +451,6 @@ where it differs from the design, and names the bead that fixes it.
 | `cut_goodbye` | as built: the engine ends the link at once when the session lets go of its stream after its `Disconnect` (ukza-831.99); usrv's half, letting go before the `Disconnect` reached the engine, is fixed (usrv-6so.189.53) | GoodbyeLosesNothing |
 | `disc_undrained` | as built: a far end's DISC closes with acknowledged data undelivered (ukza-831.100) | NothingLostUnsaid |
 | `close_drops_reset` | as built: a close drops a reset still waiting for room (ukza-831.101) | ResetHeard |
-| `terminals_flattened` | as built in sessiond's terminal server: every end of the circuit it relays goes to the client as `Close` with reason `Normal`, a reset or a loss is never told, and an in-memory pair's close is always `Normal` (usrv-6so.189.30) | BothSidesAgree |
 
 `circuit_lifecycle_terminals.cfg` is sessiond's terminal server
 (`sessiond/src/terminals`) in the engine's place: the far station is
