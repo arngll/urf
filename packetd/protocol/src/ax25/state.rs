@@ -1013,8 +1013,19 @@ impl Windows {
     }
 
     /// Reset windows for parameter renegotiation (XID).
+    ///
+    /// The transmit window keeps its lifetime guard's record: an
+    /// answering station takes the caller's XID right after its UA,
+    /// while a copy of the SABM(E) may still arrive, and a link that
+    /// forgot it would take that copy for a reset (ukza-831.96).
     pub fn reset(&mut self, window_size: WindowSize) {
-        *self = Self::new(window_size);
+        let tx = self
+            .tx
+            .renewed(window_size.at_once(), window_size.modulus());
+        *self = Self {
+            tx,
+            ..Self::new(window_size)
+        };
     }
 
     /// I frames sent and not yet acknowledged by the peer.
@@ -1152,7 +1163,6 @@ impl Connected {
     /// Resets windows unconditionally via `Windows::reset`.
     pub(crate) fn apply_negotiated_params(&mut self, ctx: &LinkContext) {
         self.windows.reset(ctx.params.window_size);
-        self.windows.guard_lifetime(ctx);
         self.reject_mode = ctx.params.reject_mode;
     }
 

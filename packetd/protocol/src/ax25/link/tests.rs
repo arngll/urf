@@ -703,7 +703,6 @@ fn a_copy_of_the_sabm_leaves_a_recovering_link_recovering() {
 /// windows, so a copy of the SABM within the lifetime is still answered
 /// again rather than starting the link over (ukza-831.96).
 #[test]
-#[ignore = "ukza-831.96: an XID on an untouched link forgets the SABM the link answered"]
 fn a_copy_of_the_sabm_is_answered_again_after_an_xid_on_the_new_link() {
     let lifetime = Duration::from_millis(450);
     let mut ctx = test_ctx().with_frame_lifetime(lifetime);

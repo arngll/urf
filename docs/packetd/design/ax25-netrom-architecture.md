@@ -3178,7 +3178,11 @@ next (`ax25_collision_copies_unheld.cfg`).
 
 A copy of the SABM(E) that
 brought a link up is answered again and does not start it over, for
-two turns of the lifetime timer (ukza-831.49).  Whatever the port, a
+two turns of the lifetime timer (ukza-831.49).  The caller's XID,
+which reaches an answering station right after its UA and resizes the
+windows of a link that is still untouched, keeps that record and the
+acknowledgments counted with it: the medium holds the same copies
+whatever window was settled (ukza-831.96).  Whatever the port, a
 SABM(E) of the link's own kind before the peer's first I or
 supervisory frame is the peer asking again because the UA was lost,
 as LinBPQ takes it (L2Code.c, a SABM on an existing session, case 4):
