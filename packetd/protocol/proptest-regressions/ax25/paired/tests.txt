@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc cf6ee8ececab338977e4f232db1a49132261dbb4b2f32f430fc183052058f864 # shrinks to steps = [Deliver(false), Duplicate(true), Deliver(false), Deliver(true), Drop(false), Write, Write]
 cc 518e2d16e7f8f748d3d9b7ebb48f39821530fa0870efda187a4d48364147f838 # shrinks to steps = [Deliver(false), Duplicate(true), Deliver(true), Expire(true, 0), Deliver(false), Drop(false), Write, Write]
+cc 7ed6b087fd4d6fe3ac7a3213d69c8b2e9f77fd5a85b4fb7bf0b9ee729c6d7d52 # shrinks to steps = [Deliver(false), Deliver(true), Write, Write, Write, Write, Deliver(false), Write, Expire(false, 2), Expire(false, 0), Write, Write, Write, Write, Write, Write, Write, Write, Write, Write, Write, Write, Write, Write, Write, Write, Expire(true, 0), Write, Write, Deliver(false), Write, Write, Write, Write, Deliver(true), Expire(false, 0), Write, Write, Write, Write, Write, Write]

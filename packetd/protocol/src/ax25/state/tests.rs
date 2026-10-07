@@ -1704,6 +1704,58 @@ fn the_frame_a_rej_asked_for_clears_the_exception_so_the_next_loss_is_rejected_t
     assert!(conn.conditions.reject_exception);
 }
 
+/// The frame V(R) waits for is never answered with REJ, whatever gap
+/// the frames buffered past it leave: that gap is the loss already
+/// rejected, which the go-back-N retransmission in flight fills.
+/// Rejecting it again for each frame of that retransmission sends the
+/// peer back each time, and the link never goes quiet (urf-vrs).
+#[test]
+fn a_frame_in_sequence_is_not_rejected_though_a_gap_remains_past_it() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let rej = |nr| {
+        Frame::response_s(
+            ctx.remote_id,
+            ctx.local_id,
+            SupervisoryKind::Rej,
+            Seq::new(nr, Modulus::Mod8).unwrap(),
+            Final::NotFinal,
+        )
+    };
+
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
+    assert_eq!(conn.take_frames(), vec![rej(0)]);
+
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+    assert!(!conn.conditions.reject_exception);
+    assert_eq!(conn.take_frames(), vec![]);
+}
+
+/// A frame out of sequence is rejected when no REJ stands, a copy of
+/// one already buffered too: SDL C4.4c asks only whether N(S) is V(R).
+#[test]
+fn a_copy_of_a_buffered_frame_out_of_sequence_is_rejected_when_no_rej_stands() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let rej = |nr| {
+        Frame::response_s(
+            ctx.remote_id,
+            ctx.local_id,
+            SupervisoryKind::Rej,
+            Seq::new(nr, Modulus::Mod8).unwrap(),
+            Final::NotFinal,
+        )
+    };
+
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+    let _ = conn.take_frames();
+
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
+    assert_eq!(conn.take_frames(), vec![rej(1)]);
+    assert!(conn.conditions.reject_exception);
+}
+
 #[test]
 fn the_peers_rej_leaves_our_reject_exception_standing() {
     let ctx = test_ctx();

@@ -285,14 +285,16 @@ InsertIFrame(ns, pid) ==
         \* Received is acknowledged, and the peer's V(A) follows the
         \* word we owe it, which some frame of ours takes out.
         /\ peer_va' = vr
-        \* The frame V(R) waited for ends the exception (4.3.2.3, SDL
-        \* C4.4c); a gap left after the frame is rejected at the new
-        \* V(R), unless a REJ stands.
-        /\ IF reject_exception /\ ns # Vr
+        \* The frame V(R) waited for ends the exception and is never
+        \* rejected, whatever gap the frames past it leave: that gap is
+        \* the loss already rejected, which the retransmission fills
+        \* (4.3.2.3, SDL C4.4c; urf-vrs).  A frame out of sequence is
+        \* rejected unless a REJ stands.
+        /\ IF ns = Vr
+           THEN reject_exception' = FALSE /\ rejected_at' = 0
+           ELSE IF reject_exception
            THEN UNCHANGED reject_vars
-           ELSE IF vr # high
-           THEN reject_exception' = TRUE /\ rejected_at' = vr
-           ELSE reject_exception' = FALSE /\ rejected_at' = 0
+           ELSE reject_exception' = TRUE /\ rejected_at' = Vr
         /\ UNCHANGED flow_state
     \* Full window: enter RxBusy.
     ELSE IF ~IsRxBusy(flow_state) /\ RecvWindowFull

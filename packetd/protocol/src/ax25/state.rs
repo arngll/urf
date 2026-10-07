@@ -1598,7 +1598,12 @@ impl Connected {
         // I-frames always have a PID; default to NoLayer3 defensively.
         let pid = frame.pid.unwrap_or(super::Pid::NoLayer3);
         if !self.windows.rx.insert(ns, (pid, frame.info.clone())) {
-            // Duplicate — slot already occupied.
+            // A copy of a frame already buffered: past V(R), since
+            // V(R)'s slot is the first empty one, so out of sequence
+            // and rejected as such when no REJ stands.
+            if self.reject_mode == RejectMode::Rej {
+                self.reject_out_of_sequence(ctx);
+            }
             return WindowEffects::NONE;
         }
 
@@ -1616,7 +1621,7 @@ impl Connected {
         }
 
         // Check for gaps requiring reject.
-        self.reject_response(ctx, ns, old_high);
+        self.reject_response(ctx, ns, in_sequence, old_high);
 
         // Nowhere to put another: that is what RNR says, and it is
         // how a session that has stopped reading stops the peer.
@@ -1633,8 +1638,12 @@ impl Connected {
 
     /// Send what a gap calls for, after inserting a frame into the window.
     ///
-    /// In REJ mode: send REJ(V(R)) if any gap exists and no REJ is
-    /// already outstanding.
+    /// In REJ mode: send REJ(V(R)) for a frame out of sequence when no
+    /// REJ already stands (4.3.2.3, SDL C4.4c).  A frame in sequence is
+    /// never rejected, whatever gap the frames buffered past it leave:
+    /// that gap is the loss already rejected, which the go-back-N
+    /// retransmission in flight fills, and rejecting it again for each
+    /// frame of that retransmission sends the peer back each time.
     ///
     /// In SREJ mode: send SREJ for each sequence in the newly revealed
     /// gap range `old_high..ns` (half-open).  If the gap is large
@@ -1643,16 +1652,11 @@ impl Connected {
     /// The gap is what lies between the old high and `ns` when the
     /// frame moved the window's high; V(R) is what a REJ names, since
     /// that is the first one missing.
-    fn reject_response(&mut self, ctx: &LinkContext, ns: Seq, old_high: Seq) {
+    fn reject_response(&mut self, ctx: &LinkContext, ns: Seq, in_sequence: bool, old_high: Seq) {
         match self.reject_mode {
             RejectMode::Rej => {
-                if !self.conditions.reject_exception && self.windows.rx.has_gap() {
-                    self.conditions.reject_exception = true;
-                    self.windows.tx.push(response_s(
-                        ctx,
-                        SupervisoryKind::Rej,
-                        self.windows.rx.vr(),
-                    ));
+                if !in_sequence {
+                    self.reject_out_of_sequence(ctx);
                 }
             }
             RejectMode::Srej => {
@@ -1690,6 +1694,17 @@ impl Connected {
                     ));
                 }
             }
+        }
+    }
+
+    /// A frame out of sequence in REJ mode: REJ(V(R)), unless one
+    /// already stands.
+    fn reject_out_of_sequence(&mut self, ctx: &LinkContext) {
+        if !self.conditions.reject_exception {
+            self.conditions.reject_exception = true;
+            self.windows
+                .tx
+                .push(response_s(ctx, SupervisoryKind::Rej, self.windows.rx.vr()));
         }
     }
 
