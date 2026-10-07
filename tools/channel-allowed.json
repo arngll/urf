@@ -1,4 +1,8 @@
 [
   {"case": "afsk1200/none/il2p/frequency/-6", "hex": "4250405c548afc445c8084484e791a10",
-   "reason": "An IL2P header-only frame at -6 dB with no trailing CRC, which only the header's two-root RS code checks: 16 bytes, an AX.25 header with no information field, and ukza's AX.25 parser refuses it (InvalidChar at byte 0, 0x42)."}
+   "reason": "An IL2P header-only frame at -6 dB with no trailing CRC, which only the header's two-root RS code checks: 16 bytes, an AX.25 header with no information field, and ukza's AX.25 parser refuses it (InvalidChar at byte 0, 0x42)."},
+  {"case": "afsk1200/none/il2p/deemphasis/0", "hex": "60448240404260424266404040e121",
+   "reason": "An IL2P header-only frame with no trailing CRC, which only the header's two-root RS code checks: 15 bytes, an AX.25 header with no information field, and packetd's AX.25 parser refuses it (InvalidChar at byte 1, 0x44)."},
+  {"case": "oqpsk16000/viterbi-k7/il2p/drift/0", "hex": "42504040404272424040404094e901",
+   "reason": "An IL2P header-only frame with no trailing CRC, which only the header's two-root RS code checks: 15 bytes, an AX.25 header with no information field, and packetd's AX.25 parser refuses it (InvalidChar at byte 0, 0x42)."}
 ]
