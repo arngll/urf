@@ -634,7 +634,6 @@ async fn a_callsign_the_station_cannot_check_is_offered_unauthenticated() {
 }
 
 #[test]
-#[ignore = "usrv-6so.189.30: the relay flattens every end to a Normal close"]
 fn the_relay_tells_the_client_of_a_reset_a_loss_and_why_the_circuit_closed() {
     use urf::circuit::{Close, Loss, LossReason, Reason, Received, Reset, ResetReason};
 

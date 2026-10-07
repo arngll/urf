@@ -17,6 +17,8 @@
 //! The implementation owns the internal channels (SPSC in each
 //! direction).
 
+use std::sync::{Arc, OnceLock};
+
 use bytes::Bytes;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -138,11 +140,12 @@ pub enum Sent {
 pub struct Sender {
     tx: mpsc::Sender<Sent>,
     closed: CancellationToken,
+    ended: Arc<OnceLock<Close>>,
 }
 
 impl Sender {
     pub fn new(tx: mpsc::Sender<Sent>, closed: CancellationToken) -> Self {
-        Self { tx, closed }
+        Self { tx, closed, ended: Arc::default() }
     }
 
     /// Send data toward the wire (session → transport).
@@ -171,7 +174,8 @@ impl Sender {
         self.closed.cancel();
     }
 
-    pub fn close(&self, _close: Close) {
+    pub fn close(&self, close: Close) {
+        let _ = self.ended.set(close);
         self.closed.cancel();
     }
 }
@@ -233,7 +237,11 @@ where
         let mut chunk = vec![0u8; 16 * 1024];
         loop {
             match from_io.read(&mut chunk).await {
-                Ok(0) | Err(_) => break,
+                Ok(0) => break,
+                Err(e) => {
+                    inbound.close(Close { reason: Reason::LinkFailure, detail: e.to_string() });
+                    return;
+                }
                 Ok(n) => {
                     if inbound.send(Bytes::copy_from_slice(&chunk[..n])).await.is_err() {
                         return;
@@ -271,10 +279,11 @@ pub fn pair(capacity: usize) -> (Circuit, Circuit) {
     let (a_tx, b_rx) = mpsc::channel(capacity);
     let (b_tx, a_rx) = mpsc::channel(capacity);
     let closed = CancellationToken::new();
+    let ended: Arc<OnceLock<Close>> = Arc::default();
     let end = |tx, rx| {
         Circuit::new(
-            Sender::new(tx, closed.clone()),
-            Box::new(ChannelReader { rx, closed: closed.clone() }),
+            Sender { tx, closed: closed.clone(), ended: ended.clone() },
+            Box::new(ChannelReader { rx, closed: closed.clone(), ended: ended.clone() }),
         )
     };
     (end(a_tx, a_rx), end(b_tx, b_rx))
@@ -284,6 +293,7 @@ pub fn pair(capacity: usize) -> (Circuit, Circuit) {
 pub(crate) struct ChannelReader {
     rx: mpsc::Receiver<Sent>,
     closed: CancellationToken,
+    ended: Arc<OnceLock<Close>>,
 }
 
 #[async_trait::async_trait]
@@ -297,7 +307,7 @@ impl Reader for ChannelReader {
         Ok(match sent {
             Some(Sent::Data(data)) => Received::Data(data),
             Some(Sent::Terminal(terminal)) => Received::Terminal(terminal),
-            None => Received::Closed(Close::normal()),
+            None => Received::Closed(self.ended.get().cloned().unwrap_or_else(Close::normal)),
         })
     }
 }
@@ -465,7 +475,6 @@ mod channel_adapter_tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-6so.189.30: a pair ends as Normal whatever ended it"]
     async fn a_pair_closed_for_a_reason_reads_as_that_reason_after_what_was_sent() {
         let (a, mut b) = pair(4);
         a.send(Bytes::from_static(b"last")).await.unwrap();
@@ -514,7 +523,6 @@ mod channel_adapter_tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-6so.189.30: a pump whose stream fails ends its circuit as Normal"]
     async fn a_pumped_stream_that_fails_ends_its_circuit_as_a_link_failure() {
         let (ours, mut theirs) = pair(4);
         pump(ours, Failing);

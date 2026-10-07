@@ -254,21 +254,43 @@ fn refused(reason: FailureReason, detail: String) -> Response<Answered> {
 }
 
 fn relayed(received: Result<Received, circuit::Error>) -> Option<from_engine::Message> {
-    match received {
-        Ok(Received::Data(data)) => Some(from_engine::Message::Data(data.to_vec())),
+    Some(match received {
+        Ok(Received::Data(data)) => from_engine::Message::Data(data.to_vec()),
         Ok(Received::Terminal(circuit::Terminal::LocalEcho(echoes))) => {
-            Some(from_engine::Message::LocalEcho(echoes))
+            from_engine::Message::LocalEcho(echoes)
         }
-        Ok(
-            Received::Reset(_)
-            | Received::Lost(_)
-            | Received::Terminal(circuit::Terminal::Binary(_)),
-        ) => None,
-        Ok(Received::Closed(_)) | Err(_) => Some(from_engine::Message::Close(packet_api::Close {
+        Ok(Received::Terminal(circuit::Terminal::Binary(_))) => return None,
+        Ok(Received::Reset(reset)) => from_engine::Message::Reset(packet_api::Reset {
+            reason: match reset.reason {
+                circuit::ResetReason::Remote => packet_api::ResetReason::Remote,
+            } as i32,
+            detail: reset.detail,
+        }),
+        Ok(Received::Lost(loss)) => from_engine::Message::Loss(packet_api::Loss {
+            reason: match loss.reason {
+                circuit::LossReason::Decompression => packet_api::LossReason::Decompression,
+                circuit::LossReason::BoundExceeded => packet_api::LossReason::BoundExceeded,
+                circuit::LossReason::Interleaved => packet_api::LossReason::Interleaved,
+                circuit::LossReason::Reassembly => packet_api::LossReason::Reassembly,
+            } as i32,
+            detail: loss.detail,
+        }),
+        Ok(Received::Closed(close)) => from_engine::Message::Close(packet_api::Close {
+            reason: match close.reason {
+                circuit::Reason::Normal => packet_api::CloseReason::Normal,
+                circuit::Reason::RemoteBusy => packet_api::CloseReason::RemoteBusy,
+                circuit::Reason::Timeout => packet_api::CloseReason::Timeout,
+                circuit::Reason::LinkFailure => packet_api::CloseReason::LinkFailure,
+                circuit::Reason::EngineShutdown => packet_api::CloseReason::EngineShutdown,
+                circuit::Reason::EngineFailure => packet_api::CloseReason::Unspecified,
+            } as i32,
+            detail: close.detail,
+        }),
+        Err(circuit::Error::Disconnected) => from_engine::Message::Close(packet_api::Close {
             reason: packet_api::CloseReason::Normal as i32,
             detail: String::new(),
-        })),
-    }
+        }),
+    })
 }
 
 async fn pump_in(mut requests: Streaming<Inbound>, sender: Sender) {

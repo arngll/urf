@@ -98,7 +98,10 @@ struct Caller {
 impl Drop for Caller {
     fn drop(&mut self) {
         for circuit in self.circuits.values() {
-            circuit.disconnect();
+            circuit.close(urf::circuit::Close {
+                reason: urf::circuit::Reason::LinkFailure,
+                detail: "the SSH connection ended".to_owned(),
+            });
         }
     }
 }
