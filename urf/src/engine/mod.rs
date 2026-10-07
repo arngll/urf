@@ -25,7 +25,7 @@ pub(crate) mod address;
 mod circuit;
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -44,6 +44,7 @@ use crate::backoff::Backoff;
 use crate::circuit::{Circuit, Sender};
 use crate::monitor::MonitorFrame;
 use crate::session::Destinations;
+use crate::sync::RwLock;
 use crate::transport::{self, CircuitId, Connector, Datagram, Endpoint, EngineError};
 use crate::types::{config, netrom, port, station};
 
@@ -409,7 +410,7 @@ pub struct Attached {
     /// The engine's session interface.
     sessions: Interface,
     /// What the last `Ports` call returned.
-    ports: Arc<RwLock<BTreeMap<port::Num, transport::Port>>>,
+    ports: Arc<Ports>,
     /// Where [`Connector::listen`] hands the router to the task.
     router: watch::Sender<Option<Arc<dyn transport::Router>>>,
     /// Ends the task when this handle is dropped.
@@ -430,7 +431,7 @@ impl Attached {
         datagrams: broadcast::Sender<Datagram>,
     ) -> Self {
         let sessions = PacketClient::new(dial(address));
-        let ports = Arc::new(RwLock::new(BTreeMap::new()));
+        let ports = Arc::new(Ports::default());
         let (router, waiting) = watch::channel(None);
         let detached = CancellationToken::new();
         let feeds = Feeds { monitor, datagrams };
@@ -521,9 +522,7 @@ impl Connector for Attached {
     }
 
     fn ports(&self) -> BTreeMap<port::Num, transport::Port> {
-        // A poisoned lock means a writer panicked mid-update; the map
-        // is still a map, and reporting no ports would be worse.
-        self.ports.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+        self.ports.offered()
     }
 
     async fn routes(&self) -> Result<netrom::routing::Tables, EngineError> {
@@ -551,6 +550,21 @@ impl Connector for Attached {
     }
 }
 
+#[derive(Default)]
+struct Ports(RwLock<BTreeMap<port::Num, transport::Port>>);
+
+impl Ports {
+    fn offer(&self, offered: BTreeMap<port::Num, transport::Port>) {
+        *self.0.write().unwrap_or_else(std::sync::PoisonError::into_inner) = offered;
+    }
+
+    fn offered(&self) -> BTreeMap<port::Num, transport::Port> {
+        // A poisoned lock means a writer panicked mid-update; the map
+        // is still a map, and reporting no ports would be worse.
+        self.0.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+}
+
 struct Feeds {
     monitor: broadcast::Sender<MonitorFrame>,
     datagrams: broadcast::Sender<Datagram>,
@@ -565,7 +579,7 @@ async fn run(
     sessions: Interface,
     listeners: Listeners,
     feeds: Feeds,
-    ports: Arc<RwLock<BTreeMap<port::Num, transport::Port>>>,
+    ports: Arc<Ports>,
     _held: watch::Sender<Option<Arc<dyn transport::Router>>>,
     mut router: watch::Receiver<Option<Arc<dyn transport::Router>>>,
     detached: CancellationToken,
@@ -594,7 +608,7 @@ async fn attach(
     mut sessions: Interface,
     listeners: &Listeners,
     feeds: &Feeds,
-    ports: &RwLock<BTreeMap<port::Num, transport::Port>>,
+    ports: &Ports,
     router: &mut watch::Receiver<Option<Arc<dyn transport::Router>>>,
     backoff: &mut Backoff,
 ) -> Box<tonic::Status> {
@@ -606,7 +620,7 @@ async fn attach(
     let offered = address::offered(reply.get_ref());
     log::info!("the protocol engine offers {} port(s)", offered.len());
     let requests = listeners.requests(&offered);
-    *ports.write().unwrap_or_else(std::sync::PoisonError::into_inner) = offered;
+    ports.offer(offered);
 
     let mut watching = JoinSet::new();
     watching.spawn(monitor(sessions.clone(), feeds.monitor.clone()));
@@ -884,6 +898,9 @@ async fn arrived(
         }
     }
 }
+
+#[cfg(all(test, urf_loom))]
+mod loom_models;
 
 #[cfg(test)]
 mod tests;

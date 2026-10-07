@@ -46,6 +46,8 @@ pub mod sessions;
 pub mod shutdown;
 #[cfg(feature = "full")]
 pub mod store;
+#[cfg(feature = "full")]
+mod sync;
 #[cfg(feature = "telemetry")]
 pub mod telemetry;
 #[cfg(feature = "full")]

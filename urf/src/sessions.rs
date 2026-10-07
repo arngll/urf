@@ -6,8 +6,9 @@
 //! register sessions through it, and consumers read via
 //! [`SessionsView`] clones (commands, display pages).
 
-use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::Arc;
 
+use crate::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use crate::transport::{Address, CircuitId, Protocol};
 use crate::types::keys::SessionKey;
 use crate::types::{port, station::Id};
@@ -323,6 +324,9 @@ pub fn spawn_event_shim(
     });
     event_rx
 }
+
+#[cfg(all(test, urf_loom))]
+mod loom_models;
 
 #[cfg(test)]
 mod tests {

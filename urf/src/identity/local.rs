@@ -4,7 +4,7 @@
 //! [authentication](/docs/sessiond/design/authentication.md)
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 use std::time::Duration;
 
 use rand::rngs::StdRng;
@@ -12,6 +12,7 @@ use rand::{CryptoRng, Rng, RngCore, SeedableRng};
 use tokio::time::Instant;
 
 use super::{Challenge, Error, Flags, Params, Proven, Role, Token, Verified, store};
+use crate::sync::{Mutex, MutexGuard};
 use crate::types::crypto::srp;
 use crate::types::station;
 
@@ -201,6 +202,9 @@ impl Local {
         Ok(self.store.revoke(operator, role)?)
     }
 }
+
+#[cfg(all(test, urf_loom))]
+mod loom_models;
 
 #[cfg(test)]
 mod tests {

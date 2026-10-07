@@ -109,6 +109,10 @@ tracing-opentelemetry = { workspace = true, optional = true }
 tracing-subscriber = { workspace = true, optional = true }
 unicode-width = { workspace = true, optional = true }
 winnow.workspace = true
+
+[target.'cfg(urf_loom)'.dependencies]
+loom = "0.7.2"
+
 [dev-dependencies]
 serde_json.workspace = true
 proptest.workspace = true
@@ -116,4 +120,4 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(urf_loom)"] }

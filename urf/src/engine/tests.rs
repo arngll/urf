@@ -1510,7 +1510,7 @@ async fn attaching(sessions: Interface, backoff: &mut Backoff) -> Box<tonic::Sta
     let (monitor, _) = broadcast::channel(16);
     let (datagrams, _) = broadcast::channel(16);
     let feeds = Feeds { monitor, datagrams };
-    let ports = RwLock::new(BTreeMap::new());
+    let ports = Ports::default();
     let (arrived, _arrivals) = mpsc::unbounded_channel();
     let recorder: Arc<dyn Router> = Arc::new(Recorder(arrived));
     let (_router, mut router) = watch::channel(Some(recorder));

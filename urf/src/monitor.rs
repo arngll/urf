@@ -455,7 +455,7 @@ pub const MONITOR_BROADCAST_CAPACITY: usize = 256;
 /// commands: a ring of `capacity`.
 #[derive(Clone)]
 pub struct MonitorLog {
-    frames: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<DecodedFrame>>>,
+    frames: std::sync::Arc<crate::sync::Mutex<std::collections::VecDeque<DecodedFrame>>>,
     capacity: usize,
 }
 
@@ -553,7 +553,7 @@ impl Sink for ToLog {
 // ── Monitor-to-file subscriber ──────────────────────────────────────
 
 #[derive(Clone, Default)]
-pub struct Capture(std::sync::Arc<std::sync::Mutex<Option<tokio_util::sync::CancellationToken>>>);
+pub struct Capture(std::sync::Arc<crate::sync::Mutex<Option<tokio_util::sync::CancellationToken>>>);
 
 impl Capture {
     pub fn toggle(
@@ -561,13 +561,19 @@ impl Capture {
         monitor_tx: &tokio::sync::broadcast::Sender<MonitorFrame>,
         log_dir: std::path::PathBuf,
     ) -> bool {
+        self.toggle_with(|| {
+            let parent = tokio_util::sync::CancellationToken::new();
+            spawn_monitor_to_file(monitor_tx, log_dir, &parent)
+        })
+    }
+
+    fn toggle_with(&self, start: impl FnOnce() -> tokio_util::sync::CancellationToken) -> bool {
         let mut guard = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(running) = guard.take() {
             running.cancel();
             false
         } else {
-            let parent = tokio_util::sync::CancellationToken::new();
-            *guard = Some(spawn_monitor_to_file(monitor_tx, log_dir, &parent));
+            *guard = Some(start());
             true
         }
     }
@@ -648,6 +654,9 @@ impl Sink for ToFile {
         Flow::Continue
     }
 }
+
+#[cfg(all(test, urf_loom))]
+mod loom_models;
 
 #[cfg(test)]
 mod tests {
