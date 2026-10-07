@@ -1784,8 +1784,8 @@ indications), and the router owns the timers.  Model:
 - **T1.**  From a Jacobson/Karels estimate of the round trip
   (`ax25::timer::JacobsonKarels`), never under `min_rto` (a measured
   round trip of nothing must not make T1 a millisecond), doubled on
-  each expiry up to 2^4 and `max_rto` (600 s), and reset by
-  progress.  Expiry sends everything unacknowledged again; a
+  each expiry up to 2^4 and `max_rto` (600 s), and reset when a
+  round trip is measured again (Karn).  Expiry sends everything unacknowledged again; a
   retransmitted frame's round trip is not measured (Karn).  After N2
   expiries the circuit closes with `Timeout`, with a disconnect
   request as courtesy when connected.  T1 runs exactly while

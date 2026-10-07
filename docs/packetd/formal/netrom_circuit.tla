@@ -215,8 +215,9 @@ GiveUp ==
     /\ outbox = 0
     /\ Tick
     /\ Close
+    /\ goodbye' = TRUE
     /\ UNCHANGED <<vs, va, peer_choked, choked, retries, naks,
-                   vr, last_acked, peer_vs, misdelivered, goodbye>>
+                   vr, last_acked, peer_vs, misdelivered>>
 
 \* ================================================================
 \* Sending
@@ -465,8 +466,8 @@ TypeOK ==
     /\ outbox \in Nat
     /\ peer_choked \in BOOLEAN
     /\ choked \in BOOLEAN
-    /\ retries \in 0..(MaxRetries + 1)
-    /\ naks \in 0..MaxRetries
+    /\ retries \in Nat
+    /\ naks \in Nat
     /\ t1 \in BOOLEAN
     /\ t2 \in BOOLEAN
     /\ vr \in Nat
@@ -505,7 +506,11 @@ NoMisdelivery == ~misdelivered
 \* The far end never gets more than a window past what it was told.
 PeerWithinWindow == peer_vs - last_acked <= Window
 
-RetriesBounded == retries <= MaxRetries + 1
+\* N2 retries and the circuit closes: only a closed one has counted
+\* past N2.
+RetriesBounded ==
+    /\ retries <= MaxRetries + 1
+    /\ state # "Closed" => retries <= MaxRetries
 
 \* A NAK is answered at once only N2 times in a row.
 NaksBounded == naks <= MaxRetries

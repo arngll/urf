@@ -277,8 +277,9 @@ struct Held {
 
 /// One end of a NET/ROM circuit.
 ///
-/// Four of the booleans are the model's variables (peer_choked, choked,
-/// t1_running, t2_running in netrom_circuit.tla), each set and
+/// Five of the booleans are the model's variables (goodbye,
+/// peer_choked, choked, t1_running and t2_running: goodbye,
+/// peer_choked, choked, t1 and t2 in netrom_circuit.tla), each set and
 /// cleared by its own event; none is a state of another, so they are
 /// not an enum.
 #[derive(Debug, Clone)]
