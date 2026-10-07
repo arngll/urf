@@ -11,6 +11,9 @@ use crate::fcs::{check_hdlc_fcs, reverse_bits};
 /// Minimum valid AX.25 frame length in bytes (addresses + control + FCS).
 const MIN_FRAME_LEN: usize = 15;
 
+#[cfg(kani)]
+mod proofs;
+
 /// Errors produced by the HDLC decoder and encoder.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum HdlcError {

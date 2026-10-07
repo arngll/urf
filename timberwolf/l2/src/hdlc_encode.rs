@@ -7,6 +7,9 @@
 use crate::fcs::{crc16_hdlc, reverse_bits};
 use crate::hdlc::{HdlcError, Stuffer};
 
+#[cfg(kani)]
+mod proofs;
+
 /// Encode a raw frame into an HDLC bit sequence, as [`hdlc_encode`]
 /// does, and return how many bits it is: the closing flag's last bit
 /// ends it, before the zeros that pad `buf`'s last byte.

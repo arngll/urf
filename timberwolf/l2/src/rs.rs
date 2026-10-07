@@ -14,6 +14,9 @@ use std::ops::Range;
 
 use gf256::gf::gf256;
 
+#[cfg(kani)]
+mod proofs;
+
 /// RS(255, 255-nroots) codec with configurable generator polynomial.
 pub struct RsCodec {
     /// Number of check symbols.

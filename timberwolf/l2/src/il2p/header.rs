@@ -2,6 +2,9 @@
 
 use super::{HEADER_DATA_BYTES, Il2pError, TrailingCrc};
 
+#[cfg(kani)]
+mod proofs;
+
 /// AX.25 U-frame control bytes, P/F clear, indexed by IL2P opcode.
 const OPCODES: [u8; 8] = [0x2f, 0x43, 0x0f, 0x63, 0x87, 0x03, 0xaf, 0xe3];
 

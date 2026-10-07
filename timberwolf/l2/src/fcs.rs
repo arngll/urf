@@ -8,6 +8,9 @@
 /// over a valid frame+FCS yields this constant.
 const HDLC_GOOD_FCS: u16 = 0xF0B8;
 
+#[cfg(kani)]
+mod proofs;
+
 /// CRC-16/ISO-HDLC (AX.25): poly 0x1021, init 0xFFFF, reflected in/out, XOR 0xFFFF.
 ///
 /// Check value for b"123456789" is 0x906E.
