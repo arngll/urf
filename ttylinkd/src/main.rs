@@ -116,43 +116,54 @@ async fn operator_terminals(
                     return;
                 }
             };
-            let (to_terminal, mut out) = mpsc::channel::<Bytes>(QUEUE);
-            let Some(id) = operators.attach(who.clone(), to_terminal).await else {
-                log::error!("operator {who} from {from}: no operators task to hold the terminal");
-                let _ = write.write_all(b"ttylinkd: the station is shutting down.\r\n").await;
-                return;
-            };
-            log::info!("operator {who} ({id}) attached a terminal from {from}");
-            let _ = write
-                .write_all(format!("ttylinkd: {who}, waiting for a call.\r\n").as_bytes())
-                .await;
-
-            let writing = tokio::spawn(async move {
-                while let Some(data) = out.recv().await {
-                    if write.write_all(&data).await.is_err() {
-                        break;
-                    }
-                }
-            });
-
-            // The terminal is held until the operator drops it; what
-            // they type while no call is up is theirs to keep.
-            let mut buf = [0u8; 1024];
-            loop {
-                match read.read(&mut buf).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        if let Some(talking) = operators.typed(id).await {
-                            let _ = talking.send(Bytes::copy_from_slice(&buf[..n])).await;
-                        }
-                    }
-                }
-            }
-            writing.abort();
-            operators.detach(id).await;
-            log::info!("operator {who} ({id}) went away");
+            log::info!("operator {who} logged in from {from}");
+            operator_session(read, write, operators, who).await;
         });
     }
+}
+
+async fn operator_session<R, W>(
+    mut read: R,
+    mut write: W,
+    operators: Operators,
+    who: station::Callsign,
+) where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let (to_terminal, mut out) = mpsc::channel::<Bytes>(QUEUE);
+    let Some(id) = operators.attach(who.clone(), to_terminal).await else {
+        log::error!("operator {who}: no operators task to hold the terminal");
+        let _ = write.write_all(b"ttylinkd: the station is shutting down.\r\n").await;
+        return;
+    };
+    log::info!("operator {who} ({id}) attached a terminal");
+    let _ = write.write_all(format!("ttylinkd: {who}, waiting for a call.\r\n").as_bytes()).await;
+
+    let writing = tokio::spawn(async move {
+        while let Some(data) = out.recv().await {
+            if write.write_all(&data).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    // The terminal is held until the operator drops it; what
+    // they type while no call is up is theirs to keep.
+    let mut buf = [0u8; 1024];
+    loop {
+        match read.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if let Some(talking) = operators.typed(id).await {
+                    let _ = talking.send(Bytes::copy_from_slice(&buf[..n])).await;
+                }
+            }
+        }
+    }
+    writing.abort();
+    operators.detach(id).await;
+    log::info!("operator {who} ({id}) went away");
 }
 
 async fn login(
@@ -190,14 +201,19 @@ struct Talk {
 #[async_trait::async_trait]
 impl Router for Talk {
     async fn route(&self, info: Info, circuit: Circuit) -> Answered {
-        let who = info.user.map_or(info.remote, Address::Station);
-        tokio::spawn(serve(Arc::clone(&self.config), self.operators.clone(), who, circuit));
+        let caller = Caller { who: info.user.map_or(info.remote, Address::Station) };
+        tokio::spawn(serve(Arc::clone(&self.config), self.operators.clone(), caller, circuit));
         Answered::Transfer
     }
 }
 
+struct Caller {
+    who: Address,
+}
+
 /// Answer one call: put an operator on it, or say why not.
-async fn serve(config: Arc<Config>, operators: Operators, who: Address, mut circuit: Circuit) {
+async fn serve(config: Arc<Config>, operators: Operators, caller: Caller, mut circuit: Circuit) {
+    let who = caller.who;
     let Taken { id, who: operator, to_terminal } = match operators.answer(circuit.sender()).await {
         Ok(taken) => taken,
         Err(why) => {
