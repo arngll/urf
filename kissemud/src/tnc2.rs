@@ -5,8 +5,46 @@
 //! Implements the TNC2 command set for external software compatibility.
 //! Pure state machine with no I/O.
 
+use std::fmt;
+use std::num::NonZeroU16;
+
 use crate::config::Streams;
 use protocol::station;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Paclen(NonZeroU16);
+
+impl Paclen {
+    const MAX: u16 = 256;
+
+    fn get(self) -> usize {
+        usize::from(self.0.get())
+    }
+}
+
+impl Default for Paclen {
+    fn default() -> Self {
+        Self(NonZeroU16::new(236).unwrap())
+    }
+}
+
+impl TryFrom<&str> for Paclen {
+    type Error = ();
+
+    fn try_from(text: &str) -> Result<Self, ()> {
+        match text.parse::<u16>() {
+            Ok(0) => Ok(Self(NonZeroU16::new(Self::MAX).unwrap())),
+            Ok(n) if n < Self::MAX => Ok(Self(NonZeroU16::new(n).unwrap())),
+            _ => Err(()),
+        }
+    }
+}
+
+impl fmt::Display for Paclen {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0.get() == Self::MAX { f.write_str("0") } else { self.0.fmt(f) }
+    }
+}
 
 /// TNC operating mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,7 +90,7 @@ pub struct Session {
     /// Current stream (0-based).
     current_stream: u8,
     /// PACLEN setting.
-    paclen: u16,
+    paclen: Paclen,
     /// Stream switch character (default '|' = 0x7C).
     stream_switch_char: u8,
     /// ECHO setting.
@@ -67,6 +105,7 @@ pub struct Session {
     stream_connected: Vec<bool>,
     /// Line buffer for command/converse mode.
     line_buf: Vec<u8>,
+    line_sent: bool,
 }
 
 impl Session {
@@ -77,7 +116,7 @@ impl Session {
             my_id,
             num_streams: streams.get(),
             current_stream: 0,
-            paclen: 236,
+            paclen: Paclen::default(),
             stream_switch_char: b'|',
             echo: true,
             monitor: false,
@@ -85,6 +124,7 @@ impl Session {
             stream_calls: vec![None; num],
             stream_connected: vec![false; num],
             line_buf: Vec::new(),
+            line_sent: false,
         }
     }
 
@@ -103,10 +143,7 @@ impl Session {
         let mut actions = Vec::new();
 
         if self.mode == Mode::Transparent {
-            if !data.is_empty() {
-                actions.push(Action::SendData { stream: self.current_stream, data: data.to_vec() });
-            }
-            return actions;
+            return self.packets(data).collect();
         }
 
         for &byte in data {
@@ -126,11 +163,12 @@ impl Session {
                     actions.append(&mut self.process_command(&line));
                 } else {
                     // Converse mode -- send non-empty lines as data
-                    if !line.is_empty() {
+                    if !line.is_empty() || self.line_sent {
                         let mut data = line.into_bytes();
                         data.push(b'\r');
                         actions.push(Action::SendData { stream: self.current_stream, data });
                     }
+                    self.line_sent = false;
                 }
             } else if byte == 0x03 {
                 // Ctrl-C returns to command mode
@@ -148,10 +186,21 @@ impl Session {
                 if self.echo {
                     actions.push(Action::Output(vec![byte]));
                 }
+                if self.mode == Mode::Converse && self.line_buf.len() == self.paclen.get() {
+                    let data = std::mem::take(&mut self.line_buf);
+                    actions.push(Action::SendData { stream: self.current_stream, data });
+                    self.line_sent = true;
+                }
             }
         }
 
         actions
+    }
+
+    fn packets<'a>(&self, data: &'a [u8]) -> impl Iterator<Item = Action> + 'a {
+        let stream = self.current_stream;
+        data.chunks(self.paclen.get())
+            .map(move |piece| Action::SendData { stream, data: piece.to_vec() })
     }
 
     /// Process a TNC2 command line.
@@ -288,8 +337,13 @@ impl Session {
         if args.is_empty() {
             format!("PACLEN {}\r\n", self.paclen)
         } else {
-            self.paclen = args.parse().unwrap_or(self.paclen);
-            String::new()
+            match Paclen::try_from(args) {
+                Ok(paclen) => {
+                    self.paclen = paclen;
+                    String::new()
+                }
+                Err(()) => format!("?Bad PACLEN: {args}\r\n"),
+            }
         }
     }
 
@@ -580,7 +634,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "utncemud-k02: PACLEN is the longest packet the TNC sends"]
     fn paclen_is_the_longest_packet_the_tnc_sends() {
         let mut s = make_session();
         s.process_input(b"ECHO OFF\r");
@@ -596,7 +649,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "utncemud-k02: PACLEN is 1 to 255, and 0 is 256"]
     fn paclen_is_1_to_255_and_0_is_256() {
         let mut s = make_session();
         s.process_input(b"ECHO OFF\r");
