@@ -237,4 +237,23 @@ mod tests {
             ("", "Just text\nmore", 0)
         );
     }
+
+    mod properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(1024))]
+
+            #[test]
+            fn any_text_is_content(
+                text in any::<String>(),
+                headers in "([A-Za-z-]{1,12}: [^\r\n]{0,40}\r\n){0,5}",
+                body in any::<String>(),
+            ) {
+                let _ = Content::parse(&text);
+                let _ = Content::parse(&format!("{headers}\r\n{body}"));
+            }
+        }
+    }
 }

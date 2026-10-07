@@ -415,4 +415,53 @@ mod tests {
             crate::chat::protocol::frame_keepalive(&test_id("N7LEM"), &test_id("VK2DOT"), "v1.0");
         assert_eq!(Message::parse(&frame), None);
     }
+
+    mod properties {
+        use super::*;
+        use crate::chat::protocol::{Frame, FrameType};
+        use proptest::prelude::*;
+
+        fn id() -> impl Strategy<Value = station::Id> {
+            ("[A-Z0-9]{1,6}", 0u8..=15).prop_map(|(call, ssid)| {
+                station::Id::new(&call, station::Ssid::from_repr(ssid).unwrap()).unwrap()
+            })
+        }
+
+        fn body() -> impl Strategy<Value = MessageBody> {
+            let text = || "[^\r]{0,64}";
+            let word = || "[^\r ]{0,10}";
+            prop_oneof![
+                text().prop_map(MessageBody::Text),
+                (id(), text()).prop_map(|(dst, text)| MessageBody::Private { dst, text }),
+                (word(), text()).prop_map(|(name, qth)| MessageBody::Join { name, qth }),
+                (word(), text()).prop_map(|(name, qth)| MessageBody::Leave { name, qth }),
+                text().prop_map(|topic| MessageBody::TopicChange { new_topic: Topic::new(topic) }),
+            ]
+        }
+
+        fn frame_type() -> impl Strategy<Value = FrameType> {
+            any::<u8>().prop_filter_map("a frame type", FrameType::from_repr)
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(1024))]
+
+            #[test]
+            fn a_message_parses_back_from_its_frame(origin in id(), node in id(), body in body()) {
+                let original = Message { origin, node, topic: Topic::default(), body };
+                let wire = Frame::from(&original).encode();
+                let frame = Frame::parse(wire.strip_suffix(b"\r").unwrap()).unwrap();
+                prop_assert_eq!(Message::parse(&frame), Some(original));
+            }
+
+            #[test]
+            fn any_frame_is_a_message_or_is_not(
+                frame_type in frame_type(),
+                node in id(),
+                fields in proptest::collection::vec(any::<String>(), 0..5),
+            ) {
+                let _ = Message::parse(&Frame { frame_type, node, fields });
+            }
+        }
+    }
 }

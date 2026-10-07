@@ -651,4 +651,75 @@ mod tests {
             Err(Error::Unexpected("an INIT frame from the receiver".into()))
         );
     }
+
+    mod properties {
+        use super::*;
+        use proptest::collection::vec;
+        use proptest::prelude::*;
+
+        fn originator() -> impl Strategy<Value = message::Originator> {
+            prop_oneof![
+                any::<String>()
+                    .prop_map(|text| message::Originator::Station(text.as_str().into()))
+                    .prop_filter("a station reads back as a station", |originator| {
+                        message::Originator::from(originator.to_string()) == *originator
+                    }),
+                "[a-z0-9.]{1,10}@[a-z0-9]{1,10}\\.[a-z]{2,3}"
+                    .prop_map(|address| message::Originator::Email(address.parse().unwrap())),
+            ]
+        }
+
+        fn msg_type() -> impl Strategy<Value = message::Type> {
+            prop_oneof![
+                Just(message::Type::Personal),
+                Just(message::Type::Bulletin),
+                Just(message::Type::Traffic),
+            ]
+        }
+
+        fn envelope() -> impl Strategy<Value = Envelope> {
+            (
+                originator(),
+                any::<String>(),
+                proptest::option::of("[^\\s]+"),
+                proptest::option::of("[^\\s]+"),
+                any::<String>(),
+                msg_type(),
+            )
+                .prop_map(|(from, to, at, bid, subject, msg_type)| Envelope {
+                    from,
+                    to: to.as_str().into(),
+                    at: at.as_deref().and_then(message::At::new),
+                    bid: bid.as_deref().and_then(message::Bid::new),
+                    subject,
+                    msg_type,
+                })
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(1024))]
+
+            #[test]
+            fn an_envelope_and_its_body_decode_back(
+                original in envelope(),
+                body in vec(any::<u8>(), 0..512),
+            ) {
+                let payload = original.encode(&body);
+                prop_assert_eq!(Envelope::decode(&payload), Ok((original, body.as_slice())));
+            }
+
+            #[test]
+            fn any_payload_is_an_envelope_or_is_refused(
+                payload in vec(any::<u8>(), 0..512),
+                header in any::<String>(),
+                body in vec(any::<u8>(), 0..64),
+            ) {
+                let _ = Envelope::decode(&payload);
+                let mut marked = header.into_bytes();
+                marked.push(0);
+                marked.extend_from_slice(&body);
+                let _ = Envelope::decode(&marked);
+            }
+        }
+    }
 }

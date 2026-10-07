@@ -203,4 +203,63 @@ mod tests {
         );
         assert_eq!(Target::parse("").unwrap_err().to_string(), format!("*** Usage: {USAGE}"));
     }
+
+    mod properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn id() -> impl Strategy<Value = station::Id> {
+            ("[A-Z0-9]{1,6}", 0u8..=15)
+                .prop_map(|(call, ssid)| {
+                    station::Id::new(&call, station::Ssid::from_repr(ssid).unwrap()).unwrap()
+                })
+                .prop_filter("VIA is a keyword", |id| id.to_string() != "VIA")
+        }
+
+        fn target() -> impl Strategy<Value = Target> {
+            prop_oneof![
+                id().prop_filter("digits alone are a port", |dst| {
+                    !dst.to_string().bytes().all(|b| b.is_ascii_digit())
+                })
+                .prop_map(|dst| Target::Netrom { dst }),
+                (1u16.., id(), proptest::collection::vec(id(), 0..4)).prop_map(
+                    |(port, dst, via)| {
+                        Target::Ax25 { port: port::Num::new(port).unwrap(), dst, via }
+                    }
+                ),
+                ("[0-9]{10}", proptest::option::of(id())).prop_map(|(dst, called)| Target::Rose {
+                    dst: rose::Address::parse(&dst).unwrap(),
+                    called,
+                }),
+            ]
+        }
+
+        fn typed(target: &Target) -> String {
+            match target {
+                Target::Netrom { dst } => dst.to_string(),
+                Target::Ax25 { port, dst, via } if via.is_empty() => format!("{port} {dst}"),
+                Target::Ax25 { port, dst, via } => {
+                    let via: Vec<String> = via.iter().map(ToString::to_string).collect();
+                    format!("{port} {dst} VIA {}", via.join(","))
+                }
+                Target::Rose { dst, called: None } => dst.to_string(),
+                Target::Rose { dst, called: Some(called) } => format!("{dst} {called}"),
+            }
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(1024))]
+
+            #[test]
+            fn a_target_reads_back_as_it_is_typed(target in target()) {
+                prop_assert_eq!(Target::parse(&typed(&target)).map_err(|e| e.to_string()), Ok(target));
+            }
+
+            #[test]
+            fn any_text_is_a_target_or_is_refused(text in any::<String>(), words in "([0-9A-Za-z,-]{1,10} ?){0,6}") {
+                let _ = Target::parse(&text);
+                let _ = Target::parse(&words);
+            }
+        }
+    }
 }

@@ -451,4 +451,23 @@ mod tests {
         assert_eq!(c.process_line("-ERR unknown user"), vec![Action::Close]);
         assert_eq!(*c.state(), State::Error("USER rejected: -ERR unknown user".into()));
     }
+
+    mod properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(1024))]
+
+            #[test]
+            fn any_text_is_a_received_email(
+                text in any::<String>(),
+                headers in "([A-Za-z-]{1,12}: [^\r\n]{0,40}\r\n){0,5}",
+                body in any::<String>(),
+            ) {
+                let _ = ReceivedEmail::parse(&text);
+                let _ = ReceivedEmail::parse(&format!("{headers}\r\n{body}"));
+            }
+        }
+    }
 }

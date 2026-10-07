@@ -1094,4 +1094,6 @@ impl Defined for Definitions {
 }
 
 #[cfg(test)]
+mod properties;
+#[cfg(test)]
 mod tests;
