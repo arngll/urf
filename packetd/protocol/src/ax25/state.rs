@@ -314,6 +314,26 @@ impl Timers {
         self.with(timer, TimerChange::Stop)
     }
 
+    /// These changes, and then `later`'s: where both change a timer,
+    /// the later word stands.
+    fn then(self, later: Self) -> Self {
+        Self {
+            t1: later.t1.or(self.t1),
+            t2: later.t2.or(self.t2),
+            t3: later.t3.or(self.t3),
+            lifetime: later.lifetime.or(self.lifetime),
+        }
+    }
+
+    /// These changes, leaving T1 and T3 as they are.
+    fn sparing_t1_and_t3(self) -> Self {
+        Self {
+            t1: None,
+            t3: None,
+            ..self
+        }
+    }
+
     fn with(mut self, timer: TimerId, change: TimerChange) -> Self {
         *self.slot(timer) = Some(change);
         self
@@ -1254,6 +1274,25 @@ impl Connected {
         RoundTrip::None
     }
 
+    /// What an acknowledgment does to T1 and T3, once taken, with
+    /// `advanced` saying whether it moved V(A): SDL C4.7's check I
+    /// frames acknowledged, as Linux's ax25_check_iframes_acked has it.
+    /// Everything acknowledged stops T1 and starts T3 to watch the idle
+    /// link; something more, short of everything, starts T1 over for
+    /// what is left.  A busy peer's T1 runs on, so that the link asks
+    /// again if it never says otherwise ([`Self::peer_busy`]).
+    fn acknowledged(&self, ctx: &LinkContext, advanced: bool) -> Timers {
+        if self.flow.contains(Busy::TX) {
+            Timers::NONE
+        } else if self.va() == self.vs() {
+            Timers::stop(TimerId::T1).and_start(TimerId::T3, ctx.params.idle_timeout)
+        } else if advanced {
+            Timers::start(TimerId::T1, ctx.timing.t1())
+        } else {
+            Timers::NONE
+        }
+    }
+
     /// What was being timed goes out again: Karn's rule discards it,
     /// an answer being to either copy.
     fn sent_again(&mut self) -> RoundTrip {
@@ -1368,11 +1407,14 @@ impl Connected {
             .send(ctx.local_id, ctx.remote_id, self.windows.rx.vr(), pid, data)?;
         self.conditions.ack_pending = false;
 
-        // Start T1 if this is the first outstanding frame, and the
-        // lifetime timer if it is not running.
+        // Start T1 if this is the first outstanding frame, which T3,
+        // watching the idle link, gives way to (SDL C4.4, I frame pops
+        // off queue), and the lifetime timer if it is not running.
         let mut timers = Timers::NONE;
         if was_idle {
-            timers = timers.and_start(TimerId::T1, ctx.timing.t1());
+            timers = timers
+                .and_start(TimerId::T1, ctx.timing.t1())
+                .and_stop(TimerId::T3);
         }
         if let Some(lifetime) = ctx
             .frame_lifetime
@@ -1407,9 +1449,10 @@ impl Connected {
                 ..WindowEffects::NONE
             };
         }
+        let advanced = nr != self.va();
         let ended = self.acknowledge_up_to(nr);
 
-        let out = self.on_s_kind(ctx, kind, nr);
+        let out = self.on_s_kind(ctx, kind, nr, advanced);
         let out = WindowEffects {
             round_trip: ended.or(out.round_trip),
             ..out
@@ -1460,49 +1503,25 @@ impl Connected {
         }
     }
 
-    /// What an S-frame's kind does once its N(R) is taken.
-    fn on_s_kind(&mut self, ctx: &LinkContext, kind: SupervisoryKind, nr: Seq) -> WindowEffects {
+    /// What an S-frame's kind does once its N(R) is taken, `advanced`
+    /// saying whether that moved V(A).
+    fn on_s_kind(
+        &mut self,
+        ctx: &LinkContext,
+        kind: SupervisoryKind,
+        nr: Seq,
+        advanced: bool,
+    ) -> WindowEffects {
         match kind {
             SupervisoryKind::Rr => {
                 self.exit_tx_busy();
-                let timers = if self.va() == self.vs() {
-                    Timers::stop(TimerId::T1)
-                } else {
-                    Timers::NONE
-                };
                 WindowEffects {
-                    timers,
+                    timers: self.acknowledged(ctx, advanced),
                     ..WindowEffects::NONE
                 }
             }
             SupervisoryKind::Rnr => self.peer_busy(ctx),
-            SupervisoryKind::Rej => {
-                self.exit_tx_busy();
-                // A REJ has the rest sent again at once, which is its
-                // point: recovery from one frame lost or out of order
-                // without waiting for T1.  A peer that answers every
-                // burst with another REJ would have the link retransmit
-                // as fast as the channel takes it and never reach N2,
-                // which every other recovery path counts toward (Linux
-                // net/ax25 had this: linux-netdev/mod-orphan PR 8).  So
-                // a REJ counts as a T1 expiry does; past N2 with
-                // nothing acknowledged since, the burst waits for T1,
-                // and recovery gives up as it always did (ukza-1nl.25).
-                if self.conditions.rejects >= ctx.params.max_retries {
-                    return WindowEffects::NONE;
-                }
-                self.conditions.rejects += 1;
-                self.windows.tx.retransmit_from(
-                    ctx.local_id,
-                    ctx.remote_id,
-                    self.windows.rx.vr(),
-                    nr,
-                );
-                WindowEffects {
-                    round_trip: self.sent_again(),
-                    ..WindowEffects::NONE
-                }
-            }
+            SupervisoryKind::Rej => self.rejected(ctx, nr, advanced),
             SupervisoryKind::Srej => {
                 self.windows.tx.retransmit_one(
                     ctx.local_id,
@@ -1515,6 +1534,39 @@ impl Connected {
                     ..WindowEffects::NONE
                 }
             }
+        }
+    }
+
+    /// The peer's REJ, its N(R) taken: what is unacknowledged from `nr`
+    /// goes again at once, which is its point, recovery from one frame
+    /// lost or out of order without waiting for T1.  T1 starts over on
+    /// it and T3 stops, as C4.4's REJ stops both and the frame that
+    /// pops off the queue starts T1.
+    ///
+    /// A peer that answers every burst with another REJ would have the
+    /// link retransmit as fast as the channel takes it and never reach
+    /// N2, which every other recovery path counts toward (Linux net/ax25
+    /// had this: linux-netdev/mod-orphan PR 8).  So a REJ counts as a T1
+    /// expiry does; past N2 with nothing acknowledged since, the burst
+    /// waits for T1, and recovery gives up as it always did
+    /// (ukza-1nl.25).  With nothing left to send again, or past N2, the
+    /// REJ is an acknowledgment like any other.
+    fn rejected(&mut self, ctx: &LinkContext, nr: Seq, advanced: bool) -> WindowEffects {
+        self.exit_tx_busy();
+        if self.conditions.rejects >= ctx.params.max_retries || self.va() == self.vs() {
+            return WindowEffects {
+                timers: self.acknowledged(ctx, advanced),
+                ..WindowEffects::NONE
+            };
+        }
+        self.conditions.rejects += 1;
+        self.windows
+            .tx
+            .retransmit_from(ctx.local_id, ctx.remote_id, self.windows.rx.vr(), nr);
+        WindowEffects {
+            timers: Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3),
+            round_trip: self.sent_again(),
+            ..WindowEffects::NONE
         }
     }
 
@@ -1555,9 +1607,12 @@ impl Connected {
                 ..WindowEffects::NONE
             };
         }
+        let advanced = nr != self.va();
         let ended = self.acknowledge_up_to(nr);
+        let acknowledged = self.acknowledged(ctx, advanced);
         let out = self.on_i_ns(ctx, frame, ns);
         WindowEffects {
+            timers: acknowledged.then(out.timers),
             round_trip: ended.or(out.round_trip),
             ..out
         }
@@ -2110,24 +2165,27 @@ impl TimerRecovery {
     }
 
     /// An S-frame that does not end recovery: its N(R) and kind are
-    /// taken as in Connected, but T1 runs on whatever it acknowledges.
-    /// Only the F=1 response ends timer recovery, and T1 running out
-    /// is what asks for it again; stopped here, the link would wait in
-    /// recovery with nothing to wake it.
+    /// taken as in Connected, but T1 runs on whatever it acknowledges
+    /// and T3 does not start.  Only the F=1 response ends timer
+    /// recovery, and T1 running out is what asks for it again; stopped
+    /// here, the link would wait in recovery with nothing to wake it.
     pub(crate) fn on_s_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> WindowEffects {
         let out = self.inner.on_s_frame(ctx, frame);
         WindowEffects {
-            timers: Timers {
-                t1: None,
-                ..out.timers
-            },
+            timers: out.timers.sparing_t1_and_t3(),
             ..out
         }
     }
 
-    /// Received an I-frame during timer recovery — delegate to Connected.
+    /// An I-frame during timer recovery: taken as in Connected, but,
+    /// as for an S-frame, T1 runs on and T3 does not start, as Linux's
+    /// state 4 takes its N(R) and nothing else.
     pub(crate) fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> WindowEffects {
-        self.inner.on_i_frame(ctx, frame)
+        let out = self.inner.on_i_frame(ctx, frame);
+        WindowEffects {
+            timers: out.timers.sparing_t1_and_t3(),
+            ..out
+        }
     }
 }
 
@@ -2631,8 +2689,9 @@ fn came_up(
     if let Some(answer) = answer {
         connected.windows.tx.push(answer);
     }
+    // T3 watches the idle link from the start, as C4.2's UA has it.
     let effects = WindowEffects {
-        timers: Timers::stop(TimerId::T1),
+        timers: Timers::stop(TimerId::T1).and_start(TimerId::T3, ctx.params.idle_timeout),
         indications: vec![Indication::ConnectConfirm],
         ..WindowEffects::NONE
     };

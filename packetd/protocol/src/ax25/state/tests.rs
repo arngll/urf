@@ -153,8 +153,13 @@ fn a_frame_that_arrives_starts_t2_and_taking_it_says_nothing() {
 
     // Received is acknowledged: the peer is owed N(R) 1, and T2
     // says when that word goes if no frame takes it first.
+    // Its N(R) acknowledges all we have sent, which is nothing: T3
+    // watches the link (SDL C4.7).
     let effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
-    assert_eq!(effects.timers, t2_restart(&ctx));
+    assert_eq!(
+        effects.timers,
+        all_acknowledged(&ctx).then(t2_restart(&ctx))
+    );
     assert!(conn.conditions.ack_pending);
 
     // Taking it tells the peer nothing it does not know.
@@ -843,7 +848,7 @@ fn awaiting_mod128_on_ua_connects() {
     // was negotiated before the SABME went out, so nothing is
     // asked here and the link is up at once.
     assert_eq!(connected.windows.tx.take_frames(), vec![]);
-    assert_eq!(effects.timers, Timers::stop(TimerId::T1));
+    assert_eq!(effects.timers, all_acknowledged(&ctx));
     assert_eq!(effects.indications, vec![Indication::ConnectConfirm]);
 }
 
@@ -858,7 +863,7 @@ fn awaiting_mod8_on_ua_connects() {
 
     assert_eq!(connected.modulus(), Modulus::Mod8);
     assert_eq!(connected.reject_mode, RejectMode::Rej);
-    assert_eq!(effects.timers, Timers::stop(TimerId::T1));
+    assert_eq!(effects.timers, all_acknowledged(&ctx));
     assert_eq!(effects.indications, vec![Indication::ConnectConfirm]);
 }
 
@@ -1978,6 +1983,7 @@ fn recv_window_above_window_not_full_sends_rej() {
     assert_eq!(
         effects,
         WindowEffects {
+            timers: all_acknowledged(&ctx),
             indications: vec![Indication::Error { code: ErrorCode::P }],
             ..WindowEffects::NONE
         }
@@ -2265,8 +2271,8 @@ fn connected_rr_advances_va() {
     let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
     assert_eq!(conn.va().value(), 2);
 
-    // Still have frame 2 outstanding, so T1 not stopped.
-    assert_eq!(effects.timers, Timers::NONE);
+    // Frame 2 is still outstanding: T1 starts over on it (SDL C4.7).
+    assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()));
 }
 
 #[test]
@@ -2278,10 +2284,10 @@ fn connected_rr_all_acked_stops_t1() {
     let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"a"));
     let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"b"));
 
-    // RR N(R)=2 → all acked, T1 stopped.
+    // RR N(R)=2 → all acked, T1 stopped and T3 started.
     let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
     assert_eq!(conn.va().value(), 2);
-    assert_eq!(effects.timers, Timers::stop(TimerId::T1));
+    assert_eq!(effects.timers, all_acknowledged(&ctx));
 }
 
 #[test]
@@ -2320,7 +2326,6 @@ fn all_acknowledged(ctx: &LinkContext) -> Timers {
 }
 
 #[test]
-#[ignore = "ukza-831.96: an I frame's N(R) leaves T1 and T3 alone"]
 fn an_i_frame_that_acknowledges_everything_stops_t1_and_starts_t3() {
     let ctx = test_ctx();
     let mut conn = sent(&ctx, 1);
@@ -2332,7 +2337,6 @@ fn an_i_frame_that_acknowledges_everything_stops_t1_and_starts_t3() {
 }
 
 #[test]
-#[ignore = "ukza-831.96: an I frame's N(R) leaves T1 and T3 alone"]
 fn an_i_frame_that_acknowledges_some_starts_t1_over() {
     let ctx = test_ctx();
     let mut conn = sent(&ctx, 2);
@@ -2344,7 +2348,6 @@ fn an_i_frame_that_acknowledges_some_starts_t1_over() {
 }
 
 #[test]
-#[ignore = "ukza-831.96: an RR that acknowledges some leaves T1 at its old deadline"]
 fn an_rr_that_acknowledges_some_starts_t1_over() {
     let ctx = test_ctx();
     let mut conn = sent(&ctx, 2);
@@ -2353,7 +2356,6 @@ fn an_rr_that_acknowledges_some_starts_t1_over() {
 }
 
 #[test]
-#[ignore = "ukza-831.96: an RR that acknowledges everything starts no T3"]
 fn an_rr_that_acknowledges_everything_stops_t1_and_starts_t3() {
     let ctx = test_ctx();
     let mut conn = sent(&ctx, 2);
@@ -2362,7 +2364,6 @@ fn an_rr_that_acknowledges_everything_stops_t1_and_starts_t3() {
 }
 
 #[test]
-#[ignore = "ukza-831.96: a REJ leaves T1 at its old deadline"]
 fn a_rej_sends_again_with_t1_started_over_and_t3_stopped() {
     let ctx = test_ctx();
     let mut conn = sent(&ctx, 2);
@@ -2383,7 +2384,6 @@ fn a_rej_sends_again_with_t1_started_over_and_t3_stopped() {
 }
 
 #[test]
-#[ignore = "ukza-831.96: the first frame out leaves T3 running"]
 fn the_first_frame_out_starts_t1_and_stops_t3() {
     let ctx = test_ctx();
     let mut conn = default_connected();
@@ -2397,7 +2397,6 @@ fn the_first_frame_out_starts_t1_and_stops_t3() {
 }
 
 #[test]
-#[ignore = "ukza-831.96: a link that comes up on our call starts no T3"]
 fn a_link_that_comes_up_on_the_ua_starts_t3() {
     let mut ctx = test_ctx();
     let (_, effects) = up(SabmSent::new().on_ua(&mut ctx, &ua_frame()));
@@ -3178,7 +3177,7 @@ fn a_v20_link_that_takes_the_peers_sabm_is_up_at_once() {
     );
     assert_eq!(
         effects.timers,
-        Timers::stop(TimerId::T1),
+        all_acknowledged(&ctx),
         "nothing of ours is outstanding any more"
     );
     let frames = connected.windows.tx.take_frames();
@@ -3758,7 +3757,7 @@ fn an_i_frame_of_exactly_n1_octets_is_taken() {
     assert_eq!(
         effects,
         WindowEffects {
-            timers: Timers::start(TimerId::T2, Duration::from_millis(500)),
+            timers: all_acknowledged(&ctx).and_start(TimerId::T2, Duration::from_millis(500)),
             ..WindowEffects::NONE
         }
     );
@@ -3783,7 +3782,7 @@ fn an_i_frame_acknowledging_the_timed_frame_ends_its_round_trip() {
     assert_eq!(
         effects,
         WindowEffects {
-            timers: Timers::start(TimerId::T2, Duration::from_millis(500)),
+            timers: all_acknowledged(&ctx).and_start(TimerId::T2, Duration::from_millis(500)),
             round_trip: RoundTrip::End {
                 allowance: Duration::ZERO
             },
@@ -3866,7 +3865,13 @@ fn a_frame_the_window_ahead_is_a_stale_copy_answered_with_rr() {
     let ctx = test_ctx();
     let mut conn = default_connected();
     let effects = conn.on_i_frame(&ctx, &inbound_i_frame(4, 0, b"4"));
-    assert_eq!(effects, WindowEffects::NONE);
+    assert_eq!(
+        effects,
+        WindowEffects {
+            timers: all_acknowledged(&ctx),
+            ..WindowEffects::NONE
+        }
+    );
     assert_eq!(conn.take_frames(), vec![rr_response(&ctx, 0)]);
     assert!(!conn.conditions.reject_exception);
     assert_eq!(conn.windows.rx.occupancy(), 0);

@@ -13,6 +13,7 @@ use super::state::{
     Timers, Windows, XidAnswered, XidSent, XidSentT1Result, unasked_ua,
 };
 use super::{CommandResponse, ControlField, Frame, SupervisoryKind, UnnumberedKind};
+use crate::timers::TimerChange;
 use bytes::Bytes;
 
 /// The link a DAMA master stopped polling or answering: it is gone,
@@ -277,6 +278,7 @@ impl Link {
         };
         // T1 says nothing under a master, so nothing is timed for it.
         effects.round_trip = RoundTrip::None;
+        watching_the_master(&link, &mut effects.timers);
         let Some(up) = link.connected_mut() else {
             return link.unwindowed(ctx, polled, effects);
         };
@@ -497,6 +499,16 @@ impl Disconnected {
             },
             event => unanswered(Link::Disconnected(s), event),
         }
+    }
+}
+
+/// Under a master T3 is what notices the master has gone, T1 saying
+/// nothing, so on a link that is up it is never stopped: the first
+/// frame out, which stops it on a standard link (SDL C4.4), leaves it
+/// watching.
+fn watching_the_master(link: &Link, timers: &mut Timers) {
+    if link.connected().is_some() && timers.t3 == Some(TimerChange::Stop) {
+        timers.t3 = None;
     }
 }
 

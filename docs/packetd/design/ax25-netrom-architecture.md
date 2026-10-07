@@ -1419,6 +1419,28 @@ T3 is *not* paused — it operates on minutes-scale idle supervision
 where DCD pausing is unnecessary.  Following Direwolf's approach
 (`pause_t1` / `resume_t1` in `ax25_link.c`).
 
+**T1 and T3 follow acknowledgments** on a link that is Connected
+(ukza-831.96), as SDL C4.7's "check I frames acknowledged" and Linux's
+`ax25_check_iframes_acked` have it (`Connected::acknowledged`).  An
+N(R) on an I frame, RR or REJ that acknowledges everything sent stops
+T1 and starts T3 to watch the idle link; one that acknowledges more,
+short of everything, starts T1 over for what is left; one that
+acknowledges nothing new leaves both.  Without this an I frame
+acknowledging everything left T1 to expire into recovery for nothing.
+A busy peer's T1 runs on, and with nothing outstanding an RNR starts
+it (ukza-831.51), so the link asks again if the peer never says
+otherwise.  A REJ that sends frames again starts T1 over and stops
+T3, as C4.4's REJ stops both and the frame that pops off the queue
+starts T1.  The first frame out starts T1 and stops T3 (C4.4, "I frame
+pops off queue"), and a link that comes up on our call starts T3 (the
+UA in C4.2), as one that answered a SABM(E) always has.  So T3 runs
+only while nothing is outstanding.  In timer recovery an I or S frame
+that is not the final response takes its N(R) and leaves T1 and T3
+alone, as Linux's state 4 does: only the final response ends
+recovery, and T1 running out is what asks for it.  Under a DAMA
+master T3 is never stopped on a link that is up, being what notices
+the master gone.
+
 **T2, the response delay** (`resp_delay`, 500 ms by default): the
 acknowledgment a received frame owes the peer.  N(R) advances on
 receipt — `insert` moves V(R) over the run with no hole in it — so a

@@ -562,7 +562,9 @@ fn the_first_frame_on_a_port_with_a_frame_lifetime_starts_its_timer() {
     let (link, effects) = send(link, &mut ctx);
     assert_eq!(
         effects.timers,
-        Timers::start(TimerId::T1, ctx.timing.t1()).and_start(TimerId::Lifetime, lifetime)
+        Timers::start(TimerId::T1, ctx.timing.t1())
+            .and_stop(TimerId::T3)
+            .and_start(TimerId::Lifetime, lifetime)
     );
     let (_, effects) = send(link, &mut ctx);
     assert_eq!(effects.timers, Timers::NONE, "running already");
@@ -816,7 +818,10 @@ fn without_a_frame_lifetime_nothing_waits_for_acknowledgments_to_age() {
 
     let (_, effects) = send(link, &mut ctx);
     assert!(!refused(&effects));
-    assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()));
+    assert_eq!(
+        effects.timers,
+        Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3)
+    );
 }
 
 // --- SabmeSent: T1 expired → retry ---
@@ -3049,7 +3054,8 @@ fn ua_answer() -> Frame {
 fn came_up() -> Effects {
     Effects {
         transmit: vec![ua_answer()],
-        timers: Timers::stop(TimerId::T1),
+        timers: Timers::stop(TimerId::T1)
+            .and_start(TimerId::T3, NegotiatedParams::v2_0_defaults().idle_timeout),
         indications: vec![Indication::ConnectConfirm],
         ..Effects::EMPTY
     }
