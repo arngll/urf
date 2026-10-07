@@ -271,6 +271,19 @@ impl Pipeline {
 mod tests {
     use super::*;
 
+    /// timberwolf-z1r.57's search under the mid-bit DPLL: of the
+    /// corrections that keep every path's count on every gate track, the
+    /// de-emphasized default path's 0.10 raises the union.
+    #[test]
+    #[ignore = "timberwolf-z1r.57: the de-emphasized default path still corrects by 0.07"]
+    fn the_diversity_paths_correct_their_timing_by_the_searched_amounts() {
+        let corrections: Vec<f32> = afsk_diversity_specs(48000.0)
+            .iter()
+            .map(|spec| spec.timing.phase_correction)
+            .collect();
+        assert_eq!(corrections, [0.07, 0.10, 0.07, 0.05, 0.10, 0.07]);
+    }
+
     fn default_cond() -> CondSpec {
         CondSpec {
             dc_block: false,
