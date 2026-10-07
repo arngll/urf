@@ -38,8 +38,7 @@ async fn run(config: Config) -> anyhow::Result<()> {
     }
     tracing::info!("utncemud up: {} emulated TNC(s) through {}", config.ports.len(), config.daemon);
 
-    let signals =
-        urf::shutdown::Signals::register().context("installing the signal handlers")?;
+    let signals = urf::shutdown::Signals::register().context("installing the signal handlers")?;
     signals.received().await;
     tracing::info!("shutdown signal received");
     Ok(())
