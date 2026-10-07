@@ -314,6 +314,76 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "uaprsd-abe: a GPS feed and its smart beaconing rates are configured"]
+    fn the_gps_feed_is_configured() {
+        assert_eq!(
+            aprs(r#"gps { address tcp "127.0.0.1" 2947 }"#).map(|a| a.gps),
+            Ok(Some(AprsGps {
+                host: "127.0.0.1".into(),
+                port: 2947,
+                smart: crate::beacon::SmartBeaconConfig::default(),
+            }))
+        );
+        assert_eq!(
+            aprs(
+                r#"gps {
+                    address tcp "gps.local" 10110
+                    fast_rate "90s"
+                    fast_speed 50
+                    slow_rate "20m"
+                    slow_speed 3.5
+                    turn_min 25
+                    turn_slope 200
+                    turn_time "20s"
+                }"#
+            )
+            .map(|a| a.gps),
+            Ok(Some(AprsGps {
+                host: "gps.local".into(),
+                port: 10110,
+                smart: crate::beacon::SmartBeaconConfig {
+                    fast_rate: 90,
+                    fast_speed: 50.0,
+                    slow_rate: 1200,
+                    slow_speed: 3.5,
+                    turn_min: 25.0,
+                    turn_slope: 200.0,
+                    turn_time: 20,
+                },
+            }))
+        );
+    }
+
+    #[test]
+    #[ignore = "uaprsd-abe: a GPS feed needs an address and rates that come round"]
+    fn a_bad_gps_block_is_refused() {
+        assert_eq!(aprs("gps"), Err(ConfigError::Missing("aprs.gps.address".into())));
+        assert_eq!(
+            aprs(r#"gps { address tcp "127.0.0.1" 2947; fast_rate 0 }"#),
+            Err(ConfigError::Invalid {
+                key: "gps fast_rate".into(),
+                value: "0".into(),
+                reason: "expected a rate above zero".into(),
+            })
+        );
+        assert_eq!(
+            aprs(r#"gps { address tcp "127.0.0.1" 2947; slow_speed 60; fast_speed 60 }"#),
+            Err(ConfigError::Invalid {
+                key: "gps slow_speed".into(),
+                value: "60".into(),
+                reason: "expected less than fast_speed".into(),
+            })
+        );
+    }
+
+    #[test]
+    #[ignore = "uaprsd-abe: a beacon takes its position from the GPS when there is no position"]
+    fn a_beacon_needs_a_position_or_a_gps_feed() {
+        assert_eq!(aprs("beacon {}"), Err(ConfigError::Missing("aprs.position".into())));
+        assert!(aprs(r#"beacon {}; gps { address tcp "127.0.0.1" 2947 }"#).is_ok());
+    }
+
+    #[test]
     fn test_default_config() {
         let c = Config::default();
         assert_eq!(c.max_stations, 5000);
@@ -341,6 +411,7 @@ pub struct AprsConfig {
     pub digipeat: AprsDigipeat,
     pub objects: Vec<AprsObject>,
     pub weather: Option<AprsWeather>,
+    pub gps: Option<AprsGps>,
 }
 
 impl Default for AprsConfig {
@@ -357,8 +428,16 @@ impl Default for AprsConfig {
             digipeat: AprsDigipeat::default(),
             objects: Vec::new(),
             weather: None,
+            gps: None,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AprsGps {
+    pub host: String,
+    pub port: u16,
+    pub smart: crate::beacon::SmartBeaconConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -846,6 +925,7 @@ impl AprsConfig {
             digipeat,
             objects: objects(block)?,
             weather: weather(block)?,
+            gps: None,
         })
     }
 }

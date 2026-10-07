@@ -3,6 +3,7 @@
 //! aprsd — APRS on ukza's session interface: a digipeater, an IGate,
 //! beacons and messaging, serving what it hears to noded.
 
+mod gps_feed;
 mod is_client;
 mod serve;
 mod task;
@@ -104,6 +105,10 @@ async fn run(config: Daemon) -> anyhow::Result<()> {
         weather,
         cancel.child_token(),
     );
+    if let Some(gps) = &config.aprs.gps {
+        tracing::info!("GPS: following {}:{}", gps.host, gps.port);
+        gps_feed::spawn(gps.host.clone(), gps.port, handle.clone(), cancel.child_token());
+    }
     if let Some((cfg, (_, rx))) = uplink {
         tracing::info!("APRS-IS: client connecting to {}:{}", cfg.host, cfg.port);
         is_client::spawn_is_client(cfg, handle.is_lines(), rx, cancel.child_token());

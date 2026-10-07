@@ -23,13 +23,14 @@ const WEATHER_WAIT: Duration = Duration::from_secs(10);
 #[error("the APRS task is gone")]
 pub(crate) struct Gone;
 
-enum Command {
+pub(crate) enum Command {
     Stations { reply: oneshot::Sender<Vec<Station>> },
     Station { call: String, reply: oneshot::Sender<Option<Station>> },
     MessagesPending { reply: oneshot::Sender<usize> },
     SendMessage { addressee: String, text: String, reply: oneshot::Sender<String> },
     KillObject { name: String, reply: oneshot::Sender<bool> },
     Weather { report: aprsd::types::WeatherReport, wanted: aprsd::engine::WeatherFor },
+    Fix(aprsd::gps::Fix),
     IsLine(String),
 }
 
@@ -72,6 +73,10 @@ impl Handle {
         let (reply, rx) = oneshot::channel();
         self.tx.send(Command::KillObject { name, reply }).await.map_err(|_| Gone)?;
         rx.await.map_err(|_| Gone)
+    }
+
+    pub(crate) async fn fix(&self, fix: aprsd::gps::Fix) -> Result<(), Gone> {
+        self.tx.send(Command::Fix(fix)).await.map_err(|_| Gone)
     }
 
     /// Lines from APRS-IS go in through the same mailbox.
@@ -250,6 +255,7 @@ async fn run(
                     let actions = engine.weather(&report, wanted, unix_now());
                     dispatch(actions, &src, &dst, &mut outlets).await;
                 }
+                Command::Fix(fix) => engine.fix(fix),
                 Command::IsLine(line) => {
                     let actions = engine.process_is_packet(&line, unix_now());
                     dispatch(actions, &src, &dst, &mut outlets).await;
@@ -285,6 +291,11 @@ async fn run(
             },
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn handle(tx: mpsc::Sender<Command>) -> Handle {
+    Handle { tx }
 }
 
 #[cfg(test)]

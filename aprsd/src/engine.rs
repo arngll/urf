@@ -415,6 +415,10 @@ impl Engine {
         actions
     }
 
+    pub fn fix(&mut self, fix: crate::gps::Fix) {
+        let _ = fix;
+    }
+
     pub fn weather(
         &self,
         report: &crate::types::WeatherReport,
@@ -1189,6 +1193,103 @@ mod tests {
         );
         let engine = weather_station(None, true);
         assert_eq!(said(engine.weather(&a_report(), WeatherFor::Beacon, T)), Vec::<String>::new());
+    }
+
+    fn configured(aprs: &str) -> Engine {
+        let daemon = crate::config::Daemon::parse(&format!(
+            "daemon {{ address unix \"/run/ukza/sessions.sock\" }}\n\
+             serve {{ address tcp \"127.0.0.1\" 60053 }}\n\
+             aprs {{\n{aprs}\n}}\n"
+        ))
+        .unwrap();
+        Engine::for_service(&daemon.aprs, &[])
+    }
+
+    fn mobile() -> Engine {
+        configured(
+            r#"id "N7LEM-9"
+            ports "vhf"
+            beacon { path; symbol "/" ">" }
+            gps { address tcp "127.0.0.1" 2947 }"#,
+        )
+    }
+
+    fn at(sentence: &str) -> crate::gps::Fix {
+        crate::gps::fix(sentence).unwrap()
+    }
+
+    const STOPPED: &str = "$GPRMC,123520,A,4736.000,N,12218.000,W,000.0,,150127,,,A*45";
+    const EAST_AT_70: &str = "$GPRMC,123520,A,4736.000,N,12218.000,W,070.0,090.0,150127,,,A*65";
+    const SOUTH_AT_30: &str = "$GPRMC,123540,A,4736.000,N,12218.000,W,030.0,180.0,150127,,,A*67";
+
+    #[test]
+    #[ignore = "uaprsd-abe: the beacon is the GPS fix's position, sent when the first fix comes"]
+    fn a_station_with_no_fix_and_no_position_beacons_nothing() {
+        let mut engine = mobile();
+        for now in [T, T + 1, T + 1800, T + 3600] {
+            assert_eq!(said(engine.tick(now)), Vec::<String>::new());
+        }
+        engine.fix(at(STOPPED));
+        assert_eq!(
+            said(engine.tick(T + 3601)),
+            ["is: N7LEM-9>APBPQR:!4736.00N/12218.00W>", "vhf: !4736.00N/12218.00W>"]
+        );
+    }
+
+    #[test]
+    #[ignore = "uaprsd-abe: a stopped station beacons at the slow rate"]
+    fn a_stopped_station_beacons_at_the_slow_rate() {
+        let mut engine = mobile();
+        engine.fix(at(STOPPED));
+        assert_eq!(said(engine.tick(T)).len(), 2);
+        assert_eq!(said(engine.tick(T + 1799)), Vec::<String>::new());
+        assert_eq!(said(engine.tick(T + 1800)).len(), 2);
+    }
+
+    #[test]
+    #[ignore = "uaprsd-abe: a fast station beacons its course and speed at the fast rate"]
+    fn a_fast_station_beacons_its_course_and_speed_at_the_fast_rate() {
+        let mut engine = mobile();
+        engine.fix(at(EAST_AT_70));
+        assert_eq!(
+            said(engine.tick(T)),
+            ["is: N7LEM-9>APBPQR:!4736.00N/12218.00W>090/070", "vhf: !4736.00N/12218.00W>090/070"]
+        );
+        assert_eq!(said(engine.tick(T + 59)), Vec::<String>::new());
+        assert_eq!(said(engine.tick(T + 60)).len(), 2);
+    }
+
+    #[test]
+    #[ignore = "uaprsd-abe: a turn beacons after the turn time"]
+    fn a_turn_beacons_once_the_turn_time_has_passed() {
+        let mut engine = mobile();
+        engine.fix(at(EAST_AT_70));
+        engine.tick(T);
+        engine.fix(at(SOUTH_AT_30));
+        assert_eq!(said(engine.tick(T + 14)), Vec::<String>::new());
+        assert_eq!(
+            said(engine.tick(T + 15)),
+            ["is: N7LEM-9>APBPQR:!4736.00N/12218.00W>180/030", "vhf: !4736.00N/12218.00W>180/030"]
+        );
+        assert_eq!(said(engine.tick(T + 16)), Vec::<String>::new(), "a turn is turned once");
+    }
+
+    #[test]
+    #[ignore = "uaprsd-abe: without a GPS feed, the beacon keeps its interval and position"]
+    fn a_fixed_station_beacons_its_position_every_interval() {
+        let mut engine = configured(
+            r#"id "N7LEM-9"
+            ports "vhf"
+            position 47.6 -122.3
+            beacon { interval "10m"; path; phg "5130" }"#,
+        );
+        engine.fix(at(EAST_AT_70));
+        assert_eq!(said(engine.tick(T)), Vec::<String>::new());
+        assert_eq!(
+            said(engine.tick(T + 600)),
+            ["is: N7LEM-9>APBPQR:!4736.00N/12218.00W#PHG5130", "vhf: !4736.00N/12218.00W#PHG5130"],
+            "a fix without a GPS feed configured moves nothing"
+        );
     }
 
     #[test]

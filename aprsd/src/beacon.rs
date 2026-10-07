@@ -49,7 +49,7 @@ pub fn format_tnc2_line(source: &str, dst: &str, path: &[String], info: &str) ->
 ///
 /// Adjusts beacon rate based on speed and heading changes, as described
 /// in the HamHUD smart beaconing spec.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SmartBeaconConfig {
     /// Beacon rate when speed >= fast_speed (seconds).
     pub fast_rate: u32,

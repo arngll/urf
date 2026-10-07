@@ -5,6 +5,17 @@
 //! Supports NMEA sentence parsing from gpsd, BlueNMEA, or serial GPS
 //! receivers to provide live position data for APRS beacons.
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fix {
+    pub position: crate::types::Position,
+    pub motion: Option<crate::types::CourseSpeed>,
+}
+
+pub fn fix(sentence: &str) -> Option<Fix> {
+    let _ = sentence;
+    None
+}
+
 /// GPS data source configuration.
 #[derive(Debug, Clone, PartialEq)]
 pub enum GpsSource {
@@ -215,6 +226,52 @@ fn lines(held: &mut Vec<u8>, ends: &[u8]) -> Vec<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn seen(sentence: &str) -> Option<(String, Option<(u16, f64)>)> {
+        fix(sentence).map(|fix| {
+            (
+                format!("{:.4} {:.4}", fix.position.lat, fix.position.lon),
+                fix.motion.map(|m| (m.course, (m.speed * 10.0).round() / 10.0)),
+            )
+        })
+    }
+
+    #[test]
+    #[ignore = "uaprsd-abe: a fix is read from NMEA RMC and GGA sentences"]
+    fn a_fix_is_read_from_rmc_and_gga() {
+        assert_eq!(
+            seen("$GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6A"),
+            Some(("48.1173 11.5167".into(), Some((84, 22.4))))
+        );
+        assert_eq!(
+            seen("$GNRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,,,A*62"),
+            Some(("48.1173 11.5167".into(), Some((84, 22.4))))
+        );
+        assert_eq!(
+            seen("$GPRMC,123520,A,4736.000,N,12218.000,W,000.0,,150127,,,A*45"),
+            Some(("47.6000 -122.3000".into(), None)),
+            "no course is no motion"
+        );
+        assert_eq!(
+            seen("$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,47.0,M,,*4F"),
+            Some(("48.1173 11.5167".into(), None))
+        );
+    }
+
+    #[test]
+    #[ignore = "uaprsd-abe: a sentence with no fix, or that is not a sentence, is no fix"]
+    fn no_fix_is_read_from_a_void_or_broken_sentence() {
+        for sentence in [
+            "$GPRMC,123519,V,,,,,,,230394,,,N*51",
+            "$GPGGA,123519,,,,,0,00,,,M,,M,,*6B",
+            "$GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6B",
+            "$GPGSV,3,1,11,03,03,111,00,04,15,270,00,06,01,010,00,13,06,292,00*74",
+            "garbage",
+            "",
+        ] {
+            assert_eq!(seen(sentence), None, "{sentence}");
+        }
+    }
 
     #[test]
     fn parse_rmc_valid() {
