@@ -24,7 +24,9 @@ stub test      'echo "{\"blocked\": false, \"tests\": 3}"'
 stub interop   'echo "{\"blocked\": true}"; echo "no LinBPQ" >&2; exit 2'
 stub kani      'echo "cargo kani: not installed" >&2; exit 1'
 stub loom      'sleep 30; echo "{\"blocked\": false}"'
-stub tla       'echo "{\"blocked\": true}"'
+stub tla       'if [ "$1" = --run ]; then : >out/tla-ran; echo "{\"ran\": true}"; exit 0; fi; echo "{\"blocked\": true}"'
+stub coverage  'echo "{\"blocked\": false, \"args\": \"$*\"}"'
+stub mutants   'echo "{\"blocked\": false, \"args\": \"$*\"}"'
 stub proptests 'echo "{\"blocked\": false}"'
 stub fuzz      'echo "{\"blocked\": false, \"runs\": \"${FUZZ_RUNS-unset}\"}"'
 
@@ -35,12 +37,14 @@ run() {
     '{status: $status, report: ($out | fromjson? // {error: $out})}'
 }
 all=$(run)
+ran=$([ -f "$stubs/out/tla-ran" ] && echo true || echo false)
+rm -f "$stubs/out/tla-ran"
 written=$(jq -c . "$stubs/out/2026-01-02.json" 2>/dev/null || echo null)
 rm -f "$stubs/out/2026-01-02.json"
 some=$(run test proptests fuzz)
 unknown=$(run no-such-gate)
 
-report=$(jq -nc --argjson all "$all" --argjson written "$written" \
+report=$(jq -nc --argjson all "$all" --argjson written "$written" --argjson ran "$ran" \
   --argjson some "$some" --argjson unknown "$unknown" '
   def gate($name): $all.report.gates[] | select(.gate == $name);
   [
@@ -52,8 +56,8 @@ report=$(jq -nc --argjson all "$all" --argjson written "$written" \
     {name: "each gate has its status",
      got: [$all.report.gates[] | {(.gate): .status}] | add,
      want: {test: "clean", interop: "blocked", kani: "failed", loom: "timeout",
-            tla: "blocked", sim: "missing", proptests: "clean", mutants: "missing",
-            coverage: "missing", metrics: "missing",
+            tla: "blocked", sim: "missing", proptests: "clean", mutants: "clean",
+            coverage: "clean", metrics: "missing",
             decode: "missing", channel: "missing", il2p: "missing",
             rs: "missing", fuzz: "clean"}},
     {name: "a missing gate is recorded as missing, and nothing else",
@@ -69,6 +73,12 @@ report=$(jq -nc --argjson all "$all" --argjson written "$written" \
      want: {exit: 1, log: "cargo kani: not installed", report: null}},
     {name: "a gate past its timeout is stopped",
      got: (gate("loom") | {exit, blocked}), want: {exit: 124, blocked: true}},
+    {name: "TLC runs the models before the TLA+ gate reads their results",
+     got: $ran, want: true},
+    {name: "coverage is held to its baseline",
+     got: (gate("coverage") | .report.args), want: "--check"},
+    {name: "mutation testing mutates the whole of each crate",
+     got: (gate("mutants") | .report.args), want: "--run"},
     {name: "fuzzing runs its full time box",
      got: (gate("fuzz") | .report.runs), want: ""},
     {name: "a gate not clean blocks the run, exit 2",

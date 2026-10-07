@@ -61,6 +61,14 @@ for entry in $all; do
 done
 
 mkdir -p "$dir/$date" || exit 1
+export QUALITY_ARGS_COVERAGE="${QUALITY_ARGS_COVERAGE---check}"
+export QUALITY_ARGS_MUTANTS="${QUALITY_ARGS_MUTANTS---run}"
+case " $gates " in
+*" tla "*)
+  timeout --kill-after=60 "$QUALITY_TIMEOUT_TLA" tools/tla.sh --run \
+    >"$dir/$date/tla-run.json" 2>"$dir/$date/tla-run.log"
+  ;;
+esac
 summary=$(QUALITY_DIR="$dir/$date" QUALITY_GATES="$gates" FUZZ_RUNS="${FUZZ_RUNS-}" \
   tools/quality.sh 2>"$dir/$date/quality.log")
 status=$?

@@ -42,10 +42,12 @@ for gate in $gates; do
   # once killed) and blocks.  Unset, a gate runs as long as it takes.
   var=QUALITY_TIMEOUT_$(printf '%s' "$gate" | tr '[:lower:]-' '[:upper:]_')
   limit=$(eval "printf '%s' \"\${$var:-\${QUALITY_TIMEOUT-}}\"")
+  avar=QUALITY_ARGS_$(printf '%s' "$gate" | tr '[:lower:]-' '[:upper:]_')
+  args=$(eval "printf '%s' \"\${$avar-}\"")
   if [ -n "$limit" ]; then
-    timeout --kill-after=60 "$limit" "tools/$gate.sh" >"$out/$gate.json" 2>"$out/$gate.log"
+    timeout --kill-after=60 "$limit" "tools/$gate.sh" $args >"$out/$gate.json" 2>"$out/$gate.log"
   else
-    "tools/$gate.sh" >"$out/$gate.json" 2>"$out/$gate.log"
+    "tools/$gate.sh" $args >"$out/$gate.json" 2>"$out/$gate.log"
   fi
   status=$?
   reports=$(jq -s -c . "$out/$gate.json" 2>/dev/null) || reports='[]'
