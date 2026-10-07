@@ -423,3 +423,87 @@ fn the_schema_describes_what_the_loader_reads() {
         .collect();
     assert_eq!(nodes, ["command", "abbrev", "binds"]);
 }
+
+mod laws {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn definition_files(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                definition_files(&path, found);
+            } else if path.extension().is_some_and(|e| e == "kdl")
+                && path.parent().is_some_and(|p| p.ends_with("definitions"))
+            {
+                found.push(path);
+            }
+        }
+    }
+
+    fn every_definitions_file() -> &'static [(String, Definitions)] {
+        static FILES: std::sync::LazyLock<Vec<(String, Definitions)>> =
+            std::sync::LazyLock::new(|| {
+                let mut found = Vec::new();
+                definition_files(
+                    &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+                    &mut found,
+                );
+                found.sort();
+                found
+                    .into_iter()
+                    .map(|path| {
+                        let text = std::fs::read_to_string(&path).unwrap();
+                        let parsed = Definitions::parse(&text)
+                            .unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
+                        (path.display().to_string(), parsed)
+                    })
+                    .collect()
+            });
+        &FILES
+    }
+
+    #[test]
+    fn every_definitions_file_is_read() {
+        assert_eq!(every_definitions_file().len(), 14);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn every_command_resolves_uniquely_from_every_abbreviation_it_accepts(
+            file in any::<prop::sample::Index>(),
+            command in any::<prop::sample::Index>(),
+            length in any::<prop::sample::Index>(),
+            case in any::<u64>(),
+        ) {
+            let files = every_definitions_file();
+            let (path, definitions) = &files[file.index(files.len())];
+            let command = &definitions.commands()[command.index(definitions.commands().len())];
+            let least = command.least;
+            prop_assert!(0 < least && least <= command.name.len(), "{} in {}", command.name, path);
+            prop_assert!(!command.answers_to(&command.name[..least - 1]), "{} in {}", command.name, path);
+            let length = least + length.index(command.name.len() - least + 1);
+            let word: String = command.name[..length]
+                .chars()
+                .enumerate()
+                .map(|(n, c)| if (case >> (n % 64)) & 1 == 1 { c.to_ascii_lowercase() } else { c })
+                .collect();
+            let answering: Vec<&str> = definitions
+                .commands()
+                .iter()
+                .filter(|c| c.answers_to(&word))
+                .map(|c| c.name.as_str())
+                .collect();
+            prop_assert_eq!(answering, vec![command.name.as_str()], "{} in {}", word, path);
+            prop_assert_eq!(definitions.abbrev(&word), None, "{} in {}", word, path);
+            prop_assert!(
+                matches!(Defined::named(definitions, &word), Some(Named::Command(c)) if c == *command),
+                "{} in {}",
+                word,
+                path
+            );
+        }
+    }
+}
