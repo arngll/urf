@@ -28,6 +28,8 @@
   "circuit_lifecycle_silent_loss.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"NothingLostUnsaid"},
   "circuit_lifecycle_silent_reset.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"NothingLostUnsaid"},
   "circuit_lifecycle_stale_call.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"IdsNeverConfused"},
+  "circuit_lifecycle_terminals.cfg": {"spec":"circuit_lifecycle","expect":"holds"},
+  "circuit_lifecycle_terminals_flattened.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"BothSidesAgree"},
   "circuit_lifecycle_unbiased.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"GoodbyeLosesNothing"},
   "circuit_lifecycle_unbounded.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"EveryCircuitEnds"},
   "circuit_lifecycle_unreserved.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"BothSidesAgree"},

@@ -450,14 +450,26 @@ where it differs from the design, and names the bead that fixes it.
 | `cut_goodbye` | as built: the engine ends the link at once when the session lets go of its stream after its `Disconnect` (ukza-831.99); usrv's half, letting go before the `Disconnect` reached the engine, is fixed (usrv-6so.189.53) | GoodbyeLosesNothing |
 | `disc_undrained` | as built: a far end's DISC closes with acknowledged data undelivered (ukza-831.100) | NothingLostUnsaid |
 | `close_drops_reset` | as built: a close drops a reset still waiting for room (ukza-831.101) | ResetHeard |
+| `terminals_flattened` | as built in sessiond's terminal server: every end of the circuit it relays goes to the client as `Close` with reason `Normal`, a reset or a loss is never told, and an in-memory pair's close is always `Normal` (usrv-6so.189.30) | BothSidesAgree |
+
+`circuit_lifecycle_terminals.cfg` is sessiond's terminal server
+(`sessiond/src/terminals`) in the engine's place: the far station is
+the telnet or SSH caller, and the link is the in-memory pair between
+the caller's bridge and the circuit sessiond relays.  The pair drains
+what was sent before its close, as `DiscDrains` and `GoodbyeWaits`
+say, and the relay waits for room for its `Close`, as `ReservedClose`
+says.  The server never times out or shuts a circuit down, so those
+steps are behaviour the model allows and the server does not take.
+It checks one circuit, one piece written and two read, one message on
+the stream beside `Close`, and one failure, and holds every
+invariant.
 
 Left out, as not bearing on what is checked: AX.25, NET/ROM and
 ROSE themselves (sequence numbers, timers and windows are an
 acknowledgment that may come, a timeout that may fire, and a bounded
 window); more than one circuit on a link; ROSE, whose clear does not
 wait for what is owed; listener backlogs; datagrams, the monitor and
-the read-only calls; and usrv serving telnet and SSH, which
-usrv-6so.189.30 adds.
+the read-only calls.
 
 ## Alternatives considered
 
