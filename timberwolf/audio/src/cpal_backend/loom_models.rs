@@ -41,7 +41,6 @@ const LAST: usize = 480;
 /// writer asking how long they have to play, the writer never counts
 /// less than the 10 ms the device still has to play.
 #[test]
-#[ignore = "timberwolf-z1r.8: the callback records when the device finishes only after it takes the samples"]
 fn the_writer_never_counts_less_than_the_device_has_to_play() {
     loom::model(|| {
         let ring = Ring(Arc::new(AtomicUsize::new(LAST)));

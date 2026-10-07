@@ -248,9 +248,14 @@ fn play(
     latency: Duration,
     now: Duration,
 ) {
-    let taken = queue.drain(out);
+    // Record when the device finishes before the samples leave the
+    // queue: a writer that sees them gone then sees when they finish,
+    // and never counts the samples as played while the device holds
+    // them.  Only this callback drains, so the queue holds `taking`.
+    let taking = queue.queued().min(out.len());
+    sounding.took(taking, latency, now);
+    let taken = queue.drain(&mut out[..taking]);
     out[taken..].fill(0.0);
-    sounding.took(taken, latency, now);
 }
 
 /// How long the writer's `queue` and the device take, from `now`, to

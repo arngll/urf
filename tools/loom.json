@@ -26,5 +26,13 @@
       "timberwolf::bin/timberwolf tx_thread::loom_models::ptt_is_reported_on_only_while_the_radio_is_keyed",
       "timberwolf::bin/timberwolf tx_thread::loom_models::the_radio_keys_once_per_burst_and_is_always_released"
     ]
+  },
+  "twaudio": {
+    "cfg": [
+      "timberwolf_loom"
+    ],
+    "models": [
+      "twaudio cpal_backend::loom_models::the_writer_never_counts_less_than_the_device_has_to_play"
+    ]
   }
 }
