@@ -234,16 +234,12 @@ fn buf_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
 mod tests {
     use super::*;
 
+    use twmodem::psk::viterbi::{ConvEncoder, ViterbiDecoder};
+
     #[test]
-    #[ignore] // Requires a real GPU.
+    #[ignore = "needs a GPU adapter; tools/gpu.sh runs it"]
     fn gpu_viterbi_clean_decode() {
-        let gpu = match GpuViterbi::new() {
-            Some(g) => g,
-            None => {
-                eprintln!("No GPU available, skipping test");
-                return;
-            }
-        };
+        let gpu = GpuViterbi::new().expect("a GPU adapter");
 
         // Use the CPU encoder to generate test data.
         // Encode a known sequence, then decode on GPU.
@@ -293,5 +289,37 @@ mod tests {
             &data[..],
             "GPU Viterbi decode should match input"
         );
+    }
+
+    /// The GPU decoder decodes every seeded block exactly as the CPU
+    /// decoder does, bit for bit: both add the same branch metrics in
+    /// the same order and break ties toward the predecessor whose low
+    /// bit is 0.  Half the blocks are a coded frame in noise strong
+    /// enough to need correcting, half are noise alone, so that the
+    /// surviving paths are the decoder's choice, not the encoder's.
+    #[test]
+    #[ignore = "needs a GPU adapter; tools/gpu.sh runs it"]
+    fn gpu_viterbi_agrees_with_the_cpu_decoder() {
+        let gpu = GpuViterbi::new().expect("a GPU adapter");
+        let mut cpu = ViterbiDecoder::new();
+
+        for seed in 1..=64 {
+            let mut rng = fastrand::Rng::with_seed(seed);
+            let len = rng.usize(1..=600);
+            let llrs: Vec<(f32, f32)> = if seed % 2 == 0 {
+                let data: Vec<bool> = (0..len).map(|_| rng.bool()).collect();
+                let mut encoder = ConvEncoder::new();
+                let mut coded = encoder.encode(&data);
+                coded.extend(encoder.flush());
+                let mut soft = |bit: bool| if bit { -1.0 } else { 1.0 } + (rng.f32() - 0.5) * 3.0;
+                coded.into_iter().map(|(a, b)| (soft(a), soft(b))).collect()
+            } else {
+                (0..len)
+                    .map(|_| (rng.f32() * 4.0 - 2.0, rng.f32() * 4.0 - 2.0))
+                    .collect()
+            };
+
+            assert_eq!(gpu.decode(&llrs), cpu.decode(&llrs), "seed {seed}");
+        }
     }
 }
