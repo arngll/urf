@@ -30,7 +30,7 @@ use operators::{Answered as Taken, Operators, Unanswered};
 use urf::circuit::{Circuit, Received};
 use urf::engine::{Attached, Listeners};
 use urf::identity;
-use urf::transport::{Address, Connector};
+use urf::transport::{Address, Connector, Protocol};
 use urf::transport::{Answered, Info, Router};
 use urf::types::config::ttylinkd::Config;
 use urf::types::station;
@@ -201,14 +201,21 @@ struct Talk {
 #[async_trait::async_trait]
 impl Router for Talk {
     async fn route(&self, info: Info, circuit: Circuit) -> Answered {
-        let caller = Caller { who: info.user.map_or(info.remote, Address::Station) };
+        let caller = Caller {
+            terminal: matches!(info.protocol, Protocol::Telnet | Protocol::Ssh),
+            local_echo: info.local_echo,
+            who: info.user.map_or(info.remote, Address::Station),
+        };
         tokio::spawn(serve(Arc::clone(&self.config), self.operators.clone(), caller, circuit));
         Answered::Transfer
     }
 }
 
+#[expect(dead_code, reason = "urf-hr1: a caller's line discipline follows its protocol")]
 struct Caller {
     who: Address,
+    terminal: bool,
+    local_echo: bool,
 }
 
 /// Answer one call: put an operator on it, or say why not.
@@ -244,4 +251,132 @@ async fn serve(config: Arc<Config>, operators: Operators, caller: Caller, mut ci
     operators.done(id).await;
     circuit.disconnect();
     log::info!("{who} hung up on operator {operator} ({id})");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio::io::{AsyncRead, DuplexStream};
+    use urf::circuit::pair;
+
+    fn config() -> Arc<Config> {
+        let text = r#"
+daemon {
+    address unix "/run/ukza/sessions.sock"
+}
+talk {
+    address ax25 "KZ2X-4"
+    operator {
+        address tcp "127.0.0.1" 9030
+        callsign "KZ2X"
+        identity "/var/lib/noded/identity.db"
+    }
+}
+"#;
+        Arc::new(urf::config::parse_kdl_ttylinkd_config(text).unwrap())
+    }
+
+    fn caller(terminal: bool, local_echo: bool) -> Caller {
+        Caller { who: Address::Station(station::Id::parse("N7LEM").unwrap()), terminal, local_echo }
+    }
+
+    async fn read_until(
+        stream: &mut (impl AsyncRead + Unpin),
+        heard: &mut Vec<u8>,
+        needle: &[u8],
+    ) -> Vec<u8> {
+        let mut chunk = [0u8; 256];
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !heard.windows(needle.len()).any(|w| w == needle) {
+                let n = stream.read(&mut chunk).await.unwrap();
+                assert!(n > 0, "the terminal closed before {needle:?}: {heard:?}");
+                heard.extend_from_slice(&chunk[..n]);
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("no {needle:?} within five seconds: {heard:?}"));
+        let end = heard.windows(needle.len()).position(|w| w == needle).unwrap() + needle.len();
+        heard.drain(..end).collect()
+    }
+
+    async fn hear_until(circuit: &mut Circuit, heard: &mut Vec<u8>, needle: &[u8]) -> Vec<u8> {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !heard.windows(needle.len()).any(|w| w == needle) {
+                match circuit.recv().await {
+                    Ok(Received::Data(data)) => heard.extend_from_slice(&data),
+                    Ok(_) => {}
+                    Err(e) => panic!("the circuit ended before {needle:?}: {e} {heard:?}"),
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("no {needle:?} within five seconds: {heard:?}"));
+        let end = heard.windows(needle.len()).position(|w| w == needle).unwrap() + needle.len();
+        heard.drain(..end).collect()
+    }
+
+    struct Talking {
+        terminal: DuplexStream,
+        at_terminal: Vec<u8>,
+        circuit: Circuit,
+        on_circuit: Vec<u8>,
+    }
+
+    async fn talking(caller: Caller) -> Talking {
+        let operators = Operators::spawn(std::num::NonZeroUsize::MIN);
+        let (mut terminal, shack) = tokio::io::duplex(4096);
+        let (read, write) = tokio::io::split(shack);
+        let who = station::Callsign::new("KZ2X").unwrap();
+        tokio::spawn(operator_session(read, write, operators.clone(), who));
+        let mut at_terminal = Vec::new();
+        read_until(&mut terminal, &mut at_terminal, b"waiting for a call.\r\n").await;
+
+        let (mut circuit, theirs) = pair(16);
+        tokio::spawn(serve(config(), operators, caller, theirs));
+        let mut on_circuit = Vec::new();
+        hear_until(&mut circuit, &mut on_circuit, b"Go ahead.").await;
+        read_until(&mut terminal, &mut at_terminal, b"N7LEM\r\n").await;
+        Talking { terminal, at_terminal, circuit, on_circuit }
+    }
+
+    #[tokio::test]
+    #[ignore = "urf-hr1: a caller's line discipline follows its protocol"]
+    async fn a_radio_callers_edited_line_reaches_the_operator_whole_and_is_not_echoed() {
+        let mut talk = talking(caller(false, false)).await;
+        talk.circuit.send(Bytes::from_static(b"helo\x08lo\r")).await.unwrap();
+        let line = read_until(&mut talk.terminal, &mut talk.at_terminal, b"\r\n").await;
+        assert_eq!(line, b"hello\r\n");
+
+        talk.terminal.write_all(b"hi\x7fi there\r").await.unwrap();
+        let said = hear_until(&mut talk.circuit, &mut talk.on_circuit, b"there\r").await;
+        assert_eq!(said, b"\rhi there\r", "nothing echoed, and the line ends CR");
+    }
+
+    #[tokio::test]
+    #[ignore = "urf-hr1: a caller's line discipline follows its protocol"]
+    async fn a_telnet_caller_is_echoed_and_its_lines_end_crlf() {
+        let mut talk = talking(caller(true, false)).await;
+        talk.circuit.send(Bytes::from_static(b"abc\r")).await.unwrap();
+        let echoed = hear_until(&mut talk.circuit, &mut talk.on_circuit, b"abc\r\n").await;
+        assert_eq!(echoed, b"\r\nabc\r\n");
+        let line = read_until(&mut talk.terminal, &mut talk.at_terminal, b"\r\n").await;
+        assert_eq!(line, b"abc\r\n");
+
+        talk.terminal.write_all(b"ok\r").await.unwrap();
+        let said = hear_until(&mut talk.circuit, &mut talk.on_circuit, b"ok\r\n").await;
+        assert_eq!(said, b"ok\r\n");
+    }
+
+    #[tokio::test]
+    #[ignore = "urf-hr1: a caller's line discipline follows its protocol"]
+    async fn a_telnet_caller_that_echoes_for_itself_is_not_echoed() {
+        let mut talk = talking(caller(true, true)).await;
+        talk.circuit.send(Bytes::from_static(b"abc\r")).await.unwrap();
+        let line = read_until(&mut talk.terminal, &mut talk.at_terminal, b"\r\n").await;
+        assert_eq!(line, b"abc\r\n");
+        talk.terminal.write_all(b"ok\r").await.unwrap();
+        let said = hear_until(&mut talk.circuit, &mut talk.on_circuit, b"ok\r\n").await;
+        assert_eq!(said, b"\r\nok\r\n", "only the greeting's end and the operator's line");
+    }
 }
