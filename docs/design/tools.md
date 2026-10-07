@@ -47,7 +47,8 @@ that no longer exists is rebased by the daily run, not by hand.
   `tools/commit.sh` commits only when it passes.
 - **The daily run**, `tools/daily.sh`, runs everything long, once a
   day: the whole workspace's tests, the live interop tests, Kani,
-  loom, TLA+, the simulation seeds, property-test depth, mutation
+  loom, TLA+, the simulation seeds, property-test depth, the GPU
+  shaders' agreement with their CPU implementations, mutation
   testing, coverage, metrics and fuzzing, and the modem's decode,
   channel, IL2P and RS gates.  It writes one JSON report,
   `target/daily/YYYY-MM-DD.json`, and exits 2 if any gate is blocked.
@@ -71,6 +72,7 @@ that no longer exists is rebased by the daily run, not by hand.
 | `loom.sh` | the loom models listed in `loom.json` pass | ukza |
 | `mutants.sh` | caught mutants ratchet against a baseline | ukza |
 | `proptests.sh` | property tests run at depth | ukza |
+| `gpu.sh` | every shader in `gpu.json` agrees with its CPU implementation; with no GPU each is skipped, not passed | timberwolf |
 | `sim.sh` | the deterministic simulation's seeds | ukza |
 | `quality.sh`, `inventory` | the gates' combined report | ukza |
 | `decode.sh`, `channel.sh`, `il2p.sh`, `rs.sh` | the modem decodes its corpora and holds its channel minimums; IL2P and RS agree with their references | timberwolf |

@@ -3,7 +3,8 @@
 # another, and one report.
 #
 # verify-build (check, lint and test), coverage, metrics, the TLA+
-# gate, the codec property gate, the loom models, the Kani proofs, the
+# gate, the codec property gate, the GPU shaders' agreement with their
+# CPU implementations, the loom models, the Kani proofs, the
 # fuzz targets, the mutants of the working change, the simulation, and
 # the modem's decode, channel, IL2P and RS gates; QUALITY_GATES (a
 # space-separated list of gate names) runs others instead.  The live
@@ -29,7 +30,7 @@ mkdir -p "$out" || exit 1
 # FUZZ_RUNS set and empty runs each target's full time box (tools/daily.sh).
 export FUZZ_RUNS="${FUZZ_RUNS-10000}"
 
-gates=${QUALITY_GATES:-verify-build coverage metrics tla proptests loom kani fuzz mutants sim
+gates=${QUALITY_GATES:-verify-build coverage metrics tla proptests gpu loom kani fuzz mutants sim
   decode channel il2p rs}
 
 for gate in $gates; do

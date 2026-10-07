@@ -1,0 +1,6 @@
+{
+  "timberwolf/gpu/src/correlator.wgsl": "twgpu tests::gpu_correlator_agrees_with_the_cpu_correlator",
+  "timberwolf/gpu/src/ldpc_bp.wgsl": "twgpu ldpc::tests::gpu_bp_agrees_with_the_cpu_decoder",
+  "timberwolf/gpu/src/viterbi_k7.wgsl": "twgpu viterbi::tests::gpu_viterbi_agrees_with_the_cpu_decoder",
+  "timberwolf/gpu/src/viterbi_scrambler.wgsl": "twgpu scrambler::tests::gpu_scrambler_viterbi_agrees_with_the_cpu_descrambler"
+}
