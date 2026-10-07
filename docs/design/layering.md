@@ -124,13 +124,44 @@ Where the work went past the plan:
 - **noded's mail filters are traits** (`mail::filters::{Rule,
   Filter}`), since the configuration they filter by is urf's.
 
-Not done here:
+Done since (2026-10-07):
 
-- The design documents under `docs/*/design/` keep the paths they
-  were written with; the table below says where each now is.
-- The tool scripts carried over from the separate repositories
-  (`tools/`, `sessiond/tools/`, `timberwolf/tools/`) still assume
-  those repositories' layouts.
+- The tool scripts are one `tools/` for the workspace
+  ([tools](tools.md)).
+- Links from code and documents to the designs name where the
+  designs now are; the design documents' own text keeps the paths
+  it was written with, and the table below says where each now is.
+
+## Next: one copy of what the engines share (urf-1go, urf-u9s)
+
+The engines -- packetd, timberwolf -- and kissemud never took
+anything from urf, and each grew its own copy of what urf has.  They
+take it from urf now, through features, so an engine pulls in only
+the part it uses:
+
+| Feature | Modules | For |
+|---|---|---|
+| none | `urf::types`' station identity: callsign, SSID, station ID, NET/ROM alias and quality, X.121 and ARNGLL addresses | packetd's sans-IO `protocol` crate |
+| `full` (default) | everything else | the programs |
+
+and, as the steps below need them, `telemetry` (`urf::telemetry`),
+`shutdown` (`urf::shutdown`), `dial` (a gRPC channel to an
+`http://` or `unix:` address), `kdl` (the config helpers and one
+duration grammar) and `crc` (CRC-16/X.25), each a slice of `full`.
+
+7. **urf builds without `full`** to the station-identity types alone
+   (done, 2026-10-07).
+8. **packetd's `protocol` takes urf's station types.**  Its wire
+   encodings stay its own, as functions over urf's types; callsigns
+   and aliases fold to uppercase ASCII; the NET/ROM alias alphabet is
+   the wire's (0x20-0x7A).  urf's callsign becomes the fixed six bytes
+   protocol's is, so both stay `Copy` and Kani-provable.
+9. **One copy of the plumbing.**  Tracing setup, signal handling
+   (with timberwolf's SIGHUP reload and packetd's flag for its port
+   threads as `urf::shutdown`'s), gRPC dialing, the KDL helpers and
+   duration grammar, CRC-16/X.25, the gRPC connection id, and the
+   station/`packet_api::Station` conversions move to urf; each copy
+   goes.
 
 ## Where things went
 
