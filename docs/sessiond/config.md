@@ -151,6 +151,7 @@ Each binary refuses a section the other one reads.
 | `station.password_hash.memory_kib` | integer, 8 × `lanes` or more | `19456` | The memory each hash takes, in KiB. |
 | `station.password_hash.passes` | integer, 1 or more | `2` | The passes over that memory. |
 | `station.password_hash.lanes` | integer, 1 or more | `1` | The lanes the memory is split into. |
+| `station.radio_hold` | duration | `"20ms"` | How long output to a radio circuit waits for more before it goes, from its first byte, so a burst of lines goes as few packets as paclen allows; a full paclen goes at once, and the session's flush or a switch to binary sends what is held.  Telnet and SSH circuits hold nothing (noded). |
 
 ## `tnc` (both)
 

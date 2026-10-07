@@ -146,15 +146,10 @@ fn station_stanza() -> BoxedStrategy<cfg::StationConfig> {
         text(),
         option::of(position()),
         params(),
+        duration(),
     )
-        .prop_map(|(id, ctext, info, locator, position, password_hash)| cfg::StationConfig {
-            id,
-            ctext,
-            info,
-            locator,
-            position,
-            password_hash,
-            radio_hold: std::time::Duration::from_millis(20),
+        .prop_map(|(id, ctext, info, locator, position, password_hash, radio_hold)| {
+            cfg::StationConfig { id, ctext, info, locator, position, password_hash, radio_hold }
         })
         .boxed()
 }

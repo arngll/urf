@@ -246,7 +246,6 @@ station {
 }
 
 #[test]
-#[ignore = "urf-a4o: radio_hold says how long radio output waits for more"]
 fn radio_output_waits_as_long_as_radio_hold_says_and_20ms_unless_it_says() {
     let parsed = |line: &str| {
         let doc: KdlDocument =

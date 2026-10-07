@@ -8,8 +8,11 @@
 //! [`Sender`].  `radio_bridge` reads inbound data from its
 //! [`Reader`] and feeds it into the TTY's feed channel.
 
-use bytes::Bytes;
-use tokio::sync::mpsc;
+use std::time::Duration;
+
+use bytes::{Bytes, BytesMut};
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
 
 use crate::session::Paclen;
 use urf::circuit::Reader;
@@ -21,33 +24,112 @@ use urf::tty;
 
 /// TTY network handle for radio (AX.25 / NET/ROM) connections.
 pub(crate) struct RadioNetworkHandle {
-    sender: Sender,
-    paclen: Paclen,
+    out: mpsc::Sender<Out>,
+}
+
+enum Out {
+    Write(Bytes),
+    Flush(oneshot::Sender<()>),
+    Mode(bool),
 }
 
 impl RadioNetworkHandle {
-    pub(crate) fn new(sender: Sender, paclen: Paclen, hold: std::time::Duration) -> Self {
-        let _ = hold;
-        Self { sender, paclen }
+    pub(crate) fn new(sender: Sender, paclen: Paclen, hold: Duration) -> Self {
+        let (out, queued) = mpsc::channel(16);
+        tokio::spawn(write_out(Held { sender, paclen, bytes: BytesMut::new() }, hold, queued));
+        Self { out }
     }
 }
 
 impl tty::NetworkHandle for RadioNetworkHandle {
     async fn write(&mut self, data: &[u8]) {
-        for piece in self.paclen.pieces(data) {
-            if self.sender.send(piece).await.is_err() {
-                break;
-            }
-        }
+        let _ = self.out.send(Out::Write(Bytes::copy_from_slice(data))).await;
     }
 
     async fn flush(&mut self) {
-        // The engine owns radio-side buffering and pacing.
+        let (done, sent) = oneshot::channel();
+        if self.out.send(Out::Flush(done)).await.is_ok() {
+            let _ = sent.await;
+        }
     }
 
-    async fn set_mode(&mut self, mode: urf::tty::Mode) {
-        let binary = urf::circuit::Terminal::Binary(mode == urf::tty::Mode::Raw);
-        let _ = self.sender.set_terminal(binary).await;
+    async fn set_mode(&mut self, mode: tty::Mode) {
+        let _ = self.out.send(Out::Mode(mode == tty::Mode::Raw)).await;
+    }
+}
+
+struct Held {
+    sender: Sender,
+    paclen: Paclen,
+    bytes: BytesMut,
+}
+
+impl Held {
+    async fn send_full(&mut self) -> bool {
+        let Some(size) = self.paclen.get().map(|length| usize::from(length.get())) else {
+            return true;
+        };
+        while self.bytes.len() >= size {
+            let piece = self.bytes.split_to(size).freeze();
+            if self.sender.send(piece).await.is_err() {
+                return false;
+            }
+        }
+        true
+    }
+
+    async fn send_all(&mut self) -> bool {
+        if !self.send_full().await {
+            return false;
+        }
+        if self.bytes.is_empty() {
+            return true;
+        }
+        let rest = self.bytes.split().freeze();
+        self.sender.send(rest).await.is_ok()
+    }
+}
+
+async fn write_out(mut held: Held, hold: Duration, mut queued: mpsc::Receiver<Out>) {
+    let mut due: Option<Instant> = None;
+    loop {
+        let next = match due {
+            Some(at) => tokio::select! {
+                next = queued.recv() => next,
+                () = tokio::time::sleep_until(at) => {
+                    due = None;
+                    if held.send_all().await {
+                        continue;
+                    }
+                    return;
+                }
+            },
+            None => queued.recv().await,
+        };
+        let sent = match next {
+            Some(Out::Write(bytes)) => {
+                held.bytes.extend_from_slice(&bytes);
+                if hold.is_zero() { held.send_all().await } else { held.send_full().await }
+            }
+            Some(Out::Flush(done)) => {
+                let sent = held.send_all().await;
+                let _ = done.send(());
+                sent
+            }
+            Some(Out::Mode(binary)) => {
+                held.send_all().await
+                    && held.sender.set_terminal(Terminal::Binary(binary)).await.is_ok()
+            }
+            None => {
+                let _ = held.send_all().await;
+                return;
+            }
+        };
+        if !sent {
+            return;
+        }
+        due =
+            if held.bytes.is_empty() { None } else { due.or_else(|| Some(Instant::now() + hold)) };
     }
 }
 
@@ -152,7 +234,6 @@ mod tests {
     const HOLD: std::time::Duration = std::time::Duration::from_millis(20);
 
     #[tokio::test(start_paused = true)]
-    #[ignore = "urf-a4o: radio output is held for more"]
     async fn writes_within_the_hold_go_out_as_one_packet_when_it_ends() {
         let (near, mut far) = pair(16);
         let (sender, _reader) = near.split();
@@ -165,7 +246,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[ignore = "urf-a4o: radio output is held for more"]
     async fn a_full_paclen_goes_at_once_and_the_rest_when_the_hold_ends() {
         let (near, mut far) = pair(16);
         let (sender, _reader) = near.split();
@@ -181,7 +261,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[ignore = "urf-a4o: radio output is held for more"]
     async fn a_flush_sends_what_is_held_at_once() {
         let (near, mut far) = pair(16);
         let (sender, _reader) = near.split();
@@ -194,7 +273,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[ignore = "urf-a4o: radio output is held for more"]
     async fn a_switch_of_mode_sends_what_is_held_ahead_of_it() {
         let (near, mut far) = pair(16);
         let (sender, _reader) = near.split();

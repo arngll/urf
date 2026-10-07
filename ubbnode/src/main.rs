@@ -275,6 +275,7 @@ fn wire(sc: &Arc<station::Config>, cancel: &CancellationToken) -> anyhow::Result
             app_modes: app_modes.clone(),
             sessions: sessions.clone(),
             node_id: my_id.clone(),
+            radio_hold: sc.station.radio_hold,
         },
         auth.clone(),
         stores.messages.clone(),
