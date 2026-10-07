@@ -1,20 +1,3 @@
 // SPDX-License-Identifier: ISC
 
-use std::fmt;
-use std::net::SocketAddr;
-use std::path::PathBuf;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Address {
-    Tcp(SocketAddr),
-    Unix(PathBuf),
-}
-
-impl fmt::Display for Address {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Tcp(addr) => write!(f, "tcp {addr}"),
-            Self::Unix(path) => write!(f, "unix {}", path.display()),
-        }
-    }
-}
+pub use crate::listen::Listen as Address;
