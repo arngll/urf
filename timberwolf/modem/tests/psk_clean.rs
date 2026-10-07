@@ -103,7 +103,10 @@ fn oqpsk_viterbi_il2p_short_leads(symbol_rate: f32, samples_per_symbol: usize) -
 /// an O-QPSK quarter turn pairs each Q rail with the next symbol's I rail.
 #[test]
 fn an_oqpsk_viterbi_il2p_channel_decodes_every_frame_from_every_start_sample() {
-    assert_eq!(oqpsk_viterbi_il2p_short_leads(1600.0, 30), Vec::<usize>::new());
+    assert_eq!(
+        oqpsk_viterbi_il2p_short_leads(1600.0, 30),
+        Vec::<usize>::new()
+    );
 }
 
 /// The loops slide along the tone through the preamble and settle as the
@@ -111,5 +114,8 @@ fn an_oqpsk_viterbi_il2p_channel_decodes_every_frame_from_every_start_sample() {
 #[test]
 #[ignore = "timberwolf-z1r.54.4: the coded preamble's tone leaves the loops settling on the sync word"]
 fn an_oqpsk_viterbi_il2p_channel_decodes_every_frame_from_every_start_sample_at_16000() {
-    assert_eq!(oqpsk_viterbi_il2p_short_leads(16000.0, 3), Vec::<usize>::new());
+    assert_eq!(
+        oqpsk_viterbi_il2p_short_leads(16000.0, 3),
+        Vec::<usize>::new()
+    );
 }

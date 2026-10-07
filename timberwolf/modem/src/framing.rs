@@ -223,7 +223,10 @@ mod tests {
             preamble(framing, 32000.0, Some(Duration::from_millis(4))),
             zero_octet.repeat(2)
         );
-        assert_eq!(tail(framing, 32000.0, Some(Duration::ZERO)), Vec::<bool>::new());
+        assert_eq!(
+            tail(framing, 32000.0, Some(Duration::ZERO)),
+            Vec::<bool>::new()
+        );
         assert_eq!(preamble(framing, 32000.0, None), Vec::<bool>::new());
         assert_eq!(tail(framing, 32000.0, None), Vec::<bool>::new());
     }

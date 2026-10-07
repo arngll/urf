@@ -24,11 +24,11 @@
 )]
 
 pub mod logs;
+pub mod packetd;
 pub mod ports;
 pub mod process;
 pub mod pty;
 pub mod telnet;
-pub mod packetd;
 pub mod wait;
 
 pub use logs::{LogDir, log_dir, socket_at};
