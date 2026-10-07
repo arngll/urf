@@ -580,6 +580,43 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "utncemud-k02: PACLEN is the longest packet the TNC sends"]
+    fn paclen_is_the_longest_packet_the_tnc_sends() {
+        let mut s = make_session();
+        s.process_input(b"ECHO OFF\r");
+        s.process_input(b"PACLEN 4\r");
+        s.process_input(b"CONV\r");
+        let sent = |data: &[u8]| Action::SendData { stream: 0, data: data.to_vec() };
+        assert_eq!(s.process_input(b"hello\r"), [sent(b"hell"), sent(b"o\r")]);
+        assert_eq!(s.process_input(b"abcd"), [sent(b"abcd")]);
+        assert_eq!(s.process_input(b"\r"), [sent(b"\r")]);
+        assert_eq!(s.process_input(b"\r"), []);
+        s.process_input(b"\x03TRANS\r");
+        assert_eq!(s.process_input(b"0123456789"), [sent(b"0123"), sent(b"4567"), sent(b"89")]);
+    }
+
+    #[test]
+    #[ignore = "utncemud-k02: PACLEN is 1 to 255, and 0 is 256"]
+    fn paclen_is_1_to_255_and_0_is_256() {
+        let mut s = make_session();
+        s.process_input(b"ECHO OFF\r");
+        assert_eq!(collect_output(&s.process_input(b"PACLEN 256\r")), b"?Bad PACLEN: 256\r\ncmd: ");
+        assert_eq!(collect_output(&s.process_input(b"PACLEN x\r")), b"?Bad PACLEN: x\r\ncmd: ");
+        assert_eq!(collect_output(&s.process_input(b"PACLEN\r")), b"PACLEN 236\r\ncmd: ");
+        s.process_input(b"PACLEN 0\r");
+        assert_eq!(collect_output(&s.process_input(b"PACLEN\r")), b"PACLEN 0\r\ncmd: ");
+        s.process_input(b"TRANS\r");
+        let data = [b'x'; 300];
+        assert_eq!(
+            s.process_input(&data),
+            [
+                Action::SendData { stream: 0, data: data[..256].to_vec() },
+                Action::SendData { stream: 0, data: data[256..].to_vec() },
+            ]
+        );
+    }
+
+    #[test]
     fn echo_toggle() {
         let mut s = make_session();
         s.process_input(b"ECHO OFF\r");
