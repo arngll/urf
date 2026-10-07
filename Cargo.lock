@@ -186,8 +186,6 @@ dependencies = [
  "tonic-prost-build",
  "tower",
  "tracing",
- "tracing-log",
- "tracing-subscriber",
  "urf",
  "weather",
 ]

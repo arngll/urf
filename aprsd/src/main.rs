@@ -19,18 +19,12 @@ fn main() -> anyhow::Result<()> {
     let text = std::fs::read_to_string(&path).with_context(|| format!("reading {path}"))?;
     let config = Daemon::parse(&text).with_context(|| format!("parsing {path}"))?;
 
-    let _ = tracing_log::LogTracer::init();
-    // Not `.init()`: the log bridge is installed above, by hand, and
-    // with tracing-subscriber's `tracing-log` feature unified in from
-    // elsewhere in the workspace, `init` would try to install another.
-    tracing::subscriber::set_global_default(
-        tracing_subscriber::fmt()
-            .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-            .finish(),
-    )?;
-
     let runtime = tokio::runtime::Runtime::new()?;
-    runtime.block_on(run(config))
+    runtime.block_on(async {
+        let _telemetry =
+            urf::telemetry::init("uaprsd", &urf::telemetry::TelemetryConfig::default())?;
+        run(config).await
+    })
 }
 
 /// A client of the engine at `address`: `unix:/path`, or the URL of
@@ -123,12 +117,10 @@ async fn run(config: Daemon) -> anyhow::Result<()> {
         .add_service(serve::Service::server(handle))
         .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener));
 
-    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        .context("installing the SIGTERM handler")?;
+    let signals = urf::shutdown::Signals::register().context("installing the signal handlers")?;
     tokio::select! {
         result = serving => result.context("serving noded")?,
-        _ = tokio::signal::ctrl_c() => {}
-        _ = sigterm.recv() => {}
+        () = signals.received() => {}
     }
     tracing::info!("shutdown signal received");
     cancel.cancel();
