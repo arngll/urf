@@ -3073,6 +3073,43 @@ fn a_v20_link_that_takes_the_peers_sabm_is_up_at_once() {
     );
 }
 
+/// A link asked for again after an FRMR that comes up on the peer's
+/// crossing SABM is as bound as one that comes up on its UA: the peer
+/// FRMRing it before taking anything of ours gives it up rather than
+/// asking again (ukza-831.96.78).
+#[test]
+#[ignore = "ukza-831.96: a crossing SABM loses the bound after an FRMR"]
+fn a_link_asked_for_after_an_frmr_that_comes_up_on_a_crossing_sabm_keeps_its_bound() {
+    let mut ctx = test_ctx();
+    let awaiting = SabmSent {
+        after_frmr: true,
+        ..SabmSent::new()
+    };
+    let sabm = Frame::command_u(
+        ctx.local_id,
+        ctx.remote_id,
+        UnnumberedKind::Sabm,
+        Poll::Poll,
+    );
+
+    let (connected, _) = up(awaiting.on_peer_same(&mut ctx, &sabm));
+    assert_eq!(connected.taken, Taken::NothingSinceFrmr);
+    assert_eq!(
+        refused_call(connected.on_frmr(&ctx)),
+        Effects {
+            transmit: vec![Frame::command_u(
+                ctx.remote_id,
+                ctx.local_id,
+                UnnumberedKind::Disc,
+                Poll::Poll,
+            )],
+            timers: Timers::stop(TimerId::T1).and_stop(TimerId::T3),
+            indications: vec![Indication::Error { code: ErrorCode::K }, Indication::Failed],
+            round_trip: RoundTrip::None,
+        }
+    );
+}
+
 #[test]
 fn an_xid_command_is_answered_with_what_both_agree_on() {
     // A link taken at v2.2 with our defaults; the peer proposes a
