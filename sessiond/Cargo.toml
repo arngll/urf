@@ -25,9 +25,15 @@ urf.workspace = true
 anyhow = { workspace = true }
 async-channel = "2"
 
+[target.'cfg(sessiond_loom)'.dependencies]
+loom = "0.7.2"
+
 [dev-dependencies]
 urf = { workspace = true, features = ["test-util"] }
 rustix = { version = "1", features = ["fs"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 testkit = { workspace = true }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(sessiond_loom)"] }

@@ -5490,6 +5490,7 @@ dependencies = [
  "hex",
  "jiff",
  "log",
+ "loom",
  "nectar",
  "packet",
  "rand 0.8.8",

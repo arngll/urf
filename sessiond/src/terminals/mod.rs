@@ -6,8 +6,8 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use bytes::Bytes;
 use packet_api::packet_server::{Packet, PacketServer};
@@ -29,8 +29,13 @@ use urf::transport::Protocol;
 use urf::types::config::sessions;
 use urf::types::station;
 
+use crate::sync::{AtomicU64, Mutex, MutexGuard};
+
 mod ssh;
 mod telnet;
+
+#[cfg(all(test, sessiond_loom))]
+mod loom_models;
 
 #[cfg(test)]
 mod tests;
@@ -206,13 +211,29 @@ impl Service {
             }
         }
 
-        let id = self.inner.next_listener.fetch_add(1, Ordering::Relaxed);
+        let id = self.register(Listener {
+            owner,
+            protocol,
+            address,
+            backlog,
+            sender,
+            offers: receiver,
+            stop,
+        });
         log::info!("{service} is listening for {protocol} on {address} (listener {id})");
-        self.listeners().insert(
-            id,
-            Listener { owner, protocol, address, backlog, sender, offers: receiver, stop },
-        );
         Ok(id)
+    }
+
+    fn register(&self, listener: Listener) -> u64 {
+        let id = self.inner.next_listener.fetch_add(1, Ordering::Relaxed);
+        self.listeners().insert(id, listener);
+        id
+    }
+
+    fn admit(&self, live: Live) -> u64 {
+        let id = self.inner.next_circuit.fetch_add(1, Ordering::Relaxed);
+        self.circuits().insert(id, live);
+        id
     }
 }
 
@@ -385,7 +406,13 @@ impl Packet for Service {
             }
         };
 
-        let circuit_id = self.inner.next_circuit.fetch_add(1, Ordering::Relaxed);
+        let circuit_id = self.admit(Live {
+            protocol: offer.protocol,
+            remote: offer.remote,
+            local: offer.local,
+            user: offer.user.clone(),
+            opened: jiff::Timestamp::now(),
+        });
         let established = Established {
             circuit_id,
             protocol: wire_protocol(offer.protocol) as i32,
@@ -402,16 +429,6 @@ impl Packet for Service {
             offer.user,
             offer.remote,
             offer.local
-        );
-        self.circuits().insert(
-            circuit_id,
-            Live {
-                protocol: offer.protocol,
-                remote: offer.remote,
-                local: offer.local,
-                user: offer.user,
-                opened: jiff::Timestamp::now(),
-            },
         );
 
         let (sender, mut reader) = offer.circuit.split();

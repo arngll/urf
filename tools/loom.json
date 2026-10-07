@@ -61,5 +61,15 @@
       "ubbnode session::loom_models::a_write_is_cut_at_one_paclen_however_paclen_changes_during_it",
       "ubbnode session::loom_models::two_paclens_set_at_once_leave_one_of_them"
     ]
+  },
+  "sessiond": {
+    "cfg": [
+      "sessiond_loom"
+    ],
+    "models": [
+      "sessiond::bin/sessiond terminals::loom_models::a_circuit_ending_while_another_is_taken_leaves_the_new_one",
+      "sessiond::bin/sessiond terminals::loom_models::a_lost_connection_takes_its_own_listeners_and_no_others",
+      "sessiond::bin/sessiond terminals::loom_models::two_circuits_taken_at_once_are_numbered_apart"
+    ]
   }
 }

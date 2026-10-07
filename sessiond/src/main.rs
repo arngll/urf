@@ -4,6 +4,7 @@
 //!
 //! Design: [session-daemon](/docs/sessiond/design/session-daemon.md)
 
+mod sync;
 mod telnet;
 mod terminals;
 
