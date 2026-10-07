@@ -73,52 +73,26 @@ pub enum DecodeError {
     InvalidEscape(u8),
 }
 
-impl<'a> winnow::error::ParserError<&'a [u8]> for DecodeError {
-    type Inner = Self;
-
-    fn from_input(_input: &&'a [u8]) -> Self {
-        Self::TruncatedEscape
-    }
-
-    fn into_inner(self) -> Result<Self::Inner, Self> {
-        Ok(self)
-    }
-}
-
-/// Parse a single SLIP-decoded byte from the input.
-///
-/// Handles FESC escape sequences, returning the decoded byte.
-fn slip_byte(input: &mut &[u8]) -> winnow::ModalResult<u8, DecodeError> {
-    use winnow::Parser;
-    use winnow::error::ErrMode;
-    use winnow::token::any;
-
-    let byte: u8 = any.parse_next(input)?;
-    if byte == FESC {
-        let next: u8 = any
-            .parse_next(input)
-            .map_err(|_: ErrMode<DecodeError>| ErrMode::Cut(DecodeError::TruncatedEscape))?;
-        match next {
-            TFEND => Ok(FEND),
-            TFESC => Ok(FESC),
-            _ => Err(ErrMode::Cut(DecodeError::InvalidEscape(next))),
-        }
-    } else {
-        Ok(byte)
-    }
-}
-
 /// SLIP-decode a frame (without the bookend `FEND` delimiters).
 ///
 /// Returns the decoded payload, or an error if an escape sequence
 /// is malformed.
 pub fn decode(encoded: &[u8]) -> Result<Vec<u8>, DecodeError> {
-    use winnow::Parser;
-    use winnow::combinator::repeat;
-
-    repeat(0.., slip_byte)
-        .parse(encoded)
-        .map_err(|e: winnow::error::ParseError<&[u8], DecodeError>| e.into_inner())
+    let mut out = Vec::with_capacity(encoded.len());
+    let mut bytes = encoded.iter();
+    while let Some(&byte) = bytes.next() {
+        if byte != FESC {
+            out.push(byte);
+            continue;
+        }
+        match bytes.next() {
+            Some(&TFEND) => out.push(FEND),
+            Some(&TFESC) => out.push(FESC),
+            Some(&next) => return Err(DecodeError::InvalidEscape(next)),
+            None => return Err(DecodeError::TruncatedEscape),
+        }
+    }
+    Ok(out)
 }
 
 /// The frames of a SLIP stream, each decoded and bookended by `FEND`.
@@ -149,6 +123,9 @@ pub fn frames() -> Delimited<DecodeError> {
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+#[cfg(kani)]
+mod proofs;
 
 #[cfg(test)]
 mod tests {
