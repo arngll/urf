@@ -102,7 +102,7 @@ fn address_field(input: &mut &[u8]) -> ModalResult<(station::Id, u8)> {
                 .filter(|c| *c != ' ')
                 .collect();
             let ssid = station::Ssid::from_repr((last >> 1) & 0x0F)?;
-            let id = station::Id::new(&call, ssid).ok()?;
+            let id = station::Id::new(station::Callsign::new(&call).ok()?, ssid);
             Some((id, last))
         })
         .parse_next(input)
@@ -385,7 +385,7 @@ type Link = (port::Name, station::Id, station::Id);
 
 fn link(port: &port::Name, a: &station::Id, b: &station::Id) -> Link {
     let (low, high) = if a <= b { (a, b) } else { (b, a) };
-    (port.clone(), low.clone(), high.clone())
+    (port.clone(), *low, *high)
 }
 
 #[derive(Debug, Default)]
@@ -432,8 +432,8 @@ fn decoded(
         full_text.push_str(line);
     }
     DecodedFrame {
-        src: parsed.src.clone(),
-        dst: parsed.dst.clone(),
+        src: parsed.src,
+        dst: parsed.dst,
         digis: parsed.via,
         frame_type,
         body: lines.join("\n"),

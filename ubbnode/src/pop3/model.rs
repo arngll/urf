@@ -123,8 +123,7 @@ impl Model {
             },
             (Stage::UserGiven(_), Op::Pass("")) => vec![reply("-ERR Missing password")],
             (Stage::UserGiven(call), Op::Pass(password)) => {
-                let fetch =
-                    Response::FetchMailbox { call: call.clone(), password: (*password).into() };
+                let fetch = Response::FetchMailbox { call: *call, password: (*password).into() };
                 if proves {
                     self.stage = Stage::Transaction;
                     let (count, size) = self.octets();
@@ -222,7 +221,7 @@ proptest! {
                     .enumerate()
                     .map(|(i, &size)| MailboxEntry { seq: i + 1, msg_id: id(i + 1), size })
                     .collect();
-                let maildrop = proves.then(|| (call.clone(), entries));
+                let maildrop = proves.then(|| (*call, entries));
                 said.push(reply(session.confirm_auth(maildrop)));
             }
             prop_assert_eq!(&said, &model.step(op, *proves), "after {:?}", op);

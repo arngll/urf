@@ -278,8 +278,8 @@ struct Line {
 impl Connector for Line {
     async fn connect(&self, endpoint: Endpoint) -> Result<Established, EngineError> {
         let (dst, protocol) = match &endpoint {
-            Endpoint::Netrom { dst, .. } => (dst.clone(), Protocol::Netrom),
-            Endpoint::Ax25 { dst, .. } => (dst.clone(), Protocol::Ax25),
+            Endpoint::Netrom { dst, .. } => (*dst, Protocol::Netrom),
+            Endpoint::Ax25 { dst, .. } => (*dst, Protocol::Ax25),
             other => return Err(EngineError::Failed(format!("{other} is not on the air"))),
         };
         let Some(far) = self.far.get().filter(|_| self.answers.contains(&dst)) else {
@@ -295,9 +295,9 @@ impl Connector for Line {
         self.air.note(format!("{call} {} to {dst} answered", self.me));
         let (near, far_end) = circuit_between(&self.air, call);
         let info = Info {
-            remote: Address::Station(self.me.clone()),
+            remote: Address::Station(self.me),
             local: Address::Station(dst),
-            user: Some(self.me.clone()),
+            user: Some(self.me),
             authenticated: false,
             local_echo: false,
             protocol,
@@ -363,7 +363,7 @@ fn partner(peer: &station::Id, forwarding: Forwarding) -> ForwardRemoteConfig {
             password: PASSWORD.to_owned().try_into().unwrap_or_else(|e| panic!("{e:?}")),
             id: Some(abtp_id(peer)),
         }),
-        ..ForwardRemoteConfig::new(peer.clone())
+        ..ForwardRemoteConfig::new(*peer)
     }
 }
 
@@ -376,10 +376,10 @@ async fn station(
 ) -> (Station, CancellationToken) {
     let (me, peer) = (id(me), id(peer));
     let mut config = urf::test_util::test_config();
-    config.station = StationConfig::new(me.clone());
+    config.station = StationConfig::new(me);
     config.services = Some(ServicesConfig {
         bbs: Some(MailConfig {
-            address: vec![ServiceAddress::Ax25 { id: me.clone(), ports: Ports::Every }],
+            address: vec![ServiceAddress::Ax25 { id: me, ports: Ports::Every }],
             abtp: Some(AbtpService {
                 address: vec![ServiceAddress::Ax25 { id: abtp_id(&me), ports: Ports::Every }],
             }),
@@ -403,8 +403,8 @@ async fn station(
     let clock = Clock::fixed(Timestamp::constant(1_700_000_000, 0));
     let line = Arc::new(Line {
         air: air.clone(),
-        me: me.clone(),
-        answers: vec![peer.clone(), abtp_id(&peer)],
+        me,
+        answers: vec![peer, abtp_id(&peer)],
         far: OnceLock::new(),
         rng: Mutex::new(draws(air.seed, CONNECTS, n)),
     });
@@ -420,13 +420,13 @@ async fn station(
     let forward = crate::forward::task::spawn_forward_task(
         crate::forward::task::Setup {
             clock: clock.clone(),
-            engine: crate::mail::ForwardEngine::from_station_config(&config, me.clone()),
+            engine: crate::mail::ForwardEngine::from_station_config(&config, me),
             housekeeping: crate::mail::HousekeepingConfig::default(),
             stores: stores.clone(),
             autofwd: urf::types::config::AutofwdConfig::default(),
             maint_interval: None,
             connector: connector.clone(),
-            my_id: me.clone(),
+            my_id: me,
             wp_enabled: false,
             wp_broadcast_to: Vec::new(),
             rng: draws(air.seed, CONNECTS, n + 100),
@@ -436,7 +436,7 @@ async fn station(
     let sessions = urf::sessions::Sessions::new();
     let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
     let view = crate::session::mode::StationView {
-        my_id: me.clone(),
+        my_id: me,
         my_alias: None,
         config: config.clone(),
         monitor_log: urf::monitor::MonitorLog::new(16),
@@ -473,7 +473,7 @@ async fn station(
             maker,
             app_modes,
             sessions,
-            node_id: me.clone(),
+            node_id: me,
             radio_hold: config.station.radio_hold,
         },
         auth,

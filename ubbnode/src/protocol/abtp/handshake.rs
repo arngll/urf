@@ -45,7 +45,7 @@ impl Caller {
         password: &str,
     ) -> Self {
         let session = ClientSession::new(rng, id.to_string().as_bytes(), password.as_bytes());
-        Self { id: id.clone(), session }
+        Self { id: *id, session }
     }
 
     pub(crate) fn hello(&self) -> Vec<u8> {

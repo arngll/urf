@@ -142,7 +142,7 @@ impl Local {
             return Ok(self.store.update(operator, super::store::Record::clear)?);
         }
         let password = password.to_string();
-        let username = operator.clone();
+        let username = *operator;
         let params = params.clone();
         let mut rng = StdRng::from_seed(self.rng().r#gen());
         let credentials = tokio::task::spawn_blocking(move || {

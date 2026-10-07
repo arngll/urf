@@ -18,7 +18,7 @@ pub fn spawn(
     cancel: &CancellationToken,
 ) -> usize {
     for beacon in beacons {
-        let src = beacon.from.clone().unwrap_or_else(|| station.clone());
+        let src = beacon.from.unwrap_or(*station);
         tokio::spawn(run(beacon.clone(), src, connector.clone(), cancel.child_token()));
     }
     beacons.len()
@@ -43,13 +43,7 @@ async fn run(
         }
         for port in &ports {
             let sent = connector
-                .send_ui(
-                    port,
-                    src.clone(),
-                    beacon.to.clone(),
-                    &beacon.via,
-                    Bytes::from(beacon.text.clone()),
-                )
+                .send_ui(port, src, beacon.to, &beacon.via, Bytes::from(beacon.text.clone()))
                 .await;
             match sent {
                 Ok(()) => log::debug!("beacon {} sent on port {port}", beacon.name),

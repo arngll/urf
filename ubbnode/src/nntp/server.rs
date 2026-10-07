@@ -36,7 +36,7 @@ pub async fn start_nntp_server(
 
     Ok(serve::connections(listener, scheme, cancel, tls, move |stream, _addr| {
         let auth = auth.clone();
-        let node_id = node_id.clone();
+        let node_id = node_id;
         let messages = messages.clone();
         let forward = forward.clone();
         async move { handle_nntp_connection(stream, &auth, &node_id, &messages, forward.as_ref()).await }
@@ -56,7 +56,7 @@ where
     let mut conn = Connection {
         clock: urf::types::time::Clock::system(),
         lines: Lines::new(stream),
-        session: Session::new(node_id.clone()),
+        session: Session::new(*node_id),
         auth,
         node_id,
         messages,
@@ -334,7 +334,7 @@ mod tests {
                 500_000_000,
             )),
             lines: Lines::new(stream),
-            session: Session::new(ts.my_id.clone()),
+            session: Session::new(ts.my_id),
             auth: &ts.auth,
             node_id: &ts.my_id,
             messages: &ts.messages,

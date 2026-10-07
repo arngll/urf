@@ -55,7 +55,7 @@ impl BbsConfig {
             otp_keyphrase: mail.otp_keyphrase.clone(),
             filters: mail.filters.clone(),
             sysop: crate::mail::sysop::Address::from_station_config(config),
-            operator: mail.operator.clone(),
+            operator: mail.operator,
             password_hash: config.station.password_hash.clone(),
             isp_gateway: config.isp.is_some(),
             ..Self::default()

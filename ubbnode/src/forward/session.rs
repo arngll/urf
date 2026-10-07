@@ -480,10 +480,10 @@ async fn dispatch_fwd_actions<L: Link>(
             FwdAction::StoreMessage(delivery) => store(fwd, delivery, remote).await?,
             FwdAction::MarkForwarded { msg_id } => {
                 ledger.taken(msg_id);
-                let _ = fwd.confirm_sent(msg_id, remote.clone()).await;
+                let _ = fwd.confirm_sent(msg_id, *remote).await;
             }
             FwdAction::MarkRefused { msg_id } => {
-                let _ = fwd.confirm_sent(msg_id, remote.clone()).await;
+                let _ = fwd.confirm_sent(msg_id, *remote).await;
             }
             FwdAction::Error(e) => return Err(e.into()),
         }
@@ -572,12 +572,12 @@ mod tests {
         let connector = Arc::new(crate::test_helpers::Double::answering(calls_tx));
         let (fwd, _stored) = recording_forward();
         let remote = station::Id::parse("VK2DOT").unwrap();
-        let endpoint = Endpoint::Netrom { dst: remote.clone(), user: remote.clone() };
+        let endpoint = Endpoint::Netrom { dst: remote, user: remote };
         let started = Instant::now();
         let session = tokio::spawn(run_forward_session(
             connector,
             fwd,
-            remote.clone(),
+            remote,
             endpoint,
             Arc::new(ForwardRemoteConfig::new(remote)),
             Vec::new(),
@@ -902,7 +902,7 @@ mod tests {
             after
         });
         let phase = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(
-            &ForwardRemoteConfig::new(remote.clone()),
+            &ForwardRemoteConfig::new(remote),
             vec![queued(42, "N7LEM", "GB7XYZ", 100)],
         ));
         let mut ledger = Ledger::open(&[queued(42, "N7LEM", "GB7XYZ", 100)]);

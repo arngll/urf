@@ -153,7 +153,7 @@ impl Commands for SysopCommands {
                 let Some((key, user)) = which
                     .checked_sub(1)
                     .and_then(|at| tellable.get(at))
-                    .map(|(key, user)| (*key, user.clone()))
+                    .map(|(key, user)| (*key, *user))
                 else {
                     return Ok(Evaluated::text(format!("*** SEND: there is no session {which}\n")));
                 };
@@ -181,7 +181,7 @@ mod tests {
 
     fn test_state() -> State {
         let id = station::Id::parse("N7LEM").unwrap();
-        State::new(id.clone(), Proven::Nothing, id)
+        State::new(id, Proven::Nothing, id)
     }
 
     fn sysop_stack() -> (CommandStack, std::sync::Arc<station::Config>) {
@@ -235,7 +235,7 @@ mod tests {
 
         let who = station::Id::parse("W1AW").unwrap();
         let key = sessions.insert(SessionRecord::new(
-            who.clone(),
+            who,
             who,
             Origin::Engine(Protocol::Ax25),
             std::time::Instant::now(),

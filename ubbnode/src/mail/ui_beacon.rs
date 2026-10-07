@@ -141,9 +141,8 @@ async fn run(
         }
         for (dst, payload) in beacons {
             for port in &ports {
-                let sent = connector
-                    .send_ui(port, src.clone(), dst.clone(), &[], Bytes::from(payload.clone()))
-                    .await;
+                let sent =
+                    connector.send_ui(port, src, *dst, &[], Bytes::from(payload.clone())).await;
                 match sent {
                     Ok(()) => log::debug!("mail beacon to {dst} sent on port {port}"),
                     Err(e) => log::debug!("mail beacon to {dst} on port {port}: {e}"),
@@ -331,10 +330,7 @@ mod tests {
         let mail = station::Id::parse("MAIL").unwrap();
         let header = "1      N      4 WX            N7LEM  040324 Storm\r1      !!\r";
         assert_eq!(heard.recv().await.unwrap(), ("2m".into(), fbb, header.as_bytes().to_vec()));
-        assert_eq!(
-            heard.recv().await.unwrap(),
-            ("2m".into(), mail.clone(), b"Mail for: K1ABC\r".to_vec())
-        );
+        assert_eq!(heard.recv().await.unwrap(), ("2m".into(), mail, b"Mail for: K1ABC\r".to_vec()));
         assert_eq!(
             heard.recv().await.unwrap(),
             ("2m".into(), mail, b"Mail for: K1ABC\r".to_vec()),

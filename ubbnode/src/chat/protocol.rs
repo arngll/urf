@@ -173,7 +173,7 @@ impl LinkMessage {
 pub(crate) fn frame_join(node: &station::Id, user: &station::Id, name: &str, qth: &str) -> Frame {
     Frame {
         frame_type: FrameType::Join,
-        node: node.clone(),
+        node: *node,
         fields: vec![user.to_string(), name.to_string(), qth.to_string()],
     }
 }
@@ -182,7 +182,7 @@ pub(crate) fn frame_join(node: &station::Id, user: &station::Id, name: &str, qth
 pub(crate) fn frame_leave(node: &station::Id, user: &station::Id, name: &str, qth: &str) -> Frame {
     Frame {
         frame_type: FrameType::Leave,
-        node: node.clone(),
+        node: *node,
         fields: vec![user.to_string(), name.to_string(), qth.to_string()],
     }
 }
@@ -191,7 +191,7 @@ pub(crate) fn frame_leave(node: &station::Id, user: &station::Id, name: &str, qt
 pub(crate) fn frame_data(node: &station::Id, user: &station::Id, text: &str) -> Frame {
     Frame {
         frame_type: FrameType::Data,
-        node: node.clone(),
+        node: *node,
         fields: vec![user.to_string(), text.to_string()],
     }
 }
@@ -205,7 +205,7 @@ pub(crate) fn frame_send(
 ) -> Frame {
     Frame {
         frame_type: FrameType::Send,
-        node: node.clone(),
+        node: *node,
         fields: vec![from.to_string(), to.to_string(), text.to_string()],
     }
 }
@@ -214,7 +214,7 @@ pub(crate) fn frame_send(
 pub(crate) fn frame_topic(node: &station::Id, user: &station::Id, topic: &str) -> Frame {
     Frame {
         frame_type: FrameType::Topic,
-        node: node.clone(),
+        node: *node,
         fields: vec![user.to_string(), topic.to_string()],
     }
 }
@@ -230,30 +230,26 @@ pub(crate) fn frame_node_link(
     if !version.is_empty() {
         fields.push(version.to_string());
     }
-    Frame { frame_type: FrameType::NodeLink, node: node.clone(), fields }
+    Frame { frame_type: FrameType::NodeLink, node: *node, fields }
 }
 
 /// Build a NodeUnlink frame.
 pub(crate) fn frame_node_unlink(node: &station::Id, remote: &station::Id) -> Frame {
-    Frame {
-        frame_type: FrameType::NodeUnlink,
-        node: node.clone(),
-        fields: vec![remote.to_string()],
-    }
+    Frame { frame_type: FrameType::NodeUnlink, node: *node, fields: vec![remote.to_string()] }
 }
 
 /// Build a Keepalive frame.
 pub(crate) fn frame_keepalive(node: &station::Id, remote: &station::Id, version: &str) -> Frame {
     Frame {
         frame_type: FrameType::Keepalive,
-        node: node.clone(),
+        node: *node,
         fields: vec![remote.to_string(), version.to_string()],
     }
 }
 
 /// Build a PollResp frame.
 pub(crate) fn frame_poll_resp(node: &station::Id, remote: &station::Id) -> Frame {
-    Frame { frame_type: FrameType::PollResp, node: node.clone(), fields: vec![remote.to_string()] }
+    Frame { frame_type: FrameType::PollResp, node: *node, fields: vec![remote.to_string()] }
 }
 
 /// Build a UserInfo frame.
@@ -265,7 +261,7 @@ pub(crate) fn frame_user_info(
 ) -> Frame {
     Frame {
         frame_type: FrameType::UserInfo,
-        node: node.clone(),
+        node: *node,
         fields: vec![user.to_string(), name.to_string(), qth.to_string()],
     }
 }

@@ -20,7 +20,7 @@ impl Config {
 
 impl From<&crate::types::station::Config> for Config {
     fn from(sc: &crate::types::station::Config) -> Self {
-        Self { node_id: sc.station.id.clone() }
+        Self { node_id: sc.station.id }
     }
 }
 

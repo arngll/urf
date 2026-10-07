@@ -299,7 +299,7 @@ fn do_select_partner(
     let Some((chosen, _)) = best else {
         return Ok(None);
     };
-    let id = chosen.id.clone();
+    let id = chosen.id;
     let selected = id.to_string();
 
     // Store selection.
@@ -788,7 +788,7 @@ mod tests {
         for i in 0..3 {
             store.record_fwd("N7LEM", &w1aw, delivered, ts(100 + i)).unwrap();
         }
-        assert_eq!(store.select_partner("N7LEM", ts(200), RESELECT).unwrap(), Some(w1aw.clone()));
+        assert_eq!(store.select_partner("N7LEM", ts(200), RESELECT).unwrap(), Some(w1aw));
 
         for i in 0..3 {
             store

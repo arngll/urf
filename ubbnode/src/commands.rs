@@ -95,7 +95,7 @@ pub(crate) fn cmd_info(
     sessions: &SessionsView,
 ) -> InfoData {
     InfoData {
-        node_id: node_id.clone(),
+        node_id: *node_id,
         alias: alias.cloned(),
         info_msg: info_msg.to_string(),
         session_count: sessions.len(),
@@ -140,7 +140,7 @@ pub(crate) fn cmd_wp(wp: &crate::store::wp::Handle, call: Option<&station::Calls
         None
     });
     let Some(rec) = found else {
-        return WpResult::NotFound { call: call.clone() };
+        return WpResult::NotFound { call: *call };
     };
     WpResult::Found(WpRecord {
         id: rec.callsign.into(),
@@ -178,14 +178,11 @@ pub(crate) fn cmd_dump(
     let snap = sessions.snapshot();
     let session_entries = snap
         .iter()
-        .map(|entry| DumpSessionEntry {
-            user: entry.record.user.clone(),
-            my_id: entry.record.my_id.clone(),
-        })
+        .map(|entry| DumpSessionEntry { user: entry.record.user, my_id: entry.record.my_id })
         .collect();
 
     DumpData {
-        node_id: node_id.clone(),
+        node_id: *node_id,
         alias: alias.cloned(),
         session_count: sessions.len(),
         monitor_log: monitor_log.len(),
@@ -211,15 +208,12 @@ pub(crate) fn cmd_linked(sessions: &SessionsView) -> Vec<LinkedEntry> {
     sessions
         .snapshot()
         .iter()
-        .map(|entry| LinkedEntry {
-            user: entry.record.user.clone(),
-            my_id: entry.record.my_id.clone(),
-        })
+        .map(|entry| LinkedEntry { user: entry.record.user, my_id: entry.record.my_id })
         .collect()
 }
 
 fn node_name(dest: &urf::types::netrom::routing::Destination) -> NodeName {
-    NodeName { alias: dest.alias.clone(), station: dest.station.clone() }
+    NodeName { alias: dest.alias.clone(), station: dest.station }
 }
 
 pub(crate) fn cmd_nodes(tables: &urf::types::netrom::routing::Tables) -> NodesData {

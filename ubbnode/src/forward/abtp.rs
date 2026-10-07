@@ -128,7 +128,7 @@ async fn perform(
             Step::MarkForwarded(msg_id) => {
                 log::info!("ABTP[{remote}]: message #{msg_id} acknowledged");
                 ledger.taken(msg_id);
-                fwd.confirm_sent(msg_id, remote.clone()).await?;
+                fwd.confirm_sent(msg_id, *remote).await?;
             }
             Step::Refused { msg_id, reason } => {
                 log::warn!("ABTP[{remote}]: message #{msg_id} refused: {reason}");

@@ -108,7 +108,7 @@ async fn partners(state: &HttpState) -> Result<Vec<(station::Id, Partner)>, Erro
 async fn handle_status(_auth: SysopAuth, State(state): State<HttpState>) -> Page {
     let partners = partners(&state).await?;
     let fwd_queues: Vec<(station::Id, usize)> =
-        partners.iter().map(|(id, partner)| (id.clone(), partner.queued)).collect();
+        partners.iter().map(|(id, partner)| (*id, partner.queued)).collect();
     let msg_count = state.stores.messages.message_count()?;
     Ok(pages::page_status(state.station.bbs_id(), msg_count, partners.len(), &fwd_queues))
 }
@@ -268,7 +268,7 @@ async fn handle_user_list(_auth: SysopAuth, State(state): State<HttpState>) -> P
             last_connected: p.last_connected,
         })
         .collect();
-    users.sort_by(|a, b| a.call.cmp(&b.call));
+    users.sort_by_key(|a| a.call);
     Ok(pages::page_user_list(state.station.bbs_id(), &users))
 }
 
@@ -414,7 +414,7 @@ async fn handle_wp_list(_auth: SysopAuth, State(state): State<HttpState>) -> Pag
             seen_count: r.seen_count,
         })
         .collect();
-    records.sort_by(|a, b| a.call.cmp(&b.call));
+    records.sort_by_key(|a| a.call);
     Ok(pages::page_wp_list(state.station.bbs_id(), &records))
 }
 

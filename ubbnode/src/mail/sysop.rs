@@ -19,7 +19,7 @@ impl Address {
     pub(crate) fn from_station_config(config: &station::Config) -> Self {
         match config.mail() {
             Some(mail) if mail.sys_messages_to_sysop => {
-                Self::Operator(config.station.id.operator().clone())
+                Self::Operator(*config.station.id.operator())
             }
             _ => Self::Mailbox,
         }

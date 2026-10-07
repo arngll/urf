@@ -59,7 +59,7 @@ impl AbtpMode {
     }
 
     async fn run_inner(&self, tty: &mut Tty, state: &State) -> Option<Leave> {
-        let remote = state.id.clone();
+        let remote = state.id;
         let idle = state.idle_timeout;
         let mut link = Bridge::new(tty);
         let mut frames = Frames::default();
@@ -124,13 +124,13 @@ impl AbtpMode {
             frames.next(link, idle).await.map_err(|gone| Refusal::Missing("hello", gone))?;
         let hello = handshake::hello(&frame)?;
         if hello.id() != remote {
-            return Err(Refusal::WrongCaller { named: hello.id().clone(), caller: remote.clone() });
+            return Err(Refusal::WrongCaller { named: *hello.id(), caller: *remote });
         }
         let challenge = self
             .mail
             .identity
             .srp_challenge(remote.operator())?
-            .ok_or_else(|| Refusal::NoPassword(remote.clone()))?;
+            .ok_or_else(|| Refusal::NoPassword(*remote))?;
         let frame = hello.challenge(&challenge.salt, &challenge.b_pub);
         link.send(framed(&frame)).await?;
         let frame =

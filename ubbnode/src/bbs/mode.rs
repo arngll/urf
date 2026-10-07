@@ -47,7 +47,7 @@ pub(crate) fn factory(
         clock: urf::types::time::Clock::system(),
     };
     Box::new(move |state| -> AppModeFuture {
-        let id = state.id.clone();
+        let id = state.id;
         let authenticated_sysop = state.proven.sysop();
         let auth = auth.clone();
         let mail = mail.clone();
@@ -62,7 +62,7 @@ pub(crate) fn factory(
                 }
             };
             let _ = mail.profiles.record_login(id.operator(), mail.clock.now());
-            let bbs = match Bbs::new(id.operator().clone(), sysop, mail) {
+            let bbs = match Bbs::new(*id.operator(), sysop, mail) {
                 Ok(bbs) => bbs,
                 Err(e) => {
                     log::warn!("BBS {id}: reading the caller's profile: {e}");

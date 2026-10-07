@@ -153,7 +153,7 @@ impl Session {
                     let call = crate::mail::rfc822::local_part(&from.address).to_ascii_uppercase();
                     return vec![Response::Reply(format!("553 {call} is not your callsign"))];
                 }
-                self.state = State::MailFrom(login.clone());
+                self.state = State::MailFrom(*login);
                 vec![Response::Reply("250 OK".into())]
             }
             Request::Rcpt { to } => self.rcpt(&to.address),
@@ -257,7 +257,7 @@ impl Session {
     pub(crate) fn confirm_auth(&mut self, proved: Option<&station::Callsign>) -> Vec<Response> {
         match proved {
             Some(operator) => {
-                self.authenticated_call = Some(operator.clone());
+                self.authenticated_call = Some(*operator);
                 vec![Response::Reply("235 Authentication successful".into())]
             }
             None => vec![Response::Reply("535 Authentication failed".into())],
@@ -348,7 +348,7 @@ pub async fn start_smtp_server(
 
     Ok(serve::connections(listener, scheme, cancel, tls, move |stream, _addr| {
         let auth = auth.clone();
-        let node_id = node_id.clone();
+        let node_id = node_id;
         let forward = forward.clone();
         async move {
             handle_smtp_connection(stream, &auth, &node_id, forward.as_ref(), isp_gateway).await
@@ -368,7 +368,7 @@ where
 {
     let mut conn = Connection {
         lines: Lines::new(stream),
-        session: Session::new(node_id.clone(), isp_gateway),
+        session: Session::new(*node_id, isp_gateway),
         auth,
         node_id,
         forward,
@@ -535,7 +535,7 @@ mod tests {
         let (stream, _peer) = tokio::io::duplex(4096);
         let mut conn = Connection {
             lines: Lines::new(stream),
-            session: Session::new(ts.my_id.clone(), false),
+            session: Session::new(ts.my_id, false),
             auth: &ts.auth,
             node_id: &ts.my_id,
             forward: Some(&forward),

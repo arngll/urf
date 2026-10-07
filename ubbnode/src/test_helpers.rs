@@ -74,7 +74,7 @@ pub(crate) fn spawn_station_with_config(
         urf::auth::AuthService::new(urf::auth::Config::from(config.as_ref()), identity.clone());
     let monitor_log = MonitorLog::new(urf::monitor::MONITOR_LOG_CAPACITY);
 
-    let my_id = config.station.id.clone();
+    let my_id = config.station.id;
     let my_alias = config.node_alias().cloned();
 
     let bundle = TestStation {
@@ -103,7 +103,7 @@ impl TestStation {
     /// from this test station.
     pub(crate) fn station_view(&self) -> crate::session::mode::StationView {
         crate::session::mode::StationView {
-            my_id: self.my_id.clone(),
+            my_id: self.my_id,
             my_alias: self.my_alias.clone(),
             config: Arc::clone(&self.config),
             monitor_log: self.monitor_log.clone(),

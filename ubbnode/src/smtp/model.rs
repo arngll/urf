@@ -141,7 +141,7 @@ impl Model {
                 if login.as_str() != *user {
                     return vec![reply(&format!("553 {user} is not your callsign"))];
                 }
-                self.transaction = Some((login.clone(), Vec::new()));
+                self.transaction = Some((*login, Vec::new()));
                 vec![reply("250 OK")]
             }
             Op::Rcpt(i) => match &mut self.transaction {
@@ -198,7 +198,7 @@ impl Model {
         if password.is_empty() {
             return vec![reply("535 Authentication failed")];
         }
-        let mut said = vec![Response::VerifyAuth { operator: operator.clone(), password }];
+        let mut said = vec![Response::VerifyAuth { operator, password }];
         if proves {
             self.login = Some(operator);
             said.push(reply("235 Authentication successful"));
@@ -230,7 +230,7 @@ fn run(ops: &[(Op, bool)]) -> Result<(), TestCaseError> {
     for (op, proves) in ops {
         let mut said = session.process_line(&line(op));
         if let Some(Response::VerifyAuth { operator, .. }) = said.last() {
-            let operator = operator.clone();
+            let operator = *operator;
             said.extend(session.confirm_auth(proves.then_some(&operator)));
         }
         let expected = model.step(op, *proves);

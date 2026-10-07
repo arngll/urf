@@ -208,7 +208,7 @@ impl ForwardHandle {
     ) -> Result<Option<Partner>, ForwardError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
-            .send(ForwardCommand::Partner { remote: remote.clone(), reply: reply_tx })
+            .send(ForwardCommand::Partner { remote: *remote, reply: reply_tx })
             .await
             .map_err(|_| ForwardError::Gone)?;
         Ok(reply_rx.await.map_err(|_| ForwardError::Gone)??)
@@ -220,7 +220,7 @@ impl ForwardHandle {
     ) -> Result<Vec<TxEntry>, ForwardError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
-            .send(ForwardCommand::TxQueue { remote: remote.clone(), reply: reply_tx })
+            .send(ForwardCommand::TxQueue { remote: *remote, reply: reply_tx })
             .await
             .map_err(|_| ForwardError::Gone)?;
         Ok(reply_rx.await.map_err(|_| ForwardError::Gone)??)
@@ -228,7 +228,7 @@ impl ForwardHandle {
 
     pub(crate) async fn reached(&self, remote: &station::Id) -> Result<(), ForwardError> {
         self.tx
-            .send(ForwardCommand::Reached { remote: remote.clone() })
+            .send(ForwardCommand::Reached { remote: *remote })
             .await
             .map_err(|_| ForwardError::Gone)
     }
@@ -241,12 +241,7 @@ impl ForwardHandle {
     ) -> Result<(), ForwardError> {
         let (reply, completed) = oneshot::channel();
         self.tx
-            .send(ForwardCommand::SessionEnded {
-                remote: remote.clone(),
-                destinations,
-                outcome,
-                reply,
-            })
+            .send(ForwardCommand::SessionEnded { remote: *remote, destinations, outcome, reply })
             .await
             .map_err(|_| ForwardError::Gone)?;
         completed.await.map_err(|_| ForwardError::Gone)
@@ -255,7 +250,7 @@ impl ForwardHandle {
     pub(crate) async fn offer(&self, remote: &station::Id) -> Result<Option<Offer>, ForwardError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
-            .send(ForwardCommand::Offer { remote: remote.clone(), reply: reply_tx })
+            .send(ForwardCommand::Offer { remote: *remote, reply: reply_tx })
             .await
             .map_err(|_| ForwardError::Gone)?;
         reply_rx.await.map_err(|_| ForwardError::Gone)
@@ -264,7 +259,7 @@ impl ForwardHandle {
     pub(crate) async fn forward_now(&self, remote: &station::Id) -> Result<Called, ForwardError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
-            .send(ForwardCommand::ForwardNow { remote: remote.clone(), reply: reply_tx })
+            .send(ForwardCommand::ForwardNow { remote: *remote, reply: reply_tx })
             .await
             .map_err(|_| ForwardError::Gone)?;
         reply_rx.await.map_err(|_| ForwardError::Gone)
@@ -277,7 +272,7 @@ impl ForwardHandle {
     ) -> Result<Queuing, ForwardError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
-            .send(ForwardCommand::QueueFor { remote: remote.clone(), msg_ids, reply: reply_tx })
+            .send(ForwardCommand::QueueFor { remote: *remote, msg_ids, reply: reply_tx })
             .await
             .map_err(|_| ForwardError::Gone)?;
         Ok(reply_rx.await.map_err(|_| ForwardError::Gone)??)
@@ -295,7 +290,7 @@ impl ForwardHandle {
     pub(crate) async fn is_partner(&self, remote: &station::Id) -> Result<bool, ForwardError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
-            .send(ForwardCommand::IsPartner { remote: remote.clone(), reply: reply_tx })
+            .send(ForwardCommand::IsPartner { remote: *remote, reply: reply_tx })
             .await
             .map_err(|_| ForwardError::Gone)?;
         reply_rx.await.map_err(|_| ForwardError::Gone)

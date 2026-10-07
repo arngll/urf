@@ -311,7 +311,7 @@ fn enqueue_isp_messages(
     }
 
     for msg_id in to_enqueue {
-        if let Err(e) = messages.enqueue_for_remotes(msg_id, vec![isp_id.clone()], now) {
+        if let Err(e) = messages.enqueue_for_remotes(msg_id, vec![*isp_id], now) {
             log::error!("ISP enqueue_for_remotes({msg_id}): {e}");
         }
     }
@@ -419,7 +419,7 @@ async fn confirm_isp_sent(
         return;
     };
 
-    match fwd.confirm_sent(msg_id, isp_id.clone()).await {
+    match fwd.confirm_sent(msg_id, *isp_id).await {
         Ok(()) => log::info!("ISP: confirmed delivery of message #{msg_id}"),
         Err(e) => log::warn!("ISP: failed to confirm delivery of #{msg_id}: {e}"),
     }

@@ -257,7 +257,7 @@ async fn a_session_is_told_something_by_key_while_it_waits_in_a_read() {
         let sessions = Sessions::new();
         let id = station::Id::parse("W1AW").unwrap();
         let key = sessions.insert(SessionRecord::new(
-            id.clone(),
+            id,
             id,
             Origin::Engine(Protocol::Ax25),
             std::time::Instant::now(),
@@ -300,7 +300,7 @@ async fn a_session_with_no_terminal_is_not_told_anything() {
     let sessions = Sessions::new();
     let id = station::Id::parse("W1AW").unwrap();
     let key = sessions.insert(SessionRecord::new(
-        id.clone(),
+        id,
         id,
         Origin::Engine(Protocol::Ax25),
         std::time::Instant::now(),

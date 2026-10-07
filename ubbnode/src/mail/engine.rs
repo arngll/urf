@@ -96,7 +96,7 @@ impl ForwardEngine {
         local: station::Id,
         settings: routing::Settings,
     ) -> Self {
-        let settings = routing::Settings { local: Some(local.clone()), ..settings };
+        let settings = routing::Settings { local: Some(local), ..settings };
         let bbs = r_line::Bbs::of(local.operator(), settings.hierarchical_address.as_ref());
         let routes = routing::Routes::new(&partners, &settings);
         let partners = partners
@@ -164,7 +164,7 @@ impl ForwardEngine {
             let in_band =
                 config.fwd_times.is_empty() || config.fwd_times.iter().any(|b| b.admits(now));
             if in_band {
-                ready.push(config.id.clone());
+                ready.push(config.id);
             }
         }
         ready
@@ -358,7 +358,8 @@ impl ForwardEngine {
             return Some(Hold::Filter);
         }
         let ours = self.local.callsign();
-        let passed = r_line::read(body).iter().filter(|hop| hop.callsign() == ours).count();
+        let passed =
+            r_line::read(body).iter().filter(|hop| hop.callsign() == ours.as_str()).count();
         if passed > 1 {
             return Some(Hold::Looping);
         }
@@ -447,7 +448,7 @@ impl ForwardEngine {
             .map(|partner| {
                 let id = &partner.config.id;
                 let queued = store.pending_for_remote(id)?.len();
-                Ok((id.clone(), Partner { config: partner.config.clone(), queued }))
+                Ok((*id, Partner { config: partner.config.clone(), queued }))
             })
             .collect()
     }

@@ -86,7 +86,7 @@ fn convers_mode_factory(convers: convers_service::Handle, entry: Entry) -> AppMo
 
     Box::new(move |state| -> AppModeFuture {
         let convers = convers.clone();
-        let caller = state.id.clone();
+        let caller = state.id;
         Box::pin(async move {
             let (said_tx, said_rx) = mpsc::channel(CONVERS_SAID_CHANNEL_CAPACITY);
             let id = match entry {
@@ -126,11 +126,11 @@ fn chat_mode_factory(
     Box::new(move |state| -> AppModeFuture {
         let chat = chat.clone();
         let profiles = profiles.clone();
-        let id = state.id.clone();
+        let id = state.id;
         Box::pin(async move {
             let (chat_tx, chat_rx) = mpsc::channel(CHAT_MESSAGE_CHANNEL_CAPACITY);
             let (name, qth) = name_and_qth(&profiles, &id);
-            let (user_id, welcome) = match chat.user_login(id.clone(), name, qth, chat_tx).await {
+            let (user_id, welcome) = match chat.user_login(id, name, qth, chat_tx).await {
                 Ok(joined) => joined,
                 Err(chat_service::ChatError::Refused(why)) => return Err(why),
                 Err(chat_service::ChatError::Gone) => {

@@ -350,7 +350,7 @@ pub(crate) fn tables(reply: &RoutesReply) -> routing::Tables {
 
 impl From<&station::Id> for Station {
     fn from(id: &station::Id) -> Self {
-        Self { callsign: id.callsign().to_owned(), ssid: u32::from(id.ssid().as_u8()) }
+        Self { callsign: id.callsign().to_string(), ssid: u32::from(id.ssid().as_u8()) }
     }
 }
 
@@ -362,7 +362,8 @@ impl TryFrom<&Station> for station::Id {
             .ok()
             .and_then(station::Ssid::from_repr)
             .ok_or(Error::Ssid(station.ssid))?;
-        Self::new(&station.callsign, ssid)
+        station::Callsign::new(&station.callsign)
+            .map(|call| Self::new(call, ssid))
             .map_err(|source| Error::NotAStation { callsign: station.callsign.clone(), source })
     }
 }

@@ -128,8 +128,7 @@ impl Destinations {
         // The node's aliases reach the station ID NET/ROM circuits are
         // addressed to, which no address block need name.
         if let Some(node) = &services.node {
-            let circuits =
-                config.netrom.as_ref().map_or(&config.station.id, |netrom| &netrom.id).clone();
+            let circuits = *config.netrom.as_ref().map_or(&config.station.id, |netrom| &netrom.id);
             table.add(&node.address, &Service::Node, Some(circuits))?;
         }
         Ok(table)
@@ -151,14 +150,14 @@ impl Destinations {
                 config::services::Address::Ax25 { id, ports } => {
                     if let Some(existing) = self.by_id.get(id) {
                         return Err(Error::Conflict {
-                            id: id.clone(),
+                            id: *id,
                             first: existing.name().to_string(),
                             second: name.to_string(),
                         });
                     }
-                    self.by_id.insert(id.clone(), service.clone());
-                    self.ports.insert(id.clone(), ports.clone());
-                    reaching.get_or_insert_with(|| id.clone());
+                    self.by_id.insert(*id, service.clone());
+                    self.ports.insert(*id, ports.clone());
+                    reaching.get_or_insert(*id);
                 }
                 config::services::Address::Netrom { .. } => {}
                 // A TCP address is a listening socket, not a station ID.
@@ -185,7 +184,7 @@ impl Destinations {
                 self.advertised.push(Advertised {
                     alias: alias.clone(),
                     quality: *quality,
-                    reaching: reaching.clone(),
+                    reaching: *reaching,
                     service: service.clone(),
                 });
             }
@@ -232,7 +231,7 @@ impl Destinations {
         }
         self.advertised
             .iter()
-            .find(|a| a.alias.as_str().eq_ignore_ascii_case(id.callsign()))
+            .find(|a| a.alias.as_str().eq_ignore_ascii_case(&id.callsign()))
             .map_or(Service::Node, |a| a.service.clone())
     }
 
@@ -471,7 +470,7 @@ mod tests {
     fn an_alias_is_advertised_as_reaching_the_services_own_station_id() {
         let table = Destinations::from_config(&configured()).unwrap();
         let advertised: Vec<_> =
-            table.advertised().map(|(at, a, q)| (at.clone(), a.to_string(), q.get())).collect();
+            table.advertised().map(|(at, a, q)| (*at, a.to_string(), q.get())).collect();
         assert_eq!(advertised, vec![(id("N7LEM-1"), "LEMBBS".to_string(), 200)]);
     }
 

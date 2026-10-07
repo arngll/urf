@@ -230,7 +230,7 @@ impl NodeCommands {
                         via: Vec::new(),
                         src: calling_as(handles, state),
                     },
-                    Target::Netrom { dst } => Endpoint::Netrom { dst, user: state.id.clone() },
+                    Target::Netrom { dst } => Endpoint::Netrom { dst, user: state.id },
                     Target::Ax25 { port, dst, via } => {
                         let ports = handles.connector.ports();
                         let Some(port) = urf::transport::named(&ports, port) else {
@@ -245,9 +245,7 @@ impl NodeCommands {
                             src: calling_as(handles, state),
                         }
                     }
-                    Target::Rose { dst, called } => {
-                        Endpoint::Rose { dst, user: state.id.clone(), called }
-                    }
+                    Target::Rose { dst, called } => Endpoint::Rose { dst, user: state.id, called },
                 };
                 Ok(Evaluated {
                     value: Some(Value::Text(format!("Connecting to {endpoint}...\n"))),
@@ -353,7 +351,7 @@ mod tests {
 
     fn test_state() -> State {
         let id = station::Id::parse("N7LEM").unwrap();
-        State::new(id.clone(), Proven::Nothing, id)
+        State::new(id, Proven::Nothing, id)
     }
 
     fn handles_with(config: station::Config) -> NodeHandles {
@@ -362,7 +360,7 @@ mod tests {
         NodeHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             connector: std::sync::Arc::new(crate::test_helpers::Double::offering()),
-            my_id: ts.my_id.clone(),
+            my_id: ts.my_id,
             my_alias: ts.my_alias.clone(),
             config: std::sync::Arc::clone(&ts.config),
             monitor_log: ts.monitor_log.clone(),
@@ -596,10 +594,7 @@ mod tests {
             say(&mut stack, &mut state, "connect VK2DOT").await,
             vec![
                 Response::Output("Connecting to VK2DOT...\n".into()),
-                Response::Transition(Next::Call(Endpoint::Netrom {
-                    dst: vk2dot.clone(),
-                    user: n7lem.clone()
-                }))
+                Response::Transition(Next::Call(Endpoint::Netrom { dst: vk2dot, user: n7lem }))
             ]
         );
         assert_eq!(
@@ -651,7 +646,7 @@ mod tests {
         let handles = NodeHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             connector: std::sync::Arc::new(crate::test_helpers::Double::offering()),
-            my_id: ts.my_id.clone(),
+            my_id: ts.my_id,
             my_alias: ts.my_alias.clone(),
             config: std::sync::Arc::clone(&ts.config),
             monitor_log: ts.monitor_log.clone(),
@@ -716,7 +711,7 @@ mod tests {
         let handles = NodeHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             connector: std::sync::Arc::new(crate::test_helpers::Double::offering()),
-            my_id: ts.my_id.clone(),
+            my_id: ts.my_id,
             my_alias: ts.my_alias.clone(),
             config: std::sync::Arc::clone(&ts.config),
             monitor_log: ts.monitor_log.clone(),

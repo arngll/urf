@@ -23,7 +23,7 @@ fn frame() -> impl Strategy<Value = Frame> {
         (prop::collection::vec("[A-Za-z0-9]{1,10}", count - 1), trailing).prop_map(
             move |(mut fields, last)| {
                 fields.push(last);
-                Frame { frame_type, node: node.clone(), fields }
+                Frame { frame_type, node, fields }
             },
         )
     })

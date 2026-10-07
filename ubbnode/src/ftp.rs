@@ -540,7 +540,7 @@ pub async fn start_ftp_server(
     let authenticator = Arc::new(Auth { auth });
 
     let server = ServerBuilder::with_user_detail_provider(
-        Box::new(move || Storage::new(messages_clone.clone(), node_id.clone(), SystemTime::now())),
+        Box::new(move || Storage::new(messages_clone.clone(), node_id, SystemTime::now())),
         Arc::new(UserProvider),
     )
     .authenticator(authenticator)

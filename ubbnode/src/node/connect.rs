@@ -211,7 +211,10 @@ mod tests {
         fn id() -> impl Strategy<Value = station::Id> {
             ("[A-Z0-9]{1,6}", 0u8..=15)
                 .prop_map(|(call, ssid)| {
-                    station::Id::new(&call, station::Ssid::from_repr(ssid).unwrap()).unwrap()
+                    station::Id::new(
+                        station::Callsign::new(&call).unwrap(),
+                        station::Ssid::from_repr(ssid).unwrap(),
+                    )
                 })
                 .prop_filter("VIA is a keyword", |id| id.to_string() != "VIA")
         }

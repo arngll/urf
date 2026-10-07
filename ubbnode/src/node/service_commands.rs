@@ -82,7 +82,7 @@ impl Bound for WpCommands {
         match operation {
             "wp" => Ok(Self::Lookup {
                 call: match bound.param("call")? {
-                    Some(Value::Station(id)) => Some(id.operator().clone()),
+                    Some(Value::Station(id)) => Some(*id.operator()),
                     _ => None,
                 },
             }),
@@ -419,7 +419,7 @@ mod tests {
 
     fn test_state() -> State {
         let id = station::Id::parse("N7LEM").unwrap();
-        State::new(id.clone(), Proven::Nothing, id)
+        State::new(id, Proven::Nothing, id)
     }
 
     #[test]

@@ -47,7 +47,7 @@ async fn main() -> anyhow::Result<()> {
 
     let _telemetry = urf::telemetry::init("usrv", &sc.telemetry)?;
 
-    let my_id = sc.station.id.clone();
+    let my_id = sc.station.id;
 
     log::info!("usrv daemon starting");
     log::info!("Station: {my_id}");

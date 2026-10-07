@@ -69,7 +69,7 @@ where
         parts: &mut axum::http::request::Parts,
         state: &S,
     ) -> Result<Self, Self::Rejection> {
-        let node_id = state.node_id().clone();
+        let node_id = *state.node_id();
         let Some((user, password)) = extract_basic_auth(&parts.headers) else {
             return Err(unauthorized_response("noded config", &node_id));
         };

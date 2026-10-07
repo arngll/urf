@@ -435,10 +435,10 @@ impl Bbs {
     pub(crate) fn known_by(&self, query: &crate::store::Query) -> Result<Vec<Known>, StoreError> {
         let mut found = std::collections::BTreeMap::new();
         for profile in self.profiles.matching(query)? {
-            found.insert(profile.call.clone(), Known::from(profile));
+            found.insert(profile.call, Known::from(profile));
         }
         for record in self.wp.matching(query)? {
-            found.entry(record.callsign.clone()).or_insert_with(|| Known::from(record));
+            found.entry(record.callsign).or_insert_with(|| Known::from(record));
         }
         Ok(found.into_values().collect())
     }

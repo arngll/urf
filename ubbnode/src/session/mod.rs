@@ -58,9 +58,9 @@ pub(crate) fn calling_as(
     if over_the_air {
         user.with_ssid(user.ssid().flipped())
     } else if user == station {
-        ax25_callsign.cloned().unwrap_or_else(|| station.clone())
+        ax25_callsign.cloned().unwrap_or(*station)
     } else {
-        user.clone()
+        *user
     }
 }
 
@@ -307,11 +307,7 @@ impl State {
         sessions: &Sessions,
     ) -> Self {
         Self {
-            registered: Some(Registered {
-                key: session_key,
-                sessions: sessions.clone(),
-                id: id.clone(),
-            }),
+            registered: Some(Registered { key: session_key, sessions: sessions.clone(), id }),
             id,
             proven,
             last_activity: Instant::now(),
@@ -331,12 +327,7 @@ impl State {
         node_id: station::Id,
         sessions: &Sessions,
     ) -> Self {
-        let record = SessionRecord::new(
-            id.clone(),
-            node_id.clone(),
-            Origin::Terminal,
-            std::time::Instant::now(),
-        );
+        let record = SessionRecord::new(id, node_id, Origin::Terminal, std::time::Instant::now());
         let session_key = sessions.insert(record);
         log::info!("Session opened: {id}");
         Self::from_key(id, proven, node_id, session_key, sessions)

@@ -51,7 +51,7 @@ impl Handle {
         operator: &station::Callsign,
         now: Timestamp,
     ) -> Result<user::Profile, StoreError> {
-        let operator = operator.clone();
+        let operator = *operator;
         self.db.call(move |conn| do_get_or_create(conn, &operator, now))
     }
 
@@ -61,7 +61,7 @@ impl Handle {
         operator: &station::Callsign,
         now: Timestamp,
     ) -> Result<(), StoreError> {
-        let operator = operator.clone();
+        let operator = *operator;
         self.db.call(move |conn| {
             let call = operator.as_str();
             do_get_or_create(conn, &operator, now)?;

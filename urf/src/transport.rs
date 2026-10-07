@@ -300,15 +300,10 @@ pub fn endpoint_for(
     remote: &station::Id,
 ) -> Result<Endpoint, NoSuchPort> {
     let Some(num) = port else {
-        return Ok(Endpoint::Netrom { dst: remote.clone(), user: local.clone() });
+        return Ok(Endpoint::Netrom { dst: *remote, user: *local });
     };
     let name = named(&connector.ports(), num).ok_or(NoSuchPort(num))?.to_owned();
-    Ok(Endpoint::Ax25 {
-        port: Some(name),
-        dst: remote.clone(),
-        via: Vec::new(),
-        src: local.clone(),
-    })
+    Ok(Endpoint::Ax25 { port: Some(name), dst: *remote, via: Vec::new(), src: *local })
 }
 
 /// The null backend: no engine attached.

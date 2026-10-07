@@ -163,12 +163,12 @@ impl Listeners {
         destinations: &Destinations,
     ) -> Self {
         let mut ax25: BTreeMap<station::Id, config::services::Ports> =
-            destinations.ids().map(|(id, ports)| (id.clone(), ports.clone())).collect();
-        ax25.entry(node_id.clone()).or_default();
+            destinations.ids().map(|(id, ports)| (*id, ports.clone())).collect();
+        ax25.entry(*node_id).or_default();
         let mut netrom: BTreeMap<station::Id, Vec<_>> = BTreeMap::new();
-        netrom.entry(netrom_id.unwrap_or(node_id).clone()).or_default();
+        netrom.entry(*netrom_id.unwrap_or(node_id)).or_default();
         for (reaching, alias, quality) in destinations.advertised() {
-            netrom.entry(reaching.clone()).or_default().push((alias.clone(), quality));
+            netrom.entry(*reaching).or_default().push((alias.clone(), quality));
         }
         Self { ax25, netrom, whatever_else: true, telnet: Vec::new(), ssh: Vec::new() }
     }
@@ -179,7 +179,7 @@ impl Listeners {
         for address in addresses {
             match address {
                 config::services::Address::Ax25 { id, ports } => {
-                    ax25.insert(id.clone(), ports.clone());
+                    ax25.insert(*id, ports.clone());
                 }
                 config::services::Address::Netrom { alias, quality } => {
                     aliases.push((alias.clone(), *quality));
@@ -190,7 +190,7 @@ impl Listeners {
         let mut netrom = BTreeMap::new();
         match ax25.keys().next() {
             Some(reaching) => {
-                netrom.insert(reaching.clone(), aliases);
+                netrom.insert(*reaching, aliases);
             }
             None => {
                 for (alias, _) in &aliases {

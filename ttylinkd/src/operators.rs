@@ -110,7 +110,7 @@ impl Terminals {
             .ok_or(Unanswered::Busy)?;
         let to_terminal = seat.terminal.to_terminal().clone();
         seat.terminal = Terminal::Talking { to_terminal: to_terminal.clone(), to_caller };
-        Ok(Answered { id: *id, who: seat.who.clone(), to_terminal })
+        Ok(Answered { id: *id, who: seat.who, to_terminal })
     }
 
     fn typed(&self, id: Id) -> Option<TtyWriter> {

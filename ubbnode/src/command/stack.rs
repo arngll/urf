@@ -622,7 +622,7 @@ mod tests {
             state: &mut session::State,
         ) -> Result<Evaluated, Diagnostic> {
             Ok(match self {
-                Self::Me => Evaluated::value(Value::Station(state.id.clone())),
+                Self::Me => Evaluated::value(Value::Station(state.id)),
                 Self::Version => Evaluated::value(Value::Word("v1.0".into())),
                 Self::Bye => Evaluated::then(Control::Exit),
                 Self::Pick(which) => Evaluated::value(Value::Command(which.to_ascii_uppercase())),
@@ -854,7 +854,7 @@ mod tests {
 
     fn test_state() -> session::State {
         let id = station::Id::parse("N7LEM").unwrap();
-        session::State::new(id.clone(), session::Proven::Nothing, id)
+        session::State::new(id, session::Proven::Nothing, id)
     }
 
     #[test]

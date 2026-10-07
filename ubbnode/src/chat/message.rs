@@ -173,7 +173,7 @@ impl Message {
     pub(crate) fn parse(frame: &crate::chat::protocol::Frame) -> Option<Self> {
         use crate::chat::protocol::FrameType;
 
-        let node = frame.node.clone();
+        let node = frame.node;
         match (frame.frame_type, frame.fields.as_slice()) {
             (FrameType::Data, [origin, text @ ..]) if !text.is_empty() => {
                 let origin = station::Id::parse(origin).ok()?;
@@ -423,7 +423,10 @@ mod tests {
 
         fn id() -> impl Strategy<Value = station::Id> {
             ("[A-Z0-9]{1,6}", 0u8..=15).prop_map(|(call, ssid)| {
-                station::Id::new(&call, station::Ssid::from_repr(ssid).unwrap()).unwrap()
+                station::Id::new(
+                    station::Callsign::new(&call).unwrap(),
+                    station::Ssid::from_repr(ssid).unwrap(),
+                )
             })
         }
 

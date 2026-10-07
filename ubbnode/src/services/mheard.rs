@@ -40,7 +40,7 @@ fn heard(decoder: &mut Decoder, frame: &MonitorFrame) -> Option<crate::types::mh
         return None;
     }
     let decoded = decoder.decode(frame)?;
-    let digis = decoded.digis.iter().map(|hop| hop.id.clone()).collect();
+    let digis = decoded.digis.iter().map(|hop| hop.id).collect();
     Some(crate::types::mheard::Heard {
         id: decoded.src,
         port: Some(frame.port.clone()),

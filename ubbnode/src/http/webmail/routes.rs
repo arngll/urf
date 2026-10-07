@@ -90,7 +90,7 @@ impl WebMailState {
     fn bbs(&self, operator: &station::Callsign, sysop: bool) -> Result<Option<Bbs>, StoreError> {
         let Some((forward, config)) = self.bbs.as_ref() else { return Ok(None) };
         Ok(Some(Bbs::new(
-            operator.clone(),
+            *operator,
             sysop,
             crate::bbs::controller::Mail {
                 messages: self.messages.clone(),
@@ -118,7 +118,7 @@ const PAGE_SIZE: usize = 35;
 pub(crate) fn router(http_state: crate::http::HttpState) -> Router {
     routes(WebMailState {
         clock: http_state.clock,
-        node_id: http_state.station.my_id.clone(),
+        node_id: http_state.station.my_id,
         data_dir: http_state.station.config.storage.data_dir.clone(),
         messages: http_state.stores.messages,
         profiles: http_state.stores.profiles,

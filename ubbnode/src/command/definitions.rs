@@ -253,7 +253,7 @@ impl Invocation<'_> {
 
     pub(crate) fn station(&self, name: &str) -> Result<station::Id, Diagnostic> {
         match self.required(name)? {
-            Value::Station(id) => Ok(id.clone()),
+            Value::Station(id) => Ok(*id),
             other => Err(self.mistyped(name, ValueType::Station, other)),
         }
     }

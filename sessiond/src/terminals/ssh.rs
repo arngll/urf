@@ -115,7 +115,7 @@ impl Caller {
     }
 
     fn offer(&self, protocol: Protocol) -> Option<Circuit> {
-        let user = self.user.clone()?;
+        let user = self.user?;
         let (ours, theirs) = pair(CIRCUIT_QUEUE);
         let offer = Offer {
             protocol,

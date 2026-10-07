@@ -43,7 +43,7 @@ impl Partner {
         if !config.enabled {
             return None;
         }
-        let id = config.id.clone();
+        let id = config.id;
         if settings.local.as_ref() == Some(&id) {
             return None;
         }
@@ -198,7 +198,7 @@ impl Routes {
                 partner.named_by(message)
                     || message.area.is_some_and(|area| partner.floods_to(area))
             })
-            .map(|partner| partner.id.clone())
+            .map(|partner| partner.id)
             .collect();
         if taken.is_empty() { self.by_the_start_of_the_bbs(message) } else { taken }
     }
@@ -231,7 +231,7 @@ impl Routes {
                 let dst = if message.bbs.is_empty() { message.to.as_str() } else { message.bbs };
                 let chosen = history
                     .and_then(|history| history.best_partner(dst, &found))
-                    .unwrap_or_else(|| found[0].clone());
+                    .unwrap_or_else(|| found[0]);
                 Some(vec![chosen])
             }
         }
@@ -245,7 +245,7 @@ impl Routes {
         let found = self
             .taking(message)
             .filter(|partner| partner.calls.contains(message.to))
-            .map(|partner| partner.id.clone())
+            .map(|partner| partner.id)
             .collect();
         self.first_or_all(found, message, history)
     }
@@ -258,7 +258,7 @@ impl Routes {
         let found = self
             .taking(message)
             .filter(|partner| partner.keeps(message.bbs))
-            .map(|partner| partner.id.clone())
+            .map(|partner| partner.id)
             .collect();
         self.first_or_all(found, message, history)
     }
@@ -271,7 +271,7 @@ impl Routes {
         let area = message.area?;
         let mut closest: Vec<(usize, station::Id)> = self
             .taking(message)
-            .filter_map(|partner| partner.directs(area).map(|depth| (depth, partner.id.clone())))
+            .filter_map(|partner| partner.directs(area).map(|depth| (depth, partner.id)))
             .collect();
         let best = closest.iter().map(|(depth, _)| *depth).max()?;
         closest.retain(|(depth, _)| *depth == best);
@@ -282,7 +282,7 @@ impl Routes {
     fn by_the_start_of_the_bbs(&self, message: &Addressed<'_>) -> Vec<station::Id> {
         self.taking(message)
             .filter_map(|partner| {
-                partner.starts_with(message.bbs).map(|length| (length, partner.id.clone()))
+                partner.starts_with(message.bbs).map(|length| (length, partner.id))
             })
             .max_by_key(|(length, _)| *length)
             .map(|(_, id)| vec![id])
@@ -322,7 +322,7 @@ mod tests {
     impl History for Prefers {
         fn best_partner(&self, dst: &str, _among: &[station::Id]) -> Option<station::Id> {
             self.asked.borrow_mut().push(dst.to_owned());
-            Some(self.partner.clone())
+            Some(self.partner)
         }
     }
 
@@ -953,7 +953,7 @@ mod tests {
                 msg in header(),
                 history in any::<bool>(),
             ) {
-                let local = settings.local.clone();
+                let local = settings.local;
                 let chosen = routed(&partners, &settings, &msg, history);
                 prop_assert!(
                     local.as_ref().is_none_or(|local| !chosen.contains(local)),

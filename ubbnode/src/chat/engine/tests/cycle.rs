@@ -160,11 +160,7 @@ impl Network {
         let engine = &self.stations[at].engine;
         (
             engine.nodes.keys().cloned().collect(),
-            engine
-                .users
-                .values()
-                .map(|user| (user.id.clone(), user.node.clone(), user.topic.clone()))
-                .collect(),
+            engine.users.values().map(|user| (user.id, user.node, user.topic.clone())).collect(),
         )
     }
 }

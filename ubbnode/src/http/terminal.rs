@@ -69,7 +69,7 @@ async fn run_terminal_session(
     let sysop_id = station::Id::from(operator);
 
     let sessions = state.engine.sessions.clone();
-    let node_id = state.station.my_id.clone();
+    let node_id = state.station.my_id;
 
     // Register in the session registry (visible in USERS).
     let sess_state = session::State::open(sysop_id, session::Proven::Sysop, node_id, &sessions);

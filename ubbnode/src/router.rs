@@ -84,10 +84,10 @@ impl ServiceRouter {
 /// name that is not theirs.
 fn caller(info: &Info) -> Option<station::Id> {
     if let Some(user) = &info.user {
-        return Some(user.clone());
+        return Some(*user);
     }
     match &info.remote {
-        Address::Station(id) => Some(id.clone()),
+        Address::Station(id) => Some(*id),
         Address::X121(_) | Address::Socket(_) => None,
     }
 }
@@ -102,7 +102,7 @@ impl Router for ServiceRouter {
         };
         if matches!(info.protocol, Protocol::Netrom | Protocol::Inp3 | Protocol::Rose) {
             let heard = crate::types::mheard::Heard {
-                id: user.clone(),
+                id: user,
                 port: info.port.clone(),
                 mode: crate::types::mheard::Mode::Connected,
                 timestamp: self.machinery.clock.now(),
@@ -115,8 +115,8 @@ impl Router for ServiceRouter {
             }
         }
         let my_id = match &info.local {
-            Address::Station(id) => id.clone(),
-            Address::X121(_) | Address::Socket(_) => self.machinery.node_id.clone(),
+            Address::Station(id) => *id,
+            Address::X121(_) | Address::Socket(_) => self.machinery.node_id,
         };
         let inet = matches!(info.protocol, Protocol::Telnet | Protocol::Ssh);
         if self.auth.is_disabled(user.operator()) {
@@ -133,8 +133,8 @@ impl Router for ServiceRouter {
         if info.protocol == Protocol::Sftp {
             let sftp = crate::ssh::sftp::SftpSession::new(
                 self.messages.clone(),
-                self.machinery.node_id.clone(),
-                user.operator().clone(),
+                self.machinery.node_id,
+                *user.operator(),
             );
             tokio::spawn(crate::ssh::sftp::serve(sftp, circuit));
             return Answered::Transfer;
@@ -151,7 +151,7 @@ impl Router for ServiceRouter {
             circuit: Some(info.circuit),
             port: info.port.clone(),
             ..SessionRecord::new(
-                user.clone(),
+                user,
                 my_id,
                 Origin::Engine(info.protocol),
                 std::time::Instant::now(),
@@ -208,7 +208,7 @@ fn mode_for(
         Service::Gateway(cfg) => Next::Call(match &cfg.call {
             GatewayCall::Ax25 { port, dst, via } => Endpoint::Ax25 {
                 port: Some(port.clone()),
-                dst: dst.clone(),
+                dst: *dst,
                 via: via.clone(),
                 src: crate::session::calling_as(
                     Some(Origin::Engine(protocol)),
@@ -217,9 +217,7 @@ fn mode_for(
                     station.config.node_ax25_callsign(),
                 ),
             },
-            GatewayCall::Netrom { dst } => {
-                Endpoint::Netrom { dst: dst.clone(), user: user.clone() }
-            }
+            GatewayCall::Netrom { dst } => Endpoint::Netrom { dst: *dst, user: *user },
         }),
     }
 }
@@ -263,7 +261,7 @@ mod tests {
                 maker: ts.maker(),
                 app_modes: ts.app_modes(),
                 sessions: ts.sessions.clone(),
-                node_id: ts.my_id.clone(),
+                node_id: ts.my_id,
                 radio_hold: std::time::Duration::ZERO,
             },
             ts.auth.clone(),
@@ -646,7 +644,7 @@ mod terminal_tests {
                 maker: ts.maker(),
                 app_modes,
                 sessions: ts.sessions.clone(),
-                node_id: ts.my_id.clone(),
+                node_id: ts.my_id,
                 radio_hold: std::time::Duration::ZERO,
             },
             ts.auth.clone(),

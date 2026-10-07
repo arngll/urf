@@ -266,7 +266,7 @@ fn lookup(bound: &Invocation<'_>) -> Result<Lookup, Diagnostic> {
         return Ok(Lookup::Home(area.to_ascii_uppercase()));
     }
     match bound.param("call")? {
-        Some(Value::Station(id)) => Ok(Lookup::Operator(id.operator().clone())),
+        Some(Value::Station(id)) => Ok(Lookup::Operator(*id.operator())),
         _ => Ok(Lookup::Nobody),
     }
 }
@@ -475,12 +475,8 @@ fn ask_operator(bbs: &Bbs, state: &State) -> Result<Evaluated, Diagnostic> {
     // it: naming no port is what says the engine serves
     // the call here.  Whether anyone answers is the talk
     // service's to say, not the BBS's to guess.
-    let endpoint = urf::transport::Endpoint::Ax25 {
-        port: None,
-        dst,
-        via: Vec::new(),
-        src: state.node_id().clone(),
-    };
+    let endpoint =
+        urf::transport::Endpoint::Ax25 { port: None, dst, via: Vec::new(), src: *state.node_id() };
     Ok(Evaluated {
         value: Some(Value::Text(format!("Asking for a person at {endpoint}...\n"))),
         control: Control::Transition(Next::Call(endpoint)),
@@ -784,7 +780,7 @@ impl Commands for BbsCommands {
         if let Self::SetPassword(password) = &self {
             let (operator, params) = {
                 let bbs = context.bbs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                (bbs.operator().clone(), bbs.password_hash().clone())
+                (*bbs.operator(), bbs.password_hash().clone())
             };
             context.identity.set_password(&params, &operator, password).await.map_err(|e| {
                 Diagnostic::Malformed { verb: "PASSWORD".to_owned(), what: e.to_string() }

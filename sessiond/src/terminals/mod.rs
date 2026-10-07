@@ -413,7 +413,7 @@ impl Packet for Service {
             protocol: offer.protocol,
             remote: offer.remote,
             local: offer.local,
-            user: offer.user.clone(),
+            user: offer.user,
             opened: jiff::Timestamp::now(),
         });
         let established = Established {

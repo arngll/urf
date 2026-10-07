@@ -39,7 +39,7 @@ fn make_sysop_ui() -> TextUi {
 
 async fn say(ui: &mut TextUi, line: &str) -> Vec<Response> {
     let id = urf::types::station::Id::parse("N7LEM").unwrap();
-    let mut session = crate::session::State::new(id.clone(), crate::session::Proven::Nothing, id);
+    let mut session = crate::session::State::new(id, crate::session::Proven::Nothing, id);
     ui.process_line(line, &mut session).await.into_iter().collect()
 }
 

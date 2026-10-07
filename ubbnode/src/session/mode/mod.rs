@@ -470,9 +470,7 @@ impl Maker {
         use self::gateway::{GatewayMode, PlacedCall};
 
         let called = match &endpoint {
-            Endpoint::Ax25 { dst, .. } | Endpoint::Netrom { dst, .. } => {
-                Address::Station(dst.clone())
-            }
+            Endpoint::Ax25 { dst, .. } | Endpoint::Netrom { dst, .. } => Address::Station(*dst),
             Endpoint::Rose { dst, .. } => Address::X121(dst.clone()),
         };
         let connecting = self.engine.connector.connect(endpoint);

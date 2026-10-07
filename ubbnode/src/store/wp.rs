@@ -49,7 +49,7 @@ impl Handle {
         info: &wp::UpdateInfo,
         at: Timestamp,
     ) -> Result<bool, StoreError> {
-        let call = call.clone();
+        let call = *call;
         let info = info.clone();
         self.db.call(move |conn| do_update(conn, call, wp_type, &info, at))
     }
@@ -69,7 +69,7 @@ impl Handle {
         &self,
         call: &station::Callsign,
     ) -> Result<Option<wp::Record>, StoreError> {
-        let call = call.clone();
+        let call = *call;
         self.db.call(move |conn| do_lookup(conn, &call))
     }
 
@@ -78,7 +78,7 @@ impl Handle {
         &self,
         call: &station::Callsign,
     ) -> Result<Option<message::At>, StoreError> {
-        let call = call.clone();
+        let call = *call;
         self.db.call(move |conn| {
             Ok::<_, StoreError>(
                 do_lookup(conn, &call)?.and_then(|record| logic::resolve_homebbs(&record).cloned()),

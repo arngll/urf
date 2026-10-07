@@ -168,7 +168,7 @@ impl Wiring {
 }
 
 fn wire(sc: &Arc<station::Config>, cancel: &CancellationToken) -> anyhow::Result<Wiring> {
-    let my_id = sc.station.id.clone();
+    let my_id = sc.station.id;
     let my_alias = sc.node_alias().cloned();
     let node_id_str = my_id.to_string();
     let station_label = ubbnode::command::format::station_label(&my_id, my_alias.as_ref());
@@ -238,7 +238,7 @@ fn wire(sc: &Arc<station::Config>, cancel: &CancellationToken) -> anyhow::Result
     // application mode registry — every server that runs sessions
     // shares them.
     let station = ubbnode::session::mode::StationView {
-        my_id: my_id.clone(),
+        my_id,
         my_alias,
         config: Arc::clone(sc),
         monitor_log,
@@ -279,7 +279,7 @@ fn wire(sc: &Arc<station::Config>, cancel: &CancellationToken) -> anyhow::Result
             maker: maker.clone(),
             app_modes: app_modes.clone(),
             sessions: sessions.clone(),
-            node_id: my_id.clone(),
+            node_id: my_id,
             radio_hold: sc.station.radio_hold,
         },
         auth.clone(),
@@ -374,7 +374,7 @@ fn spawn_engines(
 
     // Forward engine task — spawned before the Maker so its handle is
     // available to SMTP, NNTP, the ISP gateway, and session modes.
-    let forward_engine = ubbnode::mail::ForwardEngine::from_station_config(sc, my_id.clone());
+    let forward_engine = ubbnode::mail::ForwardEngine::from_station_config(sc, *my_id);
     let hk_config = ubbnode::mail::HousekeepingConfig::from_station_config(sc);
     let maint_interval = sc.mail().and_then(|m| m.maint.as_ref()).map(|maint| maint.interval);
     let forward = ubbnode::forward::task::spawn_forward_task(
@@ -386,7 +386,7 @@ fn spawn_engines(
             autofwd: sc.mail().map(|mail| mail.autofwd.clone()).unwrap_or_default(),
             maint_interval,
             connector: connector.clone(),
-            my_id: my_id.clone(),
+            my_id: *my_id,
             wp_enabled: sc.mail().is_some_and(|mail| mail.wp_enabled),
             wp_broadcast_to: sc.mail().map(|mail| mail.wp_broadcast_to.clone()).unwrap_or_default(),
             rng: rand::SeedableRng::from_entropy(),
@@ -431,7 +431,7 @@ fn spawn_beacons(
         ubbnode::mail::ui_beacon::spawn(
             beacon,
             connector.clone(),
-            my_id.clone(),
+            *my_id,
             stores.messages.clone(),
             cancel.child_token(),
         );
@@ -491,7 +491,7 @@ async fn start_servers(
             ubbnode::smtp::start_smtp_server(
                 w.binding(addr, tls),
                 w.auth.clone(),
-                w.my_id.clone(),
+                w.my_id,
                 Some(w.forward.clone()),
                 sc.isp.is_some(),
             )
@@ -503,7 +503,7 @@ async fn start_servers(
             ubbnode::pop3::start_pop3_server(
                 w.binding(addr, tls),
                 w.auth.clone(),
-                w.my_id.clone(),
+                w.my_id,
                 w.stores.messages.clone(),
             )
         })
@@ -514,7 +514,7 @@ async fn start_servers(
             ubbnode::nntp::server::start_nntp_server(
                 w.binding(addr, tls),
                 w.auth.clone(),
-                w.my_id.clone(),
+                w.my_id,
                 w.stores.messages.clone(),
                 Some(w.forward.clone()),
             )
@@ -526,7 +526,7 @@ async fn start_servers(
             ubbnode::imap::server::start_imap_server(
                 w.binding(addr, tls),
                 w.auth.clone(),
-                w.my_id.clone(),
+                w.my_id,
                 w.stores.messages.clone(),
             )
         })
@@ -538,7 +538,7 @@ async fn start_servers(
                 addr,
                 cfg.passive_ports,
                 w.auth.clone(),
-                w.my_id.clone(),
+                w.my_id,
                 w.stores.messages.clone(),
                 w.cancel.clone(),
             )
@@ -550,7 +550,7 @@ async fn start_servers(
             ubbnode::finger::start_finger_server(
                 addr,
                 ubbnode::finger::FingerState {
-                    node_id: w.my_id.clone(),
+                    node_id: w.my_id,
                     sessions: w.sessions.view(),
                     profiles: w.stores.profiles.clone(),
                 },
@@ -582,7 +582,7 @@ async fn start_servers(
     if svc.upnp.is_some() {
         server_handles.push(tokio::spawn(ubbnode::upnp::run(
             svc.clone(),
-            w.my_id.clone(),
+            w.my_id,
             w.cancel.child_token(),
         )));
     }

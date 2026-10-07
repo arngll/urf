@@ -94,7 +94,7 @@ impl Wired {
             NodeHandles {
                 clock: urf::types::time::Clock::system(),
                 connector: self.engine.connector.clone(),
-                my_id: self.station.my_id.clone(),
+                my_id: self.station.my_id,
                 my_alias: self.station.my_alias.clone(),
                 config: std::sync::Arc::clone(&self.station.config),
                 monitor_log: self.station.monitor_log.clone(),
@@ -191,7 +191,7 @@ mod tests {
 
     fn test_state() -> State {
         let id = station::Id::parse("N7LEM").unwrap();
-        State::new(id.clone(), Proven::Nothing, id)
+        State::new(id, Proven::Nothing, id)
     }
 
     fn ui_frame(src: &str, dst: &str, text: &[u8]) -> Vec<u8> {
@@ -270,7 +270,7 @@ mod tests {
             &ts.auth,
         );
         let id = station::Id::parse("N7LEM").unwrap();
-        let mut state = State::new(id.clone(), Proven::Sysop, id);
+        let mut state = State::new(id, Proven::Sysop, id);
         let mut mode = make(&state).await.expect("node factory always succeeds");
         let mut io = MockIo::with_input(vec!["maint", "b"]);
 

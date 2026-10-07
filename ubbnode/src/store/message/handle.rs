@@ -42,7 +42,7 @@ impl Handle {
     /// actor thread that owns the connection.
     pub(crate) fn open(path: &Path, bbs: &station::Id) -> Result<Self, StoreError> {
         let db = DbActor::open(path, MESSAGE_SCHEMA, "msg-store")?;
-        let handle = Self { db, bbs: bbs.clone() };
+        let handle = Self { db, bbs: *bbs };
         handle.add_routed_at()?;
         handle.drop_read()?;
         handle.give_every_message_a_bid()?;
@@ -210,7 +210,7 @@ impl Handle {
         body: &str,
     ) -> Result<message::Id, StoreError> {
         let body = body.to_string();
-        let bbs = self.bbs.clone();
+        let bbs = self.bbs;
         self.db.call(move |conn| do_create_message(conn, &bbs, new, &body, &[]))
     }
 
@@ -222,7 +222,7 @@ impl Handle {
         attachment_data: &[Vec<u8>],
     ) -> Result<message::Id, StoreError> {
         let body = body.to_string();
-        let bbs = self.bbs.clone();
+        let bbs = self.bbs;
         let attachment_data = attachment_data.to_vec();
         self.db.call(move |conn| do_create_message(conn, &bbs, new, &body, &attachment_data))
     }
@@ -435,7 +435,7 @@ impl Handle {
         remote: &station::Id,
         now: Timestamp,
     ) -> Result<(), StoreError> {
-        let remote = remote.clone();
+        let remote = *remote;
         self.db.call(move |conn| do_confirm_sent(conn, msg_id, &remote, now))
     }
 
@@ -446,7 +446,7 @@ impl Handle {
         &self,
         remote: &station::Id,
     ) -> Result<Vec<message::Id>, StoreError> {
-        let remote = remote.clone();
+        let remote = *remote;
         self.db.call(move |conn| do_pending_for_remote(conn, &remote))
     }
 }

@@ -134,7 +134,7 @@ async fn handle_wp(State(state): State<HttpState>) -> Result<Markup, StatusCode>
         log::error!("store error: {e}");
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
-    records.sort_by(|a, b| a.callsign.cmp(&b.callsign));
+    records.sort_by_key(|a| a.callsign);
     Ok(pages::page_wp(&state.station.my_id, &records))
 }
 
@@ -144,7 +144,7 @@ async fn handle_profiles(State(state): State<HttpState>) -> Result<Markup, Statu
         log::error!("store error: {e}");
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
-    all_profiles.sort_by(|a, b| a.call.cmp(&b.call));
+    all_profiles.sort_by_key(|a| a.call);
     Ok(pages::page_profiles(call, &all_profiles))
 }
 
@@ -303,7 +303,7 @@ async fn handle_signon() -> impl IntoResponse {
 async fn handle_rhp_ws(ws: WebSocketUpgrade, State(state): State<HttpState>) -> impl IntoResponse {
     ws.on_upgrade(move |socket| {
         let connector = state.engine.connector.clone();
-        let node_id = state.station.my_id.clone();
+        let node_id = state.station.my_id;
         crate::rhp::handler::handle_rhp_connection(socket, connector, node_id)
     })
 }

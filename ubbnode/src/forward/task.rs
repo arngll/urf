@@ -394,11 +394,7 @@ impl ForwardTask {
         for &id in msg_ids {
             queued.push(match self.messages.get_header(id)? {
                 Some(header) if !header.killed => {
-                    self.messages.enqueue_for_remotes(
-                        id,
-                        vec![remote.clone()],
-                        self.clock.now(),
-                    )?;
+                    self.messages.enqueue_for_remotes(id, vec![remote], self.clock.now())?;
                     Queued::Queued(id)
                 }
                 _ => Queued::NotFound(id),
@@ -427,7 +423,7 @@ impl ForwardTask {
             log::warn!("Forward: unknown remote {remote}");
             return false;
         };
-        let mut dst = remote.clone();
+        let mut dst = *remote;
 
         // Build the TX queue for this remote.
         let tx_queue = match self.engine.build_tx_queue(remote, &self.messages) {
@@ -446,7 +442,7 @@ impl ForwardTask {
         }
 
         if let Some(abtp) = &config.abtp {
-            let dst = abtp.id.clone().unwrap_or_else(|| remote.clone());
+            let dst = abtp.id.unwrap_or(*remote);
             log::info!("ABTP[{remote}]: initiating session to {dst} ({} messages)", tx_queue.len());
             let called = endpoint(&config.via, dst, &self.my_id);
             let caller = crate::protocol::abtp::handshake::Caller::new(
@@ -457,9 +453,9 @@ impl ForwardTask {
             let session = tokio::spawn(super::run_abtp_session(
                 self.connector.clone(),
                 self.handle.clone(),
-                super::abtp::Call { remote: remote.clone(), endpoint: called, caller, tx_queue },
+                super::abtp::Call { remote: *remote, endpoint: called, caller, tx_queue },
             ));
-            self.sessions.insert(remote.clone(), session);
+            self.sessions.insert(*remote, session);
             return true;
         }
 
@@ -494,13 +490,13 @@ impl ForwardTask {
         let session = tokio::spawn(super::run_forward_session(
             self.connector.clone(),
             self.handle.clone(),
-            remote.clone(),
+            *remote,
             called,
             config,
             tx_queue,
             self.clock.now(),
         ));
-        self.sessions.insert(remote.clone(), session);
+        self.sessions.insert(*remote, session);
         true
     }
 
@@ -567,9 +563,9 @@ impl ForwardTask {
 /// to is a NET/ROM circuit (usrv-bdz).
 fn endpoint(via: &ForwardVia, dst: station::Id, my_id: &station::Id) -> Endpoint {
     match via.clone() {
-        ForwardVia::Netrom => Endpoint::Netrom { dst, user: my_id.clone() },
+        ForwardVia::Netrom => Endpoint::Netrom { dst, user: *my_id },
         ForwardVia::Ax25 { port, via } => {
-            Endpoint::Ax25 { port: Some(port), dst, via, src: my_id.clone() }
+            Endpoint::Ax25 { port: Some(port), dst, via, src: *my_id }
         }
     }
 }
@@ -653,9 +649,9 @@ mod tests {
         let w1aw = station::Id::parse("W1AW").unwrap();
         let tables = Tables {
             destinations: vec![Destination {
-                station: w1aw.clone(),
+                station: w1aw,
                 alias: None,
-                neighbor: w1aw.clone(),
+                neighbor: w1aw,
                 quality: Quality::MAX,
                 word: Word::Inp3 { hops: 3, rtt: Duration::from_millis(400) },
                 port: "vhf0".into(),
@@ -722,7 +718,7 @@ mod tests {
     ) -> crate::forward::service::ForwardHandle {
         let (ts, _cancel) = crate::test_helpers::spawn_station();
         let connector = ts.connector.clone();
-        let my_id = ts.my_id.clone();
+        let my_id = ts.my_id;
         spawn_forward_task(
             Setup {
                 clock: Clock::fixed(Timestamp::constant(1_700_000_000, 0)),
@@ -800,9 +796,7 @@ mod tests {
             Timestamp::UNIX_EPOCH,
         );
         let queued = messages.create_message(header, "body").unwrap();
-        messages
-            .enqueue_for_remotes(queued, vec![w1aw_bbs.clone()], Timestamp::UNIX_EPOCH)
-            .unwrap();
+        messages.enqueue_for_remotes(queued, vec![w1aw_bbs], Timestamp::UNIX_EPOCH).unwrap();
         let engine = crate::mail::ForwardEngine::new(
             vec![ForwardRemoteConfig::new(w1aw_bbs)],
             station::Id::parse("N7LEM").unwrap(),
@@ -878,7 +872,7 @@ mod tests {
         let w1aw = station::Id::parse("W1AW").unwrap();
         let (forward, mut calls, cancel) = answered_task_for(ForwardRemoteConfig {
             fwd_interval: None,
-            ..ForwardRemoteConfig::new(w1aw.clone())
+            ..ForwardRemoteConfig::new(w1aw)
         });
 
         assert_eq!(forward.forward_now(&w1aw).await.unwrap(), Called::Started);
@@ -886,7 +880,7 @@ mod tests {
             tokio::time::timeout(Duration::from_secs(10), calls.recv()).await.unwrap().unwrap();
         assert_eq!(
             endpoint,
-            Endpoint::Netrom { dst: w1aw.clone(), user: station::Id::parse("N7LEM").unwrap() }
+            Endpoint::Netrom { dst: w1aw, user: station::Id::parse("N7LEM").unwrap() }
         );
         assert_eq!(forward.forward_now(&w1aw).await.unwrap(), Called::AlreadyForwarding);
         assert_eq!(
@@ -904,10 +898,7 @@ mod tests {
             crate::store::open_stores(&test_config()).expect("open test stores");
         let w1aw = station::Id::parse("W1AW").unwrap();
         let engine = crate::mail::ForwardEngine::new(
-            vec![ForwardRemoteConfig {
-                fwd_interval: None,
-                ..ForwardRemoteConfig::new(w1aw.clone())
-            }],
+            vec![ForwardRemoteConfig { fwd_interval: None, ..ForwardRemoteConfig::new(w1aw) }],
             station::Id::parse("N7LEM").unwrap(),
         );
         let local = messages
@@ -957,7 +948,7 @@ mod tests {
             vec![ForwardRemoteConfig {
                 fwd_interval: None,
                 to_calls: vec!["VK2DOT".into()],
-                ..ForwardRemoteConfig::new(w1aw.clone())
+                ..ForwardRemoteConfig::new(w1aw)
             }],
             station::Id::parse("N7LEM").unwrap(),
         );
@@ -974,11 +965,7 @@ mod tests {
             )
             .unwrap();
         messages
-            .enqueue_and_mark_routed(
-                waiting,
-                vec![old.clone()],
-                Timestamp::constant(1_700_000_000, 0),
-            )
+            .enqueue_and_mark_routed(waiting, vec![old], Timestamp::constant(1_700_000_000, 0))
             .unwrap();
         let cancel = CancellationToken::new();
         let forward = spawn_test_fwd(
@@ -1301,10 +1288,10 @@ mod tests {
         };
         let msg_id = messages.create_message(hdr, "test").unwrap();
         let w1aw = station::Id::parse("W1AW").unwrap();
-        messages.enqueue_for_remotes(msg_id, vec![w1aw.clone()], Timestamp::UNIX_EPOCH).unwrap();
+        messages.enqueue_for_remotes(msg_id, vec![w1aw], Timestamp::UNIX_EPOCH).unwrap();
         assert!(!messages.pending_for_remote(&w1aw).unwrap().is_empty());
 
-        fwd_handle.confirm_sent(msg_id, w1aw.clone()).await.unwrap();
+        fwd_handle.confirm_sent(msg_id, w1aw).await.unwrap();
         // Send a round-trip query to ensure the fire-and-forget has been processed.
         let _ = fwd_handle.partners().await;
 

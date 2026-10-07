@@ -135,7 +135,7 @@ async fn open(
 ) -> RhpResponse {
     let bad = |what: String| RhpResponse::open_err(id, ErrCode::BadParameter, &what);
     let parsed = |text: &str| station::Id::parse(text).map_err(|e| e.to_string());
-    let local = if local.is_empty() { Ok(node_id.clone()) } else { parsed(&local) };
+    let local = if local.is_empty() { Ok(*node_id) } else { parsed(&local) };
     let (local, remote) = match (local, parsed(&remote)) {
         (Ok(local), Ok(remote)) => (local, remote),
         (Err(e), _) | (_, Err(e)) => return bad(e),

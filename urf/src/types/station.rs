@@ -38,9 +38,9 @@ pub enum Error {
 /// let call = Callsign::new("vk2dot").unwrap();
 /// assert_eq!(call.as_str(), "VK2DOT");
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub struct Callsign(String);
+pub struct Callsign([u8; 6]);
 
 impl TryFrom<String> for Callsign {
     type Error = Error;
@@ -50,9 +50,17 @@ impl TryFrom<String> for Callsign {
     }
 }
 
+impl TryFrom<&str> for Callsign {
+    type Error = Error;
+
+    fn try_from(text: &str) -> Result<Self, Error> {
+        Self::new(text)
+    }
+}
+
 impl From<Callsign> for String {
     fn from(call: Callsign) -> Self {
-        call.0
+        call.as_str().to_owned()
     }
 }
 
@@ -74,12 +82,25 @@ impl Callsign {
         if let Some(bad) = s.chars().find(|c| !c.is_ascii_alphanumeric()) {
             return Err(Error::InvalidChar(bad));
         }
-        Ok(Self(s.to_ascii_uppercase()))
+        let mut bytes = [0u8; 6];
+        for (slot, byte) in bytes.iter_mut().zip(s.bytes()) {
+            *slot = byte.to_ascii_uppercase();
+        }
+        Ok(Self(bytes))
     }
 
     /// Return the callsign as a string slice.
     pub fn as_str(&self) -> &str {
-        &self.0
+        std::str::from_utf8(self.as_bytes()).unwrap_or_default()
+    }
+
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize {
+        self.0.iter().position(|&b| b == 0).unwrap_or(6)
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0[..self.len()]
     }
 
     pub fn of(text: &str) -> Result<Self, Error> {
@@ -90,13 +111,31 @@ impl Callsign {
 impl Deref for Callsign {
     type Target = str;
     fn deref(&self) -> &str {
-        &self.0
+        self.as_str()
+    }
+}
+
+impl PartialEq<str> for Callsign {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<&str> for Callsign {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl fmt::Debug for Callsign {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Callsign").field(&self.as_str()).finish()
     }
 }
 
 impl fmt::Display for Callsign {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.pad(&self.0)
+        f.pad(self.as_str())
     }
 }
 
@@ -151,6 +190,10 @@ impl Ssid {
         self.into()
     }
 
+    pub fn get(self) -> u8 {
+        self.into()
+    }
+
     pub fn flipped(self) -> Self {
         match self {
             Self::S0 => Self::S15,
@@ -170,6 +213,14 @@ impl Ssid {
             Self::S14 => Self::S1,
             Self::S15 => Self::S0,
         }
+    }
+}
+
+impl TryFrom<u8> for Ssid {
+    type Error = Error;
+
+    fn try_from(n: u8) -> Result<Self, Error> {
+        Self::from_repr(n).ok_or(Error::SsidOutOfRange(n))
     }
 }
 
@@ -194,7 +245,7 @@ impl fmt::Display for Ssid {
 /// assert_eq!(id.ssid(), Ssid::S5);
 /// assert_eq!(id.to_string(), "VK2DOT-5");
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Id {
     call: Callsign,
@@ -202,18 +253,8 @@ pub struct Id {
 }
 
 impl Id {
-    /// Construct from a callsign string and SSID.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use urf::types::station::{Id, Ssid};
-    /// let id = Id::new("VK2DOT", Ssid::S5).unwrap();
-    /// assert_eq!(id.callsign(), "VK2DOT");
-    /// assert_eq!(id.ssid(), Ssid::S5);
-    /// ```
-    pub fn new(call: &str, ssid: Ssid) -> Result<Self, Error> {
-        Ok(Self { call: Callsign::new(call)?, ssid })
+    pub fn new(call: Callsign, ssid: Ssid) -> Self {
+        Self { call, ssid }
     }
 
     /// Parse a text representation like `"VK2DOT-5"`.
@@ -232,8 +273,8 @@ impl Id {
     }
 
     /// The base callsign (without SSID).
-    pub fn callsign(&self) -> &str {
-        &self.call
+    pub fn callsign(&self) -> Callsign {
+        self.call
     }
 
     pub fn operator(&self) -> &Callsign {
@@ -246,7 +287,7 @@ impl Id {
     }
 
     pub fn with_ssid(&self, ssid: Ssid) -> Self {
-        Self { call: self.call.clone(), ssid }
+        Self { call: self.call, ssid }
     }
 }
 
@@ -294,7 +335,7 @@ mod tests {
             let expected = Id::parse(&text).map_err(|e| e.to_string());
             proptest::prop_assert_eq!(&decoded, &expected);
             if let Ok(station) = decoded {
-                proptest::prop_assert_eq!(serde_json::to_value(&station).unwrap(), serde_json::json!(station.to_string()));
+                proptest::prop_assert_eq!(serde_json::to_value(station).unwrap(), serde_json::json!(station.to_string()));
             }
         }
     }
@@ -470,7 +511,7 @@ mod tests {
 
     #[test]
     fn id_new_with_ssid() {
-        let id = Id::new("VK2DOT", Ssid::S5).unwrap();
+        let id = Id::new(Callsign::new("VK2DOT").unwrap(), Ssid::S5);
         assert_eq!(id.to_string(), "VK2DOT-5");
     }
 
@@ -511,7 +552,7 @@ mod tests {
         /// Strategy for valid station::Id values.
         fn id_strategy() -> impl Strategy<Value = Id> {
             (callsign_strategy(), ssid_strategy())
-                .prop_map(|(call, ssid)| Id::new(&call, ssid).unwrap())
+                .prop_map(|(call, ssid)| Id::new(Callsign::new(&call).unwrap(), ssid))
         }
 
         proptest! {

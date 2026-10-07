@@ -172,8 +172,8 @@ pub fn spawn(
         let link = Id(which as u64 + 1);
         tokio::spawn(run_link(
             link,
-            dst.clone(),
-            local.clone(),
+            *dst,
+            *local,
             cmd_tx.clone(),
             connector.clone(),
             Relink::new(clock.clone()),
@@ -354,8 +354,7 @@ async fn open(
     relink: &mut Relink,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> Result<(), EngineError> {
-    let established =
-        connector.connect(Endpoint::Netrom { dst: dst.clone(), user: local.clone() }).await?;
+    let established = connector.connect(Endpoint::Netrom { dst: *dst, user: *local }).await?;
     let mut circuit = established.circuit;
     log::info!("the conference is linked to {dst}");
     relink.linked();

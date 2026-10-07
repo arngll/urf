@@ -290,7 +290,7 @@ impl SessionsView {
         self.read()
             .iter()
             .filter(|(_, record)| record.tell.is_some())
-            .map(|(key, record)| (key, record.user.clone()))
+            .map(|(key, record)| (key, record.user))
             .collect()
     }
 }

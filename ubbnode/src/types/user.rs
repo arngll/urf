@@ -51,7 +51,7 @@ impl Profile {
     /// Create a new profile with defaults.
     pub(crate) fn new(operator: &station::Callsign, now: Timestamp) -> Self {
         Self {
-            call: operator.clone(),
+            call: *operator,
             name: String::new(),
             homebbs: None,
             qth: String::new(),

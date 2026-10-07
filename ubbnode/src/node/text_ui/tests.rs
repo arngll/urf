@@ -43,7 +43,7 @@ fn make_ui_with_auth() -> (TextUi, urf::auth::AuthService) {
         NodeHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             connector: shared.connector.clone(),
-            my_id: shared.my_id.clone(),
+            my_id: shared.my_id,
             my_alias: shared.my_alias.clone(),
             config: std::sync::Arc::clone(&shared.config),
             monitor_log: shared.monitor_log.clone(),

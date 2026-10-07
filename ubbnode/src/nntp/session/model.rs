@@ -138,7 +138,7 @@ impl Model {
     fn step(&mut self, op: &Op, proves: bool) -> Vec<Response> {
         if let Some(mut lines) = self.post.take() {
             if matches!(op, Op::Dot) {
-                let operator = self.login.clone().expect("a post is made logged in");
+                let operator = self.login.expect("a post is made logged in");
                 return Session::finish_post(&operator, &lines);
             }
             let text = line(op);
@@ -158,8 +158,7 @@ impl Model {
             Op::AuthPass(password) => match self.pending.take() {
                 None => vec![reply("482 Authentication commands issued out of sequence")],
                 Some(call) => {
-                    let verify =
-                        Response::VerifyAuth { call: call.clone(), password: (*password).into() };
+                    let verify = Response::VerifyAuth { call, password: (*password).into() };
                     if proves {
                         self.login = Some(call);
                         vec![verify, reply("281 Authentication accepted")]
@@ -231,7 +230,7 @@ proptest! {
             let mut said = session.process_line(&line(op), NOW);
             match said.last() {
                 Some(Response::VerifyAuth { call, .. }) => {
-                    let call = call.clone();
+                    let call = *call;
                     said.extend(session.confirm_auth(proves.then_some(&call)));
                 }
                 Some(Response::FetchGroup(group)) => session.set_article_ids(model.ids(group)),

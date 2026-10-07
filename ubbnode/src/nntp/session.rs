@@ -199,7 +199,7 @@ impl Session {
     pub(crate) fn confirm_auth(&mut self, proved: Option<&station::Callsign>) -> Vec<Response> {
         match proved {
             Some(operator) => {
-                self.state = State::Authenticated { operator: operator.clone() };
+                self.state = State::Authenticated { operator: *operator };
                 vec![Response::Reply("281 Authentication accepted".into())]
             }
             None => vec![Response::Reply("481 Authentication rejected".into())],
@@ -271,7 +271,7 @@ impl Session {
         let State::Authenticated { operator } = &self.state else {
             return vec![Response::Reply("480 Authentication required".into())];
         };
-        self.post = Some((operator.clone(), Vec::new()));
+        self.post = Some((*operator, Vec::new()));
         vec![Response::Reply("340 Send article to be posted".into())]
     }
 

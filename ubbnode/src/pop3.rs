@@ -107,7 +107,7 @@ impl Session {
                     }
                     // Return FetchMailbox with credentials for the server wiring to verify.
                     // The caller must call confirm_auth() with the result.
-                    vec![Response::FetchMailbox { call: call.clone(), password: arg.to_string() }]
+                    vec![Response::FetchMailbox { call: *call, password: arg.to_string() }]
                 }
                 "QUIT" => {
                     self.state = State::Authorization;
@@ -301,7 +301,7 @@ pub async fn start_pop3_server(
 
     Ok(serve::connections(listener, scheme, cancel, tls, move |stream, _addr| {
         let auth = auth.clone();
-        let node_id = node_id.clone();
+        let node_id = node_id;
         let messages = messages.clone();
         async move { handle_pop3_connection(stream, &auth, &node_id, &messages).await }
     }))
@@ -318,7 +318,7 @@ where
 {
     let mut conn = Connection {
         lines: Lines::new(stream),
-        session: Session::new(node_id.clone()),
+        session: Session::new(*node_id),
         auth,
         node_id,
         messages,

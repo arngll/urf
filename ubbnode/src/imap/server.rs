@@ -46,7 +46,7 @@ pub async fn start_imap_server(
 
     Ok(serve::connections(listener, scheme, cancel, tls, move |stream, _addr| {
         let auth = auth.clone();
-        let node_id = node_id.clone();
+        let node_id = node_id;
         let messages = messages.clone();
         async move {
             let imap_stream = match stream {

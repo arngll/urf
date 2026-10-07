@@ -59,7 +59,7 @@ impl Config {
         let chat_cfg = config.services.as_ref().and_then(|s| s.chat.as_ref());
         let addresses = chat_cfg.map(|c| c.address.as_slice()).unwrap_or_default();
         let call = addresses.iter().find_map(|a| match a {
-            Address::Ax25 { id, .. } => Some(id.clone()),
+            Address::Ax25 { id, .. } => Some(*id),
             _ => None,
         });
         let alias = addresses.iter().find_map(|a| match a {
@@ -68,14 +68,14 @@ impl Config {
         });
         Self {
             enabled: chat_cfg.is_some(),
-            node_id: call.unwrap_or_else(|| my_id.clone()),
+            node_id: call.unwrap_or(*my_id),
             node_alias: alias.or_else(|| config.node_alias().cloned()),
             welcome_msg: chat_cfg.map_or_else(String::new, |c| c.welcome.clone()),
             links: chat_cfg
                 .map(|c| &c.links)
                 .into_iter()
                 .flatten()
-                .map(|l| LinkCfg { id: l.remote.clone(), alias: l.alias.clone() })
+                .map(|l| LinkCfg { id: l.remote, alias: l.alias.clone() })
                 .collect(),
         }
     }
@@ -257,7 +257,7 @@ impl Engine {
 
     /// Our node station ID.
     pub(crate) fn node_id(&self) -> station::Id {
-        self.config.node_id.clone()
+        self.config.node_id
     }
 
     /// Get the configuration for a specific link by index.
@@ -284,29 +284,29 @@ impl Engine {
         tx: mpsc::Sender<String>,
     ) -> Result<(UserId, String), String> {
         let replaced = self.make_room(id)?;
-        let node_id = self.config.node_id.clone();
+        let node_id = self.config.node_id;
 
         let user_id = UserId(self.next_user_id);
         self.next_user_id += 1;
 
         let user = User {
-            id: id.clone(),
+            id: *id,
             name: name.to_string(),
             qth: qth.to_string(),
-            node: node_id.clone(),
+            node: node_id,
             topic: Topic::default(),
             prefs: Preferences::default(),
             time_connected: Instant::now(),
             via: Via::Local(user_id),
         };
 
-        self.users.insert((id.clone(), node_id.clone()), user);
-        self.local_users.insert(user_id, (id.clone(), tx));
+        self.users.insert((*id, node_id), user);
+        self.local_users.insert(user_id, (*id, tx));
 
         // Broadcast join
         let msg = Message {
-            origin: id.clone(),
-            node: node_id.clone(),
+            origin: *id,
+            node: node_id,
             topic: Topic::default(),
             body: MessageBody::Join { name: name.to_string(), qth: qth.to_string() },
         };
@@ -320,7 +320,7 @@ impl Engine {
         if let Some(elsewhere) = self.users.values().find(|u| u.id == *id && u.node != *node_id) {
             return Err(format!("*** {id} is already in chat at {}.\n", elsewhere.node));
         }
-        let older = self.users.get(&(id.clone(), node_id.clone())).and_then(User::local);
+        let older = self.users.get(&(*id, *node_id)).and_then(User::local);
         if let Some(older) = older {
             self.user_logout(older);
         }
@@ -350,7 +350,7 @@ impl Engine {
     }
 
     pub(crate) fn post(&mut self, id: &station::Id, topic: &str, text: &str) -> Result<(), String> {
-        let here = (id.clone(), self.config.node_id.clone());
+        let here = (*id, self.config.node_id);
         if let Some(local) = self.users.get(&here).and_then(User::local) {
             self.user_input(local, text);
             return Ok(());
@@ -368,8 +368,8 @@ impl Engine {
     /// Local user leaves chat. Broadcasts Leave to all links.
     pub(crate) fn user_logout(&mut self, user_id: UserId) {
         let Some((id, _)) = self.local_users.remove(&user_id) else { return };
-        let node_id = self.config.node_id.clone();
-        if let Some(user) = self.users.remove(&(id.clone(), node_id.clone())) {
+        let node_id = self.config.node_id;
+        if let Some(user) = self.users.remove(&(id, node_id)) {
             let msg = Message {
                 origin: id,
                 node: node_id,
@@ -395,15 +395,11 @@ impl Engine {
         // Regular chat message — broadcast to topic
         let (id, node_id, topic) = {
             let u = self.find_local_user(user_id)?;
-            (u.id.clone(), u.node.clone(), u.topic.clone())
+            (u.id, u.node, u.topic.clone())
         };
 
-        let msg = Message {
-            origin: id.clone(),
-            node: node_id,
-            topic,
-            body: MessageBody::Text(line.to_string()),
-        };
+        let msg =
+            Message { origin: id, node: node_id, topic, body: MessageBody::Text(line.to_string()) };
 
         self.show(&msg);
         let frame = Frame::from(&msg);
@@ -465,13 +461,13 @@ impl Engine {
         let Some(user) = self.find_local_user_mut(user_id) else {
             return "Not connected to chat\n".to_string();
         };
-        let id = user.id.clone();
+        let id = user.id;
         let old_topic = std::mem::replace(&mut user.topic, new_topic.clone());
 
         if old_topic != new_topic {
             let msg = Message {
-                origin: id.clone(),
-                node: self.config.node_id.clone(),
+                origin: id,
+                node: self.config.node_id,
                 topic: old_topic.clone(),
                 body: MessageBody::TopicChange { new_topic: new_topic.clone() },
             };
@@ -501,7 +497,7 @@ impl Engine {
     }
 
     fn cmd_send(&mut self, user_id: UserId, to: &station::Id, text: &str) -> String {
-        let Some(from_id) = self.find_local_user(user_id).map(|u| u.id.clone()) else {
+        let Some(from_id) = self.find_local_user(user_id).map(|u| u.id) else {
             return "Not connected to chat\n".to_string();
         };
         let Some(via) = self.users.values().find(|u| u.id == *to).map(|u| u.via) else {
@@ -509,9 +505,9 @@ impl Engine {
         };
         let msg = Message {
             origin: from_id,
-            node: self.config.node_id.clone(),
+            node: self.config.node_id,
             topic: Topic::default(),
-            body: MessageBody::Private { dst: to.clone(), text: text.to_string() },
+            body: MessageBody::Private { dst: *to, text: text.to_string() },
         };
         match via {
             Via::Local(local) => {
@@ -773,7 +769,7 @@ impl Engine {
             .nodes
             .values()
             .filter(|node| node.known_on(lost) && node.other_link(lost).is_none())
-            .map(|node| node.id.clone())
+            .map(|node| node.id)
             .collect();
         self.tell_link_drop(gone.values(), &heard);
         self.nodes.retain(|_, node| {
@@ -805,7 +801,7 @@ impl Engine {
     /// Process incoming *RTL handshake from a link.
     fn handle_rtl(&mut self, link_id: LinkId) {
         let Some(link) = self.find_link(link_id) else { return };
-        let neighbor = self.config.links[link.config_index].id.clone();
+        let neighbor = self.config.links[link.config_index].id;
         if self.nodes.contains_key(&neighbor) {
             let refusal =
                 format!("Link refused: {neighbor} is already known to {}.", self.config.node_id);
@@ -850,10 +846,10 @@ impl Engine {
 
         // Add remote node
         self.nodes
-            .entry(cfg_id.clone())
-            .or_insert_with(|| Node::heard(cfg_id.clone(), cfg_alias.clone(), None))
+            .entry(cfg_id)
+            .or_insert_with(|| Node::heard(cfg_id, cfg_alias.clone(), None))
             .refer(link_id);
-        self.heard_of.insert(cfg_id.clone());
+        self.heard_of.insert(cfg_id);
 
         // Exchange state
         self.state_tell(link_id);
@@ -902,7 +898,7 @@ impl Engine {
             return;
         }
         // Resolve the user's current topic from our local state.
-        let user_key = (msg.origin.clone(), msg.node.clone());
+        let user_key = (msg.origin, msg.node);
         let Some(user) = self.users.get(&user_key) else { return };
         msg.topic = user.topic.clone();
         self.show(&msg);
@@ -914,7 +910,7 @@ impl Engine {
     fn handle_join_frame(&mut self, origin_link: LinkId, frame: &Frame) {
         let Some(msg) = Message::parse(frame) else { return };
         let MessageBody::Join { ref name, ref qth } = msg.body else { return };
-        let user_key = (msg.origin.clone(), msg.node.clone());
+        let user_key = (msg.origin, msg.node);
         if self.users.contains_key(&user_key) {
             return;
         }
@@ -923,10 +919,10 @@ impl Engine {
         self.users.insert(
             user_key,
             User {
-                id: msg.origin.clone(),
+                id: msg.origin,
                 name: name.clone(),
                 qth: qth.clone(),
-                node: msg.node.clone(),
+                node: msg.node,
                 topic: Topic::default(),
                 prefs: Preferences::default(),
                 time_connected: Instant::now(),
@@ -939,7 +935,7 @@ impl Engine {
 
     fn handle_leave_frame(&mut self, origin_link: LinkId, frame: &Frame) {
         let Some(msg) = Message::parse(frame) else { return };
-        let user_key = (msg.origin.clone(), msg.node.clone());
+        let user_key = (msg.origin, msg.node);
         let Some(user) = self.users.remove(&user_key) else { return };
 
         self.relay(origin_link, frame);
@@ -952,7 +948,7 @@ impl Engine {
         let Some(msg) = Message::parse(frame) else { return };
         let MessageBody::TopicChange { ref new_topic } = msg.body else { return };
         let new_topic = self.topic_named(new_topic.clone());
-        let Some(user) = self.users.get_mut(&(msg.origin.clone(), msg.node.clone())) else {
+        let Some(user) = self.users.get_mut(&(msg.origin, msg.node)) else {
             return;
         };
         if user.topic == new_topic {
@@ -980,7 +976,7 @@ impl Engine {
     fn handle_send_frame(&mut self, origin_link: LinkId, frame: &Frame) {
         let Some(msg) = Message::parse(frame) else { return };
         let MessageBody::Private { ref dst, ref text } = msg.body else { return };
-        if !self.users.contains_key(&(msg.origin.clone(), msg.node.clone())) {
+        if !self.users.contains_key(&(msg.origin, msg.node)) {
             return;
         }
         let Some(target) = self.users.values().find(|u| u.id == *dst) else { return };
@@ -1011,9 +1007,9 @@ impl Engine {
 
         // Relay
         self.relay(origin_link, frame);
-        self.heard_of.insert(remote_id.clone());
+        self.heard_of.insert(remote_id);
         self.nodes
-            .entry(remote_id.clone())
+            .entry(remote_id)
             .or_insert_with(|| Node::heard(remote_id, alias, version))
             .refer(origin_link);
     }
@@ -1146,7 +1142,7 @@ impl Engine {
         };
 
         let Ok(call) = station::Id::parse(call) else { return };
-        let Some(user) = self.users.get_mut(&(call, frame.node.clone())) else { return };
+        let Some(user) = self.users.get_mut(&(call, frame.node)) else { return };
         if user.name == *name && user.qth == *qth {
             return;
         }
@@ -1213,7 +1209,7 @@ impl Engine {
 
     fn is_duplicate(&mut self, id: &station::Id, text: &str) -> bool {
         let now = Instant::now();
-        let key = (id.clone(), text.chars().take(99).collect::<String>());
+        let key = (*id, text.chars().take(99).collect::<String>());
         let fresh = self
             .dup_cache
             .get(&key)
@@ -1268,12 +1264,12 @@ impl Engine {
 
     fn find_local_user(&self, user_id: UserId) -> Option<&User> {
         let (id, _) = self.local_users.get(&user_id)?;
-        self.users.get(&(id.clone(), self.config.node_id.clone()))
+        self.users.get(&(*id, self.config.node_id))
     }
 
     fn find_local_user_mut(&mut self, user_id: UserId) -> Option<&mut User> {
         let (id, _) = self.local_users.get(&user_id)?;
-        let key = (id.clone(), self.config.node_id.clone());
+        let key = (*id, self.config.node_id);
         self.users.get_mut(&key)
     }
 
@@ -2153,7 +2149,7 @@ mod tests {
         // Add a remote user from this link
         let user_key = at("W1AW", "VK2DOT");
         engine.users.insert(
-            user_key.clone(),
+            user_key,
             User {
                 id: station::Id::parse("W1AW").unwrap(),
                 name: "Hiram".to_string(),

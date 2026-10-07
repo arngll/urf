@@ -43,8 +43,7 @@ impl SessionStore {
     /// Returns the generated session key.
     pub(crate) fn create(&mut self, operator: &station::Callsign, proven: Proven) -> String {
         let key = self.generate_session_key();
-        let session =
-            WebMailSession { call: operator.clone(), proven, last_access: Instant::now() };
+        let session = WebMailSession { call: *operator, proven, last_access: Instant::now() };
         self.sessions.insert(key.clone(), session);
         key
     }
@@ -55,7 +54,7 @@ impl SessionStore {
             return None;
         }
         session.last_access = Instant::now();
-        Some((session.call.clone(), session.proven))
+        Some((session.call, session.proven))
     }
 
     /// Remove all sessions that have exceeded the timeout.

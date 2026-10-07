@@ -211,7 +211,7 @@ impl Handle {
 
     async fn heard_of(&self, node: &station::Id) -> bool {
         let (reply, heard) = oneshot::channel();
-        let asked = Command::HeardOf { node: node.clone(), reply };
+        let asked = Command::HeardOf { node: *node, reply };
         self.cmd_tx.send(asked).await.is_ok() && heard.await == Ok(true)
     }
 
@@ -317,7 +317,7 @@ pub fn spawn_chat_task(
         .links()
         .map(|(link_id, dst)| {
             let (answer_tx, answer_rx) = mpsc::channel(1);
-            ((dst.clone(), answer_tx), (link_id, dst.clone(), answer_rx))
+            ((*dst, answer_tx), (link_id, *dst, answer_rx))
         })
         .unzip();
 
@@ -356,7 +356,7 @@ async fn run_chat_task(
         let task = LinkTask {
             link_id,
             dst,
-            local: local.clone(),
+            local,
             connector: connector.clone(),
             cmd_tx: cmd_tx.clone(),
             cancel: cancel.clone(),
@@ -638,10 +638,7 @@ async fn connect_link(
     dst: &station::Id,
     local: &station::Id,
 ) -> Option<Circuit> {
-    match connector
-        .connect(urf::transport::Endpoint::Netrom { dst: dst.clone(), user: local.clone() })
-        .await
-    {
+    match connector.connect(urf::transport::Endpoint::Netrom { dst: *dst, user: *local }).await {
         Ok(established) => {
             log::info!("Chat link {link_id:?}: connected to {dst}");
             Some(established.circuit)
@@ -733,7 +730,7 @@ fn handle_command(engine: &mut Engine, force_notifiers: &[Arc<Notify>], cmd: Com
                 .iter()
                 .map(|link| {
                     let cfg = &engine.link_config(link.config_index);
-                    LinkInfo { state: link.life, node_id: cfg.id.clone() }
+                    LinkInfo { state: link.life, node_id: cfg.id }
                 })
                 .collect();
             let _ = reply.send(links);
@@ -1001,7 +998,7 @@ mod tests {
                 urf::transport::Endpoint::Netrom { dst, .. } => dst,
                 other => panic!("chat dials NET/ROM circuits, got {other}"),
             };
-            let _ = self.attempt_tx.send(remote.clone()).await;
+            let _ = self.attempt_tx.send(remote).await;
             Err(EngineError::Failed(format!("destination not found: {remote}")))
         }
 

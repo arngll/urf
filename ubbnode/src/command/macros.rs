@@ -407,7 +407,7 @@ command "p*ick" returns="command" help="Pick" {
         let bound = Invocation {
             given: Vec::new(),
             verb: macros.command("sw").unwrap(),
-            params: vec![ids(&[1, 2, 3, 4, 5]), Value::Station(k1abc.clone())],
+            params: vec![ids(&[1, 2, 3, 4, 5]), Value::Station(k1abc)],
             quals: [("DAYS".to_string(), Value::Int(14)), ("MINE".to_string(), Value::Bool(true))]
                 .into_iter()
                 .collect(),

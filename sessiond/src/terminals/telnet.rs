@@ -168,7 +168,7 @@ where
             telnet.write_raw(LOGIN_PROMPT).await?;
             continue;
         };
-        let user = station::Id::from(operator.clone());
+        let user = station::Id::from(operator);
         if srp && srp_login(telnet, auth, &operator).await? {
             return Ok((user, true));
         }
