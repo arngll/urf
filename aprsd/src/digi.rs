@@ -17,15 +17,13 @@ pub struct DigiConfig {
     /// Our callsign for insertion into trace paths.
     pub my_id: String,
     /// Callsigns we respond to as a standard digipeater (exact match).
-    pub standard_aliases: Vec<String>,
+    pub standard_aliases: Vec<urf::types::station::Id>,
     /// Trace-type aliases (e.g., "WIDE") with max N allowed.
     pub trace_aliases: Vec<AprsPathAlias>,
     /// Flood-type aliases (e.g., "TRACE" in some configs) with max N.
     pub flood_aliases: Vec<AprsPathAlias>,
     /// Cross-port digipeating map: source port -> list of dst ports.
     pub cross_port_map: HashMap<String, Vec<String>>,
-    /// Whether to enable cross-port digi.
-    pub cross_port_enabled: bool,
 }
 
 impl Default for DigiConfig {
@@ -36,7 +34,6 @@ impl Default for DigiConfig {
             trace_aliases: vec![AprsPathAlias { call: "WIDE".to_string(), hops: 7 }],
             flood_aliases: Vec::new(),
             cross_port_map: HashMap::new(),
-            cross_port_enabled: false,
         }
     }
 }
@@ -89,7 +86,7 @@ pub fn try_aprs_digi(config: &DigiConfig, path: &[DigiHop], rx_port: &str) -> Di
     let hop_upper = hop.id.to_uppercase();
 
     // Check standard alias (exact match)
-    if config.standard_aliases.iter().any(|a| a.eq_ignore_ascii_case(&hop.id))
+    if urf::types::station::Id::parse(&hop.id).is_ok_and(|id| config.standard_aliases.contains(&id))
         || hop_upper == config.my_id.to_uppercase()
     {
         let mut new_path = path.to_vec();
@@ -165,12 +162,7 @@ fn parse_n_n(hop: &str, alias: &str) -> Option<(u8, u8)> {
 }
 
 fn target_ports(config: &DigiConfig, rx_port: &str) -> Vec<String> {
-    if config.cross_port_enabled
-        && let Some(ports) = config.cross_port_map.get(rx_port)
-    {
-        return ports.clone();
-    }
-    vec![rx_port.to_owned()]
+    config.cross_port_map.get(rx_port).cloned().unwrap_or_else(|| vec![rx_port.to_owned()])
 }
 
 #[cfg(test)]
@@ -180,7 +172,7 @@ mod tests {
     fn default_config() -> DigiConfig {
         DigiConfig {
             my_id: "N0CALL".to_string(),
-            standard_aliases: vec!["RELAY".to_string()],
+            standard_aliases: vec![urf::types::station::Id::parse("RELAY").unwrap()],
             trace_aliases: vec![AprsPathAlias { call: "WIDE".to_string(), hops: 7 }],
             flood_aliases: vec![AprsPathAlias { call: "FLOOD".to_string(), hops: 3 }],
             ..Default::default()
@@ -301,7 +293,6 @@ mod tests {
     #[test]
     fn test_cross_port() {
         let mut config = default_config();
-        config.cross_port_enabled = true;
         config.cross_port_map.insert(
             "vhf0".to_owned(),
             vec!["vhf0".to_owned(), "vhf1".to_owned(), "udp0".to_owned()],

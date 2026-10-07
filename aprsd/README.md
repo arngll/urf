@@ -44,6 +44,8 @@ aprs {
         path "WIDE2-1"
     }
     digipeat {
+        alias "RELAY" "N7LEM-1"
+        cross "vhf" "vhf" "uhf"
         trace "WIDE" hops=7
         flood "TEMP" hops=2
     }
@@ -58,7 +60,10 @@ engine ports it hears and sends on, every port when none are named;
 the database; `position` is needed by `beacon`; `igate.passcode` must
 be the passcode for `id`, and without one the uplink is receive-only;
 `digipeat.trace` and `digipeat.flood` name the aliases digipeated and
-their hop limits.
+their hop limits; `digipeat.alias` names callsigns digipeated by exact
+match; `digipeat.cross` names a port and the ports what is digipeated
+from it goes out on, which leave that port out unless they name it.
+A port with no `cross` entry digipeats onto itself.
 
 ## Building and testing
 

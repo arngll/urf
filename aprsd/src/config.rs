@@ -102,7 +102,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uaprsd-cnu: digipeat aliases and cross-port digipeating come from configuration"]
     fn digipeat_aliases_and_cross_ports_are_configured() {
         let a = aprs(
             r#"digipeat {
@@ -129,7 +128,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uaprsd-cnu: a digipeat alias is a callsign, and a cross entry names its ports once"]
     fn a_bad_digipeat_alias_or_cross_entry_is_refused() {
         assert_eq!(
             aprs(r#"digipeat { alias "TOOLONG1" }"#),
@@ -352,20 +350,20 @@ fn text(block: &kdl::KdlDocument, key: &str) -> Result<Option<String>, ConfigErr
 }
 
 fn positional_strings(block: &kdl::KdlDocument, key: &str) -> Result<Vec<String>, ConfigError> {
-    node(block, key)
-        .map(|n| {
-            n.entries()
-                .iter()
-                .filter(|e| e.name().is_none())
-                .map(|e| {
-                    e.value()
-                        .as_string()
-                        .map(str::to_owned)
-                        .ok_or_else(|| invalid(key, e.value(), "expected a string"))
-                })
-                .collect()
+    node(block, key).map(|n| strings_of(n, key)).unwrap_or_else(|| Ok(Vec::new()))
+}
+
+fn strings_of(n: &kdl::KdlNode, key: &str) -> Result<Vec<String>, ConfigError> {
+    n.entries()
+        .iter()
+        .filter(|e| e.name().is_none())
+        .map(|e| {
+            e.value()
+                .as_string()
+                .map(str::to_owned)
+                .ok_or_else(|| invalid(key, e.value(), "expected a string"))
         })
-        .unwrap_or_else(|| Ok(Vec::new()))
+        .collect()
 }
 
 fn integer(block: &kdl::KdlDocument, key: &str) -> Result<Option<i128>, ConfigError> {
@@ -528,13 +526,55 @@ impl AprsConfig {
                 let aliases = match name {
                     "trace" => &mut digipeat.trace,
                     "flood" => &mut digipeat.flood,
+                    "alias" => {
+                        let calls = strings_of(n, "digipeat alias")?;
+                        if calls.is_empty() {
+                            return Err(invalid(
+                                "digipeat alias",
+                                "",
+                                "expected one or more callsigns",
+                            ));
+                        }
+                        for call in calls {
+                            let id = urf::types::station::Id::parse(&call).map_err(|_| {
+                                invalid(
+                                    "digipeat alias",
+                                    &call,
+                                    "expected a callsign such as RELAY or N7LEM-1",
+                                )
+                            })?;
+                            digipeat.alias.push(id);
+                        }
+                        continue;
+                    }
+                    "cross" => {
+                        let mut ports = strings_of(n, "digipeat cross")?.into_iter();
+                        let from = ports.next().unwrap_or_default();
+                        let to: Vec<String> = ports.collect();
+                        if to.is_empty() {
+                            return Err(invalid(
+                                "digipeat cross",
+                                &from,
+                                "expected the port heard on and the ports to digipeat onto",
+                            ));
+                        }
+                        if digipeat.cross.iter().any(|c| c.from == from) {
+                            return Err(invalid(
+                                "digipeat cross",
+                                &from,
+                                "a port has one cross entry",
+                            ));
+                        }
+                        digipeat.cross.push(AprsCross { from, to });
+                        continue;
+                    }
                     _ => continue,
                 };
                 let call = n
                     .get(0)
                     .and_then(|v| v.as_string())
                     .ok_or_else(|| invalid(name, "", "expected an alias"))?
-                    .to_owned();
+                    .to_ascii_uppercase();
                 let hops = n
                     .get("hops")
                     .ok_or_else(|| ConfigError::Missing(format!("hops= on {name} \"{call}\"")))?;

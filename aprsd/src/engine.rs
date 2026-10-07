@@ -120,10 +120,15 @@ impl Engine {
             gated_path: a.igate.as_ref().map(|igate| igate.path.clone()).unwrap_or_default(),
             digi: crate::digi::DigiConfig {
                 my_id: a.id.clone(),
-                standard_aliases: Vec::new(),
+                standard_aliases: a.digipeat.alias.clone(),
                 trace_aliases: a.digipeat.trace.clone(),
                 flood_aliases: a.digipeat.flood.clone(),
-                ..Default::default()
+                cross_port_map: a
+                    .digipeat
+                    .cross
+                    .iter()
+                    .map(|c| (c.from.clone(), c.to.clone()))
+                    .collect(),
             },
             max_stations: a.max_stations,
         };
@@ -1022,7 +1027,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uaprsd-cnu: digipeat aliases and cross-port digipeating come from configuration"]
     fn a_configured_alias_is_digipeated_onto_the_cross_ports() {
         let station = crate::config::AprsConfig {
             id: "N7LEM-9".into(),
