@@ -8,16 +8,10 @@
 use crate::types::Position;
 
 const EARTH_RADIUS_KM: f64 = 6371.0;
-const KM_PER_MI: f64 = 1.609_344;
 
 /// Calculate great-circle distance between two points in kilometers.
 pub fn distance_km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     haversine(lat1, lon1, lat2, lon2) * EARTH_RADIUS_KM
-}
-
-/// Calculate great-circle distance between two points in miles.
-pub fn distance_mi(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
-    distance_km(lat1, lon1, lat2, lon2) / KM_PER_MI
 }
 
 /// Haversine formula — returns the central angle in radians.
@@ -64,15 +58,6 @@ pub fn to_maidenhead(lat: f64, lon: f64) -> Option<String> {
     maidenhead::longlat_to_grid(lon, lat, 6).ok()
 }
 
-/// Decode a Maidenhead grid locator (4, 6, 8, or 10 chars) to the center of
-/// the grid square as (latitude, longitude).
-///
-/// Returns `None` if the locator is invalid.
-pub fn from_maidenhead(grid: &str) -> Option<(f64, f64)> {
-    let (lon, lat) = maidenhead::grid_to_longlat(grid).ok()?;
-    Some((lat, lon))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,26 +96,7 @@ mod tests {
     }
 
     #[test]
-    fn test_maidenhead_decode_4char() {
-        let (lat, lon) = from_maidenhead("FM18").unwrap();
-        assert!((lat - 38.5).abs() < 1.0);
-        assert!((lon - (-77.0)).abs() < 2.0);
-    }
-
-    #[test]
-    fn test_maidenhead_roundtrip() {
-        let lat = 49.0;
-        let lon = -72.0;
-        let grid = to_maidenhead(lat, lon).unwrap();
-        let (lat2, lon2) = from_maidenhead(&grid).unwrap();
-        // Should be close (within subsquare resolution).
-        assert!((lat - lat2).abs() < 0.1);
-        assert!((lon - lon2).abs() < 0.2);
-    }
-
-    #[test]
     fn test_maidenhead_invalid() {
-        assert!(from_maidenhead("XX").is_none());
         assert!(to_maidenhead(91.0, 0.0).is_none());
     }
 
@@ -143,11 +109,5 @@ mod tests {
             ((there.km * 10.0).round() / 10.0, (there.bearing * 10.0).round() / 10.0),
             (3559.0, 268.1)
         );
-    }
-
-    #[test]
-    fn test_distance_miles() {
-        let d = distance_mi(40.7128, -74.0060, 51.5074, -0.1278);
-        assert!((d - 3461.0).abs() < 30.0);
     }
 }

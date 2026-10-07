@@ -18,7 +18,6 @@ struct QueuedMessage {
     msg_no: String,
     retries: u8,
     next_send: u64,
-    last_sent: u64,
 }
 
 /// Action produced by the message handler.
@@ -65,7 +64,6 @@ impl MessageQueue {
             msg_no: msg_no.clone(),
             retries: 0,
             next_send: now,
-            last_sent: 0,
         });
 
         msg_no
@@ -132,7 +130,6 @@ impl MessageQueue {
                         msg_no: msg.msg_no.clone(),
                     });
                     msg.retries += 1;
-                    msg.last_sent = now;
                     msg.next_send = now + self.retry_interval * msg.retries as u64;
                 }
             }

@@ -140,34 +140,6 @@ pub fn format_wx_position(pos: &Position, symbol_table: u8, report: &WeatherRepo
     )
 }
 
-/// Format a complete weather beacon packet combining position and weather fields.
-///
-/// This is the preferred format for weather beaconing: a complete APRS position
-/// report with weather data appended. The position uses `!` (no messaging, no
-/// timestamp) and the weather symbol `_` as the symbol code.
-///
-/// Format: `!ddmm.mmN/dddmm.mmE_ccc/sss...`
-///
-/// If a timestamp is desired, use format `@DDHHMMz` prefix:
-/// `@DDHHMMzddmm.mmN/dddmm.mmE_ccc/sss...`
-pub fn format_weather_beacon(
-    pos: &Position,
-    symbol_table: u8,
-    report: &WeatherReport,
-    timestamp: Option<(u8, u8, u8)>,
-) -> String {
-    let pos_str = format!(
-        "{}{}",
-        encode_uncompressed(pos, Symbol::new(symbol_table, b'_')),
-        format_wx_fields(report)
-    );
-
-    match timestamp {
-        Some((day, hour, min)) => format!("@{day:02}{hour:02}{min:02}z{pos_str}"),
-        None => format!("!{pos_str}"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,30 +291,5 @@ mod tests {
         };
         let s = format_wx_position(&Position::new(42.0, -72.0), b'/', &report);
         assert_eq!(s, "!4200.00N/07200.00W_180/005t072");
-    }
-
-    #[test]
-    fn format_weather_beacon_no_timestamp() {
-        let report = WeatherReport {
-            wind_dir: Some(270),
-            wind_speed: Some(10),
-            temperature: Some(55),
-            ..Default::default()
-        };
-        let s = format_weather_beacon(&Position::new(42.0, -72.0), b'/', &report, None);
-        assert_eq!(s, "!4200.00N/07200.00W_270/010t055");
-    }
-
-    #[test]
-    fn format_weather_beacon_with_timestamp() {
-        let report = WeatherReport {
-            wind_dir: Some(180),
-            wind_speed: Some(5),
-            temperature: Some(72),
-            ..Default::default()
-        };
-        let s =
-            format_weather_beacon(&Position::new(42.0, -72.0), b'/', &report, Some((15, 12, 30)));
-        assert_eq!(s, "@151230z4200.00N/07200.00W_180/005t072");
     }
 }

@@ -36,11 +36,6 @@ pub fn format_position_beacon(
     info
 }
 
-/// Format a status beacon information field.
-pub fn format_status_beacon(beacon: &AprsBeacon) -> String {
-    format!(">{}", beacon.status)
-}
-
 /// Build a full TNC2 line for APRS-IS.
 ///
 /// Format: `SOURCE>DEST,PATH:info_field`
@@ -160,13 +155,6 @@ mod tests {
         let config = AprsBeacon { symbol: Symbol::new(b'/', b'-'), ..AprsBeacon::default() };
         let info = format_position_beacon(&config, &Position::new(-33.86, 151.21), None);
         assert_eq!(info, "!3351.60S/15112.60E-");
-    }
-
-    #[test]
-    fn test_status_beacon() {
-        let config = AprsBeacon { status: "Operational".to_string(), ..AprsBeacon::default() };
-        let info = format_status_beacon(&config);
-        assert_eq!(info, ">Operational");
     }
 
     #[test]

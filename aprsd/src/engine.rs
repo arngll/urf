@@ -577,11 +577,6 @@ impl Engine {
     pub fn queue_message(&mut self, addressee: &str, text: &str, now: u64) -> String {
         self.messages.queue_message(addressee, text, now)
     }
-
-    /// Get station count.
-    pub fn station_count(&self) -> usize {
-        self.stations.count()
-    }
 }
 
 struct Beaconed {
@@ -707,7 +702,7 @@ mod tests {
         let actions = engine.process_rf_frame("W1AW", "APRS", &[], info, "vhf0", 1000);
         // Should at least try to gate to IS
         assert!(actions.iter().any(|a| matches!(a, Action::SendToIs { .. })));
-        assert_eq!(engine.station_count(), 1);
+        assert_eq!(engine.stations.count(), 1);
     }
 
     #[test]
@@ -781,7 +776,7 @@ mod tests {
         let actions = engine.process_is_packet("W2XX>APRS,TCPIP*:!4200.00N/07200.00W#", 1000);
         // Position packet from IS should not be gated to RF
         assert!(actions.is_empty());
-        assert_eq!(engine.station_count(), 1);
+        assert_eq!(engine.stations.count(), 1);
     }
 
     #[test]
@@ -809,7 +804,7 @@ mod tests {
 
         // First, hear W1AW on RF so it's in the station DB with a port > 0
         engine.process_rf_frame("W1AW", "APRS", &[], b"!4200.00N/07200.00W#", "vhf0", 1000);
-        assert_eq!(engine.station_count(), 1);
+        assert_eq!(engine.stations.count(), 1);
 
         // Now receive a message from IS addressed to W1AW
         let actions = engine.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
