@@ -376,6 +376,46 @@ fn process_byte_backspace() {
 }
 
 #[test]
+#[ignore = "usrv-6so.189.4: a backspace over a multi-byte character underflows its erase"]
+fn a_backspace_erases_the_whole_character_of_a_line_in_utf_8() {
+    let mut buf = "a\u{8a9e}".as_bytes().to_vec();
+    let mut echo = Vec::new();
+    process_byte(&mut buf, 0x08, &mut echo, LineEnding::CrLf);
+    assert_eq!(&buf, b"a");
+    assert_eq!(&echo, b"\x08 \x08\x08 \x08");
+}
+
+#[test]
+fn a_backspace_erases_the_last_byte_of_a_line_not_in_utf_8() {
+    let mut buf = b"\xff\xe1\xaf\xbf".to_vec();
+    let mut echo = Vec::new();
+    process_byte(&mut buf, 0x7F, &mut echo, LineEnding::CrLf);
+    assert_eq!(&buf, b"\xff\xe1\xaf");
+    assert_eq!(&echo, b"\x08 \x08");
+}
+
+#[tokio::test]
+#[ignore = "usrv-6so.189.4: a backspace over a multi-byte character underflows its erase"]
+async fn a_backspace_after_a_multi_byte_character_leaves_the_tty_reading() {
+    let (net, _writes, _mode) = MockNetwork::new();
+    let (mut reader, _writer, feed_tx) = spawn(
+        Config {
+            echo: Some(EchoPolicy::Character),
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+        },
+        net,
+    );
+
+    let typed: &[u8] = b"\x02\x5f\xe1\xaf\xbf\x08\x2a\x03\x00\x00\x00\x09\xff\x03\x02\x5f\xe1\xaf\xbf\x00\x2a\x43\x00\x00\x00\x09\xe7\x08\x00\x2a\x10\x35\xef\xff\x15\xfb\x00\xff\x1c\x1c\x1c\xff\r";
+    feed_tx.send(Bytes::from_static(typed)).await.unwrap();
+    assert_eq!(
+        read_within(&mut reader, 4096).await,
+        Ok(Read::Line(Bytes::from_static(b"\xfb\xff\x1c\x1c\x1c\xff")))
+    );
+}
+
+#[test]
 fn process_byte_ctrl_u() {
     let mut buf = b"hello".to_vec();
     let mut echo = Vec::new();

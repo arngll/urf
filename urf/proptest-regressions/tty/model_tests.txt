@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc ad623ead3481137c31161e99226e409bfaa6913a16ca2e3440f1871b32d28bd9 # shrinks to config = (Raw, None, CrLf), ops = [Feed([]), Read(1)]
+cc 6ab3f5f1bc8850bbc966422ece7f0b8a8ac7433255d1ed61a25c4a25219ccb92 # shrinks to config = (Cooked, None, CrLf), ops = [Unread([195, 169]), Read(5), Unread([8]), Unread([13])]
