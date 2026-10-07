@@ -42,10 +42,10 @@ mod tests {
     }
 
     #[test]
-    fn a_doubled_leading_dot_reads_back_as_one() {
+    fn a_leading_dot_on_a_line_with_more_is_taken_off() {
         assert_eq!(unstuffed("..hidden"), ".hidden");
         assert_eq!(unstuffed("plain"), "plain");
-        assert_eq!(unstuffed(".one"), ".one");
+        assert_eq!(unstuffed(".one"), "one");
         assert_eq!(unstuffed(""), "");
     }
 }
