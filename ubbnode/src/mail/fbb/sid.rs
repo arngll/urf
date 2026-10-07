@@ -66,7 +66,7 @@ impl SidFlags {
             compressed: fbb,
             b1: fbb && partner.is_some_and(|p| p.allow_b1),
             b2: fbb && partner.is_some_and(|p| p.allow_b2),
-            didadit: false,
+            didadit: partner.is_some_and(|p| p.forwarding == Forwarding::Fbb),
         }
     }
 

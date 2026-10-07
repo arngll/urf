@@ -395,10 +395,7 @@ impl AwaitingSid {
     /// Create a new outgoing forward session.
     pub(crate) fn new_outgoing(partner: &ForwardRemoteConfig, tx_queue: Vec<TxEntry>) -> Self {
         Self {
-            our_sid: SidFlags {
-                didadit: partner.forwarding == Forwarding::Fbb,
-                ..SidFlags::offered_to(Some(partner))
-            },
+            our_sid: SidFlags::offered_to(Some(partner)),
             forwarding: partner.forwarding,
             tx_queue: Queue { entries: tx_queue, max_block: partner.max_fbb_block_size },
         }
