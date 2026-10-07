@@ -17,7 +17,7 @@ pub struct ParityCheckMatrix {
     pub num_checks: usize,
     /// Number of variable nodes (columns).
     pub num_vars: usize,
-    /// Row pointer: row_ptr[i]..row_ptr[i+1] indexes into col_idx for check i.
+    /// Row pointer: `row_ptr[i]..row_ptr[i + 1]` indexes into `col_idx` for check i.
     pub row_ptr: Vec<usize>,
     /// Column indices: the variable nodes connected to each check.
     pub col_idx: Vec<usize>,

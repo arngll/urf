@@ -100,7 +100,7 @@ impl Modem for ModemService {
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
 
         let tx_req = TxRequest {
-            payload: inner.payload.into(),
+            payload: inner.payload,
             framing,
             modulation,
             reply: reply_tx,
