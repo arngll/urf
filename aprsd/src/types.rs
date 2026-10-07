@@ -88,7 +88,12 @@ pub struct BadObjectName;
 
 impl ObjectName {
     pub fn parse(text: &str) -> Result<Self, BadObjectName> {
-        Ok(Self(text.to_owned()))
+        let printable = text.bytes().all(|b| (b' '..=b'~').contains(&b));
+        if (1..=9).contains(&text.len()) && printable && !text.ends_with(' ') {
+            Ok(Self(text.to_owned()))
+        } else {
+            Err(BadObjectName)
+        }
     }
 
     pub fn as_str(&self) -> &str {

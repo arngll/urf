@@ -43,6 +43,12 @@ aprs {
         filter "m/50"
         path "WIDE2-1"
     }
+    object "LEMFEST" {
+        position 47.6 -122.3
+        symbol "/" "E"
+        comment "Hamfest, Saturday"
+        interval "10m"
+    }
     digipeat {
         alias "RELAY" "N7LEM-1"
         cross "vhf" "vhf" "uhf"
@@ -63,7 +69,11 @@ be the passcode for `id`, and without one the uplink is receive-only;
 their hop limits; `digipeat.alias` names callsigns digipeated by exact
 match; `digipeat.cross` names a port and the ports what is digipeated
 from it goes out on, which leave that port out unless they name it.
-A port with no `cross` entry digipeats onto itself.
+A port with no `cross` entry digipeats onto itself.  Each `object "NAME"`
+is an APRS object the station beacons, to APRS-IS and on its ports,
+from when it starts and then every `interval` (default `"30m"`): its
+name is 1 to 9 printable characters, and it needs a `position` and a
+`symbol`; `comment` is optional.
 
 ## Building and testing
 

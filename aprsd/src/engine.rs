@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use crate::beacon;
 #[cfg(test)]
 use crate::config::AprsBeacon;
+use crate::config::AprsObject;
 use crate::config::Config;
 use crate::digi::{self, DigiHop, DigiResult};
 use crate::dupe::DupeFilter;
@@ -14,7 +15,7 @@ use crate::gate;
 use crate::message_handler::{MessageAction, MessageQueue};
 use crate::parse;
 use crate::station::StationDb;
-use crate::types::{Payload, Position, Symbol};
+use crate::types::{ObjState, Payload};
 use crate::weather;
 
 /// Time limit for position follow-up gating (40 minutes).
@@ -58,27 +59,6 @@ pub enum Action {
     MessageTimedOut { msg_no: String },
 }
 
-/// An APRS object managed by this station.
-///
-/// Objects are beaconed periodically until killed. The format is:
-/// `;NAME     *DDmm.hhN/DDDmm.hhWCcomment` (alive)
-/// `;NAME     _DDmm.hhN/DDDmm.hhWCcomment` (killed)
-#[derive(Debug, Clone)]
-pub struct Object {
-    /// Object name (up to 9 chars, space-padded).
-    pub name: String,
-    pub pos: Position,
-    pub symbol: Symbol,
-    /// Whether the object is alive (true) or killed (false).
-    pub alive: bool,
-    /// Comment text appended after the position.
-    pub comment: String,
-    /// Beacon interval in seconds.
-    pub interval: u32,
-    /// Last transmission timestamp (unix seconds).
-    pub last_tx: u64,
-}
-
 /// The main APRS engine.
 pub struct Engine {
     config: Config,
@@ -94,7 +74,7 @@ pub struct Engine {
     /// reports are also gated, to the same port.
     last_msg_gated: HashMap<String, (u64, String)>,
     /// Active APRS objects managed by this station.
-    objects: Vec<Object>,
+    objects: Vec<Beaconed>,
     /// Counter for messages gated from IS to RF (for status beacon).
     pub msg_gate_count: u32,
     /// Counter for local stations heard on RF (for status beacon).
@@ -131,6 +111,7 @@ impl Engine {
                     .collect(),
             },
             max_stations: a.max_stations,
+            objects: a.objects.clone(),
         };
         Self::new(aprs_config)
     }
@@ -138,6 +119,11 @@ impl Engine {
     pub fn new(config: Config) -> Self {
         let max_stations = config.max_stations;
         let enabled = !config.id.is_empty();
+        let objects = config
+            .objects
+            .iter()
+            .map(|object| Beaconed { object: object.clone(), next: 0 })
+            .collect();
         Self {
             config,
             stations: StationDb::with_limits(max_stations, crate::station::STATION_AGE_SECS),
@@ -147,7 +133,7 @@ impl Engine {
             next_aging: None,
             enabled,
             last_msg_gated: HashMap::new(),
-            objects: Vec::new(),
+            objects,
             msg_gate_count: 0,
             loc_heard_count: 0,
             next_status: None,
@@ -367,57 +353,16 @@ impl Engine {
         actions
     }
 
-    // === A1: Object TX lifecycle ===
-
-    /// Add or update an APRS object for periodic beaconing.
-    ///
-    /// If an object with the same name already exists, it is updated in place.
-    /// Otherwise a new object is appended with `last_tx = 0` to force immediate
-    /// transmission.
-    pub fn add_object(&mut self, mut obj: Object) {
-        if let Some(existing) = self.objects.iter_mut().find(|o| o.name == obj.name) {
-            existing.pos = obj.pos;
-            existing.symbol = obj.symbol;
-            existing.comment = obj.comment.clone();
-            existing.interval = obj.interval;
-            existing.alive = true;
-            existing.last_tx = 0;
-        } else {
-            obj.last_tx = 0;
-            obj.alive = true;
-            self.objects.push(obj);
-        }
-    }
-
-    /// Kill an existing APRS object. It will be transmitted once as killed
-    /// and then removed on the next aging cycle.
+    /// Kill an existing APRS object. It is transmitted once as killed
+    /// and removed.
     pub fn kill_object(&mut self, name: &str, now: u64) -> Option<Vec<Action>> {
-        let _ = now;
-        if let Some(obj) = self.objects.iter_mut().find(|o| o.name == name) {
-            obj.alive = false;
-            obj.last_tx = 0; // Force immediate transmission of the kill.
+        let at = self.objects.iter().position(|b| b.object.name.as_str() == name)?;
+        let Beaconed { object, .. } = self.objects.remove(at);
+        let mut actions = Vec::new();
+        if !self.config.rx_only {
+            self.announce(&mut actions, object_report(&object, ObjState::Killed, now));
         }
-        None
-    }
-
-    /// Format an APRS object packet info field.
-    ///
-    /// Format: `;NAME     *DDmm.hhN/DDDmm.hhWCcomment` (alive)
-    ///         `;NAME     _DDmm.hhN/DDDmm.hhWCcomment` (killed)
-    pub fn format_object_packet(obj: &Object) -> String {
-        let state_char = if obj.alive { '*' } else { '_' };
-        format!(
-            ";{:<9}{}{}{}",
-            obj.name,
-            state_char,
-            crate::parse::position::encode_uncompressed(&obj.pos, obj.symbol),
-            obj.comment,
-        )
-    }
-
-    /// Return a reference to the active objects.
-    pub fn objects(&self) -> &[Object] {
-        &self.objects
+        Some(actions)
     }
 
     // === A3: Query response handling ===
@@ -458,6 +403,13 @@ impl Engine {
         self.config.ports.is_empty() || self.config.ports.iter().any(|p| p == port)
     }
 
+    fn announce(&self, actions: &mut Vec<Action>, info: String) {
+        let path = self.config.beacon.as_ref().map(|b| b.path.as_slice()).unwrap_or(&[]);
+        let is_line = beacon::format_tnc2_line(&self.config.id, &self.config.dst, path, &info);
+        actions.push(Action::SendToIs { line: is_line });
+        self.transmit_on_all_ports(actions, info.into_bytes());
+    }
+
     /// Transmit data on all configured APRS ports (shared helper).
     fn transmit_on_all_ports(&self, actions: &mut Vec<Action>, info: Vec<u8>) {
         for port in &self.config.ports {
@@ -476,12 +428,7 @@ impl Engine {
             match ma {
                 MessageAction::SendMessage { addressee, text, msg_no } => {
                     let info = format!(":{}:{}{{{}", pad_addressee(&addressee), text, msg_no);
-                    let path =
-                        self.config.beacon.as_ref().map(|b| b.path.as_slice()).unwrap_or(&[]);
-                    let is_line =
-                        beacon::format_tnc2_line(&self.config.id, &self.config.dst, path, &info);
-                    actions.push(Action::SendToIs { line: is_line });
-                    self.transmit_on_all_ports(&mut actions, info.into_bytes());
+                    self.announce(&mut actions, info);
                 }
                 MessageAction::Delivered { msg_no } => {
                     actions.push(Action::MessageDelivered { msg_no });
@@ -497,31 +444,21 @@ impl Engine {
             && !self.config.rx_only
             && due(&mut self.next_beacon, now, beacon.interval.as_secs())
         {
-            let info = beacon::format_position_beacon(beacon);
-            let is_line =
-                beacon::format_tnc2_line(&self.config.id, &self.config.dst, &beacon.path, &info);
-            actions.push(Action::SendToIs { line: is_line });
-            self.transmit_on_all_ports(&mut actions, info.into_bytes());
+            self.announce(&mut actions, beacon::format_position_beacon(beacon));
         }
 
-        // Object beaconing (A1)
-        for obj in &mut self.objects {
-            if obj.interval > 0 && now.saturating_sub(obj.last_tx) >= obj.interval as u64 {
-                obj.last_tx = now;
+        if !self.config.rx_only {
+            let mut due_now = Vec::new();
+            for beaconed in &mut self.objects {
+                if now >= beaconed.next {
+                    beaconed.next = now + beaconed.object.interval.as_secs();
+                    due_now.push(object_report(&beaconed.object, ObjState::Live, now));
+                }
+            }
+            for info in due_now {
+                self.announce(&mut actions, info);
             }
         }
-        // Collect packets for objects that need transmitting (separate loop to avoid borrow issues).
-        let obj_packets: Vec<String> = self
-            .objects
-            .iter()
-            .filter(|o| o.last_tx == now)
-            .map(Self::format_object_packet)
-            .collect();
-        for pkt in obj_packets {
-            self.transmit_on_all_ports(&mut actions, pkt.into_bytes());
-        }
-        // Remove killed objects that have been transmitted.
-        self.objects.retain(|o| o.alive || o.last_tx == 0);
 
         // IGate status beacon (A7) — emitted hourly.
         if !self.config.rx_only && due(&mut self.next_status, now, STATUS_BEACON_INTERVAL) {
@@ -553,6 +490,37 @@ impl Engine {
     pub fn station_count(&self) -> usize {
         self.stations.count()
     }
+}
+
+struct Beaconed {
+    object: AprsObject,
+    next: u64,
+}
+
+/// Format an APRS object packet info field.
+///
+/// Format: `;NAME     *DDHHMMzDDmm.hhN/DDDmm.hhWCcomment` (alive)
+///         `;NAME     _DDHHMMzDDmm.hhN/DDDmm.hhWCcomment` (killed)
+fn object_report(object: &AprsObject, state: ObjState, now: u64) -> String {
+    format!(
+        ";{:<9}{}{}{}{}",
+        object.name.as_str(),
+        match state {
+            ObjState::Live => '*',
+            ObjState::Killed => '_',
+        },
+        zulu(now),
+        crate::parse::position::encode_uncompressed(&object.position, object.symbol),
+        object.comment,
+    )
+}
+
+fn zulu(now: u64) -> String {
+    i64::try_from(now)
+        .ok()
+        .and_then(|secs| jiff::Timestamp::from_second(secs).ok())
+        .map(|at| at.strftime("%d%H%Mz").to_string())
+        .unwrap_or_default()
 }
 
 /// Check whether an APRS info field is a position report.
@@ -594,6 +562,7 @@ fn parse_tnc2_line(line: &str) -> Option<(String, String, Vec<String>, String)> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::{Position, Symbol};
     use std::time::Duration;
 
     fn test_config() -> Config {
@@ -849,77 +818,6 @@ mod tests {
         );
     }
 
-    // === A1: Object TX tests ===
-
-    #[test]
-    fn test_format_object_packet_alive() {
-        let obj = Object {
-            name: "TestObj".to_string(),
-            pos: Position::new(49.05833, -72.02917),
-            symbol: Symbol::new(b'/', b'-'),
-            alive: true,
-            comment: "Test comment".to_string(),
-            interval: 600,
-            last_tx: 0,
-        };
-        let pkt = Engine::format_object_packet(&obj);
-        assert_eq!(pkt, ";TestObj  *4903.50N/07201.75W-Test comment");
-    }
-
-    #[test]
-    fn test_format_object_packet_killed() {
-        let obj = Object {
-            name: "TestObj".to_string(),
-            pos: Position::new(42.0, -72.0),
-            symbol: Symbol::new(b'/', b'-'),
-            alive: false,
-            comment: "Gone".to_string(),
-            interval: 600,
-            last_tx: 0,
-        };
-        let pkt = Engine::format_object_packet(&obj);
-        assert_eq!(pkt, ";TestObj  _4200.00N/07200.00W-Gone");
-    }
-
-    fn make_object(name: &str, interval: u32) -> Object {
-        Object {
-            name: name.to_string(),
-            pos: Position::new(42.0, -72.0),
-            symbol: Symbol::new(b'/', b'-'),
-            alive: true,
-            comment: "Test".to_string(),
-            interval,
-            last_tx: 0,
-        }
-    }
-
-    #[test]
-    fn test_add_and_kill_object() {
-        let config = test_config();
-        let mut engine = Engine::new(config);
-        engine.add_object(make_object("MyObj", 300));
-        assert_eq!(engine.objects().len(), 1);
-        assert!(engine.objects()[0].alive);
-
-        engine.kill_object("MyObj", 0);
-        assert!(!engine.objects()[0].alive);
-    }
-
-    #[test]
-    fn test_object_beaconing_in_tick() {
-        let config = test_config();
-        let mut engine = Engine::new(config);
-        engine.add_object(make_object("Beacon", 10));
-
-        // First tick at t=100: object has last_tx=0, interval=10, so 100-0 >= 10
-        let actions = engine.tick(100);
-        assert!(
-            actions.iter().any(|a| matches!(a, Action::TransmitRf { .. })),
-            "Expected object to be transmitted, got: {:?}",
-            actions,
-        );
-    }
-
     // === A3: Query response tests ===
 
     #[test]
@@ -1104,7 +1002,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uaprsd-9g8: APRS objects come from configuration and are beaconed until killed"]
     fn a_configured_object_is_beaconed_from_the_first_tick_every_interval() {
         let mut engine = with_an_object(false);
         assert_eq!(
@@ -1125,7 +1022,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uaprsd-9g8: a killed object is sent once as killed and dropped"]
     fn a_killed_object_is_sent_once_as_killed_and_beaconed_no_more() {
         let mut engine = with_an_object(false);
         engine.tick(T);
@@ -1142,7 +1038,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uaprsd-9g8: a receive-only station sends no object"]
     fn a_receive_only_station_sends_no_object() {
         let mut engine = with_an_object(true);
         assert_eq!(said(engine.tick(T)), Vec::<String>::new());

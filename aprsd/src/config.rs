@@ -21,6 +21,7 @@ pub struct Config {
     pub digi: DigiConfig,
     /// Maximum stations in the database.
     pub max_stations: usize,
+    pub objects: Vec<AprsObject>,
 }
 
 impl Default for Config {
@@ -34,6 +35,7 @@ impl Default for Config {
             gated_path: Vec::new(),
             digi: DigiConfig::default(),
             max_stations: 5000,
+            objects: Vec::new(),
         }
     }
 }
@@ -172,7 +174,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uaprsd-9g8: APRS objects come from configuration"]
     fn objects_are_configured() {
         let a = aprs(
             r#"object "LEMFEST" {
@@ -209,7 +210,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uaprsd-9g8: an object is named once, has a position and a symbol, and comes round"]
     fn a_bad_object_is_refused() {
         let body = r#"position 47.6 -122.3; symbol "/" "E""#;
         assert_eq!(
@@ -248,7 +248,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uaprsd-9g8: an object's name is 1 to 9 printable characters"]
     fn an_object_name_is_one_to_nine_printable_characters() {
         use crate::types::{BadObjectName, ObjectName};
         assert_eq!(
@@ -538,26 +537,75 @@ fn symbol_char(key: &str, value: &kdl::KdlValue) -> Result<u8, ConfigError> {
     }
 }
 
+fn position(block: &kdl::KdlDocument) -> Result<Option<Position>, ConfigError> {
+    let Some(n) = node(block, "position") else {
+        return Ok(None);
+    };
+    let mut numbers = n.entries().iter().filter(|e| e.name().is_none()).map(|e| {
+        e.value()
+            .as_float()
+            .or_else(|| e.value().as_integer().map(|i| i as f64))
+            .ok_or_else(|| invalid("position", e.value(), "expected a number"))
+    });
+    match (numbers.next().transpose()?, numbers.next().transpose()?) {
+        (Some(lat), Some(lon)) => Ok(Some(Position::new(lat, lon))),
+        _ => Err(invalid("position", "", "expected a latitude and a longitude")),
+    }
+}
+
+fn symbol(block: &kdl::KdlDocument) -> Result<Option<Symbol>, ConfigError> {
+    let Some(n) = node(block, "symbol") else {
+        return Ok(None);
+    };
+    match (n.get(0), n.get(1)) {
+        (Some(table), Some(code)) => {
+            Ok(Some(Symbol::new(symbol_char("symbol", table)?, symbol_char("symbol", code)?)))
+        }
+        _ => Err(invalid("symbol", "", "expected a table and a code")),
+    }
+}
+
+fn objects(block: &kdl::KdlDocument) -> Result<Vec<AprsObject>, ConfigError> {
+    let mut objects: Vec<AprsObject> = Vec::new();
+    let empty = kdl::KdlDocument::new();
+    for n in block.nodes().iter().filter(|n| n.name().value() == "object") {
+        let given = n
+            .get(0)
+            .and_then(|v| v.as_string())
+            .ok_or_else(|| invalid("object", "", "expected a name"))?;
+        let name = crate::types::ObjectName::parse(given)
+            .map_err(|e| invalid("object", given, e.to_string()))?;
+        if objects.iter().any(|o| o.name == name) {
+            return Err(invalid("object", given, "an object is named once"));
+        }
+        let d = n.children().unwrap_or(&empty);
+        let missing = |key: &str| ConfigError::Missing(format!("aprs.object \"{given}\" {key}"));
+        let interval = match duration(d, "interval")? {
+            None => std::time::Duration::from_secs(1800),
+            Some(interval) if interval.is_zero() => {
+                return Err(invalid(
+                    "object interval",
+                    "0",
+                    "an interval of zero never comes round: leave the object out to send none",
+                ));
+            }
+            Some(interval) => interval,
+        };
+        objects.push(AprsObject {
+            name,
+            position: position(d)?.ok_or_else(|| missing("position"))?,
+            symbol: symbol(d)?.ok_or_else(|| missing("symbol"))?,
+            comment: text(d, "comment")?.unwrap_or_default(),
+            interval,
+        });
+    }
+    Ok(objects)
+}
+
 impl AprsConfig {
     fn parse(block: &kdl::KdlDocument) -> Result<Self, ConfigError> {
         let id = text(block, "id")?.ok_or_else(|| ConfigError::Missing("aprs.id".into()))?;
-        let position = match node(block, "position") {
-            None => None,
-            Some(n) => {
-                let mut numbers = n.entries().iter().filter(|e| e.name().is_none()).map(|e| {
-                    e.value()
-                        .as_float()
-                        .or_else(|| e.value().as_integer().map(|i| i as f64))
-                        .ok_or_else(|| invalid("position", e.value(), "expected a number"))
-                });
-                match (numbers.next().transpose()?, numbers.next().transpose()?) {
-                    (Some(lat), Some(lon)) => Some(Position::new(lat, lon)),
-                    _ => {
-                        return Err(invalid("position", "", "expected a latitude and a longitude"));
-                    }
-                }
-            }
-        };
+        let position = position(block)?;
         let beacon = match node(block, "beacon").and_then(|n| n.children()) {
             None => None,
             Some(d) => {
@@ -705,7 +753,7 @@ impl AprsConfig {
             beacon,
             igate,
             digipeat,
-            objects: Vec::new(),
+            objects: objects(block)?,
         })
     }
 }
