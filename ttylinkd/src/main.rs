@@ -118,7 +118,7 @@ async fn operator_terminals(
                 }
             };
             log::info!("operator {who} logged in from {from}");
-            operator_session(read, write, operators, who).await;
+            operator_session(read, write, operators, who, from).await;
         });
     }
 }
@@ -128,6 +128,7 @@ async fn operator_session<R, W>(
     mut write: W,
     operators: Operators,
     who: station::Callsign,
+    from: std::net::SocketAddr,
 ) where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
     W: tokio::io::AsyncWrite + Unpin + Send + 'static,
@@ -139,7 +140,7 @@ async fn operator_session<R, W>(
         let _ = write.write_all(b"ttylinkd: the station is shutting down.\r\n").await;
         return;
     };
-    log::info!("operator {who} ({id}) attached a terminal");
+    log::info!("operator {who} ({id}) attached a terminal from {from}");
     let _ = write.write_all(format!("ttylinkd: {who}, waiting for a call.\r\n").as_bytes()).await;
 
     let writing = tokio::spawn(async move {
@@ -401,7 +402,13 @@ talk {
         let (mut terminal, shack) = tokio::io::duplex(4096);
         let (read, write) = tokio::io::split(shack);
         let who = station::Callsign::new("KZ2X").unwrap();
-        tokio::spawn(operator_session(read, write, operators.clone(), who));
+        tokio::spawn(operator_session(
+            read,
+            write,
+            operators.clone(),
+            who,
+            ([127, 0, 0, 1], 0).into(),
+        ));
         let mut at_terminal = Vec::new();
         read_until(&mut terminal, &mut at_terminal, b"waiting for a call.\r\n").await;
 
