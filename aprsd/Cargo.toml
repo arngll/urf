@@ -6,6 +6,9 @@ rust-version = "1.88"
 license = "ISC"
 description = "An APRS daemon: digipeater, IGate, beacons and messaging on ukza's session interface, serving its station database to noded"
 
+[package.metadata.cargo-machete]
+ignored = ["prost", "tonic-prost"]
+
 [dependencies]
 anyhow = "1"
 backoff = { version = "0.4", default-features = false }
