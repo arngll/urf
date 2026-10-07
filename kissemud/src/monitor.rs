@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use protocol::ax25::{self, ControlField};
+use protocol::ax25::{self, ControlField, UnnumberedKind};
 use protocol::station;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,15 +14,30 @@ pub(crate) struct Frame {
 }
 
 impl Frame {
-    pub(crate) fn decode(_raw: &[u8]) -> Result<Self, ax25::Error> {
-        todo!()
+    pub(crate) fn decode(raw: &[u8]) -> Result<Self, ax25::Error> {
+        let frame = ax25::Frame::parse(raw)?;
+        Ok(Self {
+            src: *frame.src_id(),
+            dst: *frame.dst_id(),
+            via: frame.path().hops().collect(),
+            control: *frame.control(),
+            pid: frame.pid().map(ax25::Pid::to_byte),
+            info: frame.info().to_vec(),
+        })
+    }
+
+    pub(crate) fn carries_information(&self) -> bool {
+        matches!(
+            self.control,
+            ControlField::I { .. } | ControlField::U { kind: UnnumberedKind::Ui, .. }
+        )
     }
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use protocol::ax25::{Pid, Poll, Seq, UnnumberedKind};
+    use protocol::ax25::{Pid, Poll, Seq};
 
     pub(crate) fn id(s: &str) -> station::Id {
         station::Id::try_from(s).unwrap()
@@ -55,7 +70,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    #[ignore = "utncemud-k02: a monitored frame is decoded from the bytes the engine reports"]
     fn a_monitored_frame_is_decoded_from_its_bytes() {
         let frame =
             Frame::decode(&ui("W1AW", "APRS", &[("RELAY", true), ("WIDE2-1", false)], b"hi"))

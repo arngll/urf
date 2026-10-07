@@ -80,7 +80,6 @@ pub enum Action {
         data: Vec<u8>,
     },
     AnswerAs(station::Id),
-    #[cfg_attr(not(test), expect(dead_code))]
     Monitor(bool),
     Unproto {
         src: station::Id,
@@ -235,6 +234,7 @@ impl Session {
             "CONNECT" | "C" => return self.cmd_connect(args),
             "MYCALL" | "MY" => return self.cmd_mycall(args),
             "DISCONNECT" | "D" => return self.cmd_disconnect(),
+            "MONITOR" | "MON" => return self.cmd_monitor(args),
             "CONVERS" | "CONV" | "K" => {
                 self.mode = Mode::Converse;
                 return Vec::new();
@@ -248,7 +248,6 @@ impl Session {
 
         // Commands that return a response string followed by the prompt
         let response = match cmd.as_str() {
-            "MONITOR" | "MON" => self.cmd_monitor(args),
             "ECHO" => self.cmd_echo(args),
             "PACLEN" => self.cmd_paclen(args),
             "UNPROTO" => self.cmd_unproto(args),
@@ -329,13 +328,14 @@ impl Session {
         Some((stream as u8, vec![Action::Output(said.into_bytes())]))
     }
 
-    fn cmd_monitor(&mut self, args: &str) -> String {
+    fn cmd_monitor(&mut self, args: &str) -> Vec<Action> {
+        let prompt = Action::Output(b"cmd: ".to_vec());
         if args.is_empty() {
             let state = if self.monitor { "ON" } else { "OFF" };
-            format!("MONITOR {state}\r\n")
+            vec![Action::Output(format!("MONITOR {state}\r\n").into_bytes()), prompt]
         } else {
             self.monitor = args.eq_ignore_ascii_case("ON") || args == "1";
-            String::new()
+            vec![Action::Monitor(self.monitor), prompt]
         }
     }
 
@@ -453,14 +453,30 @@ impl Session {
         vec![Action::Output(format!("*** DATA LOST from {call}\r\n").into_bytes())]
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
-    pub fn on_monitored(&mut self, _frame: &monitor::Frame) -> Vec<Action> {
-        Vec::new()
+    pub fn on_monitored(&mut self, frame: &monitor::Frame) -> Vec<Action> {
+        if !self.monitor || !frame.carries_information() {
+            return Vec::new();
+        }
+        let mut header = format!("{}>{}", frame.src, frame.dst);
+        let last = frame.via.iter().rposition(|&(_, repeated)| repeated);
+        for (n, (hop, _)) in frame.via.iter().enumerate() {
+            header.push(',');
+            header.push_str(&hop.to_string());
+            if last == Some(n) {
+                header.push('*');
+            }
+        }
+        header.push(':');
+        let mut line = header.into_bytes();
+        let info = &frame.info;
+        let end = info.iter().rposition(|&b| b != b'\r' && b != b'\n').map_or(0, |n| n + 1);
+        line.extend_from_slice(&info[..end]);
+        line.extend_from_slice(b"\r\n");
+        vec![Action::Output(line)]
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
-    pub fn on_monitor_failed(&mut self, _why: &str) -> Vec<Action> {
-        Vec::new()
+    pub fn on_monitor_failed(&mut self, why: &str) -> Vec<Action> {
+        vec![Action::Output(format!("*** MONITOR FAILED: {why}\r\n").into_bytes())]
     }
 
     pub fn on_unproto_failed(&mut self, why: &str) -> Vec<Action> {
@@ -774,7 +790,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "utncemud-k02: MONITOR subscribes to frames heard and prints I and UI frames in TNC2 monitor format"]
     fn monitor_prints_information_frames_in_tnc2_format() {
         use crate::monitor::tests::{i, sabm, ui};
         let mut s = make_session();

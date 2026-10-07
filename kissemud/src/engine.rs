@@ -207,6 +207,20 @@ pub(crate) async fn send_ui(
     Ok(())
 }
 
+pub(crate) async fn monitor(
+    client: &mut PacketClient<Channel>,
+    port: Option<&str>,
+) -> Result<tonic::Streaming<packet_api::Event>, Error> {
+    let request = packet_api::MonitorRequest {
+        heard: false,
+        frames: true,
+        ports: port.into_iter().map(str::to_owned).collect(),
+        protocols: Vec::new(),
+        stations: Vec::new(),
+    };
+    Ok(client.monitor(request).await?.into_inner())
+}
+
 /// The first message on a circuit's stream says whether there is a
 /// circuit; after it, a task turns the rest into events.
 async fn established(

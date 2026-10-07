@@ -22,10 +22,12 @@ use tracing::{debug, error, info, trace};
 
 use crate::config::Port;
 use crate::engine::{self, Circuit, Event, Uplink};
+use crate::monitor;
 use crate::pty::{PtyConfig, open_pty};
 use crate::tnc2::{Action, Session};
 
 const NO_PROGRAM_POLL: Duration = Duration::from_millis(200);
+const QUEUE: usize = 64;
 
 /// Start the TNC emulator for a given configuration.
 ///
@@ -113,6 +115,7 @@ async fn tnc_emu_loop(
     let pty = AsyncFd::with_interest(master, Interest::READABLE | Interest::WRITABLE)?;
     let mut client = engine::dial(&engine).await?;
     let (arriving, mut arrivals) = mpsc::channel(4);
+    let (hearing, mut heard) = mpsc::channel(QUEUE);
     let port = config.port.as_deref();
     let answering = match answer_as(&mut client, &engine, port, &config.id, arriving.clone()).await
     {
@@ -130,6 +133,8 @@ async fn tnc_emu_loop(
         client,
         arriving,
         answering,
+        hearing,
+        monitoring: None,
         my_id: config.id,
         uplinks: HashMap::new(),
         events: StreamMap::new(),
@@ -182,6 +187,16 @@ async fn tnc_emu_loop(
                 }
             }
 
+            Some(raw) = heard.recv() => {
+                match monitor::Frame::decode(&raw) {
+                    Ok(frame) => {
+                        let actions = emulator.session.on_monitored(&frame);
+                        emulator.dispatch(actions).await?;
+                    }
+                    Err(e) => debug!("TNC emulator: a monitored frame it cannot read: {e}"),
+                }
+            }
+
             Some((stream, event)) = emulator.events.next(), if !emulator.events.is_empty() => {
                 let actions = match event {
                     Event::Data(data) => emulator.session.on_data_received(stream, &data),
@@ -216,6 +231,8 @@ struct Emulator {
     client: PacketClient<Channel>,
     arriving: mpsc::Sender<Circuit>,
     answering: Option<Answering>,
+    hearing: mpsc::Sender<Vec<u8>>,
+    monitoring: Option<tokio::task::JoinHandle<()>>,
     my_id: station::Id,
     uplinks: HashMap<u8, Uplink>,
     events: StreamMap<u8, ReceiverStream<Event>>,
@@ -244,6 +261,36 @@ impl Emulator {
                 None
             }
         };
+    }
+
+    async fn monitor(&mut self) -> Result<(), Error> {
+        if self.monitoring.as_ref().is_some_and(|monitoring| !monitoring.is_finished()) {
+            return Ok(());
+        }
+        let mut frames = match engine::monitor(&mut self.client, self.port.as_deref()).await {
+            Ok(frames) => frames,
+            Err(e) => {
+                let actions = self.session.on_monitor_failed(&e.to_string());
+                return Box::pin(self.dispatch(actions)).await;
+            }
+        };
+        let hearing = self.hearing.clone();
+        self.monitoring = Some(tokio::spawn(async move {
+            loop {
+                match frames.message().await {
+                    Ok(Some(packet_api::Event {
+                        event: Some(packet_api::event::Event::Frame(f)),
+                    })) => {
+                        if hearing.send(f.frame).await.is_err() {
+                            break;
+                        }
+                    }
+                    Ok(Some(_)) => {}
+                    Ok(None) | Err(_) => break,
+                }
+            }
+        }));
+        Ok(())
     }
 
     fn take(&mut self, stream: u8, circuit: Circuit) {
@@ -284,7 +331,12 @@ impl Emulator {
                     }
                 }
                 Action::AnswerAs(id) => self.answer_as(&id).await,
-                Action::Monitor(_) => {}
+                Action::Monitor(true) => self.monitor().await?,
+                Action::Monitor(false) => {
+                    if let Some(monitoring) = self.monitoring.take() {
+                        monitoring.abort();
+                    }
+                }
                 Action::Unproto { src, path, data } => {
                     let port = self.port.as_deref();
                     if let Err(e) =
