@@ -3,18 +3,29 @@
 //! The domain's types: who a station is, where it is, how it is
 //! addressed on each protocol, and the words a BBS message is made of.
 
+#[cfg(feature = "full")]
 pub mod abtp;
 pub mod arngll;
+#[cfg(feature = "full")]
 pub mod config;
+#[cfg(feature = "full")]
 pub mod crypto;
+#[cfg(feature = "full")]
 pub mod duration;
+#[cfg(feature = "full")]
 pub mod email;
+#[cfg(feature = "full")]
 pub mod geo;
+#[cfg(feature = "full")]
 pub mod ha;
+#[cfg(feature = "full")]
 pub mod keys;
+#[cfg(feature = "full")]
 pub mod message;
 pub mod netrom;
+#[cfg(feature = "full")]
 pub mod port;
 pub mod rose;
 pub mod station;
+#[cfg(feature = "full")]
 pub mod time;

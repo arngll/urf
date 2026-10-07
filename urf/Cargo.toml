@@ -7,55 +7,96 @@ rust-version.workspace = true
 description = "What every urf program shares: domain types, configuration, circuits, the engine attachment, the TTY, identity, stores and plumbing"
 
 [features]
+default = ["full"]
+full = [
+    "dep:anyhow",
+    "dep:argon2",
+    "dep:async-trait",
+    "dep:bitflags",
+    "dep:bytes",
+    "dep:futures-util",
+    "dep:http",
+    "dep:hyper-util",
+    "dep:jiff",
+    "dep:kdl",
+    "dep:keshvar",
+    "dep:lexopt",
+    "dep:log",
+    "dep:opentelemetry",
+    "dep:opentelemetry-appender-tracing",
+    "dep:opentelemetry-otlp",
+    "dep:opentelemetry_sdk",
+    "dep:packet-api",
+    "dep:rand",
+    "dep:rcgen",
+    "dep:rusqlite",
+    "dep:rustls",
+    "dep:rustls-pki-types",
+    "dep:serde_json",
+    "dep:sha2",
+    "dep:slotmap",
+    "dep:srp",
+    "dep:strsim",
+    "dep:tokio",
+    "dep:tokio-rustls",
+    "dep:tokio-util",
+    "dep:tonic",
+    "dep:tower",
+    "dep:tracing",
+    "dep:tracing-log",
+    "dep:tracing-opentelemetry",
+    "dep:tracing-subscriber",
+    "dep:unicode-width",
+]
 # Fixtures for other crates' tests.
-test-util = []
+test-util = ["full"]
 
 [dependencies]
-anyhow.workspace = true
-argon2.workspace = true
-async-trait.workspace = true
-bitflags.workspace = true
-bytes.workspace = true
-futures-util.workspace = true
-http.workspace = true
-hyper-util.workspace = true
-jiff.workspace = true
-kdl.workspace = true
-keshvar.workspace = true
-lexopt.workspace = true
-log.workspace = true
+anyhow = { workspace = true, optional = true }
+argon2 = { workspace = true, optional = true }
+async-trait = { workspace = true, optional = true }
+bitflags = { workspace = true, optional = true }
+bytes = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
+http = { workspace = true, optional = true }
+hyper-util = { workspace = true, optional = true }
+jiff = { workspace = true, optional = true }
+kdl = { workspace = true, optional = true }
+keshvar = { workspace = true, optional = true }
+lexopt = { workspace = true, optional = true }
+log = { workspace = true, optional = true }
 num_enum.workspace = true
-opentelemetry.workspace = true
-opentelemetry-appender-tracing.workspace = true
-opentelemetry-otlp.workspace = true
-opentelemetry_sdk.workspace = true
-packet-api.workspace = true
-rand.workspace = true
-rcgen.workspace = true
-rusqlite.workspace = true
-rustls.workspace = true
-rustls-pki-types.workspace = true
+opentelemetry = { workspace = true, optional = true }
+opentelemetry-appender-tracing = { workspace = true, optional = true }
+opentelemetry-otlp = { workspace = true, optional = true }
+opentelemetry_sdk = { workspace = true, optional = true }
+packet-api = { workspace = true, optional = true }
+rand = { workspace = true, optional = true }
+rcgen = { workspace = true, optional = true }
+rusqlite = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+rustls-pki-types = { workspace = true, optional = true }
 serde.workspace = true
-serde_json.workspace = true
-sha2.workspace = true
-slotmap.workspace = true
-srp.workspace = true
-strsim.workspace = true
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+slotmap = { workspace = true, optional = true }
+srp = { workspace = true, optional = true }
+strsim = { workspace = true, optional = true }
 strum.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
-tokio-rustls.workspace = true
-tokio-util.workspace = true
-tonic.workspace = true
-tower.workspace = true
-tracing.workspace = true
-tracing-log.workspace = true
-tracing-opentelemetry.workspace = true
-tracing-subscriber.workspace = true
-unicode-width.workspace = true
+tokio = { workspace = true, optional = true }
+tokio-rustls = { workspace = true, optional = true }
+tokio-util = { workspace = true, optional = true }
+tonic = { workspace = true, optional = true }
+tower = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+tracing-log = { workspace = true, optional = true }
+tracing-opentelemetry = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, optional = true }
+unicode-width = { workspace = true, optional = true }
 winnow.workspace = true
-
 [dev-dependencies]
+serde_json.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

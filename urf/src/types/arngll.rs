@@ -30,7 +30,7 @@ pub enum Error {
 pub struct Address(String);
 
 impl Address {
-    pub(crate) fn parse(s: &str) -> Result<Self, Error> {
+    pub fn parse(s: &str) -> Result<Self, Error> {
         let folded = s.to_ascii_uppercase();
         if folded.is_empty() {
             return Err(Error::Empty);

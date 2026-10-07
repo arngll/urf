@@ -6,6 +6,7 @@
 //! configuration.  NODES broadcast parsing/encoding lives in the
 //! protocol engine (ukza), not here.
 
+#[cfg(feature = "full")]
 use crate::types::{netrom::Alias, port, station};
 
 /// NET/ROM route quality (1–255).
@@ -33,7 +34,7 @@ impl Quality {
     }
 
     /// Get the raw `u8` value (always 1–255).
-    pub(crate) const fn get(self) -> u8 {
+    pub const fn get(self) -> u8 {
         self.0.get()
     }
 }
@@ -50,6 +51,7 @@ impl std::fmt::Display for Quality {
     }
 }
 
+#[cfg(feature = "full")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Destination {
     pub station: station::Id,
@@ -66,6 +68,7 @@ pub enum Word {
     Inp3 { hops: u8, rtt: std::time::Duration },
 }
 
+#[cfg(feature = "full")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Neighbor {
     pub station: station::Id,
@@ -74,6 +77,7 @@ pub struct Neighbor {
     pub locked: bool,
 }
 
+#[cfg(feature = "full")]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Tables {
     pub destinations: Vec<Destination>,

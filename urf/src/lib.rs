@@ -20,24 +20,41 @@
 
 #![allow(rustdoc::private_intra_doc_links)]
 
+#[cfg(feature = "full")]
 pub mod auth;
+#[cfg(feature = "full")]
 pub mod backoff;
+#[cfg(feature = "full")]
 pub mod circuit;
+#[cfg(feature = "full")]
 pub mod config;
+#[cfg(feature = "full")]
 pub mod engine;
+#[cfg(feature = "full")]
 pub mod events;
+#[cfg(feature = "full")]
 pub mod identity;
+#[cfg(feature = "full")]
 pub mod monitor;
+#[cfg(feature = "full")]
 pub mod serve;
+#[cfg(feature = "full")]
 pub mod session;
+#[cfg(feature = "full")]
 pub mod sessions;
+#[cfg(feature = "full")]
 pub mod shutdown;
+#[cfg(feature = "full")]
 pub mod store;
+#[cfg(feature = "full")]
 pub mod telemetry;
+#[cfg(feature = "full")]
 pub mod tls;
+#[cfg(feature = "full")]
 pub mod transport;
+#[cfg(feature = "full")]
 pub mod tty;
 pub mod types;
 
-#[cfg(any(test, feature = "test-util"))]
+#[cfg(all(feature = "full", any(test, feature = "test-util")))]
 pub mod test_util;
