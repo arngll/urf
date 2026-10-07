@@ -309,6 +309,7 @@ async fn run_phases<L: Link>(
                 log::warn!("Forward[{remote}]: data lost ({loss}); the transfer cannot go on");
                 return Ok(End::Disconnect);
             }
+            Ok(Received::Terminal(_)) => continue,
             Ok(Received::Closed(_)) | Err(_) => return Ok(End::Disconnect),
         }
 
@@ -413,6 +414,7 @@ async fn run_script_phase(
                     Ok(Received::Lost(loss)) => {
                         return Err(Error::ScriptLost(loss));
                     }
+                    Ok(Received::Terminal(_)) => Running::AwaitingLine(waiting),
                     Ok(Received::Closed(_)) | Err(_) => {
                         return Err(Error::ScriptDisconnected);
                     }
@@ -439,6 +441,7 @@ async fn wait(l4: &mut Circuit, delay: Duration, line_buf: &mut Vec<u8>) -> Resu
                 Ok(Received::Data(data)) => line_buf.extend_from_slice(&data),
                 Ok(Received::Reset(reset)) => return Err(Error::ScriptReset(reset)),
                 Ok(Received::Lost(loss)) => return Err(Error::ScriptLost(loss)),
+                Ok(Received::Terminal(_)) => {}
                 Ok(Received::Closed(_)) | Err(_) => return Err(Error::ScriptDisconnected),
             },
         }

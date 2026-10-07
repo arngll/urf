@@ -203,6 +203,7 @@ impl Frames {
                 Ok(Received::Data(data)) => self.buf.extend_from_slice(&data),
                 Ok(Received::Reset(reset)) => return Err(Gone::Reset(reset.to_string())),
                 Ok(Received::Lost(loss)) => return Err(Gone::Lost(loss.to_string())),
+                Ok(Received::Terminal(_)) => {}
                 Ok(Received::Closed(_)) | Err(_) => return Err(Gone::HungUp),
             }
         }

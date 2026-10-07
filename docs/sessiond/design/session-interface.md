@@ -326,8 +326,22 @@ says how many bytes were lost.  Each reader decides what it means,
 as for a reset: a gateway relay prints `Data lost` and continues, a radio
 user is asked to send it again, and a forwarding session ends.
 
+A terminal's discipline changes during a circuit, and the
+interface carries the change in the stream, in order with the data
+around it.  A client whose TTY goes raw sends `binary: true` before
+the bytes that must pass untouched, and `binary: false` when it goes
+back to lines; the engine that ends the circuit on a terminal
+protocol asks its caller for that (telnet's BINARY, RFC 856, both
+ways), and a radio engine has no terminal to ask and ignores it.  An
+engine whose caller takes up or gives up echoing its own typing
+after `Established` (a telnet client's DONT or DO ECHO) sends
+`local_echo` with the new state, and the client's TTY echoes or
+stops.  In usrv both directions are `urf::circuit::Terminal` —
+`Binary` and `LocalEcho` — on the circuit's send and on `Received`,
+so an in-memory pair carries them the same way the stream does.
+
 Reading a circuit yields what happened, not only bytes:
-`protocol::transport::Received` is `Data`, `Reset`, `Lost` or `Closed`,
+`urf::circuit::Received` is `Data`, `Reset`, `Lost`, `Closed` or `Terminal`,
 each with what the engine said.  `Closed` names the reason — a
 `Normal` close is the far end hanging up, and an engine stream that
 fails, ends without a `Close`, or closes with no reason or one usrv

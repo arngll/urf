@@ -73,6 +73,7 @@ enum Heard {
     /// It said it was done with a circuit.
     Disconnected,
     Vanished,
+    Binary(bool),
 }
 
 /// A `Sessions` server that answers what a test told it to.
@@ -380,6 +381,9 @@ async fn converse(
                 let _ = tx.send(Ok(engine_says(from_engine::Message::Close(close)))).await;
                 return;
             }
+            outbound::Message::Binary(binary) => {
+                let _ = heard.send(Heard::Binary(binary));
+            }
             outbound::Message::Endpoint(_) => return,
         }
     }
@@ -407,6 +411,9 @@ async fn converse_inbound(
                 let _ = tx.send(Ok(engine_says(from_engine::Message::Close(close)))).await;
                 return;
             }
+            inbound::Message::Binary(binary) => {
+                let _ = heard.send(Heard::Binary(binary));
+            }
             inbound::Message::Take(_) => return,
         }
     }
@@ -426,6 +433,9 @@ async fn drain(mut from_client: tonic::Streaming<Outbound>, heard: mpsc::Unbound
             outbound::Message::Disconnect(_) => {
                 let _ = heard.send(Heard::Disconnected);
                 return;
+            }
+            outbound::Message::Binary(binary) => {
+                let _ = heard.send(Heard::Binary(binary));
             }
             outbound::Message::Endpoint(_) => return,
         }
@@ -742,6 +752,25 @@ async fn a_call_that_is_answered_moves_bytes_both_ways() {
     circuit.disconnect();
     heard(&mut overheard, &Heard::Disconnected).await;
     assert_eq!(circuit.recv().await, Err(circuit::Error::Disconnected));
+}
+
+#[tokio::test]
+async fn a_session_going_binary_tells_the_engine_between_its_data() {
+    let (double, mut overheard) =
+        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", Some("port1"))), &[1]);
+    let engine = attach(double).await;
+    let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").circuit;
+    let sender = circuit.sender();
+
+    sender.send(Bytes::from_static(b"YAPP\r")).await.expect("the circuit took it");
+    sender.set_terminal(circuit::Terminal::Binary(true)).await.expect("the circuit took it");
+    sender.send(Bytes::from_static(b"\x05\x01")).await.expect("the circuit took it");
+    sender.set_terminal(circuit::Terminal::Binary(false)).await.expect("the circuit took it");
+
+    heard(&mut overheard, &Heard::Data(Bytes::from_static(b"YAPP\r"))).await;
+    heard(&mut overheard, &Heard::Binary(true)).await;
+    heard(&mut overheard, &Heard::Data(Bytes::from_static(b"\x05\x01"))).await;
+    heard(&mut overheard, &Heard::Binary(false)).await;
 }
 
 #[tokio::test]

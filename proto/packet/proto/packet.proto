@@ -337,6 +337,7 @@ message Inbound {
     Take take = 1;
     bytes data = 2;
     Disconnect disconnect = 3;
+    bool binary = 4;
   }
 }
 
@@ -347,6 +348,7 @@ message Outbound {
     Endpoint endpoint = 1;
     bytes data = 2;
     Disconnect disconnect = 3;
+    bool binary = 4;
   }
 }
 
@@ -430,6 +432,7 @@ message FromEngine {
     Close close = 4;
     Reset reset = 5;
     Loss loss = 6;
+    bool local_echo = 7;
   }
 }
 

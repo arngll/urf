@@ -230,7 +230,7 @@ pub trait NetworkHandle: Send + 'static {
     fn flush(&mut self) -> impl std::future::Future<Output = ()> + Send;
 
     /// Notify the transport of a raw/cooked mode change.
-    fn set_mode(&mut self, mode: Mode);
+    fn set_mode(&mut self, mode: Mode) -> impl std::future::Future<Output = ()> + Send;
 }
 
 // ── Configuration ────────────────────────────────────────────────
@@ -648,7 +648,7 @@ async fn handle_inline_cmd(
             // next read, which takes it in the new mode.
             let was = state.mode;
             state.mode = m;
-            network.set_mode(m);
+            network.set_mode(m).await;
             if m == was { InlineResult::Continue } else { InlineResult::ModeChanged }
         }
         Cmd::SetEcho(e) => {

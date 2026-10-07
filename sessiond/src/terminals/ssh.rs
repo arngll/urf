@@ -217,7 +217,7 @@ impl russh::server::Handler for Caller {
                             break;
                         }
                     }
-                    Ok(Received::Reset(_) | Received::Lost(_)) => {}
+                    Ok(Received::Reset(_) | Received::Lost(_) | Received::Terminal(_)) => {}
                     Ok(Received::Closed(_)) | Err(_) => break,
                 }
             }

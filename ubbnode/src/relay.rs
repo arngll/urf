@@ -305,7 +305,7 @@ async fn join<S: AsyncRead + AsyncWrite + Unpin + Send>(
             },
             received = circuit.recv() => match received {
                 Ok(Received::Data(data)) => to_client.write_all(&data).await?,
-                Ok(Received::Reset(_) | Received::Lost(_)) => {}
+                Ok(Received::Reset(_) | Received::Lost(_) | Received::Terminal(_)) => {}
                 Ok(Received::Closed(_)) | Err(_) => {
                     to_client.shutdown().await?;
                     return Ok(());

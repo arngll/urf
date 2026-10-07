@@ -24,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status, Streaming};
 
 use urf::auth::AuthService;
-use urf::circuit::{Circuit, Received, Sender};
+use urf::circuit::{self, Circuit, Received, Sender};
 use urf::transport::Protocol;
 use urf::types::config::sessions;
 use urf::types::station;
@@ -261,6 +261,11 @@ async fn pump_in(mut requests: Streaming<Inbound>, sender: Sender) {
                     return;
                 }
             }
+            Some(inbound::Message::Binary(binary)) => {
+                if sender.set_terminal(circuit::Terminal::Binary(binary)).await.is_err() {
+                    return;
+                }
+            }
             Some(inbound::Message::Disconnect(_)) => break,
             Some(inbound::Message::Take(_)) | None => {}
         }
@@ -380,7 +385,14 @@ impl Packet for Service {
                 loop {
                     let message = match reader.recv().await {
                         Ok(Received::Data(data)) => from_engine::Message::Data(data.to_vec()),
-                        Ok(Received::Reset(_) | Received::Lost(_)) => continue,
+                        Ok(Received::Terminal(circuit::Terminal::LocalEcho(echoes))) => {
+                            from_engine::Message::LocalEcho(echoes)
+                        }
+                        Ok(
+                            Received::Reset(_)
+                            | Received::Lost(_)
+                            | Received::Terminal(circuit::Terminal::Binary(_)),
+                        ) => continue,
                         Ok(Received::Closed(_)) | Err(_) => {
                             let close = packet_api::Close {
                                 reason: packet_api::CloseReason::Normal as i32,

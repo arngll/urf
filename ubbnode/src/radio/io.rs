@@ -43,8 +43,9 @@ impl tty::NetworkHandle for RadioNetworkHandle {
         // The engine owns radio-side buffering and pacing.
     }
 
-    fn set_mode(&mut self, _mode: urf::tty::Mode) {
-        // Radio links are inherently raw at the transport level.
+    async fn set_mode(&mut self, mode: urf::tty::Mode) {
+        let binary = urf::circuit::Terminal::Binary(mode == urf::tty::Mode::Raw);
+        let _ = self.sender.set_terminal(binary).await;
     }
 }
 
@@ -74,6 +75,7 @@ pub(super) async fn radio_bridge(
                     break;
                 }
             }
+            Ok(Received::Terminal(_)) => {}
             Ok(Received::Closed(_)) | Err(_) => break,
         }
     }
@@ -89,6 +91,17 @@ mod tests {
     use urf::circuit::pair;
     use urf::test_util::Scripted;
     use urf::tty::NetworkHandle;
+
+    #[tokio::test]
+    async fn a_switch_of_mode_tells_the_circuit_whether_it_carries_binary() {
+        let (near, mut far) = pair(16);
+        let (sender, _reader) = near.split();
+        let mut handle = RadioNetworkHandle::new(sender, Paclen::default());
+        handle.set_mode(urf::tty::Mode::Raw).await;
+        handle.set_mode(urf::tty::Mode::Cooked).await;
+        assert_eq!(far.recv().await, Ok(Received::Terminal(urf::circuit::Terminal::Binary(true))));
+        assert_eq!(far.recv().await, Ok(Received::Terminal(urf::circuit::Terminal::Binary(false))));
+    }
 
     #[tokio::test]
     async fn a_write_longer_than_paclen_goes_out_in_paclen_sized_pieces() {

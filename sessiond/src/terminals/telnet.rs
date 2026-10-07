@@ -188,7 +188,7 @@ where
                     return;
                 }
             }
-            Got::Received(Ok(Received::Reset(_) | Received::Lost(_))) => {}
+            Got::Received(Ok(Received::Reset(_) | Received::Lost(_) | Received::Terminal(_))) => {}
             Got::Received(Ok(Received::Closed(_)) | Err(_)) => return,
             Got::Event(event) => {
                 let Some(Ok(event)) = event else {

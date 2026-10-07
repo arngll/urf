@@ -207,7 +207,7 @@ mod tests {
             let _ = self.0.send(data.to_vec());
         }
         async fn flush(&mut self) {}
-        fn set_mode(&mut self, _mode: urf::tty::Mode) {}
+        async fn set_mode(&mut self, _mode: urf::tty::Mode) {}
     }
 
     fn id(s: &str) -> station::Id {

@@ -35,6 +35,13 @@ pub enum Received {
     Reset(Reset),
     Lost(Loss),
     Closed(Close),
+    Terminal(Terminal),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Terminal {
+    Binary(bool),
+    LocalEcho(bool),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,14 +128,20 @@ fn reason_and_detail(
     if detail.is_empty() { write!(f, "{reason}") } else { write!(f, "{reason}: {detail}") }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Sent {
+    Data(Bytes),
+    Terminal(Terminal),
+}
+
 #[derive(Debug, Clone)]
 pub struct Sender {
-    tx: mpsc::Sender<Bytes>,
+    tx: mpsc::Sender<Sent>,
     closed: CancellationToken,
 }
 
 impl Sender {
-    pub fn new(tx: mpsc::Sender<Bytes>, closed: CancellationToken) -> Self {
+    pub fn new(tx: mpsc::Sender<Sent>, closed: CancellationToken) -> Self {
         Self { tx, closed }
     }
 
@@ -136,12 +149,20 @@ impl Sender {
     ///
     /// Blocks if the transport's input buffer is full (backpressure).
     pub async fn send(&self, data: Bytes) -> Result<(), Error> {
+        self.put(Sent::Data(data)).await
+    }
+
+    pub async fn set_terminal(&self, terminal: Terminal) -> Result<(), Error> {
+        self.put(Sent::Terminal(terminal)).await
+    }
+
+    async fn put(&self, sent: Sent) -> Result<(), Error> {
         if self.closed.is_cancelled() {
             return Err(Error::Disconnected);
         }
         tokio::select! {
             () = self.closed.cancelled() => Err(Error::Disconnected),
-            sent = self.tx.send(data) => sent.map_err(|_| Error::Disconnected),
+            sent = self.tx.send(sent) => sent.map_err(|_| Error::Disconnected),
         }
     }
 
@@ -227,7 +248,7 @@ where
                         break;
                     }
                 }
-                Ok(Received::Reset(_) | Received::Lost(_)) => {}
+                Ok(Received::Reset(_) | Received::Lost(_) | Received::Terminal(_)) => {}
                 Ok(Received::Closed(_)) | Err(_) => break,
             }
         }
@@ -257,20 +278,21 @@ pub fn pair(capacity: usize) -> (Circuit, Circuit) {
 
 /// The reading half of an in-memory circuit; see [`pair`].
 pub(crate) struct ChannelReader {
-    rx: mpsc::Receiver<Bytes>,
+    rx: mpsc::Receiver<Sent>,
     closed: CancellationToken,
 }
 
 #[async_trait::async_trait]
 impl Reader for ChannelReader {
     async fn recv(&mut self) -> Result<Received, Error> {
-        let data = tokio::select! {
+        let sent = tokio::select! {
             biased;
-            data = self.rx.recv() => data,
+            sent = self.rx.recv() => sent,
             () = self.closed.cancelled() => self.rx.try_recv().ok(),
         };
-        Ok(match data {
-            Some(data) => Received::Data(data),
+        Ok(match sent {
+            Some(Sent::Data(data)) => Received::Data(data),
+            Some(Sent::Terminal(terminal)) => Received::Terminal(terminal),
             None => Received::Closed(Close::normal()),
         })
     }
@@ -344,6 +366,19 @@ mod channel_adapter_tests {
         a.disconnect();
         assert_eq!(b.recv().await, Ok(Received::Data(Bytes::from_static(b"goodbye"))));
         assert_eq!(b.recv().await, Ok(Received::Closed(Close::normal())));
+    }
+
+    #[tokio::test]
+    async fn an_in_memory_peer_reads_a_terminal_change_between_the_data_around_it() {
+        let (mut a, mut b) = pair(4);
+        a.send(Bytes::from_static(b"one")).await.unwrap();
+        a.sender().set_terminal(Terminal::Binary(true)).await.unwrap();
+        a.send(Bytes::from_static(b"two")).await.unwrap();
+        assert_eq!(b.recv().await, Ok(Received::Data(Bytes::from_static(b"one"))));
+        assert_eq!(b.recv().await, Ok(Received::Terminal(Terminal::Binary(true))));
+        assert_eq!(b.recv().await, Ok(Received::Data(Bytes::from_static(b"two"))));
+        b.sender().set_terminal(Terminal::LocalEcho(true)).await.unwrap();
+        assert_eq!(a.recv().await, Ok(Received::Terminal(Terminal::LocalEcho(true))));
     }
 
     #[tokio::test]

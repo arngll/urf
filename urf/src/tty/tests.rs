@@ -25,7 +25,7 @@ impl NetworkHandle for MockNetwork {
         self.writes.lock().unwrap().push(data.to_vec());
     }
     async fn flush(&mut self) {}
-    fn set_mode(&mut self, mode: Mode) {
+    async fn set_mode(&mut self, mode: Mode) {
         *self.mode.lock().unwrap() = mode;
     }
 }

@@ -123,6 +123,7 @@ impl GatewayMode {
                                 return None;
                             }
                         }
+                        Ok(Received::Terminal(_)) => {}
                         Ok(Received::Closed(close)) => {
                             let _ = tty.send(&disconnected(&close)).await;
                             log::debug!("gateway relay: Disconnected → back");
@@ -214,7 +215,17 @@ mod tests {
 
     fn scripted() -> (GatewayMode, CancellationToken, Script, mpsc::Receiver<Bytes>) {
         let (script, received) = mpsc::channel(16);
-        let (sent, collected) = mpsc::channel(16);
+        let (sent, mut put) = mpsc::channel(16);
+        let (data, collected) = mpsc::channel(16);
+        tokio::spawn(async move {
+            while let Some(sent) = put.recv().await {
+                if let urf::circuit::Sent::Data(bytes) = sent
+                    && data.send(bytes).await.is_err()
+                {
+                    break;
+                }
+            }
+        });
         let hung_up = CancellationToken::new();
         let far = Circuit::new(Sender::new(sent, hung_up.clone()), Box::new(Scripted(received)));
         (GatewayMode::new(far, None), hung_up, script, collected)

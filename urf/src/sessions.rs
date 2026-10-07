@@ -24,6 +24,7 @@ pub enum SessionEvent {
     Lost(crate::circuit::Loss),
     /// The session has been disconnected.
     Disconnected(crate::circuit::Close),
+    Terminal(crate::circuit::Terminal),
 }
 
 impl From<crate::circuit::Received> for SessionEvent {
@@ -34,6 +35,7 @@ impl From<crate::circuit::Received> for SessionEvent {
             Received::Reset(reset) => Self::Reset(reset),
             Received::Lost(loss) => Self::Lost(loss),
             Received::Closed(close) => Self::Disconnected(close),
+            Received::Terminal(terminal) => Self::Terminal(terminal),
         }
     }
 }

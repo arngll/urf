@@ -391,6 +391,7 @@ async fn open(
                         }
                     }
                 }
+                Ok(Received::Terminal(_)) => {}
                 Ok(Received::Reset(_) | Received::Lost(_) | Received::Closed(_)) | Err(_) => break,
             },
         }

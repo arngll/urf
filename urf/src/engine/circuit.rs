@@ -19,6 +19,7 @@
 //! after that and [`requests`] builds either.
 
 use bytes::Bytes;
+use futures_util::StreamExt as _;
 use packet_api::{
     Close, Disconnect, Established, FromEngine, Inbound, Outbound, from_engine, inbound, outbound,
 };
@@ -26,7 +27,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tonic::{Status, Streaming};
 
-use crate::circuit::{self, Error, Reader, Received};
+use crate::circuit::{self, Error, Reader, Received, Sent, Terminal};
 use crate::transport::EngineError;
 
 /// Bytes a circuit holds ahead of the engine's window.
@@ -46,6 +47,7 @@ pub(crate) trait FromClient: Send + 'static {
     fn data(bytes: Bytes) -> Self;
     /// usrv is done with the circuit.
     fn disconnect() -> Self;
+    fn binary(binary: bool) -> Self;
 }
 
 impl FromClient for Outbound {
@@ -56,6 +58,10 @@ impl FromClient for Outbound {
     fn disconnect() -> Self {
         Self { message: Some(outbound::Message::Disconnect(Disconnect {})) }
     }
+
+    fn binary(binary: bool) -> Self {
+        Self { message: Some(outbound::Message::Binary(binary)) }
+    }
 }
 
 impl FromClient for Inbound {
@@ -65,6 +71,10 @@ impl FromClient for Inbound {
 
     fn disconnect() -> Self {
         Self { message: Some(inbound::Message::Disconnect(Disconnect {})) }
+    }
+
+    fn binary(binary: bool) -> Self {
+        Self { message: Some(inbound::Message::Binary(binary)) }
     }
 }
 
@@ -86,14 +96,14 @@ enum Phase<M> {
 /// one `Disconnect` and the end of the stream.
 pub(crate) fn requests<M: FromClient>(
     first: M,
-    rx: mpsc::Receiver<Bytes>,
+    rx: mpsc::Receiver<Sent>,
     closed: CancellationToken,
 ) -> impl futures_util::Stream<Item = M> + Send + 'static {
     futures_util::stream::unfold(
         (Phase::Opening(first), rx, closed),
         |(phase, mut rx, closed)| async move {
             match phase {
-                Phase::Opening(first) => Some((first, (Phase::Open, rx, closed))),
+                Phase::Opening(first) => Some((Some(first), (Phase::Open, rx, closed))),
                 Phase::Open => {
                     // Both arms are cancel-safe, and what is queued
                     // goes out ahead of the disconnect, so nothing
@@ -103,15 +113,21 @@ pub(crate) fn requests<M: FromClient>(
                         data = rx.recv() => data,
                         () = closed.cancelled() => None,
                     };
-                    match next {
-                        Some(data) => Some((M::data(data), (Phase::Open, rx, closed))),
-                        None => Some((M::disconnect(), (Phase::Done, rx, closed))),
-                    }
+                    let message = match next {
+                        Some(Sent::Data(data)) => M::data(data),
+                        Some(Sent::Terminal(Terminal::Binary(binary))) => M::binary(binary),
+                        Some(Sent::Terminal(Terminal::LocalEcho(_))) => {
+                            return Some((None, (Phase::Open, rx, closed)));
+                        }
+                        None => return Some((Some(M::disconnect()), (Phase::Done, rx, closed))),
+                    };
+                    Some((Some(message), (Phase::Open, rx, closed)))
                 }
                 Phase::Done => None,
             }
         },
     )
+    .filter_map(std::future::ready)
 }
 
 /// Wait for the engine to say whether the circuit is open.
@@ -192,6 +208,9 @@ fn received(next: Option<Result<FromEngine, Status>>) -> Received {
             }
         }
         Some(Ok(FromEngine { message: Some(from_engine::Message::Close(close)) })) => ended(&close),
+        Some(Ok(FromEngine { message: Some(from_engine::Message::LocalEcho(echoes)) })) => {
+            Received::Terminal(Terminal::LocalEcho(echoes))
+        }
         Some(Ok(_)) => {
             engine_failed("the engine reopened a circuit that was already open".to_owned())
         }
@@ -244,8 +263,8 @@ mod tests {
         let first = Outbound { message: Some(outbound::Message::Disconnect(Disconnect {})) };
         let stream = requests(first, rx, closed.clone());
 
-        tx.send(Bytes::from_static(b"body")).await.unwrap();
-        tx.send(Bytes::from_static(b"FQ\r")).await.unwrap();
+        tx.send(Sent::Data(Bytes::from_static(b"body"))).await.unwrap();
+        tx.send(Sent::Data(Bytes::from_static(b"FQ\r"))).await.unwrap();
         closed.cancel();
 
         let sent: Vec<Outbound> = stream.collect().await;
@@ -258,6 +277,41 @@ mod tests {
                 outbound::Message::Disconnect(Disconnect {}),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_switch_to_binary_goes_out_between_the_data_around_it() {
+        let (tx, rx) = mpsc::channel(QUEUE);
+        let closed = CancellationToken::new();
+        let first =
+            Inbound { message: Some(inbound::Message::Take(packet_api::Take { listener: 1 })) };
+        let stream = requests(first, rx, closed.clone());
+
+        tx.send(Sent::Data(Bytes::from_static(b"BIN\r"))).await.unwrap();
+        tx.send(Sent::Terminal(Terminal::Binary(true))).await.unwrap();
+        tx.send(Sent::Terminal(Terminal::LocalEcho(true))).await.unwrap();
+        tx.send(Sent::Data(Bytes::from_static(b"\xff\x08"))).await.unwrap();
+        closed.cancel();
+
+        let sent: Vec<Inbound> = stream.collect().await;
+        let messages: Vec<_> = sent.iter().skip(1).map(|m| m.message.clone().unwrap()).collect();
+        assert_eq!(
+            messages,
+            vec![
+                inbound::Message::Data(b"BIN\r".to_vec()),
+                inbound::Message::Binary(true),
+                inbound::Message::Data(b"\xff\x08".to_vec()),
+                inbound::Message::Disconnect(Disconnect {}),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_callers_terminal_taking_up_its_echo_is_read_as_local_echo() {
+        let echoes = FromEngine { message: Some(from_engine::Message::LocalEcho(true)) };
+        assert_eq!(received(Some(Ok(echoes))), Received::Terminal(Terminal::LocalEcho(true)));
+        let stops = FromEngine { message: Some(from_engine::Message::LocalEcho(false)) };
+        assert_eq!(received(Some(Ok(stops))), Received::Terminal(Terminal::LocalEcho(false)));
     }
 
     #[test]

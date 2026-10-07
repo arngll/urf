@@ -491,7 +491,7 @@ pub(crate) mod mock_io {
             self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(data.to_vec());
         }
         async fn flush(&mut self) {}
-        fn set_mode(&mut self, _mode: urf::tty::Mode) {}
+        async fn set_mode(&mut self, _mode: urf::tty::Mode) {}
     }
 
     /// A TTY and the ends of it a test holds.

@@ -211,6 +211,7 @@ mod tests {
             }
             match far.recv().await.unwrap() {
                 Received::Data(data) => buf.extend_from_slice(&data),
+                Received::Terminal(_) => {}
                 other => panic!("unexpected {other:?}"),
             }
         }

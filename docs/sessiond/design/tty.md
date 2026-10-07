@@ -117,10 +117,15 @@ Mode determines everything: what `read` returns, whether echo is
 generated, whether output is converted.  The caller doesn't choose
 which kind of read — the TTY decides.
 
-When the session switches to raw mode, the TTY also notifies the
-`NetworkHandle` via `set_raw(true)`.  This allows transports to
+When the session switches mode, the TTY also notifies the
+`NetworkHandle` via `set_mode`.  This allows transports to
 adjust their behavior (e.g., telnet option renegotiation, SSH
-handler-side echo suppression).
+handler-side echo suppression).  Telnet and SSH end in the session
+daemon and the TTY runs in the node, so the radio handle, which
+writes to the node's circuit, says the change on the circuit
+(`Terminal::Binary`) in order with the data around it; the
+[session interface](session-interface.md#data) carries it to the
+transport.
 
 ### Mode transitions
 
@@ -272,7 +277,7 @@ pub trait NetworkHandle: Send + 'static {
     async fn flush(&mut self);
 
     /// Notify the transport of a raw/cooked mode change.
-    fn set_raw(&mut self, raw: bool);
+    async fn set_mode(&mut self, mode: Mode);
 }
 ```
 
