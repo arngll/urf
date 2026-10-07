@@ -836,7 +836,7 @@ impl Rose {
             session,
         });
         if offered.is_ok() {
-            info!(neighbor = %via.id, %lci, calling = %facilities.calling.address,
+            info!(neighbor = %via.id, %lci, calling = %facilities.calling.address.hyphenated(),
                 user = %facilities.calling.call, called_call = %facilities.called.call,
                 "ROSE: call taken");
             self.take_call(key, facilities, attachment, false);
@@ -1519,7 +1519,7 @@ fn log_where_it_failed(key: CallKey, facilities: &[u8]) {
     match Failed::parse(facilities) {
         Ok(Some(failed)) => {
             info!(neighbor = %key.0.id, lci = %key.1,
-                at = %failed.call, address = %failed.address,
+                at = %failed.call, address = %failed.address.hyphenated(),
                 "ROSE: the call failed there");
         }
         Ok(None) => {}
