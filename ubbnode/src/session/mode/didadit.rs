@@ -119,9 +119,6 @@ async fn send(
                     let start = usize::try_from(offset).unwrap_or(usize::MAX).min(body.len());
                     let end = start.saturating_add(length as usize).min(body.len());
                     session.provide_data(offset, &body[start..end]);
-                    if end >= body.len() {
-                        session.finish_sending();
-                    }
                 }
                 Action::SendComplete => return Ok(()),
                 Action::Error(e) => return Err(Failed::Protocol(e)),

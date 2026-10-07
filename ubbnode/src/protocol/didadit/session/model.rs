@@ -180,7 +180,6 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
-    #[ignore = "usrv-6so.189.4: the sender stalls past one block and the receiver re-requests the wrong bytes"]
     fn a_receiver_ends_with_the_senders_bytes_whatever_the_link_loses(
         file in proptest::collection::vec(any::<u8>(), 0..2048),
         block_size in 1u16..=600,
@@ -191,7 +190,6 @@ proptest! {
     }
 
     #[test]
-    #[ignore = "usrv-6so.189.4: the sender asks for one block and never sends FIN itself"]
     fn a_transfer_over_a_perfect_link_takes_each_block_once(
         file in proptest::collection::vec(any::<u8>(), 0..2048),
         block_size in 1u16..=600,

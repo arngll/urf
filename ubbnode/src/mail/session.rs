@@ -715,9 +715,6 @@ impl SendingDidadit {
                 let end = start.saturating_add(length as usize).min(body.len());
                 let chunk = &body[start..end];
                 session.provide_data(offset, chunk);
-                if end >= body.len() {
-                    session.finish_sending();
-                }
                 None
             }
             Own::Sent => {

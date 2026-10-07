@@ -1284,9 +1284,6 @@ fn didadit_receive_small_message() {
                     let start = usize::try_from(offset).unwrap_or(usize::MAX);
                     let end = (start + length as usize).min(body.len());
                     sender.provide_data(offset, &body[start..end]);
-                    if end >= body.len() {
-                        sender.finish_sending();
-                    }
                 }
                 _ => {}
             }
