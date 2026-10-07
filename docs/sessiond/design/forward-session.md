@@ -214,10 +214,11 @@ Our SID is an offer made to one partner (`SidFlags::offered_to`), as
 LinBPQ's is (BBSUtilities.c, the `BBSSID` sends): always `F`, `H` and
 `B`, since blocked compressed forwarding is the only kind here; `1`
 when the partner's `forward_remote` block says `allow_b1`; `2` when it
-says `allow_b2`.  A caller no block names is offered `FHB`.  The
-forward session adds `D`.  `ForwardHandle::offer` answers for a
-callsign.  The answering side (the relay port, and a partner that
-answers the BBS welcome with its SID) greets with the offer, agrees on
+says `allow_b2`; `D` when the block forwards FBB style, whether we
+call or answer.  A caller no block names is offered `FHB`.
+`ForwardHandle::offer` answers for a callsign.  The answering side
+(the relay port, and a partner that answers the BBS welcome with its
+SID) greets with the offer, agrees on
 bodies the same way in `LinePhase::answering`, and then runs the same
 state machine from the partner's turn (`apps::forward::session::answer`),
 so it takes the partner's mail and proposes what is queued for it when

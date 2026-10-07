@@ -258,17 +258,35 @@ mod tests {
     fn a_partner_is_offered_1_and_2_as_its_block_allows() {
         let version = env!("CARGO_PKG_VERSION");
         let mut partner = ForwardRemoteConfig::new(urf::types::station::Id::parse("W1AW").unwrap());
-        assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[noded-{version}-FHB$]"));
-        partner.allow_b1 = true;
-        assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[noded-{version}-FHB1$]"));
-        partner.allow_b1 = false;
-        partner.allow_b2 = true;
-        assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[noded-{version}-FHB2$]"));
+        assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[noded-{version}-FHBD$]"));
         partner.allow_b1 = true;
         assert_eq!(
             SidFlags::offered_to(Some(&partner)).line(),
-            format!("[noded-{version}-FHB12$]")
+            format!("[noded-{version}-FHB1D$]")
         );
+        partner.allow_b1 = false;
+        partner.allow_b2 = true;
+        assert_eq!(
+            SidFlags::offered_to(Some(&partner)).line(),
+            format!("[noded-{version}-FHB2D$]")
+        );
+        partner.allow_b1 = true;
+        assert_eq!(
+            SidFlags::offered_to(Some(&partner)).line(),
+            format!("[noded-{version}-FHB12D$]")
+        );
+    }
+
+    #[test]
+    fn a_partner_forwarded_fbb_style_is_offered_didadit_and_no_one_else_is() {
+        let fbb = ForwardRemoteConfig::new(urf::types::station::Id::parse("W1AW").unwrap());
+        assert!(SidFlags::offered_to(Some(&fbb)).didadit);
+        let mbl = ForwardRemoteConfig {
+            forwarding: Forwarding::Mbl { ctrl_z: true },
+            ..ForwardRemoteConfig::new(urf::types::station::Id::parse("W1AW").unwrap())
+        };
+        assert!(!SidFlags::offered_to(Some(&mbl)).didadit);
+        assert!(!SidFlags::offered_to(None).didadit);
     }
 
     #[test]
@@ -425,6 +443,7 @@ mod tests {
         assert!(!offered.compressed, "no B: a body goes as plain ASCII");
         assert!(!offered.b1);
         assert!(!offered.b2);
+        assert!(!offered.didadit, "no D: a body goes as plain ASCII");
         assert!(offered.hierarchical, "a hierarchical address is still read");
 
         let fbb = ForwardRemoteConfig {
