@@ -2856,6 +2856,39 @@ fn timer_recovery_rnr_final_sets_tx_busy() {
     );
 }
 
+/// A final RNR that leaves frames unacknowledged sends nothing to the
+/// peer that has just said it is busy: SDL C4.5's "invoke
+/// retransmission" only queues them, and "I frame pops off queue"
+/// holds them while the peer is busy, as Linux requeues them and
+/// ax25_kick sends nothing to a busy peer.  T1 runs on them.
+#[test]
+#[ignore = "ukza-831.96: a final RNR resends at once to a busy peer"]
+fn a_final_rnr_with_frames_unacknowledged_sends_nothing_to_the_busy_peer() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    for text in [&b"one"[..], b"two"] {
+        let _ = conn
+            .on_data_request(
+                &ctx,
+                super::super::Pid::NoLayer3,
+                Bytes::copy_from_slice(text),
+            )
+            .expect("room");
+    }
+    conn.windows.tx.take_frames();
+    let tr = TimerRecovery { inner: conn };
+
+    let (mut back, effects) = tr
+        .on_final_response(&ctx, SupervisoryKind::Rnr, mod8(1))
+        .recovering();
+    assert!(back.inner.flow.contains(Busy::TX));
+    assert_eq!(back.inner.take_frames(), vec![]);
+    assert_eq!(
+        effects.timers,
+        Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3)
+    );
+}
+
 // --- XID integration ---
 
 #[test]
