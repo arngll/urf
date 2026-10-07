@@ -368,6 +368,9 @@ fn parse_nntp_datetime(date_str: &str, time_str: &str, now: Timestamp) -> Option
 }
 
 #[cfg(test)]
+mod model;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use urf::test_util::who;
