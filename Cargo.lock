@@ -168,7 +168,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "backoff",
- "hyper-util",
  "jiff",
  "kdl",
  "log",
@@ -184,7 +183,6 @@ dependencies = [
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
- "tower",
  "tracing",
  "urf",
  "weather",
@@ -2957,7 +2955,6 @@ name = "kissemud"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "hyper-util",
  "kdl",
  "nix 0.31.3",
  "packet",
@@ -2967,7 +2964,6 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tonic",
- "tower",
  "tracing",
  "urf",
 ]
@@ -4029,7 +4025,6 @@ dependencies = [
  "getrandom 0.3.4",
  "h2",
  "hex",
- "hyper-util",
  "jiff",
  "kdl",
  "loom",
@@ -4055,7 +4050,6 @@ dependencies = [
  "tokio-util",
  "tonic",
  "tonic-health",
- "tower",
  "tracing",
  "tracing-subscriber",
  "urf",

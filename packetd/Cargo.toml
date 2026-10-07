@@ -22,15 +22,13 @@ tokio-stream = { version = "0.1", features = ["sync", "net"] }
 tokio-util = { version = "0.7", features = ["codec"] }
 tonic.workspace = true
 tonic-health.workspace = true
-hyper-util = { version = "0.1", features = ["tokio"] }
-tower = { version = "0.5", features = ["util"] }
 prost.workspace = true
 tokio = { version = "1", features = ["full"] }
 crossbeam-channel = "0.5"
 kdl = "6"
 lru = "0.12"
 tracing = "0.1"
-urf = { path = "../urf", default-features = false, features = ["telemetry"] }
+urf = { path = "../urf", default-features = false, features = ["telemetry", "dial"] }
 anyhow = "1"
 backoff = { version = "0.4", default-features = false }
 clap = { version = "4", features = ["derive"] }

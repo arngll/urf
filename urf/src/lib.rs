@@ -28,6 +28,8 @@ pub mod backoff;
 pub mod circuit;
 #[cfg(feature = "full")]
 pub mod config;
+#[cfg(feature = "dial")]
+pub mod dial;
 #[cfg(feature = "full")]
 pub mod engine;
 #[cfg(feature = "full")]

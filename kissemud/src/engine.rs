@@ -36,22 +36,7 @@ pub(crate) enum Error {
 /// A client of the engine at `address`: `unix:/path`, or the URL of
 /// its TCP listener.
 pub(crate) async fn dial(address: &str) -> Result<PacketClient<Channel>, tonic::transport::Error> {
-    let channel = match address.strip_prefix("unix:") {
-        Some(path) => {
-            let path = std::path::PathBuf::from(path);
-            tonic::transport::Endpoint::from_static("http://unix.socket")
-                .connect_with_connector(tower::service_fn(move |_: tonic::transport::Uri| {
-                    let path = path.clone();
-                    async move {
-                        tokio::net::UnixStream::connect(path)
-                            .await
-                            .map(hyper_util::rt::TokioIo::new)
-                    }
-                }))
-                .await?
-        }
-        None => tonic::transport::Endpoint::from_shared(address.to_owned())?.connect().await?,
-    };
+    let channel = urf::dial::dial(address).await?;
     Ok(PacketClient::new(channel))
 }
 

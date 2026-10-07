@@ -76,19 +76,5 @@ impl Client {
 }
 
 pub fn channel(address: &str) -> Result<Channel, tonic::transport::Error> {
-    Ok(match address.strip_prefix("unix:") {
-        Some(path) => {
-            let path = std::path::PathBuf::from(path);
-            tonic::transport::Endpoint::from_static("http://unix.socket")
-                .connect_with_connector_lazy(tower::service_fn(move |_: tonic::transport::Uri| {
-                    let path = path.clone();
-                    async move {
-                        tokio::net::UnixStream::connect(path)
-                            .await
-                            .map(hyper_util::rt::TokioIo::new)
-                    }
-                }))
-        }
-        None => tonic::transport::Endpoint::from_shared(address.to_owned())?.connect_lazy(),
-    })
+    urf::dial::dial_lazy(address)
 }

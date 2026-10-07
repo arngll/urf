@@ -20,9 +20,11 @@ telemetry = [
     "dep:tracing-subscriber",
 ]
 shutdown = ["dep:tokio"]
+dial = ["dep:tokio", "dep:tonic", "dep:tower", "dep:hyper-util"]
 full = [
     "telemetry",
     "shutdown",
+    "dial",
     "dep:anyhow",
     "dep:argon2",
     "dep:async-trait",

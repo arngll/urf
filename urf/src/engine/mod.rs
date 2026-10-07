@@ -383,22 +383,12 @@ pub fn dial(address: &config::tnc::Address) -> tonic::transport::Channel {
                 .initial_stream_window_size(WINDOW)
                 .connect_lazy()
         }
-        config::tnc::Address::Unix(path) => {
-            // The URI names nothing the connector uses; HTTP/2
-            // wants an authority all the same.
-            let path = path.clone();
-            tonic::transport::Endpoint::from_static("http://unix.socket")
+        config::tnc::Address::Unix(path) => crate::dial::unix_lazy(
+            crate::dial::unix_endpoint()
                 .connect_timeout(CONNECT_TIMEOUT)
-                .initial_stream_window_size(WINDOW)
-                .connect_with_connector_lazy(tower::service_fn(move |_: tonic::transport::Uri| {
-                    let path = path.clone();
-                    async move {
-                        tokio::net::UnixStream::connect(path)
-                            .await
-                            .map(hyper_util::rt::TokioIo::new)
-                    }
-                }))
-        }
+                .initial_stream_window_size(WINDOW),
+            path.clone(),
+        ),
     }
 }
 
