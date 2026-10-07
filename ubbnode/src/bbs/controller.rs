@@ -840,6 +840,7 @@ pub(crate) mod tests_support {
                 my_id: urf::types::station::Id::try_from("N7LEM").unwrap(),
                 wp_enabled: false,
                 wp_broadcast_to: Vec::new(),
+                rng: rand::SeedableRng::seed_from_u64(0),
             },
             tokio_util::sync::CancellationToken::new(),
         )

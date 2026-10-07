@@ -64,6 +64,7 @@ pub struct Setup {
     pub my_id: station::Id,
     pub wp_enabled: bool,
     pub wp_broadcast_to: Vec<config::WpAddress>,
+    pub rng: rand::rngs::StdRng,
 }
 
 /// Spawn the forward engine task.  Returns a handle for sending commands.
@@ -86,6 +87,7 @@ pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> ForwardHan
         my_id,
         wp_enabled,
         wp_broadcast_to,
+        rng,
     } = setup;
     let crate::store::StoreHandles { messages, profiles, wp, hadr, mheard: _ } = stores;
     let (tx, rx) = mpsc::channel(FORWARD_CMD_CAPACITY);
@@ -105,6 +107,7 @@ pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> ForwardHan
         handle: handle.clone(),
         wp_broadcast_to,
         sessions: std::collections::HashMap::new(),
+        rng,
     };
     tokio::spawn(task.run(maint_interval, rx, cancel));
     handle
@@ -125,6 +128,7 @@ struct ForwardTask {
     handle: ForwardHandle,
     wp_broadcast_to: Vec<config::WpAddress>,
     sessions: std::collections::HashMap<station::Id, tokio::task::JoinHandle<()>>,
+    rng: rand::rngs::StdRng,
 }
 
 struct Learned<'a> {
@@ -445,16 +449,15 @@ impl ForwardTask {
             let dst = abtp.id.clone().unwrap_or_else(|| remote.clone());
             log::info!("ABTP[{remote}]: initiating session to {dst} ({} messages)", tx_queue.len());
             let called = endpoint(&config.via, dst, &self.my_id);
+            let caller = crate::protocol::abtp::handshake::Caller::new(
+                &mut self.rng,
+                &self.my_id,
+                abtp.password.as_str(),
+            );
             let session = tokio::spawn(super::run_abtp_session(
                 self.connector.clone(),
                 self.handle.clone(),
-                self.my_id.clone(),
-                super::abtp::Call {
-                    remote: remote.clone(),
-                    endpoint: called,
-                    password: abtp.password.clone(),
-                    tx_queue,
-                },
+                super::abtp::Call { remote: remote.clone(), endpoint: called, caller, tx_queue },
             ));
             self.sessions.insert(remote.clone(), session);
             return true;
@@ -681,6 +684,7 @@ mod tests {
                 my_id: station::Id::parse("N7LEM").unwrap(),
                 wp_enabled: false,
                 wp_broadcast_to: Vec::new(),
+                rng: rand::SeedableRng::seed_from_u64(0),
             },
             cancel.clone(),
         );
@@ -737,6 +741,7 @@ mod tests {
                 my_id,
                 wp_enabled: false,
                 wp_broadcast_to: Vec::new(),
+                rng: rand::SeedableRng::seed_from_u64(0),
             },
             cancel,
         )
@@ -846,6 +851,7 @@ mod tests {
                 my_id: station::Id::parse("N7LEM").unwrap(),
                 wp_enabled: false,
                 wp_broadcast_to: Vec::new(),
+                rng: rand::SeedableRng::seed_from_u64(0),
             },
             cancel.clone(),
         );
@@ -1408,6 +1414,7 @@ mod tests {
                 my_id: station::Id::parse("N7LEM").unwrap(),
                 wp_enabled,
                 wp_broadcast_to: vec!["WP@W1AW".parse().unwrap(), "WP@VK2DOT".parse().unwrap()],
+                rng: rand::SeedableRng::seed_from_u64(0),
             },
             cancel.clone(),
         );

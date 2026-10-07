@@ -389,6 +389,7 @@ fn spawn_engines(
             my_id: my_id.clone(),
             wp_enabled: sc.mail().is_some_and(|mail| mail.wp_enabled),
             wp_broadcast_to: sc.mail().map(|mail| mail.wp_broadcast_to.clone()).unwrap_or_default(),
+            rng: rand::SeedableRng::from_entropy(),
         },
         cancel.child_token(),
     );

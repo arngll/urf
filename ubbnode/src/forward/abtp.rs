@@ -20,7 +20,6 @@ use urf::circuit::Received;
 use urf::transport::Connector;
 use urf::transport::Endpoint;
 use urf::types::abtp::Key;
-use urf::types::abtp::Password;
 use urf::types::station;
 
 pub(crate) const ANSWER_WAIT: Duration = Duration::from_secs(300);
@@ -28,17 +27,16 @@ pub(crate) const ANSWER_WAIT: Duration = Duration::from_secs(300);
 pub(crate) struct Call {
     pub remote: station::Id,
     pub endpoint: Endpoint,
-    pub password: Password,
+    pub caller: Caller,
     pub tx_queue: Vec<TxEntry>,
 }
 
 pub(crate) async fn run_abtp_session(
     connector: Arc<dyn Connector>,
     fwd: ForwardHandle,
-    my_id: station::Id,
     call: Call,
 ) {
-    let Call { remote, endpoint, password, tx_queue } = call;
+    let Call { remote, endpoint, caller, tx_queue } = call;
     let dst = endpoint.to_string();
     let mut ledger = Ledger::open(&tx_queue);
     log::info!("ABTP[{remote}]: connecting to {dst} ({} messages queued)", tx_queue.len());
@@ -50,7 +48,6 @@ pub(crate) async fn run_abtp_session(
             return;
         }
     };
-    let caller = Caller::new(&mut rand::thread_rng(), &my_id, password.as_str());
     let complete = match session(&fwd, &remote, caller, tx_queue, &mut circuit, &mut ledger).await {
         Ok(()) => {
             log::info!("ABTP[{remote}]: session with {dst} complete");
