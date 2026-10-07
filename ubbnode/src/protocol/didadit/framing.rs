@@ -129,6 +129,8 @@ mod proofs;
 
 #[cfg(test)]
 mod tests {
+    mod properties;
+
     use super::*;
 
     #[test]

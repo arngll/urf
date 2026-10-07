@@ -87,6 +87,8 @@ pub fn frames() -> Delimited<DecodeError> {
 
 #[cfg(test)]
 mod tests {
+    mod properties;
+
     use super::*;
 
     #[test]
