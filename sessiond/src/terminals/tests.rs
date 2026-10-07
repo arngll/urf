@@ -255,6 +255,66 @@ async fn a_telnet_caller_that_refuses_echo_is_offered_as_echoing_locally() {
     assert_eq!(established.user, station("K1ABC"));
     assert!(established.local_echo, "DONT ECHO is the caller saying it echoes for itself");
 }
+async fn bytes_until(caller: &mut TcpStream, needle: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 512];
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !bytes.windows(needle.len()).any(|w| w == needle) {
+            let n = caller.read(&mut chunk).await.unwrap();
+            assert!(n > 0, "the caller was hung up on before {needle:?}: {bytes:?}");
+            bytes.extend_from_slice(&chunk[..n]);
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no {needle:?} within five seconds: {bytes:?}"));
+    bytes
+}
+
+const IAC: u8 = 0xFF;
+const WILL: u8 = 0xFB;
+const WONT: u8 = 0xFC;
+const DO: u8 = 0xFD;
+const DONT: u8 = 0xFE;
+const BINARY: u8 = 0x00;
+
+#[tokio::test]
+#[ignore = "urf-bd4: telnet negotiates BINARY when its circuit goes binary"]
+async fn a_client_going_binary_asks_the_telnet_caller_for_binary_both_ways_and_back() {
+    let serving = Serving::start(auth_with(&[("K1ABC", "hunter2")]).await).await;
+    let mut client = serving.client();
+    let address = free_address();
+    let listener = client.listen(telnet(&address)).await.unwrap().into_inner().listener;
+    let (to_usrv, accepting) = accept(&client, listener);
+
+    let mut caller = TcpStream::connect(&address).await.unwrap();
+    expect(&mut caller, "user: ").await;
+    caller.write_all(b"K1ABC\r\n").await.unwrap();
+    expect(&mut caller, "password: ").await;
+    caller.write_all(b"hunter2\r\n").await.unwrap();
+    let (_established, mut circuit) = offered(accepting).await;
+
+    let say = |message| Inbound { message: Some(message) };
+    to_usrv.send(say(inbound::Message::Binary(true))).await.unwrap();
+    let asked = bytes_until(&mut caller, &[IAC, DO, BINARY]).await;
+    assert!(asked.windows(3).any(|w| w == [IAC, WILL, BINARY]), "{asked:?}");
+
+    caller.write_all(&[IAC, DO, BINARY, IAC, WILL, BINARY]).await.unwrap();
+    caller.write_all(&[0x08, IAC, IAC, b'\r', 0x00]).await.unwrap();
+    let heard = data_until(&mut circuit, &[0x08, 0xFF, b'\r', 0x00]).await;
+    assert!(heard.ends_with(&[0x08, 0xFF, b'\r', 0x00]), "{heard:?}");
+
+    to_usrv.send(say(inbound::Message::Data(b"marker".to_vec()))).await.unwrap();
+    let between = bytes_until(&mut caller, b"marker").await;
+    assert!(
+        !between.windows(2).any(|w| w == [IAC, WONT] || w == [IAC, DONT]),
+        "the caller's acknowledgements were refused: {between:?}"
+    );
+
+    to_usrv.send(say(inbound::Message::Binary(false))).await.unwrap();
+    let ended = bytes_until(&mut caller, &[IAC, DONT, BINARY]).await;
+    assert!(ended.windows(3).any(|w| w == [IAC, WONT, BINARY]), "{ended:?}");
+}
+
 #[tokio::test]
 async fn a_callsign_without_credentials_is_admitted_as_itself() {
     let serving = Serving::start(auth_with(&[]).await).await;
