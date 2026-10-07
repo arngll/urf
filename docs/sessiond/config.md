@@ -1,9 +1,9 @@
 # Configuration reference
-`usrv` reads `usrv.kdl` and `noded` reads `noded.kdl`, or the path
+`usrv` reads `usrv.kdl` and `ubbnode` reads `ubbnode.kdl`, or the path
 given on the command line.  Both files use the same schema; each
 binary refuses the sections it does not run.  `ttylinkd` reads its
 own file, described last.  `usrv --check` and
-`noded --check` read a file, report every error in it, and otherwise
+`ubbnode --check` read a file, report every error in it, and otherwise
 print what would run.
 
 **Presence means enabled.**  A service runs when its section is
@@ -28,7 +28,7 @@ telemetry {
 
 ## A node's config
 
-```kdl noded
+```kdl ubbnode
 station {
     id "N7LEM"
     position 47.6 -122.3
@@ -63,7 +63,7 @@ services {
         pop3 { address tcp "127.0.0.1" 1110 }
         ftp { address tcp "127.0.0.1" 2121; passive_ports 50000 50100 }
         abtp { address ax25 "N7LEM-3" }
-        data_dir "/var/lib/noded/mail"
+        data_dir "/var/lib/ubbnode/mail"
         forward_remote {
             id "VK2DOT"
             fwd_interval 600
@@ -101,7 +101,7 @@ talk {
     operator {
         address tcp "127.0.0.1" 9030
         callsign "KZ2X"
-        identity "/var/lib/noded/identity.db"
+        identity "/var/lib/ubbnode/identity.db"
     }
 }
 ```
@@ -134,7 +134,7 @@ services {
 }
 ```
 
-A section's table says which binary reads it: usrv, noded, or both.
+A section's table says which binary reads it: usrv, ubbnode, or both.
 Each binary refuses a section the other one reads.
 
 ## `station` (both)
@@ -143,15 +143,15 @@ Each binary refuses a section the other one reads.
 | --- | --- | --- | --- |
 | `station.id` | station ID | required | The station ID: what the node answers at and calls as. |
 | `station.storage` | path | `"./data"` | Where the SQLite databases and the SSH host key live; `":memory:"` keeps nothing. |
-| `station.ctext` | string | `""` | The connect text sent to a caller (noded). |
-| `station.info` | string | `""` | What the `INFO` command shows (noded). |
-| `station.locator` | string | `""` | The Maidenhead locator (noded). |
-| `station.position` | latitude and longitude | none | Where the station is, in decimal degrees; what the APRS beacon reports (noded). |
-| `station.password_hash` | block | the three below | How hard a new password is to hash: the Argon2id work factor noded hashes passwords and `--add-sysop` with (noded).  A hash keeps the factor it was made with. |
+| `station.ctext` | string | `""` | The connect text sent to a caller (ubbnode). |
+| `station.info` | string | `""` | What the `INFO` command shows (ubbnode). |
+| `station.locator` | string | `""` | The Maidenhead locator (ubbnode). |
+| `station.position` | latitude and longitude | none | Where the station is, in decimal degrees; what the APRS beacon reports (ubbnode). |
+| `station.password_hash` | block | the three below | How hard a new password is to hash: the Argon2id work factor ubbnode hashes passwords and `--add-sysop` with (ubbnode).  A hash keeps the factor it was made with. |
 | `station.password_hash.memory_kib` | integer, 8 × `lanes` or more | `19456` | The memory each hash takes, in KiB. |
 | `station.password_hash.passes` | integer, 1 or more | `2` | The passes over that memory. |
 | `station.password_hash.lanes` | integer, 1 or more | `1` | The lanes the memory is split into. |
-| `station.max_data_wait` | duration | `"20ms"` | How long output to a radio circuit waits for more before it goes, from its first byte, so a burst of lines goes as few packets as paclen allows; a full paclen goes at once, and the session's flush or a switch to binary sends what is held.  Telnet and SSH circuits hold nothing (noded). |
+| `station.max_data_wait` | duration | `"20ms"` | How long output to a radio circuit waits for more before it goes, from its first byte, so a burst of lines goes as few packets as paclen allows; a full paclen goes at once, and the session's flush or a switch to binary sends what is held.  Telnet and SSH circuits hold nothing (ubbnode). |
 
 ## `tnc` (both)
 
@@ -162,7 +162,7 @@ to the station what a TNC was; absent, it runs unattached.
 | --- | --- | --- | --- |
 | `tnc.address` | `unix "/path"` or `url "http://host:port"` | required | ukza's session interface: a socket on this host, or an endpoint elsewhere. |
 
-## `netrom` (noded)
+## `netrom` (ubbnode)
 
 How this station is reached over NET/ROM.  The aliases services are
 advertised under are each service's own `address netrom`: a caller
@@ -182,7 +182,7 @@ NET/ROM (usrv-6so.227).
 | --- | --- | --- | --- |
 | `netrom.id` | station ID | required in the block | The station ID NET/ROM circuits are addressed to, when it is not `station.id`. |
 
-## `tls` (noded)
+## `tls` (ubbnode)
 
 The certificate listeners present when they name none of their own.
 
@@ -192,14 +192,14 @@ The certificate listeners present when they name none of their own.
 | `tls.key_path` | path | none | Its private key. |
 | `tls.auto_cert` | bool | `#false` | Generate a self-signed certificate instead. |
 
-## `daemon` (noded, ttylinkd)
+## `daemon` (ubbnode, ttylinkd)
 
-Present, noded listens on the session daemon, usrv, for what it
+Present, ubbnode listens on the session daemon, usrv, for what it
 answers over TCP: each `services.telnet` binding, each
 `services.ssh` binding, and each spawn service's `address tcp`.  usrv
 binds those addresses, speaks telnet and SSH there, logs callers in
-against `identity.db`, and hands each logged-in caller to noded as a
-circuit, the way ukza hands it a radio caller.  noded refuses a
+against `identity.db`, and hands each logged-in caller to ubbnode as a
+circuit, the way ukza hands it a radio caller.  ubbnode refuses a
 telnet or SSH binding, or a spawn port on TCP, without it.
 
 | Key | Type | Default | Meaning |
@@ -230,23 +230,23 @@ advertises the first `ax25` address, so the block names one.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `telemetry.otlp_endpoint` | string | none | An OpenTelemetry collector to export to. |
-| `telemetry.service_name` | string | the binary's name (`usrv` or `noded`) | The service name reported to the collector. |
+| `telemetry.service_name` | string | the binary's name (`usrv` or `ubbnode`) | The service name reported to the collector. |
 | `telemetry.log_filter` | string | `"info"` | The log filter, in `tracing` directive syntax. |
 
 ## `sessions` (usrv)
 
 Where usrv serves the session interface for the terminal protocols,
 telnet and SSH, which it speaks for the application the way ukza
-speaks the radio protocols.  noded names this address in its
+speaks the radio protocols.  ubbnode names this address in its
 `daemon` section and listens there for its telnet and SSH bindings.
 usrv authenticates those callers against `identity.db` under
-`station.storage`, the same file noded opens.
+`station.storage`, the same file ubbnode opens.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `sessions.address` | `unix "/path"` or `tcp "host" port` | required | Where the session interface is served. |
 
-## `services` (noded)
+## `services` (ubbnode)
 
 Each child is a service; the service runs because its block is
 present.  A service block written at the top level of the file is
@@ -255,8 +255,8 @@ read the same way when `services` does not also have it.
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `services.node` | block | The node's command interface: where it answers besides the station ID. |
-| `services.telnet` | block | Telnet bindings, which usrv serves for noded (see `daemon`); the listener keys below. |
-| `services.ssh` | block | SSH bindings, which usrv serves for noded (see `daemon`). |
+| `services.telnet` | block | Telnet bindings, which usrv serves for ubbnode (see `daemon`); the listener keys below. |
+| `services.ssh` | block | SSH bindings, which usrv serves for ubbnode (see `daemon`). |
 | `services.http` | block | The web interface. |
 | `services.finger` | block | A finger listener; the listener keys. |
 | `services.finger.address` | `tcp "host" port`, repeats | As `services.telnet.address`.  Every service that only listens takes it. |
@@ -448,12 +448,12 @@ and its listeners.  Present, the BBS runs.
 ### `services.aprs`
 
 APRS itself, the digipeater, the IGate, the beacon and the station
-database, is uaprsd's, configured in its own file; noded reads the
+database, is uaprsd's, configured in its own file; ubbnode reads the
 database for its `APRS` command and its web pages.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.aprs.address` | `unix "/path"` or `url "http://host:port"` | required | Where uaprsd serves noded: its `serve.address`. |
+| `services.aprs.address` | `unix "/path"` or `url "http://host:port"` | required | Where uaprsd serves ubbnode: its `serve.address`. |
 | `services.aprs.icon_file` | path | none | The symbol icon sheet the web map uses. |
 
 ### `services.relay`
@@ -535,7 +535,7 @@ the call ends the caller is at the node.
 | `services.gateway.call` | `ax25 "call" port="name" [via="digi,…"]` or `netrom "node"` | required | The call placed: an AX.25 link on the port named, through the digipeaters named, or a NET/ROM circuit. |
 | `services.gateway.address` | an address kind, repeats | none | Where the gateway answers; the address kinds. |
 
-## `isp` (noded)
+## `isp` (ubbnode)
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -549,7 +549,7 @@ the call ends the caller is at the node.
 | `isp.account_pass` | string | `""` | Its password. |
 | `isp.auth_needed` | bool | `#false` | Authenticate to SMTP as `account_name`. |
 | `isp.gmail_mode` | bool | `#false` | Address mail the way Gmail expects. |
-| `isp.ehlo_name` | string | `"noded"` | The name sent in EHLO. |
-| `isp.my_domain` | string | `"noded.local"` | The station's mail domain. |
+| `isp.ehlo_name` | string | `"ubb"` | The name sent in EHLO. |
+| `isp.my_domain` | string | `"ubb.local"` | The station's mail domain. |
 | `isp.poll_interval` | duration | `"5m"` | How often to poll, no oftener than `"30s"`. |
 | `isp.remote_email` | string | none | The address mail is sent from. |

@@ -545,7 +545,7 @@ pub async fn start_ftp_server(
     )
     .authenticator(authenticator)
     .passive_ports(passive_ports.0..=passive_ports.1)
-    .greeting("220 noded BBS FTP server ready")
+    .greeting("220 ubb BBS FTP server ready")
     .build()
     .map_err(|e| io::Error::other(e.to_string()))?;
 

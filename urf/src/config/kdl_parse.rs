@@ -1002,7 +1002,7 @@ fn parse_isp_config(doc: &KdlDocument) -> Result<IspConfig, ConfigError> {
                 } else {
                     None
                 },
-                ehlo_name: kdl_str(doc, "ehlo_name")?.unwrap_or_else(|| "noded".to_owned()),
+                ehlo_name: kdl_str(doc, "ehlo_name")?.unwrap_or_else(|| "ubb".to_owned()),
             })
         }
     };
@@ -1037,7 +1037,7 @@ fn parse_isp_config(doc: &KdlDocument) -> Result<IspConfig, ConfigError> {
         smtp,
         pop3,
         gmail_mode: kdl_bool(doc, "gmail_mode")?.unwrap_or(false),
-        my_domain: kdl_str(doc, "my_domain")?.unwrap_or_else(|| "noded.local".to_owned()),
+        my_domain: kdl_str(doc, "my_domain")?.unwrap_or_else(|| "ubb.local".to_owned()),
         poll_interval,
         remote_email: kdl_str(doc, "remote_email")?,
     })

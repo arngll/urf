@@ -13,7 +13,7 @@ use urf::types::ha::Address;
 use urf::types::message;
 use urf::types::station;
 
-const SOFTWARE: &str = concat!("noded", env!("CARGO_PKG_VERSION"));
+const SOFTWARE: &str = concat!("ubb", env!("CARGO_PKG_VERSION"));
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Bbs(String);

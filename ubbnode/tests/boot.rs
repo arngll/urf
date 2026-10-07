@@ -433,7 +433,7 @@ fn check_reports_a_daemon_section_and_fails() {
 #[test]
 fn the_reference_config_passes_check() {
     let dir = tempfile::tempdir().unwrap();
-    let examples = urf::config::reference::examples("noded");
+    let examples = urf::config::reference::examples("ubbnode");
     assert_eq!(examples.len(), 1);
     let config = write_config(dir.path(), &examples[0]);
 

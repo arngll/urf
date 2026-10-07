@@ -40,7 +40,7 @@ async fn main() -> anyhow::Result<()> {
             urf::shutdown::Signals::register().context("Failed to install signal handlers")?
         }
         Command::Check => return check(&invocation),
-        Command::AddSysop(_) => anyhow::bail!("--add-sysop is noded's: noded --add-sysop CALL"),
+        Command::AddSysop(_) => anyhow::bail!("--add-sysop is ubbnode's: ubbnode --add-sysop CALL"),
     };
     let sc = invocation.load()?;
     let sc: &station::Config = &sc;

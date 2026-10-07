@@ -77,7 +77,7 @@ impl Session {
     /// Called when a client connects. Returns the greeting.
     pub(crate) fn on_connect(&mut self) -> Vec<Response> {
         self.state = State::Init;
-        vec![Response::Reply(format!("220 {} noded SMTP Service Ready", self.node_id))]
+        vec![Response::Reply(format!("220 {} ubb SMTP Service Ready", self.node_id))]
     }
 
     /// Process one line of input from the client.

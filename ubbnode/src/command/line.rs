@@ -81,7 +81,7 @@ impl<U: LineUi> LineMode<U> {
                     }
                 }
                 Response::Disconnect => {
-                    let _ = tty.send("73 de noded\n").await;
+                    let _ = tty.send("73 de unode\n").await;
                     return Err(None);
                 }
                 Response::Transition(next) => return Err(Some(Leave::To(next))),

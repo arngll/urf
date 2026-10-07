@@ -32,7 +32,7 @@ use urf::types::netrom;
 use urf::types::station;
 
 /// Version string sent in keepalives and link handshakes.
-const VERSION: &str = concat!("noded-", env!("CARGO_PKG_VERSION"));
+const VERSION: &str = concat!("unode-", env!("CARGO_PKG_VERSION"));
 
 /// Maximum number of history records to keep.
 const MAX_HISTORY: usize = 1440;

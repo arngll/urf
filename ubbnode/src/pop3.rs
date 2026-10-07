@@ -77,7 +77,7 @@ impl Session {
 
     /// Called when a client connects. Returns the greeting.
     pub(crate) fn on_connect(&self) -> String {
-        format!("+OK {} noded POP3 server ready", self.node_id)
+        format!("+OK {} ubb POP3 server ready", self.node_id)
     }
 
     /// Process one line of input from the client.

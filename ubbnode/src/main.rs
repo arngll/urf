@@ -39,7 +39,7 @@ use urf::types::station;
 async fn main() -> anyhow::Result<()> {
     // Parse config before telemetry so config-file settings take effect.
     // Errors go to stderr via anyhow — no logger needed yet.
-    let invocation = Invocation::parse(std::env::args().skip(1), "noded.kdl", Owner::Node)?;
+    let invocation = Invocation::parse(std::env::args().skip(1), "ubbnode.kdl", Owner::Node)?;
     let sc: Arc<station::Config> = Arc::from(invocation.load()?);
 
     if let Command::AddSysop(operator) = &invocation.command {
@@ -52,8 +52,8 @@ async fn main() -> anyhow::Result<()> {
     let signals =
         urf::shutdown::Signals::register().context("Failed to install signal handlers")?;
 
-    let _telemetry = urf::telemetry::init("noded", &sc.telemetry)?;
-    log::info!("noded starting");
+    let _telemetry = urf::telemetry::init("ubbnode", &sc.telemetry)?;
+    log::info!("ubbnode starting");
 
     let cancel = CancellationToken::new();
     let wiring = wire(&sc, &cancel)?;
@@ -73,8 +73,8 @@ async fn main() -> anyhow::Result<()> {
 
     let station_label = &wiring.station_label;
     match &sc.tnc {
-        Some(engine) => log::info!("noded up: {station_label} — engine at {}", engine.address),
-        None => log::info!("noded up: {station_label} — protocol engine not attached"),
+        Some(engine) => log::info!("ubbnode up: {station_label} — engine at {}", engine.address),
+        None => log::info!("ubbnode up: {station_label} — protocol engine not attached"),
     }
 
     shut_down(signals, &cancel, server_handles).await;

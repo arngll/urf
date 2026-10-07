@@ -536,7 +536,7 @@ pub(crate) fn misplaced(source: &str, root: &KdlDocument, here: Owner) -> Vec<St
                 (Owner::Either, _) | (_, Owner::Either) => None,
                 (Owner::Daemon, Owner::Daemon) | (Owner::Node, Owner::Node) => None,
                 (_, Owner::Daemon) => Some("the usrv daemon's config (usrv.kdl)"),
-                (_, Owner::Node) => Some("noded's config (noded.kdl)"),
+                (_, Owner::Node) => Some("ubbnode's config (ubbnode.kdl)"),
             };
             if let Some(elsewhere) = elsewhere {
                 let place = if path.is_empty() {

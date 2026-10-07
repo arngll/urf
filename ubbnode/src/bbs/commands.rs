@@ -625,7 +625,7 @@ impl BbsCommands {
             Self::Date { days } => today_plus(bbs.today(), days),
             Self::Node => Ok(Evaluated::then(Control::Transition(Next::Node))),
             Self::Chat => Ok(Evaluated::then(Control::Transition(Next::Chat))),
-            Self::Version => Ok(Evaluated::text(crate::commands::cmd_version())),
+            Self::Version => Ok(Evaluated::text(crate::commands::cmd_version("ubb"))),
             Self::Users => {
                 let Some(sessions) = state.sessions() else {
                     return Ok(Evaluated::text("No sessions.\n".to_owned()));
