@@ -273,7 +273,7 @@ mod tests {
     /// tie and no path that disagrees with a sign can round to the best
     /// metric.
     #[test]
-    #[ignore = "timberwolf-z1r.7: the scrambler shader has no traceback and reads its step from its dispatch"]
+    #[ignore = "needs a GPU adapter; tools/gpu.sh runs it"]
     fn gpu_scrambler_viterbi_agrees_with_the_cpu_descrambler() {
         let gpu = GpuScramblerViterbi::new().expect("a GPU adapter");
         let synced = REGISTER_LEN as usize;
@@ -300,7 +300,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "timberwolf-z1r.7: the scrambler shader has no traceback and reads its step from its dispatch"]
+    #[ignore = "needs a GPU adapter; tools/gpu.sh runs it"]
     fn a_block_longer_than_the_device_binds_is_refused() {
         let gpu = GpuScramblerViterbi::new().expect("a GPU adapter");
         let max = gpu.max_bits();

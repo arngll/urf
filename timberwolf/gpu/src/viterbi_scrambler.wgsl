@@ -1,20 +1,19 @@
-// Viterbi decoder for G3RUH scrambler trellis.
+// Viterbi decoder for the G3RUH scrambler trellis.
 //
 // The scrambler polynomial is x^17 + x^12 + 1.
-// State = 17-bit shift register (131072 states).
-// At each time step, for each state, we evaluate two transitions
-// (input bit 0 and input bit 1) and keep the survivor.
+// State = 17-bit shift register (131072 states) of the last 17
+// scrambled bits, the newest in bit 0.
 //
 // The soft input is a signed float: positive = more likely 1,
 // negative = more likely 0. Magnitude = confidence.
 //
 // Path metric: sum of (soft_value * decided_scrambled_bit) along the path.
 // Higher = better (we maximize correlation, not minimize distance).
-
-// After NRZI decoding, the scrambler input bit determines the
-// scrambled output bit as: scrambled = input XOR state[16] XOR state[11].
-// The scrambled bit is what was actually transmitted, so the soft
-// observation corresponds to it.
+//
+// The scrambler is rate 1, so the most likely path takes every
+// scrambled bit as its sign says and decodes as the hard descrambler
+// does; the trellis is kept as the reference for a soft decoder of a
+// code with redundancy.
 
 struct Params {
     num_states: u32,      // 131072 = 2^17
@@ -22,21 +21,44 @@ struct Params {
     tap_17_pos: u32,      // bit 16
     tap_12_pos: u32,      // bit 11
     state_mask: u32,      // 0x1FFFF
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
+}
+
+// The time step one dispatch of viterbi_step advances, bound at a
+// dynamic offset per step so that every step reads its own.
+struct Step {
+    t: u32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
 // Soft bits: positive = likely 1, negative = likely 0.
 @group(0) @binding(1) var<storage, read> soft_bits: array<f32>;
-// Path metrics: double-buffered. [0..num_states) = current, [num_states..2*num_states) = next.
+// Path metrics: double-buffered. [0..num_states) = even steps' input,
+// [num_states..2*num_states) = odd steps' input.  Zero at the start:
+// every initial state is equally likely.
 @group(0) @binding(2) var<storage, read_write> metrics: array<f32>;
 // Survivor paths: for each (time_step, state), store the predecessor state.
 // Layout: survivors[t * num_states + state] = predecessor state.
 @group(0) @binding(3) var<storage, read_write> survivors: array<u32>;
-// Output: decoded bits after traceback.
+// Output: decoded bits packed into u32 words (bit 0 = first decoded bit).
 @group(0) @binding(4) var<storage, read_write> output_bits: array<u32>;
+@group(0) @binding(5) var<uniform> step: Step;
 
-// One thread per state. Each thread evaluates both possible predecessor
-// states and selects the survivor.
+// The descrambled bit of the transition from `pred` into `state`: the
+// scrambled bit shifted in, XOR the predecessor's two taps.
+fn descrambled(pred: u32, state: u32) -> u32 {
+    let tap17 = (pred >> params.tap_17_pos) & 1u;
+    let tap12 = (pred >> params.tap_12_pos) & 1u;
+    return (state & 1u) ^ tap17 ^ tap12;
+}
+
+// One thread per state, one dispatch per time step. Each thread
+// evaluates both possible predecessor states and selects the survivor.
 @compute @workgroup_size(256)
 fn viterbi_step(@builtin(global_invocation_id) id: vec3<u32>) {
     let state = id.x;
@@ -44,58 +66,17 @@ fn viterbi_step(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
 
-    let t = id.y; // time step (dispatched externally per step)
-    if t >= params.num_bits {
-        return;
-    }
-
+    let t = step.t;
     let soft = soft_bits[t];
 
-    // Current state = `state`. What are the two possible predecessor states
-    // that could have transitioned to this state?
-    //
-    // The scrambler shifts left and inserts the scrambled bit at position 0.
-    // So if the current state is S, the predecessor had:
-    //   S >> 1 (with bit 16 being either 0 or 1).
-    // predecessor_0 = (state >> 1)              (bit 16 was 0)
-    // predecessor_1 = (state >> 1) | (1 << 16)  (bit 16 was 1)
-    //
-    // Wait — the scrambler shifts the SCRAMBLED bit into position 0.
-    // Current state[0] is the most recently shifted-in scrambled bit.
-    // predecessor = state >> 1, and state[0] = scrambled bit that was shifted in.
-    //
-    // Actually for Viterbi we go forward: from predecessor state, we
-    // try both input bits and see which successor matches `state`.
-    //
-    // Forward transition from predecessor P with input bit b:
-    //   scrambled = b XOR P[16] XOR P[11]
-    //   next_state = (P << 1 | scrambled) & MASK
-    //
-    // So the current state S was reached from predecessor P where:
-    //   S = (P << 1 | scrambled) & MASK
-    //   => P = (S >> 1) | (P_bit16 << 16)   ... but we don't know P_bit16.
-    //
-    // There are exactly 2 predecessors for each state. Let's compute them.
-
-    let s_shifted = state >> 1u;
-
-    // Predecessor with MSB = 0.
-    let pred0 = s_shifted;
-    // Predecessor with MSB = 1.
-    let pred1 = s_shifted | (1u << 16u);
-
-    // For each predecessor, determine what scrambled bit was produced.
-    // scrambled = state & 1  (the bit that was shifted into position 0)
+    // Forward transition from predecessor P with scrambled bit s:
+    //   next_state = (P << 1 | s) & MASK
+    // so the two predecessors of `state` are `state >> 1` with bit 16
+    // clear or set, and both shifted in the same scrambled bit,
+    // `state & 1`.
+    let pred0 = state >> 1u;
+    let pred1 = pred0 | (1u << 16u);
     let scrambled_bit = state & 1u;
-
-    // For pred0: input_bit = scrambled XOR pred0[16] XOR pred0[11]
-    let tap17_p0 = (pred0 >> params.tap_17_pos) & 1u;
-    let tap12_p0 = (pred0 >> params.tap_12_pos) & 1u;
-    let input0 = scrambled_bit ^ tap17_p0 ^ tap12_p0;
-
-    let tap17_p1 = (pred1 >> params.tap_17_pos) & 1u;
-    let tap12_p1 = (pred1 >> params.tap_12_pos) & 1u;
-    let input1 = scrambled_bit ^ tap17_p1 ^ tap12_p1;
 
     // Branch metric: correlation of the scrambled output with the soft observation.
     // soft > 0 means scrambled bit was likely 1.
@@ -117,5 +98,34 @@ fn viterbi_step(@builtin(global_invocation_id) id: vec3<u32>) {
     } else {
         metrics[base_next + state] = metric1;
         survivors[t * params.num_states + state] = pred1;
+    }
+}
+
+// Traceback, by one thread after the last step: from the best final
+// state, walk the survivors back, descrambling each transition.
+@compute @workgroup_size(1)
+fn traceback() {
+    let final_base = (params.num_bits % 2u) * params.num_states;
+    var best_state = 0u;
+    var best_metric = metrics[final_base];
+    for (var s = 1u; s < params.num_states; s++) {
+        let m = metrics[final_base + s];
+        if m > best_metric {
+            best_metric = m;
+            best_state = s;
+        }
+    }
+
+    let num_words = (params.num_bits + 31u) / 32u;
+    for (var w = 0u; w < num_words; w++) {
+        output_bits[w] = 0u;
+    }
+
+    var s = best_state;
+    for (var t_rev = 0u; t_rev < params.num_bits; t_rev++) {
+        let t = params.num_bits - 1u - t_rev;
+        let pred = survivors[t * params.num_states + s];
+        output_bits[t / 32u] |= descrambled(pred, s) << (t % 32u);
+        s = pred;
     }
 }
