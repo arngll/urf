@@ -491,6 +491,9 @@ fn bid(node: &station::Id, at: jiff::Timestamp, idx: usize) -> message::Bid {
 }
 
 #[cfg(test)]
+mod model;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use base64::Engine;
