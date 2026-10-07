@@ -302,6 +302,81 @@ mod tests {
         assert!(ts.echo);
     }
 
+    async fn events_from(chunks: &[&[u8]], count: usize) -> Vec<TelnetEvent> {
+        use tokio::io::AsyncWriteExt;
+        let (client, server) = tokio::io::duplex(1024);
+        let mut ts = TelnetStream::new(server);
+        let (_client_read, mut client_write) = tokio::io::split(client);
+        let chunks: Vec<Vec<u8>> = chunks.iter().map(|c| c.to_vec()).collect();
+        tokio::spawn(async move {
+            for chunk in chunks {
+                client_write.write_all(&chunk).await.unwrap();
+                client_write.flush().await.unwrap();
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            std::future::pending::<()>().await;
+        });
+        let mut events = Vec::new();
+        while events.len() < count {
+            let next = tokio::time::timeout(std::time::Duration::from_secs(5), ts.reader.next())
+                .await
+                .unwrap_or_else(|_| panic!("only {events:?} within five seconds"));
+            events.push(next.unwrap().unwrap());
+        }
+        events
+    }
+
+    use nectar::constants::{DO, IAC, NOP, SB, SE};
+
+    #[tokio::test]
+    #[ignore = "urf-0nr.1: a doubled IAC is one 0xFF"]
+    async fn a_doubled_iac_is_read_as_one_0xff() {
+        assert_eq!(
+            events_from(&[&[b'a', IAC, IAC, b'b']], 3).await,
+            [
+                TelnetEvent::Character(b'a'),
+                TelnetEvent::Character(IAC),
+                TelnetEvent::Character(b'b')
+            ]
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "urf-0nr.1: a doubled IAC is one 0xFF"]
+    async fn a_doubled_iac_after_a_command_is_read_as_one_0xff() {
+        assert_eq!(events_from(&[&[IAC, NOP, IAC, IAC]], 1).await, [TelnetEvent::Character(IAC)]);
+    }
+
+    #[tokio::test]
+    #[ignore = "urf-0nr.1: a doubled IAC is one 0xFF"]
+    async fn a_doubled_iac_split_across_reads_is_read_as_one_0xff() {
+        assert_eq!(
+            events_from(&[&[b'a', IAC], &[IAC, b'b']], 3).await,
+            [
+                TelnetEvent::Character(b'a'),
+                TelnetEvent::Character(IAC),
+                TelnetEvent::Character(b'b')
+            ]
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "urf-0nr.1: the decoder passes a subnegotiation over"]
+    async fn a_subnegotiation_is_passed_over() {
+        assert_eq!(
+            events_from(&[&[IAC, SB, 31, 0, 80, 0, 24, IAC, SE, b'x']], 1).await,
+            [TelnetEvent::Character(b'x')]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_negotiation_split_across_reads_is_read_whole() {
+        assert_eq!(
+            events_from(&[&[IAC, DO], &[0, b'x']], 2).await,
+            [TelnetEvent::Do(TelnetOption::Binary), TelnetEvent::Character(b'x')]
+        );
+    }
+
     #[tokio::test]
     async fn negotiate_sends_will_echo_sga() {
         let (client, server) = tokio::io::duplex(1024);
