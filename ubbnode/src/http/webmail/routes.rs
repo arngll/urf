@@ -5,7 +5,7 @@
 //! All handlers query or mutate node state via decomposed handles.
 //! Session authentication is cookie-based via `SessionStore`.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
@@ -40,6 +40,7 @@ use urf::types::station;
 use super::pages;
 use super::session::SessionStore;
 use crate::session::Proven;
+use crate::sync::Mutex;
 
 /// Check whether the request was made by htmx (partial content expected).
 fn is_htmx(headers: &HeaderMap) -> bool {
@@ -789,6 +790,9 @@ async fn require_session(
     }
     next.run(request).await
 }
+
+#[cfg(all(test, ubbnode_loom))]
+mod loom_models;
 
 #[cfg(test)]
 mod tests;

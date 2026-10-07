@@ -6636,6 +6636,7 @@ dependencies = [
  "kdl",
  "libunftp",
  "log",
+ "loom",
  "lru",
  "mail-builder",
  "mail-parser",

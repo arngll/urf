@@ -65,5 +65,7 @@ pub mod upnp;
 // The registry of application modes the servers share.
 pub mod wiring;
 
+mod sync;
+
 #[cfg(test)]
 pub(crate) mod test_helpers;

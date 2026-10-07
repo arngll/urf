@@ -188,7 +188,7 @@ impl Proven {
 }
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Paclen(Arc<std::sync::atomic::AtomicU16>);
+pub(crate) struct Paclen(Arc<crate::sync::AtomicU16>);
 
 impl Paclen {
     pub(crate) fn get(&self) -> Option<NonZeroU16> {
@@ -616,6 +616,9 @@ pub(crate) mod mock_io {
 
 #[cfg(kani)]
 mod proofs;
+
+#[cfg(all(test, ubbnode_loom))]
+mod loom_models;
 
 #[cfg(test)]
 mod tests;
