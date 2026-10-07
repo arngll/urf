@@ -481,6 +481,10 @@ impl MonitorLog {
     pub fn len(&self) -> usize {
         self.frames.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len()
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 /// Whether a subscriber goes on after a frame.

@@ -583,7 +583,7 @@ impl LinkTask {
 
     /// Sleep for backoff duration, buffering incoming messages.
     async fn back_off(&mut self) -> Option<Circuit> {
-        let delay = self.backoff.next();
+        let delay = self.backoff.wait();
         let delay = delay + self.rng.gen_range(std::time::Duration::ZERO..=delay / 2);
         let deadline = Instant::now() + delay;
 
@@ -1271,8 +1271,8 @@ mod tests {
 
     fn third_try() -> Backoff {
         let mut backoff = Backoff::new(RETRY_BASE, RETRY_CAP);
-        backoff.next();
-        backoff.next();
+        backoff.wait();
+        backoff.wait();
         backoff
     }
 

@@ -274,6 +274,7 @@ impl Packet for Double {
             return Err(Status::invalid_argument("the first message must be a take"));
         };
         let _ = self.heard.send(Heard::Took(take.listener));
+        #[allow(deprecated)]
         if self
             .refusing
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
@@ -1317,16 +1318,16 @@ async fn an_engine_lost_after_it_answered_is_tried_again_soonest() {
     double.refusing_accepts(u64::MAX);
     let sessions = PacketClient::new(dial(&serve(double).await));
     let mut backoff = Backoff::new(FIRST_RETRY, LONGEST_RETRY);
-    backoff.next();
-    backoff.next();
+    backoff.wait();
+    backoff.wait();
 
     let lost = attaching(sessions.clone(), &mut backoff).await;
     assert_eq!(lost.map_err(|status| status.code()), Err(tonic::Code::Unavailable));
-    assert_eq!(backoff.next(), FIRST_RETRY);
+    assert_eq!(backoff.wait(), FIRST_RETRY);
 
     let lost = attaching(sessions, &mut backoff).await;
     assert_eq!(lost.map_err(|status| status.code()), Err(tonic::Code::Unavailable));
-    assert_eq!(backoff.next(), FIRST_RETRY);
+    assert_eq!(backoff.wait(), FIRST_RETRY);
 }
 
 #[tokio::test]
@@ -1341,11 +1342,11 @@ async fn an_engine_that_never_answers_is_tried_again_ever_later() {
 
     let lost = attaching(sessions.clone(), &mut backoff).await;
     assert_eq!(lost.map_err(|status| status.code()), Err(tonic::Code::Unavailable));
-    assert_eq!(backoff.next(), FIRST_RETRY);
+    assert_eq!(backoff.wait(), FIRST_RETRY);
 
     let lost = attaching(sessions, &mut backoff).await;
     assert_eq!(lost.map_err(|status| status.code()), Err(tonic::Code::Unavailable));
-    assert_eq!(backoff.next(), FIRST_RETRY * 2);
+    assert_eq!(backoff.wait(), FIRST_RETRY * 2);
 }
 
 async fn attaching(sessions: Interface, backoff: &mut Backoff) -> Result<(), Box<tonic::Status>> {

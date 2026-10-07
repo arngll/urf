@@ -43,10 +43,6 @@ impl Query {
     }
 }
 
-/// Where the database called `name` lives under the station's
-/// storage, the directory made if it is not there; `:memory:` for
-/// a station that keeps nothing.
-
 /// The station's data stores, each a cloneable handle on a channel
 /// to its own [`DbActor`](urf::store::actor::DbActor) thread.
 #[derive(Clone)]

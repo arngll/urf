@@ -258,8 +258,7 @@ impl SessionsView {
     }
 
     /// Whether no sessions are registered.
-    #[cfg(test)]
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.read().is_empty()
     }
 

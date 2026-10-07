@@ -12,9 +12,9 @@ pub use error::StoreError;
 
 use crate::types::station;
 
-/// Where the database `name` lives for `config`: in memory when the
-/// storage says so, otherwise in the SQLite data directory, which is
-/// made if it is missing.
+/// Where the database called `name` lives under the station's
+/// storage, the directory made if it is not there; `:memory:` for
+/// a station that keeps nothing.
 pub fn db_path(config: &station::Config, name: &str) -> Result<std::path::PathBuf, StoreError> {
     if config.storage.in_memory() {
         return Ok(std::path::PathBuf::from(":memory:"));

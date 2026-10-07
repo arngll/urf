@@ -580,7 +580,7 @@ async fn run(
         }
         tokio::select! {
             () = detached.cancelled() => return,
-            () = tokio::time::sleep(backoff.next()) => {}
+            () = tokio::time::sleep(backoff.wait()) => {}
         }
     }
 }

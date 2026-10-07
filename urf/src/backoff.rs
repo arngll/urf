@@ -18,7 +18,7 @@ impl Backoff {
     }
 
     /// The wait to take now, doubling it for next time.
-    pub fn next(&mut self) -> Duration {
+    pub fn wait(&mut self) -> Duration {
         let wait = self.current;
         self.current = self.current.saturating_mul(2).min(self.longest);
         wait
@@ -37,18 +37,18 @@ mod tests {
     #[test]
     fn the_wait_doubles_until_it_reaches_its_longest() {
         let mut backoff = Backoff::new(Duration::from_millis(100), Duration::from_millis(400));
-        assert_eq!(backoff.next(), Duration::from_millis(100));
-        assert_eq!(backoff.next(), Duration::from_millis(200));
-        assert_eq!(backoff.next(), Duration::from_millis(400));
-        assert_eq!(backoff.next(), Duration::from_millis(400));
+        assert_eq!(backoff.wait(), Duration::from_millis(100));
+        assert_eq!(backoff.wait(), Duration::from_millis(200));
+        assert_eq!(backoff.wait(), Duration::from_millis(400));
+        assert_eq!(backoff.wait(), Duration::from_millis(400));
     }
 
     #[test]
     fn an_attachment_that_succeeded_starts_the_wait_over() {
         let mut backoff = Backoff::new(Duration::from_millis(100), Duration::from_millis(400));
-        backoff.next();
-        backoff.next();
+        backoff.wait();
+        backoff.wait();
         backoff.reset();
-        assert_eq!(backoff.next(), Duration::from_millis(100));
+        assert_eq!(backoff.wait(), Duration::from_millis(100));
     }
 }
