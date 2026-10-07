@@ -1,1 +1,22 @@
-{}
+{
+  "prithvi": {
+    "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
+    "margins": {
+      "afsk1200": 92.89,
+      "g3ruh9600": 571.79,
+      "ieee802154": 17.7,
+      "oqpsk16000-ldpc-tc512": 70.55,
+      "oqpsk16000-none": 53.74,
+      "oqpsk16000-viterbi-k7": 25.77,
+      "oqpsk1600-ldpc-tc512": 91.66,
+      "oqpsk1600-none": 89.18,
+      "oqpsk1600-viterbi-k7": 75.38,
+      "qpsk16000-ldpc-tc512": 76.78,
+      "qpsk16000-none": 68.21,
+      "qpsk16000-viterbi-k7": 39.72,
+      "qpsk1600-ldpc-tc512": 92.25,
+      "qpsk1600-none": 92.48,
+      "qpsk1600-viterbi-k7": 83.38
+    }
+  }
+}
