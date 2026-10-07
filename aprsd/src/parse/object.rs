@@ -2,7 +2,7 @@
 
 //! APRS object and item parsing.
 //!
-//! Object format: `;name_____*ddmm.mmN/dddmm.mmE...` (live) or `_` (killed)
+//! Object format: `;name_____*DDHHMMzddmm.mmN/dddmm.mmE...` (live) or `_` (killed)
 //! Item format:   `)name!ddmm.mmN/dddmm.mmE...` (live) or `_` (killed)
 
 use crate::error::Error;
@@ -26,7 +26,14 @@ pub fn parse_object(data: &[u8]) -> Result<Payload, Error> {
         _ => return Err(Error::InvalidObject("invalid state char")),
     };
 
-    let pos_data = &data[10..];
+    let pos_data = match &data[10..] {
+        [d0, d1, d2, d3, d4, d5, b'z' | b'/' | b'h', after @ ..]
+            if [d0, d1, d2, d3, d4, d5].iter().all(|d| d.is_ascii_digit()) =>
+        {
+            after
+        }
+        untimed => untimed,
+    };
     let (pos, symbol, rest) = parse_uncompressed_position(pos_data)?;
 
     let comment = String::from_utf8_lossy(rest).to_string();
@@ -95,7 +102,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uaprsd-9g8: an object report carries a timestamp, as the APRS spec requires"]
     fn an_object_report_with_its_timestamp_is_parsed() {
         use crate::types::{Position, Symbol};
         assert_eq!(
