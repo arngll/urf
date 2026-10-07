@@ -457,8 +457,9 @@ PeerAcks ==
 \* since, past which the burst waits for T1 and recovery gives up as
 \* it always did (ukza-1nl.25; the class of linux-netdev/mod-orphan
 \* PR 8).  The same in TimerRecovery, whose non-final S frames go to
-\* the same code.  A REJ with nothing outstanding counts too, and
-\* sends nothing.  The frames sent again take the place of a plain RR.
+\* the same code.  A REJ that leaves nothing outstanding is a plain
+\* acknowledgment and does not count (rejected).  The frames sent again
+\* take the place of a plain RR.
 PeerRej ==
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
@@ -468,11 +469,11 @@ PeerRej ==
            THEN TxAckUpTo(nr)
            ELSE UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, reestablishes, acknowledged>>
         /\ LET r == IF nr # tx_low THEN 0 ELSE rejects IN
-           IF r >= MaxRetries
+           IF r >= MaxRetries \/ nr = tx_high
            THEN rejects' = r /\ UNCHANGED <<outbox_i, outbox_rr>>
            ELSE /\ rejects' = r + 1
                 /\ outbox_i' = outbox_i + ModSub(tx_high, nr)
-                /\ outbox_rr' = IF nr = tx_high THEN outbox_rr ELSE 0
+                /\ outbox_rr' = 0
     /\ flow_state' = ClearTxBusy(flow_state)
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_high, outbox_other, outbox_polls,
@@ -798,12 +799,16 @@ Enquire ==
 T3Expired ==
     /\ link_state = "Connected"
     /\ total_events < MaxFrames
+    \* T3 runs only with nothing outstanding: it starts when everything
+    \* is acknowledged or the link comes up, and stops when a frame goes
+    \* (SDL C4.7, C4.4; Connected::acknowledged).
+    /\ TxOutstanding = 0
     /\ Enquire
 
 \* T1 expires in Connected.  It runs while frames are outstanding, and
-\* while the peer is busy with nothing outstanding (ukza-831.51); the
-\* guard allows it wherever either holds, which is at least as often
-\* as the code runs it.
+\* while the peer is busy with nothing outstanding (ukza-831.51), and
+\* stops when everything is acknowledged and the peer is not busy
+\* (C4.7, Connected::acknowledged): the guard is when the code runs it.
 T1ExpiredConnected ==
     /\ link_state = "Connected"
     /\ total_events < MaxFrames
