@@ -2439,10 +2439,11 @@ impl Disconnected {
     /// Peer sends SABME but this link does not do v2.2 — respond DM.
     ///
     /// DM is how a station says it cannot take the connection as
-    /// offered, and the caller's [`SabmeSent::on_dm`] falls
-    /// back to SABM for it.  Accepting a SABME and then failing to
-    /// speak mod-128 would be worse than refusing it: the peer would
-    /// believe it had a v2.2 link.
+    /// offered, and the caller's [`Asking::on_dm`] takes it as the
+    /// call refused, or, for the tentative SABME, the version.
+    /// Accepting a SABME and then failing to speak mod-128 would be
+    /// worse than refusing it: the peer would believe it had a v2.2
+    /// link.
     pub(crate) fn refuse_connection(
         self,
         ctx: &LinkContext,

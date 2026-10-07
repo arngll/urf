@@ -73,7 +73,9 @@
 \* FRMR on a link that is up, and data transfer, which are
 \* ax25_connected's; the frame lifetime's rule for a copy of the
 \* SABM(E) the link answered (ukza-831.49), which answers a copy again
-\* even after the peer's first I frame.
+\* even after the peer's first I frame; Link::Settling, where on a port
+\* with a frame lifetime a call given up waits, taking nothing, and
+\* which Disconnected here over-approximates.
 \*
 \* Two knobs put invariants to the test.  Fallback is the code before
 \* ukza-uug: a DM to a SABME, or N2 of them unanswered, and the station
@@ -95,8 +97,8 @@
 EXTENDS Integers
 
 CONSTANTS
-    MaxRetries,         \* N2: attempts before giving up
-    XidMaxRetries,      \* unanswered XIDs before a station is taken for v2.0
+    MaxRetries,         \* N2: T1 retries of a SABM(E) before giving up
+    XidMaxRetries,      \* T1 retries of an XID before a station is taken for v2.0
     MaxEvents,          \* Bound on total events (for a finite model)
     Fallback,           \* whether a refused or unanswered SABME is followed
                         \* by a SABM, as before ukza-uug
@@ -471,7 +473,7 @@ TypeOK ==
     /\ modulus \in Moduli
     /\ agreed \in Moduli
     /\ settled \in {0} \cup Moduli
-    /\ retries \in 0..MaxRetries
+    /\ retries \in 0..(IF MaxRetries > XidMaxRetries THEN MaxRetries ELSE XidMaxRetries)
     /\ order \in {"Figure", "Reversed"}
     /\ frmrs \in 0..2
     /\ heard \in BOOLEAN
