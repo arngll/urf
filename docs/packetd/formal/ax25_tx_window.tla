@@ -15,8 +15,8 @@
 \* response with the F bit set to 1", and likewise to a supervisory
 \* command.  So an RR with F set is never suppressed: a later RR, a REJ
 \* or an I frame acknowledges as much but answers nothing
-\* (is_plain_rr, is_rr_subsumed_by, ukza-831.96.40).  A plain RR is
-\* removed by any of the three.
+\* (is_plain_rr, push_iframe, ukza-831.96.40).  A plain RR is removed
+\* by any of the three.
 \*
 \* What the queue must do:
 \*   AcknowledgmentQueued: an acknowledgment owed stays in the queue,

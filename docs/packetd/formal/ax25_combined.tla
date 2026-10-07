@@ -262,7 +262,7 @@ Establish ==
 \* Connected-mode actions
 \* ================================================================
 
-\* push_iframe: an I frame removes a plain RR it subsumes.
+\* push_iframe: an I frame removes every plain RR queued.
 SendData ==
     /\ ~rt_active
     /\ link_state = "Connected"
@@ -615,14 +615,16 @@ EmptyImpliesClear ==
 
 RxBusyOnlyWhenFull == IsRxBusy(flow_state) => RecvWindowFull
 
+\* Every slot held is within the extent from the head, and the last of
+\* the extent is held.  Asking it of every pair of sequence numbers, as
+\* it did, followed from RecvWindowBounded and cost a modulus squared in
+\* each state, which at modulus 128 TLC could not get through
+\* (ukza-831.96).
 RxNoAliasing ==
-    \A ns1, ns2 \in 0..(Modulus - 1) :
-        /\ ModSub(ns1, read) < RecvWindowExtent
-        /\ ModSub(ns2, read) < RecvWindowExtent
-        /\ ns1 # ns2
-        /\ recv_buf[RxSlotIndex(ns1)]
-        /\ recv_buf[RxSlotIndex(ns2)]
-        => RxSlotIndex(ns1) # RxSlotIndex(ns2)
+    /\ \A i \in 0..(window_size - 1) :
+           recv_buf[i] => (i - recv_head + window_size) % window_size < RecvWindowExtent
+    /\ RecvWindowExtent > 0 =>
+           recv_buf[(recv_head + RecvWindowExtent - 1) % window_size]
 
 \* V(R) acknowledges what has arrived in sequence: every frame from
 \* read up to V(R) is held, and the frame at V(R), below high, is the
