@@ -119,3 +119,34 @@ pub struct StoreHandles {
     pub hadr: hadr::Handle,
     pub mheard: mheard::Handle,
 }
+
+#[cfg(test)]
+mod tests {
+    fn in_directory(dir: &std::path::Path) -> urf::types::station::Config {
+        let mut config = urf::test_util::test_config();
+        config.storage.sqlite_data_dir = dir.to_path_buf();
+        config
+    }
+
+    #[test]
+    fn every_store_opens_in_a_fresh_data_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("db");
+        let stores = super::open_stores(&in_directory(&data)).unwrap();
+        let mut made: Vec<String> = std::fs::read_dir(&data)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.ends_with(".db"))
+            .collect();
+        made.sort();
+        assert_eq!(made, ["hadr.db", "messages.db", "mheard.db", "profiles_node.db", "wp.db"]);
+        assert_eq!(stores.messages.message_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_store_that_cannot_be_opened_fails_the_opening() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("wp.db")).unwrap();
+        assert!(super::open_stores(&in_directory(dir.path())).is_err());
+    }
+}
