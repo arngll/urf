@@ -6,8 +6,9 @@
 # gate, the codec property gate, the GPU shaders' agreement with their
 # CPU implementations, the loom models, the Kani proofs, the
 # fuzz targets, the mutants of the working change, the simulation, and
-# the modem's decode, channel, IL2P and RS gates; QUALITY_GATES (a
-# space-separated list of gate names) runs others instead.  The live
+# the modem's decode, channel, IL2P, RS and real-time (bench) gates;
+# QUALITY_GATES (a space-separated list of gate names) runs others
+# instead.  The live
 # interop tests are not among them: they need LinBPQ and JNOS2 running.
 # Fuzzing is short here, FUZZ_RUNS executions a target (default
 # 10000); tools/fuzz.sh on its own runs its full time box.  Mutation is
@@ -31,7 +32,7 @@ mkdir -p "$out" || exit 1
 export FUZZ_RUNS="${FUZZ_RUNS-10000}"
 
 gates=${QUALITY_GATES:-verify-build coverage metrics tla proptests gpu loom kani fuzz mutants sim
-  decode channel il2p rs}
+  decode channel il2p rs bench}
 
 for gate in $gates; do
   if [ ! -x "tools/$gate.sh" ]; then

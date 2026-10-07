@@ -35,7 +35,9 @@ Every gate script, as all three sets already do:
 A gate's baselines and allow-lists are one file per gate
 (`tools/NAME-baseline.json`, `tools/NAME-allowed.json`), keyed by
 workspace-relative path (`ubbnode/src/mail/engine.rs`) or by crate
-where the gate counts per crate.  A baseline recorded under a layout
+where the gate counts per crate; the real-time gate's is keyed by
+machine (host name, with the CPU it was recorded on), since a margin
+is a property of the machine as much as of the code.  A baseline recorded under a layout
 that no longer exists is rebased by the daily run, not by hand.
 
 ### Two loops
@@ -50,7 +52,7 @@ that no longer exists is rebased by the daily run, not by hand.
   loom, TLA+, the simulation seeds, property-test depth, the GPU
   shaders' agreement with their CPU implementations, mutation
   testing, coverage, metrics and fuzzing, and the modem's decode,
-  channel, IL2P and RS gates.  It writes one JSON report,
+  channel, IL2P, RS and real-time gates.  It writes one JSON report,
   `target/daily/YYYY-MM-DD.json`, and exits 2 if any gate is blocked.
 
 ### Gates
@@ -76,3 +78,4 @@ that no longer exists is rebased by the daily run, not by hand.
 | `sim.sh` | the deterministic simulation's seeds | ukza |
 | `quality.sh`, `inventory` | the gates' combined report | ukza |
 | `decode.sh`, `channel.sh`, `il2p.sh`, `rs.sh` | the modem decodes its corpora and holds its channel minimums; IL2P and RS agree with their references | timberwolf |
+| `bench.sh` | each receiver's real-time margin holds within 10% of this machine's baseline | timberwolf |

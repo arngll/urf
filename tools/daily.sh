@@ -8,8 +8,8 @@
 # interop tests, Kani, loom, TLA+, the simulation seeds, property-test
 # depth, the GPU shaders' agreement with their CPU implementations
 # (skipped, not passed, with no GPU), mutation testing, coverage,
-# metrics, fuzzing (each target's
-# full time box), and the modem's decode, channel, IL2P and RS gates.
+# metrics, fuzzing (each target's full time box), the modem's decode,
+# channel, IL2P and RS gates, and its real-time margins (bench).
 # tools/quality.sh runs them, one after another; this gives each its
 # timeout, keeps each gate's own report and log in
 # target/daily/YYYY-MM-DD/, and makes the day's report of them.
@@ -40,7 +40,7 @@ date=${DAILY_DATE:-$(date -u +%Y-%m-%d)}
 # JNOS2.
 all="test:7200 interop:7200 kani:7200 loom:3600 tla:7200 sim:3600
 proptests:3600 gpu:1800 mutants:28800 coverage:7200 metrics:1800 fuzz:36000
-decode:3600 channel:3600 il2p:1800 rs:1800"
+decode:3600 channel:3600 il2p:1800 rs:1800 bench:1800"
 
 if [ $# -gt 0 ]; then
   wanted=
