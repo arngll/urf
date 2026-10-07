@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: ISC
 
 //! Every interleaving of a channel's TX thread with the threads that
-//! share its keying and carrier state: the reader, which sets carrier
-//! detect and mutes it while the transmitter is keyed, and the
-//! service, which reports both.
+//! read its keying and carrier state: the reader, which sets carrier
+//! detect and mutes it by the PTT flag, and the service, which reports
+//! the flag.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -113,6 +113,22 @@ fn watch(radio: &Radio, ptt_active: &Arc<AtomicBool>) -> loom::thread::JoinHandl
     })
 }
 
+/// The service, reading the PTT flag it reports, as `GetChannelStats`
+/// does, between two looks at the radio: when the flag is set at both,
+/// the radio between them is keyed.
+fn report(radio: &Radio, ptt_active: &Arc<AtomicBool>) -> loom::thread::JoinHandle<()> {
+    let (radio, ptt_active) = (radio.clone(), Arc::clone(ptt_active));
+    loom::thread::spawn(move || {
+        let before = ptt_active.load(Ordering::Acquire);
+        let keyed = radio.keyed.load(Ordering::Acquire);
+        let after = ptt_active.load(Ordering::Acquire);
+        assert!(
+            keyed || !(before && after),
+            "PTT is reported on while the radio is unkeyed"
+        );
+    })
+}
+
 const FRAME: &[u8] = b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0loom";
 
 /// A frame for `modulation`, and where its answer arrives.
@@ -135,7 +151,7 @@ fn request(
 /// The reader never hears its own transmitter: carrier detect is
 /// muted before the radio keys and until after it unkeys.
 #[test]
-#[ignore = "timberwolf-z1r.8: the TX thread keys the radio before it mutes carrier detect"]
+#[ignore = "timberwolf-z1r.8: one flag both mutes carrier detect and reports PTT, which z1r.45 sets only once the radio has keyed; the owner decides whether muting gets a flag of its own"]
 fn carrier_detect_is_muted_whenever_the_radio_is_keyed() {
     loom::model(|| {
         let radio = Radio::new();
@@ -148,11 +164,27 @@ fn carrier_detect_is_muted_whenever_the_radio_is_keyed() {
     });
 }
 
+/// The service reports PTT on only while the radio is keyed: the flag
+/// is set once the radio has keyed and cleared before it unkeys.
+#[test]
+#[ignore = "timberwolf-z1r.8: the TX thread unkeys the radio before it reports PTT off"]
+fn ptt_is_reported_on_only_while_the_radio_is_keyed() {
+    loom::model(|| {
+        let radio = Radio::new();
+        let dcd = Arc::new(AtomicBool::new(false));
+        let ptt_active = Arc::new(AtomicBool::new(false));
+        let service = report(&radio, &ptt_active);
+        let result = transmitter(&radio, &dcd, &ptt_active).play(&[0.0; 4], "loom");
+        service.join().expect("the service");
+        assert_eq!(result, crate::tx::TxResult::Accepted);
+    });
+}
+
 /// A TX thread given one frame it can send and one it cannot keys
 /// the radio once, for the frame, and leaves it released with PTT
-/// reported off, while the reader and the service look on.
+/// reported off, while the service looks on.
 #[test]
-#[ignore = "timberwolf-z1r.8: the TX thread keys the radio before it mutes carrier detect"]
+#[ignore = "timberwolf-z1r.8: the TX thread unkeys the radio before it reports PTT off"]
 fn the_radio_keys_once_per_burst_and_is_always_released() {
     loom::model(|| {
         let radio = Radio::new();
@@ -165,11 +197,7 @@ fn the_radio_keys_once_per_burst_and_is_always_released() {
         requests.send(sendable).expect("the queue");
         drop(requests);
 
-        let reader = watch(&radio, &ptt_active);
-        let service = {
-            let ptt_active = Arc::clone(&ptt_active);
-            loom::thread::spawn(move || ptt_active.load(Ordering::Relaxed))
-        };
+        let service = report(&radio, &ptt_active);
         run_tx(
             Transmitting {
                 channel_id: "loom".into(),
@@ -181,7 +209,6 @@ fn the_radio_keys_once_per_burst_and_is_always_released() {
             transmitter(&radio, &dcd, &ptt_active),
             queue,
         );
-        reader.join().expect("the reader");
         service.join().expect("the service");
 
         assert_eq!(radio.keyings.load(Ordering::Relaxed), 1);
