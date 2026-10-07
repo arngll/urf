@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: ISC
+
+//! NinoTNC's differential PSK modes, IL2P with the trailing CRC, from
+//! transmitter to receiver at KK4HEJ's 7200 samples a second.
+
+use twl2::il2p::TrailingCrc;
+use twmodem::channel::receive::{Differential, Event};
+use twmodem::channel::{Modulation, Signal, Tx};
+use twmodem::framing::{self, Framing};
+use twmodem::iq::Iq;
+use twmodem::psk::differential::Map;
+
+const SAMPLE_RATE: f32 = 7200.0;
+
+const FRAMING: Framing = Framing::Il2p(TrailingCrc::Present);
+
+/// BPSK 1200: 1200 symbols a second, RRC roll-off 0.9.
+const BPSK: Modulation = Modulation::Differential {
+    map: Map::Bpsk,
+    symbol_rate: 1200.0,
+    rrc_alpha: 0.9,
+};
+
+/// Four 48-byte UI frames, each told apart by its first payload byte.
+fn frames() -> Vec<Vec<u8>> {
+    (0..4u8)
+        .map(|index| {
+            let mut frame =
+                b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0".to_vec();
+            frame.push(index);
+            frame.extend((0..31u8).map(|byte| byte.wrapping_mul(37).wrapping_add(index)));
+            frame
+        })
+        .collect()
+}
+
+/// The frames received from each frame sent as a keying of its own with
+/// a 50 ms preamble, the keyings back to back, after `lead` samples of
+/// silence, the carrier `offset_hz` off and turned `phase` degrees.
+fn decoded(modulation: Modulation, offset_hz: f32, phase: f32, lead: usize) -> Vec<Vec<u8>> {
+    let Modulation::Differential {
+        map,
+        symbol_rate,
+        rrc_alpha,
+    } = modulation
+    else {
+        unreachable!("a differential modulation")
+    };
+    let delay = Some(std::time::Duration::from_millis(50));
+    let mut tx = Tx::new(modulation, SAMPLE_RATE);
+    let sent: Vec<Iq> = frames()
+        .into_iter()
+        .flat_map(|frame| {
+            let bits = framing::burst(
+                &framing::preamble(FRAMING, modulation, delay),
+                &[framing::frame(&frame, FRAMING).unwrap()],
+                &framing::tail(FRAMING, modulation, None),
+            );
+            match tx.burst(&bits, FRAMING) {
+                Signal::Iq(samples) => samples,
+                Signal::Real(_) => unreachable!("PSK transmits IQ"),
+            }
+        })
+        .collect();
+    let turn = std::f32::consts::TAU * offset_hz / SAMPLE_RATE;
+    let received: Vec<Iq> =
+        std::iter::repeat_n(Iq::default(), lead)
+            .chain(sent.into_iter().enumerate().map(|(n, sample)| {
+                sample * Iq::from_polar(1.0, phase.to_radians() + turn * n as f32)
+            }))
+            .collect();
+    let mut rx = Differential::new(map, symbol_rate, SAMPLE_RATE, rrc_alpha, &[FRAMING]);
+    let mut decoded: Vec<Vec<u8>> = received
+        .chunks(1024)
+        .flat_map(|chunk| rx.process(chunk))
+        .filter_map(|event| match event {
+            Event::Decoded { payload, .. } => Some(payload.to_vec()),
+            Event::Rejected(_) => None,
+        })
+        .collect();
+    decoded.sort();
+    decoded.dedup();
+    decoded
+}
+
+/// The (offset, phase, lead) of every carrier offset of `offsets`, phase
+/// every 45 degrees and start sample through a symbol of
+/// `samples_per_symbol`, from which `modulation` loses a frame.
+fn losses(
+    modulation: Modulation,
+    offsets: &[f32],
+    samples_per_symbol: usize,
+) -> Vec<(f32, u16, usize)> {
+    let mut lost = Vec::new();
+    for &offset in offsets {
+        for phase in (0..360).step_by(45) {
+            for lead in 0..samples_per_symbol {
+                if decoded(modulation, offset, f32::from(phase), lead) != frames() {
+                    lost.push((offset, phase, lead));
+                }
+            }
+        }
+    }
+    lost
+}
+
+#[test]
+#[ignore = "timberwolf-z1r.38.1: no differential PSK modem"]
+fn bpsk_1200_decodes_every_frame_from_any_carrier_phase_offset_and_start() {
+    assert_eq!(losses(BPSK, &[-25.0, 0.0, 25.0], 6), Vec::new());
+}

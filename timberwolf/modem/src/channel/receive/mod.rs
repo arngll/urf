@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: ISC
 
+mod differential;
 mod frames;
 mod psk;
 
+pub use differential::Differential;
 pub use psk::Psk;
 
 use crate::framing::Framing;

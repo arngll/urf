@@ -13,6 +13,7 @@ mod timing;
 pub mod coding;
 pub mod constellation;
 pub mod costas;
+pub mod differential;
 pub mod dsss;
 pub mod gardner;
 pub mod quadrants;

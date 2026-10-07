@@ -98,7 +98,10 @@ impl Framing {
             ) => il2p(0xdd),
             (
                 Framing::Il2p(_),
-                Modulation::Afsk1200 | Modulation::G3ruh9600 | Modulation::Psk { .. },
+                Modulation::Afsk1200
+                | Modulation::G3ruh9600
+                | Modulation::Psk { .. }
+                | Modulation::Differential { .. },
             ) => il2p(0x55),
             (Framing::Ieee802154, _) => Fill {
                 octet: 0x00,
@@ -291,6 +294,21 @@ mod tests {
         ] {
             assert_eq!(preamble(il2p, modulation, None), msb_first(&[0x55; 32]));
         }
+    }
+
+    #[test]
+    #[ignore = "timberwolf-z1r.38.1: IL2P keys up differential PSK with 0x55"]
+    fn il2p_on_its_v0_6_differential_psk_keys_up_with_zeros() {
+        let il2p = Framing::Il2p(TrailingCrc::Present);
+        let bpsk = Modulation::Differential {
+            map: crate::psk::differential::Map::Bpsk,
+            symbol_rate: 1200.0,
+            rrc_alpha: 0.9,
+        };
+        // 50 ms at 1200 bits a second: 60 bits, 8 octets.
+        let lead = Some(Duration::from_millis(50));
+        assert_eq!(preamble(il2p, bpsk, lead), [false; 64]);
+        assert_eq!(tail(il2p, bpsk, None), [false; 32]);
     }
 
     #[test]

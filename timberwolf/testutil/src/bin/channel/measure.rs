@@ -69,6 +69,9 @@ impl Receiver {
                 coding,
                 &framings,
             ))),
+            Modulation::Differential { .. } => {
+                unreachable!("the channel matrix has no differential PSK")
+            }
         }
     }
 

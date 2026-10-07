@@ -34,6 +34,9 @@ impl Tx {
             } => Encoder::Psk(
                 crate::psk::tx::Tx::new(symbol_rate, sample_rate, rrc_alpha, 65, coding).mode(mode),
             ),
+            Modulation::Differential { .. } => {
+                todo!("timberwolf-z1r.38.1: no differential PSK transmitter")
+            }
         };
         Self { encoder }
     }

@@ -15,6 +15,12 @@ pub enum Modulation {
         rrc_alpha: f32,
         coding: crate::psk::coding::Code,
     },
+    /// PSK with IL2P v0.6's differential symbol map: NinoTNC's PSK modes.
+    Differential {
+        map: crate::psk::differential::Map,
+        symbol_rate: f32,
+        rrc_alpha: f32,
+    },
 }
 
 impl Modulation {
@@ -32,6 +38,9 @@ impl Modulation {
             Self::Afsk1200 => 1200.0,
             Self::G3ruh9600 => 9600.0,
             Self::Psk { symbol_rate, .. } => f64::from(symbol_rate) * 2.0,
+            Self::Differential {
+                map, symbol_rate, ..
+            } => f64::from(symbol_rate) * map.bits_per_symbol() as f64,
         }
     }
 }
