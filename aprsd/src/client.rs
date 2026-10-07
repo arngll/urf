@@ -24,24 +24,7 @@ impl Client {
     /// A client of the daemon at `address`: `unix:/path`, or the URL
     /// of its TCP listener.  The connection is made on the first call.
     pub fn connect(address: &str) -> Result<Self, tonic::transport::Error> {
-        let channel = match address.strip_prefix("unix:") {
-            Some(path) => {
-                let path = std::path::PathBuf::from(path);
-                tonic::transport::Endpoint::from_static("http://unix.socket")
-                    .connect_with_connector_lazy(tower::service_fn(
-                        move |_: tonic::transport::Uri| {
-                            let path = path.clone();
-                            async move {
-                                tokio::net::UnixStream::connect(path)
-                                    .await
-                                    .map(hyper_util::rt::TokioIo::new)
-                            }
-                        },
-                    ))
-            }
-            None => tonic::transport::Endpoint::from_shared(address.to_owned())?.connect_lazy(),
-        };
-        Ok(Self { inner: AprsClient::new(channel) })
+        Ok(Self { inner: AprsClient::new(channel(address)?) })
     }
 
     /// Every station heard, the most recently heard first.
@@ -90,4 +73,22 @@ impl Client {
             .map_err(|_| Gone)?;
         Ok(reply.into_inner().killed)
     }
+}
+
+pub fn channel(address: &str) -> Result<Channel, tonic::transport::Error> {
+    Ok(match address.strip_prefix("unix:") {
+        Some(path) => {
+            let path = std::path::PathBuf::from(path);
+            tonic::transport::Endpoint::from_static("http://unix.socket")
+                .connect_with_connector_lazy(tower::service_fn(move |_: tonic::transport::Uri| {
+                    let path = path.clone();
+                    async move {
+                        tokio::net::UnixStream::connect(path)
+                            .await
+                            .map(hyper_util::rt::TokioIo::new)
+                    }
+                }))
+        }
+        None => tonic::transport::Endpoint::from_shared(address.to_owned())?.connect_lazy(),
+    })
 }

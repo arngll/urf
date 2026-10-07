@@ -90,10 +90,18 @@ async fn run(config: Daemon) -> anyhow::Result<()> {
             tokio::sync::mpsc::channel(64),
         )
     });
+    let weather = match &config.aprs.weather {
+        None => None,
+        Some(weather) => Some(weather_api::weather_client::WeatherClient::new(
+            aprsd::client::channel(&weather.address)
+                .with_context(|| format!("reaching the weather server at {}", weather.address))?,
+        )),
+    };
     let handle = task::spawn(
         engine,
         sessions,
         uplink.as_ref().map(|(_, (tx, _))| tx.clone()),
+        weather,
         cancel.child_token(),
     );
     if let Some((cfg, (_, rx))) = uplink {

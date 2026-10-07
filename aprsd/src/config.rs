@@ -22,6 +22,8 @@ pub struct Config {
     /// Maximum stations in the database.
     pub max_stations: usize,
     pub objects: Vec<AprsObject>,
+    pub position: Option<Position>,
+    pub weather: Option<std::time::Duration>,
 }
 
 impl Default for Config {
@@ -36,6 +38,8 @@ impl Default for Config {
             digi: DigiConfig::default(),
             max_stations: 5000,
             objects: Vec::new(),
+            position: None,
+            weather: None,
         }
     }
 }
@@ -264,6 +268,54 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "uaprsd-661: APRS weather comes from a configured weather server"]
+    fn the_weather_server_is_configured() {
+        assert_eq!(
+            aprs(r#"weather { address url "http://127.0.0.1:50071"; interval "10m" }"#)
+                .map(|a| a.weather),
+            Ok(Some(AprsWeather {
+                address: "http://127.0.0.1:50071".into(),
+                interval: std::time::Duration::from_secs(600),
+            }))
+        );
+        assert_eq!(
+            aprs(r#"weather { address unix "/run/weather.sock" }"#).map(|a| a.weather),
+            Ok(Some(AprsWeather {
+                address: "unix:/run/weather.sock".into(),
+                interval: std::time::Duration::from_secs(1800),
+            }))
+        );
+        assert_eq!(aprs("").map(|a| a.weather), Ok(None));
+    }
+
+    #[test]
+    #[ignore = "uaprsd-661: with no weather server, the weather block is refused as incomplete"]
+    fn a_weather_block_with_no_server_is_refused() {
+        assert_eq!(
+            aprs(r#"weather { interval "10m" }"#),
+            Err(ConfigError::Missing("aprs.weather.address".into()))
+        );
+        assert_eq!(aprs("weather"), Err(ConfigError::Missing("aprs.weather.address".into())));
+        assert_eq!(
+            aprs(r#"weather { address tcp "127.0.0.1" 50071 }"#),
+            Err(ConfigError::Invalid {
+                key: "aprs.weather.address".into(),
+                value: "tcp".into(),
+                reason: "expected unix \"/path\" or url \"http://host:port\"".into(),
+            })
+        );
+        assert_eq!(
+            aprs(r#"weather { address url "http://127.0.0.1:50071"; interval 0 }"#),
+            Err(ConfigError::Invalid {
+                key: "weather interval".into(),
+                value: "0".into(),
+                reason: "an interval of zero never comes round: leave the weather block out to send no weather"
+                    .into(),
+            })
+        );
+    }
+
+    #[test]
     fn test_default_config() {
         let c = Config::default();
         assert_eq!(c.max_stations, 5000);
@@ -290,6 +342,7 @@ pub struct AprsConfig {
     pub igate: Option<AprsIgate>,
     pub digipeat: AprsDigipeat,
     pub objects: Vec<AprsObject>,
+    pub weather: Option<AprsWeather>,
 }
 
 impl Default for AprsConfig {
@@ -305,8 +358,15 @@ impl Default for AprsConfig {
             igate: None,
             digipeat: AprsDigipeat::default(),
             objects: Vec::new(),
+            weather: None,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AprsWeather {
+    pub address: String,
+    pub interval: std::time::Duration,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -754,6 +814,7 @@ impl AprsConfig {
             igate,
             digipeat,
             objects: objects(block)?,
+            weather: None,
         })
     }
 }

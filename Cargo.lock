@@ -188,6 +188,7 @@ dependencies = [
  "tracing-log",
  "tracing-subscriber",
  "urf",
+ "weather",
 ]
 
 [[package]]
@@ -6914,6 +6915,16 @@ dependencies = [
  "log",
  "once_cell",
  "pkg-config",
+]
+
+[[package]]
+name = "weather"
+version = "0.1.0"
+dependencies = [
+ "prost 0.14.4",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
 ]
 
 [[package]]

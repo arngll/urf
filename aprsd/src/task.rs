@@ -14,6 +14,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_stream::StreamExt;
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Channel;
+use weather_api::weather_client::WeatherClient;
 
 const COMMANDS: usize = 64;
 
@@ -27,6 +28,7 @@ enum Command {
     MessagesPending { reply: oneshot::Sender<usize> },
     SendMessage { addressee: String, text: String, reply: oneshot::Sender<String> },
     KillObject { name: String, reply: oneshot::Sender<bool> },
+    Weather { report: aprsd::types::WeatherReport, wanted: aprsd::engine::WeatherFor },
     IsLine(String),
 }
 
@@ -92,11 +94,31 @@ pub(crate) fn spawn(
     engine: Engine,
     sessions: PacketClient<Channel>,
     aprs_is_tx: Option<mpsc::Sender<String>>,
+    weather: Option<WeatherClient<Channel>>,
     cancel: CancellationToken,
 ) -> Handle {
     let (tx, rx) = mpsc::channel(COMMANDS);
-    tokio::spawn(run(engine, sessions, aprs_is_tx, rx, cancel));
+    let outlets = Outlets { sessions, aprs_is_tx, weather, mailbox: tx.clone() };
+    tokio::spawn(run(engine, outlets, rx, cancel));
     Handle { tx }
+}
+
+struct Outlets {
+    sessions: PacketClient<Channel>,
+    aprs_is_tx: Option<mpsc::Sender<String>>,
+    weather: Option<WeatherClient<Channel>>,
+    mailbox: mpsc::Sender<Command>,
+}
+
+async fn ask_weather(
+    mut server: WeatherClient<Channel>,
+    wanted: aprsd::engine::WeatherFor,
+    mailbox: mpsc::Sender<Command>,
+) {
+    let _ = &mut server;
+    let _ = mailbox
+        .send(Command::Weather { report: aprsd::types::WeatherReport::default(), wanted })
+        .await;
 }
 
 fn unix_now() -> u64 {
@@ -125,13 +147,8 @@ fn text_of(station: &Option<packet_api::Station>) -> String {
     }
 }
 
-async fn dispatch(
-    actions: Vec<Action>,
-    src: &str,
-    dst: &str,
-    sessions: &mut PacketClient<Channel>,
-    aprs_is_tx: &Option<mpsc::Sender<String>>,
-) {
+async fn dispatch(actions: Vec<Action>, src: &str, dst: &str, outlets: &mut Outlets) {
+    let Outlets { sessions, aprs_is_tx, weather, mailbox } = outlets;
     for action in actions {
         match action {
             Action::SendToIs { line } => {
@@ -167,18 +184,23 @@ async fn dispatch(
                 tracing::debug!("APRS message {msg_no} delivered")
             }
             Action::MessageTimedOut { msg_no } => tracing::info!("APRS message {msg_no} timed out"),
+            Action::AskWeather(wanted) => {
+                if let Some(server) = weather {
+                    tokio::spawn(ask_weather(server.clone(), wanted, mailbox.clone()));
+                }
+            }
         }
     }
 }
 
 async fn run(
     mut engine: Engine,
-    mut sessions: PacketClient<Channel>,
-    aprs_is_tx: Option<mpsc::Sender<String>>,
+    mut outlets: Outlets,
     mut commands: mpsc::Receiver<Command>,
     cancel: CancellationToken,
 ) {
-    let mut heard = match sessions
+    let mut heard = match outlets
+        .sessions
         .recv_msg(packet_api::RecvMsgRequest {
             protocols: vec![packet_api::Datagram::Ax25Ui as i32],
             ports: engine.config().ports.clone(),
@@ -217,17 +239,21 @@ async fn run(
                 Command::KillObject { name, reply } => {
                     let killed = engine.kill_object(&name, unix_now());
                     let _ = reply.send(killed.is_some());
-                    dispatch(killed.unwrap_or_default(), &src, &dst, &mut sessions, &aprs_is_tx).await;
+                    dispatch(killed.unwrap_or_default(), &src, &dst, &mut outlets).await;
+                }
+                Command::Weather { report, wanted } => {
+                    let actions = engine.weather(&report, wanted, unix_now());
+                    dispatch(actions, &src, &dst, &mut outlets).await;
                 }
                 Command::IsLine(line) => {
                     let actions = engine.process_is_packet(&line, unix_now());
-                    dispatch(actions, &src, &dst, &mut sessions, &aprs_is_tx).await;
+                    dispatch(actions, &src, &dst, &mut outlets).await;
                 }
             },
 
             _ = tick.tick() => {
                 let actions = engine.tick(unix_now());
-                dispatch(actions, &src, &dst, &mut sessions, &aprs_is_tx).await;
+                dispatch(actions, &src, &dst, &mut outlets).await;
             }
 
             message = async { heard.as_mut().unwrap().next().await }, if heard.is_some() => match message {
@@ -241,7 +267,7 @@ async fn run(
                     let actions = engine.process_rf_frame(
                         &text_of(&ax25.src), &text_of(&ax25.dst), &path, &msg.payload, &msg.port, when,
                     );
-                    dispatch(actions, &src, &dst, &mut sessions, &aprs_is_tx).await;
+                    dispatch(actions, &src, &dst, &mut outlets).await;
                 }
                 Some(Err(e)) => {
                     tracing::warn!("APRS hears nothing more: {}", e.message());
@@ -259,7 +285,46 @@ async fn run(
 #[cfg(test)]
 mod tests {
     use super::wire;
-    use super::{Command, Handle};
+    use super::{Command, Handle, WeatherClient};
+
+    struct Conditions(weather_api::Report);
+
+    #[tonic::async_trait]
+    impl weather_api::weather_server::Weather for Conditions {
+        async fn current(
+            &self,
+            _: tonic::Request<weather_api::CurrentRequest>,
+        ) -> Result<tonic::Response<weather_api::Report>, tonic::Status> {
+            Ok(tonic::Response::new(self.0))
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "uaprsd-661: the task asks the weather server and hands the engine its report"]
+    async fn the_weather_server_is_asked_for_the_report() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        let now = weather_api::Report { temperature_c: Some(0.0), ..Default::default() };
+        tokio::spawn(
+            tonic::transport::Server::builder()
+                .add_service(weather_api::weather_server::WeatherServer::new(Conditions(now)))
+                .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
+        );
+        let channel = aprsd::client::channel(&format!("http://{at}")).unwrap();
+        let (mailbox, mut commands) = tokio::sync::mpsc::channel(1);
+        super::ask_weather(WeatherClient::new(channel), aprsd::engine::WeatherFor::Query, mailbox)
+            .await;
+        let Some(Command::Weather { report, wanted }) = commands.recv().await else {
+            panic!("no report");
+        };
+        assert_eq!(
+            (report, wanted),
+            (
+                aprsd::types::WeatherReport { temperature: Some(32), ..Default::default() },
+                aprsd::engine::WeatherFor::Query
+            )
+        );
+    }
 
     #[tokio::test]
     async fn an_object_is_killed_through_the_service() {

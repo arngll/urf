@@ -50,13 +50,29 @@ fn due(next: &mut Option<u64>, now: u64, every: u64) -> bool {
 #[derive(Debug)]
 pub enum Action {
     /// Send a frame on RF (specified port).
-    TransmitRf { port: String, info: Vec<u8> },
+    TransmitRf {
+        port: String,
+        info: Vec<u8>,
+    },
     /// Send a line to APRS-IS.
-    SendToIs { line: String },
+    SendToIs {
+        line: String,
+    },
     /// A message was delivered (ACK received).
-    MessageDelivered { msg_no: String },
+    MessageDelivered {
+        msg_no: String,
+    },
     /// A message timed out.
-    MessageTimedOut { msg_no: String },
+    MessageTimedOut {
+        msg_no: String,
+    },
+    AskWeather(WeatherFor),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WeatherFor {
+    Beacon,
+    Query,
 }
 
 /// The main APRS engine.
@@ -112,6 +128,8 @@ impl Engine {
             },
             max_stations: a.max_stations,
             objects: a.objects.clone(),
+            position: a.position,
+            weather: None,
         };
         Self::new(aprs_config)
     }
@@ -399,6 +417,16 @@ impl Engine {
         actions
     }
 
+    pub fn weather(
+        &self,
+        report: &crate::types::WeatherReport,
+        wanted: WeatherFor,
+        now: u64,
+    ) -> Vec<Action> {
+        let _ = (report, wanted, now);
+        Vec::new()
+    }
+
     fn hears(&self, port: &str) -> bool {
         self.config.ports.is_empty() || self.config.ports.iter().any(|p| p == port)
     }
@@ -640,7 +668,9 @@ mod tests {
                     Some(format!("{port}: {}", String::from_utf8(info).unwrap()))
                 }
                 Action::SendToIs { line } => Some(format!("is: {line}")),
-                Action::MessageDelivered { .. } | Action::MessageTimedOut { .. } => None,
+                Action::MessageDelivered { .. }
+                | Action::MessageTimedOut { .. }
+                | Action::AskWeather(_) => None,
             })
             .collect();
         assert_eq!(
@@ -1042,6 +1072,97 @@ mod tests {
         let mut engine = with_an_object(true);
         assert_eq!(said(engine.tick(T)), Vec::<String>::new());
         assert_eq!(engine.kill_object("LEMFEST", T + 1).map(said), Some(vec![]));
+    }
+
+    fn weather_station(position: Option<Position>, rx_only: bool) -> Engine {
+        Engine::for_service(
+            &crate::config::AprsConfig {
+                id: "N7LEM-9".into(),
+                ports: vec!["vhf".into()],
+                rx_only,
+                position,
+                weather: Some(crate::config::AprsWeather {
+                    address: "http://127.0.0.1:50071".into(),
+                    interval: Duration::from_secs(600),
+                }),
+                ..crate::config::AprsConfig::default()
+            },
+            &[],
+        )
+    }
+
+    fn a_report() -> crate::types::WeatherReport {
+        crate::types::WeatherReport {
+            wind_dir: Some(180),
+            wind_speed: Some(5),
+            temperature: Some(72),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    #[ignore = "uaprsd-661: the engine asks the weather server for each weather beacon"]
+    fn the_engine_asks_for_the_weather_every_interval() {
+        let mut engine = weather_station(Some(Position::new(47.6, -122.3)), false);
+        assert_eq!(said(engine.tick(T)), Vec::<String>::new());
+        assert_eq!(said(engine.tick(T + 599)), Vec::<String>::new());
+        assert_eq!(said(engine.tick(T + 600)), ["AskWeather(Beacon)"]);
+        assert_eq!(said(engine.tick(T + 601)), Vec::<String>::new());
+        assert_eq!(said(engine.tick(T + 1200)), ["AskWeather(Beacon)"]);
+    }
+
+    #[test]
+    #[ignore = "uaprsd-661: the engine asks the weather server to answer ?WX?"]
+    fn a_weather_query_asks_for_the_weather_and_none_without_a_server() {
+        let mut engine = weather_station(None, false);
+        assert_eq!(
+            said(engine.process_rf_frame("W1AW", "APRS", &[], b"?WX?", "vhf", T)),
+            ["AskWeather(Query)"]
+        );
+        let mut engine = Engine::for_service(
+            &crate::config::AprsConfig {
+                id: "N7LEM-9".into(),
+                ports: vec!["vhf".into()],
+                position: Some(Position::new(47.6, -122.3)),
+                ..crate::config::AprsConfig::default()
+            },
+            &[],
+        );
+        assert_eq!(
+            said(engine.process_rf_frame("W1AW", "APRS", &[], b"?WX?", "vhf", T)),
+            Vec::<String>::new()
+        );
+        assert_eq!(said(engine.tick(T + 7200)), Vec::<String>::new());
+    }
+
+    #[test]
+    #[ignore = "uaprsd-661: the weather report is beaconed with the station's position"]
+    fn a_weather_report_is_beaconed_at_the_stations_position() {
+        let engine = weather_station(Some(Position::new(47.6, -122.3)), false);
+        assert_eq!(
+            said(engine.weather(&a_report(), WeatherFor::Beacon, T)),
+            [
+                "is: N7LEM-9>APBPQR:!4736.00N/12218.00W_180/005t072",
+                "vhf: !4736.00N/12218.00W_180/005t072",
+            ]
+        );
+        assert_eq!(
+            said(engine.weather(&a_report(), WeatherFor::Query, T)),
+            ["vhf: !4736.00N/12218.00W_180/005t072"],
+            "an answer to ?WX? goes out on the air alone"
+        );
+    }
+
+    #[test]
+    #[ignore = "uaprsd-661: a station with no position sends positionless weather"]
+    fn a_station_with_no_position_beacons_positionless_weather() {
+        let engine = weather_station(None, false);
+        assert_eq!(
+            said(engine.weather(&a_report(), WeatherFor::Beacon, T)),
+            ["is: N7LEM-9>APBPQR:_01150800180/005t072", "vhf: _01150800180/005t072"]
+        );
+        let engine = weather_station(None, true);
+        assert_eq!(said(engine.weather(&a_report(), WeatherFor::Beacon, T)), Vec::<String>::new());
     }
 
     #[test]

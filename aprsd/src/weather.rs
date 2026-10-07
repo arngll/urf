@@ -8,6 +8,11 @@
 use crate::parse::position::encode_uncompressed;
 use crate::types::{Position, Symbol, WeatherReport};
 
+pub fn report_of(report: &weather_api::Report) -> WeatherReport {
+    let _ = report;
+    WeatherReport::default()
+}
+
 /// Format a weather report as APRS weather data fields.
 ///
 /// Standard APRS format: `ccc/sssgggtttrrr...`
@@ -150,6 +155,56 @@ pub fn format_weather_beacon(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "uaprsd-661: the weather server's SI report is APRS's units"]
+    fn the_weather_servers_report_is_in_aprs_units() {
+        let report = weather_api::Report {
+            wind_direction_deg: Some(180.4),
+            wind_speed_m_s: Some(2.2352),
+            wind_gust_m_s: Some(4.4704),
+            temperature_c: Some(22.2222),
+            rain_last_hour_mm: Some(0.0),
+            rain_last_24h_mm: Some(3.81),
+            rain_since_midnight_mm: Some(2.54),
+            humidity_percent: Some(65.0),
+            pressure_hpa: Some(1013.2),
+            luminosity_w_m2: Some(500.0),
+            snow_last_24h_mm: Some(25.4),
+        };
+        assert_eq!(
+            report_of(&report),
+            WeatherReport {
+                wind_dir: Some(180),
+                wind_speed: Some(5),
+                wind_gust: Some(10),
+                temperature: Some(72),
+                rain_1h: Some(0),
+                rain_24h: Some(15),
+                rain_midnight: Some(10),
+                humidity: Some(65),
+                pressure: Some(10132),
+                luminosity: Some(500),
+                snow: Some(1),
+                raw_rain: None,
+            }
+        );
+        assert_eq!(
+            report_of(&weather_api::Report {
+                wind_direction_deg: Some(359.8),
+                temperature_c: Some(-40.0),
+                humidity_percent: Some(100.0),
+                ..Default::default()
+            }),
+            WeatherReport {
+                wind_dir: Some(0),
+                temperature: Some(-40),
+                humidity: Some(100),
+                ..Default::default()
+            }
+        );
+        assert_eq!(report_of(&weather_api::Report::default()), WeatherReport::default());
+    }
 
     #[test]
     fn format_full_wx() {

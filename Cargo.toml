@@ -6,6 +6,7 @@ members = [
   "urf",
   "proto/modem",
   "proto/packet",
+  "proto/weather",
   "packetd",
   "packetd/protocol",
   "packetd/testkit",
@@ -118,6 +119,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["e
 unftp-core = "0.1"
 unicode-width = "0.2"
 urf = { path = "urf" }
+weather-api = { path = "proto/weather", package = "weather" }
 webpki-roots = "1"
 wildmatch = "2.6.1"
 winnow = "1"
