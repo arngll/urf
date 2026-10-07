@@ -284,6 +284,7 @@ impl Emulator {
                     }
                 }
                 Action::AnswerAs(id) => self.answer_as(&id).await,
+                Action::Monitor(_) => {}
                 Action::Unproto { src, path, data } => {
                     let port = self.port.as_deref();
                     if let Err(e) =

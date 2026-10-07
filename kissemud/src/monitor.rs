@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: ISC
+
+use protocol::ax25::{self, ControlField};
+use protocol::station;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Frame {
+    pub(crate) src: station::Id,
+    pub(crate) dst: station::Id,
+    pub(crate) via: Vec<(station::Id, bool)>,
+    pub(crate) control: ControlField,
+    pub(crate) pid: Option<u8>,
+    pub(crate) info: Vec<u8>,
+}
+
+impl Frame {
+    pub(crate) fn decode(_raw: &[u8]) -> Result<Self, ax25::Error> {
+        todo!()
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use protocol::ax25::{Pid, Poll, Seq, UnnumberedKind};
+
+    pub(crate) fn id(s: &str) -> station::Id {
+        station::Id::try_from(s).unwrap()
+    }
+
+    pub(crate) fn ui(src: &str, dst: &str, via: &[(&str, bool)], info: &[u8]) -> Vec<u8> {
+        let hops: Vec<_> = via.iter().map(|&(call, repeated)| (id(call), repeated)).collect();
+        let mut frame = ax25::Frame::ui(id(dst), id(src), &[], Pid::NoLayer3, info);
+        frame.along(&hops);
+        frame.encode().to_vec()
+    }
+
+    pub(crate) fn i(src: &str, dst: &str, ns: u8, nr: u8, info: &[u8]) -> Vec<u8> {
+        let seq = |n| Seq::new(n, ax25::Modulus::Mod8).unwrap();
+        ax25::Frame::command_i(
+            id(dst),
+            id(src),
+            seq(ns),
+            seq(nr),
+            Poll::NoPoll,
+            Pid::NoLayer3,
+            info.to_vec().into(),
+        )
+        .encode()
+        .to_vec()
+    }
+
+    pub(crate) fn sabm(src: &str, dst: &str) -> Vec<u8> {
+        ax25::Frame::command_u(id(dst), id(src), UnnumberedKind::Sabm, Poll::Poll).encode().to_vec()
+    }
+
+    #[test]
+    #[ignore = "utncemud-k02: a monitored frame is decoded from the bytes the engine reports"]
+    fn a_monitored_frame_is_decoded_from_its_bytes() {
+        let frame =
+            Frame::decode(&ui("W1AW", "APRS", &[("RELAY", true), ("WIDE2-1", false)], b"hi"))
+                .unwrap();
+        assert_eq!(frame.src, id("W1AW"));
+        assert_eq!(frame.dst, id("APRS"));
+        assert_eq!(frame.via, [(id("RELAY"), true), (id("WIDE2-1"), false)]);
+        assert!(matches!(frame.control, ControlField::U { kind: UnnumberedKind::Ui, .. }));
+        assert_eq!(frame.pid, Some(0xF0));
+        assert_eq!(frame.info, b"hi");
+        let frame = Frame::decode(&sabm("KZ2X", "W1AW")).unwrap();
+        assert_eq!((frame.pid, frame.info), (None, vec![]));
+        assert!(Frame::decode(b"\x01\x02").is_err());
+    }
+}

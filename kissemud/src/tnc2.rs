@@ -9,6 +9,7 @@ use std::fmt;
 use std::num::NonZeroU16;
 
 use crate::config::Streams;
+use crate::monitor;
 use crate::path::Path;
 use protocol::station;
 
@@ -79,6 +80,8 @@ pub enum Action {
         data: Vec<u8>,
     },
     AnswerAs(station::Id),
+    #[cfg_attr(not(test), expect(dead_code))]
+    Monitor(bool),
     Unproto {
         src: station::Id,
         path: Path,
@@ -450,6 +453,16 @@ impl Session {
         vec![Action::Output(format!("*** DATA LOST from {call}\r\n").into_bytes())]
     }
 
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn on_monitored(&mut self, _frame: &monitor::Frame) -> Vec<Action> {
+        Vec::new()
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn on_monitor_failed(&mut self, _why: &str) -> Vec<Action> {
+        Vec::new()
+    }
+
     pub fn on_unproto_failed(&mut self, why: &str) -> Vec<Action> {
         vec![Action::Output(format!("*** UNPROTO FAILED: {why}\r\n").into_bytes())]
     }
@@ -758,6 +771,45 @@ mod tests {
         assert!(s.monitor);
         s.process_input(b"MON OFF\r");
         assert!(!s.monitor);
+    }
+
+    #[test]
+    #[ignore = "utncemud-k02: MONITOR subscribes to frames heard and prints I and UI frames in TNC2 monitor format"]
+    fn monitor_prints_information_frames_in_tnc2_format() {
+        use crate::monitor::tests::{i, sabm, ui};
+        let mut s = make_session();
+        s.process_input(b"ECHO OFF\r");
+        let heard = |raw: Vec<u8>| monitor::Frame::decode(&raw).unwrap();
+        let aprs = heard(ui(
+            "W1AW",
+            "APRS",
+            &[("RELAY", true), ("WIDE2-1", true), ("WIDE3-3", false)],
+            b"hello\r",
+        ));
+        assert_eq!(s.on_monitored(&aprs), []);
+        assert_eq!(
+            s.process_input(b"MON ON\r"),
+            [Action::Monitor(true), Action::Output(b"cmd: ".to_vec())]
+        );
+        assert_eq!(
+            collect_output(&s.on_monitored(&aprs)),
+            b"W1AW>APRS,RELAY,WIDE2-1*,WIDE3-3:hello\r\n"
+        );
+        assert_eq!(
+            collect_output(&s.on_monitored(&heard(i("KZ2X", "W1AW", 2, 5, b"good morning")))),
+            b"KZ2X>W1AW:good morning\r\n"
+        );
+        assert_eq!(s.on_monitored(&heard(sabm("KZ2X", "W1AW"))), []);
+        assert_eq!(collect_output(&s.process_input(b"MON\r")), b"MONITOR ON\r\ncmd: ");
+        assert_eq!(
+            s.process_input(b"MON OFF\r"),
+            [Action::Monitor(false), Action::Output(b"cmd: ".to_vec())]
+        );
+        assert_eq!(s.on_monitored(&aprs), []);
+        assert_eq!(
+            collect_output(&s.on_monitor_failed("the engine refused")),
+            b"*** MONITOR FAILED: the engine refused\r\n"
+        );
     }
 
     #[test]
