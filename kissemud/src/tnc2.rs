@@ -9,6 +9,7 @@ use std::fmt;
 use std::num::NonZeroU16;
 
 use crate::config::Streams;
+use crate::engine;
 use crate::monitor;
 use crate::path::Path;
 use protocol::station;
@@ -67,7 +68,7 @@ pub enum Action {
     /// Initiate a connection to a remote station.
     Connect {
         stream: u8,
-        dst: station::Id,
+        path: Path,
         user: station::Id,
     },
     /// Disconnect the current stream.
@@ -285,7 +286,11 @@ impl Session {
         self.stream_calls[self.current_stream as usize] = Some(dst);
         vec![
             Action::Output(format!("*** CONNECTING to {dst}\r\n").into_bytes()),
-            Action::Connect { stream: self.current_stream, dst, user: self.my_id },
+            Action::Connect {
+                stream: self.current_stream,
+                path: Path { dst, via: Vec::new() },
+                user: self.my_id,
+            },
         ]
     }
 
@@ -479,6 +484,11 @@ impl Session {
         vec![Action::Output(format!("*** MONITOR FAILED: {why}\r\n").into_bytes())]
     }
 
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn on_connect_failed(&mut self, _stream: u8, _failure: &engine::Error) -> Vec<Action> {
+        Vec::new()
+    }
+
     pub fn on_unproto_failed(&mut self, why: &str) -> Vec<Action> {
         vec![Action::Output(format!("*** UNPROTO FAILED: {why}\r\n").into_bytes())]
     }
@@ -569,12 +579,17 @@ mod tests {
             actions,
             [
                 Action::Output(b"*** CONNECTING to VK2DOT\r\n".to_vec()),
-                Action::Connect { stream: 0, dst: id("VK2DOT"), user: id("N7LEM") },
+                Action::Connect {
+                    stream: 0,
+                    path: Path { dst: id("VK2DOT"), via: vec![] },
+                    user: id("N7LEM")
+                },
             ]
         );
     }
 
     #[test]
+    #[ignore = "utncemud-2an: a call is to a path, so a bad callsign is named"]
     fn connect_to_a_bad_callsign_is_refused_at_the_prompt() {
         let mut s = make_session();
         s.process_input(b"ECHO OFF\r");
@@ -582,8 +597,68 @@ mod tests {
         let reason = station::Id::try_from("1234567890").unwrap_err();
         assert_eq!(
             actions,
-            [Action::Output(format!("*** BAD DEST CALL: {reason}\r\ncmd: ").into_bytes())]
+            [Action::Output(
+                format!("*** BAD DEST CALL: 1234567890: {reason}\r\ncmd: ").into_bytes()
+            )]
         );
+    }
+
+    #[test]
+    #[ignore = "utncemud-2an: a call goes through the digipeaters given, VIA optional"]
+    fn a_call_goes_through_the_digipeaters_given() {
+        let mut s = make_session();
+        s.process_input(b"ECHO OFF\r");
+        assert_eq!(
+            s.process_input(b"C w1aw v relay,wide2-1\r"),
+            [
+                Action::Output(b"*** CONNECTING to W1AW VIA RELAY,WIDE2-1\r\n".to_vec()),
+                Action::Connect {
+                    stream: 0,
+                    path: Path { dst: id("W1AW"), via: vec![id("RELAY"), id("WIDE2-1")] },
+                    user: id("N7LEM")
+                },
+            ]
+        );
+    }
+
+    #[test]
+    #[ignore = "utncemud-2an: a call that fails is reported, and frees its stream"]
+    fn a_call_that_fails_is_reported_and_frees_its_stream() {
+        let mut s = Session::new(id("N7LEM"), Streams::new(2).unwrap());
+        s.process_input(b"ECHO OFF\r");
+        s.process_input(b"C W1AW\r");
+        let failure = engine::Error::Failed("FAILURE_REASON_TIMEOUT".into());
+        assert_eq!(
+            collect_output(&s.on_connect_failed(0, &failure)),
+            b"*** CONNECT FAILED: the call failed: FAILURE_REASON_TIMEOUT\r\ncmd: "
+        );
+        assert_eq!(
+            collect_output(&s.process_input(b"STATUS\r")),
+            b"A: DISCONNECTED W1AW\r\nB: DISCONNECTED \r\ncmd: "
+        );
+    }
+
+    #[test]
+    #[ignore = "utncemud-2an: a call being placed holds its stream, and one hung up before it is up is hung up"]
+    fn a_call_being_placed_holds_its_stream() {
+        let mut s = Session::new(id("N7LEM"), Streams::new(2).unwrap());
+        s.process_input(b"ECHO OFF\r");
+        s.process_input(b"C W1AW\r");
+        let (stream, _) = s.on_incoming(id("KZ2X")).unwrap();
+        assert_eq!(stream, 1);
+        assert_eq!(
+            collect_output(&s.process_input(b"STATUS\r")),
+            b"A: CONNECTING W1AW\r\nB: CONNECTED KZ2X\r\ncmd: "
+        );
+        assert_eq!(
+            s.process_input(b"D\r"),
+            [
+                Action::Output(b"*** DISCONNECTING\r\n".to_vec()),
+                Action::Disconnect { stream: 0 },
+                Action::Output(b"cmd: ".to_vec()),
+            ]
+        );
+        assert_eq!(s.on_connected(0), [Action::Disconnect { stream: 0 }]);
     }
 
     #[test]

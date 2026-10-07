@@ -305,7 +305,8 @@ impl Emulator {
                 Action::Output(data) => {
                     self.pty_write(&data).await?;
                 }
-                Action::Connect { stream, dst, user } => {
+                Action::Connect { stream, path, user } => {
+                    let dst = path.dst;
                     debug!("TNC emu: stream {stream} connecting to {dst}");
                     match engine::call(&mut self.client, self.port.as_deref(), &user, &dst).await {
                         Ok(circuit) => {
