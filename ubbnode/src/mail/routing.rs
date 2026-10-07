@@ -835,4 +835,157 @@ mod tests {
         assert!(sent(&routes, &bulletin("DEU.EU")).is_empty());
         assert_eq!(sent(&routes, &personal("N7LEM", "W1AW.CT.USA")), ["G8BPQ"]);
     }
+
+    mod laws {
+        use super::*;
+        use proptest::prelude::*;
+
+        const STATIONS: &[&str] = &["N7LEM", "N7LEM-1", "W1AW", "G8BPQ", "VK2DOT-2", "DB0FOO"];
+        const CALLS: &[&str] = &["N7LEM", "W1AW", "G8BPQ", "VK2DOT", "ALL", "WX"];
+        const AREAS: &[&str] = &[
+            "WW",
+            "EU",
+            "GBR.EU",
+            "DEU.EU",
+            "NA",
+            "USA.NA",
+            "CT.USA.NA",
+            "AUS",
+            "NSW.AUS",
+            "#DEUTSCH",
+            "N7LEM",
+            "W1AW.CT.USA",
+            "G8BPQ.GBR.EU",
+            "VK2DOT.NSW.AUS",
+            "DB0FOO.DEU",
+        ];
+        const BBSS: &[&str] =
+            &["N7LEM", "W1AW", "G8BPQ", "VK2DOT", "DB0FOO", "GB7XYZ", "VK*", "G*"];
+
+        fn station() -> impl Strategy<Value = station::Id> {
+            prop::sample::select(STATIONS).prop_map(|s| station::Id::parse(s).unwrap())
+        }
+
+        fn some<T: Clone + std::fmt::Debug + 'static>(
+            from: &'static [T],
+        ) -> impl Strategy<Value = Vec<T>> {
+            prop::collection::vec(prop::sample::select(from), 0..3)
+        }
+
+        fn partner() -> impl Strategy<Value = ForwardRemoteConfig> {
+            (
+                station(),
+                some(CALLS),
+                some(BBSS),
+                some(AREAS),
+                some(AREAS),
+                prop::option::of(prop::sample::select(AREAS)),
+                any::<(bool, bool)>(),
+            )
+                .prop_map(|(id, to, at, bulletin, personal, home, (enabled, only))| {
+                    ForwardRemoteConfig {
+                        to_calls: to.iter().map(|&c| c.into()).collect(),
+                        at_calls: at.iter().map(|at| at.parse().unwrap()).collect(),
+                        ha_patterns: bulletin.iter().map(|&a| a.to_owned()).collect(),
+                        ha_patterns_personal: personal.iter().map(|&a| a.to_owned()).collect(),
+                        hierarchical_address: home.and_then(|h| Address::of_route(h, false)),
+                        enabled: enabled || only,
+                        personal_only: only && !enabled,
+                        ..ForwardRemoteConfig::new(id)
+                    }
+                })
+        }
+
+        fn settings() -> impl Strategy<Value = Settings> {
+            (
+                prop::option::of(station()),
+                prop::option::of(prop::sample::select(AREAS)),
+                any::<(bool, bool)>(),
+            )
+                .prop_map(|(local, here, (four, many))| Settings {
+                    local,
+                    hierarchical_address: here.and_then(|h| Address::of_route(h, four)),
+                    four_char_continents: four,
+                    forward_personal_to_many: many,
+                })
+        }
+
+        fn header() -> impl Strategy<Value = message::Header> {
+            (
+                prop::sample::select(vec![
+                    message::Type::Personal,
+                    message::Type::Bulletin,
+                    message::Type::Traffic,
+                ]),
+                prop::sample::select(CALLS),
+                prop::option::of(prop::sample::select(AREAS)),
+            )
+                .prop_map(|(msg_type, to, at)| {
+                    make_header(msg_type, "KD8XYZ", to, at.unwrap_or(""))
+                })
+        }
+
+        struct Picks;
+
+        impl History for Picks {
+            fn best_partner(&self, dst: &str, among: &[station::Id]) -> Option<station::Id> {
+                among.get(dst.len() % among.len().max(1)).cloned()
+            }
+        }
+
+        fn routed(
+            partners: &[ForwardRemoteConfig],
+            settings: &Settings,
+            msg: &message::Header,
+            history: bool,
+        ) -> Vec<station::Id> {
+            let history: Option<&dyn History> = if history { Some(&Picks) } else { None };
+            Routes::new(partners, settings).for_message(msg, None, None, history)
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(1024))]
+
+            #[test]
+            fn routing_never_chooses_the_local_station(
+                partners in prop::collection::vec(partner(), 0..6),
+                settings in settings(),
+                msg in header(),
+                history in any::<bool>(),
+            ) {
+                let local = settings.local.clone();
+                let chosen = routed(&partners, &settings, &msg, history);
+                prop_assert!(
+                    local.as_ref().is_none_or(|local| !chosen.contains(local)),
+                    "{chosen:?} includes {local:?}"
+                );
+            }
+
+            #[test]
+            fn routing_never_floods_personal_mail(
+                partners in prop::collection::vec(partner(), 0..6),
+                settings in settings(),
+                msg in header(),
+                history in any::<bool>(),
+            ) {
+                let settings = Settings { forward_personal_to_many: false, ..settings };
+                let chosen = routed(&partners, &settings, &msg, history);
+                if msg.msg_type != message::Type::Bulletin {
+                    prop_assert!(chosen.len() <= 1, "{chosen:?}");
+                }
+            }
+
+            #[test]
+            fn routing_gives_the_same_answer_for_equal_inputs(
+                partners in prop::collection::vec(partner(), 0..6),
+                settings in settings(),
+                msg in header(),
+                history in any::<bool>(),
+            ) {
+                let first = routed(&partners, &settings, &msg, history);
+                let again = routed(&partners.clone(), &settings.clone(), &msg.clone(), history);
+                prop_assert_eq!(first, again);
+            }
+        }
+    }
 }
