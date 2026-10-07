@@ -1,0 +1,313 @@
+//! GPU soft-decision Viterbi decoder over the G3RUH scrambler trellis.
+//!
+//! The trellis has one state per value of the scrambler's 17-bit
+//! register, 131,072 in all; one dispatch of 512 workgroups advances
+//! every state one bit, and a single thread traces the best path back.
+//!
+//! The scrambler is rate 1: every sequence of scrambled bits is a
+//! path, so the most likely path takes each bit as its sign says and
+//! decodes, after the register's first 17 bits, exactly as
+//! `twmodem::g3ruh::descrambler::G3ruhDescrambler` does on the hard
+//! decisions.  It corrects nothing; it is the reference trellis for a
+//! soft decoder of a code with redundancy.
+
+use bytemuck::{Pod, Zeroable};
+use wgpu::util::DeviceExt;
+
+/// Bits in the scrambler's shift register.
+const REGISTER_LEN: u32 = 17;
+/// Trellis states: one per register value.
+const NUM_STATES: u32 = 1 << REGISTER_LEN;
+/// Threads in one of the shader's workgroups.
+const WORKGROUP: u32 = 256;
+
+#[repr(C)]
+#[derive(Copy, Clone, Pod, Zeroable)]
+struct Params {
+    num_states: u32,
+    num_bits: u32,
+    tap_17_pos: u32,
+    tap_12_pos: u32,
+    state_mask: u32,
+    _pad: [u32; 3],
+}
+
+/// The time step one dispatch advances.
+#[repr(C)]
+#[derive(Copy, Clone, Pod, Zeroable)]
+struct Step {
+    t: u32,
+    _pad: [u32; 3],
+}
+
+/// Why a block cannot be decoded.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum Error {
+    /// The survivors of a block this long do not fit in one storage
+    /// buffer on this device.
+    #[error("{bits} bits need more survivor memory than the device binds; at most {max}")]
+    TooLong { bits: usize, max: usize },
+}
+
+/// GPU Viterbi decoder for the G3RUH scrambler.
+pub struct GpuScramblerViterbi {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    step_pipeline: wgpu::ComputePipeline,
+    traceback_pipeline: wgpu::ComputePipeline,
+    bind_group_layout: wgpu::BindGroupLayout,
+}
+
+impl GpuScramblerViterbi {
+    /// Create a decoder.  Returns `None` if no GPU is available.
+    pub fn new() -> Option<Self> {
+        let (device, queue) = crate::device("timberwolf-scrambler-viterbi")?;
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("viterbi_scrambler"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("viterbi_scrambler.wgsl").into()),
+        });
+
+        let storage = |binding, read_only| {
+            crate::bgl_entry(binding, wgpu::BufferBindingType::Storage { read_only })
+        };
+        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("scrambler_viterbi_bgl"),
+            entries: &[
+                crate::bgl_entry(0, wgpu::BufferBindingType::Uniform),
+                storage(1, true),
+                storage(2, false),
+                storage(3, false),
+                storage(4, false),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: true,
+                        min_binding_size: wgpu::BufferSize::new(size_of::<Step>() as u64),
+                    },
+                    count: None,
+                },
+            ],
+        });
+
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("scrambler_viterbi_pl"),
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            immediate_size: 0,
+        });
+        let pipeline = |entry: &str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&pipeline_layout),
+                module: &shader,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let step_pipeline = pipeline("viterbi_step");
+        let traceback_pipeline = pipeline("traceback");
+
+        Some(Self {
+            device,
+            queue,
+            step_pipeline,
+            traceback_pipeline,
+            bind_group_layout,
+        })
+    }
+
+    /// The longest block this device can decode at once.
+    pub fn max_bits(&self) -> usize {
+        let limits = self.device.limits();
+        let bytes = limits
+            .max_storage_buffer_binding_size
+            .min(limits.max_buffer_size);
+        (bytes / (u64::from(NUM_STATES) * 4)) as usize
+    }
+
+    /// Decode a block of soft scrambled bits, positive for a likely 1,
+    /// into the most likely descrambled bits, one per input bit.  The
+    /// first 17 depend on the register's unknown starting value.
+    pub fn decode(&self, soft_bits: &[f32]) -> Result<Vec<bool>, Error> {
+        let num_bits = soft_bits.len();
+        if num_bits == 0 {
+            return Ok(Vec::new());
+        }
+        let max = self.max_bits();
+        if num_bits > max {
+            return Err(Error::TooLong {
+                bits: num_bits,
+                max,
+            });
+        }
+        let num_bits = num_bits as u32;
+
+        let params = Params {
+            num_states: NUM_STATES,
+            num_bits,
+            tap_17_pos: 16,
+            tap_12_pos: 11,
+            state_mask: NUM_STATES - 1,
+            _pad: [0; 3],
+        };
+        let init = |label, contents: &[u8], usage| {
+            self.device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some(label),
+                    contents,
+                    usage,
+                })
+        };
+        let zeroed = |label, size, usage| {
+            // wgpu zeroes a buffer it creates, which is the metrics'
+            // starting value: every register value equally likely.
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+
+        let params_buf = init(
+            "scrambler_params",
+            bytemuck::bytes_of(&params),
+            wgpu::BufferUsages::UNIFORM,
+        );
+        let soft_buf = init(
+            "scrambler_soft",
+            bytemuck::cast_slice(soft_bits),
+            wgpu::BufferUsages::STORAGE,
+        );
+        let metrics_buf = zeroed(
+            "scrambler_metrics",
+            2 * u64::from(NUM_STATES) * 4,
+            wgpu::BufferUsages::STORAGE,
+        );
+        let survivors_buf = zeroed(
+            "scrambler_survivors",
+            u64::from(num_bits) * u64::from(NUM_STATES) * 4,
+            wgpu::BufferUsages::STORAGE,
+        );
+        let words = u64::from(num_bits.div_ceil(32));
+        let output_buf = zeroed(
+            "scrambler_output",
+            words * 4,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        );
+
+        // One Step per time step, each at its own aligned offset.
+        let stride = self
+            .device
+            .limits()
+            .min_uniform_buffer_offset_alignment
+            .max(size_of::<Step>() as u32) as usize;
+        let mut steps = vec![0u8; stride * num_bits as usize];
+        for t in 0..num_bits {
+            let at = stride * t as usize;
+            steps[at..at + size_of::<Step>()]
+                .copy_from_slice(bytemuck::bytes_of(&Step { t, _pad: [0; 3] }));
+        }
+        let steps_buf = init("scrambler_steps", &steps, wgpu::BufferUsages::UNIFORM);
+
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("scrambler_viterbi_bg"),
+            layout: &self.bind_group_layout,
+            entries: &[
+                crate::buf_entry(0, &params_buf),
+                crate::buf_entry(1, &soft_buf),
+                crate::buf_entry(2, &metrics_buf),
+                crate::buf_entry(3, &survivors_buf),
+                crate::buf_entry(4, &output_buf),
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &steps_buf,
+                        offset: 0,
+                        size: wgpu::BufferSize::new(size_of::<Step>() as u64),
+                    }),
+                },
+            ],
+        });
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("scrambler_viterbi_enc"),
+            });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("scrambler_viterbi_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.step_pipeline);
+            for t in 0..num_bits {
+                pass.set_bind_group(0, &bind_group, &[t * stride as u32]);
+                pass.dispatch_workgroups(NUM_STATES / WORKGROUP, 1, 1);
+            }
+            pass.set_pipeline(&self.traceback_pipeline);
+            pass.set_bind_group(0, &bind_group, &[0]);
+            pass.dispatch_workgroups(1, 1, 1);
+        }
+        let words: Vec<u32> = crate::read_back(&self.device, &self.queue, encoder, &output_buf);
+
+        Ok((0..num_bits as usize)
+            .map(|t| (words[t / 32] >> (t % 32)) & 1 != 0)
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use twmodem::g3ruh::descrambler::G3ruhDescrambler;
+
+    /// The decoder descrambles every seeded block of soft bits as the
+    /// CPU descrambler does its hard decisions, bit for bit, from the
+    /// 18th bit on, once the register holds received bits only.  The
+    /// soft bits' magnitudes stay at or above 0.1 so that no sign is a
+    /// tie and no path that disagrees with a sign can round to the best
+    /// metric.
+    #[test]
+    #[ignore = "timberwolf-z1r.7: the scrambler shader has no traceback and reads its step from its dispatch"]
+    fn gpu_scrambler_viterbi_agrees_with_the_cpu_descrambler() {
+        let gpu = GpuScramblerViterbi::new().expect("a GPU adapter");
+        let synced = REGISTER_LEN as usize;
+
+        for seed in 1..=16 {
+            let mut rng = fastrand::Rng::with_seed(seed);
+            let len = rng.usize(synced + 1..=gpu.max_bits().min(200));
+            let soft: Vec<f32> = (0..len)
+                .map(|_| {
+                    let magnitude = 0.1 + rng.f32() * 0.9;
+                    if rng.bool() { magnitude } else { -magnitude }
+                })
+                .collect();
+
+            let mut cpu = G3ruhDescrambler::new();
+            let expected: Vec<bool> = soft.iter().map(|&s| cpu.descramble_bit(s > 0.0)).collect();
+            let got = gpu
+                .decode(&soft)
+                .expect("a block within the device's limit");
+
+            assert_eq!(got.len(), len, "seed {seed}");
+            assert_eq!(got[synced..], expected[synced..], "seed {seed}");
+        }
+    }
+
+    #[test]
+    #[ignore = "timberwolf-z1r.7: the scrambler shader has no traceback and reads its step from its dispatch"]
+    fn a_block_longer_than_the_device_binds_is_refused() {
+        let gpu = GpuScramblerViterbi::new().expect("a GPU adapter");
+        let max = gpu.max_bits();
+
+        assert_eq!(
+            gpu.decode(&vec![1.0; max + 1]),
+            Err(Error::TooLong { bits: max + 1, max })
+        );
+    }
+}

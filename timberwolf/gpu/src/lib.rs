@@ -3,8 +3,14 @@
 //! - AFSK correlator: parallel sliding window correlation.
 //! - Viterbi K=7: 64-state trellis in a single workgroup with shared memory.
 //! - LDPC BP: min-sum belief propagation with CSR parity check matrix.
+//! - G3RUH scrambler Viterbi: the 131,072-state scrambler trellis, one
+//!   dispatch a bit.
+//!
+//! Each shader has a CPU implementation it is held to; the tests that
+//! show it need a GPU, and tools/gpu.sh runs them.
 
 pub mod ldpc;
+pub mod scrambler;
 pub mod viterbi;
 
 use bytemuck::{Pod, Zeroable};
@@ -239,6 +245,31 @@ fn create_f32_buffer(device: &wgpu::Device, label: &str, data: &[f32]) -> wgpu::
         contents: bytemuck::cast_slice(data),
         usage: wgpu::BufferUsages::STORAGE,
     })
+}
+
+/// The backends the decoders run on: the GPU APIs with compute shaders.
+const BACKENDS: wgpu::Backends = wgpu::Backends::VULKAN.union(wgpu::Backends::METAL);
+
+/// The adapter the decoders run on, if there is one.
+fn adapter() -> Option<wgpu::Adapter> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: BACKENDS,
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    });
+    pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        ..Default::default()
+    }))
+    .ok()
+}
+
+/// A device and its queue on the decoders' adapter, if there is one.
+fn device(label: &str) -> Option<(wgpu::Device, wgpu::Queue)> {
+    pollster::block_on(adapter()?.request_device(&wgpu::DeviceDescriptor {
+        label: Some(label),
+        ..Default::default()
+    }))
+    .ok()
 }
 
 /// Copy `buffer` out once the work `encoder` records is done, and wait

@@ -6502,6 +6502,7 @@ dependencies = [
  "labrador-ldpc",
  "pollster",
  "serde_json",
+ "thiserror 2.0.21",
  "twmodem",
  "wgpu",
 ]
