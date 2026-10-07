@@ -24,6 +24,7 @@ pub struct Config {
     pub objects: Vec<AprsObject>,
     pub position: Option<Position>,
     pub weather: Option<std::time::Duration>,
+    pub smart: Option<crate::beacon::SmartBeaconConfig>,
 }
 
 impl Default for Config {
@@ -40,6 +41,7 @@ impl Default for Config {
             objects: Vec::new(),
             position: None,
             weather: None,
+            smart: None,
         }
     }
 }
@@ -314,7 +316,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uaprsd-abe: a GPS feed and its smart beaconing rates are configured"]
     fn the_gps_feed_is_configured() {
         assert_eq!(
             aprs(r#"gps { address tcp "127.0.0.1" 2947 }"#).map(|a| a.gps),
@@ -355,7 +356,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uaprsd-abe: a GPS feed needs an address and rates that come round"]
     fn a_bad_gps_block_is_refused() {
         assert_eq!(aprs("gps"), Err(ConfigError::Missing("aprs.gps.address".into())));
         assert_eq!(
@@ -377,7 +377,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uaprsd-abe: a beacon takes its position from the GPS when there is no position"]
     fn a_beacon_needs_a_position_or_a_gps_feed() {
         assert_eq!(aprs("beacon {}"), Err(ConfigError::Missing("aprs.position".into())));
         assert!(aprs(r#"beacon {}; gps { address tcp "127.0.0.1" 2947 }"#).is_ok());
@@ -460,18 +459,16 @@ pub struct AprsBeacon {
     pub interval: std::time::Duration,
     pub path: Vec<String>,
     pub symbol: Symbol,
-    pub position: Position,
     pub phg: String,
     pub status: String,
 }
 
-impl AprsBeacon {
-    pub fn new(position: Position) -> Self {
+impl Default for AprsBeacon {
+    fn default() -> Self {
         Self {
             interval: std::time::Duration::from_secs(1800),
             path: vec!["WIDE1-1".to_string(), "WIDE2-1".to_string()],
             symbol: Symbol::new(b'/', b'#'),
-            position,
             phg: String::new(),
             status: String::new(),
         }
@@ -678,6 +675,48 @@ fn service_address(block: &kdl::KdlDocument, label: &str) -> Result<String, Conf
     }
 }
 
+fn gps(block: &kdl::KdlDocument) -> Result<Option<AprsGps>, ConfigError> {
+    let Some(n) = node(block, "gps") else {
+        return Ok(None);
+    };
+    let empty = kdl::KdlDocument::new();
+    let d = n.children().unwrap_or(&empty);
+    let (host, port) = peer(d, "aprs.gps")?;
+    let mut smart = crate::beacon::SmartBeaconConfig::default();
+    let rate = |key: &str, rate: &mut u32| -> Result<(), ConfigError> {
+        if let Some(every) = duration(d, key)? {
+            *rate =
+                u32::try_from(every.as_secs()).ok().filter(|secs| *secs > 0).ok_or_else(|| {
+                    invalid(&format!("gps {key}"), every.as_secs(), "expected a rate above zero")
+                })?;
+        }
+        Ok(())
+    };
+    rate("fast_rate", &mut smart.fast_rate)?;
+    rate("slow_rate", &mut smart.slow_rate)?;
+    rate("turn_time", &mut smart.turn_time)?;
+    let number = |key: &str, value: &mut f64| -> Result<(), ConfigError> {
+        if let Some(n) = node(d, key) {
+            let given =
+                n.get(0).ok_or_else(|| invalid(&format!("gps {key}"), "", "expected a number"))?;
+            *value = given
+                .as_float()
+                .or_else(|| given.as_integer().map(|i| i as f64))
+                .filter(|v| *v >= 0.0)
+                .ok_or_else(|| invalid(&format!("gps {key}"), given, "expected a number"))?;
+        }
+        Ok(())
+    };
+    number("fast_speed", &mut smart.fast_speed)?;
+    number("slow_speed", &mut smart.slow_speed)?;
+    number("turn_min", &mut smart.turn_min)?;
+    number("turn_slope", &mut smart.turn_slope)?;
+    if smart.slow_speed >= smart.fast_speed {
+        return Err(invalid("gps slow_speed", smart.slow_speed, "expected less than fast_speed"));
+    }
+    Ok(Some(AprsGps { host, port, smart }))
+}
+
 fn weather(block: &kdl::KdlDocument) -> Result<Option<AprsWeather>, ConfigError> {
     let Some(n) = node(block, "weather") else {
         return Ok(None);
@@ -779,9 +818,10 @@ impl AprsConfig {
         let beacon = match node(block, "beacon").and_then(|n| n.children()) {
             None => None,
             Some(d) => {
-                let position =
-                    position.ok_or_else(|| ConfigError::Missing("aprs.position".into()))?;
-                let mut beacon = AprsBeacon::new(position);
+                if position.is_none() && node(block, "gps").is_none() {
+                    return Err(ConfigError::Missing("aprs.position".into()));
+                }
+                let mut beacon = AprsBeacon::default();
                 if let Some(interval) = duration(d, "interval")? {
                     if interval.is_zero() {
                         return Err(invalid(
@@ -925,7 +965,7 @@ impl AprsConfig {
             digipeat,
             objects: objects(block)?,
             weather: weather(block)?,
-            gps: None,
+            gps: gps(block)?,
         })
     }
 }

@@ -43,6 +43,9 @@ aprs {
         filter "m/50"
         path "WIDE2-1"
     }
+    gps {
+        address tcp "127.0.0.1" 10110
+    }
     weather {
         address url "http://127.0.0.1:50071"
         interval "10m"
@@ -67,7 +70,7 @@ where noded reaches this daemon.  Under `aprs`: `id` is the station
 APRS transmits as; `dest` the tocall (default `APBPQR`); `ports` the
 engine ports it hears and sends on, every port when none are named;
 `rx_only #true` sends nothing; `max_stations` (default 5000) bounds
-the database; `position` is needed by `beacon`; `igate.passcode` must
+the database; `position` is needed by `beacon`, unless there is a `gps`; `igate.passcode` must
 be the passcode for `id`, and without one the uplink is receive-only;
 `digipeat.trace` and `digipeat.flood` name the aliases digipeated and
 their hop limits; `digipeat.alias` names callsigns digipeated by exact
@@ -86,6 +89,16 @@ conditions every `interval` (default `"30m"`) and beacons them, with
 `position` when there is one and positionless when not, and asks it
 again to answer `?WX?`.  With no `weather` block there is no APRS
 weather, and a `weather` block without an `address` is refused.
+`gps.address` is a TCP source of NMEA sentences, such as BlueNMEA or
+gpsd's NMEA output relayed to a port; aprsd reads the RMC and GGA
+sentences, beacons the fix's position with its course and speed, and
+beacons by smart beaconing, in place of `beacon.interval`: every
+`fast_rate` (default `"1m"`) at `fast_speed` knots (60) and above,
+every `slow_rate` (`"30m"`) at `slow_speed` (2) and below, and between
+the two in proportion, and once `turn_time` (`"15s"`) has passed after
+a turn of more than `turn_min` (20) plus `turn_slope` (240) divided by
+the speed, in degrees.  With `gps`, `beacon` needs no `position`, and
+sends nothing until the first fix.
 
 ## Building and testing
 

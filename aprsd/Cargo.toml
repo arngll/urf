@@ -14,6 +14,7 @@ anyhow = "1"
 backoff = { version = "0.4", default-features = false }
 hyper-util = { version = "0.1", features = ["tokio"] }
 maidenhead = "0.2"
+nmea = { version = "0.8", default-features = false, features = ["std", "GGA", "RMC"] }
 
 jiff.workspace = true
 kdl.workspace = true

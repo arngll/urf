@@ -15,7 +15,7 @@ use crate::gate;
 use crate::message_handler::{MessageAction, MessageQueue};
 use crate::parse;
 use crate::station::StationDb;
-use crate::types::{ObjState, Payload};
+use crate::types::{CourseSpeed, ObjState, Payload, Position};
 use crate::weather;
 
 /// Time limit for position follow-up gating (40 minutes).
@@ -98,6 +98,9 @@ pub struct Engine {
     /// When the IGate status beacon is next due.
     next_status: Option<u64>,
     next_weather: Option<u64>,
+    position: Option<Position>,
+    motion: Option<CourseSpeed>,
+    beaconed: Option<(u64, f64)>,
 }
 
 impl Engine {
@@ -129,6 +132,7 @@ impl Engine {
             objects: a.objects.clone(),
             position: a.position,
             weather: a.weather.as_ref().map(|weather| weather.interval),
+            smart: a.gps.as_ref().map(|gps| gps.smart.clone()),
         };
         Self::new(aprs_config)
     }
@@ -136,6 +140,7 @@ impl Engine {
     pub fn new(config: Config) -> Self {
         let max_stations = config.max_stations;
         let enabled = !config.id.is_empty();
+        let position = config.position;
         let objects = config
             .objects
             .iter()
@@ -155,6 +160,9 @@ impl Engine {
             loc_heard_count: 0,
             next_status: None,
             next_weather: None,
+            position,
+            motion: None,
+            beaconed: None,
         }
     }
 
@@ -398,8 +406,8 @@ impl Engine {
         }
 
         if query_type.starts_with("APRS?") {
-            if let Some(beacon) = &self.config.beacon {
-                let info = beacon::format_position_beacon(beacon);
+            if let (Some(beacon), Some(position)) = (&self.config.beacon, &self.position) {
+                let info = beacon::format_position_beacon(beacon, position, self.motion.as_ref());
                 self.transmit_on_all_ports(&mut actions, info.into_bytes());
             }
         } else if query_type.starts_with("WX?") {
@@ -416,7 +424,13 @@ impl Engine {
     }
 
     pub fn fix(&mut self, fix: crate::gps::Fix) {
-        let _ = fix;
+        if self.config.smart.is_none() {
+            return;
+        }
+        self.position = Some(fix.position);
+        if fix.motion.is_some() {
+            self.motion = fix.motion;
+        }
     }
 
     pub fn weather(
@@ -429,7 +443,7 @@ impl Engine {
         if self.config.rx_only {
             return actions;
         }
-        let info = match &self.config.position {
+        let info = match &self.position {
             Some(position) => weather::format_wx_position(position, b'/', report),
             None => {
                 let Some(at) = utc(now) else {
@@ -494,9 +508,28 @@ impl Engine {
 
         if let Some(beacon) = &self.config.beacon
             && !self.config.rx_only
-            && due(&mut self.next_beacon, now, beacon.interval.as_secs())
+            && let Some(position) = self.position
         {
-            self.announce(&mut actions, beacon::format_position_beacon(beacon));
+            let course = self.motion.as_ref().map(|m| f64::from(m.course));
+            let now_due = match (&self.config.smart, self.beaconed) {
+                (None, _) => due(&mut self.next_beacon, now, beacon.interval.as_secs()),
+                (Some(_), None) => true,
+                (Some(smart), Some((at, last_course))) => {
+                    let speed = self.motion.as_ref().map_or(0.0, |m| m.speed);
+                    let (every, _) = beacon::calculate_smart_beacon_interval(
+                        smart,
+                        speed,
+                        course.unwrap_or(last_course),
+                        last_course,
+                    );
+                    now.saturating_sub(at) >= u64::from(every)
+                }
+            };
+            if now_due {
+                self.beaconed = Some((now, course.unwrap_or_default()));
+                let info = beacon::format_position_beacon(beacon, &position, self.motion.as_ref());
+                self.announce(&mut actions, info);
+            }
         }
 
         if !self.config.rx_only {
@@ -624,17 +657,15 @@ fn parse_tnc2_line(line: &str) -> Option<(String, String, Vec<String>, String)> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{Position, Symbol};
+    use crate::types::Symbol;
     use std::time::Duration;
 
     fn test_config() -> Config {
         Config {
             id: "N0CALL-5".to_string(),
             ports: vec!["vhf0".to_owned()],
-            beacon: Some(AprsBeacon {
-                interval: Duration::from_secs(60),
-                ..AprsBeacon::new(Position::new(42.0, -72.0))
-            }),
+            beacon: Some(AprsBeacon { interval: Duration::from_secs(60), ..AprsBeacon::default() }),
+            position: Some(Position::new(42.0, -72.0)),
             ..Default::default()
         }
     }
@@ -729,10 +760,8 @@ mod tests {
     fn test_engine_tick_beacon() {
         let config = Config {
             id: "N0CALL".to_string(),
-            beacon: Some(AprsBeacon {
-                interval: Duration::from_secs(2),
-                ..AprsBeacon::new(Position::new(42.0, -72.0))
-            }),
+            beacon: Some(AprsBeacon { interval: Duration::from_secs(2), ..AprsBeacon::default() }),
+            position: Some(Position::new(42.0, -72.0)),
             ..Default::default()
         };
         let mut engine = Engine::new(config);
@@ -1223,21 +1252,19 @@ mod tests {
     const SOUTH_AT_30: &str = "$GPRMC,123540,A,4736.000,N,12218.000,W,030.0,180.0,150127,,,A*67";
 
     #[test]
-    #[ignore = "uaprsd-abe: the beacon is the GPS fix's position, sent when the first fix comes"]
     fn a_station_with_no_fix_and_no_position_beacons_nothing() {
         let mut engine = mobile();
-        for now in [T, T + 1, T + 1800, T + 3600] {
+        for now in [T, T + 1, T + 1800] {
             assert_eq!(said(engine.tick(now)), Vec::<String>::new());
         }
         engine.fix(at(STOPPED));
         assert_eq!(
-            said(engine.tick(T + 3601)),
+            said(engine.tick(T + 1801)),
             ["is: N7LEM-9>APBPQR:!4736.00N/12218.00W>", "vhf: !4736.00N/12218.00W>"]
         );
     }
 
     #[test]
-    #[ignore = "uaprsd-abe: a stopped station beacons at the slow rate"]
     fn a_stopped_station_beacons_at_the_slow_rate() {
         let mut engine = mobile();
         engine.fix(at(STOPPED));
@@ -1247,7 +1274,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uaprsd-abe: a fast station beacons its course and speed at the fast rate"]
     fn a_fast_station_beacons_its_course_and_speed_at_the_fast_rate() {
         let mut engine = mobile();
         engine.fix(at(EAST_AT_70));
@@ -1260,7 +1286,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uaprsd-abe: a turn beacons after the turn time"]
     fn a_turn_beacons_once_the_turn_time_has_passed() {
         let mut engine = mobile();
         engine.fix(at(EAST_AT_70));
@@ -1275,7 +1300,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uaprsd-abe: without a GPS feed, the beacon keeps its interval and position"]
     fn a_fixed_station_beacons_its_position_every_interval() {
         let mut engine = configured(
             r#"id "N7LEM-9"

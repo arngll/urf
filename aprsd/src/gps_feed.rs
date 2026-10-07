@@ -57,7 +57,6 @@ mod tests {
     use crate::task::Command;
 
     #[tokio::test]
-    #[ignore = "uaprsd-abe: the GPS feed reads NMEA lines over TCP and reports each fix"]
     async fn each_fix_on_the_feed_reaches_the_task() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();

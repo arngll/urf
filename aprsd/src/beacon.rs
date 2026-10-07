@@ -7,15 +7,25 @@
 
 use crate::config::AprsBeacon;
 use crate::parse::position::encode_uncompressed;
+use crate::types::{CourseSpeed, Position};
 
 /// Format a position beacon information field.
 ///
 /// Format: `!ddmm.mmN/dddmm.mmESymbol comment PHG/status`
-pub fn format_position_beacon(beacon: &AprsBeacon) -> String {
-    let mut info = format!("!{}", encode_uncompressed(&beacon.position, beacon.symbol));
+pub fn format_position_beacon(
+    beacon: &AprsBeacon,
+    position: &Position,
+    motion: Option<&CourseSpeed>,
+) -> String {
+    let mut info = format!("!{}", encode_uncompressed(position, beacon.symbol));
 
-    if !beacon.phg.is_empty() {
-        info.push_str(&format!("PHG{}", beacon.phg));
+    match motion {
+        Some(motion) => {
+            let course = if motion.course % 360 == 0 { 360 } else { motion.course % 360 };
+            info.push_str(&format!("{course:03}/{:03}", motion.speed.round().min(999.0) as u16));
+        }
+        None if !beacon.phg.is_empty() => info.push_str(&format!("PHG{}", beacon.phg)),
+        None => {}
     }
 
     if !beacon.status.is_empty() {
@@ -132,37 +142,42 @@ pub fn calculate_smart_beacon_interval(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Position, Symbol};
+    use crate::config::Symbol;
 
     #[test]
     fn test_position_beacon() {
         let config = AprsBeacon {
             phg: "5132".to_string(),
             status: "Test digi".to_string(),
-            ..AprsBeacon::new(Position::new(49.08333, -72.075))
+            ..AprsBeacon::default()
         };
-        let info = format_position_beacon(&config);
+        let info = format_position_beacon(&config, &Position::new(49.08333, -72.075), None);
         assert_eq!(info, "!4905.00N/07204.50W#PHG5132 Test digi");
     }
 
     #[test]
     fn test_position_south_east() {
-        let config = AprsBeacon {
-            symbol: Symbol::new(b'/', b'-'),
-            ..AprsBeacon::new(Position::new(-33.86, 151.21))
-        };
-        let info = format_position_beacon(&config);
+        let config = AprsBeacon { symbol: Symbol::new(b'/', b'-'), ..AprsBeacon::default() };
+        let info = format_position_beacon(&config, &Position::new(-33.86, 151.21), None);
         assert_eq!(info, "!3351.60S/15112.60E-");
     }
 
     #[test]
     fn test_status_beacon() {
-        let config = AprsBeacon {
-            status: "Operational".to_string(),
-            ..AprsBeacon::new(Position::new(0.0, 0.0))
-        };
+        let config = AprsBeacon { status: "Operational".to_string(), ..AprsBeacon::default() };
         let info = format_status_beacon(&config);
         assert_eq!(info, ">Operational");
+    }
+
+    #[test]
+    fn a_moving_beacon_carries_its_course_and_speed_in_place_of_phg() {
+        let config = AprsBeacon { phg: "5132".to_string(), ..AprsBeacon::default() };
+        let here = Position::new(42.0, -72.0);
+        let moving = |course, speed| {
+            format_position_beacon(&config, &here, Some(&CourseSpeed { course, speed }))
+        };
+        assert_eq!(moving(90, 36.4), "!4200.00N/07200.00W#090/036");
+        assert_eq!(moving(0, 1000.0), "!4200.00N/07200.00W#360/999", "north is 360");
     }
 
     #[test]
