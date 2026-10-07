@@ -66,9 +66,11 @@ is routed to it; every partner gets one on its `fwd_interval`.
 3. Send its steps: frames to the circuit, `MarkForwarded` to
    `ForwardHandle::confirm_sent`, a refusal to the log.
 4. Read the circuit, COBS-decode, `outbound.on_frame()`, perform the
-   steps, until `Done`.  A partner silent for `ANSWER_WAIT` (five
-   minutes), a reset or a hang-up ends the session with what is still
-   unanswered logged; those messages stay queued.
+   steps, until `Done`.  Each `RETRANSMIT_WAIT` (one minute) the
+   partner is silent, `outbound.on_timeout()` sends the transfer in
+   flight again (see Retransmission).  A partner silent for
+   `ANSWER_WAIT` (five minutes), a reset or a hang-up ends the session
+   with what is still unanswered logged; those messages stay queued.
 5. Disconnect.
 
 ### Message Framing over ABTP
@@ -97,6 +99,38 @@ the message (a transfer of another type, a CRC that is not the one
 announced, a payload that is not an envelope, a store error) it sends
 `NAK` with the reason.  The sender marks a message forwarded only on
 an `ACK` naming the CRC it sent; a refused message stays queued.
+
+The sender numbers its transfers from 0 in a session: the INIT
+carries the number in its sequence field, and the receiver's `ACK` or
+`NAK` carries the number of the transfer it answers.  The sender takes
+only the first answer naming the transfer in flight; an answer to an
+earlier transfer, or a second answer to this one, is dropped.
+
+### Retransmission
+
+A transfer's data frames are numbered from 0, and the receiver asks
+for those it is missing when a frame arrives out of order: a frame
+past a gap, or the last frame (`EOT`) with frames before it unheard.
+A lost frame that nothing follows, a lost INIT, a lost request and a
+lost answer leave the receiver nothing to ask on, so the sender keeps
+a retransmit timer.  From the last frame of a transfer until its
+answer, each `RETRANSMIT_WAIT` the partner is silent the sender sends
+the INIT and the last frame again (`AbtpSession::on_timeout`):
+
+- A receiver that never heard the INIT takes the transfer now, and
+  asks for the frames before the last.
+- A receiver part way through the transfer ignores the INIT it already
+  has; the last frame completes the transfer or asks again for what is
+  missing.
+- A receiver that has answered the transfer answers the repeated INIT
+  again with the answer it gave; one that has the transfer but has not
+  answered yet ignores it.  A data frame with no transfer begun is
+  dropped.
+
+The timer is a minute because a partner silent for `ANSWER_WAIT` is
+given up on: it is asked four times before then.  Over a circuit that
+carries every frame the timer fires only on a partner slower than a
+minute to answer, and costs the INIT and one frame.
 
 ### Sequencers
 

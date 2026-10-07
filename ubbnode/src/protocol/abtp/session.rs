@@ -443,6 +443,8 @@ impl AbtpSession {
         Ok(missing)
     }
 
+    pub(crate) fn on_timeout(&mut self) {}
+
     pub(crate) fn acknowledge(&mut self, crc32: u32) -> Result<(), Error> {
         self.expect(State::Ready)?;
         self.answer(Kind::Ack, crc32.to_le_bytes().to_vec())

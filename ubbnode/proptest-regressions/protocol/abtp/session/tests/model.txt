@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d850a4c8b105ed4ba7115e37fec83a7ecce0b26b07a7d4d7e094efc1842e205f # shrinks to pieces = [[]], fates = [], back = [Lost]

@@ -24,6 +24,8 @@ use urf::types::station;
 
 pub(crate) const ANSWER_WAIT: Duration = Duration::from_secs(300);
 
+pub(crate) const RETRANSMIT_WAIT: Duration = Duration::from_secs(60);
+
 pub(crate) struct Call {
     pub remote: station::Id,
     pub endpoint: Endpoint,
@@ -270,9 +272,18 @@ mod tests {
     }
 
     fn partner(
+        far: Circuit,
+        password: &str,
+        outcome: Result<(), String>,
+    ) -> tokio::task::JoinHandle<Vec<Vec<u8>>> {
+        partner_losing(far, password, outcome, None)
+    }
+
+    fn partner_losing(
         mut far: Circuit,
         password: &str,
         outcome: Result<(), String>,
+        lose: Option<usize>,
     ) -> tokio::task::JoinHandle<Vec<Vec<u8>>> {
         let reg = srp::register(&mut rand::thread_rng(), b"N7LEM", password.as_bytes());
         tokio::spawn(async move {
@@ -300,12 +311,17 @@ mod tests {
 
             let mut inbound = Inbound::new(&key);
             let mut bodies = Vec::new();
+            let mut heard = 0;
             loop {
                 let frame = match frames.next(&mut far, ANSWER_WAIT).await {
                     Ok(frame) => frame,
                     Err(Gone::HungUp) => return bodies,
                     Err(other) => panic!("unexpected {other:?}"),
                 };
+                heard += 1;
+                if lose == Some(heard - 1) {
+                    continue;
+                }
                 for step in inbound.on_frame(&frame).unwrap() {
                     let out = match step {
                         inbound::Step::Send(frame) => vec![frame],
@@ -480,6 +496,76 @@ mod tests {
         assert_eq!(err.to_string(), "the handshake failed: no answer in 300s");
         assert_eq!(t0.elapsed(), ANSWER_WAIT);
         drop(far);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_frame_the_partner_never_heard_is_sent_again_after_the_retransmit_wait() {
+        let (mut near, far) = pair(8);
+        let partner = partner_losing(far, "s3cret", Ok(()), Some(1));
+        let (fwd, confirmed) = recording_forward();
+        let t0 = tokio::time::Instant::now();
+
+        session(
+            &fwd,
+            &id("VK2DOT"),
+            n7lem_with("s3cret"),
+            vec![entry(1, b"first")],
+            &mut near,
+            &mut Ledger::open(&[]),
+        )
+        .await
+        .unwrap();
+        let waited = t0.elapsed();
+        near.disconnect();
+        drop(fwd);
+
+        assert!(waited >= RETRANSMIT_WAIT && waited < ANSWER_WAIT, "waited {waited:?}");
+        assert_eq!(partner.await.unwrap(), vec![b"first".to_vec()]);
+        assert_eq!(confirmed.await.unwrap(), vec![(message::Id(1), "VK2DOT".to_owned())]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_partner_silent_after_the_handshake_is_sent_the_message_again_then_given_up_on() {
+        let (mut near, mut far) = pair(8);
+        let (fwd, confirmed) = recording_forward();
+        let reg = srp::register(&mut rand::thread_rng(), b"N7LEM", b"s3cret");
+        let silent = tokio::spawn(async move {
+            let mut frames = Frames::default();
+            let hello =
+                handshake::hello(&frames.next(&mut far, ANSWER_WAIT).await.unwrap()).unwrap();
+            let session = srp::ServerSession::new(&mut rand::thread_rng(), &reg.verifier);
+            answer(&far, hello.challenge(&reg.salt, session.public_ephemeral())).await;
+            let (a_pub, m1) =
+                handshake::proof(&frames.next(&mut far, ANSWER_WAIT).await.unwrap()).unwrap();
+            let verified = session.verify(&a_pub, &m1).unwrap();
+            answer(&far, handshake::confirmation(&verified.server_proof)).await;
+            let mut heard = 0;
+            while frames.next(&mut far, ANSWER_WAIT * 2).await.is_ok() {
+                heard += 1;
+            }
+            heard
+        });
+        let t0 = tokio::time::Instant::now();
+
+        let err = session(
+            &fwd,
+            &id("VK2DOT"),
+            n7lem_with("s3cret"),
+            vec![entry(1, b"first")],
+            &mut near,
+            &mut Ledger::open(&[]),
+        )
+        .await
+        .unwrap_err();
+        let waited = t0.elapsed();
+        near.disconnect();
+        drop(fwd);
+
+        assert_eq!(err.to_string(), "no answer in 300s");
+        assert_eq!(waited, ANSWER_WAIT);
+        let sends = (ANSWER_WAIT.as_secs() / RETRANSMIT_WAIT.as_secs()) as usize;
+        assert_eq!(silent.await.unwrap(), 2 * sends);
+        assert_eq!(confirmed.await.unwrap(), vec![]);
     }
 
     #[tokio::test]

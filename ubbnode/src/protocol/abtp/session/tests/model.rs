@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 
 use proptest::prelude::*;
 
@@ -24,35 +24,32 @@ fn fate() -> impl Strategy<Value = Fate> {
 }
 
 struct Link {
-    key: Key,
     fates: VecDeque<Fate>,
-    seen: BTreeSet<u16>,
     held: Vec<Vec<u8>>,
 }
 
 impl Link {
+    fn new(fates: Vec<Fate>) -> Self {
+        Self { fates: fates.into(), held: Vec::new() }
+    }
+
     fn carry(&mut self, frame: Vec<u8>, to: &mut VecDeque<Vec<u8>>) {
-        let header = Frame::decode(&frame, &self.key).unwrap().header;
-        let Kind::Data { eot, .. } = header.kind else {
-            to.push_back(frame);
-            return;
-        };
-        if !self.seen.insert(header.seq) {
-            to.push_back(frame);
-            return;
-        }
         match self.fates.pop_front().unwrap_or(Fate::Carried) {
-            Fate::Lost if !eot => {}
+            Fate::Lost => {}
             Fate::Held => self.held.push(frame),
             Fate::Doubled => {
                 to.push_back(frame.clone());
                 to.push_back(frame);
             }
-            Fate::Carried | Fate::Lost => {
+            Fate::Carried => {
                 to.push_back(frame);
                 to.extend(self.held.drain(..));
             }
         }
+    }
+
+    fn release(&mut self, to: &mut VecDeque<Vec<u8>>) {
+        to.extend(self.held.drain(..));
     }
 }
 
@@ -65,9 +62,10 @@ struct Outcome {
     sent_crc: Option<u32>,
     states: Option<(State, State)>,
     rounds: usize,
+    timeouts: usize,
 }
 
-fn transfer(pieces: &[Vec<u8>], fates: Vec<Fate>) -> (Transfer, Outcome) {
+fn transfer(pieces: &[Vec<u8>], fates: Vec<Fate>, back: Vec<Fate>) -> (Transfer, Outcome) {
     let key = Key::from([0x5A; 32]);
     let data = pieces.concat();
     let announced = Transfer {
@@ -87,47 +85,51 @@ fn transfer(pieces: &[Vec<u8>], fates: Vec<Fate>) -> (Transfer, Outcome) {
         let sent = tx.send_data(piece, i + 1 == pieces.len()).unwrap();
         out.sent_crc = sent.crc32.or(out.sent_crc);
     }
-    let mut link =
-        Link { key: key.clone(), fates: fates.into(), seen: BTreeSet::new(), held: Vec::new() };
+    let mut ahead = Link::new(fates);
+    let mut behind = Link::new(back);
     let mut to_rx = VecDeque::new();
     let mut to_tx = VecDeque::new();
     while out.rounds < 10_000 {
         out.rounds += 1;
         for action in tx.drain_actions() {
             match action {
-                Action::SendFrame(frame) => link.carry(frame, &mut to_rx),
+                Action::SendFrame(frame) => ahead.carry(frame, &mut to_rx),
                 Action::Acknowledged { crc32 } => out.acknowledged.push(crc32),
                 other => panic!("the sender was told {other:?}"),
             }
         }
         if to_rx.is_empty() && to_tx.is_empty() {
-            if link.held.is_empty() {
+            if !ahead.held.is_empty() || !behind.held.is_empty() {
+                ahead.release(&mut to_rx);
+                behind.release(&mut to_tx);
+            } else if out.acknowledged.is_empty() {
+                out.timeouts += 1;
+                tx.on_timeout();
+                continue;
+            } else {
                 break;
             }
-            to_rx.extend(link.held.drain(..));
         }
         if let Some(frame) = to_rx.pop_front() {
             rx.receive_frame(&frame).unwrap();
-            for action in rx.drain_actions() {
-                match action {
-                    Action::TransferRequested(requested) => {
-                        out.requested.push(requested.clone());
-                        rx.begin_receive(requested).unwrap();
+            let mut heard = rx.drain_actions();
+            while !heard.is_empty() {
+                for action in heard {
+                    match action {
+                        Action::TransferRequested(requested) => {
+                            out.requested.push(requested.clone());
+                            rx.begin_receive(requested).unwrap();
+                        }
+                        Action::DeliverPayload(payload) => out.delivered.extend(payload),
+                        Action::TransferComplete { crc32 } => {
+                            out.completed.push(crc32);
+                            rx.acknowledge(crc32).unwrap();
+                        }
+                        Action::SendFrame(frame) => behind.carry(frame, &mut to_tx),
+                        other => panic!("the receiver was told {other:?}"),
                     }
-                    Action::DeliverPayload(payload) => out.delivered.extend(payload),
-                    Action::TransferComplete { crc32 } => {
-                        out.completed.push(crc32);
-                        rx.acknowledge(crc32).unwrap();
-                    }
-                    Action::SendFrame(frame) => to_tx.push_back(frame),
-                    other => panic!("the receiver was told {other:?}"),
                 }
-            }
-            for action in rx.drain_actions() {
-                match action {
-                    Action::SendFrame(frame) => to_tx.push_back(frame),
-                    other => panic!("the receiver was told {other:?}"),
-                }
+                heard = rx.drain_actions();
             }
         }
         while let Some(frame) = to_tx.pop_front() {
@@ -145,8 +147,9 @@ proptest! {
     fn a_receiver_ends_with_the_senders_bytes_and_crc_whatever_the_link_loses(
         pieces in proptest::collection::vec(proptest::collection::vec(any::<u8>(), 0..24), 1..=64),
         fates in proptest::collection::vec(fate(), 0..64),
+        back in proptest::collection::vec(fate(), 0..16),
     ) {
-        let (announced, out) = transfer(&pieces, fates);
+        let (announced, out) = transfer(&pieces, fates, back);
         let data = pieces.concat();
         let crc = crc32fast::hash(&data);
         prop_assert!(out.rounds < 10_000, "the transfer never settled");
@@ -156,6 +159,15 @@ proptest! {
         prop_assert_eq!(out.completed, vec![crc]);
         prop_assert_eq!(out.acknowledged, vec![crc]);
         prop_assert_eq!(out.states, Some((State::Ready, State::Ready)));
+    }
+
+    #[test]
+    fn a_transfer_over_a_perfect_link_never_waits_for_the_timer(
+        pieces in proptest::collection::vec(proptest::collection::vec(any::<u8>(), 0..24), 1..=64),
+    ) {
+        let (_, out) = transfer(&pieces, Vec::new(), Vec::new());
+        prop_assert_eq!(out.timeouts, 0);
+        prop_assert_eq!(out.acknowledged, vec![crc32fast::hash(&pieces.concat())]);
     }
 
     #[test]

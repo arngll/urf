@@ -139,6 +139,10 @@ pub(crate) mod outbound {
             Ok(steps)
         }
 
+        pub(crate) fn on_timeout(&mut self) -> Result<Vec<Step>, Error> {
+            Ok(Vec::new())
+        }
+
         pub(crate) fn unanswered(&self) -> usize {
             self.queue.len() + usize::from(self.in_flight.is_some())
         }
@@ -640,6 +644,50 @@ mod tests {
         let nak = Frame::decode(&back[0], &key()).unwrap();
         assert_eq!(nak.payload, b"no NUL between the envelope and the body");
         assert_eq!(sender.state(), State::Ready);
+    }
+
+    #[test]
+    fn a_lost_final_frame_is_sent_again_when_the_timer_fires_and_the_message_is_marked_once() {
+        let mut outbound = Outbound::new(
+            &key(),
+            vec![entry(1, "1_N7LEM", b"first"), entry(2, "2_N7LEM", b"second")],
+        );
+        let mut inbound = Inbound::new(&key());
+
+        let first = sends(&outbound.start().unwrap());
+        let (kept, back) = receive(&mut inbound, &first[..1], Ok(()));
+        assert!(kept.is_empty());
+        assert!(back.is_empty());
+
+        let again = outbound.on_timeout().unwrap();
+        assert_eq!(sends(&again), first);
+        let (kept, back) = receive(&mut inbound, &sends(&again), Ok(()));
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].1, b"first");
+
+        let late = outbound.on_timeout().unwrap();
+        let (kept, repeated) = receive(&mut inbound, &sends(&late), Ok(()));
+        assert!(kept.is_empty());
+        assert_eq!(repeated, back);
+
+        let second = reply(&mut outbound, &back);
+        assert_eq!(second[0], outbound::Step::MarkForwarded(message::Id(1)));
+        assert_eq!(reply(&mut outbound, &repeated), vec![]);
+        assert_eq!(outbound.unanswered(), 1);
+
+        let (kept, back) = receive(&mut inbound, &sends(&second), Ok(()));
+        assert_eq!(kept[0].1, b"second");
+        assert_eq!(
+            reply(&mut outbound, &back),
+            vec![outbound::Step::MarkForwarded(message::Id(2)), outbound::Step::Done]
+        );
+    }
+
+    #[test]
+    fn the_timer_firing_with_nothing_in_flight_sends_nothing() {
+        let mut outbound = Outbound::new(&key(), vec![]);
+        outbound.start().unwrap();
+        assert_eq!(outbound.on_timeout().unwrap(), vec![]);
     }
 
     #[test]

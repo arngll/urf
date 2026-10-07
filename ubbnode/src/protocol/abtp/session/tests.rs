@@ -433,10 +433,10 @@ fn a_call_in_the_wrong_state_is_an_error_not_a_panic() {
 }
 
 #[test]
-fn an_init_frame_mid_transfer_is_an_error() {
+fn an_init_frame_for_another_transfer_mid_transfer_is_an_error() {
     let key = test_key();
     let mut sender = AbtpSession::new(&key);
-    sender.send_init(&make_transfer()).unwrap();
+    sender.send_init(&Transfer { filename: "other.txt".into(), ..make_transfer() }).unwrap();
     let init = sender.drain_actions();
     let mut receiver = AbtpSession::new(&key);
     receiver.begin_receive(make_transfer()).unwrap();
@@ -784,4 +784,188 @@ fn an_init_payload_decodes_and_a_short_or_overrun_one_is_refused() {
     let mut overrun = payload.clone();
     overrun[15] = 0xFF;
     assert_eq!(Transfer::decode_init(&overrun), None);
+}
+
+fn accept_all(receiver: &mut AbtpSession, actions: &[Action]) -> Vec<Action> {
+    let mut out = Vec::new();
+    for action in actions {
+        if let Action::SendFrame(data) = action {
+            receiver.receive_frame(data).unwrap();
+            for heard in receiver.drain_actions() {
+                if let Action::TransferRequested(transfer) = &heard {
+                    receiver.begin_receive(transfer.clone()).unwrap();
+                }
+                out.push(heard);
+            }
+        }
+    }
+    out
+}
+
+fn sent_frames(actions: &[Action]) -> Vec<Action> {
+    actions.iter().filter(|a| matches!(a, Action::SendFrame(_))).cloned().collect()
+}
+
+fn two_frame_transfer(sender: &mut AbtpSession) -> Vec<Action> {
+    sender.send_init(&make_transfer()).unwrap();
+    sender.begin_send(make_transfer()).unwrap();
+    sender.send_data(b"f0", false).unwrap();
+    sender.send_data(b"f1", true).unwrap();
+    sender.drain_actions()
+}
+
+#[test]
+fn a_sender_waiting_for_its_answer_sends_the_init_and_the_last_frame_again() {
+    let mut sender = AbtpSession::new(&test_key());
+    let sent = two_frame_transfer(&mut sender);
+    sender.on_timeout();
+    assert_eq!(sender.drain_actions(), vec![sent[0].clone(), sent[2].clone()]);
+    sender.on_timeout();
+    assert_eq!(sender.drain_actions(), vec![sent[0].clone(), sent[2].clone()]);
+}
+
+#[test]
+fn a_sender_with_nothing_unanswered_sends_nothing_when_the_timer_fires() {
+    let key = test_key();
+    let mut sender = AbtpSession::new(&key);
+    sender.on_timeout();
+    assert_eq!(sender.drain_actions(), vec![]);
+
+    let mut receiver = AbtpSession::new(&key);
+    let sent = two_frame_transfer(&mut sender);
+    let crc = completed(&accept_all(&mut receiver, &sent));
+    receiver.acknowledge(crc).unwrap();
+    receive_all(&mut sender, &receiver.drain_actions());
+    sender.on_timeout();
+    assert_eq!(sender.drain_actions(), vec![]);
+}
+
+#[test]
+fn a_lost_last_frame_arrives_when_the_timer_fires() {
+    let key = test_key();
+    let mut sender = AbtpSession::new(&key);
+    let mut receiver = AbtpSession::new(&key);
+    let sent = two_frame_transfer(&mut sender);
+    let first = accept_all(&mut receiver, &sent[..2]);
+    assert_eq!(payloads(&first), b"f0");
+
+    sender.on_timeout();
+    let again = accept_all(&mut receiver, &sender.drain_actions());
+    assert_eq!(payloads(&again), b"f1");
+    assert_eq!(completions(&again), 1);
+    assert_eq!(sent_frames(&again), vec![]);
+    assert_eq!(receiver.state(), State::Ready);
+}
+
+#[test]
+fn a_lost_init_is_sent_again_and_what_went_unheard_is_asked_for() {
+    let key = test_key();
+    let mut sender = AbtpSession::new(&key);
+    let mut receiver = AbtpSession::new(&key);
+    let sent = two_frame_transfer(&mut sender);
+    assert_eq!(accept_all(&mut receiver, &sent[1..]), vec![]);
+
+    sender.on_timeout();
+    let heard = accept_all(&mut receiver, &sender.drain_actions());
+    let asked = frames_of(&heard, &key);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(frame::decode_retransmit_request(&asked[0].payload), Ok(vec![0]));
+
+    let resent = receive_all(&mut sender, &sent_frames(&heard));
+    let rest = accept_all(&mut receiver, &resent);
+    assert_eq!(payloads(&rest), b"f0f1");
+    assert_eq!(completions(&rest), 1);
+}
+
+#[test]
+fn a_repeated_init_mid_transfer_is_ignored() {
+    let key = test_key();
+    let mut sender = AbtpSession::new(&key);
+    let mut receiver = AbtpSession::new(&key);
+    let sent = two_frame_transfer(&mut sender);
+    accept_all(&mut receiver, &sent[..2]);
+    assert_eq!(accept_all(&mut receiver, &sent[..1]), vec![]);
+    assert_eq!(receiver.state(), State::Receiving);
+}
+
+#[test]
+fn a_repeated_init_after_the_answer_is_answered_again_and_the_sender_takes_one_answer() {
+    let key = test_key();
+    let mut sender = AbtpSession::new(&key);
+    let mut receiver = AbtpSession::new(&key);
+    let sent = two_frame_transfer(&mut sender);
+    let crc = completed(&accept_all(&mut receiver, &sent));
+    receiver.acknowledge(crc).unwrap();
+    let ack = receiver.drain_actions();
+
+    sender.on_timeout();
+    let again = accept_all(&mut receiver, &sender.drain_actions());
+    assert_eq!(again, ack);
+
+    assert_eq!(receive_all(&mut sender, &ack), vec![Action::Acknowledged { crc32: crc }]);
+    assert_eq!(receive_all(&mut sender, &again), vec![]);
+}
+
+#[test]
+fn a_repeated_init_before_the_answer_is_ignored() {
+    let key = test_key();
+    let mut sender = AbtpSession::new(&key);
+    let mut receiver = AbtpSession::new(&key);
+    let sent = two_frame_transfer(&mut sender);
+    completed(&accept_all(&mut receiver, &sent));
+    assert_eq!(accept_all(&mut receiver, &sent), vec![]);
+}
+
+#[test]
+fn a_refusal_is_given_again_to_a_repeated_init() {
+    let key = test_key();
+    let mut sender = AbtpSession::new(&key);
+    let mut receiver = AbtpSession::new(&key);
+    let sent = two_frame_transfer(&mut sender);
+    receiver
+        .receive_frame(match &sent[0] {
+            Action::SendFrame(init) => init,
+            other => panic!("{other:?}"),
+        })
+        .unwrap();
+    receiver.drain_actions();
+    receiver.refuse("files are not taken here").unwrap();
+    let nak = receiver.drain_actions();
+    assert_eq!(accept_all(&mut receiver, &sent), nak);
+}
+
+#[test]
+fn each_transfer_is_numbered_and_its_answer_names_it() {
+    let key = test_key();
+    let mut sender = AbtpSession::new(&key);
+    let mut receiver = AbtpSession::new(&key);
+    for n in 0..3u16 {
+        let sent = two_frame_transfer(&mut sender);
+        assert_eq!(frames_of(&sent, &key)[0].header.seq, n);
+        let crc = completed(&accept_all(&mut receiver, &sent));
+        receiver.acknowledge(crc).unwrap();
+        let ack = receiver.drain_actions();
+        assert_eq!(frames_of(&ack, &key)[0].header.seq, n);
+        assert_eq!(receive_all(&mut sender, &ack), vec![Action::Acknowledged { crc32: crc }]);
+    }
+}
+
+#[test]
+fn an_answer_to_an_earlier_transfer_is_ignored() {
+    let key = test_key();
+    let mut sender = AbtpSession::new(&key);
+    let mut receiver = AbtpSession::new(&key);
+    let sent = two_frame_transfer(&mut sender);
+    let crc = completed(&accept_all(&mut receiver, &sent));
+    receiver.acknowledge(crc).unwrap();
+    let first_ack = receiver.drain_actions();
+    receive_all(&mut sender, &first_ack);
+
+    let sent = two_frame_transfer(&mut sender);
+    assert_eq!(receive_all(&mut sender, &first_ack), vec![]);
+    completed(&accept_all(&mut receiver, &sent));
+    receiver.refuse("no room").unwrap();
+    let nak = receiver.drain_actions();
+    assert_eq!(receive_all(&mut sender, &first_ack), vec![]);
+    assert_eq!(receive_all(&mut sender, &nak), vec![Action::Refused("no room".into())]);
 }
