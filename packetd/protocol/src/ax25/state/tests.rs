@@ -3078,7 +3078,6 @@ fn a_v20_link_that_takes_the_peers_sabm_is_up_at_once() {
 /// FRMRing it before taking anything of ours gives it up rather than
 /// asking again (ukza-831.96.78).
 #[test]
-#[ignore = "ukza-831.96: a crossing SABM loses the bound after an FRMR"]
 fn a_link_asked_for_after_an_frmr_that_comes_up_on_a_crossing_sabm_keeps_its_bound() {
     let mut ctx = test_ctx();
     let awaiting = SabmSent {

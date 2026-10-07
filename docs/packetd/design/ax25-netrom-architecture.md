@@ -3225,7 +3225,8 @@ state (line 1995): it answers UA, stays in that state and FRMRs our
 next I frame, and a link that asked for itself again on every FRMR
 would loop.  The DISC that now goes to a peer that has taken nothing
 of ours clears that state.  A link asked for again after an FRMR, by
-SABM(E) or by DISC and a new call, still remembers it
+SABM(E) or by DISC and a new call, and brought up by the peer's UA or
+by its own SABM(E) crossing ours (`Asking::bound`), still remembers it
 (`Asking::after_frmr`, `Taken::NothingSinceFrmr`) until the peer
 acknowledges an I frame of ours on it, and an FRMR before then gives
 it up, as N2 expiries would: DISC goes, the session hears error K and

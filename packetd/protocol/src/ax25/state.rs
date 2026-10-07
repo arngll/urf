@@ -2974,7 +2974,18 @@ impl<M: Asked> Asking<M> {
             return Reply::Asking(self, out);
         }
         let (up, out) = collided_alike(ctx, frame, M::MODULUS);
-        Reply::Up(up, out)
+        Reply::Up(self.bound(up), out)
+    }
+
+    /// The link this request brought up, by the peer's UA or its own
+    /// request crossing ours.  One asked for again after an FRMR is
+    /// given up, not asked for again, if the peer FRMRs it before
+    /// taking anything of ours (ukza-831.96.78).
+    fn bound(&self, mut up: Connected) -> Connected {
+        if self.after_frmr {
+            up.taken = Taken::NothingSinceFrmr;
+        }
+        up
     }
 
     /// The peer's other command while ours is out: different commands.
@@ -2994,11 +3005,8 @@ impl<M: Asked> Asking<M> {
         if self.disconnect_requested {
             return Reply::Released(AwaitingRelease::new(), ask(ctx, UnnumberedKind::Disc));
         }
-        let (mut up, out) = came_up(ctx, M::MODULUS, None);
-        if self.after_frmr {
-            up.taken = Taken::NothingSinceFrmr;
-        }
-        Reply::Up(up, out)
+        let (up, out) = came_up(ctx, M::MODULUS, None);
+        Reply::Up(self.bound(up), out)
     }
 
     /// The session hangs up while this is asked.  C4.2 requeues the
