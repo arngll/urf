@@ -322,7 +322,7 @@ async fn main() -> Result<()> {
             let telem = telem.clone();
             let dcd_active = dcd_active.clone();
             let dcd_tx = dcd_tx.clone();
-            let keyed = (ch.access.duplex == channel_access::Duplex::Half).then_some(ptt_active);
+            let muted = (ch.access.duplex == channel_access::Duplex::Half).then_some(dcd_muted);
             let shutdown = shutdown_flag.clone();
             let sample_rate = ch.sample_rate;
 
@@ -340,7 +340,7 @@ async fn main() -> Result<()> {
                         audio_channels,
                         shutdown,
                         dcd_hold_ms,
-                        keyed,
+                        muted,
                     );
                 })
                 .with_context(|| format!("spawning reader for channel '{}'", ch.id))?;

@@ -375,7 +375,7 @@ fn modulation_name(m: modem_api::Modulation) -> &'static str {
 /// channel.  Distributes audio chunks to per-modulation demod threads
 /// via crossbeam channels.
 ///
-/// Mutes carrier detect while `keyed` is set; a full-duplex channel,
+/// Mutes carrier detect while `muted` is set; a full-duplex channel,
 /// which hears its own transmission, passes `None`.
 #[allow(clippy::too_many_arguments)]
 pub fn run_reader(
@@ -389,13 +389,13 @@ pub fn run_reader(
     hw_channels: u16,
     shutdown: Arc<AtomicBool>,
     dcd_hold_ms: f64,
-    keyed: Option<Arc<AtomicBool>>,
+    muted: Option<Arc<AtomicBool>>,
 ) {
     let sr = sample_rate as f32;
     let start_time = Instant::now();
     let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
     let mut dcd_tracker = crate::dcd::DcdTracker::new(dcd_hold_ms, sr);
-    let keyed = keyed.unwrap_or_default();
+    let muted = muted.unwrap_or_default();
 
     let buf_size = CHUNK_SIZE * hw_channels as usize;
     let mut audio_buf = vec![0.0f32; buf_size];
@@ -429,7 +429,7 @@ pub fn run_reader(
         } else {
             samples
         };
-        dcd_tracker.mute(keyed.load(Ordering::Relaxed));
+        dcd_tracker.mute(muted.load(Ordering::Acquire));
         let dcd_edge = signal_meter.process_with_dcd(meter_samples, Some(&mut dcd_tracker));
 
         // Update telemetry (single writer — no race).

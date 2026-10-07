@@ -27,6 +27,7 @@ use twmodem::framing;
 struct PttGuard<'a> {
     ptt: &'a mut dyn crate::ptt::Ptt,
     ptt_active: &'a Arc<AtomicBool>,
+    dcd_muted: &'a Arc<AtomicBool>,
     channel_id: &'a str,
 }
 
@@ -35,10 +36,13 @@ impl Drop for PttGuard<'_> {
         // Report PTT off before the radio unkeys, so that no reader of
         // the flag sees it on for a released radio.
         self.ptt_active.store(false, Ordering::Release);
-        if let Err(e) = self.ptt.unkey() {
-            // The radio may still be keyed: report it on again.
-            self.ptt_active.store(true, Ordering::Release);
-            tracing::error!(channel = %self.channel_id, error = %e, "PTT guard: failed to unkey — radio may be stuck keyed");
+        match self.ptt.unkey() {
+            Ok(()) => self.dcd_muted.store(false, Ordering::Release),
+            Err(e) => {
+                // The radio may still be keyed: report it on again.
+                self.ptt_active.store(true, Ordering::Release);
+                tracing::error!(channel = %self.channel_id, error = %e, "PTT guard: failed to unkey — radio may be stuck keyed");
+            }
         }
     }
 }
@@ -183,7 +187,9 @@ impl Transmitter {
 
     /// Key, play `samples`, and unkey once they have played.
     fn play(&mut self, samples: &[f32], channel_id: &str) -> TxResult {
+        self.dcd_muted.store(true, Ordering::Release);
         if let Err(e) = self.ptt.key() {
+            self.dcd_muted.store(false, Ordering::Release);
             return TxResult::Error(format!("PTT key: {}", e));
         }
         // Release: a reader that sees PTT on sees the radio keyed.
@@ -191,6 +197,7 @@ impl Transmitter {
         let _guard = PttGuard {
             ptt: self.ptt.as_mut(),
             ptt_active: &self.ptt_active,
+            dcd_muted: &self.dcd_muted,
             channel_id,
         };
 
