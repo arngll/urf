@@ -473,7 +473,11 @@ pub fn process_byte(buf: &mut Vec<u8>, byte: u8, echo: &mut Vec<u8>, line_ending
         0x08 | 0x7F => {
             if !buf.is_empty() {
                 let old_width = visual_width(buf);
-                buf.pop();
+                let last = std::str::from_utf8(buf)
+                    .ok()
+                    .and_then(|text| text.chars().next_back())
+                    .map_or(1, char::len_utf8);
+                buf.truncate(buf.len() - last);
                 push_erase(echo, old_width - visual_width(buf));
             }
         }

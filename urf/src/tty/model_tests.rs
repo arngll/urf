@@ -330,7 +330,6 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
-    #[ignore = "usrv-6so.189.4: a backspace over a multi-byte character underflows its erase"]
     fn the_line_discipline_reads_and_echoes_as_its_model_does(
         config in (mode(), echo(), ending()),
         ops in proptest::collection::vec(op(), 1..48),

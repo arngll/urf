@@ -418,8 +418,8 @@ When in cooked mode, the TTY processes input bytes one at a time:
 | Byte         | Action                                        |
 |--------------|-----------------------------------------------|
 | Printable    | Append to `line_buf`.                         |
-| BS (0x08)    | Erase last byte from `line_buf`.              |
-| DEL (0x7F)   | Erase last byte from `line_buf`.              |
+| BS (0x08)    | Erase last character from `line_buf`.         |
+| DEL (0x7F)   | Erase last character from `line_buf`.         |
 | ^U (0x15)    | Clear `line_buf`.                             |
 | ^W (0x17)    | Erase last word from `line_buf`.              |
 | Tab (0x09)   | Append tab to `line_buf`.                     |
@@ -517,8 +517,13 @@ arbitrary byte sequences; encoding validation is the session's
 responsibility, if it needs it at all.  Session parsers should be
 written in terms of `&[u8]`, not `&str`.
 
-Visual column tracking (for tab echo, backspace erase, ^U/^W) assumes
-single-byte-per-column (ASCII/Latin-1).  Multi-byte UTF-8 sequences
-and wide characters (CJK, emoji) will not track columns correctly.
-This is acceptable for packet radio, where input is overwhelmingly
-7-bit ASCII.
+The line editor reads `line_buf` as text only where it is text.
+While `line_buf` is valid UTF-8, BS and DEL erase its last character,
+however many bytes that is, and visual columns (for tab echo,
+backspace erase, ^U/^W) are each character's display width, so a CJK
+character is two columns.  While it is not, BS and DEL erase its last
+byte and each byte is one column (ASCII/Latin-1).  Either way, an
+erase never takes back more columns than the line had.  Where a line
+mixes UTF-8 with bytes that are not, the columns echoed may not match
+what the caller's terminal shows.  That is acceptable for packet radio,
+where input is overwhelmingly 7-bit ASCII.

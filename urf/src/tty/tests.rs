@@ -376,7 +376,6 @@ fn process_byte_backspace() {
 }
 
 #[test]
-#[ignore = "usrv-6so.189.4: a backspace over a multi-byte character underflows its erase"]
 fn a_backspace_erases_the_whole_character_of_a_line_in_utf_8() {
     let mut buf = "a\u{8a9e}".as_bytes().to_vec();
     let mut echo = Vec::new();
@@ -395,7 +394,6 @@ fn a_backspace_erases_the_last_byte_of_a_line_not_in_utf_8() {
 }
 
 #[tokio::test]
-#[ignore = "usrv-6so.189.4: a backspace over a multi-byte character underflows its erase"]
 async fn a_backspace_after_a_multi_byte_character_leaves_the_tty_reading() {
     let (net, _writes, _mode) = MockNetwork::new();
     let (mut reader, _writer, feed_tx) = spawn(
