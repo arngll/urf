@@ -1,0 +1,759 @@
+// SPDX-License-Identifier: ISC
+
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use proptest::collection::vec;
+use proptest::option;
+use proptest::prelude::*;
+
+use crate::config::{parse_kdl_station_config, parse_kdl_ttylinkd_config};
+use crate::types::config::services::{
+    self, Address, Bindings, GatewayCall, Ports, ServicesConfig, TcpBinding,
+};
+use crate::types::config::{
+    self as cfg, AtCall, FilterResult, ForwardRemoteConfig, ForwardVia, Forwarding, MailConfig,
+    Security, TimeBand, Transmit, tnc, ttylinkd,
+};
+use crate::types::{abtp, ha, message, netrom, port, station};
+
+const SPAN_SECONDS: u64 = 631_107_417_600;
+
+fn id() -> impl Strategy<Value = station::Id> {
+    ("[A-Z0-9]{1,6}", 0u8..=15).prop_map(|(call, ssid)| {
+        station::Id::new(&call, station::Ssid::from_repr(ssid).unwrap()).unwrap()
+    })
+}
+
+fn callsign() -> impl Strategy<Value = station::Callsign> {
+    "[A-Z0-9]{1,6}".prop_map(|call| station::Callsign::new(&call).unwrap())
+}
+
+fn alias() -> impl Strategy<Value = netrom::Alias> {
+    "[A-Z0-9]{1,6}".prop_map(|alias| netrom::Alias::parse(&alias).unwrap())
+}
+
+fn text() -> impl Strategy<Value = String> {
+    "(?s).{0,12}"
+}
+
+fn path() -> impl Strategy<Value = PathBuf> {
+    text().prop_map(PathBuf::from)
+}
+
+fn listed_port() -> impl Strategy<Value = port::Name> {
+    text()
+        .prop_map(|text| text.replace(',', "").trim().to_owned())
+        .prop_filter("a port is named", |text| !text.is_empty())
+        .prop_map(port::Name::from)
+}
+
+fn socket() -> impl Strategy<Value = SocketAddr> {
+    let ip = prop_oneof![
+        any::<std::net::Ipv4Addr>().prop_map(std::net::IpAddr::from),
+        any::<std::net::Ipv6Addr>().prop_map(std::net::IpAddr::from),
+    ];
+    (ip, any::<u16>()).prop_map(|(ip, port)| SocketAddr::new(ip, port))
+}
+
+fn binding() -> impl Strategy<Value = TcpBinding> {
+    let tls = (path(), path()).prop_map(|(cert, key)| services::TlsConfig { cert, key });
+    (socket(), option::of(tls)).prop_map(|(addr, tls)| TcpBinding { addr, tls })
+}
+
+fn bindings() -> impl Strategy<Value = Bindings> {
+    vec(binding(), 1..2).prop_map(|list| Bindings::new(list).unwrap())
+}
+
+fn radio_address() -> impl Strategy<Value = Address> {
+    let ports = prop_oneof![Just(Ports::Every), vec(listed_port(), 1..3).prop_map(Ports::Only)];
+    prop_oneof![
+        (id(), ports).prop_map(|(id, ports)| Address::Ax25 { id, ports }),
+        (alias(), 1u8..=255).prop_map(|(alias, quality)| Address::Netrom {
+            alias,
+            quality: netrom::routing::Quality::new(quality).unwrap(),
+        }),
+    ]
+}
+
+fn address() -> impl Strategy<Value = Address> {
+    prop_oneof![binding().prop_map(Address::Tcp), radio_address()]
+}
+
+fn addresses() -> impl Strategy<Value = Vec<Address>> {
+    vec(address(), 0..2)
+}
+
+fn engine() -> impl Strategy<Value = tnc::Address> {
+    let host = prop_oneof![
+        any::<std::net::Ipv4Addr>().prop_map(|ip| ip.to_string()),
+        "[a-z][a-z0-9-]{0,10}(\\.[a-z][a-z0-9-]{0,10}){0,2}",
+    ];
+    prop_oneof![
+        (prop_oneof![Just("http"), Just("https")], host, any::<u16>()).prop_map(
+            |(scheme, host, port)| tnc::Address::parse(&format!("{scheme}://{host}:{port}"))
+                .unwrap()
+        ),
+        path().prop_map(tnc::Address::Unix),
+    ]
+}
+
+fn whole_seconds() -> impl Strategy<Value = Duration> {
+    any::<u64>().prop_map(Duration::from_secs)
+}
+
+fn spanned() -> impl Strategy<Value = Duration> {
+    (0..SPAN_SECONDS, 0u32..1_000_000_000).prop_map(|(secs, nanos)| Duration::new(secs, nanos))
+}
+
+fn duration() -> impl Strategy<Value = Duration> {
+    prop_oneof![whole_seconds(), spanned()]
+}
+
+fn nonzero(d: impl Strategy<Value = Duration>) -> impl Strategy<Value = Duration> {
+    d.prop_filter("a nonzero duration", |d| !d.is_zero())
+}
+
+fn any_duration() -> impl Strategy<Value = Duration> {
+    (any::<u64>(), 0u32..1_000_000_000).prop_map(|(secs, nanos)| Duration::new(secs, nanos))
+}
+
+fn route(four_char_continents: bool) -> impl Strategy<Value = ha::Address> {
+    vec("[A-Za-z0-9]{1,6}", 1..5).prop_map(move |areas| {
+        ha::Address::of_route(&areas.join("."), four_char_continents).unwrap()
+    })
+}
+
+fn params() -> impl Strategy<Value = crate::identity::Params> {
+    (1u32..=16, 1u32..=16)
+        .prop_flat_map(|(p, t)| (8 * p..=u32::MAX, Just(t), Just(p)))
+        .prop_map(|(m, t, p)| crate::identity::Params::new(m, t, p, None).unwrap())
+}
+
+fn position() -> impl Strategy<Value = cfg::Position> {
+    let number = any::<f64>().prop_filter("a number", |f| !f.is_nan());
+    (number.clone(), number).prop_map(|(lat, lon)| cfg::Position::new(lat, lon))
+}
+
+fn station_stanza() -> BoxedStrategy<cfg::StationConfig> {
+    (
+        id(),
+        option::of(text().prop_filter("a text", |t| !t.is_empty())),
+        text(),
+        text(),
+        option::of(position()),
+        params(),
+    )
+        .prop_map(|(id, ctext, info, locator, position, password_hash)| cfg::StationConfig {
+            id,
+            ctext,
+            info,
+            locator,
+            position,
+            password_hash,
+        })
+        .boxed()
+}
+
+fn transmit() -> impl Strategy<Value = Transmit> {
+    prop_oneof![Just(Transmit::Anyone), Just(Transmit::Local), Just(Transmit::Proved)]
+}
+
+fn security() -> impl Strategy<Value = Security> {
+    prop_oneof![Just(Security::None), Just(Security::StartTls), Just(Security::Tls)]
+}
+
+fn time_band() -> impl Strategy<Value = TimeBand> {
+    (0u8..24, 0u8..60, 0u8..24, 0u8..60).prop_map(|(sh, sm, eh, em)| {
+        TimeBand::hhmm(&format!("{sh:02}{sm:02}"), &format!("{eh:02}{em:02}")).unwrap()
+    })
+}
+
+fn at_call() -> impl Strategy<Value = AtCall> {
+    prop_oneof![
+        "[^*\\s]+".prop_map(|text| AtCall::Named(message::At::new(&text).unwrap())),
+        "[^*]*".prop_map(|start| AtCall::Prefix(start.to_ascii_uppercase())),
+    ]
+}
+
+fn forward_via() -> impl Strategy<Value = ForwardVia> {
+    prop_oneof![
+        Just(ForwardVia::Netrom),
+        (text(), vec(id(), 0..2))
+            .prop_map(|(port, via)| ForwardVia::Ax25 { port: port.into(), via }),
+    ]
+}
+
+fn abtp_partner() -> impl Strategy<Value = cfg::AbtpPartner> {
+    ("(?s).{1,12}", option::of(id())).prop_map(|(password, id)| cfg::AbtpPartner {
+        password: abtp::Password::new(&password).unwrap(),
+        id,
+    })
+}
+
+fn texts() -> impl Strategy<Value = Vec<String>> {
+    vec(text(), 0..2)
+}
+
+fn forward_remote(four_char_continents: bool) -> BoxedStrategy<ForwardRemoteConfig> {
+    let calls = (
+        id(),
+        forward_via(),
+        option::of(abtp_partner()),
+        any::<bool>(),
+        vec(text().prop_map(|t| message::Recipient::from(t.as_str())), 0..2),
+        vec(at_call(), 0..2),
+        texts(),
+        texts(),
+    );
+    let timing = (
+        option::of(nonzero(duration())),
+        option::of(nonzero(duration())),
+        duration(),
+        vec(time_band(), 0..2),
+        option::of(route(four_char_continents)),
+        texts(),
+    );
+    let forwarding = prop_oneof![
+        (any::<bool>(), any::<bool>()).prop_map(|(b1, b2)| (Forwarding::Fbb, b1, b2)),
+        any::<bool>().prop_map(|ctrl_z| (Forwarding::Mbl { ctrl_z }, false, false)),
+    ];
+    let flags = (any::<bool>(), any::<usize>(), forwarding, any::<bool>(), any::<bool>());
+    (calls, timing, flags)
+        .prop_map(
+            |(
+                (id, via, abtp, enabled, to_calls, at_calls, ha_patterns, ha_patterns_personal),
+                (
+                    fwd_interval,
+                    rev_fwd_interval,
+                    con_timeout,
+                    fwd_times,
+                    hierarchical_address,
+                    script,
+                ),
+                (
+                    reverse_flag,
+                    max_fbb_block_size,
+                    (forwarding, allow_b1, allow_b2),
+                    personal_only,
+                    send_new,
+                ),
+            )| ForwardRemoteConfig {
+                id,
+                via,
+                abtp,
+                enabled,
+                to_calls,
+                at_calls,
+                ha_patterns,
+                ha_patterns_personal,
+                fwd_interval,
+                rev_fwd_interval,
+                reverse_flag,
+                max_fbb_block_size,
+                forwarding,
+                allow_b1,
+                allow_b2,
+                personal_only,
+                send_new,
+                con_timeout,
+                hierarchical_address,
+                fwd_times,
+                connect_script: script,
+            },
+        )
+        .boxed()
+}
+
+fn fbb_filter() -> BoxedStrategy<cfg::FbbFilterConfig> {
+    let action = prop_oneof![
+        Just(FilterResult::Accept),
+        Just(FilterResult::Reject),
+        Just(FilterResult::Hold)
+    ];
+    let msg_type = option::of(prop_oneof![
+        Just(message::Type::Personal),
+        Just(message::Type::Bulletin),
+        Just(message::Type::Traffic),
+    ]);
+    let pattern = || option::of("(?s).{1,12}");
+    (action, msg_type, pattern(), pattern(), pattern(), pattern(), option::of(1usize..))
+        .prop_map(|(action, msg_type, from, at, to, bid, min_len)| cfg::FbbFilterConfig {
+            action,
+            msg_type,
+            from,
+            at,
+            to,
+            bid,
+            min_len,
+        })
+        .boxed()
+}
+
+fn filters() -> BoxedStrategy<cfg::MailFilterConfig> {
+    (
+        (texts(), texts(), texts(), texts(), texts(), texts(), texts(), texts(), texts()),
+        (any::<bool>(), any::<bool>(), any::<bool>(), vec(fbb_filter(), 0..2)),
+    )
+        .prop_map(
+            |(
+                (
+                    rej_from,
+                    rej_to,
+                    rej_at,
+                    rej_bid,
+                    hold_from,
+                    hold_to,
+                    hold_at,
+                    hold_bid,
+                    bad_words,
+                ),
+                (filter_wp_bulls, dont_check_from_call, refuse_bulls, fbb_filters),
+            )| cfg::MailFilterConfig {
+                rej_from,
+                rej_to,
+                rej_at,
+                rej_bid,
+                hold_from,
+                hold_to,
+                hold_at,
+                hold_bid,
+                bad_words,
+                filter_wp_bulls,
+                dont_check_from_call,
+                refuse_bulls,
+                fbb_filters,
+            },
+        )
+        .boxed()
+}
+
+fn lifetimes() -> BoxedStrategy<cfg::Lifetimes> {
+    let overrides = || {
+        vec(
+            (text(), any::<u32>()).prop_map(|(call, days)| cfg::LifetimeOverride { call, days }),
+            0..3,
+        )
+    };
+    (any::<[u32; 5]>(), overrides(), overrides(), overrides())
+        .prop_map(|([personal, bulletin, traffic, bid, max_age], from, to, at)| cfg::Lifetimes {
+            personal,
+            bulletin,
+            traffic,
+            bid,
+            max_age,
+            from,
+            to,
+            at,
+        })
+        .boxed()
+}
+
+fn listeners() -> BoxedStrategy<cfg::Listeners> {
+    (
+        option::of(bindings()),
+        option::of(bindings()),
+        option::of(bindings()),
+        option::of(bindings()),
+        option::of((bindings(), any::<(u16, u16)>())),
+    )
+        .prop_map(|(smtp, pop3, nntp, imap, ftp)| cfg::Listeners {
+            smtp: smtp.map(|tcp| cfg::SmtpConfig { tcp }),
+            pop3: pop3.map(|tcp| cfg::Pop3Config { tcp }),
+            nntp: nntp.map(|tcp| cfg::NntpConfig { tcp }),
+            imap: imap.map(|tcp| cfg::ImapConfig { tcp }),
+            ftp: ftp.map(|(tcp, passive_ports)| cfg::FtpConfig { tcp, passive_ports }),
+        })
+        .boxed()
+}
+
+fn wp_address() -> impl Strategy<Value = cfg::WpAddress> {
+    ("[^@\\s]+", option::of("[^\\s]+")).prop_map(|(to, at)| cfg::WpAddress {
+        to: message::Recipient::from(to.as_str()),
+        at: at.map(|at| message::At::new(&at).unwrap()),
+    })
+}
+
+fn maint() -> impl Strategy<Value = cfg::MaintConfig> {
+    (nonzero(any_duration()), option::of(1u32..))
+        .prop_map(|(interval, packet_log_days)| cfg::MaintConfig { interval, packet_log_days })
+}
+
+fn mail_beacon() -> impl Strategy<Value = cfg::MailBeaconConfig> {
+    (nonzero(any_duration()), vec(text(), 0..2), any::<bool>(), any::<bool>()).prop_map(
+        |(every, ports, headers, mail_for)| cfg::MailBeaconConfig {
+            every,
+            ports: ports.into_iter().map(port::Name::from).collect(),
+            headers,
+            mail_for,
+        },
+    )
+}
+
+fn mail() -> BoxedStrategy<MailConfig> {
+    any::<bool>()
+        .prop_flat_map(|four_char_continents| {
+            let settings = (
+                path(),
+                any::<bool>(),
+                option::of(id()),
+                option::of(text()),
+                any::<bool>(),
+                vec(wp_address(), 0..2),
+                lifetimes(),
+                option::of(maint()),
+                option::of(mail_beacon()),
+                option::of(route(four_char_continents)),
+            );
+            let rest = (
+                any::<bool>(),
+                any::<bool>(),
+                vec(forward_remote(four_char_continents), 0..2),
+                filters(),
+                (any::<bool>(), duration()),
+                addresses(),
+                listeners(),
+                option::of(addresses()),
+            );
+            (settings, rest).prop_map(
+                move |(
+                    (
+                        data_dir,
+                        srp,
+                        operator,
+                        otp_keyphrase,
+                        wp_enabled,
+                        wp_broadcast_to,
+                        lifetimes,
+                        maint,
+                        beacon,
+                        hierarchical_address,
+                    ),
+                    (
+                        forward_personal_to_many,
+                        sys_messages_to_sysop,
+                        forward_remotes,
+                        filters,
+                        (enabled, reselect_interval),
+                        address,
+                        listeners,
+                        abtp,
+                    ),
+                )| MailConfig {
+                    data_dir,
+                    srp,
+                    operator,
+                    otp_keyphrase,
+                    wp_enabled,
+                    wp_broadcast_to,
+                    lifetimes,
+                    maint,
+                    beacon,
+                    hierarchical_address,
+                    four_char_continents,
+                    forward_personal_to_many,
+                    sys_messages_to_sysop,
+                    forward_remotes,
+                    filters,
+                    autofwd: cfg::AutofwdConfig { enabled, reselect_interval },
+                    address,
+                    listeners,
+                    abtp: abtp.map(|address| services::AbtpService { address }),
+                },
+            )
+        })
+        .boxed()
+}
+
+fn service_name() -> impl Strategy<Value = services::Name> {
+    "(?s).{1,12}".prop_map(|name| services::Name::parse(&name).unwrap())
+}
+
+fn spawn() -> BoxedStrategy<services::SpawnServiceConfig> {
+    (service_name(), "(?s).{1,12}", texts(), addresses())
+        .prop_map(|(name, program, args, address)| services::SpawnServiceConfig {
+            name,
+            program: services::Program::parse(program).unwrap(),
+            args: args.into_iter().map(Into::into).collect(),
+            address,
+        })
+        .boxed()
+}
+
+fn gateway() -> BoxedStrategy<services::GatewayServiceConfig> {
+    let call = prop_oneof![
+        (text(), id(), vec(id(), 0..2)).prop_map(|(port, dst, via)| GatewayCall::Ax25 {
+            port: port.into(),
+            dst,
+            via
+        }),
+        id().prop_map(|dst| GatewayCall::Netrom { dst }),
+    ];
+    (service_name(), call, addresses())
+        .prop_map(|(name, call, address)| services::GatewayServiceConfig { name, call, address })
+        .boxed()
+}
+
+fn chat() -> BoxedStrategy<cfg::ChatConfig> {
+    let link = (id(), option::of(alias()))
+        .prop_map(|(remote, alias)| cfg::ChatLinkConfig { remote, alias });
+    (addresses(), text(), vec(link, 0..2))
+        .prop_map(|(address, welcome, links)| cfg::ChatConfig { address, welcome, links })
+        .boxed()
+}
+
+fn convers() -> BoxedStrategy<cfg::ConversConfig> {
+    let channels = vec((text().prop_map(|n| n.to_ascii_lowercase()), any::<u32>()), 0..2)
+        .prop_map(|pairs| pairs.into_iter().collect::<BTreeMap<_, _>>());
+    (addresses(), option::of(text()), channels, vec(id(), 0..2))
+        .prop_map(|(address, host, channels, links)| cfg::ConversConfig {
+            address,
+            host,
+            channels,
+            links,
+        })
+        .boxed()
+}
+
+fn beacon() -> BoxedStrategy<services::BeaconConfig> {
+    (text(), text(), option::of(id()), id(), vec(id(), 0..2), vec(listed_port(), 0..2), spanned())
+        .prop_map(|(name, text, from, to, via, ports, every)| services::BeaconConfig {
+            name,
+            from,
+            to,
+            via,
+            ports,
+            every,
+            text,
+        })
+        .boxed()
+}
+
+fn services() -> BoxedStrategy<ServicesConfig> {
+    let radio = (
+        option::of(addresses().prop_map(|address| services::NodeService { address })),
+        vec(beacon(), 0..2),
+        option::of(
+            (1usize.., spanned()).prop_map(|(keep, every)| services::HeardConfig { keep, every }),
+        ),
+        option::of(
+            (engine(), option::of(text()))
+                .prop_map(|(address, icon_file)| cfg::AprsConfig { address, icon_file }),
+        ),
+        option::of(Just(cfg::UpnpConfig {})),
+    );
+    let internet = (
+        option::of(
+            (bindings(), transmit())
+                .prop_map(|(tcp, transmit)| cfg::TelnetConfig { tcp, transmit }),
+        ),
+        option::of(
+            (bindings(), option::of(path()), transmit())
+                .prop_map(|(tcp, host_key, transmit)| cfg::SshConfig { tcp, host_key, transmit }),
+        ),
+        option::of(
+            (bindings(), any::<bool>())
+                .prop_map(|(tcp, rhp_enabled)| cfg::HttpConfig { tcp, rhp_enabled }),
+        ),
+        option::of(bindings().prop_map(|tcp| cfg::FingerConfig { tcp })),
+        option::of((bindings(), any::<bool>(), any::<bool>()).prop_map(
+            |(tcp, fallback_to_relay, authenticate)| cfg::RelayConfig {
+                tcp,
+                fallback_to_relay,
+                authenticate,
+            },
+        )),
+    );
+    let applications = (
+        option::of(mail()),
+        option::of(chat()),
+        option::of(convers()),
+        vec(spawn(), 0..2),
+        vec(gateway(), 0..2),
+    );
+    (radio, internet, applications)
+        .prop_map(
+            |(
+                (node, beacons, heard, aprs, upnp),
+                (telnet, ssh, http, finger, relay),
+                (bbs, chat, convers, spawn, gateway),
+            )| ServicesConfig {
+                node,
+                beacons,
+                heard,
+                aprs,
+                upnp,
+                telnet,
+                ssh,
+                http,
+                finger,
+                bbs,
+                chat,
+                convers,
+                relay,
+                spawn,
+                gateway,
+            },
+        )
+        .boxed()
+}
+
+fn isp() -> BoxedStrategy<cfg::IspConfig> {
+    let account = (text(), text()).prop_map(|(name, password)| cfg::Credentials { name, password });
+    let smtp = (text(), any::<u16>(), security(), any::<bool>(), text());
+    let pop3 = (text(), any::<u16>(), security());
+    (
+        account,
+        option::of(smtp),
+        option::of(pop3),
+        any::<bool>(),
+        option::of(text()),
+        nonzero(duration())
+            .prop_filter("polled no oftener than 30s", |d| *d >= Duration::from_secs(30)),
+        option::of(text()),
+    )
+        .prop_filter("an ISP sends or receives", |(_, smtp, pop3, ..)| {
+            smtp.is_some() || pop3.is_some()
+        })
+        .prop_map(|(account, smtp, pop3, gmail_mode, my_domain, poll_interval, remote_email)| {
+            cfg::IspConfig {
+                smtp: smtp.map(|(host, port, security, authenticated, ehlo_name)| {
+                    cfg::SmtpAccount {
+                        host,
+                        port,
+                        security,
+                        login: authenticated.then(|| account.clone()),
+                        ehlo_name,
+                    }
+                }),
+                pop3: pop3.map(|(host, port, security)| cfg::Pop3Account {
+                    host,
+                    port,
+                    security,
+                    login: account.clone(),
+                }),
+                gmail_mode,
+                my_domain: my_domain.unwrap_or_else(|| "noded.local".to_owned()),
+                poll_interval,
+                remote_email,
+            }
+        })
+        .boxed()
+}
+
+fn station_config() -> BoxedStrategy<station::Config> {
+    let tls = prop_oneof![
+        (path(), path()).prop_map(|(cert, key)| cfg::Tls::Pem { cert, key }),
+        Just(cfg::Tls::SelfSigned),
+    ];
+    let sessions = prop_oneof![
+        socket().prop_map(cfg::sessions::Address::Tcp),
+        path().prop_map(cfg::sessions::Address::Unix),
+    ];
+    let telemetry = (option::of(text()), option::of(text()), text()).prop_map(
+        |(otlp_endpoint, service_name, log_filter)| cfg::TelemetryConfig {
+            otlp_endpoint,
+            service_name,
+            log_filter,
+        },
+    );
+    (
+        station_stanza(),
+        option::of(id().prop_map(|id| cfg::NetromStation { id })),
+        option::of(tls),
+        option::of(engine().prop_map(|address| cfg::TncConfig { address })),
+        option::of(sessions.prop_map(|address| cfg::SessionsConfig { address })),
+        option::of(engine().prop_map(|address| cfg::DaemonConfig { address })),
+        option::of(services()),
+        telemetry,
+        path(),
+        option::of(isp()),
+    )
+        .prop_map(
+            |(station, netrom, tls, tnc, sessions, daemon, services, telemetry, storage, isp)| {
+                station::Config {
+                    station,
+                    netrom,
+                    tls,
+                    tnc,
+                    sessions,
+                    daemon,
+                    services,
+                    telemetry,
+                    storage: cfg::StorageConfig {
+                        sqlite_data_dir: storage,
+                        ..cfg::StorageConfig::default()
+                    },
+                    isp,
+                }
+            },
+        )
+        .boxed()
+}
+
+fn ttylinkd_config() -> BoxedStrategy<ttylinkd::Config> {
+    let answering = (id(), vec(radio_address(), 0..2)).prop_map(|(first, rest)| {
+        let mut list = vec![Address::Ax25 { id: first, ports: Ports::Every }];
+        list.extend(rest);
+        list
+    });
+    let operator =
+        (socket(), vec(callsign(), 1..4), path()).prop_map(|(address, callsigns, identity)| {
+            ttylinkd::Operator { address, callsigns, identity }
+        });
+    (
+        engine(),
+        answering,
+        operator,
+        (1usize..).prop_map(|n| NonZeroUsize::new(n).unwrap()),
+        text(),
+        text(),
+        text(),
+    )
+        .prop_map(|(daemon, addresses, operator, at_once, busy, away, offer)| ttylinkd::Config {
+            daemon,
+            talk: ttylinkd::Talk { addresses, operator, at_once, busy, away, offer },
+        })
+        .boxed()
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn a_station_config_parses_back_from_what_it_renders(config in station_config()) {
+        let text = super::station_config(&config);
+        let parsed = parse_kdl_station_config(&text).map(|p| p.into_config());
+        prop_assert_eq!(parsed.map_err(|e| format!("{e}\n{text}")), Ok(config));
+    }
+
+    #[test]
+    fn a_ttylinkd_config_parses_back_from_what_it_renders(config in ttylinkd_config()) {
+        let text = super::ttylinkd_config(&config);
+        prop_assert_eq!(parse_kdl_ttylinkd_config(&text).map_err(|e| format!("{e}\n{text}")), Ok(config));
+    }
+
+    #[test]
+    fn any_text_is_a_station_config_or_is_refused(bytes in vec(any::<u8>(), 0..512)) {
+        let text = String::from_utf8_lossy(&bytes);
+        let _ = parse_kdl_station_config(&text);
+        let _ = parse_kdl_ttylinkd_config(&text);
+    }
+
+    #[test]
+    fn any_cut_of_a_rendered_config_parses_or_is_refused(
+        config in station_config(),
+        tty in ttylinkd_config(),
+        cut in any::<prop::sample::Index>(),
+    ) {
+        for text in [super::station_config(&config), super::ttylinkd_config(&tty)] {
+            let at = cut.index(text.len() + 1);
+            let text = String::from_utf8_lossy(&text.as_bytes()[..at]);
+            let _ = parse_kdl_station_config(&text);
+            let _ = parse_kdl_ttylinkd_config(&text);
+        }
+    }
+}

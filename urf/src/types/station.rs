@@ -539,7 +539,7 @@ mod tests {
 ///
 /// The canonical configuration type for the noded node, parsed from KDL
 /// by `crate::config`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     /// The station: its callsigns, texts and locator.
     pub station: StationConfig,

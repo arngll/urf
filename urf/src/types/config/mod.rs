@@ -444,7 +444,7 @@ pub struct ConversConfig {
 /// - `OTEL_EXPORTER_OTLP_ENDPOINT` overrides [`otlp_endpoint`](Self::otlp_endpoint)
 /// - `OTEL_SERVICE_NAME` overrides [`service_name`](Self::service_name)
 /// - `RUST_LOG` overrides [`log_filter`](Self::log_filter)
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TelemetryConfig {
     /// OTLP exporter endpoint (e.g. `"http://localhost:4317"`).
     ///
@@ -489,7 +489,7 @@ pub enum Tls {
 // ---------------------------------------------------------------------------
 
 /// Storage path configuration.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StorageConfig {
     /// Path to the main config file (set at startup, not from config file).
     pub config_file_path: Option<PathBuf>,

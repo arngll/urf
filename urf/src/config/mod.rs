@@ -7,6 +7,8 @@
 
 mod kdl_parse;
 pub mod reference;
+#[cfg(test)]
+mod render;
 pub mod schema;
 pub mod summary;
 
