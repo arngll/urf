@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 use super::{CIRCUIT_QUEUE, Offer};
 use crate::telnet::codec::{self, TelnetStream};
 use urf::auth::AuthService;
-use urf::circuit::{Circuit, Received, pair};
+use urf::circuit::{Circuit, Received, Terminal, pair};
 use urf::serve;
 use urf::tls::TlsState;
 use urf::transport::Protocol;
@@ -188,7 +188,15 @@ where
                     return;
                 }
             }
-            Got::Received(Ok(Received::Reset(_) | Received::Lost(_) | Received::Terminal(_))) => {}
+            Got::Received(Ok(Received::Terminal(Terminal::Binary(binary)))) => {
+                if telnet.set_binary(binary).await.is_err() {
+                    circuit.disconnect();
+                    return;
+                }
+            }
+            Got::Received(Ok(
+                Received::Reset(_) | Received::Lost(_) | Received::Terminal(Terminal::LocalEcho(_)),
+            )) => {}
             Got::Received(Ok(Received::Closed(_)) | Err(_)) => return,
             Got::Event(event) => {
                 let Some(Ok(event)) = event else {

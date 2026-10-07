@@ -106,6 +106,7 @@ pub(crate) struct TelnetStream<S: AsyncRead + AsyncWrite + Unpin> {
     pub writer: FramedWrite<tokio::io::WriteHalf<S>, nectar::TelnetCodec>,
     /// Whether the server is responsible for echoing input back.
     pub echo: bool,
+    pub binary: bool,
     /// Accumulates characters until a CR completes the line.
     pub line_buf: Vec<u8>,
 }
@@ -126,6 +127,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
             reader: FramedRead::new(read_half, Decode::default()),
             writer: FramedWrite::new(write_half, write_codec),
             echo: true,
+            binary: false,
             line_buf: Vec::with_capacity(256),
         }
     }
@@ -147,6 +149,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
             TelnetEvent::Do(TelnetOption::Echo) => self.echo = true,
             TelnetEvent::Dont(TelnetOption::Echo) => self.echo = false,
             TelnetEvent::Do(TelnetOption::SuppressGoAhead) => {}
+            TelnetEvent::Do(TelnetOption::Binary) | TelnetEvent::Will(TelnetOption::Binary)
+                if self.binary => {}
             TelnetEvent::Do(opt) => {
                 self.writer.send(TelnetEvent::Wont(*opt)).await?;
             }
@@ -154,6 +158,21 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
                 self.writer.send(TelnetEvent::Dont(*opt)).await?;
             }
             _ => {}
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn set_binary(&mut self, binary: bool) -> Result<(), Error> {
+        if binary == self.binary {
+            return Ok(());
+        }
+        self.binary = binary;
+        if binary {
+            self.writer.send(TelnetEvent::Will(TelnetOption::Binary)).await?;
+            self.writer.send(TelnetEvent::Do(TelnetOption::Binary)).await?;
+        } else {
+            self.writer.send(TelnetEvent::Wont(TelnetOption::Binary)).await?;
+            self.writer.send(TelnetEvent::Dont(TelnetOption::Binary)).await?;
         }
         Ok(())
     }

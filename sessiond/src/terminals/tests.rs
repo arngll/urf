@@ -278,7 +278,6 @@ const DONT: u8 = 0xFE;
 const BINARY: u8 = 0x00;
 
 #[tokio::test]
-#[ignore = "urf-bd4: telnet negotiates BINARY when its circuit goes binary"]
 async fn a_client_going_binary_asks_the_telnet_caller_for_binary_both_ways_and_back() {
     let serving = Serving::start(auth_with(&[("K1ABC", "hunter2")]).await).await;
     let mut client = serving.client();
