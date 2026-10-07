@@ -163,6 +163,17 @@ duration grammar) and `crc` (CRC-16/X.25), each a slice of `full`.
    station/`packet_api::Station` conversions move to urf; each copy
    goes.
 
+Steps 8 and 9 are done (2026-10-07).  Where they went past the plan:
+X.121 and HAM-64 joined the station types (one BCD address with a
+strict parse for configuration and a lenient one for the wire's text,
+shown bare with `hyphenated()` for packetd; one packed ARNCE address
+that urf's `arngll::Address` shows as text); the features are
+`telemetry`, `shutdown`, `dial`, `listen`, `packet-api` and `kdl`.
+What stays apart, and why: packetd's signal flag for its synchronous
+port threads; packetd's and timberwolf's config readers, whose
+messages and duration grammars are their operators'; the two X.25
+FCS, one of them proved with Kani in the modem.
+
 ## Where things went
 
 | Was (sessiond, before) | Is |
