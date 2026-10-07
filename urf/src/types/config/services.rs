@@ -475,6 +475,29 @@ mod tests {
         assert!(cfg.tcp[1].tls.is_some());
     }
 
+    mod properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(1024))]
+
+            #[test]
+            fn a_name_and_a_program_parse_back(name in ".+", program in ".+") {
+                let parsed = Name::parse(&name).unwrap();
+                prop_assert_eq!(Name::parse(&parsed.to_string()), Ok(parsed));
+                let parsed = Program::parse(program.as_str()).unwrap();
+                prop_assert_eq!(Program::parse(parsed.as_path()), Ok(parsed));
+            }
+
+            #[test]
+            fn any_text_is_a_name_and_a_program_or_is_refused(text in any::<String>()) {
+                prop_assert_eq!(Name::parse(&text).is_ok(), !text.is_empty());
+                prop_assert_eq!(Program::parse(text.as_str()).is_ok(), !text.is_empty());
+            }
+        }
+    }
+
     #[test]
     fn a_service_name_is_a_word() {
         assert_eq!(Name::parse("WLNK").map(|n| n.to_string()), Ok("WLNK".to_owned()));

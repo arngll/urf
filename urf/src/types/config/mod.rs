@@ -881,6 +881,44 @@ mod tests {
 
     // ── FtpConfig::default_passive_ports ─────────────────────────
 
+    mod properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(1024))]
+
+            #[test]
+            fn a_time_band_parses_back(sh in 0u8..24, sm in 0u8..60, eh in 0u8..24, em in 0u8..60) {
+                let text = format!("{sh:02}{sm:02}-{eh:02}{em:02}");
+                let band = TimeBand::parse(&text).unwrap();
+                prop_assert_eq!(
+                    (band.start.hour(), band.start.minute(), band.end.hour(), band.end.minute()),
+                    (sh as i8, sm as i8, eh as i8, em as i8)
+                );
+                prop_assert_eq!(band.start.second(), 0);
+                prop_assert_eq!(band.end.second(), 0);
+            }
+
+            #[test]
+            fn any_text_is_a_time_band_or_is_refused(text in any::<String>(), shaped in "[0-9]{4}-[0-9]{4}") {
+                let _ = TimeBand::parse(&text);
+                if let Ok(band) = TimeBand::parse(&shaped) {
+                    prop_assert_eq!(
+                        format!(
+                            "{:02}{:02}-{:02}{:02}",
+                            band.start.hour(),
+                            band.start.minute(),
+                            band.end.hour(),
+                            band.end.minute()
+                        ),
+                        shaped
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn ftp_default_passive_ports() {
         let (lo, hi) = FtpConfig::default_passive_ports();

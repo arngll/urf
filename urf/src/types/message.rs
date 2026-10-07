@@ -736,6 +736,9 @@ fn ranges(ids: &[Id]) -> String {
 }
 
 #[cfg(test)]
+mod properties;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_util::who;

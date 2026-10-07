@@ -117,6 +117,8 @@ mod tests {
         use proptest::prelude::*;
 
         proptest! {
+            #![proptest_config(ProptestConfig::with_cases(1024))]
+
             #[test]
             fn every_string_of_the_alphabet_up_to_twelve_is_an_address(
                 short in "[A-Za-z0-9/-]{1,12}",
@@ -125,6 +127,13 @@ mod tests {
                 let address = Address::parse(&short).unwrap();
                 prop_assert_eq!(address.to_string(), short.to_ascii_uppercase());
                 prop_assert_eq!(Address::parse(&long), Err(Error::TooLong(long.to_ascii_uppercase())));
+            }
+
+            #[test]
+            fn any_text_is_an_address_or_is_refused(text in any::<String>()) {
+                if let Ok(address) = Address::parse(&text) {
+                    prop_assert_eq!(Address::parse(&address.to_string()), Ok(address));
+                }
             }
         }
     }

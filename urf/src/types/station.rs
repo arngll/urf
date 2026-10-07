@@ -516,6 +516,8 @@ mod tests {
         }
 
         proptest! {
+            #![proptest_config(ProptestConfig::with_cases(1024))]
+
             #[test]
             fn callsign_roundtrip(s in callsign_strategy()) {
                 let cs = Callsign::new(&s).unwrap();
@@ -527,6 +529,13 @@ mod tests {
                 let s = id.to_string();
                 let parsed = Id::parse(&s).unwrap();
                 prop_assert_eq!(parsed, id);
+            }
+
+            #[test]
+            fn any_text_is_a_station_or_is_refused(text in any::<String>()) {
+                if let Ok(id) = Id::parse(&text) {
+                    prop_assert_eq!(Id::parse(&id.to_string()), Ok(id));
+                }
             }
 
         }

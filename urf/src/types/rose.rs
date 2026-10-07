@@ -155,6 +155,8 @@ mod tests {
         use proptest::prelude::*;
 
         proptest! {
+            #![proptest_config(ProptestConfig::with_cases(1024))]
+
             #[test]
             fn every_ten_digit_string_is_an_address_and_no_other_digit_string_is(
                 ten in "[0-9]{10}",
@@ -163,6 +165,13 @@ mod tests {
                 let address = Address::parse(&ten).unwrap();
                 prop_assert_eq!(address.as_str(), ten.as_str());
                 prop_assert_eq!(Address::parse(&other), Err(Error::Length(other.len())));
+            }
+
+            #[test]
+            fn any_text_is_an_address_or_is_refused(text in any::<String>()) {
+                if let Ok(address) = Address::parse(&text) {
+                    prop_assert_eq!(Address::parse(address.as_str()), Ok(address));
+                }
             }
         }
     }

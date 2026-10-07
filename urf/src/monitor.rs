@@ -909,4 +909,32 @@ mod tests {
         assert_eq!(ip_lines(&ip), vec!["IP 10.0.0.1>10.0.0.2 TCP len 40".to_owned()]);
         assert_eq!(ip_lines(&ip[..19]), vec!["IP unreadable, 19 octets".to_owned()]);
     }
+
+    mod properties {
+        use super::*;
+        use proptest::collection::vec;
+        use proptest::prelude::*;
+
+        fn heard_frame() -> impl Strategy<Value = Vec<u8>> {
+            let via = vec("[A-Z0-9]{1,6}\\*?", 0..3);
+            (via, any::<u8>(), vec(any::<u8>(), 0..300)).prop_map(|(via, control, rest)| {
+                let via: Vec<&str> = via.iter().map(String::as_str).collect();
+                frame("N7LEM", "W1AW", &via, control, &rest)
+            })
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(1024))]
+
+            #[test]
+            fn any_frames_are_decoded_or_passed_over(
+                frames in vec(prop_oneof![vec(any::<u8>(), 0..300), heard_frame()], 1..8),
+            ) {
+                let mut decoder = Decoder::default();
+                for raw in frames {
+                    let _ = decoder.decode(&on("vhf0", raw));
+                }
+            }
+        }
+    }
 }

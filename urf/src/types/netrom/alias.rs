@@ -121,4 +121,27 @@ mod tests {
     fn case_does_not_distinguish_two_aliases() {
         assert_eq!(Alias::parse("lem").unwrap(), Alias::parse("LEM").unwrap());
     }
+
+    mod properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(1024))]
+
+            #[test]
+            fn an_alias_parses_back(alias in "[A-Za-z0-9]{1,6}") {
+                let parsed = Alias::parse(&alias).unwrap();
+                prop_assert_eq!(parsed.as_str(), alias.to_ascii_uppercase());
+                prop_assert_eq!(Alias::parse(&parsed.to_string()), Ok(parsed));
+            }
+
+            #[test]
+            fn any_text_is_an_alias_or_is_refused(text in any::<String>()) {
+                if let Ok(alias) = Alias::parse(&text) {
+                    prop_assert_eq!(Alias::parse(&alias.to_string()), Ok(alias));
+                }
+            }
+        }
+    }
 }

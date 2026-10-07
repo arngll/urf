@@ -359,6 +359,68 @@ impl<E> tokio_util::codec::Decoder for Delimited<E> {
 mod channel_adapter_tests {
     use super::*;
 
+    mod properties {
+        use super::*;
+        use proptest::collection::vec;
+        use proptest::prelude::*;
+        use tokio_util::codec::Decoder;
+
+        fn kiss(raw: &[u8]) -> Result<Vec<u8>, ()> {
+            match raw.split_first() {
+                Some((0, rest)) => Ok(rest.to_vec()),
+                _ => Err(()),
+            }
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(1024))]
+
+            #[test]
+            fn delimited_frames_come_back_whatever_the_chunks(
+                frames in vec(vec(any::<u8>().prop_filter("not FEND", |b| *b != 0xC0), 0..40), 0..8),
+                cuts in vec(any::<prop::sample::Index>(), 0..8),
+            ) {
+                let mut wire = vec![0xC0];
+                for frame in &frames {
+                    wire.push(0);
+                    wire.extend_from_slice(frame);
+                    wire.push(0xC0);
+                }
+                let mut at: Vec<usize> = cuts.iter().map(|c| c.index(wire.len() + 1)).collect();
+                at.push(0);
+                at.push(wire.len());
+                at.sort_unstable();
+                let mut codec = Delimited::new(0xC0, kiss);
+                let mut buffer = bytes::BytesMut::new();
+                let mut decoded = Vec::new();
+                for pair in at.windows(2) {
+                    buffer.extend_from_slice(&wire[pair[0]..pair[1]]);
+                    while let Some(frame) = codec.decode(&mut buffer).unwrap() {
+                        decoded.push(frame);
+                    }
+                }
+                let expected: Vec<Vec<u8>> = frames.into_iter().filter(|f| !f.is_empty()).collect();
+                prop_assert_eq!(decoded, expected);
+            }
+
+            #[test]
+            fn any_bytes_are_frames_or_are_passed_over(
+                chunks in vec(vec(any::<u8>(), 0..64), 0..8),
+                delimiter in any::<u8>(),
+            ) {
+                let mut codec = Delimited::new(delimiter, kiss);
+                let mut buffer = bytes::BytesMut::new();
+                for chunk in chunks {
+                    buffer.extend_from_slice(&chunk);
+                    while let Some(frame) = codec.decode(&mut buffer).unwrap() {
+                        prop_assert!(!frame.is_empty());
+                        prop_assert!(!frame.contains(&delimiter));
+                    }
+                }
+            }
+        }
+    }
+
     #[tokio::test]
     async fn what_was_sent_before_hanging_up_is_still_read() {
         let (a, mut b) = pair(4);

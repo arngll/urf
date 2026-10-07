@@ -121,4 +121,40 @@ mod tests {
         assert_eq!(address, Address::Unix("/run/ukza/sessions.sock".into()));
         assert_eq!(address.to_string(), "unix:/run/ukza/sessions.sock");
     }
+
+    mod properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn address() -> impl Strategy<Value = Address> {
+            let host = prop_oneof![
+                any::<std::net::Ipv4Addr>().prop_map(|ip| ip.to_string()),
+                any::<std::net::Ipv6Addr>().prop_map(|ip| format!("[{ip}]")),
+                "[a-z][a-z0-9-]{0,10}(\\.[a-z][a-z0-9-]{0,10}){0,2}",
+            ];
+            prop_oneof![
+                (prop_oneof![Just("http"), Just("https")], host, any::<u16>()).prop_map(
+                    |(scheme, host, port)| Address::parse(&format!("{scheme}://{host}:{port}"))
+                        .unwrap()
+                ),
+                "[^\\s]+".prop_map(|path| Address::Unix(path.into())),
+            ]
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(1024))]
+
+            #[test]
+            fn an_address_parses_back(address in address()) {
+                prop_assert_eq!(Address::parse(&address.to_string()), Ok(address));
+            }
+
+            #[test]
+            fn any_text_is_an_address_or_is_refused(text in any::<String>()) {
+                if let Ok(address) = Address::parse(&text) {
+                    prop_assert_eq!(Address::parse(&address.to_string()), Ok(address));
+                }
+            }
+        }
+    }
 }
