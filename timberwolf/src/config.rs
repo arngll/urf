@@ -1760,4 +1760,69 @@ channel "vhf" {
             msg
         );
     }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::super::DaemonConfig;
+
+        const EXAMPLE: &str = include_str!("../example.kdl");
+
+        /// The example configuration with one span replaced by text
+        /// drawn from KDL's punctuation and the configuration's words,
+        /// so most of what is drawn parses as KDL and is then judged.
+        fn edited_example() -> impl Strategy<Value = String> {
+            let piece = prop_oneof![
+                Just("{".to_owned()),
+                Just("}".to_owned()),
+                Just("\"".to_owned()),
+                Just(" ".to_owned()),
+                Just("\n".to_owned()),
+                Just("#true".to_owned()),
+                Just("-1".to_owned()),
+                Just("0".to_owned()),
+                Just("4294967296".to_owned()),
+                Just("1e309".to_owned()),
+                Just("channel".to_owned()),
+                Just("modulation".to_owned()),
+                Just("framing".to_owned()),
+                Just("\"il2p\"".to_owned()),
+                "[a-z0-9-]{1,12}",
+                any::<char>().prop_map(String::from),
+            ];
+            (
+                0..=EXAMPLE.len(),
+                0..=64usize,
+                prop::collection::vec(piece, 0..=8),
+            )
+                .prop_map(|(start, removed, pieces)| {
+                    let start = (0..=start)
+                        .rev()
+                        .find(|&at| EXAMPLE.is_char_boundary(at))
+                        .unwrap();
+                    let end = ((start + removed).min(EXAMPLE.len())..=EXAMPLE.len())
+                        .find(|&at| EXAMPLE.is_char_boundary(at))
+                        .unwrap();
+                    format!(
+                        "{}{}{}",
+                        &EXAMPLE[..start],
+                        pieces.concat(),
+                        &EXAMPLE[end..]
+                    )
+                })
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(1024))]
+
+            #[test]
+            fn any_text_is_a_configuration_with_a_channel_or_is_refused(
+                text in prop_oneof![edited_example(), any::<String>()],
+            ) {
+                if let Ok(config) = DaemonConfig::parse(&text) {
+                    prop_assert!(!config.channels.is_empty());
+                }
+            }
+        }
+    }
 }

@@ -31,3 +31,6 @@ futures.workspace = true
 bytes.workspace = true
 humantime.workspace = true
 kdl.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

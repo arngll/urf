@@ -6029,6 +6029,7 @@ dependencies = [
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry_sdk",
+ "proptest",
  "serialport",
  "tokio",
  "tokio-stream",
