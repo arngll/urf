@@ -3471,7 +3471,8 @@ forwards them to the modem.
       says whether it is repeated at all (`digipeat`, LinBPQ's
       DIGIFLAG, and AX.25 2.2 C3.2's user parameter): every frame,
       UI frames only, or none, in which case no hop is marked and a
-      frame through us is neither repeated nor taken.
+      frame through us is not repeated (a ROSE user's call through
+      our hop is still answered; see User access).
    b. If digipeated and the frame is not for us: retransmit on the
       port `repeats_to` names.
    c. If `dst_id` is one of our identities, or `(src, dst)` is a link

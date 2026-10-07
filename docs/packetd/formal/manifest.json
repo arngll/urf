@@ -48,6 +48,7 @@
   "digipeat_rewrites_the_hop.cfg": {"spec":"digipeat","expect":"violates","invariant":"OnlyHBitsChange"},
   "digipeat_sends_when_for_us.cfg": {"spec":"digipeat","expect":"violates","invariant":"RetransmittedExactly"},
   "digipeat_stops_early.cfg": {"spec":"digipeat","expect":"violates","invariant":"ConsumesTheWholeRun"},
+  "digipeat_takes_others_hop.cfg": {"spec":"digipeat","expect":"violates","invariant":"TakenExactly"},
   "netrom_circuit.cfg": {"spec":"netrom_circuit","expect":"holds"},
   "rose_call.cfg": {"spec":"rose_call","expect":"holds"},
   "rose_call_unrequeued.cfg": {"spec":"rose_call","expect":"violates","invariant":"ResetLosesNothing"},

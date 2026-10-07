@@ -21,8 +21,8 @@
 \* all digits, an optional four-digit DNIC and then a network address,
 \* it answers the link as the destination and places a ROSE call to
 \* that address, rather than repeating the frame toward a field that
-\* names no station.  The code does not do this yet (ukza-831.96.75.2
-\* to .5).
+\* names no station.  The code does this in route_ax25
+\* (Handle::user_access, answer_user; ukza-831.96.75.2 to .5).
 \*
 \* To check: tlc -deadlock -config digipeat.cfg digipeat
 
@@ -38,7 +38,7 @@ CONSTANTS
 Faults == {"None", "ClearsH", "RepeatsAnyHop", "RepeatsPastAHop",
            "RewritesTheHop", "ConsumesAfterDeciding", "StopsEarly",
            "DeliversIncomplete", "SendsWhenForUs", "FirstHopPort",
-           "IgnoresTheSetting", "NoUserAccess"}
+           "IgnoresTheSetting", "NoUserAccess", "TakesOthersHop"}
 
 ASSUME NumPorts >= 1
 ASSUME PathLen >= 0
@@ -171,8 +171,11 @@ NextHops ==
       [] OTHER -> {}
 
 \* The switch takes the frame as a ROSE user's link, when it keeps the
-\* rule.
-Answering == UserAccess /\ Fault # "NoUserAccess"
+\* rule; TakesOthersHop takes it whosever the next hop is.
+Answering ==
+    IF Fault = "TakesOthersHop"
+    THEN rose /\ FirstUnrepeated # 0 /\ AddressFollows(FirstUnrepeated)
+    ELSE UserAccess /\ Fault # "NoUserAccess"
 
 \* Consume the next unrepeated hop if it's ours.
 \* This is one Addressed::digipeat call of Handle::repeat's.
