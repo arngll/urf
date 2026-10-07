@@ -259,13 +259,19 @@ of the nominal period in either direction. The proportional correction
 applies to the next interval. The first symbol establishes history.
 
 Gardner's detector, `e = Re((current - previous) * conj(midpoint))`, in
-`psk::gardner`, was chosen for QPSK at 10 or more samples a symbol
-(1600 symbols a second at 48 kHz), at a loop bandwidth of 0.01
-(timberwolf-z1r.54), and is held off until timberwolf-z1r.54.2: on a
+`psk::gardner`, times QPSK at 10 or more samples a symbol (1600 symbols
+a second at 48 kHz), at a loop bandwidth of 0.01 (timberwolf-z1r.54);
+the builder chooses it by mode and rate unless told a detector. On a
 burst that starts a third of a symbol off, the four-symbol pattern of
-HDLC's flags holds it at a false equilibrium through the whole
-preamble, where the decision-directed loop locks from every start
-sample, as the demodulator's acquisition test requires. Over
+HDLC's flags held it at a false equilibrium through the whole
+preamble; it now takes the decision instant measured over the
+preamble as the decision-directed loop does (timberwolf-z1r.54.2), and
+acquires from every carrier phase and start sample on carrier and
+±25 and ±40 Hz off. With it the channel gate's QPSK 1600 cases recover
+13187 frames at 20 seeds where the decision-directed loop, with the
+preamble measurement, recovers 12452: 59 cases better, 8 worse (by at
+most 4 frames, all at 0 dB or below), no violations. Earlier, without
+the measurement, over
 the channel gate's QPSK 1600 cases it recovers 22059 frames at 20 seeds
 where the decision-directed loop recovers 21148, and 21847 with its own
 bandwidth narrowed to 0.01, so the detector and not only the narrower
@@ -522,7 +528,7 @@ code serves here, operating on complex samples instead of real.
 
 - **RRC filter**: reuse `modem/src/g3ruh/rrc_filter.rs`, extend for
   complex samples or run two instances (I and Q independently).
-- **Timing recovery**: decision-directed Mueller–Muller loop in the modem crate; Gardner's (`psk::gardner`) waits on timberwolf-z1r.54.2.
+- **Timing recovery**: Gardner's (`psk::gardner`) for QPSK at 10 or more samples a symbol, the decision-directed Mueller–Muller loop otherwise.
 - **Viterbi**: the GPU compute shader (`gpu/src/viterbi_scrambler.wgsl`)
   is the wrong trellis (scrambler, not convolutional code), but the
   dispatch structure applies. New shader for the K=7 convolutional code.

@@ -62,6 +62,11 @@ const SHIFT_ABOVE: f32 = 0.125;
 /// whose 0x55 octets are one repeated QPSK point and carry no timing.
 const GARDNER_BANDWIDTH: f32 = 0.01;
 
+/// The fewest samples a symbol at which Gardner's detector times QPSK:
+/// at 16000 symbols a second's 3 its midpoint is interpolated between
+/// samples a third of a symbol apart.
+const GARDNER_SAMPLES_PER_SYMBOL: f32 = 10.0;
+
 /// A symbol timing detector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Detector {
@@ -69,6 +74,18 @@ pub enum Detector {
     Gardner,
     /// Mueller and Muller's, from the decisions.
     DecisionDirected,
+}
+
+impl Detector {
+    /// The detector that times `mode` at `samples_per_symbol`: Gardner's
+    /// for QPSK sampled finely enough to place its midpoint, decisions
+    /// otherwise.  O-QPSK keeps the decision-directed loop at every rate.
+    fn timing(mode: Mode, samples_per_symbol: f32) -> Self {
+        match mode {
+            Mode::Qpsk if samples_per_symbol >= GARDNER_SAMPLES_PER_SYMBOL => Self::Gardner,
+            Mode::Qpsk | Mode::Oqpsk => Self::DecisionDirected,
+        }
+    }
 }
 
 /// Symbol timing recovery.
@@ -129,7 +146,8 @@ pub struct OqpskDemodBuilder {
     /// Costas loop bandwidth (normalized).
     costas_bw: f32,
     ted_bw: f32,
-    detector: Detector,
+    /// The timing detector, else the one the mode and rate choose.
+    detector: Option<Detector>,
 }
 
 impl OqpskDemodBuilder {
@@ -143,7 +161,7 @@ impl OqpskDemodBuilder {
             rrc_taps: 65,
             costas_bw: 0.04,
             ted_bw: 0.03,
-            detector: Detector::DecisionDirected,
+            detector: None,
         }
     }
 
@@ -175,15 +193,18 @@ impl OqpskDemodBuilder {
         self
     }
 
-    /// Set the symbol timing detector.
+    /// Set the symbol timing detector in place of the mode's and rate's.
     pub fn detector(mut self, detector: Detector) -> Self {
-        self.detector = detector;
+        self.detector = Some(detector);
         self
     }
 
     /// Build the demodulator.
     pub fn build(self) -> OqpskDemod {
         let sps = self.sample_rate / self.symbol_rate;
+        let detector = self
+            .detector
+            .unwrap_or_else(|| Detector::timing(self.mode, sps));
 
         OqpskDemod {
             rrc_i: RrcFilter::new(
@@ -200,7 +221,7 @@ impl OqpskDemodBuilder {
             ),
             costas: CostasLoop::new(Constellation::Qpsk, self.costas_bw),
             preamble: preamble::Preamble::new(sps),
-            ted: Timing::new(self.detector, sps, self.ted_bw),
+            ted: Timing::new(detector, sps, self.ted_bw),
             mode: self.mode,
             i_delay: delay::Delay::new(self.mode.delay(sps)),
             samples_per_symbol: sps,
@@ -379,7 +400,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "timberwolf-z1r.54.2: the decision-directed loop times every mode and rate"]
     fn gardner_times_qpsk_at_1600_symbols_a_second_and_decisions_time_the_rest() {
         let detector =
             |mode, rate| match OqpskDemodBuilder::new(rate, 48000.0).mode(mode).build().ted {
