@@ -269,6 +269,13 @@
     "round_trip": "twmodem psk::coding::tests::a_clean_channel_decodes_to_the_bits_each_code_sent",
     "never_panics": "twmodem psk::coding::tests::any_soft_symbols_decode_or_wait_for_more"
   },
+  "timberwolf/modem/src/psk/differential.rs::Decoder": {
+    "round_trip": "twmodem psk::differential::tests::the_changes_decode_to_the_bits_sent_from_any_starting_rotation",
+    "never_panics": "twmodem psk::differential::tests::any_symbols_decode_to_a_symbols_bits_for_each_change"
+  },
+  "timberwolf/modem/src/psk/differential.rs::Encoder": {
+    "covered_by": "timberwolf/modem/src/psk/differential.rs::Decoder"
+  },
   "timberwolf/modem/src/psk/viterbi.rs::ConvEncoder": {
     "covered_by": "timberwolf/modem/src/psk/viterbi.rs::ViterbiDecoder"
   },
@@ -338,6 +345,27 @@
     "round_trip": "ubbnode mail::fbb::proposal::properties::dispositions_round_trip",
     "never_panics": "ubbnode mail::fbb::proposal::properties::dispositions_arbitrary_input"
   },
+  "ubbnode/src/mail/fbb/proposal.rs::encode_fc_proposal": {
+    "covered_by": "ubbnode/src/mail/fbb/proposal.rs::encode_proposal_line"
+  },
+  "ubbnode/src/mail/fbb/proposal.rs::encode_fs_line": {
+    "covered_by": "ubbnode/src/mail/fbb/proposal.rs::Disposition"
+  },
+  "ubbnode/src/mail/fbb/proposal.rs::encode_proposal_line": {
+    "round_trip": "ubbnode mail::fbb::proposal::properties::proposal_round_trip",
+    "never_panics": "ubbnode mail::fbb::proposal::properties::proposal_arbitrary_input"
+  },
+  "ubbnode/src/mail/fbb/proposal.rs::encode_proposals": {
+    "round_trip": "ubbnode mail::fbb::proposal::properties::checksum_round_trip",
+    "never_panics": "ubbnode mail::fbb::proposal::properties::checksum_arbitrary_input"
+  },
+  "ubbnode/src/mail/fbb/transfer.rs::decode": {
+    "round_trip": "ubbnode mail::fbb::transfer::properties::transfer_round_trip",
+    "never_panics": "ubbnode mail::fbb::transfer::properties::transfer_arbitrary_input"
+  },
+  "ubbnode/src/mail/fbb/transfer.rs::encode": {
+    "covered_by": "ubbnode/src/mail/fbb/transfer.rs::decode"
+  },
   "ubbnode/src/mail/rfc822.rs::Content": {
     "decode_only": "parse reads RFC 822 mail from SMTP and POP3 clients; outgoing mail is written by mail-builder",
     "never_panics": "ubbnode mail::rfc822::tests::properties::any_text_is_content"
@@ -356,6 +384,20 @@
   "ubbnode/src/protocol/abtp/frame.rs::Kind": {
     "covered_by": "ubbnode/src/protocol/abtp/frame.rs::Frame"
   },
+  "ubbnode/src/protocol/abtp/frame.rs::decode_retransmit_request": {
+    "round_trip": "ubbnode protocol::abtp::frame::tests::properties::retransmit_round_trip",
+    "never_panics": "ubbnode protocol::abtp::frame::tests::properties::retransmit_arbitrary_input"
+  },
+  "ubbnode/src/protocol/abtp/frame.rs::encode_retransmit_request": {
+    "covered_by": "ubbnode/src/protocol/abtp/frame.rs::decode_retransmit_request"
+  },
+  "ubbnode/src/protocol/abtp/framing.rs::decode": {
+    "round_trip": "ubbnode protocol::abtp::framing::tests::properties::a_payload_decodes_from_before_its_delimiter_to_itself",
+    "never_panics": "ubbnode protocol::abtp::framing::tests::properties::any_bytes_decode_or_are_refused"
+  },
+  "ubbnode/src/protocol/abtp/framing.rs::encode": {
+    "covered_by": "ubbnode/src/protocol/abtp/framing.rs::decode"
+  },
   "ubbnode/src/protocol/abtp/session.rs::Transfer": {
     "round_trip": "ubbnode protocol::abtp::session::tests::properties::transfer_round_trip",
     "never_panics": "ubbnode protocol::abtp::session::tests::properties::transfer_arbitrary_input"
@@ -363,6 +405,54 @@
   "ubbnode/src/protocol/didadit/block.rs::Block": {
     "round_trip": "ubbnode protocol::didadit::block::tests::properties::block_round_trip",
     "never_panics": "ubbnode protocol::didadit::block::tests::properties::block_arbitrary_input"
+  },
+  "ubbnode/src/protocol/didadit/block.rs::decode_data": {
+    "round_trip": "ubbnode protocol::didadit::block::tests::properties::data_round_trip",
+    "never_panics": "ubbnode protocol::didadit::block::tests::properties::data_arbitrary_input"
+  },
+  "ubbnode/src/protocol/didadit/block.rs::decode_err": {
+    "round_trip": "ubbnode protocol::didadit::block::tests::properties::err_round_trip",
+    "never_panics": "ubbnode protocol::didadit::block::tests::properties::err_arbitrary_input"
+  },
+  "ubbnode/src/protocol/didadit/block.rs::decode_info": {
+    "round_trip": "ubbnode protocol::didadit::block::tests::properties::info_round_trip",
+    "never_panics": "ubbnode protocol::didadit::block::tests::properties::info_arbitrary_input"
+  },
+  "ubbnode/src/protocol/didadit/block.rs::decode_req": {
+    "round_trip": "ubbnode protocol::didadit::block::tests::properties::req_round_trip",
+    "never_panics": "ubbnode protocol::didadit::block::tests::properties::req_arbitrary_input"
+  },
+  "ubbnode/src/protocol/didadit/block.rs::decode_start": {
+    "round_trip": "ubbnode protocol::didadit::block::tests::properties::start_round_trip",
+    "never_panics": "ubbnode protocol::didadit::block::tests::properties::start_arbitrary_input"
+  },
+  "ubbnode/src/protocol/didadit/block.rs::encode_data": {
+    "covered_by": "ubbnode/src/protocol/didadit/block.rs::decode_data"
+  },
+  "ubbnode/src/protocol/didadit/block.rs::encode_err": {
+    "covered_by": "ubbnode/src/protocol/didadit/block.rs::decode_err"
+  },
+  "ubbnode/src/protocol/didadit/block.rs::encode_fin": {
+    "covered_by": "ubbnode/src/protocol/didadit/block.rs::Block"
+  },
+  "ubbnode/src/protocol/didadit/block.rs::encode_fin_ack": {
+    "covered_by": "ubbnode/src/protocol/didadit/block.rs::Block"
+  },
+  "ubbnode/src/protocol/didadit/block.rs::encode_info": {
+    "covered_by": "ubbnode/src/protocol/didadit/block.rs::decode_info"
+  },
+  "ubbnode/src/protocol/didadit/block.rs::encode_req": {
+    "covered_by": "ubbnode/src/protocol/didadit/block.rs::decode_req"
+  },
+  "ubbnode/src/protocol/didadit/block.rs::encode_start": {
+    "covered_by": "ubbnode/src/protocol/didadit/block.rs::decode_start"
+  },
+  "ubbnode/src/protocol/didadit/framing.rs::decode": {
+    "round_trip": "ubbnode protocol::didadit::framing::tests::properties::a_payload_decodes_from_between_its_fends_to_itself",
+    "never_panics": "ubbnode protocol::didadit::framing::tests::properties::any_bytes_decode_or_are_refused"
+  },
+  "ubbnode/src/protocol/didadit/framing.rs::encode": {
+    "covered_by": "ubbnode/src/protocol/didadit/framing.rs::decode"
   },
   "ubbnode/src/radio/io.rs::RadioNetworkHandle": {
     "not_a_codec": "write sends bytes on a radio circuit; it parses nothing"
@@ -377,9 +467,6 @@
   },
   "ubbnode/src/session/mod.rs::Loopback": {
     "not_a_codec": "write hands bytes to the other end of a test loopback; it parses nothing"
-  },
-  "ubbnode/src/session/mode/didadit.rs::Wire": {
-    "not_a_codec": "write sends DIDADIT's bytes on the circuit; it parses nothing"
   },
   "ubbnode/src/ssh/sftp.rs::SftpSession": {
     "not_a_codec": "read and write are SFTP file operations the russh-sftp server decodes"
