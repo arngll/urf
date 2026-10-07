@@ -1462,6 +1462,32 @@ fn a_call_the_user_does_not_answer_is_cleared_busy_or_absent() {
     }
 }
 
+/// A link to the user that comes up and ends before the switch next
+/// looks has ended all the same: the call is cleared as for a link that
+/// never came up, and never accepted with no link to splice it to
+/// (`rose_splice.tla`, AcceptedOnlyWithALink).
+#[test]
+#[ignore = "ukza-831.96: a held call is accepted when its link comes up and ends in one pump"]
+fn a_call_whose_link_ends_as_it_comes_up_is_cleared_not_accepted() {
+    for (why, cause) in [
+        (crate::session::Closed::Normal, Cause::NumberBusy),
+        (crate::session::Closed::LinkFailure, Cause::ShipAbsent),
+    ] {
+        let (mut rose, r, mgmt_rx) = user_port_switch();
+        r.sends(&mut rose, &call_for_a_user(THERE, HERE));
+        settle(&mut rose);
+        let (_, _, link) = link_to_the_user(&mgmt_rx);
+        link.deliver(crate::session::Received::Connected).unwrap();
+        link.send_closed(why);
+        settle(&mut rose);
+        assert_eq!(
+            r.heard(),
+            vec![on(lci(1), clear_request(cause))],
+            "a link up and closed {why:?}"
+        );
+    }
+}
+
 /// An address this switch covers is taken as its own: a call for it is
 /// put through to the user, not switched on.
 #[test]
