@@ -2,7 +2,11 @@
 # mutants.sh — mutation testing: how much of what the code does would
 # the tests notice changing.  It mutates the crates
 # tools/mutants-baseline.json holds a baseline for (packetd's protocol
-# crate), or those `-p CRATE` (repeatable) names, each on its own.
+# crate) and those tools/mutants-scope.json names, or those `-p CRATE`
+# (repeatable) names, each on its own.  tools/mutants-scope.json keys
+# the files a crate's mutants are drawn from by crate, as
+# workspace-relative globs (`{"urf": ["urf/src/types/**"]}`); a crate
+# it does not name is mutated whole.
 # Property tests draw a fixed seed, so that caught means caught and not
 # a lucky draw.
 #
@@ -35,8 +39,10 @@ usage() {
 export PROPTEST_RNG_SEED="${PROPTEST_RNG_SEED:-0}"
 baseline=tools/mutants-baseline.json
 allowed=tools/mutants-allowed.json
+scope=tools/mutants-scope.json
 [ -f "$baseline" ] || echo '{}' >"$baseline"
 [ -f "$allowed" ] || echo '{}' >"$allowed"
+[ -f "$scope" ] || echo '{}' >"$scope"
 
 mode=change crates=
 while [ $# -gt 0 ]; do
@@ -46,7 +52,8 @@ while [ $# -gt 0 ]; do
     *) usage "unknown argument $1" ;;
   esac
 done
-[ -n "$crates" ] || crates=$(jq -r 'keys[]' "$baseline")
+[ -n "$crates" ] || crates=$(jq -rn --slurpfile b "$baseline" --slurpfile s "$scope" \
+  '$b[0] + $s[0] | keys[]')
 [ -n "$crates" ] || usage "no crate has a baseline; name one with -p"
 
 scratch=$(mktemp -d) || exit 1
@@ -68,6 +75,11 @@ for crate in $crates; do
   out=$scratch/$crate
   mkdir -p "$out"
   if [ "$mode" = change ]; then set -- --in-diff "$scratch/diff"; else set --; fi
+  set -f
+  for glob in $(jq -r --arg c "$crate" '(.[$c] // [])[]' "$scope"); do
+    set -- "$@" --file "$glob"
+  done
+  set +f
   cargo mutants -p "$crate" --jobs "${MUTANTS_JOBS:-8}" --output "$out" \
     --exclude '**/proofs.rs' "$@" >"$out/log" 2>&1
   status=$?
