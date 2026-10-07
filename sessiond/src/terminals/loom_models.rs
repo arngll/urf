@@ -22,7 +22,7 @@ fn service() -> Service {
 fn listener(owner: u64, port: u16) -> Listener {
     let (sender, offers) = async_channel::bounded(1);
     Listener {
-        owner: Connection(owner),
+        owner: Connection::from(owner),
         protocol: Protocol::Telnet,
         address: SocketAddr::from(([127, 0, 0, 1], port)),
         backlog: 1,
@@ -51,12 +51,12 @@ fn a_lost_connection_takes_its_own_listeners_and_no_others() {
             let service = service.clone();
             loom::thread::spawn(move || service.register(listener(2, 6301)))
         };
-        service.connection_lost(Connection(1));
+        service.connection_lost(Connection::from(1));
         let kept = listening.join().expect("the listening thread");
         assert_ne!(lost, kept);
         let owners: Vec<(u64, Connection)> =
             service.listeners().iter().map(|(id, l)| (*id, l.owner)).collect();
-        assert_eq!(owners, [(kept, Connection(2))]);
+        assert_eq!(owners, [(kept, Connection::from(2))]);
     });
 }
 

@@ -71,7 +71,6 @@ struct Inner {
     circuits: Mutex<HashMap<u64, Live>>,
     next_listener: AtomicU64,
     next_circuit: AtomicU64,
-    next_connection: AtomicU64,
 }
 
 struct Listener {
@@ -98,8 +97,7 @@ struct Live {
     opened: jiff::Timestamp,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Connection(u64);
+use urf::listen::Connection;
 
 impl Service {
     pub fn new(auth: AuthService) -> Self {
@@ -110,7 +108,6 @@ impl Service {
                 circuits: Mutex::new(HashMap::new()),
                 next_listener: AtomicU64::new(1),
                 next_circuit: AtomicU64::new(1),
-                next_connection: AtomicU64::new(1),
             }),
         }
     }
@@ -133,15 +130,13 @@ impl Service {
     ) -> impl Stream<Item = std::io::Result<Accepted<IO>>> + Send + 'static
     where
         S: Stream<Item = std::io::Result<IO>> + Send + 'static,
-        IO: Send + 'static,
+        IO: tonic::transport::server::Connected<ConnectInfo = Connection> + Send + 'static,
     {
         let service = self.clone();
         listener.map(move |accepted| {
             accepted.map(|io| Accepted {
+                connection: io.connect_info(),
                 io,
-                connection: Connection(
-                    service.inner.next_connection.fetch_add(1, Ordering::Relaxed),
-                ),
                 service: service.clone(),
             })
         })
@@ -258,11 +253,7 @@ fn wire_socket(address: SocketAddr) -> packet_api::Address {
 }
 
 fn connection_of<T>(request: &Request<T>) -> Result<Connection, Box<Status>> {
-    request
-        .extensions()
-        .get::<Connection>()
-        .copied()
-        .ok_or_else(|| Box::new(Status::internal("a request from no connection")))
+    urf::listen::connection_of(request).map_err(Box::new)
 }
 
 type Answered = Pin<Box<dyn Stream<Item = Result<FromEngine, Status>> + Send>>;
@@ -605,42 +596,22 @@ pub async fn serve(
 ) -> std::io::Result<JoinHandle<()>> {
     let server =
         tonic::transport::Server::builder().add_service(PacketServer::new(service.clone()));
-    let handle = match address {
-        sessions::Address::Tcp(addr) => {
-            let listener = tokio::net::TcpListener::bind(addr).await?;
-            let incoming =
-                service.incoming(tokio_stream::wrappers::TcpListenerStream::new(listener));
-            let at = *addr;
-            tokio::spawn(async move {
-                log::info!("serving terminal sessions on {at}");
-                if let Err(e) =
-                    server.serve_with_incoming_shutdown(incoming, cancel.cancelled_owned()).await
-                {
-                    log::warn!("the terminal session server stopped: {e}");
-                }
-            })
-        }
-        sessions::Address::Unix(path) => {
-            if path.exists() {
-                std::fs::remove_file(path)?;
-            }
-            if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-                std::fs::create_dir_all(parent)?;
-            }
-            let listener = tokio::net::UnixListener::bind(path)?;
-            let incoming =
-                service.incoming(tokio_stream::wrappers::UnixListenerStream::new(listener));
-            let path = path.clone();
-            tokio::spawn(async move {
-                log::info!("serving terminal sessions on {}", path.display());
-                if let Err(e) =
-                    server.serve_with_incoming_shutdown(incoming, cancel.cancelled_owned()).await
-                {
-                    log::warn!("the terminal session server stopped: {e}");
-                }
-                let _ = std::fs::remove_file(&path);
-            })
-        }
+    let listen = match address {
+        sessions::Address::Tcp(addr) => urf::listen::Listen::Tcp(*addr),
+        sessions::Address::Unix(path) => urf::listen::Listen::Unix(path.clone()),
     };
+    let bound = urf::listen::bind(&listen).await?;
+    let incoming = service.incoming(bound.incoming());
+    let handle = tokio::spawn(async move {
+        log::info!("serving terminal sessions on {listen}");
+        if let Err(e) =
+            server.serve_with_incoming_shutdown(incoming, cancel.cancelled_owned()).await
+        {
+            log::warn!("the terminal session server stopped: {e}");
+        }
+        if let urf::listen::Listen::Unix(path) = &listen {
+            let _ = std::fs::remove_file(path);
+        }
+    });
     Ok(handle)
 }

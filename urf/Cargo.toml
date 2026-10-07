@@ -21,10 +21,12 @@ telemetry = [
 ]
 shutdown = ["dep:tokio"]
 dial = ["dep:tokio", "dep:tonic", "dep:tower", "dep:hyper-util"]
+listen = ["dep:tokio", "dep:tonic", "dep:tokio-stream"]
 full = [
     "telemetry",
     "shutdown",
     "dial",
+    "listen",
     "dep:anyhow",
     "dep:argon2",
     "dep:async-trait",
@@ -102,6 +104,7 @@ strum.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, optional = true }
 tokio-rustls = { workspace = true, optional = true }
+tokio-stream = { workspace = true, optional = true }
 tokio-util = { workspace = true, optional = true }
 tonic = { workspace = true, optional = true }
 tower = { workspace = true, optional = true }

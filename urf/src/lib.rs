@@ -36,6 +36,8 @@ pub mod engine;
 pub mod events;
 #[cfg(feature = "full")]
 pub mod identity;
+#[cfg(feature = "listen")]
+pub mod listen;
 #[cfg(feature = "full")]
 pub mod monitor;
 #[cfg(feature = "full")]
