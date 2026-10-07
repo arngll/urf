@@ -35,8 +35,10 @@
 \* the old model's rule, V(R) moving when the session reads, and
 \* ax25_combined_ack_on_read.cfg shows AcknowledgesWhatArrived catching
 \* it.  The reject exception is set by a frame ahead of V(R) and
-\* cleared by the frame at V(R), as 4.3.2.3 and SDL C4.4c have it; the
-\* code clears it only on the peer's REJ (ukza-831.96.17).
+\* cleared by the frame at V(R), as 4.3.2.3 and SDL C4.4c have it and
+\* the code does (ukza-831.96.17); the rule's other cases, a copy of a
+\* frame held and one above the window, and what the exception sends,
+\* are ax25_connected's.
 \*
 \* A frame on the air has its H bits set on a leading run of its path:
 \* digipeaters repeat in order.  RepeatByPath is a routing rule that
@@ -47,12 +49,12 @@
 \*
 \* WindowSize is a variable — XID negotiation can change it.
 \* link_state tracks Connected/TimerRecovery/Disconnected.
-\* I-frames hold a piggybacked N(R).
 \* Includes adversarial peer actions.
 \*
 \* What the model leaves out: the N(R) of each queued frame, and
 \* AtMostOneRR, which ax25_outbox states over the queue as a sequence;
-\* the sender's retransmission, which ax25_connected has; DISC.
+\* the N(R) of the peer's I frames and the peer sending a frame again,
+\* which ax25_connected has; DISC.
 \*
 \* To check: tlc -deadlock -config ax25_combined.cfg ax25_combined
 
@@ -280,10 +282,10 @@ PeerAcks ==
     /\ ~rt_active
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
-    /\ TxOutstanding > 0
+    \* An RR that acknowledges nothing new still withdraws the peer's
+    \* RNR (SDL C4.4b; state.rs, on_s_kind).
     /\ \E nr \in 0..(Modulus - 1) :
         /\ NrInWindow(nr, tx_low, tx_high)
-        /\ nr # tx_low
         /\ tx_low' = nr
     /\ flow_state' = ClearTxBusy(flow_state)
     /\ total_events' = total_events + 1
@@ -355,6 +357,7 @@ PushREJ ==
 \* Drain outbox: link thread takes output frames.
 DrainOutbox ==
     /\ ~rt_active
+    /\ total_events < MaxFrames
     /\ outbox_i + outbox_rr + outbox_other > 0
     /\ outbox_i' = 0
     /\ outbox_rr' = 0
@@ -418,12 +421,14 @@ PeerLosesFrame ==
 \* Timer recovery
 \* ================================================================
 
+\* T1 or T3 runs out in Connected: one enquiry is out (SDL C4.4b,
+\* RC <- 1; state.rs, enquire).
 T3Expired ==
     /\ ~rt_active
     /\ link_state = "Connected"
     /\ total_events < MaxFrames
     /\ link_state' = "TimerRecovery"
-    /\ retry_count' = 0
+    /\ retry_count' = 1
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<send_vars, outbox_vars, recv_vars,
                     window_size, flow_state, reject_exception,
@@ -444,19 +449,29 @@ T1Expired ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<window_size, our_ids, routing_vars, delivered_count>>
 
+\* The answer to the enquiry: recovery ends only with nothing left
+\* unacknowledged, and otherwise the rest goes again from V(A) (SDL
+\* C4.5b; state.rs, on_final_response; ukza-831.96.19).  An N(R)
+\* outside the window is error J and changes nothing.
 FinalResponse ==
     /\ ~rt_active
     /\ link_state = "TimerRecovery"
     /\ total_events < MaxFrames
     /\ \E nr \in 0..(Modulus - 1) :
-        /\ tx_low' = IF NrInWindow(nr, tx_low, tx_high) THEN nr ELSE tx_low
+        /\ NrInWindow(nr, tx_low, tx_high)
+        /\ tx_low' = nr
         /\ \E is_rnr \in BOOLEAN :
             flow_state' = IF is_rnr THEN SetTxBusy(flow_state)
                           ELSE ClearTxBusy(flow_state)
-    /\ link_state' = "Connected"
-    /\ retry_count' = 0
+        /\ IF nr = tx_high
+           THEN /\ link_state' = "Connected"
+                /\ retry_count' = 0
+                /\ UNCHANGED <<outbox_i, outbox_rr>>
+           ELSE /\ outbox_i' = outbox_i + ModSub(tx_high, nr)
+                /\ outbox_rr' = 0
+                /\ UNCHANGED <<link_state, retry_count>>
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_high, outbox_vars, recv_vars,
+    /\ UNCHANGED <<tx_high, outbox_other, recv_vars,
                     window_size, reject_exception,
                     peer_vs, our_ids, routing_vars, delivered_count>>
 
@@ -464,24 +479,24 @@ FinalResponse ==
 \* XID parameter negotiation
 \* ================================================================
 
-\* Connected::on_xid_command on an untouched link: new windows.
+\* Connected::on_xid_command on an untouched link, nothing waiting to
+\* go out either (Windows::untouched): new windows.  A link in timer
+\* recovery answers an XID as one that is up does.
 XidNegotiate ==
     /\ ~rt_active
-    /\ link_state = "Connected"
+    /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ tx_high = 0 /\ tx_low = 0 /\ read = 0 /\ vr = 0
     /\ RecvWindowEmpty
+    /\ outbox_i = 0 /\ outbox_rr = 0 /\ outbox_other = 0
     /\ \E new_ws \in 1..MaxWindowSize :
         /\ new_ws # window_size
         /\ window_size' = new_ws
         /\ recv_buf' = [i \in 0..(new_ws - 1) |-> FALSE]
     /\ recv_head' = 0
     /\ recv_high' = 0
-    /\ outbox_i' = 0
-    /\ outbox_rr' = 0
-    /\ outbox_other' = 0
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<send_vars, read, vr, flow_state, reject_exception,
+    /\ UNCHANGED <<send_vars, outbox_vars, read, vr, flow_state, reject_exception,
                     link_state, retry_count,
                     peer_vs, our_ids, routing_vars, delivered_count>>
 
