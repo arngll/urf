@@ -67,6 +67,8 @@ const TIMED_ABOVE: f32 = 0.01;
 
 const STAGGERED_TIMED_ABOVE: f32 = 0.04;
 
+const SPARSELY_SAMPLED_STAGGERED_TIMED_ABOVE: f32 = 0.06;
+
 /// The least agreement of the decision samples' fourth powers, as their
 /// sum's magnitude against the sum of their magnitudes, that gives the
 /// carrier's phase.
@@ -160,14 +162,14 @@ impl Preamble {
 
     fn measure(&self) -> Acquisition {
         let frequency = self.sum.arg() / self.period() as f32;
-        if self.samples_per_symbol < TIMED_SAMPLES_PER_SYMBOL {
-            return Acquisition {
-                frequency,
-                phase: None,
-                instant: None,
-            };
-        }
         match self.mode {
+            Mode::Bpsk | Mode::Qpsk if self.samples_per_symbol < TIMED_SAMPLES_PER_SYMBOL => {
+                Acquisition {
+                    frequency,
+                    phase: None,
+                    instant: None,
+                }
+            }
             Mode::Bpsk | Mode::Qpsk => {
                 let instant = self.instant();
                 Acquisition {
@@ -197,7 +199,12 @@ impl Preamble {
                     )
                 },
             );
-        let timed = above.norm().min(below.norm()) > STAGGERED_TIMED_ABOVE * magnitude;
+        let least = if sps < TIMED_SAMPLES_PER_SYMBOL {
+            SPARSELY_SAMPLED_STAGGERED_TIMED_ABOVE
+        } else {
+            STAGGERED_TIMED_ABOVE
+        };
+        let timed = above.norm().min(below.norm()) > least * magnitude;
         let lag = ((below * above.conj()).arg() / 2.0).rem_euclid(PI);
         Acquisition {
             frequency,

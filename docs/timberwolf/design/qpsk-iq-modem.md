@@ -216,7 +216,11 @@ and the demodulator sets the loops to the measurement:
   it.  One repeated point, as 0x55 octets on QPSK, has none, and a line
   under 0.01 of the window's energy (the flags give 0.034) gives no
   timing.  It needs four samples a symbol, so at 16000 symbols a
-  second (three) the burst's frequency is all that is measured.
+  second (three) BPSK's and QPSK's frequency is all that is measured:
+  taking |r(n)|²'s timing there as well cost QPSK 16000 32 frames over
+  the channel gate at 20 seeds (8994 -> 8962), most of them FX.25 and
+  LDPC frames whose stretches of flags were measured again inside the
+  frame.
 - **Phase.**  The window's decision samples raised to the fourth power,
   turned by the measured frequency to the present sample, have phase
   four times the carrier's plus π, within QPSK's 90° ambiguity, taken
@@ -272,6 +276,29 @@ QPSK's 0.01, stretches of LDPC-coded HDLC frames that repeated for a
 window, the smaller line at most 0.02, set the loops wrong and LDPC HDLC
 fell from 1374 frames to 1240 over the channel gate, six cases below
 their bounds.  Flags, coded or not, give O-QPSK the frequency alone.
+
+O-QPSK's lines are measured at three samples a symbol as well
+(timberwolf-z1r.104).  At the RRC's roll-off of 0.25 r(n)² occupies
+±1.25/T, so sampled at 3/T neither line at ±1/T takes in an alias, and
+over a clean 0x1b preamble at 16000 symbols a second the measurement
+gives the carrier within 10⁻³ rad and the Q rail's instant within 10⁻³
+samples.  With the frequency alone the Costas loop could settle on 0x1b
+in a stable false lock near ±35°, where the alternating rail is weaker
+at its instant than the other rail's value, one decision in four wrong:
+noiseless, from carrier phases every 15° and every start sample,
+uncoded IL2P bursts failed to lock within the preamble from 45° and 60°
+on carrier, 45° at +25 Hz and 75° at −40 Hz, and lock from all with the
+measurement.  At three samples a symbol the clean lines are larger,
+0x1b's both 0.135 and the flags' 0.127 and 0.0007, and stretches of
+LDPC-coded FX.25 frames that repeat for a window reach 0.051 at 6 dB:
+taken above 0.04 they set the loops wrong, and over seeds 1-200 LDPC
+FX.25 lost 8 frames, so there O-QPSK's timing is taken above 0.06,
+which 0x1b's lines fall under only at 6 dB and below (23 of 640
+preambles at 6 dB over 40 seeds).  Over the channel
+gate at 20 seeds O-QPSK 16000 recovers 8988 frames as before, uncoded
+IL2P 1031 -> 1034 (at 6 dB with every impairment 76 -> 79) and LDPC
+IL2P 960 -> 957; over seeds 1-200 90047 -> 90056, uncoded IL2P
+10282 -> 10292 and LDPC IL2P 9661 -> 9660.
 
 With it the burst locks within the preamble from every carrier phase
 and start sample at 0, ±10, ±25 and ±40 Hz.  Over the channel gate's
@@ -572,7 +599,9 @@ wrongly decoded:
 
 Two cases fell, both within their bounds: uncoded O-QPSK 1600 IL2P at
 0 dB off frequency, 80 -> 77, and uncoded O-QPSK 16000 IL2P at 6 dB with
-every impairment, 78 -> 76.
+every impairment, 78 -> 76.  The second falls into the Costas loop's
+false lock on 0x1b at three samples a symbol; with O-QPSK's carrier and
+timing measured there (Preamble acquisition) it decodes 79.
 
 Timed by Gardner's detector with the frequency alone measured, O-QPSK
 1600 with 0x1b recovered 12674 frames against the decision-directed
