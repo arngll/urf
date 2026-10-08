@@ -228,8 +228,8 @@ mod properties {
 
         #[test]
         fn the_loop_locks_to_any_phase_within_its_rate_error(
-            sample_rate in prop::sample::select(vec![22050.0f32, 44100.0, 48000.0]),
-            correction in 0.05f32..=0.1,
+            sample_rate in prop::sample::select(vec![7200.0f32, 9600.0, 11025.0, 12000.0, 22050.0, 44100.0, 48000.0]),
+            correction in 0.05f32..=0.35,
             phase in 0.0f64..1.0,
             rate_error in -RATE_ERROR..=RATE_ERROR,
             bits in clocked_bits(PREAMBLE, 6, 300),

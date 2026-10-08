@@ -197,7 +197,7 @@ mod properties {
     const RELATIVE_TOLERANCE: f64 = 1e-5;
 
     fn sample_rate() -> impl Strategy<Value = f32> {
-        prop::sample::select(vec![9600.0f32, 22050.0, 44100.0, 48000.0])
+        prop::sample::select(vec![7200.0f32, 9600.0, 11025.0, 22050.0, 44100.0, 48000.0])
     }
 
     fn run(mut correlator: Correlator, x: &[f32]) -> Vec<f32> {
@@ -207,7 +207,12 @@ mod properties {
     /// |Σ x·e^{j2πf_mark t}|² - |Σ x·e^{j2πf_space t}|² over the last
     /// `window` samples, the oldest at t = 0, in f64; and the scale
     /// (Σ|x|)² it is measured against.
-    fn reference(sample_rate: f32, window: usize, x: &[f32]) -> Vec<(f64, f64)> {
+    fn reference(
+        sample_rate: f32,
+        window: usize,
+        (mark, space): (f32, f32),
+        x: &[f32],
+    ) -> Vec<(f64, f64)> {
         let power = |tone: f32, samples: &[f64]| {
             let w = 2.0 * PI * f64::from(tone) / f64::from(sample_rate);
             let (i, q) = samples
@@ -225,10 +230,7 @@ mod properties {
             .skip(1)
             .map(|last| {
                 let scale = last.iter().map(|s| s.abs()).sum::<f64>();
-                (
-                    power(MARK_FREQ, last) - power(SPACE_FREQ, last),
-                    scale * scale,
-                )
+                (power(mark, last) - power(space, last), scale * scale)
             })
             .collect()
     }
@@ -251,7 +253,22 @@ mod properties {
             x in samples(0..=512),
         ) {
             let y = run(Correlator::with_window(sample_rate, window), &x);
-            for (n, (output, (exact, scale))) in y.into_iter().zip(reference(sample_rate, window, &x)).enumerate() {
+            for (n, (output, (exact, scale))) in y.into_iter().zip(reference(sample_rate, window, (MARK_FREQ, SPACE_FREQ), &x)).enumerate() {
+                prop_assert!((f64::from(output) - exact).abs() <= RELATIVE_TOLERANCE * scale,
+                    "sample {n}: {output} against {exact}");
+            }
+        }
+
+        #[test]
+        fn the_output_is_the_power_difference_of_the_tones_it_is_given(
+            sample_rate in sample_rate(),
+            window in 6usize..=80,
+            mark in 900.0f32..=2500.0,
+            space in 900.0f32..=2500.0,
+            x in samples(0..=512),
+        ) {
+            let y = run(Correlator::with_tones(sample_rate, window, mark, space), &x);
+            for (n, (output, (exact, scale))) in y.into_iter().zip(reference(sample_rate, window, (mark, space), &x)).enumerate() {
                 prop_assert!((f64::from(output) - exact).abs() <= RELATIVE_TOLERANCE * scale,
                     "sample {n}: {output} against {exact}");
             }

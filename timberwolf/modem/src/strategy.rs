@@ -203,3 +203,39 @@ pub(crate) fn locked<T: PartialEq>(recovered: &[T], sent: &[T], lock: usize) -> 
         None => Ok(()),
     }
 }
+
+pub(crate) fn hamming_sinc(len: usize, band: (f64, f64), sample_rate: f64) -> Vec<f64> {
+    use std::f64::consts::PI;
+    let sinc = |x: f64| {
+        if x == 0.0 {
+            1.0
+        } else {
+            (PI * x).sin() / (PI * x)
+        }
+    };
+    let nyquist = sample_rate / 2.0;
+    let (low, high) = (band.0 / nyquist, band.1 / nyquist);
+    let middle = (len as f64 - 1.0) / 2.0;
+    let window = |k: usize| {
+        if len == 1 {
+            1.0
+        } else {
+            0.54 - 0.46 * (2.0 * PI * k as f64 / (len as f64 - 1.0)).cos()
+        }
+    };
+    let taps: Vec<f64> = (0..len)
+        .map(|k| {
+            let m = k as f64 - middle;
+            (high * sinc(high * m) - low * sinc(low * m)) * window(k)
+        })
+        .collect();
+    let center = (low + high) / 2.0;
+    let gain: f64 = taps
+        .iter()
+        .enumerate()
+        .map(|(k, tap)| {
+            tap * (PI * (k as f64 - middle) * if low == 0.0 { 0.0 } else { center }).cos()
+        })
+        .sum();
+    taps.iter().map(|tap| tap / gain).collect()
+}

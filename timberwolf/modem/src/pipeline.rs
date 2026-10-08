@@ -273,16 +273,97 @@ impl Pipeline {
 mod tests {
     use super::*;
 
-    /// timberwolf-z1r.57's search under the mid-bit DPLL: of the
-    /// corrections that keep every path's count on every gate track, the
-    /// de-emphasized default path's 0.10 raises the union.
+    fn path(pre_emphasis: bool, corr: CorrSpec, phase_correction: f32) -> PathSpec {
+        PathSpec {
+            cond: CondSpec {
+                dc_block: false,
+                agc: false,
+                pre_emphasis,
+            },
+            corr,
+            timing: TimingSpec { phase_correction },
+        }
+    }
+
+    fn corr(window_len: usize, (mark_hz, space_hz): (u16, u16), lowpass: bool) -> CorrSpec {
+        CorrSpec {
+            window_len,
+            mark_hz,
+            space_hz,
+            lowpass,
+        }
+    }
+
     #[test]
-    fn the_diversity_paths_correct_their_timing_by_the_searched_amounts() {
-        let corrections: Vec<f32> = afsk_diversity_specs(48000.0)
-            .iter()
-            .map(|spec| spec.timing.phase_correction)
-            .collect();
-        assert_eq!(corrections, [0.07, 0.10, 0.07, 0.05, 0.10, 0.07]);
+    fn the_diversity_paths_are_six_correlators_after_the_decimating_bandpass() {
+        assert_eq!(
+            afsk_diversity_specs(48000.0),
+            [
+                path(false, corr(8, (1200, 2200), false), 0.10),
+                path(false, corr(8, (1200, 2200), true), 0.10),
+                path(false, corr(8, (1600, 1800), true), 0.05),
+                path(false, corr(12, (1300, 2100), true), 0.05),
+                path(false, corr(10, (1200, 2200), false), 0.35),
+                path(true, corr(8, (1600, 1800), true), 0.15),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_diversity_windows_are_whole_samples_at_the_decimated_rate() {
+        let windows = |rate: f32| -> Vec<usize> {
+            afsk_diversity_specs(rate)
+                .iter()
+                .map(|spec| spec.corr.window_len)
+                .collect()
+        };
+        assert_eq!(windows(44100.0), [9, 9, 9, 14, 11, 9]);
+        assert_eq!(windows(7200.0), [6, 6, 6, 9, 8, 6]);
+    }
+
+    #[test]
+    fn the_discriminator_lowpass_spans_2_5_symbols_below_1400_hz() {
+        assert_eq!(LOWPASS_CUTOFF, 1400.0);
+        assert_eq!(lowpass_taps(9600.0).get(), 20);
+        assert_eq!(lowpass_taps(11025.0).get(), 23);
+        assert_eq!(lowpass_taps(7200.0).get(), 15);
+    }
+
+    #[test]
+    fn every_diversity_path_decodes_a_clean_frame_at_each_sample_rate() {
+        let frame: Vec<u8> =
+            b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0clean frame".to_vec();
+        for rate in [7200.0, 11025.0, 22050.0, 44100.0, 48000.0] {
+            let mut buf = [0u8; 256];
+            let len = twl2::hdlc_encode::hdlc_encode_bits(&frame, &mut buf).unwrap();
+            let bits: Vec<bool> =
+                std::iter::repeat_n([false, true, true, true, true, true, true, false], 8)
+                    .flatten()
+                    .chain((0..len).map(|i| buf[i / 8] & (0x80 >> (i % 8)) != 0))
+                    .chain(
+                        std::iter::repeat_n([false, true, true, true, true, true, true, false], 4)
+                            .flatten(),
+                    )
+                    .collect();
+            let samples = crate::afsk::tx::Afsk1200Tx::new(rate).encode_bits(&bits);
+            let mut pipeline = Pipeline::from_specs(&afsk_diversity_specs(rate), rate);
+            let symbols = pipeline.process(&samples).to_vec();
+            for (n, path) in symbols.iter().enumerate() {
+                let mut nrzi = crate::nrzi::NrziDecoder::new();
+                let mut hdlc = twl2::hdlc::HdlcDecoder::new();
+                let mut assembly = [0u8; 512];
+                let decoded: Vec<Vec<u8>> = path
+                    .iter()
+                    .filter_map(|&symbol| {
+                        hdlc.push_bit(nrzi.decode(symbol), &mut assembly)
+                            .ok()
+                            .flatten()
+                    })
+                    .map(|bytes| bytes.to_vec())
+                    .collect();
+                assert_eq!(decoded, [frame.clone()], "path {n} at {rate} Hz");
+            }
+        }
     }
 
     fn default_cond() -> CondSpec {
@@ -298,14 +379,14 @@ mod tests {
         let specs = vec![
             PathSpec {
                 cond: default_cond(),
-                corr: CorrSpec { window_len: 40 },
+                corr: corr(8, (1200, 2200), false),
                 timing: TimingSpec {
                     phase_correction: 0.07,
                 },
             },
             PathSpec {
                 cond: default_cond(),
-                corr: CorrSpec { window_len: 40 },
+                corr: corr(8, (1200, 2200), false),
                 timing: TimingSpec {
                     phase_correction: 0.10,
                 },
@@ -343,7 +424,7 @@ mod tests {
                     agc: false,
                     pre_emphasis: false,
                 },
-                corr: CorrSpec { window_len: 40 },
+                corr: corr(8, (1200, 2200), false),
                 timing: TimingSpec {
                     phase_correction: 0.07,
                 },
@@ -354,7 +435,7 @@ mod tests {
                     agc: false,
                     pre_emphasis: false,
                 },
-                corr: CorrSpec { window_len: 40 },
+                corr: corr(8, (1200, 2200), false),
                 timing: TimingSpec {
                     phase_correction: 0.07,
                 },
@@ -379,7 +460,7 @@ mod tests {
             .iter()
             .map(|&pc| PathSpec {
                 cond: default_cond(),
-                corr: CorrSpec { window_len: 40 },
+                corr: corr(8, (1200, 2200), false),
                 timing: TimingSpec {
                     phase_correction: pc,
                 },
