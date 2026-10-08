@@ -325,12 +325,7 @@ impl DidaditSession {
                 self.send_block(&start);
                 self.state = State::Transferring;
             }
-            Err(e) => {
-                let err = block::encode_err(&format!("bad INFO: {e}"));
-                self.send_block(&err);
-                self.state = State::Failed;
-                self.actions.push(Action::Error(format!("bad INFO block: {e}")));
-            }
+            Err(e) => self.refuse_malformed("INFO", &e),
         }
     }
 
@@ -340,30 +335,24 @@ impl DidaditSession {
         if block.block_type != BlockType::Start {
             return;
         }
-        match block::decode_start(&block.payload) {
-            Ok(start) => {
-                let announced = self.info.as_ref().map_or(0, |info| info.file_size);
-                if start.offset > announced {
-                    self.refuse(format!(
-                        "START at {} is past the {announced} bytes announced",
-                        start.offset
-                    ));
-                    return;
-                }
-                self.unsent = [(start.offset, announced - start.offset)]
-                    .into_iter()
-                    .filter(|&(_, length)| length > 0)
-                    .collect();
-                self.state = State::Transferring;
-                self.send_next();
-            }
-            Err(e) => {
-                let err = block::encode_err(&format!("bad START: {e}"));
-                self.send_block(&err);
-                self.state = State::Failed;
-                self.actions.push(Action::Error(format!("bad START block: {e}")));
-            }
+        let start = match block::decode_start(&block.payload) {
+            Ok(start) => start,
+            Err(e) => return self.refuse_malformed("START", &e),
+        };
+        let announced = self.info.as_ref().map_or(0, |info| info.file_size);
+        if start.offset > announced {
+            self.refuse(format!(
+                "START at {} is past the {announced} bytes announced",
+                start.offset
+            ));
+            return;
         }
+        self.unsent = [(start.offset, announced - start.offset)]
+            .into_iter()
+            .filter(|&(_, length)| length > 0)
+            .collect();
+        self.state = State::Transferring;
+        self.send_next();
     }
 
     // -- Transferring --
@@ -461,6 +450,12 @@ impl DidaditSession {
     fn ask_for_missing(&mut self, file_size: u32) {
         let req = block::encode_req(&self.missing(file_size));
         self.send_block(&req);
+    }
+
+    fn refuse_malformed(&mut self, what: &str, e: &block::BlockError) {
+        self.send_block(&block::encode_err(&format!("bad {what}: {e}")));
+        self.state = State::Failed;
+        self.actions.push(Action::Error(format!("bad {what} block: {e}")));
     }
 
     fn refuse(&mut self, why: String) {
