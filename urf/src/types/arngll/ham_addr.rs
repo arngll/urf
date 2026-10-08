@@ -163,18 +163,8 @@ impl HamAddr {
         match first {
             0 if rest_zero => Kind::Empty,
             0x0001..=0x0639 if rest_zero => Kind::Short(first),
-            0x0640..=0xF9FF => {
-                // A callsign: valid chunks, then zeros to the end.
-                let mut seen_zero = false;
-                for chunk in [second, third, fourth] {
-                    match chunk {
-                        0 => seen_zero = true,
-                        0x0640..=0xF9FF if !seen_zero => {}
-                        _ => return Kind::Reserved,
-                    }
-                }
-                Kind::Station
-            }
+            // A callsign: valid chunks, then zeros to the end.
+            0x0640..=0xF9FF if callsign_tail([second, third, fourth]) => Kind::Station,
             0xFA00..=0xFAFF => Kind::Ipv6Multicast,
             0xFB00..=0xFBFF if third == 0 && fourth == 0 => Kind::Ipv4Multicast,
             0xFFFF if rest_zero => Kind::Broadcast,
@@ -240,6 +230,11 @@ impl fmt::Debug for HamAddr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "HamAddr({self})")
     }
+}
+
+fn callsign_tail(rest: [u16; 3]) -> bool {
+    let callsign = rest.iter().take_while(|chunk| (0x0640..=0xF9FF).contains(*chunk)).count();
+    rest[callsign..].iter().all(|&chunk| chunk == 0)
 }
 
 // ---------------------------------------------------------------------------
