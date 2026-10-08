@@ -187,24 +187,7 @@ impl GpuScramblerViterbi {
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         );
 
-        // One Step per time step, each at its own aligned offset.
-        let stride = self
-            .device
-            .limits()
-            .min_uniform_buffer_offset_alignment
-            .max(size_of::<Step>() as u32) as usize;
-        let mut steps = vec![0u8; stride * num_bits as usize];
-        for t in 0..num_bits {
-            let at = stride * t as usize;
-            steps[at..at + size_of::<Step>()]
-                .copy_from_slice(bytemuck::bytes_of(&Step { t, _pad: [0; 3] }));
-        }
-        let steps_buf = crate::init_buffer(
-            device,
-            "scrambler_steps",
-            &steps,
-            wgpu::BufferUsages::UNIFORM,
-        );
+        let (steps_buf, stride) = self.steps(num_bits);
 
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("scrambler_viterbi_bg"),
@@ -226,6 +209,42 @@ impl GpuScramblerViterbi {
             ],
         });
 
+        let encoder = self.record(&bind_group, stride, num_bits);
+        let words: Vec<u32> = crate::read_back(&self.device, &self.queue, encoder, &output_buf);
+
+        Ok((0..num_bits as usize)
+            .map(|t| (words[t / 32] >> (t % 32)) & 1 != 0)
+            .collect())
+    }
+
+    fn steps(&self, num_bits: u32) -> (wgpu::Buffer, u32) {
+        // One Step per time step, each at its own aligned offset.
+        let stride = self
+            .device
+            .limits()
+            .min_uniform_buffer_offset_alignment
+            .max(size_of::<Step>() as u32) as usize;
+        let mut steps = vec![0u8; stride * num_bits as usize];
+        for t in 0..num_bits {
+            let at = stride * t as usize;
+            steps[at..at + size_of::<Step>()]
+                .copy_from_slice(bytemuck::bytes_of(&Step { t, _pad: [0; 3] }));
+        }
+        let steps_buf = crate::init_buffer(
+            &self.device,
+            "scrambler_steps",
+            &steps,
+            wgpu::BufferUsages::UNIFORM,
+        );
+        (steps_buf, stride as u32)
+    }
+
+    fn record(
+        &self,
+        bind_group: &wgpu::BindGroup,
+        stride: u32,
+        num_bits: u32,
+    ) -> wgpu::CommandEncoder {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -238,18 +257,14 @@ impl GpuScramblerViterbi {
             });
             pass.set_pipeline(&self.step_pipeline);
             for t in 0..num_bits {
-                pass.set_bind_group(0, &bind_group, &[t * stride as u32]);
+                pass.set_bind_group(0, bind_group, &[t * stride]);
                 pass.dispatch_workgroups(NUM_STATES / WORKGROUP, 1, 1);
             }
             pass.set_pipeline(&self.traceback_pipeline);
-            pass.set_bind_group(0, &bind_group, &[0]);
+            pass.set_bind_group(0, bind_group, &[0]);
             pass.dispatch_workgroups(1, 1, 1);
         }
-        let words: Vec<u32> = crate::read_back(&self.device, &self.queue, encoder, &output_buf);
-
-        Ok((0..num_bits as usize)
-            .map(|t| (words[t / 32] >> (t % 32)) & 1 != 0)
-            .collect())
+        encoder
     }
 }
 
