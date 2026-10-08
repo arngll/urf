@@ -89,6 +89,23 @@ impl Callsign {
         Ok(Self(bytes))
     }
 
+    pub fn from_ascii(ascii: &[u8]) -> Result<Self, Error> {
+        let mut bytes = [0u8; 6];
+        if ascii.is_empty() {
+            return Err(Error::Empty);
+        }
+        if ascii.len() > bytes.len() {
+            return Err(Error::TooLong(String::from_utf8_lossy(ascii).into_owned()));
+        }
+        for (slot, &byte) in bytes.iter_mut().zip(ascii) {
+            if !byte.is_ascii_alphanumeric() {
+                return Err(Error::InvalidChar(char::from(byte)));
+            }
+            *slot = byte.to_ascii_uppercase();
+        }
+        Ok(Self(bytes))
+    }
+
     /// Return the callsign as a string slice.
     pub fn as_str(&self) -> &str {
         std::str::from_utf8(self.as_bytes()).unwrap_or_default()

@@ -53,8 +53,7 @@ pub(crate) fn subfield<'a, E: wire::Error<'a, DecodeError>>(
         *slot = if ch == b' ' { 0 } else { ch };
     }
     let len = call.iter().position(|&b| b == 0).unwrap_or(call.len());
-    let text = std::str::from_utf8(&call[..len]).unwrap_or_default();
-    let Ok(call) = Callsign::new(text) else {
+    let Ok(call) = Callsign::from_ascii(&call[..len]) else {
         let error = DecodeError::Callsign(callsign::Error::Empty);
         return Err(E::from_external_error(input, error));
     };
