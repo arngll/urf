@@ -134,7 +134,7 @@ fn kdl_string_list(doc: &KdlDocument, key: &str) -> Result<Vec<String>, ConfigEr
     dash_items(doc, key)
         .map(|n| {
             let value = n.get(0).ok_or_else(|| invalid(key, "", "expected a value"))?;
-            Ok(string_of(key, value)?)
+            string_of(key, value).map_err(ConfigError::from)
         })
         .collect()
 }
@@ -157,7 +157,11 @@ fn node_u16_args(node: &KdlNode, key: &str) -> Result<Vec<u16>, ConfigError> {
     node.entries()
         .iter()
         .filter(|e| e.name().is_none())
-        .map(|e| Ok(integer_of(key, e.value()).and_then(|n| ranged(key, n, 0, u16::MAX.into()))?))
+        .map(|e| {
+            integer_of(key, e.value())
+                .and_then(|n| ranged(key, n, 0, u16::MAX.into()))
+                .map_err(ConfigError::from)
+        })
         .collect()
 }
 
@@ -186,13 +190,19 @@ fn parse_station_stanza(doc: &KdlDocument) -> Result<config::StationConfig, Conf
         password_hash: parse_password_hash(doc)?,
         ..config::StationConfig::new(parse_station_id(doc)?)
     };
+    override_station_fields(doc, &mut cfg)?;
+    Ok(cfg)
+}
+
+fn override_station_fields(
+    doc: &KdlDocument,
+    cfg: &mut config::StationConfig,
+) -> Result<(), ConfigError> {
     cfg.ctext = kdl_str(doc, "ctext")?.filter(|text| !text.is_empty());
     set_str!(doc, cfg, info);
     set_str!(doc, cfg, locator);
-    if let Some(hold) = kdl_duration(doc, "max_data_wait")? {
-        cfg.max_data_wait = hold;
-    }
-    Ok(cfg)
+    cfg.max_data_wait = kdl_duration(doc, "max_data_wait")?.unwrap_or(cfg.max_data_wait);
+    Ok(())
 }
 
 fn parse_station_id(doc: &KdlDocument) -> Result<station::Id, ConfigError> {
@@ -300,7 +310,9 @@ fn positional_values<'a>(doc: &'a KdlDocument, key: &str) -> impl Iterator<Item 
 }
 
 fn positional_strings(doc: &KdlDocument, key: &str) -> Result<Vec<String>, ConfigError> {
-    positional_values(doc, key).map(|value| Ok(string_of(key, value)?)).collect()
+    positional_values(doc, key)
+        .map(|value| string_of(key, value).map_err(ConfigError::from))
+        .collect()
 }
 
 fn parse_position(doc: &KdlDocument) -> Result<Option<config::Position>, ConfigError> {
@@ -724,45 +736,47 @@ fn parse_heard(doc: &KdlDocument) -> Result<config::services::HeardConfig, Confi
 }
 
 fn parse_beacons(doc: &KdlDocument) -> Result<Vec<config::services::BeaconConfig>, ConfigError> {
-    let mut beacons = Vec::new();
-    for node in nodes_named(doc, "beacon") {
-        let text = node
-            .get(0)
-            .and_then(KdlValue::as_string)
-            .ok_or_else(|| ConfigError::Missing("beacon text".into()))?
-            .to_owned();
-        let named = |key: &str| node.get(key).and_then(|v| v.as_string()).map(str::to_owned);
-        let call = |key: &str| -> Result<Option<station::Id>, ConfigError> {
-            named(key)
-                .map(|s| {
-                    station::Id::parse(&s)
-                        .map_err(|e| invalid(&format!("beacon {key}"), s, e.to_string()))
-                })
-                .transpose()
-        };
-        let to = call("to")?.ok_or_else(|| ConfigError::Missing("beacon to".into()))?;
-        let via = match named("via") {
-            Some(path) => station_list("beacon via", &path)?,
-            None => Vec::new(),
-        };
-        let ports = match named("port") {
-            Some(named) => comma_list(&named).map(crate::types::port::Name::from).collect(),
-            None => Vec::new(),
-        };
-        let every = named("every")
-            .ok_or_else(|| ConfigError::Missing("beacon every".into()))
-            .and_then(|s| Ok(duration_of("beacon every", &s)?))?;
-        beacons.push(config::services::BeaconConfig {
-            name: named("name").unwrap_or_else(|| to.to_string()),
-            from: call("from")?,
-            to,
-            via,
-            ports,
-            every,
-            text,
-        });
-    }
-    Ok(beacons)
+    nodes_named(doc, "beacon").map(parse_beacon).collect()
+}
+
+fn parse_beacon(node: &KdlNode) -> Result<config::services::BeaconConfig, ConfigError> {
+    let text = node
+        .get(0)
+        .and_then(KdlValue::as_string)
+        .ok_or_else(|| ConfigError::Missing("beacon text".into()))?
+        .to_owned();
+    let to = beacon_station(node, "to")?.ok_or_else(|| ConfigError::Missing("beacon to".into()))?;
+    let via = beacon_property(node, "via")
+        .map(|path| station_list("beacon via", &path))
+        .transpose()?
+        .unwrap_or_default();
+    let ports = beacon_property(node, "port")
+        .map(|named| comma_list(&named).map(crate::types::port::Name::from).collect())
+        .unwrap_or_default();
+    let every = beacon_property(node, "every")
+        .ok_or_else(|| ConfigError::Missing("beacon every".into()))
+        .and_then(|s| duration_of("beacon every", &s).map_err(ConfigError::from))?;
+    Ok(config::services::BeaconConfig {
+        name: beacon_property(node, "name").unwrap_or_else(|| to.to_string()),
+        from: beacon_station(node, "from")?,
+        to,
+        via,
+        ports,
+        every,
+        text,
+    })
+}
+
+fn beacon_property(node: &KdlNode, key: &str) -> Option<String> {
+    node.get(key).and_then(|v| v.as_string()).map(str::to_owned)
+}
+
+fn beacon_station(node: &KdlNode, key: &str) -> Result<Option<station::Id>, ConfigError> {
+    beacon_property(node, key)
+        .map(|s| {
+            station::Id::parse(&s).map_err(|e| invalid(&format!("beacon {key}"), s, e.to_string()))
+        })
+        .transpose()
 }
 
 /// Parse an `address tcp "host" port` node into a [`TcpBinding`].
