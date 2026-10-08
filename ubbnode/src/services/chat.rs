@@ -445,21 +445,7 @@ impl LinkTask {
                     self.session(circuit, Command::LinkAnswered { link_id: self.link_id }).await
                 }
                 // -- Connect phase --
-                None => match self.dial().await {
-                    Dialed::Up(circuit) => {
-                        self.session(circuit, Command::LinkTaskUp { link_id: self.link_id }).await
-                    }
-                    Dialed::Answered(circuit) => Ended::Replaced(circuit),
-                    Dialed::Failed => {
-                        let _ = self
-                            .cmd_tx
-                            .send(Command::LinkConnectFailed { link_id: self.link_id })
-                            .await;
-                        Ended::Dropped
-                    }
-                    Dialed::Refrained => Ended::Dropped,
-                    Dialed::Stopped => Ended::Stopped,
-                },
+                None => self.connect().await,
             };
             if self.linked_at.take().is_some_and(|at| at.elapsed() >= STAYED_UP) {
                 self.looped.reset();
@@ -477,6 +463,22 @@ impl LinkTask {
             if self.cancel.is_cancelled() {
                 break;
             }
+        }
+    }
+
+    async fn connect(&mut self) -> Ended {
+        match self.dial().await {
+            Dialed::Up(circuit) => {
+                self.session(circuit, Command::LinkTaskUp { link_id: self.link_id }).await
+            }
+            Dialed::Answered(circuit) => Ended::Replaced(circuit),
+            Dialed::Failed => {
+                let _ =
+                    self.cmd_tx.send(Command::LinkConnectFailed { link_id: self.link_id }).await;
+                Ended::Dropped
+            }
+            Dialed::Refrained => Ended::Dropped,
+            Dialed::Stopped => Ended::Stopped,
         }
     }
 
