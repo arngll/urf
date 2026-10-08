@@ -54,11 +54,10 @@ trap 'rm -rf "$scratch"' EXIT HUP INT TERM
 
 # The fuzz crates: every fuzz/ whose manifest says cargo-fuzz, named by
 # the directory holding it.
-find . \( -name target -o -name .git -o -name .jj \) -prune -o \
-  -path '*/fuzz/Cargo.toml' -print | sort | while read -r manifest; do
+{ jj file list 2>/dev/null || git ls-files --cached --others --exclude-standard; } |
+  grep '/fuzz/Cargo\.toml$' | sort | while read -r manifest; do
   grep -q '^cargo-fuzz *= *true' "$manifest" || continue
-  crate=${manifest%/fuzz/Cargo.toml}
-  echo "${crate#./}"
+  echo "${manifest%/fuzz/Cargo.toml}"
 done >"$scratch/crates" || exit 1
 if [ -n "$only" ]; then
   for crate in $only; do
