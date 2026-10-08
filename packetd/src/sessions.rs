@@ -1124,15 +1124,7 @@ impl Packet for Service {
         let mut requests = request.into_inner();
 
         // The first message names the listener to take a call from.
-        let first = requests
-            .next()
-            .await
-            .transpose()?
-            .and_then(|m| m.message)
-            .ok_or_else(|| Status::invalid_argument("accept sent no Take"))?;
-        let packet_api::inbound::Message::Take(take) = first else {
-            return Err(Status::invalid_argument("accept must begin with a Take"));
-        };
+        let take = packetd::listen::take(&mut requests).await?;
 
         let calls = {
             let table = self.lock_listeners();
@@ -1162,13 +1154,7 @@ impl Packet for Service {
             }
             over = requests.next() => {
                 debug!(listener = take.listener, "accept given up before a call came");
-                return Err(match over {
-                    Some(Ok(_)) => {
-                        Status::failed_precondition("nothing may be sent before Established")
-                    }
-                    Some(Err(status)) => status,
-                    None => Status::cancelled("accept given up"),
-                });
+                return Err(packetd::listen::given_up(over));
             }
         };
 

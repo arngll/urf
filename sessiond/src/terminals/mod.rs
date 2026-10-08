@@ -346,15 +346,7 @@ impl Packet for Service {
     ) -> Result<Response<Answered>, Status> {
         let owner = connection_of(&request).map_err(|status| *status)?;
         let mut requests = request.into_inner();
-        let first = requests
-            .next()
-            .await
-            .transpose()?
-            .and_then(|m| m.message)
-            .ok_or_else(|| Status::invalid_argument("accept sent no Take"))?;
-        let inbound::Message::Take(take) = first else {
-            return Err(Status::invalid_argument("accept must begin with a Take"));
-        };
+        let take = urf::listen::take(&mut requests).await?;
         let offers = match self.listeners().get(&take.listener) {
             Some(listener) if listener.owner == owner => listener.offers.clone(),
             _ => {
@@ -368,13 +360,7 @@ impl Packet for Service {
             offer = offers.recv() => {
                 offer.map_err(|_| Status::unavailable("listener closed"))?
             }
-            over = requests.next() => {
-                return Err(match over {
-                    Some(Ok(_)) => Status::failed_precondition("nothing may be sent before Established"),
-                    Some(Err(status)) => status,
-                    None => Status::cancelled("accept given up"),
-                });
-            }
+            over = requests.next() => return Err(urf::listen::given_up(over)),
         };
 
         let circuit_id = self.admit(Live {

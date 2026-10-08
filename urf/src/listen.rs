@@ -134,6 +134,33 @@ pub fn connection_of<T>(request: &tonic::Request<T>) -> Result<Connection, tonic
         .ok_or_else(|| tonic::Status::internal("a request from no connection"))
 }
 
+#[cfg(feature = "packet-api")]
+#[allow(clippy::result_large_err)]
+pub async fn take<S>(requests: &mut S) -> Result<packet_api::Take, tonic::Status>
+where
+    S: Stream<Item = Result<packet_api::Inbound, tonic::Status>> + Unpin,
+{
+    let first = requests
+        .next()
+        .await
+        .transpose()?
+        .and_then(|m| m.message)
+        .ok_or_else(|| tonic::Status::invalid_argument("accept sent no Take"))?;
+    let packet_api::inbound::Message::Take(take) = first else {
+        return Err(tonic::Status::invalid_argument("accept must begin with a Take"));
+    };
+    Ok(take)
+}
+
+#[cfg(feature = "packet-api")]
+pub fn given_up(over: Option<Result<packet_api::Inbound, tonic::Status>>) -> tonic::Status {
+    match over {
+        Some(Ok(_)) => tonic::Status::failed_precondition("nothing may be sent before Established"),
+        Some(Err(status)) => status,
+        None => tonic::Status::cancelled("accept given up"),
+    }
+}
+
 /// A connection accepted where a service is served, of whichever
 /// kind the listener was.
 pub struct Socket {
