@@ -240,65 +240,99 @@ where
             received = circuit.recv() => Got::Received(received),
             event = telnet.reader.next() => Got::Event(event),
         };
-        match got {
-            Got::Received(Ok(Received::Data(data))) => {
-                if telnet.write_raw(&data).await.is_err() {
-                    hang_up(&circuit, broke);
-                    return;
-                }
+        let bridged = match got {
+            Got::Received(received) => deliver(&mut telnet, received).await,
+            Got::Event(event) => relay(&mut telnet, &circuit, event).await,
+        };
+        match bridged {
+            Ok(()) => {}
+            Err(Ended::Broken) => {
+                hang_up(&circuit, broke);
+                return;
             }
-            Got::Received(Ok(Received::Terminal(Terminal::Binary(binary)))) => {
-                if telnet.set_binary(binary).await.is_err() {
-                    hang_up(&circuit, broke);
-                    return;
-                }
-            }
-            Got::Received(Ok(
-                Received::Reset(_) | Received::Lost(_) | Received::Terminal(Terminal::LocalEcho(_)),
-            )) => {}
-            Got::Received(Ok(Received::Closed(_)) | Err(_)) => return,
-            Got::Event(event) => {
-                let Some(Ok(event)) = event else {
-                    hang_up(&circuit, broke);
-                    return;
-                };
-                let after = match event {
-                    TelnetEvent::Character(ch) => {
-                        let mut batch = vec![ch];
-                        let mut after = None;
-                        loop {
-                            match telnet.reader.next().now_or_never() {
-                                Some(Some(Ok(TelnetEvent::Character(ch)))) => batch.push(ch),
-                                Some(Some(Ok(other))) => {
-                                    after = Some(other);
-                                    break;
-                                }
-                                _ => break,
-                            }
-                        }
-                        if circuit.send(Bytes::from(batch)).await.is_err() {
-                            return;
-                        }
-                        after
-                    }
-                    other => Some(other),
-                };
-                if let Some(other) = after {
-                    let echoed = telnet.echo;
-                    if telnet.answer(&other).await.is_err() {
-                        hang_up(&circuit, broke);
-                        return;
-                    }
-                    if telnet.echo != echoed {
-                        let local_echo = Terminal::LocalEcho(!telnet.echo);
-                        if circuit.sender().set_terminal(local_echo).await.is_err() {
-                            return;
-                        }
-                    }
-                }
-            }
+            Err(Ended::Closed) => return,
         }
     }
+}
+
+enum Ended {
+    Broken,
+    Closed,
+}
+
+async fn deliver<S>(
+    telnet: &mut TelnetStream<S>,
+    received: Result<Received, urf::circuit::Error>,
+) -> Result<(), Ended>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    match received {
+        Ok(Received::Data(data)) => telnet.write_raw(&data).await.map_err(|_| Ended::Broken),
+        Ok(Received::Terminal(Terminal::Binary(binary))) => {
+            telnet.set_binary(binary).await.map_err(|_| Ended::Broken)
+        }
+        Ok(Received::Reset(_) | Received::Lost(_) | Received::Terminal(Terminal::LocalEcho(_))) => {
+            Ok(())
+        }
+        Ok(Received::Closed(_)) | Err(_) => Err(Ended::Closed),
+    }
+}
+
+async fn relay<S>(
+    telnet: &mut TelnetStream<S>,
+    circuit: &Circuit,
+    event: Option<Result<TelnetEvent, nectar::error::TelnetError>>,
+) -> Result<(), Ended>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let Some(Ok(event)) = event else {
+        return Err(Ended::Broken);
+    };
+    let after = match event {
+        TelnetEvent::Character(ch) => {
+            let (batch, after) = typed(telnet, ch);
+            circuit.send(Bytes::from(batch)).await.map_err(|_| Ended::Closed)?;
+            after
+        }
+        other => Some(other),
+    };
+    match after {
+        Some(other) => answer(telnet, circuit, &other).await,
+        None => Ok(()),
+    }
+}
+
+fn typed<S>(telnet: &mut TelnetStream<S>, first: u8) -> (Vec<u8>, Option<TelnetEvent>)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut batch = vec![first];
+    loop {
+        match telnet.reader.next().now_or_never() {
+            Some(Some(Ok(TelnetEvent::Character(ch)))) => batch.push(ch),
+            Some(Some(Ok(other))) => return (batch, Some(other)),
+            _ => return (batch, None),
+        }
+    }
+}
+
+async fn answer<S>(
+    telnet: &mut TelnetStream<S>,
+    circuit: &Circuit,
+    event: &TelnetEvent,
+) -> Result<(), Ended>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let echoed = telnet.echo;
+    telnet.answer(event).await.map_err(|_| Ended::Broken)?;
+    if telnet.echo != echoed {
+        let local_echo = Terminal::LocalEcho(!telnet.echo);
+        circuit.sender().set_terminal(local_echo).await.map_err(|_| Ended::Closed)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
