@@ -331,6 +331,12 @@ impl Inner {
             .collect()
     }
 
+    fn calls(&self, connection: Connection, listener: u64) -> Option<listener::Calls> {
+        self.lock_listeners()
+            .get(&(connection, listener))
+            .map(|entry| entry.calls.clone())
+    }
+
     fn lock_listeners(
         &self,
     ) -> std::sync::MutexGuard<'_, BTreeMap<(Connection, u64), ListenerEntry>> {
@@ -1126,17 +1132,11 @@ impl Packet for Service {
         // The first message names the listener to take a call from.
         let take = packetd::listen::take(&mut requests).await?;
 
-        let calls = {
-            let table = self.lock_listeners();
-            match table.get(&(connection, take.listener)) {
-                Some(entry) => entry.calls.clone(),
-                None => {
-                    return Ok(refused(
-                        FailureReason::NoSuchListener,
-                        format!("no such listener: {}", take.listener),
-                    ));
-                }
-            }
+        let Some(calls) = self.calls(connection, take.listener) else {
+            return Ok(refused(
+                FailureReason::NoSuchListener,
+                format!("no such listener: {}", take.listener),
+            ));
         };
 
         debug!(listener = take.listener, "waiting for a caller");
@@ -1158,36 +1158,9 @@ impl Packet for Service {
             }
         };
 
-        // Every call came over a link, so every one of them names the
-        // port it arrived on; the client is told which.
-        let port = Some(call.arrived_on());
-        let listener::Taken {
-            protocol,
-            remote,
-            local,
-            user,
-            session,
-        } = call.taken();
-        let ends = Ends {
-            protocol,
-            remote,
-            local,
-            user,
-            port,
-        };
+        let (ends, session) = answered(call);
         let (mut reader, writer) = session.split();
-
-        // The link is already up -- a call is offered only once it is
-        // -- so consume the Connected it sent us and report the
-        // addresses the client needs.
-        match reader.recv().await {
-            Some(Received::Connected) => {}
-            Some(other) => {
-                warn!(?other, "accepted a call that was already over");
-                return Err(Status::unavailable("the caller is already gone"));
-            }
-            None => return Err(Status::unavailable("the caller is already gone")),
-        }
+        already_up(&mut reader).await?;
         Ok(self.establish(ends, true, reader, writer, inbound_data(requests)))
     }
 
@@ -1711,6 +1684,41 @@ fn port_named(switch: &switch::Handle, name: &str) -> Result<port::Id, Status> {
 enum FromClient {
     Data(Bytes),
     Done,
+}
+
+fn answered(call: listener::Incoming) -> (Ends, session::Session) {
+    // Every call came over a link, so every one of them names the
+    // port it arrived on; the client is told which.
+    let port = Some(call.arrived_on());
+    let listener::Taken {
+        protocol,
+        remote,
+        local,
+        user,
+        session,
+    } = call.taken();
+    let ends = Ends {
+        protocol,
+        remote,
+        local,
+        user,
+        port,
+    };
+    (ends, session)
+}
+
+// The link is already up -- a call is offered only once it is
+// -- so consume the Connected it sent us and report the
+// addresses the client needs.
+async fn already_up(reader: &mut session::Reader) -> Result<(), Status> {
+    match reader.recv().await {
+        Some(Received::Connected) => Ok(()),
+        Some(other) => {
+            warn!(?other, "accepted a call that was already over");
+            Err(Status::unavailable("the caller is already gone"))
+        }
+        None => Err(Status::unavailable("the caller is already gone")),
+    }
 }
 
 /// The data messages of an accept stream, and the client's Disconnect
