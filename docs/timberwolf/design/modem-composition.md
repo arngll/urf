@@ -28,6 +28,14 @@ eight chains recovered frames the earlier paths, which had neither,
 missed (timberwolf-z1r.96). The six production paths were chosen from
 candidates over those knobs so that each path decodes at least its
 earlier count on every decode-gate track and their union the most frames.
+Their DPLL phase corrections, 0.095, 0.10, 0.05, 0.05, 0.325 and 0.17,
+were then searched jointly, each from 0.01 to 0.6 in steps of 0.005, for
+the largest union over the decode-gate AFSK tracks with no wrong frame and
+no track's union lower. Within 0.05 to 0.35, where the DPLL's timing
+property holds, the union rose from 2936 to 2937 frames and no path lost a
+frame on any track; corrections above 0.35 added none. Two paths at 0.01 to
+0.03 reach 2941, but a loop that slow loses lock within the 0.75% rate
+error the property allows (timberwolf-z1r.57).
 PSK evaluates four fixed quadrant hypotheses with independent persistent
 FEC and frame state, and for O-QPSK the same four with their rails re-paired
 one rail back. It includes DSSS chip acquisition and the byte decoder

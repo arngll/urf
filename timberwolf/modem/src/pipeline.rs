@@ -61,12 +61,12 @@ pub fn afsk_diversity_specs(sample_rate: f32) -> Vec<PathSpec> {
         ..flat.clone()
     };
     vec![
-        diversity_path(&flat, rate, 1.0, (1200, 2200), false, 0.10),
+        diversity_path(&flat, rate, 1.0, (1200, 2200), false, 0.095),
         diversity_path(&flat, rate, 1.0, (1200, 2200), true, 0.10),
         diversity_path(&flat, rate, 1.0, (1600, 1800), true, 0.05),
         diversity_path(&flat, rate, 1.5, (1300, 2100), true, 0.05),
-        diversity_path(&flat, rate, 1.25, (1200, 2200), false, 0.35),
-        diversity_path(&deemph, rate, 1.0, (1600, 1800), true, 0.15),
+        diversity_path(&flat, rate, 1.25, (1200, 2200), false, 0.325),
+        diversity_path(&deemph, rate, 1.0, (1600, 1800), true, 0.17),
     ]
 }
 
