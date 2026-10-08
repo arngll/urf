@@ -322,7 +322,9 @@ mod tests {
     fn every_diversity_path_decodes_a_clean_frame_at_each_sample_rate() {
         let frame: Vec<u8> =
             b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0clean frame".to_vec();
-        for rate in [7200.0, 9600.0, 11025.0, 12000.0, 22050.0, 24000.0, 44100.0, 48000.0] {
+        for rate in [
+            7200.0, 9600.0, 11025.0, 12000.0, 22050.0, 24000.0, 44100.0, 48000.0,
+        ] {
             let mut buf = [0u8; 256];
             let len = twl2::hdlc_encode::hdlc_encode_bits(&frame, &mut buf).unwrap();
             let bits: Vec<bool> =

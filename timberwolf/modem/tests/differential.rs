@@ -38,6 +38,37 @@ fn frames() -> Vec<Vec<u8>> {
 /// a 50 ms preamble, the keyings back to back, after `lead` samples of
 /// silence, the carrier `offset_hz` off and turned `phase` degrees.
 fn decoded(modulation: Modulation, offset_hz: f32, phase: f32, lead: usize) -> Vec<Vec<u8>> {
+    let sent = keyings(modulation, std::time::Duration::from_millis(50), 0);
+    let turn = std::f32::consts::TAU * offset_hz / SAMPLE_RATE;
+    let received: Vec<Iq> =
+        std::iter::repeat_n(Iq::default(), lead)
+            .chain(sent.into_iter().enumerate().map(|(n, sample)| {
+                sample * Iq::from_polar(1.0, phase.to_radians() + turn * n as f32)
+            }))
+            .collect();
+    receive(modulation, &received)
+}
+
+fn keyings(modulation: Modulation, tx_delay: std::time::Duration, gap: usize) -> Vec<Iq> {
+    let mut tx = Tx::new(modulation, SAMPLE_RATE);
+    frames()
+        .into_iter()
+        .flat_map(|frame| {
+            let bits = framing::burst(
+                &framing::preamble(FRAMING, modulation, Some(tx_delay)),
+                &[framing::frame(&frame, FRAMING).unwrap()],
+                &framing::tail(FRAMING, modulation, None),
+            );
+            let samples = match tx.burst(&bits, FRAMING) {
+                Signal::Iq(samples) => samples,
+                Signal::Real(_) => unreachable!("PSK transmits IQ"),
+            };
+            std::iter::repeat_n(Iq::default(), gap).chain(samples)
+        })
+        .collect()
+}
+
+fn receive(modulation: Modulation, received: &[Iq]) -> Vec<Vec<u8>> {
     let Modulation::Differential {
         map,
         symbol_rate,
@@ -46,29 +77,6 @@ fn decoded(modulation: Modulation, offset_hz: f32, phase: f32, lead: usize) -> V
     else {
         unreachable!("a differential modulation")
     };
-    let delay = Some(std::time::Duration::from_millis(50));
-    let mut tx = Tx::new(modulation, SAMPLE_RATE);
-    let sent: Vec<Iq> = frames()
-        .into_iter()
-        .flat_map(|frame| {
-            let bits = framing::burst(
-                &framing::preamble(FRAMING, modulation, delay),
-                &[framing::frame(&frame, FRAMING).unwrap()],
-                &framing::tail(FRAMING, modulation, None),
-            );
-            match tx.burst(&bits, FRAMING) {
-                Signal::Iq(samples) => samples,
-                Signal::Real(_) => unreachable!("PSK transmits IQ"),
-            }
-        })
-        .collect();
-    let turn = std::f32::consts::TAU * offset_hz / SAMPLE_RATE;
-    let received: Vec<Iq> =
-        std::iter::repeat_n(Iq::default(), lead)
-            .chain(sent.into_iter().enumerate().map(|(n, sample)| {
-                sample * Iq::from_polar(1.0, phase.to_radians() + turn * n as f32)
-            }))
-            .collect();
     let mut rx = Differential::new(map, symbol_rate, SAMPLE_RATE, rrc_alpha, &[FRAMING]);
     let mut decoded: Vec<Vec<u8>> = received
         .chunks(1024)
@@ -81,6 +89,16 @@ fn decoded(modulation: Modulation, offset_hz: f32, phase: f32, lead: usize) -> V
     decoded.sort();
     decoded.dedup();
     decoded
+}
+
+fn lost_to_short_preambles_apart(
+    modulation: Modulation,
+    tx_delay: std::time::Duration,
+    samples_per_symbol: usize,
+) -> Vec<usize> {
+    (0..3 * samples_per_symbol)
+        .filter(|&gap| receive(modulation, &keyings(modulation, tx_delay, gap)) != frames())
+        .collect()
 }
 
 /// The (offset, phase, lead) of every carrier offset of `offsets`, phase
@@ -119,4 +137,20 @@ const QPSK: Modulation = Modulation::Differential {
 #[test]
 fn qpsk_3600_decodes_every_frame_from_any_carrier_phase_offset_and_start() {
     assert_eq!(losses(QPSK, &[-25.0, 0.0, 25.0], 4), Vec::new());
+}
+
+#[test]
+fn bpsk_1200_decodes_keyings_without_tx_delay_a_fraction_of_a_symbol_apart() {
+    assert_eq!(
+        lost_to_short_preambles_apart(BPSK, std::time::Duration::ZERO, 6),
+        Vec::<usize>::new()
+    );
+}
+
+#[test]
+fn qpsk_3600_decodes_keyings_with_5_ms_tx_delay_a_fraction_of_a_symbol_apart() {
+    assert_eq!(
+        lost_to_short_preambles_apart(QPSK, std::time::Duration::from_millis(5), 4),
+        Vec::<usize>::new()
+    );
 }
