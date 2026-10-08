@@ -1591,6 +1591,13 @@ that heard it (`SentByTheHearingPort`).  A configuration for each rule
 seeds a switch without it, and TLC finds it broken.  The switch's
 routing tests check the same rules over every path of one or two hops,
 and each padded to eight digipeaters (`routing_properties_of_n_n_aliases`).
+`digipeat_preempt.cfg` checks preemption: only when the port preempts and
+would pass the frame (`PreemptsOnlyWhenItMay`), before any n-N alias
+(`PreemptsBeforeAnAlias`), never on an n-N alias of ours
+(`NeverPreemptsAnNNAlias`), at the first hop of ours, marking or
+dropping the hops before it (`PreemptsTheFirstOfOurs`), and remembered
+as a passed frame is (`RemembersWhatItPreempts`), each with a seeded
+configuration TLC finds broken.
 
 #### `arngll::frame`
 
