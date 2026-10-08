@@ -1298,6 +1298,16 @@ fn poll_i_frame(ns: u8, nr: u8, data: &[u8]) -> Frame {
     frame
 }
 
+fn one_frame(conn: &mut Connected) -> Frame {
+    let frames = conn.take_frames();
+    assert_eq!(frames.len(), 1);
+    frames.into_iter().next().unwrap()
+}
+
+fn is_supervisory(frame: &Frame, kind: SupervisoryKind) -> bool {
+    matches!(frame.control, ControlField::S { kind: sent, .. } if sent == kind)
+}
+
 fn inbound_i_frame(ns: u8, nr: u8, data: &[u8]) -> Frame {
     Frame {
         path: Path::command(
@@ -1327,9 +1337,7 @@ fn connected_send_i_frame() {
         .unwrap();
 
     // I-frame: N(S)=0, N(R)=0, command, P=0
-    let frames = conn.take_frames();
-    assert_eq!(frames.len(), 1);
-    let frame = &frames[0];
+    let frame = one_frame(&mut conn);
     assert!(frame.path.dst.c_or_h); // command
     assert!(!frame.path.src.c_or_h);
     assert_eq!(
@@ -1441,9 +1449,7 @@ fn connected_receive_out_of_sequence() {
     let effects = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"skipped"));
 
     // REJ sent with N(R)=V(R)=0.
-    let frames = conn.take_frames();
-    assert_eq!(frames.len(), 1);
-    let frame = &frames[0];
+    let frame = one_frame(&mut conn);
     assert_eq!(
         frame.control,
         ControlField::S {
@@ -1659,9 +1665,7 @@ fn recv_window_out_of_order_buffered_rej() {
     // Frame buffered, not delivered (gap at 0).
     assert!(conn.windows.rx.take_next().is_none());
     // REJ sent.
-    let frames = conn.take_frames();
-    assert_eq!(frames.len(), 1);
-    let frame = &frames[0];
+    let frame = one_frame(&mut conn);
     assert_eq!(
         frame.control,
         ControlField::S {
@@ -1786,9 +1790,7 @@ fn recv_window_below_low_sends_rr() {
     let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"first"));
 
     // RR with our current low (== V(R) == 1).
-    let frames = conn.take_frames();
-    assert_eq!(frames.len(), 1);
-    let frame = &frames[0];
+    let frame = one_frame(&mut conn);
     assert_eq!(
         frame.control,
         ControlField::S {
@@ -1916,13 +1918,9 @@ fn recv_window_full_at_modulus_half_sends_rnr() {
 
     let frames = conn.take_frames();
     assert!(
-        frames.iter().all(|f| matches!(
-            f.control,
-            ControlField::S {
-                kind: SupervisoryKind::Rnr,
-                ..
-            }
-        )),
+        frames
+            .iter()
+            .all(|f| is_supervisory(f, SupervisoryKind::Rnr)),
         "expected RNRs, got {:?}",
         frames
             .iter()
@@ -1949,17 +1947,9 @@ fn recv_window_above_window_not_full_sends_rej() {
     // Peer jumped ahead — trigger REJ, not RxBusy.
     let effects = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"c"));
 
-    let frames = conn.take_frames();
-    assert_eq!(frames.len(), 1);
-    let frame = &frames[0];
+    let frame = one_frame(&mut conn);
     assert!(
-        matches!(
-            frame.control,
-            ControlField::S {
-                kind: SupervisoryKind::Rej,
-                ..
-            }
-        ),
+        is_supervisory(&frame, SupervisoryKind::Rej),
         "expected REJ for above-window frame, got {:?}",
         frame.control
     );
@@ -1993,17 +1983,9 @@ fn recv_window_above_window_not_full_sends_rej() {
     // ns=4: distance=4=modulus/2 → "below low" (stale), sends RR.
     // No duplicate REJ because this frame takes a different code path.
     let _effects2 = conn.on_i_frame(&ctx, &inbound_i_frame(4, 0, b"d"));
-    let frames2 = conn.take_frames();
-    assert_eq!(frames2.len(), 1);
-    let frame2 = &frames2[0];
+    let frame2 = one_frame(&mut conn);
     assert!(
-        matches!(
-            frame2.control,
-            ControlField::S {
-                kind: SupervisoryKind::Rr,
-                ..
-            }
-        ),
+        is_supervisory(&frame2, SupervisoryKind::Rr),
         "stale frame should get RR, got {:?}",
         frame2.control
     );
@@ -2055,9 +2037,7 @@ fn take_rx_data_clears_rx_busy_and_sends_rr() {
 
     // The RR names the three we have, which is what it named
     // before: what changed is that there is room again.
-    let frames = conn.take_frames();
-    assert_eq!(frames.len(), 1);
-    let frame = &frames[0];
+    let frame = one_frame(&mut conn);
     assert_eq!(
         frame.control,
         ControlField::S {
@@ -2093,9 +2073,7 @@ fn recv_window_srej_for_newly_revealed_gap() {
     // Frame 2 arrives — gap at 1.
     let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
 
-    let frames = conn.take_frames();
-    assert_eq!(frames.len(), 1);
-    let frame = &frames[0];
+    let frame = one_frame(&mut conn);
     assert_eq!(
         frame.control,
         ControlField::S {
@@ -2173,9 +2151,7 @@ fn recv_window_srej_large_gap_falls_back_to_rej() {
     // Frame 3 arrives with low=0 → gap of 3 (> half of 4) → REJ.
     let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"d"));
 
-    let frames = conn.take_frames();
-    assert_eq!(frames.len(), 1);
-    let frame = &frames[0];
+    let frame = one_frame(&mut conn);
     assert_eq!(
         frame.control,
         ControlField::S {
@@ -2199,9 +2175,7 @@ fn recv_window_srej_window4_gap_fill() {
 
     // Frame 2: gap at 1 → SREJ(1).
     let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
-    let frames = conn.take_frames();
-    assert_eq!(frames.len(), 1);
-    let frame = &frames[0];
+    let frame = one_frame(&mut conn);
     assert_eq!(
         frame.control,
         ControlField::S {
@@ -2225,9 +2199,7 @@ fn recv_window_srej_window4_large_gap_falls_back() {
 
     // Frame 3 arrives with low=0 → gap of 3 (> half of 4) → REJ.
     let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"d"));
-    let frames = conn.take_frames();
-    assert_eq!(frames.len(), 1);
-    let frame = &frames[0];
+    let frame = one_frame(&mut conn);
     assert_eq!(
         frame.control,
         ControlField::S {
@@ -2580,9 +2552,7 @@ fn connected_srej_retransmits_one() {
     let _effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Srej, 1, false));
 
     // Verify it's the right frame.
-    let frames = conn.take_frames();
-    assert_eq!(frames.len(), 1);
-    let frame = &frames[0];
+    let frame = one_frame(&mut conn);
     assert_eq!(&frame.info[..], b"one");
 }
 
@@ -3079,19 +3049,9 @@ fn a_sabm_on_a_mod_128_link_starts_it_over_at_mod_8_with_the_ports_parameters() 
 
 #[test]
 fn a_peers_sabm_at_our_modulus_is_the_link_and_another_modulus_is_refused() {
-    let mut ctx = LinkContext::new(
-        station::Id::try_from("NJ7P").unwrap(),
-        station::Id::try_from("N7LEM").unwrap(),
-        NegotiatedParams::defaults_at(Modulus::Mod128),
-        std::num::NonZeroU32::new(1200).unwrap(),
-    );
+    let mut ctx = ctx_with(NegotiatedParams::defaults_at(Modulus::Mod128));
     let awaiting = SabmeSent::new();
-    let sabme = Frame::command_u(
-        station::Id::try_from("NJ7P").unwrap(),
-        station::Id::try_from("N7LEM").unwrap(),
-        UnnumberedKind::Sabme,
-        Poll::Poll,
-    );
+    let sabme = inbound_u_frame(UnnumberedKind::Sabme, true);
 
     // Both called at once, at the same modulus: the request we
     // answer is the link, so our own is abandoned rather than
@@ -3119,12 +3079,7 @@ fn a_peers_sabm_at_our_modulus_is_the_link_and_another_modulus_is_refused() {
     // things: section 6.3.6.2 has both ends enter the disconnected
     // state and send DM, so our own request goes with it.
     let awaiting = SabmeSent::new();
-    let sabm = Frame::command_u(
-        station::Id::try_from("NJ7P").unwrap(),
-        station::Id::try_from("N7LEM").unwrap(),
-        UnnumberedKind::Sabm,
-        Poll::Poll,
-    );
+    let sabm = inbound_u_frame(UnnumberedKind::Sabm, true);
     let (Disconnected, effects) = awaiting.on_peer_other(&ctx, &sabm);
     let [answer] = &effects.transmit[..] else {
         panic!("an answer");
@@ -3310,6 +3265,12 @@ fn modulus_derived_from_seq() {
 // raw (pid, data, effects) for the session layer to interpret.
 // ================================================================
 
+fn compressed_no_layer3(data: &[u8]) -> Vec<u8> {
+    let mut plaintext = vec![super::super::Pid::NoLayer3.to_byte()];
+    plaintext.extend_from_slice(data);
+    super::super::compress::compress(&plaintext).expect("repetitive data should compress")
+}
+
 /// Build an inbound I-frame with a specific PID.
 fn inbound_i_frame_with_pid(ns: u8, nr: u8, pid: super::super::Pid, data: &[u8]) -> Frame {
     Frame {
@@ -3343,7 +3304,7 @@ fn inbound_i_frame_with_pid(ns: u8, nr: u8, pid: super::super::Pid, data: &[u8])
 // Derived from TLA+ model trace.
 fn tla_trace1_compressed_batch_delivery() {
     use super::super::Pid;
-    use super::super::compress::{self, CompressSession, DecompressResult};
+    use super::super::compress::{CompressSession, DecompressResult};
 
     let ctx = test_ctx();
     let mut conn = default_connected();
@@ -3351,14 +3312,10 @@ fn tla_trace1_compressed_batch_delivery() {
 
     // Prepare the compressed payload: original PID (0xF0) + data.
     let original_data = b"hello world hello world hello world";
-    let mut plaintext = vec![Pid::NoLayer3.to_byte()];
-    plaintext.extend_from_slice(original_data);
-    let compressed = compress::compress(&plaintext).expect("repetitive data should compress");
+    let compressed = compressed_no_layer3(original_data);
 
     // Split compressed data into two fragments.
-    let mid = compressed.len() / 2;
-    let frag0 = &compressed[..mid];
-    let frag1 = &compressed[mid..];
+    let (frag0, frag1) = compressed.split_at(compressed.len() / 2);
 
     // Peer sends CompressedMore (N(S)=0) then CompressedFinal (N(S)=1).
     let _ = conn.on_i_frame(
@@ -3396,16 +3353,14 @@ fn tla_trace1_compressed_batch_delivery() {
 // Derived from TLA+ model trace.
 fn tla_trace1b_single_frame_compressed() {
     use super::super::Pid;
-    use super::super::compress::{self, CompressSession, DecompressResult};
+    use super::super::compress::{CompressSession, DecompressResult};
 
     let ctx = test_ctx();
     let mut conn = default_connected();
     let mut cs = CompressSession::new(true, 256);
 
     let original_data = b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-    let mut plaintext = vec![Pid::NoLayer3.to_byte()];
-    plaintext.extend_from_slice(original_data);
-    let compressed = compress::compress(&plaintext).expect("repetitive data should compress");
+    let compressed = compressed_no_layer3(original_data);
 
     let _ = conn.on_i_frame(
         &ctx,
@@ -3604,7 +3559,7 @@ fn tla_trace4_disconnect_clears_compress_session() {
 // Derived in part from a TLA+ model trace.
 fn tla_trace5_gap_mid_batch_srej_recovery() {
     use super::super::Pid;
-    use super::super::compress::{self, CompressSession, DecompressResult};
+    use super::super::compress::{CompressSession, DecompressResult};
 
     let ctx = test_ctx();
     let mut conn = default_connected();
@@ -3612,13 +3567,9 @@ fn tla_trace5_gap_mid_batch_srej_recovery() {
 
     // Prepare compressed data — highly repetitive so zlib compresses.
     let original_data = b"ABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABC";
-    let mut plaintext = vec![Pid::NoLayer3.to_byte()];
-    plaintext.extend_from_slice(original_data);
-    let compressed = compress::compress(&plaintext).expect("repetitive data should compress");
+    let compressed = compressed_no_layer3(original_data);
 
-    let mid = compressed.len() / 2;
-    let frag0 = &compressed[..mid];
-    let frag1 = &compressed[mid..];
+    let (frag0, frag1) = compressed.split_at(compressed.len() / 2);
 
     // N(S)=0: CompressedMore (first fragment).
     let _ = conn.on_i_frame(
