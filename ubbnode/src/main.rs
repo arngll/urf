@@ -167,6 +167,18 @@ impl Wiring {
     }
 }
 
+fn open_stores(
+    sc: &station::Config,
+) -> anyhow::Result<(ubbnode::store::Stores, identity::store::Handle)> {
+    let identity_db = urf::store::db_path(sc, "identity.db")?;
+    let (stores, identities) = std::thread::scope(|scope| {
+        let identities = scope.spawn(|| identity::store::Handle::open(&identity_db));
+        let stores = ubbnode::store::open_stores(sc);
+        (stores, ubbnode::store::opened(identities))
+    });
+    Ok((stores?, identities?))
+}
+
 fn wire(sc: &Arc<station::Config>, cancel: &CancellationToken) -> anyhow::Result<Wiring> {
     let my_id = sc.station.id;
     let my_alias = sc.node_alias().cloned();
@@ -184,14 +196,8 @@ fn wire(sc: &Arc<station::Config>, cancel: &CancellationToken) -> anyhow::Result
         log::info!("Advertising {alias} as reaching {reaching} at quality {quality}");
     }
 
-    let identity_db = urf::store::db_path(sc, "identity.db")?;
-    let (stores, identities) = std::thread::scope(|scope| {
-        let identities = scope.spawn(|| urf::identity::store::Handle::open(&identity_db));
-        let stores = ubbnode::store::open_stores(sc);
-        (stores, ubbnode::store::opened(identities))
-    });
-    let ubbnode::store::Stores { profiles, wp, hadr, mheard, messages } = stores?;
-    let identities = identities?;
+    let (stores, identities) = open_stores(sc)?;
+    let ubbnode::store::Stores { profiles, wp, hadr, mheard, messages } = stores;
     if let Err(e) = ubbnode::store::profile::seed_station(
         &profiles,
         my_id.operator(),
