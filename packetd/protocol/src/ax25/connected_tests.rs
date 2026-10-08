@@ -683,56 +683,68 @@ fn apply_lifecycle_event(
     match state {
         LinkTestState::Disconnected(d) => LinkTestState::Disconnected(d),
 
-        LinkTestState::Connected(mut conn) => match event {
-            LifecycleEvent::T3Expired => {
-                let (tr, _effects) = conn.on_t3_expired(ctx);
-                LinkTestState::TimerRecovery(tr)
-            }
-            LifecycleEvent::PeerSabmReset => {
-                // SABM-while-connected: reset to fresh Connected.
-                let modulus = conn.modulus();
-                let ws = ctx.params.window_size.at(modulus);
-                let new_conn = Connected::initial(conn.reject_mode, ws);
-                peer.peer_vs = Seq::zero(modulus);
-                LinkTestState::Connected(new_conn)
-            }
-            _ => {
-                apply_connected_event(&mut conn, ctx, peer, event);
-                LinkTestState::Connected(conn)
-            }
-        },
+        LinkTestState::Connected(conn) => apply_connected_lifecycle(conn, ctx, peer, event),
 
-        LinkTestState::TimerRecovery(tr) => match event {
-            LifecycleEvent::T1Expired => match tr.on_t1_expired(ctx) {
-                Retry::Again(tr2, _effects) => LinkTestState::TimerRecovery(tr2),
-                Retry::GiveUp(disc, _effects) => LinkTestState::Disconnected(disc),
-            },
-            LifecycleEvent::FinalResponseRr(nr) => {
-                answer_enquiry(tr, ctx, SupervisoryKind::Rr, *nr)
-            }
-            LifecycleEvent::FinalResponseRnr(nr) => {
-                answer_enquiry(tr, ctx, SupervisoryKind::Rnr, *nr)
-            }
-            // I-frames and S-frames still accepted during TimerRecovery.
-            LifecycleEvent::PeerIFrame
-            | LifecycleEvent::SessionConsume
-            | LifecycleEvent::PeerRr(_)
-            | LifecycleEvent::PeerRnr(_)
-            | LifecycleEvent::PeerLosesFrame => {
-                let mut conn = tr.inner;
-                apply_connected_event(&mut conn, ctx, peer, event);
-                LinkTestState::TimerRecovery(TimerRecovery { inner: conn })
-            }
-            // SendData rejected in TimerRecovery, T3 ignored, XID ignored, reset works.
-            LifecycleEvent::PeerSabmReset => {
-                let modulus = tr.inner.modulus();
-                let ws = ctx.params.window_size.at(modulus);
-                let new_conn = Connected::initial(tr.inner.reject_mode, ws);
-                peer.peer_vs = Seq::zero(modulus);
-                LinkTestState::Connected(new_conn)
-            }
-            _ => LinkTestState::TimerRecovery(tr),
+        LinkTestState::TimerRecovery(tr) => apply_recovery_lifecycle(tr, ctx, peer, event),
+    }
+}
+
+fn reset_by_sabm(conn: &Connected, ctx: &LinkContext, peer: &mut PeerState) -> LinkTestState {
+    let modulus = conn.modulus();
+    let ws = ctx.params.window_size.at(modulus);
+    let new_conn = Connected::initial(conn.reject_mode, ws);
+    peer.peer_vs = Seq::zero(modulus);
+    LinkTestState::Connected(new_conn)
+}
+
+fn apply_connected_lifecycle(
+    mut conn: Connected,
+    ctx: &mut LinkContext,
+    peer: &mut PeerState,
+    event: &LifecycleEvent,
+) -> LinkTestState {
+    match event {
+        LifecycleEvent::T3Expired => {
+            let (tr, _effects) = conn.on_t3_expired(ctx);
+            LinkTestState::TimerRecovery(tr)
+        }
+        LifecycleEvent::PeerSabmReset => {
+            // SABM-while-connected: reset to fresh Connected.
+            reset_by_sabm(&conn, ctx, peer)
+        }
+        _ => {
+            apply_connected_event(&mut conn, ctx, peer, event);
+            LinkTestState::Connected(conn)
+        }
+    }
+}
+
+fn apply_recovery_lifecycle(
+    tr: TimerRecovery,
+    ctx: &mut LinkContext,
+    peer: &mut PeerState,
+    event: &LifecycleEvent,
+) -> LinkTestState {
+    match event {
+        LifecycleEvent::T1Expired => match tr.on_t1_expired(ctx) {
+            Retry::Again(tr2, _effects) => LinkTestState::TimerRecovery(tr2),
+            Retry::GiveUp(disc, _effects) => LinkTestState::Disconnected(disc),
         },
+        LifecycleEvent::FinalResponseRr(nr) => answer_enquiry(tr, ctx, SupervisoryKind::Rr, *nr),
+        LifecycleEvent::FinalResponseRnr(nr) => answer_enquiry(tr, ctx, SupervisoryKind::Rnr, *nr),
+        // I-frames and S-frames still accepted during TimerRecovery.
+        LifecycleEvent::PeerIFrame
+        | LifecycleEvent::SessionConsume
+        | LifecycleEvent::PeerRr(_)
+        | LifecycleEvent::PeerRnr(_)
+        | LifecycleEvent::PeerLosesFrame => {
+            let mut conn = tr.inner;
+            apply_connected_event(&mut conn, ctx, peer, event);
+            LinkTestState::TimerRecovery(TimerRecovery { inner: conn })
+        }
+        // SendData rejected in TimerRecovery, T3 ignored, XID ignored, reset works.
+        LifecycleEvent::PeerSabmReset => reset_by_sabm(&tr.inner, ctx, peer),
+        _ => LinkTestState::TimerRecovery(tr),
     }
 }
 
