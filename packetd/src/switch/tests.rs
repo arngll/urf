@@ -127,21 +127,7 @@ fn management_acts_on_each_command_through_the_links_it_is_given() {
     let key = |call: &str| (test_id(call), test_id("NJ7P"));
     for (call, port) in [("N7LEM", VHF), ("VK2DOT", UHF)] {
         let (_frame_tx, frames) = crossbeam_channel::bounded(1);
-        handle.request_new_link(Born {
-            key: key(call),
-            port,
-            inbox: Inbox {
-                frames,
-                attach: crossbeam_channel::never(),
-                control: crossbeam_channel::never(),
-            },
-            link_params: test_link_params(),
-            origin: Origin::Inbound {
-                via: vec![],
-                admitted: Admitted::TextService,
-            },
-            served: Served::Nobody,
-        });
+        handle.request_new_link(inbound_born(key(call), port, frames, Served::Nobody));
     }
     let management = Management::new(handle);
     let mut links = Recorded::default();
@@ -288,18 +274,42 @@ fn test_link_params() -> LinkParams {
     }
 }
 
-#[test]
-fn management_new_link_spawns_thread() {
-    let (handle, mgmt_rx, port_rxs) = test_handle(&["vhf"]);
-    let vhf_rx = &port_rxs[&VHF];
+fn inbound_born(
+    key: LinkKey,
+    port: port::Id,
+    frames: crossbeam_channel::Receiver<protocol::ax25::Addressed>,
+    served: Served,
+) -> Born {
+    Born {
+        key,
+        port,
+        inbox: Inbox {
+            frames,
+            attach: crossbeam_channel::never(),
+            control: crossbeam_channel::never(),
+        },
+        link_params: test_link_params(),
+        origin: Origin::Inbound {
+            via: vec![],
+            admitted: Admitted::TextService,
+        },
+        served,
+    }
+}
 
-    let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
-
-    // Create a placeholder link entry (as dispatch_to_link does).
+fn placeholder(
+    handle: &Handle,
+    key: LinkKey,
+) -> (
+    crossbeam_channel::Sender<protocol::ax25::Addressed>,
+    crossbeam_channel::Receiver<protocol::ax25::Addressed>,
+) {
     let (link_tx, link_rx) = crossbeam_channel::bounded(64);
     handle.insert_link(key, LinkEntry::new(VHF, link_tx.clone()).0);
+    (link_tx, link_rx)
+}
 
-    // Send a SABM into the link channel before the thread spawns.
+fn queue_sabm(link_tx: &crossbeam_channel::Sender<protocol::ax25::Addressed>) {
     let sabm = Frame::command_u(
         test_id("NJ7P"),
         test_id("N7LEM"),
@@ -309,6 +319,20 @@ fn management_new_link_spawns_thread() {
     link_tx
         .send(protocol::ax25::Addressed::parse(&sabm.encode()).unwrap())
         .unwrap();
+}
+
+#[test]
+fn management_new_link_spawns_thread() {
+    let (handle, mgmt_rx, port_rxs) = test_handle(&["vhf"]);
+    let vhf_rx = &port_rxs[&VHF];
+
+    let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+
+    // Create a placeholder link entry (as dispatch_to_link does).
+    let (link_tx, link_rx) = placeholder(&handle, key);
+
+    // Send a SABM into the link channel before the thread spawns.
+    queue_sabm(&link_tx);
 
     // Run management in a background thread.
     let mgmt_handle = handle.clone();
@@ -318,21 +342,7 @@ fn management_new_link_spawns_thread() {
 
     // Request link creation via typed method.
     let (attachment, _session) = session::attach();
-    handle.request_new_link(Born {
-        key,
-        port: VHF,
-        inbox: Inbox {
-            frames: link_rx,
-            attach: crossbeam_channel::never(),
-            control: crossbeam_channel::never(),
-        },
-        link_params: test_link_params(),
-        origin: Origin::Inbound {
-            via: vec![],
-            admitted: Admitted::TextService,
-        },
-        served: Served::Session(attachment),
-    });
+    handle.request_new_link(inbound_born(key, VHF, link_rx, Served::Session(attachment)));
 
     // The spawned link thread should process the SABM and emit UA
     // on the port channel.
@@ -376,21 +386,7 @@ fn handle_request_new_link_sends_command() {
     let (_link_tx, link_rx) = crossbeam_channel::bounded(64);
 
     let (attachment, _session) = session::attach();
-    handle.request_new_link(Born {
-        key,
-        port: VHF,
-        inbox: Inbox {
-            frames: link_rx,
-            attach: crossbeam_channel::never(),
-            control: crossbeam_channel::never(),
-        },
-        link_params: test_link_params(),
-        origin: Origin::Inbound {
-            via: vec![],
-            admitted: Admitted::TextService,
-        },
-        served: Served::Session(attachment),
-    });
+    handle.request_new_link(inbound_born(key, VHF, link_rx, Served::Session(attachment)));
 
     let cmd = mgmt_rx
         .try_recv()
@@ -594,19 +590,10 @@ fn shutdown_with_active_link_completes() {
     let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
 
     // Create a placeholder link entry (as dispatch_to_link does).
-    let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-    handle.insert_link(key, LinkEntry::new(VHF, link_tx.clone()).0);
+    let (link_tx, link_rx) = placeholder(&handle, key);
 
     // Send a SABM so the link thread has something to process.
-    let sabm = Frame::command_u(
-        test_id("NJ7P"),
-        test_id("N7LEM"),
-        protocol::ax25::frame::UnnumberedKind::Sabm,
-        protocol::ax25::Poll::Poll,
-    );
-    link_tx
-        .send(protocol::ax25::Addressed::parse(&sabm.encode()).unwrap())
-        .unwrap();
+    queue_sabm(&link_tx);
 
     // Run management in a background thread.
     let links = Arc::clone(&handle.shared.links);
@@ -617,21 +604,7 @@ fn shutdown_with_active_link_completes() {
 
     // Request link creation — spawns a real link thread.
     let (attachment, _session) = session::attach();
-    handle.request_new_link(Born {
-        key,
-        port: VHF,
-        inbox: Inbox {
-            frames: link_rx,
-            attach: crossbeam_channel::never(),
-            control: crossbeam_channel::never(),
-        },
-        link_params: test_link_params(),
-        origin: Origin::Inbound {
-            via: vec![],
-            admitted: Admitted::TextService,
-        },
-        served: Served::Session(attachment),
-    });
+    handle.request_new_link(inbound_born(key, VHF, link_rx, Served::Session(attachment)));
 
     // Wait for the link thread to respond with UA.
     let _ua = vhf_rx
@@ -1909,70 +1882,80 @@ fn test_two_port_handle(
 /// of ours was repeated and the frame is not for us.
 #[test]
 fn routing_properties_one_hop() {
-    use protocol::ax25::frame::UnnumberedKind;
-
     let (handle, _mgmt_rx, vhf_rx, uhf_rx) = test_two_port_handle("NJ7P", &["RELAY"], "VK3XX", &[]);
 
     let all_ids = ["NJ7P", "RELAY", "VK3XX", "OTHER"];
 
     for dst_name in &all_ids {
         for digi_name in &all_ids {
-            let dst = test_id(dst_name);
-            let digi = test_id(digi_name);
-
-            // Build a UI frame with one digipeater hop.
-            let frame = Frame::command_u(
-                dst,
-                test_id("N7LEM"),
-                UnnumberedKind::Ui,
-                protocol::ax25::Poll::NoPoll,
-            )
-            .with_digipeaters(&[digi]);
-            let raw = frame.encode();
-
-            // Drain channels before routing.
-            while vhf_rx.try_recv().is_ok() {}
-            while uhf_rx.try_recv().is_ok() {}
-
-            handle.route_frame(VHF, &raw);
-
-            let transmitted = vhf_rx.try_recv().is_ok() || uhf_rx.try_recv().is_ok();
-            let dst_is_ours = ["NJ7P", "RELAY", "VK3XX"].contains(dst_name);
-            let digi_is_ours = ["NJ7P", "RELAY", "VK3XX"].contains(digi_name);
-
-            // After routing a UI frame (not SABM), "delivered" means
-            // the switch called dispatch_to_link.  For UI frames to
-            // a known dst with complete path, a link would be created.
-            // We check the transmit/link properties instead.
-
-            if digi_is_ours {
-                // We consumed the hop.  Path is now complete (1 hop, marked).
-                if dst_is_ours {
-                    // RetransmittedExactly: dst=us + path_complete => no retransmit.
-                    assert!(
-                        !transmitted,
-                        "dst={dst_name} digi={digi_name}: should not retransmit \
-                             when dst is us and path complete"
-                    );
-                } else {
-                    // Digipeated for someone else: must retransmit.
-                    assert!(
-                        transmitted,
-                        "dst={dst_name} digi={digi_name}: should retransmit \
-                             digipeated frame not addressed to us"
-                    );
-                }
-            } else {
-                // Digi hop not ours.  No digipeat.
-                // Frame might still be "for us" if dst matches and path
-                // is already complete (h_bit starts false, so path not complete).
-                assert!(
-                    !transmitted,
-                    "dst={dst_name} digi={digi_name}: should not transmit \
-                         when digi hop is not ours"
-                );
-            }
+            check_one_hop(&handle, &vhf_rx, &uhf_rx, dst_name, digi_name);
         }
+    }
+}
+
+fn check_one_hop(
+    handle: &Handle,
+    vhf_rx: &crossbeam_channel::Receiver<Bytes>,
+    uhf_rx: &crossbeam_channel::Receiver<Bytes>,
+    dst_name: &str,
+    digi_name: &str,
+) {
+    use protocol::ax25::frame::UnnumberedKind;
+
+    let dst = test_id(dst_name);
+    let digi = test_id(digi_name);
+
+    // Build a UI frame with one digipeater hop.
+    let frame = Frame::command_u(
+        dst,
+        test_id("N7LEM"),
+        UnnumberedKind::Ui,
+        protocol::ax25::Poll::NoPoll,
+    )
+    .with_digipeaters(&[digi]);
+    let raw = frame.encode();
+
+    // Drain channels before routing.
+    while vhf_rx.try_recv().is_ok() {}
+    while uhf_rx.try_recv().is_ok() {}
+
+    handle.route_frame(VHF, &raw);
+
+    let transmitted = vhf_rx.try_recv().is_ok() || uhf_rx.try_recv().is_ok();
+    let dst_is_ours = ["NJ7P", "RELAY", "VK3XX"].contains(&dst_name);
+    let digi_is_ours = ["NJ7P", "RELAY", "VK3XX"].contains(&digi_name);
+
+    // After routing a UI frame (not SABM), "delivered" means
+    // the switch called dispatch_to_link.  For UI frames to
+    // a known dst with complete path, a link would be created.
+    // We check the transmit/link properties instead.
+
+    if digi_is_ours {
+        // We consumed the hop.  Path is now complete (1 hop, marked).
+        if dst_is_ours {
+            // RetransmittedExactly: dst=us + path_complete => no retransmit.
+            assert!(
+                !transmitted,
+                "dst={dst_name} digi={digi_name}: should not retransmit \
+                     when dst is us and path complete"
+            );
+        } else {
+            // Digipeated for someone else: must retransmit.
+            assert!(
+                transmitted,
+                "dst={dst_name} digi={digi_name}: should retransmit \
+                     digipeated frame not addressed to us"
+            );
+        }
+    } else {
+        // Digi hop not ours.  No digipeat.
+        // Frame might still be "for us" if dst matches and path
+        // is already complete (h_bit starts false, so path not complete).
+        assert!(
+            !transmitted,
+            "dst={dst_name} digi={digi_name}: should not transmit \
+                 when digi hop is not ours"
+        );
     }
 }
 
@@ -2294,34 +2277,49 @@ fn routing_properties_of_user_access() {
     let (users_tx, users_rx) = crossbeam_channel::unbounded();
     let handle = handle.with_rose_users(Some(users_tx));
     let names = ["NJ7P", "RELAY", "VK3XX", "OTHER", "201478"];
-    let ours = |name: &str| ["NJ7P", "RELAY", "VK3XX"].contains(&name);
-    let digits = |name: &str| name == "201478";
-    for a in names {
-        for b in names {
-            for c in names {
-                let path = [a, b, c];
-                handle.route_frame(VHF, &user_sabm(&path).encode());
-                let run = path.iter().take_while(|name| ours(name)).count();
-                let taken = (0..run).any(|j| path.get(j + 1).is_some_and(|next| digits(next)));
-                assert_eq!(
-                    users_rx.try_recv().is_ok(),
-                    taken,
-                    "{path:?}: taken as a user's link"
-                );
-                for sent in vhf_rx.try_iter().chain(uhf_rx.try_iter()) {
-                    let hops: Vec<(station::Id, bool)> =
-                        Frame::parse(&sent).unwrap().path().hops().collect();
-                    for pair in hops.windows(2) {
-                        let (hop, repeated) = pair[0];
-                        assert!(
-                            !(repeated && ours(&hop.to_string()) && digits(&pair[1].0.to_string())),
-                            "{path:?}: our hop before an address was repeated"
-                        );
-                    }
-                }
-                handle.remove_link(&USER_KEY());
-            }
+    for path in three_hop_paths(&names) {
+        handle.route_frame(VHF, &user_sabm(&path).encode());
+        let run = path.iter().take_while(|name| ours(name)).count();
+        let taken = (0..run).any(|j| path.get(j + 1).is_some_and(|next| digits(next)));
+        assert_eq!(
+            users_rx.try_recv().is_ok(),
+            taken,
+            "{path:?}: taken as a user's link"
+        );
+        for sent in vhf_rx.try_iter().chain(uhf_rx.try_iter()) {
+            check_no_repeated_hop_before_digits(&path, &sent);
         }
+        handle.remove_link(&USER_KEY());
+    }
+}
+
+fn three_hop_paths<'a>(names: &[&'a str]) -> Vec<[&'a str; 3]> {
+    names
+        .iter()
+        .flat_map(|&a| {
+            names
+                .iter()
+                .flat_map(move |&b| names.iter().map(move |&c| [a, b, c]))
+        })
+        .collect()
+}
+
+fn ours(name: &str) -> bool {
+    ["NJ7P", "RELAY", "VK3XX"].contains(&name)
+}
+
+fn digits(name: &str) -> bool {
+    name == "201478"
+}
+
+fn check_no_repeated_hop_before_digits(path: &[&str; 3], sent: &[u8]) {
+    let hops: Vec<(station::Id, bool)> = Frame::parse(sent).unwrap().path().hops().collect();
+    for pair in hops.windows(2) {
+        let (hop, repeated) = pair[0];
+        assert!(
+            !(repeated && ours(&hop.to_string()) && digits(&pair[1].0.to_string())),
+            "{path:?}: our hop before an address was repeated"
+        );
     }
 }
 
@@ -2685,26 +2683,35 @@ fn routing_properties_of_n_n_aliases() {
     let mut heard = 0u32;
     for setting in [Digipeat::Off, Digipeat::UiOnly, Digipeat::On] {
         for digipeat_to in [None, Some(UHF)] {
-            let digi = aprs_digipeater(setting, &["RELAY"], digipeat_to);
-            let now = Instant::now();
-            for path in &paths {
-                for ui in [true, false] {
-                    heard += 1;
-                    let raw = n_n_frame(&path.join(","), ui, format!("!{heard}").as_bytes());
-                    let want = routed_by_digipeat_tla(path, ui, setting, digipeat_to);
-                    let first: Vec<_> = want.iter().map(|r| (r.port, r.via.clone())).collect();
-                    let again: Vec<_> = want
-                        .iter()
-                        .filter(|r| !r.by_n_n)
-                        .map(|r| (r.port, r.via.clone()))
-                        .collect();
-                    let case = format!("{path:?} ui={ui} {setting} to={digipeat_to:?}");
-                    digi.handle.route_frame_at(VHF, &raw, now);
-                    assert_eq!(sent_by(&digi), first, "{case}");
-                    digi.handle.route_frame_at(VHF, &raw, now);
-                    assert_eq!(sent_by(&digi), again, "{case}: a second copy");
-                }
-            }
+            check_n_n_paths(&paths, setting, digipeat_to, &mut heard);
+        }
+    }
+}
+
+fn check_n_n_paths(
+    paths: &[Vec<String>],
+    setting: crate::config::Digipeat,
+    digipeat_to: Option<port::Id>,
+    heard: &mut u32,
+) {
+    let digi = aprs_digipeater(setting, &["RELAY"], digipeat_to);
+    let now = Instant::now();
+    for path in paths {
+        for ui in [true, false] {
+            *heard += 1;
+            let raw = n_n_frame(&path.join(","), ui, format!("!{heard}").as_bytes());
+            let want = routed_by_digipeat_tla(path, ui, setting, digipeat_to);
+            let first: Vec<_> = want.iter().map(|r| (r.port, r.via.clone())).collect();
+            let again: Vec<_> = want
+                .iter()
+                .filter(|r| !r.by_n_n)
+                .map(|r| (r.port, r.via.clone()))
+                .collect();
+            let case = format!("{path:?} ui={ui} {setting} to={digipeat_to:?}");
+            digi.handle.route_frame_at(VHF, &raw, now);
+            assert_eq!(sent_by(&digi), first, "{case}");
+            digi.handle.route_frame_at(VHF, &raw, now);
+            assert_eq!(sent_by(&digi), again, "{case}: a second copy");
         }
     }
 }
