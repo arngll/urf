@@ -1969,3 +1969,22 @@ fn a_path_naming_none_of_ours_unrepeated_is_not_preempted() {
         }
     }
 }
+
+#[test]
+fn an_n_n_alias_of_ours_is_never_preempted() {
+    for (how, past) in [
+        (Preempt::Mark, "WIDE2-2*,WIDE1-1*,VK3XX-1*"),
+        (Preempt::Drop, "VK3XX-1*"),
+    ] {
+        assert_eq!(
+            preempted("WIDE2-2,WIDE1-1", &["VK3XX-1", "WIDE1-1"], how),
+            None,
+            "{how:?}"
+        );
+        assert_eq!(
+            preempted("WIDE2-2,WIDE1-1,RELAY", &["WIDE1-1", "RELAY"], how).as_deref(),
+            Some(past),
+            "{how:?}"
+        );
+    }
+}
