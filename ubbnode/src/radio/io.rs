@@ -144,29 +144,25 @@ pub(super) async fn radio_bridge(
 ) {
     // Anything but data — a close or our own disconnect — ends the bridge.
     loop {
-        match reader.recv().await {
-            Ok(Received::Data(data)) => {
-                if feed_tx.send(data).await.is_err() {
-                    break;
-                }
-            }
+        let carried = match reader.recv().await {
+            Ok(Received::Data(data)) => feed_tx.send(data).await.is_ok(),
             Ok(Received::Reset(reset)) => {
                 log::info!("radio session: link reset {reset}");
+                true
             }
             Ok(Received::Lost(loss)) => {
                 log::warn!("radio session: data lost, {loss}");
-                if !tty.tell("*** Data lost; please send it again\n").await {
-                    break;
-                }
+                tty.tell("*** Data lost; please send it again\n").await
             }
             Ok(Received::Terminal(Terminal::LocalEcho(echoes))) => {
                 let echo = (!echoes).then_some(tty::EchoPolicy::Character);
-                if tty.set_echo(echo).await.is_err() {
-                    break;
-                }
+                tty.set_echo(echo).await.is_ok()
             }
-            Ok(Received::Terminal(Terminal::Binary(_))) => {}
-            Ok(Received::Closed(_)) | Err(_) => break,
+            Ok(Received::Terminal(Terminal::Binary(_))) => true,
+            Ok(Received::Closed(_)) | Err(_) => false,
+        };
+        if !carried {
+            break;
         }
     }
 }
