@@ -609,7 +609,7 @@ async fn dd_and_ddu_hand_the_session_to_didadit() {
 #[tokio::test]
 async fn the_welcome_counts_one_message_in_the_singular() {
     let mut ui = make_text_ui();
-    let sid = format!("[noded-{}-FHB$]", env!("CARGO_PKG_VERSION"));
+    let sid = format!("[ubb-{}-FHB$]", env!("CARGO_PKG_VERSION"));
     assert_eq!(
         ui.welcome(),
         format!("{sid}\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n")
@@ -632,7 +632,7 @@ async fn sysop_welcome() {
     assert_eq!(
         ui.welcome(),
         format!(
-            "[noded-{}-FHB$]\nWelcome to the BBS, N7LEM [Sysop].\n0 messages, 0 new for you.\n",
+            "[ubb-{}-FHB$]\nWelcome to the BBS, N7LEM [Sysop].\n0 messages, 0 new for you.\n",
             env!("CARGO_PKG_VERSION")
         )
     );
@@ -694,7 +694,7 @@ async fn a_forwarding_partners_welcome_opens_with_the_sid_it_is_offered() {
         },
     )
     .unwrap();
-    let offer = crate::mail::fbb::sid::parse_sid("[noded-0.1.0-FHB12$]").unwrap();
+    let offer = crate::mail::fbb::sid::parse_sid("[ubb-0.1.0-FHB12$]").unwrap();
     let welcome = TextUi::new(
         bbs,
         make_identity(),
@@ -704,7 +704,7 @@ async fn a_forwarding_partners_welcome_opens_with_the_sid_it_is_offered() {
         }),
     )
     .welcome();
-    let sid = format!("[noded-{}-FHB12$]\n", env!("CARGO_PKG_VERSION"));
+    let sid = format!("[ubb-{}-FHB12$]\n", env!("CARGO_PKG_VERSION"));
     assert!(welcome.starts_with(&sid), "got: {welcome}");
 }
 

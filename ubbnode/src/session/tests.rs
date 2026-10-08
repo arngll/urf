@@ -475,7 +475,7 @@ async fn bbs_normal_command_after_welcome() {
         [
             "N7LEM > ".to_owned(),
             format!(
-                "[noded-{}-FHBD$]\nWelcome to the BBS, W1AW.\n0 messages, 0 new for you.\n",
+                "[ubb-{}-FHBD$]\nWelcome to the BBS, W1AW.\n0 messages, 0 new for you.\n",
                 env!("CARGO_PKG_VERSION")
             ),
             "W1AW BBS>\n".to_owned(),
@@ -584,7 +584,7 @@ async fn a_sid_at_the_bbs_enters_the_forwarding_protocol() {
         [
             "N7LEM > ".to_owned(),
             format!(
-                "[noded-{}-FHBD$]\nWelcome to the BBS, W1AW.\n0 messages, 0 new for you.\n",
+                "[ubb-{}-FHBD$]\nWelcome to the BBS, W1AW.\n0 messages, 0 new for you.\n",
                 env!("CARGO_PKG_VERSION")
             ),
             "W1AW BBS>\n".to_owned(),

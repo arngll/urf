@@ -492,7 +492,7 @@ mod tests {
 
         assert_eq!(answer("wrong").await, "Password :\r\nInvalid password\r\n");
         assert_eq!(answer("nope$2$W1AW").await, "Password :\r\nInvalid password\r\n");
-        assert_eq!(answer("hunter2").await, "Password :\r\n[noded-0.1.0-FHB$]\r\n>\r\n");
+        assert_eq!(answer("hunter2").await, "Password :\r\n[ubb-0.1.0-FHB$]\r\n>\r\n");
 
         cancel.cancel();
         let _ = server.await;
@@ -586,7 +586,7 @@ mod tests {
             while let Some(command) = rx.recv().await {
                 match command {
                     ForwardCommand::Offer { reply, .. } => {
-                        let _ = reply.send(sid::parse_sid("[noded-0.1.0-FHB1$]").map(|sid| {
+                        let _ = reply.send(sid::parse_sid("[ubb-0.1.0-FHB1$]").map(|sid| {
                             Offer { sid, open_for: std::time::Duration::from_secs(120) }
                         }));
                     }
@@ -721,7 +721,7 @@ mod tests {
         .unwrap();
 
         let sid = caller.await.unwrap();
-        assert_eq!(sid, format!("[noded-{}-FHB2$]", env!("CARGO_PKG_VERSION")));
+        assert_eq!(sid, format!("[ubb-{}-FHB2$]", env!("CARGO_PKG_VERSION")));
     }
 
     #[test]
@@ -759,7 +759,7 @@ mod tests {
             let mut framed = Framed::new(stream, LinesCodec::new());
             assert_eq!(
                 read_line(&mut framed).await.unwrap(),
-                format!("[noded-{}-FHB$]", env!("CARGO_PKG_VERSION"))
+                format!("[ubb-{}-FHB$]", env!("CARGO_PKG_VERSION"))
             );
             assert_eq!(read_line(&mut framed).await.unwrap(), ">");
             send_line(&mut framed, "[FBB-7.00-FHB$]").await.unwrap();

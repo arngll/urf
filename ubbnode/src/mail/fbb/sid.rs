@@ -7,7 +7,7 @@
 //!
 //! Format: `[Software-Version-Flags$]`
 //!
-//! Example: `[noded-2.0.0-FHB$]`
+//! Example: `[ubb-2.0.0-FHB$]`
 //!
 //! The flags portion (after the last `-`) contains single-character capability
 //! indicators.  The `$` ends it, and is what tells a SID from any other
@@ -91,7 +91,7 @@ impl SidFlags {
     }
 }
 
-/// Parse a SID string like `[noded-5.0.0-FHB$]` or `[FBB-7.0.10-FHB$]`.
+/// Parse a SID string like `[ubb-5.0.0-FHB$]` or `[FBB-7.0.10-FHB$]`.
 ///
 /// Returns `None` for anything that is not a SID: the brackets or the
 /// `$` that ends the flags missing.  `Some` is proof that the line a
@@ -124,7 +124,7 @@ fn sid(input: &mut &str) -> ModalResult<SidFlags> {
 
 /// Generate a SID string from version and capability flags.
 ///
-/// Returns a bracketed string like `[noded-2.0.0-FHB$]`.
+/// Returns a bracketed string like `[ubb-2.0.0-FHB$]`.
 pub(crate) fn generate_sid(version: &str, flags: SidFlags) -> String {
     let mut flag_str = String::new();
     if flags.blocked {
@@ -157,7 +157,7 @@ mod tests {
     #[test]
     fn parse_bpq_sid() {
         assert_eq!(
-            parse_sid("[noded-5.0.0-FHB$]"),
+            parse_sid("[ubb-5.0.0-FHB$]"),
             Some(SidFlags {
                 blocked: true,
                 hierarchical: true,
@@ -242,7 +242,7 @@ mod tests {
     #[test]
     fn missing_brackets_returns_none() {
         assert!(parse_sid("noded-5.0.0-FHB$").is_none());
-        assert!(parse_sid("[noded-5.0.0-FHB$").is_none());
+        assert!(parse_sid("[ubb-5.0.0-FHB$").is_none());
         assert!(parse_sid("noded-5.0.0-FHB$]").is_none());
         assert!(parse_sid("").is_none());
     }
@@ -250,7 +250,7 @@ mod tests {
     #[test]
     fn a_bracketed_line_without_the_dollar_is_not_a_sid() {
         assert!(parse_sid("[]").is_none());
-        assert!(parse_sid("[noded-0.1.0-FHB2D]").is_none());
+        assert!(parse_sid("[ubb-0.1.0-FHB2D]").is_none());
         assert_eq!(parse_sid("[$]").unwrap(), SidFlags::default());
     }
 
@@ -258,22 +258,22 @@ mod tests {
     fn a_partner_is_offered_1_and_2_as_its_block_allows() {
         let version = env!("CARGO_PKG_VERSION");
         let mut partner = ForwardRemoteConfig::new(urf::types::station::Id::parse("W1AW").unwrap());
-        assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[noded-{version}-FHBD$]"));
+        assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubb-{version}-FHBD$]"));
         partner.allow_b1 = true;
         assert_eq!(
             SidFlags::offered_to(Some(&partner)).line(),
-            format!("[noded-{version}-FHB1D$]")
+            format!("[ubb-{version}-FHB1D$]")
         );
         partner.allow_b1 = false;
         partner.allow_b2 = true;
         assert_eq!(
             SidFlags::offered_to(Some(&partner)).line(),
-            format!("[noded-{version}-FHB2D$]")
+            format!("[ubb-{version}-FHB2D$]")
         );
         partner.allow_b1 = true;
         assert_eq!(
             SidFlags::offered_to(Some(&partner)).line(),
-            format!("[noded-{version}-FHB12D$]")
+            format!("[ubb-{version}-FHB12D$]")
         );
     }
 
@@ -302,16 +302,16 @@ mod tests {
     #[test]
     fn a_caller_no_block_names_is_offered_blocked_compressed_forwarding() {
         let version = env!("CARGO_PKG_VERSION");
-        assert_eq!(SidFlags::offered_to(None).line(), format!("[noded-{version}-FHB$]"));
+        assert_eq!(SidFlags::offered_to(None).line(), format!("[ubb-{version}-FHB$]"));
     }
 
     fn ours() -> SidFlags {
-        parse_sid("[noded-0.1.0-FHB1$]").unwrap()
+        parse_sid("[ubb-0.1.0-FHB1$]").unwrap()
     }
 
     #[test]
     fn two_b2_sids_agree_on_b2() {
-        let ours = parse_sid("[noded-0.1.0-FHB12D$]").unwrap();
+        let ours = parse_sid("[ubb-0.1.0-FHB12D$]").unwrap();
         assert_eq!(ours.bodies(parse_sid("[WL2K-4.0-B2FH$]").unwrap()), Some(Bodies::B2));
     }
 
@@ -346,7 +346,7 @@ mod tests {
             didadit: false,
         };
         let sid = generate_sid("2.0.0", flags);
-        assert_eq!(sid, "[noded-2.0.0-FHB$]");
+        assert_eq!(sid, "[ubb-2.0.0-FHB$]");
 
         let parsed = parse_sid(&sid).unwrap();
         assert_eq!(parsed, flags);
@@ -363,7 +363,7 @@ mod tests {
             didadit: true,
         };
         let sid = generate_sid("1.0", flags);
-        assert_eq!(sid, "[noded-1.0-FHB12D$]");
+        assert_eq!(sid, "[ubb-1.0-FHB12D$]");
 
         let parsed = parse_sid(&sid).unwrap();
         assert_eq!(parsed, flags);
@@ -373,7 +373,7 @@ mod tests {
     fn generate_no_flags() {
         let flags = SidFlags::default();
         let sid = generate_sid("0.1", flags);
-        assert_eq!(sid, "[noded-0.1-$]");
+        assert_eq!(sid, "[ubb-0.1-$]");
     }
 
     #[test]
@@ -392,7 +392,7 @@ mod tests {
     #[test]
     fn parse_didadit_sid() {
         assert_eq!(
-            parse_sid("[noded-1.0-FHBD$]"),
+            parse_sid("[ubb-1.0-FHBD$]"),
             Some(SidFlags {
                 blocked: true,
                 hierarchical: true,
@@ -413,7 +413,7 @@ mod tests {
             ..Default::default()
         };
         let sid = generate_sid("1.0", flags);
-        assert_eq!(sid, "[noded-1.0-FHBD$]");
+        assert_eq!(sid, "[ubb-1.0-FHBD$]");
     }
 
     #[test]
@@ -426,7 +426,7 @@ mod tests {
             ..Default::default()
         };
         let sid = generate_sid("0.1", flags);
-        assert_eq!(sid, "[noded-0.1-FHBD$]");
+        assert_eq!(sid, "[ubb-0.1-FHBD$]");
 
         let parsed = parse_sid(&sid).unwrap();
         assert_eq!(parsed, flags);

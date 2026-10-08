@@ -170,7 +170,7 @@ mod tests {
         assert_eq!(
             io.take_output().await,
             [
-                "[noded-0.1.0-FHB$]\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n",
+                "[ubb-0.1.0-FHB$]\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n",
                 "N7LEM BBS> "
             ]
         );
@@ -207,7 +207,7 @@ mod tests {
         assert_eq!(
             io.take_output().await,
             [
-                "[noded-0.1.0-FHB$]\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n",
+                "[ubb-0.1.0-FHB$]\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n",
                 "N7LEM BBS> ",
                 "Subject:\n",
                 "Enter message body. /EX to send, /ABORT to cancel.\n",
@@ -227,7 +227,7 @@ mod tests {
         assert_eq!(
             io.take_output().await,
             [
-                "[noded-0.1.0-FHB$]\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n",
+                "[ubb-0.1.0-FHB$]\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n",
                 "N7LEM BBS> ",
                 "Subject:\n",
                 "Enter message body. /EX to send, /ABORT to cancel.\n",
@@ -247,7 +247,7 @@ mod tests {
         assert_eq!(
             io.take_output().await,
             [
-                "[noded-0.1.0-FHB$]\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n",
+                "[ubb-0.1.0-FHB$]\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n",
                 "N7LEM BBS> ",
                 "Subject:\n",
                 "Enter message body. /EX to send, /ABORT to cancel.\n",
@@ -266,7 +266,7 @@ mod tests {
         assert_eq!(
             io.take_output().await,
             [
-                "[noded-0.1.0-FHB$]\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n",
+                "[ubb-0.1.0-FHB$]\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n",
                 "N7LEM BBS> ",
                 "Subject:\n",
                 "Subject cannot be empty\n",
@@ -359,7 +359,7 @@ mod tests {
         assert_eq!(
             io.take_output().await,
             [
-                "[noded-0.1.0-FHB$]\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n",
+                "[ubb-0.1.0-FHB$]\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n",
                 "N7LEM BBS> ",
                 "N7LEM BBS> "
             ]

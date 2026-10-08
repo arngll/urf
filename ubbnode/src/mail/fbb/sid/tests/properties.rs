@@ -21,6 +21,6 @@ proptest! {
 
     #[test]
     fn arbitrary_capability_text(input in any::<String>()) {
-        let _ = parse_sid(&format!("[noded-1.0-{input}$]"));
+        let _ = parse_sid(&format!("[ubb-1.0-{input}$]"));
     }
 }

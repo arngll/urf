@@ -161,7 +161,7 @@ fn partner() -> ForwardRemoteConfig {
 fn a_forward_session_offers_what_the_partners_block_allows_and_didadit() {
     let partner = ForwardRemoteConfig { allow_b1: true, ..w1aw() };
     let actions = AwaitingSid::new_outgoing(&partner, vec![]).on_connected();
-    let sid = format!("[noded-{}-FHB1D$]\r", env!("CARGO_PKG_VERSION"));
+    let sid = format!("[ubb-{}-FHB1D$]\r", env!("CARGO_PKG_VERSION"));
     assert_eq!(actions, vec![FwdAction::Send(sid.into_bytes())]);
 }
 
@@ -178,7 +178,7 @@ fn fq() -> FwdAction {
 // --- SID exchange ---
 
 fn our_sid() -> FwdAction {
-    FwdAction::Send(format!("[noded-{}-FHB12D$]\r", env!("CARGO_PKG_VERSION")).into_bytes())
+    FwdAction::Send(format!("[ubb-{}-FHB12D$]\r", env!("CARGO_PKG_VERSION")).into_bytes())
 }
 
 #[test]
@@ -1067,7 +1067,7 @@ fn b2_fallback_when_one_side_no_b2() {
 
 // --- DIDADIT ---
 
-const DIDADIT_SID: &str = "[noded-0.1.0-FHBD$]";
+const DIDADIT_SID: &str = "[ubb-0.1.0-FHBD$]";
 
 fn collect_sends(actions: &[FwdAction]) -> Vec<u8> {
     let mut out = Vec::new();
@@ -1612,7 +1612,7 @@ fn a_partner_that_offers_no_blocks_is_sent_plain_text_at_its_prompt() {
     let phase = AwaitingSid::new_outgoing(&mbl_partner(false), queue);
     assert_eq!(
         said(&phase.on_connected()),
-        "[noded-0.1.0-H$]\r".replace("0.1.0", env!("CARGO_PKG_VERSION")),
+        "[ubb-0.1.0-H$]\r".replace("0.1.0", env!("CARGO_PKG_VERSION")),
         "our SID offers neither F nor B"
     );
 

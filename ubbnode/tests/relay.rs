@@ -58,7 +58,7 @@ fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
         expect(&mut peer, "Password :", Duration::from_secs(5))?;
         say(&mut peer, "anything");
         let greeting = expect(&mut peer, ">", Duration::from_secs(5))?;
-        if !greeting.contains("[noded-") {
+        if !greeting.contains("[ubb-") {
             return Err(format!("our SID first: {greeting:?}"));
         }
         say(&mut peer, "[LinBPQ-6.0.24-B2FWIHJM$]");
