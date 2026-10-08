@@ -121,6 +121,24 @@ fn resolve_tcp(host: &str, port: &str) -> Result<std::net::SocketAddr> {
         .with_context(|| format!("no addresses found for {}:{}", host, port))
 }
 
+fn ptt_for(ch: &config::ChannelConfig) -> Result<Box<dyn ptt::Ptt>> {
+    Ok(match &ch.ptt {
+        config::PttConfig::NoOp => Box::new(ptt::NoOpPtt),
+        config::PttConfig::SerialRts(path) => Box::new(
+            ptt::SerialRtsPtt::new(path.clone())
+                .map_err(|e| anyhow::anyhow!("channel '{}': RTS PTT: {}", ch.id, e))?,
+        ),
+        config::PttConfig::SerialDtr(path) => Box::new(
+            ptt::SerialDtrPtt::new(path.clone())
+                .map_err(|e| anyhow::anyhow!("channel '{}': DTR PTT: {}", ch.id, e))?,
+        ),
+        config::PttConfig::Gpio(pin) => Box::new(
+            ptt::GpioPtt::new(*pin)
+                .map_err(|e| anyhow::anyhow!("channel '{}': GPIO PTT: {}", ch.id, e))?,
+        ),
+    })
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
@@ -200,21 +218,7 @@ async fn main() -> Result<()> {
                 .map_err(|e| anyhow::anyhow!("channel '{}' TX output: {}", ch.id, e))?;
 
             let (tx_send, tx_recv) = std::sync::mpsc::channel::<tx::TxRequest>();
-            let ptt_impl: Box<dyn ptt::Ptt> = match &ch.ptt {
-                config::PttConfig::NoOp => Box::new(ptt::NoOpPtt),
-                config::PttConfig::SerialRts(path) => Box::new(
-                    ptt::SerialRtsPtt::new(path.clone())
-                        .map_err(|e| anyhow::anyhow!("channel '{}': RTS PTT: {}", ch.id, e))?,
-                ),
-                config::PttConfig::SerialDtr(path) => Box::new(
-                    ptt::SerialDtrPtt::new(path.clone())
-                        .map_err(|e| anyhow::anyhow!("channel '{}': DTR PTT: {}", ch.id, e))?,
-                ),
-                config::PttConfig::Gpio(pin) => Box::new(
-                    ptt::GpioPtt::new(*pin)
-                        .map_err(|e| anyhow::anyhow!("channel '{}': GPIO PTT: {}", ch.id, e))?,
-                ),
-            };
+            let ptt_impl = ptt_for(ch)?;
 
             let ptt_active = Arc::new(AtomicBool::new(false));
 
