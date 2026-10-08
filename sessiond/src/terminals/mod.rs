@@ -314,19 +314,16 @@ where
     S: Stream<Item = Result<Inbound, Status>> + Unpin,
 {
     while let Some(Ok(request)) = requests.next().await {
-        match request.message {
-            Some(inbound::Message::Data(data)) => {
-                if sender.send(Bytes::from(data)).await.is_err() {
-                    return;
-                }
-            }
+        let sent = match request.message {
+            Some(inbound::Message::Data(data)) => sender.send(Bytes::from(data)).await,
             Some(inbound::Message::Binary(binary)) => {
-                if sender.set_terminal(circuit::Terminal::Binary(binary)).await.is_err() {
-                    return;
-                }
+                sender.set_terminal(circuit::Terminal::Binary(binary)).await
             }
             Some(inbound::Message::Disconnect(_)) => break,
-            Some(inbound::Message::Take(_)) | None => {}
+            Some(inbound::Message::Take(_)) | None => continue,
+        };
+        if sent.is_err() {
+            return;
         }
     }
     sender.disconnect();
