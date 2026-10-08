@@ -95,6 +95,18 @@ mod tests {
 
     const SAMPLE_RATE: f32 = 48000.0;
 
+    #[test]
+    fn a_second_of_symbols_is_a_second_of_samples_at_every_rate() {
+        for rate in [11025.0, 22050.0, 44100.0, 48000.0] {
+            let mut tx = Afsk1200Tx::new(rate);
+            let whole = tx.encode_symbols(&[true; 1200]).len();
+            let mut split = Afsk1200Tx::new(rate);
+            let halves =
+                split.encode_symbols(&[true; 600]).len() + split.encode_bits(&[false; 600]).len();
+            assert_eq!((whole, halves), (rate as usize, rate as usize), "{rate} Hz");
+        }
+    }
+
     /// NRZI-decode raw symbols from the demod to recover data bits.
     fn nrzi_decode(symbols: &[bool]) -> Vec<bool> {
         let mut nrzi = NrziDecoder::new();
