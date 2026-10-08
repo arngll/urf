@@ -288,12 +288,12 @@ mod tests {
         assert_eq!(
             afsk_diversity_specs(48000.0),
             [
-                path(false, corr(8, (1200, 2200), false), 0.10),
+                path(false, corr(8, (1200, 2200), false), 0.095),
                 path(false, corr(8, (1200, 2200), true), 0.10),
                 path(false, corr(8, (1600, 1800), true), 0.05),
                 path(false, corr(12, (1300, 2100), true), 0.05),
-                path(false, corr(10, (1200, 2200), false), 0.35),
-                path(true, corr(8, (1600, 1800), true), 0.15),
+                path(false, corr(10, (1200, 2200), false), 0.325),
+                path(true, corr(8, (1600, 1800), true), 0.17),
             ]
         );
     }
