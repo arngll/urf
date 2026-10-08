@@ -209,14 +209,19 @@ impl Frames {
             }
             let received =
                 tokio::time::timeout(wait, link.recv()).await.map_err(|_| Gone::Silent(wait))?;
-            match received {
-                Ok(Received::Data(data)) => self.buf.extend_from_slice(&data),
-                Ok(Received::Reset(reset)) => return Err(Gone::Reset(reset.to_string())),
-                Ok(Received::Lost(loss)) => return Err(Gone::Lost(loss.to_string())),
-                Ok(Received::Terminal(_)) => {}
-                Ok(Received::Closed(_)) | Err(_) => return Err(Gone::HungUp),
-            }
+            self.take(received)?;
         }
+    }
+
+    fn take(&mut self, received: Result<Received, urf::circuit::Error>) -> Result<(), Gone> {
+        match received {
+            Ok(Received::Data(data)) => self.buf.extend_from_slice(&data),
+            Ok(Received::Reset(reset)) => return Err(Gone::Reset(reset.to_string())),
+            Ok(Received::Lost(loss)) => return Err(Gone::Lost(loss.to_string())),
+            Ok(Received::Terminal(_)) => {}
+            Ok(Received::Closed(_)) | Err(_) => return Err(Gone::HungUp),
+        }
+        Ok(())
     }
 }
 
@@ -299,54 +304,73 @@ mod tests {
         let reg = srp::register(&mut rand::thread_rng(), b"N7LEM", password.as_bytes());
         tokio::spawn(async move {
             let mut frames = Frames::default();
-            let hello =
-                handshake::hello(&frames.next(&mut far, ANSWER_WAIT).await.unwrap()).unwrap();
-            let session = srp::ServerSession::new(&mut rand::thread_rng(), &reg.verifier);
-            let challenge = hello.challenge(&reg.salt, session.public_ephemeral());
-            answer(&far, challenge).await;
-            let proof = frames.next(&mut far, ANSWER_WAIT).await.unwrap();
-            let verified = handshake::proof(&proof).and_then(|(a_pub, m1)| {
-                session.verify(&a_pub, &m1).map_err(|_| handshake::Error::BadProof)
-            });
-            let (confirmation, key) = match verified {
-                Ok(verified) => (
-                    handshake::confirmation(&verified.server_proof),
-                    handshake::key(&verified.session_key).unwrap(),
-                ),
-                Err(e) => {
-                    answer(&far, handshake::refusal(&e.to_string())).await;
-                    return Vec::new();
-                }
+            let Some(key) = partner_handshake(&mut far, &mut frames, &reg).await else {
+                return Vec::new();
             };
-            answer(&far, confirmation).await;
+            partner_session(&mut far, &mut frames, &key, &outcome, lose).await
+        })
+    }
 
-            let mut inbound = Inbound::new(&key);
-            let mut bodies = Vec::new();
-            let mut heard = 0;
-            loop {
-                let frame = match frames.next(&mut far, ANSWER_WAIT).await {
-                    Ok(frame) => frame,
-                    Err(Gone::HungUp) => return bodies,
-                    Err(other) => panic!("unexpected {other:?}"),
-                };
-                heard += 1;
-                if lose == Some(heard - 1) {
-                    continue;
-                }
-                for step in inbound.on_frame(&frame).unwrap() {
-                    let out = match step {
-                        inbound::Step::Send(frame) => vec![frame],
-                        inbound::Step::Store { body, .. } => {
-                            bodies.push(body);
-                            inbound.stored(outcome.clone()).unwrap()
-                        }
-                    };
-                    for frame in out {
-                        answer(&far, frame).await;
+    async fn partner_handshake(
+        far: &mut Circuit,
+        frames: &mut Frames,
+        reg: &srp::Registration,
+    ) -> Option<Key> {
+        let hello = handshake::hello(&frames.next(far, ANSWER_WAIT).await.unwrap()).unwrap();
+        let session = srp::ServerSession::new(&mut rand::thread_rng(), &reg.verifier);
+        let challenge = hello.challenge(&reg.salt, session.public_ephemeral());
+        answer(far, challenge).await;
+        let proof = frames.next(far, ANSWER_WAIT).await.unwrap();
+        let verified = handshake::proof(&proof).and_then(|(a_pub, m1)| {
+            session.verify(&a_pub, &m1).map_err(|_| handshake::Error::BadProof)
+        });
+        let (confirmation, key) = match verified {
+            Ok(verified) => (
+                handshake::confirmation(&verified.server_proof),
+                handshake::key(&verified.session_key).unwrap(),
+            ),
+            Err(e) => {
+                answer(far, handshake::refusal(&e.to_string())).await;
+                return None;
+            }
+        };
+        answer(far, confirmation).await;
+        Some(key)
+    }
+
+    async fn partner_session(
+        far: &mut Circuit,
+        frames: &mut Frames,
+        key: &Key,
+        outcome: &Result<(), String>,
+        lose: Option<usize>,
+    ) -> Vec<Vec<u8>> {
+        let mut inbound = Inbound::new(key);
+        let mut bodies = Vec::new();
+        let mut heard = 0;
+        loop {
+            let frame = match frames.next(far, ANSWER_WAIT).await {
+                Ok(frame) => frame,
+                Err(Gone::HungUp) => return bodies,
+                Err(other) => panic!("unexpected {other:?}"),
+            };
+            heard += 1;
+            if lose == Some(heard - 1) {
+                continue;
+            }
+            for step in inbound.on_frame(&frame).unwrap() {
+                let out = match step {
+                    inbound::Step::Send(frame) => vec![frame],
+                    inbound::Step::Store { body, .. } => {
+                        bodies.push(body);
+                        inbound.stored(outcome.clone()).unwrap()
                     }
+                };
+                for frame in out {
+                    answer(far, frame).await;
                 }
             }
-        })
+        }
     }
 
     #[tokio::test]
