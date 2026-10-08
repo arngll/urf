@@ -1549,8 +1549,8 @@ frames only, and only when the port repeats UI frames (`digipeat`
   repeated.
 
 An exact alias or callsign match (`digipeat-aliases`, above) is
-tried first.  A UI frame the port has repeated by an n-N alias is not
-repeated again for 30 seconds: one with the same source, destination
+tried first.  A UI frame the port has repeated by an n-N alias, among the last 256
+it repeated so, is not repeated again for 30 seconds: one with the same source, destination
 and information field heard again in that time is a copy coming back
 from another digipeater (the APRS duplicate check, as aprsd and
 Direwolf keep it).  The frame leaves by the port's `digipeat-to`, else
