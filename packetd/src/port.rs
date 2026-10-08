@@ -186,6 +186,7 @@ pub(crate) struct Mac {
     /// Which frames the port repeats.
     digipeat: Digipeat,
     digipeat_n_n: Vec<protocol::ax25::n_n::Alias>,
+    digipeat_preempt: Option<protocol::ax25::preempt::Preempt>,
     repeated: crate::dupe::Repeated,
     /// Default negotiated params for new links.
     default_params: NegotiatedParams,
@@ -239,6 +240,7 @@ impl Mac {
             digipeat_to: config.digipeat_to,
             digipeat: config.digipeat,
             digipeat_n_n: config.digipeat_n_n.clone(),
+            digipeat_preempt: config.digipeat_preempt,
             repeated: crate::dupe::Repeated::new(),
             default_params: NegotiatedParams::from(config.ax25.link),
             baud_rate: config.medium.rate(),
@@ -386,7 +388,7 @@ impl Mac {
 
     pub(crate) fn passes(&self, frame: &mut protocol::ax25::Addressed, now: Instant) -> bool {
         let mut passed = frame.clone();
-        if !passed.digipeat_n_n(&self.digipeat_n_n, self.local_id) {
+        if !self.preempts(&mut passed) && !passed.digipeat_n_n(&self.digipeat_n_n, self.local_id) {
             return false;
         }
         let Ok(heard) = frame.clone().into_frame(protocol::ax25::Modulus::Mod8) else {
@@ -402,6 +404,15 @@ impl Mac {
         }
         *frame = passed;
         true
+    }
+
+    fn preempts(&self, frame: &mut protocol::ax25::Addressed) -> bool {
+        self.digipeat_preempt.is_some_and(|how| {
+            let ours: Vec<station::Id> = std::iter::once(self.local_id)
+                .chain(self.digipeat_ids.iter().copied())
+                .collect();
+            frame.preempt(&ours, self.local_id, how)
+        })
     }
 
     /// Default negotiated params for new links.

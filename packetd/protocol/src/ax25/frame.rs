@@ -21,6 +21,7 @@ use winnow::prelude::*;
 use winnow::{binary, token};
 
 use super::n_n;
+use super::preempt::Preempt;
 use crate::station::{self, WireId};
 use crate::wire::{self, Input};
 
@@ -764,6 +765,33 @@ impl Path {
         true
     }
 
+    pub fn preempt(&mut self, ours: &[station::Id], mycall: station::Id, how: Preempt) -> bool {
+        let Some(next) = self.digipeaters.iter().position(|d| !d.c_or_h) else {
+            return false;
+        };
+        let Some(at) = self.digipeaters[next..]
+            .iter()
+            .position(|d| ours.contains(&d.id))
+            .map(|offset| next + offset)
+        else {
+            return false;
+        };
+        self.digipeaters[at] = WireId {
+            id: mycall,
+            c_or_h: true,
+            ..self.digipeaters[at]
+        };
+        match how {
+            Preempt::Mark => self.digipeaters[next..at]
+                .iter_mut()
+                .for_each(|d| d.c_or_h = true),
+            Preempt::Drop => {
+                self.digipeaters.drain(..at);
+            }
+        }
+        true
+    }
+
     /// The command/response bit, read from the C bits of the addresses.
     pub fn command_response(&self) -> CommandResponse {
         match (self.dst.c_or_h, self.src.c_or_h) {
@@ -1206,6 +1234,10 @@ impl Addressed {
 
     pub fn digipeat_n_n(&mut self, aliases: &[n_n::Alias], ours: station::Id) -> bool {
         self.path.repeat_n_n(aliases, ours)
+    }
+
+    pub fn preempt(&mut self, ours: &[station::Id], mycall: station::Id, how: Preempt) -> bool {
+        self.path.preempt(ours, mycall, how)
     }
 
     /// The kind of U-frame this is, if it is one.

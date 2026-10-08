@@ -1556,6 +1556,23 @@ from another digipeater (the APRS duplicate check, as aprsd and
 Direwolf keep it).  The frame leaves by the port's `digipeat-to`, else
 the port that heard it.
 
+After an n-N hop, a hop of ours further on is not repeated: the frame
+goes out with it still ahead, as AX.25 2.2 repeats one hop per
+reception and as Dire Wolf leaves it by default (urf-9bm). A port's
+`digipeat-preempt` (`"mark"` or `"drop"`, unset by default) instead
+repeats such a frame as APRS 1.2's preemptive digipeating says
+(aprs.org/aprs12/preemptive-digipeating.txt): when a UI frame the port
+would pass names the port's callsign or one of its `digipeat-aliases`
+at or after its next unrepeated hop, that hop becomes the port's
+callsign, marked repeated, and the unrepeated hops before it are
+marked repeated (`mark`) or every hop before it is dropped (`drop`).
+Preemption is tried before the n-N aliases and matches only the
+port's own callsign and aliases, never an n-N alias, which the
+document says generic n-N digipeating must not preempt. A preempted
+frame is checked against the same duplicate list and leaves by the
+same port as one passed by an n-N alias. The document's marking of the
+reserved bits in `mark` mode is not done.
+
 `docs/packetd/formal/digipeat.tla` models these rules beside the exact
 ones, checked with TLC (`digipeat_n_n.cfg`): only a UI frame on a port
 repeating UI frames passes an alias (`AliasesRepeatOnlyUI`,
@@ -2248,6 +2265,7 @@ port "vhf" {
     digipeat "on"           // every frame; "ui-only" as LinBPQ's DIGIFLAG -1, or "off"
     digipeat-trace "WIDE" hops=2   // n-N aliases repeated with our call inserted
     digipeat-flood "TEMP" hops=2   // n-N aliases repeated without it
+    digipeat-preempt "mark"        // optional: APRS 1.2 preemption, "mark" or "drop"
     dama-slave #false       // a DAMA master coordinates this channel
     compression #false      // offer LinBPQ's compression when negotiating
     hamaddr "VK3XX-1"        // optional: the port's own HAM-64 address

@@ -313,6 +313,7 @@ pub(crate) struct PortConfig {
     /// Which frames the port repeats; every one when unset.
     pub(crate) digipeat: Digipeat,
     pub(crate) digipeat_n_n: Vec<protocol::ax25::n_n::Alias>,
+    pub(crate) digipeat_preempt: Option<protocol::ax25::preempt::Preempt>,
     /// How the port does NET/ROM.
     pub(crate) netrom: PortNetrom,
     /// How the port acknowledges ARNGLL.
@@ -1334,6 +1335,7 @@ fn parse_port(node: &kdl::KdlNode, number: port::Id) -> Result<PortConfig, Confi
 
     let digipeat = opt_enum(children, &port_label, "digipeat")?.unwrap_or_default();
     let digipeat_n_n = parse_digipeat_n_n(children, &port_label)?;
+    let digipeat_preempt = opt_enum(children, &port_label, "digipeat-preempt")?;
     let netrom = parse_port_netrom(children, &port_label)?;
     let arngll = parse_port_arngll(children, &port_label)?;
 
@@ -1350,6 +1352,7 @@ fn parse_port(node: &kdl::KdlNode, number: port::Id) -> Result<PortConfig, Confi
         digipeat_to,
         digipeat,
         digipeat_n_n,
+        digipeat_preempt,
         netrom,
         arngll,
     })

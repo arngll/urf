@@ -29,6 +29,7 @@ impl Mac {
             digipeat_to: None,
             digipeat: Digipeat::On,
             digipeat_n_n: Vec::new(),
+            digipeat_preempt: None,
             repeated: crate::dupe::Repeated::new(),
             default_params: NegotiatedParams::v2_0_defaults(),
             baud_rate: NonZeroU32::new(1200).unwrap(),
@@ -62,6 +63,14 @@ impl Mac {
 
     pub(crate) fn with_digipeating(mut self, digipeat: Digipeat) -> Self {
         self.digipeat = digipeat;
+        self
+    }
+
+    pub(crate) fn with_preempt(
+        mut self,
+        preempt: Option<protocol::ax25::preempt::Preempt>,
+    ) -> Self {
+        self.digipeat_preempt = preempt;
         self
     }
 
@@ -327,6 +336,7 @@ fn test_port_config(name: &str, callsign: Option<&str>) -> PortConfig {
         digipeat_to: None,
         digipeat: Digipeat::On,
         digipeat_n_n: Vec::new(),
+        digipeat_preempt: None,
         name: name.into(),
         number: Id::num(1),
         modem: "tw".into(),
@@ -701,6 +711,7 @@ fn port_new_falls_back_to_node_id() {
         digipeat_to: None,
         digipeat: Digipeat::On,
         digipeat_n_n: Vec::new(),
+        digipeat_preempt: None,
         name: "fallback".into(),
         number: Id::num(1),
         modem: "tw".into(),
