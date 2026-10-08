@@ -33,6 +33,10 @@ pub(crate) const SYNC_WORD: u32 = 0xF15E48;
 
 const MAX_CRC_DISTANCE: u32 = 2;
 
+const BOUNDARY_BURSTS: [u8; 5] = [0b0101, 0b0110, 0b1001, 0b1010, 0b1111];
+
+const BURST_SYMBOLS: usize = 2;
+
 /// RS parity symbols per header block.
 pub(crate) const HEADER_NROOTS: usize = 2;
 
@@ -257,6 +261,7 @@ pub struct Il2pDecoder {
     shift_reg: u32,
     crc: TrailingCrc,
     candidates: Vec<Candidate>,
+    spare: Vec<Candidate>,
 }
 
 struct Candidate {
@@ -366,6 +371,7 @@ impl Il2pDecoder {
             shift_reg: 0,
             crc,
             candidates: Vec::new(),
+            spare: Vec::new(),
         }
     }
 
@@ -377,22 +383,20 @@ impl Il2pDecoder {
     /// Feed one bit (MSB first). Returns a decoded frame when a complete
     /// IL2P packet is received and all RS blocks decode successfully.
     pub fn push_bit(&mut self, raw_bit: bool) -> Result<Option<Il2pFrame>, Il2pError> {
-        let crc = self.crc;
         let mut outcome = Ok(None);
-        self.candidates
-            .retain_mut(|candidate| match candidate.push(raw_bit, crc) {
-                Ok(None) => true,
-                Ok(Some(frame)) => {
-                    outcome = Ok(Some(frame));
-                    false
-                }
+        let mut next = std::mem::take(&mut self.spare);
+        for candidate in self.candidates.drain(..) {
+            match candidate.push(raw_bit, self.crc, &mut next) {
+                Ok(None) => {}
+                Ok(Some(frame)) => outcome = Ok(Some(frame)),
                 Err(error) => {
                     if matches!(outcome, Ok(None)) {
                         outcome = Err(error);
                     }
-                    false
                 }
-            });
+            }
+        }
+        self.spare = std::mem::replace(&mut self.candidates, next);
         if matches!(outcome, Ok(Some(_))) {
             self.candidates.clear();
         }
@@ -408,80 +412,146 @@ impl Il2pDecoder {
         let normal = (self.shift_reg ^ SYNC_WORD).count_ones() <= distance;
         let inverted = ((!self.shift_reg & 0xFF_FFFF) ^ SYNC_WORD).count_ones() <= distance;
         if normal || inverted {
-            self.candidates.push(Candidate {
-                inverted: inverted && !normal,
-                octets: Octets::new(HEADER_WIRE_BYTES),
-                section: Section::Header,
-            });
+            self.candidates.push(Candidate::collecting(
+                inverted && !normal,
+                HEADER_WIRE_BYTES,
+                Section::Header,
+            ));
         }
     }
 }
 
 impl Candidate {
-    fn push(&mut self, raw_bit: bool, crc: TrailingCrc) -> Result<Option<Il2pFrame>, Il2pError> {
+    fn collecting(inverted: bool, count: usize, section: Section) -> Self {
+        Self {
+            inverted,
+            octets: Octets::new(count),
+            section,
+        }
+    }
+
+    fn push(
+        mut self,
+        raw_bit: bool,
+        crc: TrailingCrc,
+        next: &mut Vec<Candidate>,
+    ) -> Result<Option<Il2pFrame>, Il2pError> {
         let Some(wire) = self.octets.push(raw_bit ^ self.inverted) else {
+            next.push(self);
             return Ok(None);
         };
-        match std::mem::replace(&mut self.section, Section::Header) {
-            Section::Header => self.process_header(&wire, crc),
+        match self.section {
+            Section::Header => process_header(self.inverted, &wire, crc, next),
             Section::Payload {
                 header,
                 layout,
                 header_rs_corrections,
-            } => self.finish(
+            } => Ok(finish(
+                self.inverted,
                 reassemble(header, layout, &wire, header_rs_corrections)?,
                 crc,
-            ),
+                next,
+            )),
             Section::Crc(frame) => confirm(frame, &wire),
         }
     }
+}
 
-    fn collect(&mut self, count: usize, section: Section) {
-        self.octets = Octets::new(count);
-        self.section = section;
-    }
-
-    /// RS-decode the header, extract payload info, and collect what follows.
-    fn process_header(
-        &mut self,
-        wire: &[u8],
-        crc: TrailingCrc,
-    ) -> Result<Option<Il2pFrame>, Il2pError> {
-        let rs = RsCodec::new(HEADER_NROOTS, 0, 1);
-        let mut data = [0u8; HEADER_DATA_BYTES];
-        let header_rs_corrections =
-            correct(&rs, wire, &mut data).ok_or(Il2pError::HeaderRsFailed)?;
-        let header = header::parse(&data, crc)?;
-        let Some(layout) = BlockLayout::compute(header.payload_byte_count) else {
-            return self.finish(
+/// RS-decode the header, extract payload info, and collect what follows.
+fn process_header(
+    inverted: bool,
+    wire: &[u8],
+    crc: TrailingCrc,
+    next: &mut Vec<Candidate>,
+) -> Result<Option<Il2pFrame>, Il2pError> {
+    let mut decoded = None;
+    for (header_rs_corrections, header) in headers(wire, crc)? {
+        let frame = match BlockLayout::compute(header.payload_byte_count) {
+            Some(layout) => {
+                let section = Section::Payload {
+                    header,
+                    layout,
+                    header_rs_corrections,
+                };
+                next.push(Candidate::collecting(
+                    inverted,
+                    layout.total_wire_bytes(),
+                    section,
+                ));
+                None
+            }
+            None => finish(
+                inverted,
                 Il2pFrame {
                     data: Bytes::from(header.prefix()),
                     rs_corrections: header_rs_corrections,
                 },
                 crc,
-            );
+                next,
+            ),
         };
-        let section = Section::Payload {
-            header,
-            layout,
-            header_rs_corrections,
-        };
-        self.collect(layout.total_wire_bytes(), section);
-        Ok(None)
+        decoded = decoded.or(frame);
     }
+    Ok(decoded)
+}
 
-    /// Emit a reassembled frame, or first collect its trailing CRC.
-    fn finish(
-        &mut self,
-        frame: Il2pFrame,
-        crc: TrailingCrc,
-    ) -> Result<Option<Il2pFrame>, Il2pError> {
-        match crc {
-            TrailingCrc::Absent => Ok(Some(frame)),
-            TrailingCrc::Present => {
-                self.collect(hamming::WIRE_BYTES, Section::Crc(frame));
-                Ok(None)
+fn headers(wire: &[u8], crc: TrailingCrc) -> Result<Vec<(usize, HeaderInfo)>, Il2pError> {
+    let rs = RsCodec::new(HEADER_NROOTS, 0, 1);
+    let plain = correct_header(&rs, wire)
+        .ok_or(Il2pError::HeaderRsFailed)
+        .and_then(|(corrections, data)| Ok((corrections, header::parse(&data, crc)?)));
+    match (plain, crc) {
+        (Ok(found), _) => Ok(vec![found]),
+        (Err(error), TrailingCrc::Absent) => Err(error),
+        (Err(error), TrailingCrc::Present) => {
+            let found: Vec<_> = bursts(wire)
+                .filter_map(|burst| match correct_header(&rs, &burst) {
+                    Some((0, data)) => Some((BURST_SYMBOLS, header::parse(&data, crc).ok()?)),
+                    _ => None,
+                })
+                .collect();
+            if found.is_empty() {
+                Err(error)
+            } else {
+                Ok(found)
             }
+        }
+    }
+}
+
+fn correct_header(rs: &RsCodec, wire: &[u8]) -> Option<(usize, [u8; HEADER_DATA_BYTES])> {
+    let mut data = [0u8; HEADER_DATA_BYTES];
+    let corrections = correct(rs, wire, &mut data)?;
+    Some((corrections, data))
+}
+
+fn bursts(wire: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_ {
+    (1..wire.len()).flat_map(move |boundary| {
+        BOUNDARY_BURSTS.iter().map(move |&burst| {
+            let mut flipped = wire.to_vec();
+            flipped[boundary - 1] ^= burst >> 2;
+            flipped[boundary] ^= (burst & 0b11) << 6;
+            flipped
+        })
+    })
+}
+
+/// Emit a reassembled frame, or first collect its trailing CRC.
+fn finish(
+    inverted: bool,
+    frame: Il2pFrame,
+    crc: TrailingCrc,
+    next: &mut Vec<Candidate>,
+) -> Option<Il2pFrame> {
+    match crc {
+        TrailingCrc::Absent => Some(frame),
+        TrailingCrc::Present => {
+            next.push(Candidate::collecting(
+                inverted,
+                hamming::WIRE_BYTES,
+                Section::Crc(frame),
+            ));
+            None
         }
     }
 }

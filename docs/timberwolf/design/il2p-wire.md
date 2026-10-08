@@ -92,6 +92,22 @@ random 16-bit value; with one bit error on the wire, about 4 values lie
 within 2 bits of it rather than 1, so the chance that a miscorrection
 passes rises from 1/65536 to about 6e-5 (timberwolf-z1r.92).
 
+The same error events cost the header. A symbol error in differential
+BPSK flips two adjacent bits; in differential QPSK it flips one bit in
+each of two successive dibits, or both bits of both for a half turn.
+Where such a pair crosses a byte boundary it damages two of the header's
+15 symbols, and the header's two parity bytes correct one. With the
+trailing CRC, a header that fails is tried again with each of those five
+patterns flipped across each of its 14 byte boundaries; every attempt
+that leaves an RS codeword needing no further correction and a header
+that parses goes on as a candidate packet of its own, counted as two
+corrected symbols, so its payload's RS code and its CRC decide it.
+Requiring an exact codeword keeps the 70 attempts from admitting a
+random header (each passes with probability 1/65536); allowing one
+further correction would admit some 6% of attempts. On the modem-test-snr
+IL2P+CRC tracks this decodes BPSK 1200 801 -> 810 and QPSK 3600
+1372 -> 1400 frames, every one listed (timberwolf-z1r.93).
+
 ## Differential test against il2p-test
 
 `tools/il2p.sh` builds il2p-test's coder from the reference tree
