@@ -81,13 +81,7 @@ fn connected_with(params: Params) -> (Call, Call) {
     (a, b)
 }
 
-#[test]
-fn a_call_is_placed_taken_spoken_on_and_cleared() {
-    let (mut a, mut b) = connected();
-    assert!(!a.is_closed());
-
-    // A sends; B takes it in order and owes an acknowledgment on
-    // the hold-back; B's answer acknowledges it.
+fn spoken_on(a: &mut Call, b: &mut Call) {
     let sent = a.send(Bytes::from_static(b"hello"), false);
     assert_eq!(
         sent.transmit[0].body,
@@ -99,7 +93,7 @@ fn a_call_is_placed_taken_spoken_on_and_cleared() {
             data: Bytes::from_static(b"hello")
         }
     );
-    let heard = deliver(&sent, &mut b);
+    let heard = deliver(&sent, b);
     assert_eq!(
         heard.indications,
         vec![Indication::Data {
@@ -129,17 +123,12 @@ fn a_call_is_placed_taken_spoken_on_and_cleared() {
         Some(TimerChange::Stop),
         "nothing owed now"
     );
-    let heard = deliver(&reply, &mut a);
+    let heard = deliver(&reply, a);
     assert_eq!(heard.indications.len(), 1);
     assert_eq!(a.window.va().value(), 1, "hello is acknowledged");
+}
 
-    // The hold-back runs out at A: RR goes.
-    let ack = a.timer_expired();
-    assert_eq!(ack.transmit[0].body, PacketBody::Rr { nr: seq(1) });
-    let _ = deliver(&ack, &mut b);
-    assert_eq!(b.window.va().value(), 1);
-
-    // A clears; B confirms and is told; A is told on the confirmation.
+fn cleared_by_a(a: &mut Call, b: &mut Call) {
     let clearing = a.clear(Cause::DteOriginated, 0);
     assert_eq!(a.state(), State::AwaitingClearConfirmation);
     assert!(!a.is_closed(), "not until the far end confirms");
@@ -147,7 +136,7 @@ fn a_call_is_placed_taken_spoken_on_and_cleared() {
         clearing.timers.timer,
         Some(TimerChange::Start(Duration::from_secs(180)))
     );
-    let confirmed = deliver(&clearing, &mut b);
+    let confirmed = deliver(&clearing, b);
     assert_eq!(confirmed.transmit[0].body, PacketBody::ClearConfirmation);
     assert_eq!(
         confirmed.indications,
@@ -157,10 +146,29 @@ fn a_call_is_placed_taken_spoken_on_and_cleared() {
         })]
     );
     assert!(b.is_closed());
-    let done = deliver(&confirmed, &mut a);
+    let done = deliver(&confirmed, a);
     assert_eq!(done.indications, vec![Indication::Closed(Closed::Local)]);
     assert_eq!(done.timers.timer, Some(TimerChange::Stop));
     assert!(a.is_closed());
+}
+
+#[test]
+fn a_call_is_placed_taken_spoken_on_and_cleared() {
+    let (mut a, mut b) = connected();
+    assert!(!a.is_closed());
+
+    // A sends; B takes it in order and owes an acknowledgment on
+    // the hold-back; B's answer acknowledges it.
+    spoken_on(&mut a, &mut b);
+
+    // The hold-back runs out at A: RR goes.
+    let ack = a.timer_expired();
+    assert_eq!(ack.transmit[0].body, PacketBody::Rr { nr: seq(1) });
+    let _ = deliver(&ack, &mut b);
+    assert_eq!(b.window.va().value(), 1);
+
+    // A clears; B confirms and is told; A is told on the confirmation.
+    cleared_by_a(&mut a, &mut b);
 }
 
 #[test]
@@ -1155,6 +1163,14 @@ mod paired {
             }
         }
 
+        fn holding(&self) -> bool {
+            self.timing && self.call.state() == State::DataTransfer
+        }
+
+        fn take_hold(&mut self) -> bool {
+            self.call.state() == State::DataTransfer && std::mem::take(&mut self.timing)
+        }
+
         fn act(&mut self, act: impl FnOnce(&mut Call) -> Effects) -> Vec<Packet> {
             let effects = act(&mut self.call);
             if let Some(change) = effects.timers.timer {
@@ -1263,29 +1279,10 @@ mod paired {
 
         fn step(&mut self, step: &Step) -> Result<(), TestCaseError> {
             match *step {
-                Step::Write(at_a) => {
-                    let n = self.next;
-                    let Some(end) = self.end(at_a) else {
-                        return Ok(());
-                    };
-                    end.written.push(n);
-                    self.next += 1;
-                    let piece = Bytes::copy_from_slice(&n.to_be_bytes());
-                    self.act(at_a, |c| c.send(piece, false))
-                }
-                Step::Deliver(to_a) => {
-                    let air = if to_a { &mut self.to_a } else { &mut self.to_b };
-                    match air.pop_front() {
-                        Some(packet) if !to_a && self.b.is_none() => self.answer(&packet),
-                        Some(packet) => self.act(to_a, |c| c.on_packet(&packet)),
-                        None => Ok(()),
-                    }
-                }
+                Step::Write(at_a) => self.write(at_a),
+                Step::Deliver(to_a) => self.deliver(to_a),
                 Step::Expire(at_a) => {
-                    let holding = self.end(at_a).is_some_and(|end| {
-                        end.call.state() == State::DataTransfer && std::mem::take(&mut end.timing)
-                    });
-                    if holding {
+                    if self.end(at_a).is_some_and(End::take_hold) {
                         self.act(at_a, Call::timer_expired)
                     } else {
                         Ok(())
@@ -1296,35 +1293,54 @@ mod paired {
             }
         }
 
+        fn write(&mut self, at_a: bool) -> Result<(), TestCaseError> {
+            let n = self.next;
+            let Some(end) = self.end(at_a) else {
+                return Ok(());
+            };
+            end.written.push(n);
+            self.next += 1;
+            let piece = Bytes::copy_from_slice(&n.to_be_bytes());
+            self.act(at_a, |c| c.send(piece, false))
+        }
+
+        fn deliver(&mut self, to_a: bool) -> Result<(), TestCaseError> {
+            let air = if to_a { &mut self.to_a } else { &mut self.to_b };
+            match air.pop_front() {
+                Some(packet) if !to_a && self.b.is_none() => self.answer(&packet),
+                Some(packet) => self.act(to_a, |c| c.on_packet(&packet)),
+                None => Ok(()),
+            }
+        }
+
         /// Pass everything in flight, B taking the call if it deferred
         /// it, and end the timers that hold acknowledgments back,
         /// until nothing is left to do.
         fn settle(&mut self) -> Result<(), TestCaseError> {
             for _ in 0..10_000 {
-                let b_timing = self
-                    .b
-                    .as_ref()
-                    .is_some_and(|b| b.timing && b.call.state() == State::DataTransfer);
-                let deferred = self
-                    .b
-                    .as_ref()
-                    .is_some_and(|b| b.call.state() == State::DeferredCallAcceptance);
-                let next = if !self.to_b.is_empty() {
-                    Step::Deliver(false)
-                } else if !self.to_a.is_empty() {
-                    Step::Deliver(true)
-                } else if deferred {
-                    Step::Accept
-                } else if self.a.timing && self.a.call.state() == State::DataTransfer {
-                    Step::Expire(true)
-                } else if b_timing {
-                    Step::Expire(false)
-                } else {
+                let Some(next) = self.pending() else {
                     return Ok(());
                 };
                 self.step(&next)?;
             }
             panic!("the link never went quiet");
+        }
+
+        fn pending(&self) -> Option<Step> {
+            if !self.to_b.is_empty() {
+                return Some(Step::Deliver(false));
+            }
+            if !self.to_a.is_empty() {
+                return Some(Step::Deliver(true));
+            }
+            let b = self.b.as_ref();
+            if b.is_some_and(|b| b.call.state() == State::DeferredCallAcceptance) {
+                return Some(Step::Accept);
+            }
+            if self.a.holding() {
+                return Some(Step::Expire(true));
+            }
+            b.is_some_and(End::holding).then_some(Step::Expire(false))
         }
 
         /// What each end has been handed is what the other has written
