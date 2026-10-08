@@ -933,4 +933,79 @@ mod tests {
         ledger.taken(message::Id(9));
         assert_eq!(ledger.delivered, 290);
     }
+
+    async fn scripted(
+        script: &[&str],
+        heard: Vec<Result<Received, urf::circuit::Error>>,
+    ) -> Result<ScriptFlags, Error> {
+        heard_then(script, heard, true).await
+    }
+
+    async fn heard_then(
+        script: &[&str],
+        heard: Vec<Result<Received, urf::circuit::Error>>,
+        hang_up: bool,
+    ) -> Result<ScriptFlags, Error> {
+        let (near, _far) = pair(16);
+        let (sender, _) = near.split();
+        let (tx, rx) = mpsc::channel(heard.len().max(1));
+        for received in heard {
+            tx.send(received).await.unwrap();
+        }
+        let _held = (!hang_up).then_some(tx);
+        let mut l4 = Circuit::new(sender, Box::new(urf::test_util::Scripted(rx)));
+        let lines: Vec<String> = script.iter().map(|line| (*line).to_owned()).collect();
+        let remote = station::Id::parse("W1AW").unwrap();
+        let connector = crate::test_helpers::Double::default();
+        run_script_phase(&remote, &lines, &mut l4, &connector, Timestamp::UNIX_EPOCH).await
+    }
+
+    fn reset() -> Reset {
+        Reset { reason: urf::circuit::ResetReason::Remote, detail: "SABM".to_owned() }
+    }
+
+    fn loss() -> Loss {
+        Loss { reason: urf::circuit::LossReason::Reassembly, detail: "gap".to_owned() }
+    }
+
+    #[tokio::test]
+    async fn a_script_finishes_on_a_connected_line_split_across_frames() {
+        let heard = vec![
+            Ok(Received::Terminal(urf::circuit::Terminal::Binary(false))),
+            Ok(Received::Data(bytes::Bytes::from_static(b"*** CONNECTED"))),
+            Ok(Received::Data(bytes::Bytes::from_static(b" to W1AW\r"))),
+        ];
+        assert_eq!(scripted(&["C RELAY", "C W1AW"], heard).await.unwrap(), ScriptFlags::default());
+    }
+
+    #[tokio::test]
+    async fn a_script_awaiting_a_line_ends_on_a_reset_a_loss_or_a_close() {
+        let ended = scripted(&["C RELAY", "C W1AW"], vec![Ok(Received::Reset(reset()))]).await;
+        assert!(matches!(&ended, Err(Error::ScriptReset(r)) if *r == reset()), "{ended:?}");
+        let ended = scripted(&["C RELAY", "C W1AW"], vec![Ok(Received::Lost(loss()))]).await;
+        assert!(matches!(&ended, Err(Error::ScriptLost(l)) if *l == loss()), "{ended:?}");
+        let ended = scripted(&["C RELAY", "C W1AW"], vec![]).await;
+        assert!(matches!(ended, Err(Error::ScriptDisconnected)), "{ended:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_script_pausing_ends_on_a_reset_a_loss_or_a_close() {
+        let ended =
+            scripted(&["PAUSE 5", "C RELAY", "C W1AW"], vec![Ok(Received::Reset(reset()))]).await;
+        assert!(matches!(&ended, Err(Error::ScriptReset(r)) if *r == reset()), "{ended:?}");
+        let ended =
+            scripted(&["PAUSE 5", "C RELAY", "C W1AW"], vec![Ok(Received::Lost(loss()))]).await;
+        assert!(matches!(&ended, Err(Error::ScriptLost(l)) if *l == loss()), "{ended:?}");
+        let ended = scripted(&["PAUSE 5", "C RELAY", "C W1AW"], vec![]).await;
+        assert!(matches!(ended, Err(Error::ScriptDisconnected)), "{ended:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_is_heard_during_a_pause_is_read_as_the_lines_after_it() {
+        let heard = vec![Ok(Received::Data(bytes::Bytes::from_static(b"*** CONNECTED to W1AW\r")))];
+        assert_eq!(
+            heard_then(&["PAUSE 5", "C RELAY", "C W1AW"], heard, false).await.unwrap(),
+            ScriptFlags::default()
+        );
+    }
 }
