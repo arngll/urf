@@ -13,8 +13,9 @@
 //!   optional; both stations must agree on it.
 //!
 //! Detection: a 24-bit shift register watches the bit stream for the sync
-//! word within 1-bit Hamming distance. The header RS code uses fcr=0,
-//! prim=1, nroots=2; payload blocks use fcr=0, prim=1, nroots=16.
+//! word within 1-bit Hamming distance, 2 with the trailing CRC. The header
+//! RS code uses fcr=0, prim=1, nroots=2; payload blocks use fcr=0, prim=1,
+//! nroots=16.
 //!
 //! Design: [IL2P wire decoding](../../docs/design/il2p-wire.md)
 
@@ -29,9 +30,6 @@ use crate::rs::RsCodec;
 
 /// IL2P sync word: 0xF15E48, transmitted MSB first (24 bits).
 pub(crate) const SYNC_WORD: u32 = 0xF15E48;
-
-/// Maximum Hamming distance for sync word detection.
-const MAX_SYNC_HAMMING_DISTANCE: u32 = 1;
 
 /// RS parity symbols per header block.
 pub(crate) const HEADER_NROOTS: usize = 2;
@@ -70,6 +68,16 @@ pub enum Il2pError {
 pub enum TrailingCrc {
     Absent,
     Present,
+}
+
+impl TrailingCrc {
+    /// Maximum Hamming distance for sync word detection.
+    fn sync_distance(self) -> u32 {
+        match self {
+            Self::Absent => 1,
+            Self::Present => 2,
+        }
+    }
 }
 
 /// A decoded IL2P frame.
@@ -390,9 +398,9 @@ impl Il2pDecoder {
     /// the audio signal).
     fn hunt(&mut self, bit: bool) {
         self.shift_reg = ((self.shift_reg << 1) | u32::from(bit)) & 0xFF_FFFF;
-        let normal = (self.shift_reg ^ SYNC_WORD).count_ones() <= MAX_SYNC_HAMMING_DISTANCE;
-        let inverted =
-            ((!self.shift_reg & 0xFF_FFFF) ^ SYNC_WORD).count_ones() <= MAX_SYNC_HAMMING_DISTANCE;
+        let distance = self.crc.sync_distance();
+        let normal = (self.shift_reg ^ SYNC_WORD).count_ones() <= distance;
+        let inverted = ((!self.shift_reg & 0xFF_FFFF) ^ SYNC_WORD).count_ones() <= distance;
         if normal || inverted {
             self.candidates.push(Candidate {
                 inverted: inverted && !normal,

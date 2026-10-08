@@ -20,6 +20,17 @@ cannot swallow a real sync word that follows it. On KK4HEJ's
 modem-test-snr tracks a single hunt lost QPSK 3600 frame 80 at 6 dB
 (timberwolf-z1r.90).
 
+The sync word matches within Hamming distance 1, or 2 when the packets end
+with the trailing CRC, as pymodem's PSK configurations do (`sync_tol` 2).
+Distance 2 lets some twelve times as many false syncs through: without the
+CRC, a false sync whose header RS-corrects and parses with a zero byte
+count is emitted on the header's two parity bytes alone, and at distance 2
+`tools/channel.sh` decoded one such frame that distance 1 does not
+(oqpsk1600 none il2p, noise -6 dB). With the CRC, any corrected packet must
+also match it. On the modem-test-snr IL2P+CRC tracks distance 2 decodes
+BPSK 1200 756 -> 780 and QPSK 3600 1339 -> 1356 frames, no track fewer
+(timberwolf-z1r.91).
+
 Type 0 encapsulates the entire packet in the payload. Its byte count must
 be nonzero. Without the trailing CRC its address/control fields must also
 be zero; with it they go unchecked, as in il2p-test, which reads only the
@@ -88,9 +99,9 @@ other's encoding.
 The sweep sends il2p-test's encodings through a binary symmetric channel
 at eleven bit error rates from 1e-6 to 1e-1, half translatable and half
 untranslatable packets, and gives both decoders the same corrupted bytes at
-sync tolerance 1. It blocks if il2p-test alone decodes any trial. With seed
-0, 1000 trials per rate and 50 information bytes (the defaults), both
-decode:
+sync tolerance 2, timberwolf's with the trailing CRC. It blocks if
+il2p-test alone decodes any trial. With seed 0, 1000 trials per rate and
+50 information bytes (the defaults), both decode:
 
 | BER | il2p-test | timberwolf | timberwolf false decodes |
 |-----|-----------|------------|--------------------------|
@@ -100,9 +111,9 @@ decode:
 | 3.162e-5 | 1000 | 1000 | 0 |
 | 1.000e-4 | 1000 | 1000 | 0 |
 | 3.162e-4 | 1000 | 1000 | 0 |
-| 1.000e-3 | 990 | 990 | 0 |
-| 3.162e-3 | 947 | 947 | 0 |
-| 1.000e-2 | 573 | 573 | 0 |
+| 1.000e-3 | 992 | 992 | 0 |
+| 3.162e-3 | 952 | 952 | 0 |
+| 1.000e-2 | 585 | 585 | 0 |
 | 3.162e-2 | 2 | 2 | 0 |
 | 1.000e-1 | 0 | 0 | 0 |
 

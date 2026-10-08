@@ -9,7 +9,7 @@
 //! the other's encoding.  Then RUNS packets with INFO information bytes are
 //! sent through a binary symmetric channel at each bit error rate of the
 //! sweep, and both decoders read the same corrupted bytes at sync tolerance
-//! 1.  The report is JSON on stdout.
+//! 2.  The report is JSON on stdout.
 //!
 //! Design: [IL2P wire decoding](../../../../../docs/timberwolf/design/il2p-wire.md)
 
@@ -28,7 +28,7 @@ use testutil::coder::hex;
 use twl2::il2p::{Il2pDecoder, TrailingCrc};
 use twl2::il2p_encode::il2p_encode;
 
-const SYNC_TOLERANCE: u32 = 1;
+const SYNC_TOLERANCE: u32 = 2;
 
 /// Bit error rates of the sweep: 1e-6 to 1e-1 in half decades, as in
 /// il2p-test's README example.
