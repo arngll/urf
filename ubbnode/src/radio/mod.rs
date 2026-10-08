@@ -216,11 +216,15 @@ mod tests {
             if let Some(frame) = decoder.decode(buf).unwrap() {
                 return frame;
             }
-            match far.recv().await.unwrap() {
-                Received::Data(data) => buf.extend_from_slice(&data),
-                Received::Terminal(_) => {}
-                other => panic!("unexpected {other:?}"),
-            }
+            buf.extend_from_slice(&data_of(far.recv().await.unwrap()));
+        }
+    }
+
+    fn data_of(received: Received) -> Bytes {
+        match received {
+            Received::Data(data) => data,
+            Received::Terminal(_) => Bytes::new(),
+            other => panic!("unexpected {other:?}"),
         }
     }
 

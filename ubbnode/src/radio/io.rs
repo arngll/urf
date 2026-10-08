@@ -48,9 +48,8 @@ impl tty::NetworkHandle for RadioNetworkHandle {
 
     async fn flush(&mut self) {
         let (done, sent) = oneshot::channel();
-        if self.out.send(Out::Flush(done)).await.is_ok() {
-            let _ = sent.await;
-        }
+        let _ = self.out.send(Out::Flush(done)).await;
+        let _ = sent.await;
     }
 
     async fn set_mode(&mut self, mode: tty::Mode) {
@@ -143,27 +142,30 @@ pub(super) async fn radio_bridge(
     tty: tty::TtyWriter,
 ) {
     // Anything but data — a close or our own disconnect — ends the bridge.
-    loop {
-        let carried = match reader.recv().await {
-            Ok(Received::Data(data)) => feed_tx.send(data).await.is_ok(),
-            Ok(Received::Reset(reset)) => {
-                log::info!("radio session: link reset {reset}");
-                true
-            }
-            Ok(Received::Lost(loss)) => {
-                log::warn!("radio session: data lost, {loss}");
-                tty.tell("*** Data lost; please send it again\n").await
-            }
-            Ok(Received::Terminal(Terminal::LocalEcho(echoes))) => {
-                let echo = (!echoes).then_some(tty::EchoPolicy::Character);
-                tty.set_echo(echo).await.is_ok()
-            }
-            Ok(Received::Terminal(Terminal::Binary(_))) => true,
-            Ok(Received::Closed(_)) | Err(_) => false,
-        };
-        if !carried {
-            break;
+    while carry(reader.recv().await, &feed_tx, &tty).await {}
+}
+
+async fn carry(
+    received: Result<Received, urf::circuit::Error>,
+    feed_tx: &mpsc::Sender<Bytes>,
+    tty: &tty::TtyWriter,
+) -> bool {
+    match received {
+        Ok(Received::Data(data)) => feed_tx.send(data).await.is_ok(),
+        Ok(Received::Reset(reset)) => {
+            log::info!("radio session: link reset {reset}");
+            true
         }
+        Ok(Received::Lost(loss)) => {
+            log::warn!("radio session: data lost, {loss}");
+            tty.tell("*** Data lost; please send it again\n").await
+        }
+        Ok(Received::Terminal(Terminal::LocalEcho(echoes))) => {
+            let echo = (!echoes).then_some(tty::EchoPolicy::Character);
+            tty.set_echo(echo).await.is_ok()
+        }
+        Ok(Received::Terminal(Terminal::Binary(_))) => true,
+        Ok(Received::Closed(_)) | Err(_) => false,
     }
 }
 
