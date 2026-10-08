@@ -106,8 +106,11 @@ pub(crate) fn scramble_block(input: &[u8], output: &mut [u8]) {
     }
 
     let mut skipping = true;
-    let mut ob = 0usize; // output byte index
-    let mut om = 0x80u8; // output bit mask
+    let mut out = BitsOut {
+        output,
+        byte: 0,
+        mask: 0x80,
+    };
 
     for (ib, &byte) in input.iter().enumerate() {
         let mut im = 0x80u8;
@@ -122,14 +125,7 @@ pub(crate) fn scramble_block(input: &[u8], output: &mut [u8]) {
                 skipping = false;
             }
             if !skipping {
-                if out_bit != 0 {
-                    output[ob] |= om;
-                }
-                om >>= 1;
-                if om == 0 {
-                    om = 0x80;
-                    ob += 1;
-                }
+                out.push(out_bit);
             }
             im >>= 1;
         }
@@ -139,13 +135,25 @@ pub(crate) fn scramble_block(input: &[u8], output: &mut [u8]) {
     for _ in 0..5 {
         let out_bit = ((state >> 4) ^ state) & 1;
         state = ((state & 1) << 9 | (state ^ ((state & 1) << 4))) >> 1;
-        if out_bit != 0 {
-            output[ob] |= om;
+        out.push(out_bit);
+    }
+}
+
+struct BitsOut<'a> {
+    output: &'a mut [u8],
+    byte: usize, // output byte index
+    mask: u8,    // output bit mask
+}
+
+impl BitsOut<'_> {
+    fn push(&mut self, bit: i32) {
+        if bit != 0 {
+            self.output[self.byte] |= self.mask;
         }
-        om >>= 1;
-        if om == 0 {
-            om = 0x80;
-            ob += 1;
+        self.mask >>= 1;
+        if self.mask == 0 {
+            self.mask = 0x80;
+            self.byte += 1;
         }
     }
 }
