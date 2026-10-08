@@ -136,6 +136,8 @@ pub(crate) const WINDOW: u16 = 64;
 
 pub(crate) const RETX_CACHE: usize = 2 * WINDOW as usize;
 
+const MAX_REQUESTED: usize = frame::MAX_PAYLOAD_LEN / 2;
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum Error {
     #[error(transparent)]
@@ -441,7 +443,7 @@ impl AbtpSession {
             if is_eot {
                 self.request_retransmit(seq)?;
             }
-        } else if ahead < 0x8000 {
+        } else if usize::from(ahead) < MAX_REQUESTED {
             self.request_retransmit(seq.wrapping_add(1))?;
         }
         // Duplicate (seq < next_expected_seq) — silently ignore.
