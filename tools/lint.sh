@@ -14,7 +14,7 @@
 # it.
 # Exit 0 = clean, exit 2 = findings, exit 1 = bad usage.
 cd "$(dirname "$0")/.." || exit 1
-top=$(git rev-parse --show-toplevel 2>/dev/null) && cd "$top"
+top=$(jj root 2>/dev/null || git rev-parse --show-toplevel 2>/dev/null) && cd "$top"
 
 usage() {
   jq -nc --arg error "$1" '{error: $error, usage: "tools/lint.sh [--check] [-p CRATE]..."}'

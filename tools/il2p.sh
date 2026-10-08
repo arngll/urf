@@ -5,7 +5,7 @@
 # vendored; IL2P_TEST overrides its location.  --compare judges a report
 # read from stdin.  Exit 0 = clean, 2 = blocked.
 set -eu
-cd "$(git rev-parse --show-toplevel)" || exit 1
+cd "$(jj root 2>/dev/null || git rev-parse --show-toplevel)" || exit 1
 
 blocked() {
     jq -cn --arg error "$1" '{blocked:true,violations:[$error]}'

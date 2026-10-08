@@ -7,7 +7,7 @@
 # the script reads `cargo metadata` alone.
 # JSON on stdout; exit 0 = every case holds, 2 = one does not, 1 = the
 # test itself failed.
-cd "$(git rev-parse --show-toplevel)" || exit 1
+cd "$(jj root 2>/dev/null || git rev-parse --show-toplevel)" || exit 1
 here=$PWD
 
 scratch=$(mktemp -d) || exit 1

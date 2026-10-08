@@ -28,7 +28,7 @@
 # Needs a nightly toolchain and cargo-fuzz; takes hours, so run it
 # detached.  Emits JSON; exit 0 = clean, 2 = blocked, 1 = this script
 # failed.
-cd "$(git rev-parse --show-toplevel)" || exit 1
+cd "$(jj root 2>/dev/null || git rev-parse --show-toplevel)" || exit 1
 
 report() {
   jq -c -L tools 'include "fuzz"; report | ., if .blocked then "" | halt_error(2) else empty end'

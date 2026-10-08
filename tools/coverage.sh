@@ -44,7 +44,7 @@
 # Exit 0 = clean, 2 = blocked (a test failed, nothing was measured, or
 # the ratchet found a violation), 1 = the tool itself failed.
 # tools/coverage-test.sh specifies it.
-cd "$(git rev-parse --show-toplevel)" || exit 1
+cd "$(jj root 2>/dev/null || git rev-parse --show-toplevel)" || exit 1
 
 blocked() {
   jq -nc --arg error "$1" '{blocked: true, error: $error}'

@@ -30,7 +30,7 @@
 # Exit 0 = every gate clean, exit 2 = a gate not clean, exit 1 = this
 # script, or tools/quality.sh, failed.  tools/daily-test.sh specifies it.
 cd "$(dirname "$0")/.." || exit 1
-top=$(git rev-parse --show-toplevel 2>/dev/null) && cd "$top"
+top=$(jj root 2>/dev/null || git rev-parse --show-toplevel 2>/dev/null) && cd "$top"
 
 dir=${DAILY_DIR:-target/daily}
 date=${DAILY_DATE:-$(date -u +%Y-%m-%d)}

@@ -30,7 +30,7 @@
 # no longer exists.  A baseline change belongs in a commit of its own.
 #
 # JSON on stdout.  Exit 0 clean, 2 blocked, 1 the tool failed.
-cd "$(git rev-parse --show-toplevel)" || exit 1
+cd "$(jj root 2>/dev/null || git rev-parse --show-toplevel)" || exit 1
 
 fail() {
   jq -nc --arg error "$1" '{blocked: true, error: $error}'

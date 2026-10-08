@@ -5,7 +5,7 @@
 # error to say why (a crate -p names that is not in the workspace),
 # exit 1 = bad usage.
 cd "$(dirname "$0")/.." || exit 1
-top=$(git rev-parse --show-toplevel 2>/dev/null) && cd "$top"
+top=$(jj root 2>/dev/null || git rev-parse --show-toplevel 2>/dev/null) && cd "$top"
 
 usage() {
   jq -nc --arg error "$1" '{error: $error, usage: "tools/check.sh [-p CRATE]..."}'

@@ -14,7 +14,7 @@
 # does not cover.  Logic in tools/test-report.jq; tools/test-test.sh
 # specifies it.
 cd "$(dirname "$0")/.." || exit 1
-top=$(git rev-parse --show-toplevel 2>/dev/null) && cd "$top"
+top=$(jj root 2>/dev/null || git rev-parse --show-toplevel 2>/dev/null) && cd "$top"
 
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
 export NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1

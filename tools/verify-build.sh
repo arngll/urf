@@ -13,7 +13,7 @@
 # metrics, the modem's gates and the live interop tests all run once a
 # day, in tools/daily.sh.
 cd "$(dirname "$0")/.." || exit 1
-top=$(git rev-parse --show-toplevel 2>/dev/null) && cd "$top"
+top=$(jj root 2>/dev/null || git rev-parse --show-toplevel 2>/dev/null) && cd "$top"
 
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
 

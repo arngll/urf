@@ -5,7 +5,7 @@
 # modes of coverage.sh that run no tests.  It touches no cargo build.
 # Each case states the exact result.  Emits JSON;
 # exit 0 = every case holds, exit 2 = blocked.
-cd "$(git rev-parse --show-toplevel)" || exit 1
+cd "$(jj root 2>/dev/null || git rev-parse --show-toplevel)" || exit 1
 
 # The report of `coverage.sh --inline-tests` on a fixture, with its exit
 # status.

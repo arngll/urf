@@ -57,7 +57,7 @@
 # Serially: each test takes five to seven ports from `free_ports`,
 # which can only probe a port and let it go, so the more at once the
 # wider the window for something else to take one.
-cd "$(git rev-parse --show-toplevel)" || exit 1
+cd "$(jj root 2>/dev/null || git rev-parse --show-toplevel)" || exit 1
 
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
 export NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1
