@@ -695,16 +695,23 @@ fn do_expire_bids(
     max_age: SignedDuration,
     now: Timestamp,
 ) -> Result<usize, StoreError> {
-    let cutoff = now - max_age;
-    let expired: Vec<String> = bids_created(conn)?
+    let expired = bids_created_before(conn, now - max_age)?;
+    delete_bids(conn, &expired)
+}
+
+fn bids_created_before(conn: &Connection, cutoff: Timestamp) -> Result<Vec<String>, StoreError> {
+    Ok(bids_created(conn)?
         .into_iter()
         .filter(|(_, created)| *created < cutoff)
         .map(|(bid, _)| bid)
-        .collect();
-    for bid in &expired {
+        .collect())
+}
+
+fn delete_bids(conn: &Connection, bids: &[String]) -> Result<usize, StoreError> {
+    for bid in bids {
         conn.execute("DELETE FROM msg_bids WHERE bid = ?1", params![bid])?;
     }
-    Ok(expired.len())
+    Ok(bids.len())
 }
 
 fn bids_created(conn: &Connection) -> rusqlite::Result<Vec<(String, Timestamp)>> {

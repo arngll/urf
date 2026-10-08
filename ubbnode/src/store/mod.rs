@@ -56,29 +56,46 @@ pub struct Stores {
 
 /// Open all station-level data stores.
 pub fn open_stores(config: &station::Config) -> Result<Stores, StoreError> {
-    let profiles = db_path(config, "profiles_node.db")?;
-    let wp = db_path(config, "wp.db")?;
-    let hadr = db_path(config, "hadr.db")?;
-    let mheard = db_path(config, "mheard.db")?;
-    let messages = db_path(config, "messages.db")?;
+    let paths = Paths {
+        profiles: db_path(config, "profiles_node.db")?,
+        wp: db_path(config, "wp.db")?,
+        hadr: db_path(config, "hadr.db")?,
+        mheard: db_path(config, "mheard.db")?,
+        messages: db_path(config, "messages.db")?,
+    };
     let keep = config
         .services
         .as_ref()
         .and_then(|services| services.heard.as_ref())
         .map_or(mheard::KEEP, |heard| heard.keep);
-    std::thread::scope(|scope| {
-        let profiles = scope.spawn(|| profile::Handle::open(&profiles));
-        let wp = scope.spawn(|| wp::Handle::open(&wp));
-        let hadr = scope.spawn(|| hadr::Handle::open(&hadr));
-        let mheard = scope.spawn(|| mheard::Handle::open(&mheard, keep));
-        let messages = message::Handle::open(&messages, &config.station.id);
-        Ok(Stores {
-            profiles: opened(profiles)?,
-            wp: opened(wp)?,
-            hadr: opened(hadr)?,
-            mheard: opened(mheard)?,
-            messages: messages?,
-        })
+    std::thread::scope(|scope| open_each(scope, &paths, keep, &config.station.id))
+}
+
+struct Paths {
+    profiles: std::path::PathBuf,
+    wp: std::path::PathBuf,
+    hadr: std::path::PathBuf,
+    mheard: std::path::PathBuf,
+    messages: std::path::PathBuf,
+}
+
+fn open_each<'scope, 'env>(
+    scope: &'scope std::thread::Scope<'scope, 'env>,
+    paths: &'env Paths,
+    keep: usize,
+    id: &station::Id,
+) -> Result<Stores, StoreError> {
+    let profiles = scope.spawn(move || profile::Handle::open(&paths.profiles));
+    let wp = scope.spawn(move || wp::Handle::open(&paths.wp));
+    let hadr = scope.spawn(move || hadr::Handle::open(&paths.hadr));
+    let mheard = scope.spawn(move || mheard::Handle::open(&paths.mheard, keep));
+    let messages = message::Handle::open(&paths.messages, id);
+    Ok(Stores {
+        profiles: opened(profiles)?,
+        wp: opened(wp)?,
+        hadr: opened(hadr)?,
+        mheard: opened(mheard)?,
+        messages: messages?,
     })
 }
 
