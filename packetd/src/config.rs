@@ -312,6 +312,7 @@ pub(crate) struct PortConfig {
     pub(crate) digipeat_to: Option<port::Id>,
     /// Which frames the port repeats; every one when unset.
     pub(crate) digipeat: Digipeat,
+    pub(crate) digipeat_n_n: Vec<protocol::ax25::n_n::Alias>,
     /// How the port does NET/ROM.
     pub(crate) netrom: PortNetrom,
     /// How the port acknowledges ARNGLL.
@@ -1328,6 +1329,7 @@ fn parse_port(node: &kdl::KdlNode, number: port::Id) -> Result<PortConfig, Confi
     let digipeat_to = parse_digipeat_to(children, &port_label)?;
 
     let digipeat = opt_enum(children, &port_label, "digipeat")?.unwrap_or_default();
+    let digipeat_n_n = parse_digipeat_n_n(children, &port_label)?;
     let netrom = parse_port_netrom(children, &port_label)?;
     let arngll = parse_port_arngll(children, &port_label)?;
 
@@ -1343,6 +1345,7 @@ fn parse_port(node: &kdl::KdlNode, number: port::Id) -> Result<PortConfig, Confi
         digipeat_aliases,
         digipeat_to,
         digipeat,
+        digipeat_n_n,
         netrom,
         arngll,
     })
@@ -1643,6 +1646,17 @@ fn parse_digipeat_to(
                 })
         })
         .transpose()
+}
+
+fn parse_digipeat_n_n(
+    doc: &kdl::KdlDocument,
+    parent: &str,
+) -> Result<Vec<protocol::ax25::n_n::Alias>, ConfigError> {
+    let _ = parent;
+    match doc.get("digipeat-trace") {
+        Some(_) => Err(ConfigError::MissingNode("digipeat-trace")),
+        None => Ok(Vec::new()),
+    }
 }
 
 fn parse_digipeat_aliases(

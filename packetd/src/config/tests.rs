@@ -2030,6 +2030,63 @@ fn a_port_repeats_every_frame_ui_frames_only_or_none() {
 }
 
 #[test]
+fn a_port_names_its_n_n_aliases_and_the_hops_it_honours() {
+    use protocol::ax25::n_n::{Alias, Kind};
+    let cfg = Config::parse(&config_with_ax25(
+        "digipeat-trace \"WIDE\" hops=2\n    digipeat-flood \"temp\" hops=3\n    digipeat-trace \"TRACE\" hops=7",
+    ))
+    .unwrap();
+    assert_eq!(
+        cfg.ports["vhf"].digipeat_n_n,
+        vec![
+            Alias::new("WIDE", 2, Kind::Trace).unwrap(),
+            Alias::new("TEMP", 3, Kind::Flood).unwrap(),
+            Alias::new("TRACE", 7, Kind::Trace).unwrap(),
+        ]
+    );
+    assert_eq!(
+        Config::parse(&config_with_ax25("")).unwrap().ports["vhf"].digipeat_n_n,
+        vec![]
+    );
+}
+
+#[test]
+fn a_bad_n_n_alias_is_refused() {
+    for (line, refused) in [
+        (
+            "digipeat-trace hops=2",
+            "field 'digipeat-trace' in node 'port \"vhf\"' must be an alias name",
+        ),
+        (
+            "digipeat-trace \"WIDE\"",
+            "field 'digipeat-trace' in node 'port \"vhf\"' must be hops=1..=7",
+        ),
+        (
+            "digipeat-flood \"TEMP\" hops=\"2\"",
+            "field 'digipeat-flood' in node 'port \"vhf\"' must be hops=1..=7",
+        ),
+        (
+            "digipeat-trace \"WIDE\" hops=8",
+            "value 8 for 'digipeat-trace' in node 'port \"vhf\"' out of range (1..=7)",
+        ),
+        (
+            "digipeat-trace \"WIDE\" hops=300",
+            "value 300 for 'digipeat-trace' in node 'port \"vhf\"' out of range (1..=7)",
+        ),
+        (
+            "digipeat-flood \"WIDEST\" hops=2",
+            "invalid value \"WIDEST\" for 'digipeat-flood' in node 'port \"vhf\"': WIDEST leaves no room for n: an n-N alias is at most 5 characters",
+        ),
+        (
+            "digipeat-trace \"WIDE\" hops=2\n    digipeat-flood \"wide\" hops=1",
+            "invalid value \"wide\" for 'digipeat-flood' in node 'port \"vhf\"': WIDE is named twice",
+        ),
+    ] {
+        assert_eq!(refusal(&config_with_ax25(line)), refused, "{line}");
+    }
+}
+
+#[test]
 fn a_port_sets_its_xid_retries() {
     let cfg = Config::parse(&config_with_ax25("xid-retries 4")).unwrap();
     assert_eq!(cfg.ports["vhf"].ax25.link.xid_retries, 4);

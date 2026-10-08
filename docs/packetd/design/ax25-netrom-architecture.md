@@ -1534,7 +1534,9 @@ keeps its source and its path, which a program sending through the
 session interface cannot do.
 
 A port's `digipeat-trace` and `digipeat-flood` name n-N aliases and
-the most hops (`n`) the port honours of each.  They apply to UI
+the most hops (`n`) the port honours of each, one to seven; an alias
+is at most five characters, leaving room for `n`, and is named once
+on a port.  They apply to UI
 frames only, and only when the port repeats UI frames (`digipeat`
 `on` or `ui-only`).  When the next unrepeated hop of a UI frame is
 `ALIASn-N` for an alias the port names, with `1 <= N <= n <= hops`:
