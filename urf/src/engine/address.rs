@@ -247,6 +247,43 @@ impl TryFrom<&packet_api::Close> for crate::circuit::Close {
     }
 }
 
+impl From<crate::circuit::Reset> for packet_api::Reset {
+    fn from(reset: crate::circuit::Reset) -> Self {
+        let reason = match reset.reason {
+            crate::circuit::ResetReason::Remote => packet_api::ResetReason::Remote,
+        };
+        Self { reason: reason as i32, detail: reset.detail }
+    }
+}
+
+impl From<crate::circuit::Loss> for packet_api::Loss {
+    fn from(loss: crate::circuit::Loss) -> Self {
+        use crate::circuit::LossReason;
+        let reason = match loss.reason {
+            LossReason::Decompression => packet_api::LossReason::Decompression,
+            LossReason::BoundExceeded => packet_api::LossReason::BoundExceeded,
+            LossReason::Interleaved => packet_api::LossReason::Interleaved,
+            LossReason::Reassembly => packet_api::LossReason::Reassembly,
+        };
+        Self { reason: reason as i32, detail: loss.detail }
+    }
+}
+
+impl From<crate::circuit::Close> for packet_api::Close {
+    fn from(close: crate::circuit::Close) -> Self {
+        use crate::circuit::Reason;
+        let reason = match close.reason {
+            Reason::Normal => packet_api::CloseReason::Normal,
+            Reason::RemoteBusy => packet_api::CloseReason::RemoteBusy,
+            Reason::Timeout => packet_api::CloseReason::Timeout,
+            Reason::LinkFailure => packet_api::CloseReason::LinkFailure,
+            Reason::EngineShutdown => packet_api::CloseReason::EngineShutdown,
+            Reason::EngineFailure => packet_api::CloseReason::Unspecified,
+        };
+        Self { reason: reason as i32, detail: close.detail }
+    }
+}
+
 impl TryFrom<&MonitoredFrame> for MonitorFrame {
     type Error = Error;
 
