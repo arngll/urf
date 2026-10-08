@@ -45,16 +45,9 @@ impl tokio_util::codec::Decoder for Decode {
     fn decode(&mut self, buf: &mut BytesMut) -> Result<Option<TelnetEvent>, Self::Error> {
         loop {
             if self.skipping {
-                match buf.windows(2).position(|pair| pair == [IAC, SE]) {
-                    Some(end) => {
-                        buf.advance(end + 2);
-                        self.skipping = false;
-                    }
-                    None => {
-                        let keep = usize::from(buf.last() == Some(&IAC));
-                        buf.advance(buf.len() - keep);
-                        return Ok(None);
-                    }
+                self.skipping = !passed_subnegotiation(buf);
+                if self.skipping {
+                    return Ok(None);
                 }
             }
             let Some(&first) = buf.first() else {
@@ -72,19 +65,10 @@ impl tokio_util::codec::Decoder for Decode {
                     buf.advance(2);
                     return Ok(Some(TelnetEvent::Character(IAC)));
                 }
-                WILL | WONT | DO | DONT => {
-                    let Some(&option) = buf.get(2) else {
-                        return Ok(None);
-                    };
-                    buf.advance(3);
-                    let option = TelnetOption::from(option);
-                    return Ok(Some(match command {
-                        WILL => TelnetEvent::Will(option),
-                        WONT => TelnetEvent::Wont(option),
-                        DO => TelnetEvent::Do(option),
-                        _ => TelnetEvent::Dont(option),
-                    }));
-                }
+                WILL => return Ok(negotiation(buf, TelnetEvent::Will)),
+                WONT => return Ok(negotiation(buf, TelnetEvent::Wont)),
+                DO => return Ok(negotiation(buf, TelnetEvent::Do)),
+                DONT => return Ok(negotiation(buf, TelnetEvent::Dont)),
                 SB => {
                     buf.advance(2);
                     self.skipping = true;
@@ -93,6 +77,23 @@ impl tokio_util::codec::Decoder for Decode {
             }
         }
     }
+}
+
+fn passed_subnegotiation(buf: &mut BytesMut) -> bool {
+    if let Some(end) = buf.windows(2).position(|pair| pair == [IAC, SE]) {
+        buf.advance(end + 2);
+        true
+    } else {
+        let keep = usize::from(buf.last() == Some(&IAC));
+        buf.advance(buf.len() - keep);
+        false
+    }
+}
+
+fn negotiation(buf: &mut BytesMut, event: fn(TelnetOption) -> TelnetEvent) -> Option<TelnetEvent> {
+    let &option = buf.get(2)?;
+    buf.advance(3);
+    Some(event(TelnetOption::from(option)))
 }
 
 /// Telnet stream wrapper — manages IAC negotiation, echo, and line input.
