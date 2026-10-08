@@ -266,6 +266,21 @@ mod tests {
         );
     }
 
+    fn coded_llrs(len: usize, rng: &mut fastrand::Rng) -> Vec<(f32, f32)> {
+        let data: Vec<bool> = (0..len).map(|_| rng.bool()).collect();
+        let mut encoder = ConvEncoder::new();
+        let mut coded = encoder.encode(&data);
+        coded.extend(encoder.flush());
+        let mut soft = |bit: bool| if bit { -1.0 } else { 1.0 } + (rng.f32() - 0.5) * 3.0;
+        coded.into_iter().map(|(a, b)| (soft(a), soft(b))).collect()
+    }
+
+    fn random_llrs(len: usize, rng: &mut fastrand::Rng) -> Vec<(f32, f32)> {
+        (0..len)
+            .map(|_| (rng.f32() * 4.0 - 2.0, rng.f32() * 4.0 - 2.0))
+            .collect()
+    }
+
     /// The GPU decoder decodes every seeded block exactly as the CPU
     /// decoder does, bit for bit: both add the same branch metrics in
     /// the same order and break ties toward the predecessor whose low
@@ -281,17 +296,10 @@ mod tests {
         for seed in 1..=64 {
             let mut rng = fastrand::Rng::with_seed(seed);
             let len = rng.usize(1..=600);
-            let llrs: Vec<(f32, f32)> = if seed % 2 == 0 {
-                let data: Vec<bool> = (0..len).map(|_| rng.bool()).collect();
-                let mut encoder = ConvEncoder::new();
-                let mut coded = encoder.encode(&data);
-                coded.extend(encoder.flush());
-                let mut soft = |bit: bool| if bit { -1.0 } else { 1.0 } + (rng.f32() - 0.5) * 3.0;
-                coded.into_iter().map(|(a, b)| (soft(a), soft(b))).collect()
+            let llrs = if seed % 2 == 0 {
+                coded_llrs(len, &mut rng)
             } else {
-                (0..len)
-                    .map(|_| (rng.f32() * 4.0 - 2.0, rng.f32() * 4.0 - 2.0))
-                    .collect()
+                random_llrs(len, &mut rng)
             };
 
             assert_eq!(gpu.decode(&llrs), cpu.decode(&llrs), "seed {seed}");

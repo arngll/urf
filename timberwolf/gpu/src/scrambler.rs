@@ -144,41 +144,15 @@ impl GpuScramblerViterbi {
         }
         let num_bits = num_bits as u32;
 
-        let params = Params {
-            num_states: NUM_STATES,
-            num_bits,
-            tap_17_pos: 16,
-            tap_12_pos: 11,
-            state_mask: NUM_STATES - 1,
-            _pad: [0; 3],
-        };
         let device = &self.device;
-        let params_buf = crate::init_buffer(
-            device,
-            "scrambler_params",
-            bytemuck::bytes_of(&params),
-            wgpu::BufferUsages::UNIFORM,
-        );
+        let params_buf = self.params_buffer(num_bits);
         let soft_buf = crate::init_buffer(
             device,
             "scrambler_soft",
             bytemuck::cast_slice(soft_bits),
             wgpu::BufferUsages::STORAGE,
         );
-        // wgpu zeroes a buffer it creates, which is the metrics'
-        // starting value: every register value equally likely.
-        let metrics_buf = crate::zeroed_buffer(
-            device,
-            "scrambler_metrics",
-            2 * u64::from(NUM_STATES) * 4,
-            wgpu::BufferUsages::STORAGE,
-        );
-        let survivors_buf = crate::zeroed_buffer(
-            device,
-            "scrambler_survivors",
-            u64::from(num_bits) * u64::from(NUM_STATES) * 4,
-            wgpu::BufferUsages::STORAGE,
-        );
+        let (metrics_buf, survivors_buf) = self.trellis_buffers(num_bits);
         let words = u64::from(num_bits.div_ceil(32));
         let output_buf = crate::zeroed_buffer(
             device,
@@ -215,6 +189,42 @@ impl GpuScramblerViterbi {
         Ok((0..num_bits as usize)
             .map(|t| (words[t / 32] >> (t % 32)) & 1 != 0)
             .collect())
+    }
+
+    fn params_buffer(&self, num_bits: u32) -> wgpu::Buffer {
+        let params = Params {
+            num_states: NUM_STATES,
+            num_bits,
+            tap_17_pos: 16,
+            tap_12_pos: 11,
+            state_mask: NUM_STATES - 1,
+            _pad: [0; 3],
+        };
+        crate::init_buffer(
+            &self.device,
+            "scrambler_params",
+            bytemuck::bytes_of(&params),
+            wgpu::BufferUsages::UNIFORM,
+        )
+    }
+
+    fn trellis_buffers(&self, num_bits: u32) -> (wgpu::Buffer, wgpu::Buffer) {
+        let device = &self.device;
+        // wgpu zeroes a buffer it creates, which is the metrics'
+        // starting value: every register value equally likely.
+        let metrics_buf = crate::zeroed_buffer(
+            device,
+            "scrambler_metrics",
+            2 * u64::from(NUM_STATES) * 4,
+            wgpu::BufferUsages::STORAGE,
+        );
+        let survivors_buf = crate::zeroed_buffer(
+            device,
+            "scrambler_survivors",
+            u64::from(num_bits) * u64::from(NUM_STATES) * 4,
+            wgpu::BufferUsages::STORAGE,
+        );
+        (metrics_buf, survivors_buf)
     }
 
     fn steps(&self, num_bits: u32) -> (wgpu::Buffer, u32) {

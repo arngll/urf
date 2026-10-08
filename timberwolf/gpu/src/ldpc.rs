@@ -159,23 +159,7 @@ impl GpuLdpcDecoder {
     fn iterate(&self, channel_llr: &[f32], iterations: usize) -> Run {
         assert_eq!(channel_llr.len(), self.num_vars as usize);
 
-        let params = Params {
-            num_checks: self.num_checks,
-            num_vars: self.num_vars,
-            num_edges: self.num_edges,
-            max_iter: iterations as u32,
-            alpha: 0.75,
-            _pad0: 0,
-            _pad1: 0,
-            _pad2: 0,
-        };
-
-        let params_buf = crate::init_buffer(
-            &self.device,
-            "ldpc_params",
-            bytemuck::bytes_of(&params),
-            wgpu::BufferUsages::UNIFORM,
-        );
+        let params_buf = self.params_buffer(iterations);
 
         let llr_buf = crate::init_buffer(
             &self.device,
@@ -184,15 +168,7 @@ impl GpuLdpcDecoder {
             wgpu::BufferUsages::STORAGE,
         );
 
-        let edge_size = (self.num_edges as u64) * 4;
-        let c2v_buf =
-            crate::zeroed_buffer(&self.device, "c2v", edge_size, wgpu::BufferUsages::STORAGE);
-        let v2c_buf = crate::init_buffer(
-            &self.device,
-            "v2c",
-            bytemuck::cast_slice(&self.first_v2c(channel_llr)),
-            wgpu::BufferUsages::STORAGE,
-        );
+        let (c2v_buf, v2c_buf) = self.message_buffers(channel_llr);
 
         let beliefs = crate::zeroed_buffer(
             &self.device,
@@ -232,6 +208,39 @@ impl GpuLdpcDecoder {
             beliefs,
             decoded,
         }
+    }
+
+    fn params_buffer(&self, iterations: usize) -> wgpu::Buffer {
+        let params = Params {
+            num_checks: self.num_checks,
+            num_vars: self.num_vars,
+            num_edges: self.num_edges,
+            max_iter: iterations as u32,
+            alpha: 0.75,
+            _pad0: 0,
+            _pad1: 0,
+            _pad2: 0,
+        };
+
+        crate::init_buffer(
+            &self.device,
+            "ldpc_params",
+            bytemuck::bytes_of(&params),
+            wgpu::BufferUsages::UNIFORM,
+        )
+    }
+
+    fn message_buffers(&self, channel_llr: &[f32]) -> (wgpu::Buffer, wgpu::Buffer) {
+        let edge_size = (self.num_edges as u64) * 4;
+        let c2v_buf =
+            crate::zeroed_buffer(&self.device, "c2v", edge_size, wgpu::BufferUsages::STORAGE);
+        let v2c_buf = crate::init_buffer(
+            &self.device,
+            "v2c",
+            bytemuck::cast_slice(&self.first_v2c(channel_llr)),
+            wgpu::BufferUsages::STORAGE,
+        );
+        (c2v_buf, v2c_buf)
     }
 
     fn record(&self, bind_group: &wgpu::BindGroup, iterations: usize) -> wgpu::CommandEncoder {
@@ -318,6 +327,21 @@ mod tests {
         assert_eq!(decoded_bytes, data, "GPU LDPC decode should match input");
     }
 
+    fn noisy_bpsk(codeword: &[u8], n: usize, rng: &mut fastrand::Rng) -> Vec<f32> {
+        // BPSK, 0 as +1, in uniform noise up to 1: some symbols
+        // land on the wrong side, so the checks have work to do.
+        (0..n)
+            .map(|i| {
+                let symbol = if (codeword[i / 8] >> (7 - i % 8)) & 1 == 0 {
+                    1.0
+                } else {
+                    -1.0
+                };
+                2.0 * (symbol + rng.f32() * 2.0 - 1.0)
+            })
+            .collect()
+    }
+
     /// After every number of rounds from 1 to 10, the GPU decoder's
     /// belief in every variable of a seeded noisy TC128 or TC256
     /// codeword is the CPU decoder's, within TOLERANCE of it relative to
@@ -341,18 +365,7 @@ mod tests {
                 let data: Vec<u8> = (0..code.k() / 8).map(|_| rng.u8(..)).collect();
                 let mut codeword = vec![0u8; code.n() / 8];
                 code.copy_encode(&data, &mut codeword);
-                // BPSK, 0 as +1, in uniform noise up to 1: some symbols
-                // land on the wrong side, so the checks have work to do.
-                let llr: Vec<f32> = (0..code.n())
-                    .map(|i| {
-                        let symbol = if (codeword[i / 8] >> (7 - i % 8)) & 1 == 0 {
-                            1.0
-                        } else {
-                            -1.0
-                        };
-                        2.0 * (symbol + rng.f32() * 2.0 - 1.0)
-                    })
-                    .collect();
+                let llr = noisy_bpsk(&codeword, code.n(), &mut rng);
 
                 for iterations in 1..=10 {
                     let expected = cpu.beliefs(&llr, iterations).unwrap();
