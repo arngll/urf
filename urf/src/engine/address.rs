@@ -133,14 +133,22 @@ impl TryFrom<&CircuitStatus> for transport::CircuitStatus {
         Ok(Self {
             circuit: CircuitId(circuit.circuit_id),
             protocol: protocol(circuit.protocol)?,
-            remote: circuit.remote.as_ref().ok_or(Error::Absent("remote"))?.try_into()?,
-            local: circuit.local.as_ref().ok_or(Error::Absent("local"))?.try_into()?,
+            remote: required(circuit.remote.as_ref(), "remote")?,
+            local: required(circuit.local.as_ref(), "local")?,
             user: circuit.user.as_ref().map(station::Id::try_from).transpose()?,
             port: circuit.port.clone().map(Into::into),
             opened: at_unix_ms(circuit.opened_unix_ms)?,
             inbound: circuit.inbound,
         })
     }
+}
+
+fn required<'a, W, T>(field: Option<&'a W>, what: &'static str) -> Result<T, Error>
+where
+    T: TryFrom<&'a W>,
+    Error: From<T::Error>,
+{
+    Ok(T::try_from(field.ok_or(Error::Absent(what))?)?)
 }
 
 fn at_unix_ms(ms: i64) -> Result<jiff::Timestamp, Error> {
@@ -165,8 +173,8 @@ impl TryFrom<&packet_api::Message> for Datagram {
                 let pid = ax25.pid.ok_or(Error::Absent("PID"))?;
                 Ok(Self::Ui {
                     port,
-                    src: ax25.src.as_ref().ok_or(Error::Absent("source"))?.try_into()?,
-                    dst: ax25.dst.as_ref().ok_or(Error::Absent("destination"))?.try_into()?,
+                    src: required(ax25.src.as_ref(), "source")?,
+                    dst: required(ax25.dst.as_ref(), "destination")?,
                     via: ax25.via.iter().map(station::Id::try_from).collect::<Result<_, _>>()?,
                     pid: u8::try_from(pid).map_err(|_| Error::Pid(pid))?,
                     payload,
@@ -345,9 +353,9 @@ impl TryFrom<&Destination> for routing::Destination {
             (None, Some(_)) => return Err(Error::Absent("hops")),
         };
         Ok(Self {
-            station: dest.station.as_ref().ok_or(Error::Absent("destination"))?.try_into()?,
+            station: required(dest.station.as_ref(), "destination")?,
             alias,
-            neighbor: dest.neighbor.as_ref().ok_or(Error::Absent("neighbor"))?.try_into()?,
+            neighbor: required(dest.neighbor.as_ref(), "neighbor")?,
             quality: quality(dest.quality)?,
             word,
             port: dest.port.clone().into(),
@@ -360,7 +368,7 @@ impl TryFrom<&Neighbor> for routing::Neighbor {
 
     fn try_from(neighbor: &Neighbor) -> Result<Self, Error> {
         Ok(Self {
-            station: neighbor.station.as_ref().ok_or(Error::Absent("neighbor"))?.try_into()?,
+            station: required(neighbor.station.as_ref(), "neighbor")?,
             port: neighbor.port.clone().into(),
             quality: quality(neighbor.quality)?,
             locked: neighbor.locked,
@@ -444,12 +452,8 @@ impl TryFrom<&Established> for Info {
     fn try_from(established: &Established) -> Result<Self, Error> {
         let protocol = spoken(established)?;
         Ok(Self {
-            remote: established.remote.as_ref().ok_or(Error::Absent("caller"))?.try_into()?,
-            local: established
-                .local
-                .as_ref()
-                .ok_or(Error::Absent("address dialled"))?
-                .try_into()?,
+            remote: required(established.remote.as_ref(), "caller")?,
+            local: required(established.local.as_ref(), "address dialled")?,
             user: established.user.as_ref().map(station::Id::try_from).transpose()?,
             authenticated: established.authenticated,
             local_echo: established.local_echo,
