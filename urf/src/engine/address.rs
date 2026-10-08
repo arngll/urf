@@ -169,18 +169,7 @@ impl TryFrom<&packet_api::Message> for Datagram {
         let at = at_unix_ms(received.at_unix_ms)?;
         let payload = bytes::Bytes::from(received.payload.clone());
         match received.addressing.as_ref() {
-            Some(message::Addressing::Ax25(ax25)) => {
-                let pid = ax25.pid.ok_or(Error::Absent("PID"))?;
-                Ok(Self::Ui {
-                    port,
-                    src: required(ax25.src.as_ref(), "source")?,
-                    dst: required(ax25.dst.as_ref(), "destination")?,
-                    via: ax25.via.iter().map(station::Id::try_from).collect::<Result<_, _>>()?,
-                    pid: u8::try_from(pid).map_err(|_| Error::Pid(pid))?,
-                    payload,
-                    at,
-                })
-            }
+            Some(message::Addressing::Ax25(ax25)) => ui(ax25, port, payload, at),
             Some(message::Addressing::Arngll(arngll)) => Ok(Self::Arngll {
                 port,
                 src: ham(arngll.src.as_ref(), "source")?,
@@ -192,6 +181,24 @@ impl TryFrom<&packet_api::Message> for Datagram {
             None => Err(Error::Absent("addressing")),
         }
     }
+}
+
+fn ui(
+    ax25: &packet_api::Ax25Datagram,
+    port: port::Name,
+    payload: bytes::Bytes,
+    at: jiff::Timestamp,
+) -> Result<Datagram, Error> {
+    let pid = ax25.pid.ok_or(Error::Absent("PID"))?;
+    Ok(Datagram::Ui {
+        port,
+        src: required(ax25.src.as_ref(), "source")?,
+        dst: required(ax25.dst.as_ref(), "destination")?,
+        via: ax25.via.iter().map(station::Id::try_from).collect::<Result<_, _>>()?,
+        pid: u8::try_from(pid).map_err(|_| Error::Pid(pid))?,
+        payload,
+        at,
+    })
 }
 
 fn relay(
