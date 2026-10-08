@@ -1006,4 +1006,56 @@ mod tests {
             ScriptFlags::default()
         );
     }
+
+    async fn phased(
+        heard: Vec<Result<Received, urf::circuit::Error>>,
+        hang_up: bool,
+        idle: Option<Duration>,
+    ) -> (End, Vec<u8>) {
+        let (near, mut far) = pair(16);
+        let (sender, _) = near.split();
+        let (tx, rx) = mpsc::channel(heard.len().max(1));
+        for received in heard {
+            tx.send(received).await.unwrap();
+        }
+        let _held = (!hang_up).then_some(tx);
+        let mut ours = Circuit::new(sender, Box::new(urf::test_util::Scripted(rx)));
+        let (fwd, _stored) = recording_forward();
+        let remote = station::Id::parse("VK2DOT").unwrap();
+        let phase = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(
+            &ForwardRemoteConfig::new(remote),
+            vec![],
+        ));
+        let mut ledger = Ledger::open(&[]);
+        let end = run_phases(&fwd, phase, &remote, &mut ours, &mut ledger, idle).await.unwrap();
+        drop(ours);
+        let mut sent = Vec::new();
+        while let Ok(Received::Data(data)) = far.recv().await {
+            sent.extend_from_slice(&data);
+        }
+        (end, sent)
+    }
+
+    #[tokio::test]
+    async fn a_forward_ends_on_a_reset_a_loss_or_a_close_and_passes_a_terminal_setting_over() {
+        let sid = || Ok(Received::Data(Bytes::from_static(b"[FBB-7.0.10-FHB$]\r")));
+        let terminal = || Ok(Received::Terminal(urf::circuit::Terminal::Binary(false)));
+        let ended = [
+            Ok(Received::Reset(reset())),
+            Ok(Received::Lost(loss())),
+            Ok(Received::Closed(Close::normal())),
+            Err(urf::circuit::Error::Disconnected),
+        ];
+        for end in ended {
+            let (end, sent) = phased(vec![terminal(), sid(), end, sid()], false, None).await;
+            assert_eq!(end, End::Disconnect);
+            assert_eq!(String::from_utf8(sent).unwrap(), "FF\r");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_forward_that_hears_nothing_for_its_idle_time_hangs_up() {
+        let (end, _) = phased(vec![], false, Some(Duration::from_secs(300))).await;
+        assert_eq!(end, End::Disconnect);
+    }
 }
