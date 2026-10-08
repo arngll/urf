@@ -145,7 +145,7 @@ pub(crate) fn generate_sid(version: &str, flags: SidFlags) -> String {
     if flags.didadit {
         flag_str.push('D');
     }
-    format!("[noded-{version}-{flag_str}$]")
+    format!("[ubb-{version}-{flag_str}$]")
 }
 
 #[cfg(test)]
