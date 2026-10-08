@@ -150,15 +150,8 @@ impl GpuViterbi {
                 label: Some("viterbi_enc"),
             });
 
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("viterbi_pass"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &bind_group, &[]);
-            pass.dispatch_workgroups(1, 1, 1); // single workgroup = 64 threads
-        }
+        // single workgroup = 64 threads
+        crate::dispatch(&mut encoder, "viterbi_pass", &self.pipeline, &bind_group, 1);
 
         encoder.copy_buffer_to_buffer(&decoded_buf, 0, &readback_buf, 0, decoded_size);
         self.queue.submit(Some(encoder.finish()));

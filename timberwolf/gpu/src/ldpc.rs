@@ -224,6 +224,17 @@ impl GpuLdpcDecoder {
             ],
         });
 
+        let encoder = self.record(&bind_group, iterations);
+
+        Run {
+            encoder,
+            bind_group,
+            beliefs,
+            decoded,
+        }
+    }
+
+    fn record(&self, bind_group: &wgpu::BindGroup, iterations: usize) -> wgpu::CommandEncoder {
         let check_wg = self.num_checks.div_ceil(64);
         let var_wg = self.num_vars.div_ceil(64);
 
@@ -235,33 +246,17 @@ impl GpuLdpcDecoder {
 
         for _ in 0..iterations {
             // Check node update.
-            {
-                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("check"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&self.check_pipeline);
-                pass.set_bind_group(0, &bind_group, &[]);
-                pass.dispatch_workgroups(check_wg, 1, 1);
-            }
+            crate::dispatch(
+                &mut encoder,
+                "check",
+                &self.check_pipeline,
+                bind_group,
+                check_wg,
+            );
             // Variable node update.
-            {
-                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("var"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&self.var_pipeline);
-                pass.set_bind_group(0, &bind_group, &[]);
-                pass.dispatch_workgroups(var_wg, 1, 1);
-            }
+            crate::dispatch(&mut encoder, "var", &self.var_pipeline, bind_group, var_wg);
         }
-
-        Run {
-            encoder,
-            bind_group,
-            beliefs,
-            decoded,
-        }
+        encoder
     }
 
     /// The first round's variable-to-check messages: each variable's

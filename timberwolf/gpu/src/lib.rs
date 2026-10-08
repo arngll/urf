@@ -184,16 +184,14 @@ impl GpuCorrelator {
                 label: Some("correlator_enc"),
             });
 
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("correlator_pass"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &bind_group, &[]);
-            let workgroups = num_output.div_ceil(64);
-            pass.dispatch_workgroups(workgroups, 1, 1);
-        }
+        let workgroups = num_output.div_ceil(64);
+        dispatch(
+            &mut encoder,
+            "correlator_pass",
+            &self.pipeline,
+            &bind_group,
+            workgroups,
+        );
 
         encoder.copy_buffer_to_buffer(&output_buf, 0, &readback_buf, 0, output_size);
         self.queue.submit(Some(encoder.finish()));
@@ -236,6 +234,22 @@ fn buf_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
         binding,
         resource: buffer.as_entire_binding(),
     }
+}
+
+fn dispatch(
+    encoder: &mut wgpu::CommandEncoder,
+    label: &str,
+    pipeline: &wgpu::ComputePipeline,
+    bind_group: &wgpu::BindGroup,
+    workgroups: u32,
+) {
+    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+        label: Some(label),
+        timestamp_writes: None,
+    });
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, bind_group, &[]);
+    pass.dispatch_workgroups(workgroups, 1, 1);
 }
 
 fn create_f32_buffer(device: &wgpu::Device, label: &str, data: &[f32]) -> wgpu::Buffer {
