@@ -20,7 +20,7 @@ use twmodem::g3ruh::G3ruh9600Demod;
 use twmodem::g3ruh::descrambler::G3ruhDescrambler;
 use twmodem::g3ruh::tx::G3ruh9600Tx;
 use twmodem::nrzi::NrziDecoder;
-use twmodem::pipeline::{CondSpec, CorrSpec, PathSpec, Pipeline, TimingSpec};
+use twmodem::pipeline::{Pipeline, afsk_diversity_specs};
 
 const SR: f32 = 48000.0;
 const CHUNK: usize = 1024;
@@ -84,76 +84,7 @@ fn afsk_decode_pipeline(audio: &[f32]) -> usize {
 
 /// Full AFSK pipeline via shared Pipeline (6-path diversity).
 fn afsk_pipeline_decode(audio: &[f32]) -> usize {
-    let win_def = (SR / 1200.0) as usize;
-    let win_wide = ((SR / 1200.0) * 1.5) as usize;
-    let win_long = ((SR / 1200.0) * 1.25) as usize;
-
-    let flat = CondSpec {
-        dc_block: false,
-        agc: false,
-        pre_emphasis: false,
-    };
-    let deemph = CondSpec {
-        dc_block: false,
-        agc: false,
-        pre_emphasis: true,
-    };
-    let specs = vec![
-        PathSpec {
-            cond: flat.clone(),
-            corr: CorrSpec {
-                window_len: win_def,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.07,
-            },
-        },
-        PathSpec {
-            cond: flat.clone(),
-            corr: CorrSpec {
-                window_len: win_def,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.10,
-            },
-        },
-        PathSpec {
-            cond: flat.clone(),
-            corr: CorrSpec {
-                window_len: win_wide,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.07,
-            },
-        },
-        PathSpec {
-            cond: flat.clone(),
-            corr: CorrSpec {
-                window_len: win_long,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.05,
-            },
-        },
-        PathSpec {
-            cond: deemph.clone(),
-            corr: CorrSpec {
-                window_len: win_def,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.07,
-            },
-        },
-        PathSpec {
-            cond: deemph.clone(),
-            corr: CorrSpec {
-                window_len: win_long,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.07,
-            },
-        },
-    ];
+    let specs = afsk_diversity_specs(SR);
 
     let mut pipeline = Pipeline::from_specs(&specs, SR);
     let num_paths = pipeline.num_paths();

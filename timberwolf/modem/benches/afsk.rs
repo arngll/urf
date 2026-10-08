@@ -12,7 +12,7 @@ use std::f32::consts::PI;
 use criterion::{Criterion, black_box, criterion_group, criterion_main};
 
 use twmodem::afsk::{Afsk1200DemodBuilder, DiscriminatorType};
-use twmodem::pipeline::{CondSpec, CorrSpec, PathSpec, Pipeline, TimingSpec};
+use twmodem::pipeline::{Pipeline, afsk_diversity_specs};
 
 const SR: f32 = 48000.0;
 const BAUD: f32 = 1200.0;
@@ -117,31 +117,7 @@ fn bench_demod_wide_window(c: &mut Criterion) {
 
 fn bench_pipeline(c: &mut Criterion) {
     let samples = afsk_chunk(CHUNK);
-    let win_def = (SR / BAUD) as usize;
-    let win_wide = ((SR / BAUD) * 1.5) as usize;
-    let win_long = ((SR / BAUD) * 1.25) as usize;
-
-    let flat = CondSpec {
-        dc_block: false,
-        agc: false,
-        pre_emphasis: false,
-    };
-    let deemph = CondSpec {
-        dc_block: false,
-        agc: false,
-        pre_emphasis: true,
-    };
-
-    // Single path baseline.
-    let one_path = vec![PathSpec {
-        cond: flat.clone(),
-        corr: CorrSpec {
-            window_len: win_def,
-        },
-        timing: TimingSpec {
-            phase_correction: 0.07,
-        },
-    }];
+    let one_path = afsk_diversity_specs(SR)[..1].to_vec();
 
     c.bench_function("afsk/pipeline_1path_1024", |b| {
         let mut p = Pipeline::from_specs(&one_path, SR);
@@ -152,62 +128,7 @@ fn bench_pipeline(c: &mut Criterion) {
     });
 
     // Full 6-path diversity (production configuration).
-    let six_paths = vec![
-        PathSpec {
-            cond: flat.clone(),
-            corr: CorrSpec {
-                window_len: win_def,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.07,
-            },
-        },
-        PathSpec {
-            cond: flat.clone(),
-            corr: CorrSpec {
-                window_len: win_def,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.10,
-            },
-        },
-        PathSpec {
-            cond: flat.clone(),
-            corr: CorrSpec {
-                window_len: win_wide,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.07,
-            },
-        },
-        PathSpec {
-            cond: flat.clone(),
-            corr: CorrSpec {
-                window_len: win_long,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.05,
-            },
-        },
-        PathSpec {
-            cond: deemph.clone(),
-            corr: CorrSpec {
-                window_len: win_def,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.07,
-            },
-        },
-        PathSpec {
-            cond: deemph.clone(),
-            corr: CorrSpec {
-                window_len: win_long,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.07,
-            },
-        },
-    ];
+    let six_paths = afsk_diversity_specs(SR);
 
     c.bench_function("afsk/pipeline_6path_1024", |b| {
         let mut p = Pipeline::from_specs(&six_paths, SR);

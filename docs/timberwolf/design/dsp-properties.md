@@ -88,12 +88,32 @@ a gain of factor. Each output is within γ_S·Σ|h||x| + 1e-7·Σ|x| of it,
 S taps a sub-filter. A settled constant comes out at its own level,
 within 1e-4 at factor 3.
 
-**Correlator** (windows of 8 to 80 samples at 9600, 22050, 44100 and
-48000 Hz). Each output is the mark tone's power minus the space tone's
-over the last window of samples, computed in f64, within 1e-5·(Σ|x|)²
-over that window. At the default one-bit window a mark tone of any
+**Correlator** (windows of 8 to 80 samples at 7200, 9600, 11025,
+22050, 44100 and 48000 Hz). Each output is the mark tone's power minus
+the space tone's over the last window of samples, computed in f64,
+within 1e-5·(Σ|x|)² over that window. The same holds for a correlator
+given any other pair of reference tones from 900 to 2500 Hz, at
+windows of 6 to 80 samples. At the default one-bit window a mark tone of any
 phase and amplitude from 0.01 to 1 decides mark, and a space tone
 space, at every sample once the window has filled.
+
+**Windowed-sinc FIR** (`afsk::fir`, 1 to 200 taps, at 7200, 9600,
+11025, 22050, 44100 and 48000 Hz). A lowpass is the Hamming-windowed
+ideal lowpass, scaled to unit gain at DC; a bandpass is the
+Hamming-windowed difference of two ideal lowpasses, scaled to unit
+gain at the middle of its band, as scipy's `firwin` designs them. Each
+tap is the f64 design within 1e-6·(1 + |h|), and worked examples hold
+a 7-tap lowpass and a 9-tap bandpass to `firwin`'s taps. The filter's
+response to an impulse is its taps, and each output is the convolution
+of the input with the taps within γ_N·Σ|h||x|.
+
+**Input decimator** (`afsk::decimate`, at 7200, 22050, 44100 and
+48000 Hz). The AFSK pipeline bandpasses its input from 900 to 2500 Hz
+over 3.7 symbols and keeps every factor-th sample, the factor the
+largest that leaves at least 9600 samples a second (one below 9600
+Hz). Its outputs are samples factor - 1, 2·factor - 1, ... of the f64
+convolution of the input with the f64 design, within
+(γ_N + 2e-6)·Σ|h||x|.
 
 **Fractional delay** (`psk::delay`, 0 to 40 samples). A whole delay
 is the input that many samples late, bit for bit. A fractional delay d
@@ -128,7 +148,8 @@ eight symbols before the end, which a demodulator's delay holds back.
 
 | Loop | Pulse roll-off | Rate error | Correct from |
 |------|----------------|------------|--------------|
-| AFSK DPLL (`afsk::clock_recovery`, the pipeline's), correction 0.05 to 0.1 at 22050, 44100 and 48000 Hz | 1 | ±1% | symbol 64 |
+| AFSK DPLL (`afsk::clock_recovery`), correction 0.05 to 0.1 at 22050, 44100 and 48000 Hz | 1 | ±1% | symbol 64 |
+| AFSK DPLL at the pipeline's decimated rates, correction 0.05 to 0.35 at 7200, 9600, 11025, 12000 and 16000 Hz | 1 | ±0.75% | symbol 64 |
 | G3RUH zero-crossing loop (`G3ruh9600Demod`) at 48 kHz | 0.5 | ±0.2% | symbol 64 |
 | PSK decision-directed loop (`psk::timing`), 3 to 30 samples a symbol, both rails | 0.25 | ±0.5% | symbol 96 |
 

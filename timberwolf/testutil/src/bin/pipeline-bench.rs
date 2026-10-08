@@ -10,7 +10,7 @@ use std::time::Instant;
 use hound::WavReader;
 use twl2::hdlc::HdlcDecoder;
 use twmodem::nrzi::NrziDecoder;
-use twmodem::pipeline::{CondSpec, CorrSpec, PathSpec, Pipeline, TimingSpec};
+use twmodem::pipeline::{Pipeline, afsk_diversity_specs};
 
 const MAX_FRAME: usize = 4096;
 const CHUNK_SIZE: usize = 1024;
@@ -37,82 +37,7 @@ fn main() {
     let path_str = env::args().nth(1).expect("usage: pipeline-bench <wav>");
     let (samples, sr) = read_wav_mono(Path::new(&path_str));
 
-    let window_default = (sr / 1200.0) as usize;
-    let window_wide = ((sr / 1200.0) * 1.5) as usize;
-    let window_long = ((sr / 1200.0) * 1.25) as usize;
-
-    let flat = CondSpec {
-        dc_block: false,
-        agc: false,
-        pre_emphasis: false,
-    };
-    let deemph = CondSpec {
-        dc_block: false,
-        agc: false,
-        pre_emphasis: true,
-    };
-
-    let specs = vec![
-        // Same conditioning (flat), same correlator (default), different timing.
-        // These share both the conditioning AND the correlator.
-        PathSpec {
-            cond: flat.clone(),
-            corr: CorrSpec {
-                window_len: window_default,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.07,
-            },
-        },
-        PathSpec {
-            cond: flat.clone(),
-            corr: CorrSpec {
-                window_len: window_default,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.10,
-            },
-        },
-        // Same conditioning (flat), different correlator (wide).
-        PathSpec {
-            cond: flat.clone(),
-            corr: CorrSpec {
-                window_len: window_wide,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.07,
-            },
-        },
-        // Same conditioning (flat), long correlator, different correction.
-        PathSpec {
-            cond: flat.clone(),
-            corr: CorrSpec {
-                window_len: window_long,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.05,
-            },
-        },
-        // De-emphasized conditioning — separate conditioning group.
-        PathSpec {
-            cond: deemph.clone(),
-            corr: CorrSpec {
-                window_len: window_default,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.07,
-            },
-        },
-        PathSpec {
-            cond: deemph.clone(),
-            corr: CorrSpec {
-                window_len: window_long,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.07,
-            },
-        },
-    ];
+    let specs = afsk_diversity_specs(sr);
 
     let mut pipeline = Pipeline::from_specs(&specs, sr);
 

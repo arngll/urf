@@ -15,6 +15,19 @@ state before returning. Raw modulation remains streaming across calls.
 Receivers accept real samples for AFSK and G3RUH and complex IQ for PSK.
 They own persistent demodulator, line decoder, FEC and frame decoder state.
 AFSK uses the same pipeline path specifications as the decode gate and daemon.
+Each AFSK conditioning group bandpasses its input from 900 to 2500 Hz
+(a Hamming-windowed FIR spanning 3.7 symbols) and keeps every factor-th
+sample, the factor the largest that leaves at least 9600 samples a
+second, so the correlators, low-pass filters and DPLLs run at 9600 to
+19200 samples a second, or at the input rate below 9600 Hz. Each
+correlator group correlates against its own pair of reference tones and
+may low-pass the discriminator output (a Hamming-windowed FIR at 1400
+Hz spanning 2.5 symbols) before its DPLLs. The input bandpass and the
+discriminator low-pass are pymodem's (`afsk_1200_ax25_super_opt`), whose
+eight chains recovered frames the earlier paths, which had neither,
+missed (timberwolf-z1r.96). The six production paths were chosen from
+candidates over those knobs so that each path decodes at least its
+earlier count on every decode-gate track and their union the most frames.
 PSK evaluates four fixed quadrant hypotheses with independent persistent
 FEC and frame state, and for O-QPSK the same four with their rails re-paired
 one rail back. It includes DSSS chip acquisition and the byte decoder

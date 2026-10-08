@@ -1,4 +1,1 @@
-[
-  {"track": "afsk_1200_ax25_01dB", "hex": "37695af6199e3eaa1e05b5fbcfcdd6dd22179ea3ce97481ade510d",
-   "reason": "An HDLC FCS collision in noise at 1 dB: 27 bytes where every KK4HEJ frame is 66, and ukza's AX.25 parser refuses it (InvalidChar at byte 0, 0x37), so it never reaches a session."}
-]
+[]

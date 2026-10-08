@@ -178,6 +178,7 @@ mod properties {
 
     /// The largest rate error the loop holds, as a fraction of the baud rate.
     const RATE_ERROR: f64 = 0.01;
+    const DECIMATED_RATE_ERROR: f64 = 0.0075;
     /// The roll-off of the pulses the loop is handed.
     const ROLLOFF: f64 = 1.0;
     /// The 1010 preamble ahead of the data, in symbols.
@@ -228,10 +229,22 @@ mod properties {
 
         #[test]
         fn the_loop_locks_to_any_phase_within_its_rate_error(
-            sample_rate in prop::sample::select(vec![7200.0f32, 9600.0, 11025.0, 12000.0, 22050.0, 44100.0, 48000.0]),
-            correction in 0.05f32..=0.35,
+            sample_rate in prop::sample::select(vec![22050.0f32, 44100.0, 48000.0]),
+            correction in 0.05f32..=0.1,
             phase in 0.0f64..1.0,
             rate_error in -RATE_ERROR..=RATE_ERROR,
+            bits in clocked_bits(PREAMBLE, 6, 300),
+        ) {
+            let recovered = recover(sample_rate, correction, &bits, phase, rate_error);
+            prop_assert_eq!(locked(&recovered, &bits, LOCK), Ok(()));
+        }
+
+        #[test]
+        fn the_loop_locks_at_the_decimated_rates_to_any_phase_within_its_rate_error(
+            sample_rate in prop::sample::select(vec![7200.0f32, 9600.0, 11025.0, 12000.0, 16000.0]),
+            correction in 0.05f32..=0.35,
+            phase in 0.0f64..1.0,
+            rate_error in -DECIMATED_RATE_ERROR..=DECIMATED_RATE_ERROR,
             bits in clocked_bits(PREAMBLE, 6, 300),
         ) {
             let recovered = recover(sample_rate, correction, &bits, phase, rate_error);

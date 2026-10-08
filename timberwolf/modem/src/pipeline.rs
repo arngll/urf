@@ -6,10 +6,12 @@
 
 // Re-exports of internal types used by the pipeline.
 // These modules need to be pub(crate) accessible.
-use crate::afsk::BAUD_RATE;
 use crate::afsk::clock_recovery::ClockRecovery;
 use crate::afsk::correlator::Correlator;
+use crate::afsk::decimate::Decimator;
 use crate::afsk::emphasis::PreEmphasis;
+use crate::afsk::fir::{self, Fir};
+use crate::afsk::{BAUD_RATE, Decimation, LOWPASS_CUTOFF, lowpass_taps};
 use crate::dc_block::{Agc, DcBlocker};
 
 /// Input conditioning options.
@@ -24,6 +26,9 @@ pub struct CondSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CorrSpec {
     pub window_len: usize,
+    pub mark_hz: u16,
+    pub space_hz: u16,
+    pub lowpass: bool,
 }
 
 /// Timing recovery configuration.
@@ -33,7 +38,7 @@ pub struct TimingSpec {
 }
 
 /// Full path from input to output.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PathSpec {
     pub cond: CondSpec,
     pub corr: CorrSpec,
@@ -43,86 +48,46 @@ pub struct PathSpec {
 /// Build the standard AFSK diversity path specs for a given sample rate.
 ///
 /// Six paths across two conditioning groups (flat, de-emphasized),
-/// three correlator widths, and varying phase corrections.  This is
-/// the set that produced 983/~1000 on WA8LMF Track 1.
+/// three correlator widths, and varying phase corrections.
 pub fn afsk_diversity_specs(sample_rate: f32) -> Vec<PathSpec> {
-    let window_default = (sample_rate / 1200.0) as usize;
-    let window_wide = ((sample_rate / 1200.0) * 1.5) as usize;
-    let window_long = ((sample_rate / 1200.0) * 1.25) as usize;
-
+    let rate = Decimation::for_rate(sample_rate).rate();
     let flat = CondSpec {
         dc_block: false,
         agc: false,
         pre_emphasis: false,
     };
     let deemph = CondSpec {
-        dc_block: false,
-        agc: false,
         pre_emphasis: true,
+        ..flat.clone()
     };
-
     vec![
-        // Flat conditioning, default correlator, two timing corrections.
-        PathSpec {
-            cond: flat.clone(),
-            corr: CorrSpec {
-                window_len: window_default,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.07,
-            },
-        },
-        PathSpec {
-            cond: flat.clone(),
-            corr: CorrSpec {
-                window_len: window_default,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.10,
-            },
-        },
-        // Flat, wide correlator.
-        PathSpec {
-            cond: flat.clone(),
-            corr: CorrSpec {
-                window_len: window_wide,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.07,
-            },
-        },
-        // Flat, long correlator.
-        PathSpec {
-            cond: flat.clone(),
-            corr: CorrSpec {
-                window_len: window_long,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.05,
-            },
-        },
-        // De-emphasized conditioning group.  Of the corrections that hold
-        // every path's count on every decode-gate track, the default
-        // correlator's 0.10 alone raises the union (timberwolf-z1r.57).
-        PathSpec {
-            cond: deemph.clone(),
-            corr: CorrSpec {
-                window_len: window_default,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.10,
-            },
-        },
-        PathSpec {
-            cond: deemph.clone(),
-            corr: CorrSpec {
-                window_len: window_long,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.07,
-            },
-        },
+        diversity_path(&flat, rate, 1.0, (1200, 2200), false, 0.10),
+        diversity_path(&flat, rate, 1.0, (1200, 2200), true, 0.10),
+        diversity_path(&flat, rate, 1.0, (1600, 1800), true, 0.05),
+        diversity_path(&flat, rate, 1.5, (1300, 2100), true, 0.05),
+        diversity_path(&flat, rate, 1.25, (1200, 2200), false, 0.35),
+        diversity_path(&deemph, rate, 1.0, (1600, 1800), true, 0.15),
     ]
+}
+
+fn diversity_path(
+    cond: &CondSpec,
+    rate: f32,
+    symbols: f32,
+    (mark_hz, space_hz): (u16, u16),
+    lowpass: bool,
+    phase_correction: f32,
+) -> PathSpec {
+    PathSpec {
+        cond: cond.clone(),
+        corr: CorrSpec {
+            window_len: (symbols * rate / BAUD_RATE).round() as usize,
+            mark_hz,
+            space_hz,
+            lowpass,
+        },
+        timing: TimingSpec { phase_correction },
+    }
 }
 
 /// Compiled pipeline.
@@ -138,11 +103,13 @@ struct CondGroup {
     dc_block: Option<DcBlocker>,
     agc: Option<Agc>,
     pre_emphasis: Option<PreEmphasis>,
+    decimator: Decimator,
     corr_groups: Vec<CorrGroup>,
 }
 
 struct CorrGroup {
     correlator: Correlator,
+    lowpass: Option<Fir>,
     leaves: Vec<Leaf>,
     /// Starting index of this group's leaves in the global bit accumulator.
     leaf_offset: usize,
@@ -152,69 +119,112 @@ struct Leaf {
     clock: ClockRecovery,
 }
 
+fn grouped<K: PartialEq, V>(items: impl IntoIterator<Item = (K, V)>) -> Vec<(K, Vec<V>)> {
+    let mut groups: Vec<(K, Vec<V>)> = Vec::new();
+    for (key, value) in items {
+        match groups.iter_mut().find(|(k, _)| k == &key) {
+            Some(entry) => entry.1.push(value),
+            None => groups.push((key, vec![value])),
+        }
+    }
+    groups
+}
+
+impl CondGroup {
+    fn new(
+        cond: &CondSpec,
+        corrs: Vec<(CorrSpec, TimingSpec)>,
+        sample_rate: f32,
+        leaf_idx: &mut usize,
+    ) -> Self {
+        let rate = Decimation::for_rate(sample_rate).rate();
+        let corr_groups = grouped(corrs)
+            .into_iter()
+            .map(|(spec, timings)| {
+                let group = CorrGroup::new(&spec, &timings, rate, *leaf_idx);
+                *leaf_idx += timings.len();
+                group
+            })
+            .collect();
+        CondGroup {
+            dc_block: cond.dc_block.then(|| DcBlocker::new(0.998)),
+            agc: cond.agc.then(|| Agc::new(0.5, 100.0, 2000.0)),
+            pre_emphasis: cond.pre_emphasis.then(|| PreEmphasis::new(sample_rate)),
+            decimator: Decimator::new(sample_rate),
+            corr_groups,
+        }
+    }
+
+    fn process(&mut self, sample: f32, bits: &mut [Vec<bool>]) {
+        let s1 = match &mut self.dc_block {
+            Some(dc) => dc.process(sample),
+            None => sample,
+        };
+        let s2 = match &mut self.agc {
+            Some(a) => a.process(s1),
+            None => s1,
+        };
+        let conditioned = match &mut self.pre_emphasis {
+            Some(pe) => pe.process(s2),
+            None => s2,
+        };
+        if let Some(decimated) = self.decimator.push(conditioned) {
+            for cg in &mut self.corr_groups {
+                cg.process(decimated, bits);
+            }
+        }
+    }
+}
+
+impl CorrGroup {
+    fn new(spec: &CorrSpec, timings: &[TimingSpec], rate: f32, leaf_offset: usize) -> Self {
+        CorrGroup {
+            correlator: Correlator::with_tones(
+                rate,
+                spec.window_len,
+                f32::from(spec.mark_hz),
+                f32::from(spec.space_hz),
+            ),
+            lowpass: spec
+                .lowpass
+                .then(|| Fir::new(&fir::lowpass(lowpass_taps(rate), LOWPASS_CUTOFF, rate))),
+            leaves: timings
+                .iter()
+                .map(|ts| Leaf {
+                    clock: ClockRecovery::new(rate, BAUD_RATE, ts.phase_correction),
+                })
+                .collect(),
+            leaf_offset,
+        }
+    }
+
+    fn process(&mut self, sample: f32, bits: &mut [Vec<bool>]) {
+        let correlation = self.correlator.process(sample);
+        let disc = match &mut self.lowpass {
+            Some(lowpass) => lowpass.process(correlation),
+            None => correlation,
+        };
+        for (i, leaf) in self.leaves.iter_mut().enumerate() {
+            if let Some(symbol) = leaf.clock.push_sample(disc) {
+                bits[self.leaf_offset + i].push(symbol);
+            }
+        }
+    }
+}
+
 impl Pipeline {
     /// Build from path specifications. Paths with identical conditioning
     /// and correlator settings share those stages.
     pub fn from_specs(specs: &[PathSpec], sample_rate: f32) -> Self {
-        let mut cond_map: Vec<(CondSpec, Vec<(CorrSpec, TimingSpec)>)> = Vec::new();
-        for s in specs {
-            if let Some(entry) = cond_map.iter_mut().find(|(k, _)| k == &s.cond) {
-                entry.1.push((s.corr.clone(), s.timing.clone()));
-            } else {
-                cond_map.push((s.cond.clone(), vec![(s.corr.clone(), s.timing.clone())]));
-            }
-        }
-
         let mut leaf_idx = 0usize;
-        let groups: Vec<CondGroup> = cond_map
-            .into_iter()
-            .map(|(cond, ct)| {
-                let dc_block = cond.dc_block.then(|| DcBlocker::new(0.998));
-                let agc = cond.agc.then(|| Agc::new(0.5, 100.0, 2000.0));
-                let pre_emphasis = cond.pre_emphasis.then(|| PreEmphasis::new(sample_rate));
-
-                let mut corr_map: Vec<(CorrSpec, Vec<TimingSpec>)> = Vec::new();
-                for (cs, ts) in ct {
-                    if let Some(entry) = corr_map.iter_mut().find(|(k, _)| k == &cs) {
-                        entry.1.push(ts);
-                    } else {
-                        corr_map.push((cs, vec![ts]));
-                    }
-                }
-
-                let corr_groups: Vec<CorrGroup> = corr_map
-                    .into_iter()
-                    .map(|(cs, timings)| {
-                        let offset = leaf_idx;
-                        let leaves: Vec<Leaf> = timings
-                            .into_iter()
-                            .map(|ts| {
-                                leaf_idx += 1;
-                                Leaf {
-                                    clock: ClockRecovery::new(
-                                        sample_rate,
-                                        BAUD_RATE,
-                                        ts.phase_correction,
-                                    ),
-                                }
-                            })
-                            .collect();
-                        CorrGroup {
-                            correlator: Correlator::with_window(sample_rate, cs.window_len),
-                            leaves,
-                            leaf_offset: offset,
-                        }
-                    })
-                    .collect();
-
-                CondGroup {
-                    dc_block,
-                    agc,
-                    pre_emphasis,
-                    corr_groups,
-                }
-            })
-            .collect();
+        let groups: Vec<CondGroup> = grouped(
+            specs
+                .iter()
+                .map(|s| (s.cond.clone(), (s.corr.clone(), s.timing.clone()))),
+        )
+        .into_iter()
+        .map(|(cond, corrs)| CondGroup::new(&cond, corrs, sample_rate, &mut leaf_idx))
+        .collect();
 
         let num_leaves = leaf_idx;
         Pipeline {
@@ -240,28 +250,7 @@ impl Pipeline {
 
         for &sample in samples {
             for group in &mut self.groups {
-                let s1 = match &mut group.dc_block {
-                    Some(dc) => dc.process(sample),
-                    None => sample,
-                };
-                let s2 = match &mut group.agc {
-                    Some(a) => a.process(s1),
-                    None => s1,
-                };
-                let conditioned = match &mut group.pre_emphasis {
-                    Some(pe) => pe.process(s2),
-                    None => s2,
-                };
-
-                for cg in &mut group.corr_groups {
-                    let disc = cg.correlator.process(conditioned);
-
-                    for (i, leaf) in cg.leaves.iter_mut().enumerate() {
-                        if let Some(symbol) = leaf.clock.push_sample(disc) {
-                            self.bits[cg.leaf_offset + i].push(symbol);
-                        }
-                    }
-                }
+                group.process(sample, &mut self.bits);
             }
         }
 
@@ -333,7 +322,7 @@ mod tests {
     fn every_diversity_path_decodes_a_clean_frame_at_each_sample_rate() {
         let frame: Vec<u8> =
             b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0clean frame".to_vec();
-        for rate in [7200.0, 11025.0, 22050.0, 44100.0, 48000.0] {
+        for rate in [7200.0, 9600.0, 12000.0, 24000.0, 48000.0] {
             let mut buf = [0u8; 256];
             let len = twl2::hdlc_encode::hdlc_encode_bits(&frame, &mut buf).unwrap();
             let bits: Vec<bool> =
@@ -361,7 +350,11 @@ mod tests {
                     })
                     .map(|bytes| bytes.to_vec())
                     .collect();
-                assert_eq!(decoded, [frame.clone()], "path {n} at {rate} Hz");
+                assert_eq!(
+                    decoded,
+                    std::slice::from_ref(&frame),
+                    "path {n} at {rate} Hz"
+                );
             }
         }
     }

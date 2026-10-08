@@ -14,9 +14,13 @@
 mod bandpass;
 pub(crate) mod clock_recovery;
 pub mod correlator;
+pub(crate) mod decimate;
 mod discriminator;
 pub(crate) mod emphasis;
+pub(crate) mod fir;
 pub mod tx;
+
+pub use decimate::Decimation;
 
 use bandpass::BiquadBandpass;
 use clock_recovery::ClockRecovery;
@@ -37,6 +41,15 @@ pub(crate) const BAUD_RATE: f32 = 1200.0;
 
 /// Default sample rate (Hz).
 pub const DEFAULT_SAMPLE_RATE: f32 = 48000.0;
+
+pub(crate) const LOWPASS_CUTOFF: f32 = 1400.0;
+
+const LOWPASS_SPAN: f32 = 2.5;
+
+pub(crate) fn lowpass_taps(sample_rate: f32) -> std::num::NonZeroUsize {
+    std::num::NonZeroUsize::new((LOWPASS_SPAN * sample_rate / BAUD_RATE).round() as usize)
+        .unwrap_or(std::num::NonZeroUsize::MIN)
+}
 
 /// Default DPLL phase correction factor.
 const DEFAULT_PHASE_CORRECTION: f32 = 0.07;

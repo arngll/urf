@@ -57,6 +57,7 @@ use tokio::sync::broadcast;
 
 use twaudio::backend::AudioInput;
 use twaudio::iq_adapter::{IqAdapter, IqMode};
+use twmodem::afsk::Decimation;
 use twmodem::iq::Iq;
 use twmodem::pipeline::{CondSpec, CorrSpec, PathSpec, TimingSpec, afsk_diversity_specs};
 
@@ -68,7 +69,7 @@ const CHUNK_SIZE: usize = 1024;
 
 /// Convert user-configured AFSK paths to pipeline PathSpecs.
 fn afsk_paths_to_specs(paths: &[config::AfskPathConfig], sample_rate: f32) -> Vec<PathSpec> {
-    let default_window = (sample_rate / 1200.0) as usize;
+    let default_window = (Decimation::for_rate(sample_rate).rate() / 1200.0) as usize;
     paths
         .iter()
         .map(|p| PathSpec {
@@ -79,6 +80,9 @@ fn afsk_paths_to_specs(paths: &[config::AfskPathConfig], sample_rate: f32) -> Ve
             },
             corr: CorrSpec {
                 window_len: ((default_window as f32) * p.window).round() as usize,
+                mark_hz: 1200,
+                space_hz: 2200,
+                lowpass: false,
             },
             timing: TimingSpec {
                 phase_correction: p.phase_correction,

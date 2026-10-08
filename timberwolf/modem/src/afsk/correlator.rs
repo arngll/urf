@@ -49,18 +49,17 @@ impl Correlator {
 
     /// Create a correlator with a custom window length (in samples).
     pub fn with_window(sample_rate: f32, window_len: usize) -> Self {
-        let mark_sin: Vec<f32> = (0..window_len)
-            .map(|i| (2.0 * PI * MARK_FREQ * i as f32 / sample_rate).sin())
-            .collect();
-        let mark_cos: Vec<f32> = (0..window_len)
-            .map(|i| (2.0 * PI * MARK_FREQ * i as f32 / sample_rate).cos())
-            .collect();
-        let space_sin: Vec<f32> = (0..window_len)
-            .map(|i| (2.0 * PI * SPACE_FREQ * i as f32 / sample_rate).sin())
-            .collect();
-        let space_cos: Vec<f32> = (0..window_len)
-            .map(|i| (2.0 * PI * SPACE_FREQ * i as f32 / sample_rate).cos())
-            .collect();
+        Self::with_tones(sample_rate, window_len, MARK_FREQ, SPACE_FREQ)
+    }
+
+    pub fn with_tones(sample_rate: f32, window_len: usize, mark: f32, space: f32) -> Self {
+        let tone = |frequency: f32, phase: fn(f32) -> f32| -> Vec<f32> {
+            (0..window_len)
+                .map(|i| phase(2.0 * PI * frequency * i as f32 / sample_rate))
+                .collect()
+        };
+        let (mark_sin, mark_cos) = (tone(mark, f32::sin), tone(mark, f32::cos));
+        let (space_sin, space_cos) = (tone(space, f32::sin), tone(space, f32::cos));
 
         let window_len =
             NonZeroUsize::new(window_len).expect("a correlation window holds a sample");

@@ -1,5 +1,85 @@
 // SPDX-License-Identifier: ISC
 
+use std::f64::consts::PI;
+use std::num::NonZeroUsize;
+
+use crate::delay_line::DelayLine;
+use crate::simd::dot_product;
+
+pub(crate) fn lowpass(len: NonZeroUsize, cutoff_hz: f32, sample_rate: f32) -> Vec<f32> {
+    hamming_sinc(len, 0.0, cutoff_hz, sample_rate)
+}
+
+pub(crate) fn bandpass(len: NonZeroUsize, low_hz: f32, high_hz: f32, sample_rate: f32) -> Vec<f32> {
+    hamming_sinc(len, low_hz, high_hz, sample_rate)
+}
+
+fn hamming_sinc(len: NonZeroUsize, low_hz: f32, high_hz: f32, sample_rate: f32) -> Vec<f32> {
+    let len = len.get();
+    let nyquist = f64::from(sample_rate) / 2.0;
+    let (low, high) = (f64::from(low_hz) / nyquist, f64::from(high_hz) / nyquist);
+    let middle = (len as f64 - 1.0) / 2.0;
+    let taps: Vec<f64> = (0..len)
+        .map(|k| {
+            let m = k as f64 - middle;
+            (high * sinc(high * m) - low * sinc(low * m)) * hamming(k, len)
+        })
+        .collect();
+    let center = if low == 0.0 { 0.0 } else { (low + high) / 2.0 };
+    let gain: f64 = taps
+        .iter()
+        .enumerate()
+        .map(|(k, tap)| tap * (PI * (k as f64 - middle) * center).cos())
+        .sum();
+    taps.iter().map(|tap| (tap / gain) as f32).collect()
+}
+
+fn sinc(x: f64) -> f64 {
+    if x == 0.0 {
+        1.0
+    } else {
+        (PI * x).sin() / (PI * x)
+    }
+}
+
+fn hamming(k: usize, len: usize) -> f64 {
+    if len == 1 {
+        1.0
+    } else {
+        0.54 - 0.46 * (2.0 * PI * k as f64 / (len as f64 - 1.0)).cos()
+    }
+}
+
+pub(crate) struct Fir {
+    reversed: Vec<f32>,
+    delay: DelayLine,
+}
+
+impl Fir {
+    pub(crate) fn new(taps: &[f32]) -> Self {
+        let len = NonZeroUsize::new(taps.len()).expect("a filter has a tap");
+        Self {
+            reversed: taps.iter().rev().copied().collect(),
+            delay: DelayLine::new(len),
+        }
+    }
+
+    pub(crate) fn push(&mut self, sample: f32) {
+        self.delay.push(sample);
+    }
+
+    pub(crate) fn output(&self) -> f32 {
+        let (head, tail) = self.delay.oldest_first();
+        let (first, second) = self.reversed.split_at(head.len());
+        dot_product(head, first) + dot_product(tail, second)
+    }
+
+    pub(crate) fn process(&mut self, sample: f32) -> f32 {
+        self.push(sample);
+        self.output()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroUsize;
@@ -10,10 +90,13 @@ mod tests {
         NonZeroUsize::new(len).unwrap()
     }
 
-    fn assert_taps(got: &[f32], expected: &[f32]) {
+    fn assert_taps(got: &[f32], expected: &[f64]) {
         assert_eq!(got.len(), expected.len());
         for (k, (g, e)) in got.iter().zip(expected).enumerate() {
-            assert!((g - e).abs() <= 1e-7, "tap {k}: {g} against {e}");
+            assert!(
+                (f64::from(*g) - e).abs() <= 1e-7,
+                "tap {k}: {g} against {e}"
+            );
         }
     }
 
