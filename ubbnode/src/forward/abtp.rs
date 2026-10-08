@@ -94,31 +94,33 @@ async fn exchange(
     l4: &mut Circuit,
     ledger: &mut Ledger,
 ) -> Result<(), Error> {
-    let steps = outbound.start()?;
-    if perform(fwd, remote, l4, steps, ledger).await? {
-        return Ok(());
-    }
+    let mut steps = outbound.start()?;
     let mut silent = Duration::ZERO;
-    loop {
-        let steps = match frames.next(l4, RETRANSMIT_WAIT).await {
-            Ok(frame) => {
-                silent = Duration::ZERO;
-                outbound.on_frame(&frame)?
-            }
-            Err(Gone::Silent(waited)) => {
-                silent += waited;
-                if silent >= ANSWER_WAIT {
-                    return Err(Error::Gone(Gone::Silent(ANSWER_WAIT)));
-                }
-                outbound.on_timeout()?
-            }
-            Err(gone) => {
-                return Err(Error::Unanswered { gone, unanswered: outbound.unanswered() });
-            }
-        };
-        if perform(fwd, remote, l4, steps, ledger).await? {
-            return Ok(());
+    while !perform(fwd, remote, l4, steps, ledger).await? {
+        steps = heard(&mut outbound, frames, l4, &mut silent).await?;
+    }
+    Ok(())
+}
+
+async fn heard(
+    outbound: &mut Outbound,
+    frames: &mut Frames,
+    l4: &mut Circuit,
+    silent: &mut Duration,
+) -> Result<Vec<Step>, Error> {
+    match frames.next(l4, RETRANSMIT_WAIT).await {
+        Ok(frame) => {
+            *silent = Duration::ZERO;
+            Ok(outbound.on_frame(&frame)?)
         }
+        Err(Gone::Silent(waited)) => {
+            *silent += waited;
+            if *silent >= ANSWER_WAIT {
+                return Err(Error::Gone(Gone::Silent(ANSWER_WAIT)));
+            }
+            Ok(outbound.on_timeout()?)
+        }
+        Err(gone) => Err(Error::Unanswered { gone, unanswered: outbound.unanswered() }),
     }
 }
 
