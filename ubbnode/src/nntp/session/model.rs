@@ -8,22 +8,36 @@ use urf::types::{message, station};
 
 #[derive(Debug, Clone)]
 enum Op {
-    ModeReader,
     AuthUser(&'static str),
     AuthPass(&'static str),
     Group(&'static str),
     ListGroup(Option<&'static str>),
     Article(ArticleParts, Option<usize>),
     Stat(Option<usize>),
-    List,
-    NewGroups,
     Xover(&'static str),
-    Xhdr,
-    Date,
-    Post,
     Text(&'static str),
+    Fixed(Fixed),
+}
+
+#[derive(Debug, Clone, Copy, strum::IntoStaticStr)]
+enum Fixed {
+    #[strum(serialize = "mode reader")]
+    ModeReader,
+    #[strum(serialize = "LIST")]
+    List,
+    #[strum(serialize = "NEWGROUPS 240101 000000")]
+    NewGroups,
+    #[strum(serialize = "XHDR Subject 1-3")]
+    Xhdr,
+    #[strum(serialize = "DATE")]
+    Date,
+    #[strum(serialize = "POST")]
+    Post,
+    #[strum(serialize = ".")]
     Dot,
+    #[strum(serialize = "XYZZY")]
     Unknown,
+    #[strum(serialize = "QUIT")]
     Quit,
 }
 
@@ -36,49 +50,47 @@ fn op() -> impl Strategy<Value = Op> {
     let parts =
         prop_oneof![Just(ArticleParts::Full), Just(ArticleParts::Head), Just(ArticleParts::Body)];
     prop_oneof![
-        Just(Op::ModeReader),
+        Just(Op::Fixed(Fixed::ModeReader)),
         proptest::sample::select(vec!["n0abc", "NOT!"]).prop_map(Op::AuthUser),
         proptest::sample::select(vec!["secret", ""]).prop_map(Op::AuthPass),
         group.clone().prop_map(Op::Group),
         proptest::option::of(group).prop_map(Op::ListGroup),
         (parts, number.clone()).prop_map(|(p, n)| Op::Article(p, n)),
         number.prop_map(Op::Stat),
-        Just(Op::List),
-        Just(Op::NewGroups),
+        Just(Op::Fixed(Fixed::List)),
+        Just(Op::Fixed(Fixed::NewGroups)),
         proptest::sample::select(vec!["", "1-3", "2-", "4"]).prop_map(Op::Xover),
-        Just(Op::Xhdr),
-        Just(Op::Date),
-        Just(Op::Post),
+        Just(Op::Fixed(Fixed::Xhdr)),
+        Just(Op::Fixed(Fixed::Date)),
+        Just(Op::Fixed(Fixed::Post)),
         proptest::sample::select(vec!["Newsgroups: bbs.wx", "Subject: hi", "", "text", "..dot"])
             .prop_map(Op::Text),
-        Just(Op::Dot),
-        Just(Op::Unknown),
-        Just(Op::Quit),
+        Just(Op::Fixed(Fixed::Dot)),
+        Just(Op::Fixed(Fixed::Unknown)),
+        Just(Op::Fixed(Fixed::Quit)),
     ]
 }
 
 fn line(op: &Op) -> String {
     let some = |n: &Option<usize>| n.map(|n| format!(" {n}")).unwrap_or_default();
     match op {
-        Op::ModeReader => "mode reader".into(),
         Op::AuthUser(call) => format!("AUTHINFO USER {call}"),
         Op::AuthPass(password) => format!("AUTHINFO PASS {password}"),
         Op::Group(group) => format!("GROUP {group}"),
         Op::ListGroup(group) => format!("LISTGROUP {}", group.unwrap_or_default()),
-        Op::Article(ArticleParts::Full, n) => format!("ARTICLE{}", some(n)),
-        Op::Article(ArticleParts::Head, n) => format!("HEAD{}", some(n)),
-        Op::Article(ArticleParts::Body, n) => format!("body{}", some(n)),
+        Op::Article(parts, n) => format!("{}{}", verb(parts), some(n)),
         Op::Stat(n) => format!("STAT{}", some(n)),
-        Op::List => "LIST".into(),
-        Op::NewGroups => "NEWGROUPS 240101 000000".into(),
         Op::Xover(range) => format!("XOVER {range}"),
-        Op::Xhdr => "XHDR Subject 1-3".into(),
-        Op::Date => "DATE".into(),
-        Op::Post => "POST".into(),
         Op::Text(text) => (*text).into(),
-        Op::Dot => ".".into(),
-        Op::Unknown => "XYZZY".into(),
-        Op::Quit => "QUIT".into(),
+        Op::Fixed(fixed) => <&str>::from(fixed).into(),
+    }
+}
+
+fn verb(parts: &ArticleParts) -> &'static str {
+    match parts {
+        ArticleParts::Full => "ARTICLE",
+        ArticleParts::Head => "HEAD",
+        ArticleParts::Body => "body",
     }
 }
 
@@ -136,83 +148,127 @@ impl Model {
     }
 
     fn step(&mut self, op: &Op, proves: bool) -> Vec<Response> {
-        if let Some(mut lines) = self.post.take() {
-            if matches!(op, Op::Dot) {
-                let operator = self.login.expect("a post is made logged in");
-                return Session::finish_post(&operator, &lines);
-            }
-            let text = line(op);
-            lines.push(if text.starts_with("..") { text[1..].to_owned() } else { text });
-            self.post = Some(lines);
-            return Vec::new();
+        match self.post.take() {
+            Some(lines) => self.posting(lines, op),
+            None => self.command(op, proves),
         }
+    }
+
+    fn posting(&mut self, mut lines: Vec<String>, op: &Op) -> Vec<Response> {
+        if matches!(op, Op::Fixed(Fixed::Dot)) {
+            let operator = self.login.expect("a post is made logged in");
+            return Session::finish_post(&operator, &lines);
+        }
+        let text = line(op);
+        lines.push(if text.starts_with("..") { text[1..].to_owned() } else { text });
+        self.post = Some(lines);
+        Vec::new()
+    }
+
+    fn command(&mut self, op: &Op, proves: bool) -> Vec<Response> {
         match op {
-            Op::ModeReader => vec![reply("200 N7LEM reader mode")],
-            Op::AuthUser(call) => match station::Callsign::new(call) {
-                Ok(user) => {
-                    self.pending = Some(user);
-                    vec![reply("381 Password required")]
-                }
-                Err(_) => vec![reply(format!("501 {call} is not a callsign"))],
-            },
-            Op::AuthPass(password) => match self.pending.take() {
-                None => vec![reply("482 Authentication commands issued out of sequence")],
-                Some(call) => {
-                    let verify = Response::VerifyAuth { call, password: (*password).into() };
-                    if proves {
-                        self.login = Some(call);
-                        vec![verify, reply("281 Authentication accepted")]
-                    } else {
-                        vec![verify, reply("481 Authentication rejected")]
-                    }
-                }
-            },
-            Op::Group("") => vec![reply("501 Group name required")],
-            Op::Group(name) | Op::ListGroup(Some(name)) if !name.is_empty() => self.select(name),
-            Op::Group(_) | Op::ListGroup(_) => match self.group.clone() {
-                Some(group) => self.fetched(group),
-                None => vec![reply("412 No newsgroup selected")],
-            },
-            Op::Article(parts, n) => match self.article(*n) {
-                Ok((article_num, msg_id)) => {
-                    vec![Response::FetchArticle { msg_id, parts: parts.clone(), article_num }]
-                }
-                Err(refused) => vec![refused],
-            },
-            Op::Stat(n) => match self.article(*n) {
-                Ok((num, id)) => vec![reply(format!("223 {num} <{id}@n7lem> article exists"))],
-                Err(refused) => vec![refused],
-            },
-            Op::List | Op::NewGroups => vec![Response::ListActive],
-            Op::Xover(range) => match &self.group {
-                None => vec![reply("412 No newsgroup selected")],
-                Some(category) => {
-                    let (low, high) = match *range {
-                        "" => (0, usize::MAX),
-                        "1-3" => (1, 3),
-                        "2-" => (2, usize::MAX),
-                        _ => (4, 4),
-                    };
-                    vec![Response::FetchXover { category: category.clone(), low, high }]
-                }
-            },
-            Op::Xhdr => match &self.group {
+            Op::AuthUser(call) => self.auth_user(call),
+            Op::AuthPass(password) => self.auth_pass(password, proves),
+            Op::Group(name) => self.group(name),
+            Op::ListGroup(name) => self.list_group(*name),
+            Op::Article(parts, n) => self.fetch_article(parts, *n),
+            Op::Stat(n) => self.stat(*n),
+            Op::Xover(range) => self.xover(range),
+            Op::Text(_) => vec![reply("500 Unknown command")],
+            Op::Fixed(fixed) => self.fixed(*fixed),
+        }
+    }
+
+    fn fixed(&mut self, fixed: Fixed) -> Vec<Response> {
+        match fixed {
+            Fixed::ModeReader => vec![reply("200 N7LEM reader mode")],
+            Fixed::List | Fixed::NewGroups => vec![Response::ListActive],
+            Fixed::Xhdr => match &self.group {
                 None => vec![reply("412 No newsgroup selected")],
                 Some(_) => {
                     vec![reply("221 Header follows for Subject"), Response::MultiLine(Vec::new())]
                 }
             },
-            Op::Date => vec![reply("111 20231114221320")],
-            Op::Post => match &self.login {
+            Fixed::Date => vec![reply("111 20231114221320")],
+            Fixed::Post => match &self.login {
                 None => vec![reply("480 Authentication required")],
                 Some(_) => {
                     self.post = Some(Vec::new());
                     vec![reply("340 Send article to be posted")]
                 }
             },
-            Op::Quit => vec![reply("205 Goodbye"), Response::Close],
-            Op::Text(_) | Op::Dot | Op::Unknown => vec![reply("500 Unknown command")],
+            Fixed::Quit => vec![reply("205 Goodbye"), Response::Close],
+            Fixed::Dot | Fixed::Unknown => vec![reply("500 Unknown command")],
         }
+    }
+
+    fn auth_user(&mut self, call: &str) -> Vec<Response> {
+        match station::Callsign::new(call) {
+            Ok(user) => {
+                self.pending = Some(user);
+                vec![reply("381 Password required")]
+            }
+            Err(_) => vec![reply(format!("501 {call} is not a callsign"))],
+        }
+    }
+
+    fn auth_pass(&mut self, password: &str, proves: bool) -> Vec<Response> {
+        let Some(call) = self.pending.take() else {
+            return vec![reply("482 Authentication commands issued out of sequence")];
+        };
+        let verify = Response::VerifyAuth { call, password: password.into() };
+        if proves {
+            self.login = Some(call);
+            vec![verify, reply("281 Authentication accepted")]
+        } else {
+            vec![verify, reply("481 Authentication rejected")]
+        }
+    }
+
+    fn group(&mut self, name: &str) -> Vec<Response> {
+        if name.is_empty() {
+            return vec![reply("501 Group name required")];
+        }
+        self.select(name)
+    }
+
+    fn fetch_article(&mut self, parts: &ArticleParts, n: Option<usize>) -> Vec<Response> {
+        match self.article(n) {
+            Ok((article_num, msg_id)) => {
+                vec![Response::FetchArticle { msg_id, parts: parts.clone(), article_num }]
+            }
+            Err(refused) => vec![refused],
+        }
+    }
+
+    fn stat(&mut self, n: Option<usize>) -> Vec<Response> {
+        match self.article(n) {
+            Ok((num, id)) => vec![reply(format!("223 {num} <{id}@n7lem> article exists"))],
+            Err(refused) => vec![refused],
+        }
+    }
+
+    fn list_group(&mut self, name: Option<&str>) -> Vec<Response> {
+        if let Some(name) = name.filter(|name| !name.is_empty()) {
+            return self.select(name);
+        }
+        match self.group.clone() {
+            Some(group) => self.fetched(group),
+            None => vec![reply("412 No newsgroup selected")],
+        }
+    }
+
+    fn xover(&self, range: &str) -> Vec<Response> {
+        let Some(category) = &self.group else {
+            return vec![reply("412 No newsgroup selected")];
+        };
+        let (low, high) = match range {
+            "" => (0, usize::MAX),
+            "1-3" => (1, 3),
+            "2-" => (2, usize::MAX),
+            _ => (4, 4),
+        };
+        vec![Response::FetchXover { category: category.clone(), low, high }]
     }
 }
 

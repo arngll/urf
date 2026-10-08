@@ -9,15 +9,25 @@ use urf::types::{message, station};
 enum Op {
     User(&'static str),
     Pass(&'static str),
-    Stat,
     List(Option<usize>),
     Retr(usize),
     Top(usize, usize),
     Dele(usize),
-    Rset,
-    Noop,
     Uidl(Option<usize>),
+    Fixed(Fixed),
+}
+
+#[derive(Debug, Clone, Copy, strum::IntoStaticStr)]
+enum Fixed {
+    #[strum(serialize = "STAT")]
+    Stat,
+    #[strum(serialize = "RSET")]
+    Rset,
+    #[strum(serialize = "NOOP")]
+    Noop,
+    #[strum(serialize = "XYZZY")]
     Unknown,
+    #[strum(serialize = "QUIT")]
     Quit,
 }
 
@@ -26,16 +36,16 @@ fn op() -> impl Strategy<Value = Op> {
     prop_oneof![
         proptest::sample::select(vec!["n0abc", "K1XYZ", "NOT!", ""]).prop_map(Op::User),
         proptest::sample::select(vec!["secret", ""]).prop_map(Op::Pass),
-        Just(Op::Stat),
+        Just(Op::Fixed(Fixed::Stat)),
         proptest::option::of(seq.clone()).prop_map(Op::List),
         seq.clone().prop_map(Op::Retr),
         (seq.clone(), 0usize..20).prop_map(|(n, k)| Op::Top(n, k)),
         seq.clone().prop_map(Op::Dele),
-        Just(Op::Rset),
-        Just(Op::Noop),
+        Just(Op::Fixed(Fixed::Rset)),
+        Just(Op::Fixed(Fixed::Noop)),
         proptest::option::of(seq).prop_map(Op::Uidl),
-        Just(Op::Unknown),
-        Just(Op::Quit),
+        Just(Op::Fixed(Fixed::Unknown)),
+        Just(Op::Fixed(Fixed::Quit)),
     ]
 }
 
@@ -44,16 +54,12 @@ fn line(op: &Op) -> String {
     match op {
         Op::User(call) => format!("USER {call}"),
         Op::Pass(password) => format!("pass {password}"),
-        Op::Stat => "STAT".into(),
         Op::List(n) => format!("LIST{}", some(n)),
         Op::Retr(n) => format!("RETR {n}"),
         Op::Top(n, k) => format!("TOP {n} {k}"),
         Op::Dele(n) => format!("DELE {n}"),
-        Op::Rset => "RSET".into(),
-        Op::Noop => "NOOP".into(),
         Op::Uidl(n) => format!("uidl{}", some(n)),
-        Op::Unknown => "XYZZY".into(),
-        Op::Quit => "QUIT".into(),
+        Op::Fixed(fixed) => <&str>::from(fixed).into(),
     }
 }
 
@@ -107,7 +113,7 @@ impl Model {
 
     fn step(&mut self, op: &Op, proves: bool) -> Vec<Response> {
         match (&self.stage, op) {
-            (_, Op::Quit) => {
+            (_, Op::Fixed(Fixed::Quit)) => {
                 if matches!(self.stage, Stage::UserGiven(_)) {
                     self.stage = Stage::Authorization;
                 }
@@ -139,16 +145,7 @@ impl Model {
     }
 
     fn transaction(&mut self, op: &Op) -> Vec<Response> {
-        let refused = |m: &Message<'_>| match m {
-            Message::Absent => Some(reply("-ERR No such message")),
-            Message::Deleted => Some(reply("-ERR Message deleted")),
-            Message::Present(..) => None,
-        };
         match op {
-            Op::Stat => {
-                let (count, size) = self.octets();
-                vec![reply(format!("+OK {count} {size}"))]
-            }
             Op::List(None) => {
                 let (count, size) = self.octets();
                 let mut lines = vec![format!("+OK {count} messages ({size} octets)")];
@@ -156,47 +153,56 @@ impl Model {
                 lines.push(".".into());
                 vec![Response::MultiLine(lines)]
             }
-            Op::List(Some(n)) => match self.message(*n) {
-                Message::Present(seq, size) => vec![reply(format!("+OK {seq} {size}"))],
-                m => vec![refused(&m).unwrap()],
-            },
-            Op::Retr(n) => match self.message(*n) {
-                Message::Present(seq, _) => vec![Response::RetrieveMessage(id(seq))],
-                m => vec![refused(&m).unwrap()],
-            },
-            Op::Top(n, lines) => match self.message(*n) {
-                Message::Present(seq, _) => {
-                    vec![Response::RetrieveTop { id: id(seq), lines: *lines }]
-                }
-                m => vec![refused(&m).unwrap()],
-            },
-            Op::Dele(n) => match self.message(*n) {
-                Message::Present(seq, _) => {
-                    self.deleted.push(id(seq));
-                    vec![reply(format!("+OK Message {seq} deleted"))]
-                }
-                Message::Deleted => vec![reply("-ERR Message already deleted")],
-                Message::Absent => vec![reply("-ERR No such message")],
-            },
-            Op::Rset => {
-                let undeleted = self.deleted.len();
-                self.deleted.clear();
-                vec![reply(format!("+OK {undeleted} messages undeleted"))]
+            Op::List(Some(n)) => self.present(*n, |seq, size| reply(format!("+OK {seq} {size}"))),
+            Op::Retr(n) => self.present(*n, |seq, _| Response::RetrieveMessage(id(seq))),
+            Op::Top(n, lines) => {
+                self.present(*n, |seq, _| Response::RetrieveTop { id: id(seq), lines: *lines })
             }
-            Op::Noop => vec![reply("+OK")],
+            Op::Dele(n) => self.dele(*n),
             Op::Uidl(None) => {
                 let mut lines = vec!["+OK".to_owned()];
                 lines.extend(self.live().iter().map(|(seq, _)| format!("{seq} {}", id(*seq))));
                 lines.push(".".into());
                 vec![Response::MultiLine(lines)]
             }
-            Op::Uidl(Some(n)) => match self.message(*n) {
-                Message::Present(seq, _) => vec![reply(format!("+OK {seq} {}", id(seq)))],
-                m => vec![refused(&m).unwrap()],
-            },
-            Op::User(_) | Op::Pass(_) | Op::Unknown | Op::Quit => {
-                vec![reply("-ERR Unknown command")]
+            Op::Uidl(Some(n)) => self.present(*n, |seq, _| reply(format!("+OK {seq} {}", id(seq)))),
+            Op::Fixed(fixed) => self.fixed(*fixed),
+            Op::User(_) | Op::Pass(_) => vec![reply("-ERR Unknown command")],
+        }
+    }
+
+    fn fixed(&mut self, fixed: Fixed) -> Vec<Response> {
+        match fixed {
+            Fixed::Stat => {
+                let (count, size) = self.octets();
+                vec![reply(format!("+OK {count} {size}"))]
             }
+            Fixed::Rset => {
+                let undeleted = self.deleted.len();
+                self.deleted.clear();
+                vec![reply(format!("+OK {undeleted} messages undeleted"))]
+            }
+            Fixed::Noop => vec![reply("+OK")],
+            Fixed::Unknown | Fixed::Quit => vec![reply("-ERR Unknown command")],
+        }
+    }
+
+    fn present(&self, n: usize, answer: impl FnOnce(usize, usize) -> Response) -> Vec<Response> {
+        match self.message(n) {
+            Message::Present(seq, size) => vec![answer(seq, *size)],
+            Message::Absent => vec![reply("-ERR No such message")],
+            Message::Deleted => vec![reply("-ERR Message deleted")],
+        }
+    }
+
+    fn dele(&mut self, n: usize) -> Vec<Response> {
+        match self.message(n) {
+            Message::Present(seq, _) => {
+                self.deleted.push(id(seq));
+                vec![reply(format!("+OK Message {seq} deleted"))]
+            }
+            Message::Deleted => vec![reply("-ERR Message already deleted")],
+            Message::Absent => vec![reply("-ERR No such message")],
         }
     }
 }

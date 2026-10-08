@@ -8,21 +8,37 @@ use urf::types::{message, station};
 
 #[derive(Debug, Clone)]
 enum Op {
-    Ehlo,
-    Helo,
-    AuthLogin,
     AuthInitial(&'static str),
     Encoded(&'static str),
-    Unencoded,
     Mail(&'static str),
     Rcpt(usize),
-    Data,
     Text(&'static str),
+    Fixed(Fixed),
+}
+
+#[derive(Debug, Clone, Copy, strum::IntoStaticStr)]
+enum Fixed {
+    #[strum(serialize = "EHLO client.example")]
+    Ehlo,
+    #[strum(serialize = "HELO client.example")]
+    Helo,
+    #[strum(serialize = "AUTH LOGIN")]
+    AuthLogin,
+    #[strum(serialize = "*")]
+    Unencoded,
+    #[strum(serialize = "DATA")]
+    Data,
+    #[strum(serialize = ".")]
     Dot,
+    #[strum(serialize = "RSET")]
     Rset,
+    #[strum(serialize = "NOOP")]
     Noop,
+    #[strum(serialize = "VRFY N0ABC")]
     Vrfy,
+    #[strum(serialize = "XYZZY")]
     Unknown,
+    #[strum(serialize = "QUIT")]
     Quit,
 }
 
@@ -33,23 +49,23 @@ const TEXTS: [&str; 5] = ["Subject: hello", "", "body line", "..stuffed", ".x"];
 
 fn op() -> impl Strategy<Value = Op> {
     prop_oneof![
-        Just(Op::Ehlo),
-        Just(Op::Helo),
-        Just(Op::AuthLogin),
+        Just(Op::Fixed(Fixed::Ehlo)),
+        Just(Op::Fixed(Fixed::Helo)),
+        Just(Op::Fixed(Fixed::AuthLogin)),
         proptest::sample::select(USERS.to_vec()).prop_map(Op::AuthInitial),
         proptest::sample::select([USERS.as_slice(), PASSWORDS.as_slice()].concat())
             .prop_map(Op::Encoded),
-        Just(Op::Unencoded),
+        Just(Op::Fixed(Fixed::Unencoded)),
         proptest::sample::select(USERS[..2].to_vec()).prop_map(Op::Mail),
         (0..RECIPIENTS.len()).prop_map(Op::Rcpt),
-        Just(Op::Data),
+        Just(Op::Fixed(Fixed::Data)),
         proptest::sample::select(TEXTS.to_vec()).prop_map(Op::Text),
-        Just(Op::Dot),
-        Just(Op::Rset),
-        Just(Op::Noop),
-        Just(Op::Vrfy),
-        Just(Op::Unknown),
-        Just(Op::Quit),
+        Just(Op::Fixed(Fixed::Dot)),
+        Just(Op::Fixed(Fixed::Rset)),
+        Just(Op::Fixed(Fixed::Noop)),
+        Just(Op::Fixed(Fixed::Vrfy)),
+        Just(Op::Fixed(Fixed::Unknown)),
+        Just(Op::Fixed(Fixed::Quit)),
     ]
 }
 
@@ -59,22 +75,12 @@ fn b64(text: &str) -> String {
 
 fn line(op: &Op) -> String {
     match op {
-        Op::Ehlo => "EHLO client.example".into(),
-        Op::Helo => "HELO client.example".into(),
-        Op::AuthLogin => "AUTH LOGIN".into(),
         Op::AuthInitial(user) => format!("AUTH LOGIN {}", b64(user)),
         Op::Encoded(text) => b64(text),
-        Op::Unencoded => "*".into(),
         Op::Mail(user) => format!("MAIL FROM:<{}@client.example>", user.to_ascii_lowercase()),
         Op::Rcpt(i) => format!("RCPT TO:<{}>", RECIPIENTS[*i]),
-        Op::Data => "DATA".into(),
         Op::Text(text) => (*text).into(),
-        Op::Dot => ".".into(),
-        Op::Rset => "RSET".into(),
-        Op::Noop => "NOOP".into(),
-        Op::Vrfy => "VRFY N0ABC".into(),
-        Op::Unknown => "XYZZY".into(),
-        Op::Quit => "QUIT".into(),
+        Op::Fixed(fixed) => <&str>::from(fixed).into(),
     }
 }
 
@@ -120,30 +126,8 @@ impl Model {
 
     fn command(&mut self, op: &Op) -> Vec<Response> {
         match op {
-            Op::Ehlo | Op::Helo => {
-                self.transaction = None;
-                vec![reply("250-N7LEM Hello"), reply("250-AUTH LOGIN"), reply("250 OK")]
-            }
-            Op::AuthLogin | Op::AuthInitial(_)
-                if self.login.is_some() || self.transaction.is_some() =>
-            {
-                vec![reply("503 Bad sequence of commands")]
-            }
-            Op::AuthLogin => {
-                self.mode = Mode::AuthUser;
-                vec![reply("334 VXNlcm5hbWU6")]
-            }
-            Op::AuthInitial(user) => self.user(&Op::Encoded(user)),
-            Op::Mail(user) => {
-                let Some(login) = &self.login else {
-                    return vec![reply("530 Authentication required")];
-                };
-                if login.as_str() != *user {
-                    return vec![reply(&format!("553 {user} is not your callsign"))];
-                }
-                self.transaction = Some((*login, Vec::new()));
-                vec![reply("250 OK")]
-            }
+            Op::AuthInitial(user) => self.auth(Some(user)),
+            Op::Mail(user) => self.mail(user),
             Op::Rcpt(i) => match &mut self.transaction {
                 Some((_, to)) => {
                     to.push(destination(*i));
@@ -151,24 +135,58 @@ impl Model {
                 }
                 None => vec![reply("503 Bad sequence of commands")],
             },
-            Op::Data => match &self.transaction {
+            Op::Fixed(fixed) => self.fixed(*fixed),
+            Op::Encoded(_) | Op::Text(_) => vec![reply("500 Unknown command")],
+        }
+    }
+
+    fn fixed(&mut self, fixed: Fixed) -> Vec<Response> {
+        match fixed {
+            Fixed::Ehlo | Fixed::Helo => {
+                self.transaction = None;
+                vec![reply("250-N7LEM Hello"), reply("250-AUTH LOGIN"), reply("250 OK")]
+            }
+            Fixed::AuthLogin => self.auth(None),
+            Fixed::Data => match &self.transaction {
                 Some((_, to)) if !to.is_empty() => {
                     self.mode = Mode::Data(Vec::new());
                     vec![reply("354 Start mail input; end with <CRLF>.<CRLF>")]
                 }
                 _ => vec![reply("503 Bad sequence of commands")],
             },
-            Op::Rset => {
+            Fixed::Rset => {
                 self.transaction = None;
                 vec![reply("250 OK")]
             }
-            Op::Noop => vec![reply("250 OK")],
-            Op::Vrfy => vec![reply("502 Command not implemented")],
-            Op::Quit => vec![reply("221 N7LEM closing connection"), Response::Close],
-            Op::Encoded(_) | Op::Unencoded | Op::Text(_) | Op::Dot | Op::Unknown => {
-                vec![reply("500 Unknown command")]
+            Fixed::Noop => vec![reply("250 OK")],
+            Fixed::Vrfy => vec![reply("502 Command not implemented")],
+            Fixed::Quit => vec![reply("221 N7LEM closing connection"), Response::Close],
+            Fixed::Unencoded | Fixed::Dot | Fixed::Unknown => vec![reply("500 Unknown command")],
+        }
+    }
+
+    fn auth(&mut self, initial: Option<&'static str>) -> Vec<Response> {
+        if self.login.is_some() || self.transaction.is_some() {
+            return vec![reply("503 Bad sequence of commands")];
+        }
+        match initial {
+            Some(user) => self.user(&Op::Encoded(user)),
+            None => {
+                self.mode = Mode::AuthUser;
+                vec![reply("334 VXNlcm5hbWU6")]
             }
         }
+    }
+
+    fn mail(&mut self, user: &str) -> Vec<Response> {
+        let Some(login) = &self.login else {
+            return vec![reply("530 Authentication required")];
+        };
+        if login.as_str() != user {
+            return vec![reply(&format!("553 {user} is not your callsign"))];
+        }
+        self.transaction = Some((*login, Vec::new()));
+        vec![reply("250 OK")]
     }
 
     fn decoded(op: &Op) -> Option<String> {
@@ -209,7 +227,7 @@ impl Model {
     }
 
     fn data(&mut self, mut lines: Vec<String>, op: &Op) -> Vec<Response> {
-        if matches!(op, Op::Dot) {
+        if matches!(op, Op::Fixed(Fixed::Dot)) {
             let (from, to) = self.transaction.take().expect("DATA follows a transaction");
             let crate::mail::rfc822::Content { subject, body, attachments } =
                 crate::mail::rfc822::Content::parse(&lines.join("\r\n"));
