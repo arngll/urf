@@ -125,6 +125,15 @@ fn is_blank(byte: u8) -> bool {
     byte == b' ' || byte == b'\t'
 }
 
+fn erase_word(line: &mut Vec<u8>) {
+    while line.last().is_some_and(|&b| is_blank(b)) {
+        line.pop();
+    }
+    while line.last().is_some_and(|&b| !is_blank(b)) {
+        line.pop();
+    }
+}
+
 struct Model {
     line_buf: Vec<u8>,
     input: VecDeque<u8>,
@@ -139,17 +148,42 @@ struct Model {
 }
 
 impl Model {
+    fn new(mode: Mode, echo: Option<EchoPolicy>, ending: LineEnding, charset: Charset) -> Self {
+        Self {
+            line_buf: Vec::new(),
+            input: VecDeque::new(),
+            queued: VecDeque::new(),
+            closed: false,
+            mode,
+            echo,
+            ending,
+            charset,
+            reading: None,
+            out: Vec::new(),
+        }
+    }
+
     fn step(&mut self, op: &Op) -> Option<Result<Read, Error>> {
+        if !self.apply(op) {
+            return None;
+        }
+        let max = self.reading?;
+        let read = self.resume(max)?;
+        self.reading = None;
+        Some(read)
+    }
+
+    fn apply(&mut self, op: &Op) -> bool {
         match op {
             Op::Feed(chunk) => {
                 if self.closed {
-                    return None;
+                    return false;
                 }
                 self.queued.push_back(chunk.clone());
             }
             Op::Read(max) => {
                 if self.reading.is_some() {
-                    return None;
+                    return false;
                 }
                 self.reading = Some(*max);
             }
@@ -165,30 +199,17 @@ impl Model {
             }
             Op::Hangup => self.closed = true,
         }
-        let max = self.reading?;
-        let read = self.resume(max)?;
-        self.reading = None;
-        Some(read)
+        true
     }
 
     fn resume(&mut self, max: usize) -> Option<Result<Read, Error>> {
         loop {
-            match self.mode {
-                Mode::Cooked => {
-                    if let Some(read) = self.edit(max) {
-                        return Some(read);
-                    }
-                }
-                Mode::Raw => {
-                    if !self.line_buf.is_empty() {
-                        let n = self.line_buf.len().min(max);
-                        return Some(Ok(Read::Raw(self.line_buf.drain(..n).collect())));
-                    }
-                    if !self.input.is_empty() {
-                        let n = self.input.len().min(max);
-                        return Some(Ok(Read::Raw(self.input.drain(..n).collect())));
-                    }
-                }
+            let read = match self.mode {
+                Mode::Cooked => self.edit(max),
+                Mode::Raw => self.raw(max),
+            };
+            if read.is_some() {
+                return read;
             }
             match self.queued.pop_front() {
                 Some(chunk) => self.input.extend(chunk),
@@ -198,46 +219,24 @@ impl Model {
         }
     }
 
+    fn raw(&mut self, max: usize) -> Option<Result<Read, Error>> {
+        if !self.line_buf.is_empty() {
+            let n = self.line_buf.len().min(max);
+            return Some(Ok(Read::Raw(self.line_buf.drain(..n).collect())));
+        }
+        if !self.input.is_empty() {
+            let n = self.input.len().min(max);
+            return Some(Ok(Read::Raw(self.input.drain(..n).collect())));
+        }
+        None
+    }
+
     fn edit(&mut self, max: usize) -> Option<Result<Read, Error>> {
         let mut echo = Vec::new();
         let mut read = None;
         while let Some(byte) = self.input.pop_front() {
-            let before = width(&self.line_buf, self.charset);
-            match byte {
-                0x08 | 0x7F => erase_character(&mut self.line_buf, self.charset),
-                0x15 => self.line_buf.clear(),
-                0x17 => {
-                    while self.line_buf.last().is_some_and(|&b| is_blank(b)) {
-                        self.line_buf.pop();
-                    }
-                    while self.line_buf.last().is_some_and(|&b| !is_blank(b)) {
-                        self.line_buf.pop();
-                    }
-                }
-                0x09 => {
-                    self.line_buf.push(byte);
-                    echo.resize(echo.len() + width(&self.line_buf, self.charset) - before, b' ');
-                }
-                0x0D => {
-                    echo.extend_from_slice(self.ending.as_bytes());
-                    read = Some(Ok(Read::Line(std::mem::take(&mut self.line_buf).into())));
-                    break;
-                }
-                0x0A | 0x00 => {}
-                _ => {
-                    self.line_buf.push(byte);
-                    echo.push(byte);
-                }
-            }
-            if matches!(byte, 0x08 | 0x7F | 0x15 | 0x17) {
-                let erased = before
-                    .checked_sub(width(&self.line_buf, self.charset))
-                    .expect("an erase takes back no more columns than the line had");
-                echo.extend(b"\x08 \x08".repeat(erased));
-            }
-            if self.line_buf.len() > max {
-                self.line_buf.clear();
-                read = Some(Err(Error::LineTooLong));
+            read = self.edit_byte(byte, max, &mut echo);
+            if read.is_some() {
                 break;
             }
         }
@@ -249,6 +248,75 @@ impl Model {
             record(&mut self.out, self.ending.as_bytes());
         }
         read
+    }
+
+    fn edit_byte(
+        &mut self,
+        byte: u8,
+        max: usize,
+        echo: &mut Vec<u8>,
+    ) -> Option<Result<Read, Error>> {
+        let before = width(&self.line_buf, self.charset);
+        match byte {
+            0x08 | 0x7F => erase_character(&mut self.line_buf, self.charset),
+            0x15 => self.line_buf.clear(),
+            0x17 => erase_word(&mut self.line_buf),
+            0x09 => {
+                self.line_buf.push(byte);
+                echo.resize(echo.len() + width(&self.line_buf, self.charset) - before, b' ');
+            }
+            0x0D => {
+                echo.extend_from_slice(self.ending.as_bytes());
+                return Some(Ok(Read::Line(std::mem::take(&mut self.line_buf).into())));
+            }
+            0x0A | 0x00 => {}
+            _ => {
+                self.line_buf.push(byte);
+                echo.push(byte);
+            }
+        }
+        if matches!(byte, 0x08 | 0x7F | 0x15 | 0x17) {
+            let erased = before
+                .checked_sub(width(&self.line_buf, self.charset))
+                .expect("an erase takes back no more columns than the line had");
+            echo.extend(b"\x08 \x08".repeat(erased));
+        }
+        if self.line_buf.len() > max {
+            self.line_buf.clear();
+            return Some(Err(Error::LineTooLong));
+        }
+        None
+    }
+}
+
+struct Spawned {
+    reader: TtyReader,
+    writer: TtyWriter,
+    feed: Option<mpsc::Sender<Bytes>>,
+    max: usize,
+}
+
+impl Spawned {
+    async fn apply(&mut self, op: &Op, idle: bool) {
+        match op {
+            Op::Feed(chunk) => {
+                if let Some(feed) = &self.feed {
+                    feed.try_send(Bytes::from(chunk.clone())).expect("the feed has room");
+                }
+            }
+            Op::Read(size) => {
+                if idle {
+                    self.max = *size;
+                    let _ = poll_once(pin!(self.reader.read(self.max)));
+                }
+            }
+            Op::SetMode(mode) => self.writer.set_mode(*mode).await.expect("the TTY runs"),
+            Op::SetEcho(echo) => self.writer.set_echo(*echo).await.expect("the TTY runs"),
+            Op::Unread(bytes) => {
+                self.reader.unread(Bytes::from(bytes.clone())).await.expect("the TTY runs");
+            }
+            Op::Hangup => self.feed = None,
+        }
     }
 }
 
@@ -279,49 +347,19 @@ async fn check(
 ) -> Result<(), TestCaseError> {
     let (mode, echo, ending, charset) = config;
     let out = Arc::new(Mutex::new(Vec::new()));
-    let (mut reader, writer, feed) =
+    let (reader, writer, feed) =
         spawn(Config { echo, line_ending: ending, mode, charset }, Network(Arc::clone(&out)));
-    let mut feed = Some(feed);
-    let mut model = Model {
-        line_buf: Vec::new(),
-        input: VecDeque::new(),
-        queued: VecDeque::new(),
-        closed: false,
-        mode,
-        echo,
-        ending,
-        charset,
-        reading: None,
-        out: Vec::new(),
-    };
-    let mut max = 0;
+    let mut tty = Spawned { reader, writer, feed: Some(feed), max: 0 };
+    let mut model = Model::new(mode, echo, ending, charset);
     for op in ops {
-        match op {
-            Op::Feed(chunk) => {
-                if let Some(feed) = &feed {
-                    feed.try_send(Bytes::from(chunk.clone())).expect("the feed has room");
-                }
-            }
-            Op::Read(size) => {
-                if model.reading.is_none() {
-                    max = *size;
-                    let _ = poll_once(pin!(reader.read(max)));
-                }
-            }
-            Op::SetMode(mode) => writer.set_mode(*mode).await.expect("the TTY runs"),
-            Op::SetEcho(echo) => writer.set_echo(*echo).await.expect("the TTY runs"),
-            Op::Unread(bytes) => {
-                reader.unread(Bytes::from(bytes.clone())).await.expect("the TTY runs");
-            }
-            Op::Hangup => feed = None,
-        }
+        tty.apply(op, model.reading.is_none()).await;
         let expected = model.step(op);
-        settle(&reader, feed.as_ref(), model.queued.len()).await?;
+        settle(&tty.reader, tty.feed.as_ref(), model.queued.len()).await?;
         if let Some(expected) = expected {
-            let read = tokio::time::timeout(Duration::from_secs(1), reader.read(max)).await;
+            let read = tokio::time::timeout(Duration::from_secs(1), tty.reader.read(tty.max)).await;
             prop_assert_eq!(read, Ok(expected), "after {:?}", op);
         } else if model.reading.is_some() {
-            prop_assert!(poll_once(pin!(reader.read(max))).is_pending(), "after {:?}", op);
+            prop_assert!(poll_once(pin!(tty.reader.read(tty.max))).is_pending(), "after {:?}", op);
         }
         prop_assert_eq!(&*out.lock().unwrap(), &model.out, "after {:?}", op);
     }

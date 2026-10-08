@@ -391,17 +391,11 @@ async fn read_cooked(
 ) -> ReadInner {
     loop {
         let (echo, edited) = edit(state, max_size);
-        if matches!(state.echo, Some(EchoPolicy::Character)) && !echo.is_empty() {
-            network.write(&echo).await;
-        }
+        echo_characters(state, network, &echo).await;
         match edited {
             Edited::Line(line) => {
                 let line = Bytes::from(line);
-                // Line echo: clone (refcount bump) + line ending.
-                if matches!(state.echo, Some(EchoPolicy::Line)) {
-                    network.write(&line).await;
-                    network.write(state.line_ending.as_bytes()).await;
-                }
+                echo_line(state, network, &line).await;
                 return ReadInner::Done(Ok(Read::Line(line)));
             }
             Edited::TooLong => {
@@ -452,6 +446,20 @@ enum Edited {
 /// until the CR that completes it.  The bytes behind that CR are not
 /// this read's: they stay in `input`, unprocessed, for whatever read
 /// comes next, cooked or raw.  Returns the echo for the bytes taken.
+async fn echo_characters(state: &TtyState, network: &mut impl NetworkHandle, echo: &[u8]) {
+    if matches!(state.echo, Some(EchoPolicy::Character)) && !echo.is_empty() {
+        network.write(echo).await;
+    }
+}
+
+async fn echo_line(state: &TtyState, network: &mut impl NetworkHandle, line: &[u8]) {
+    // Line echo: clone (refcount bump) + line ending.
+    if matches!(state.echo, Some(EchoPolicy::Line)) {
+        network.write(line).await;
+        network.write(state.line_ending.as_bytes()).await;
+    }
+}
+
 fn edit(state: &mut TtyState, max_size: usize) -> (Vec<u8>, Edited) {
     let mut echo = Vec::new();
     let mut taken = 0;
@@ -590,51 +598,58 @@ async fn read_raw(
     max_size: usize,
 ) -> ReadInner {
     loop {
-        // A line a cooked read had begun comes first: it arrived first.
-        if !state.line_buf.is_empty() {
-            let n = state.line_buf.len().min(max_size);
-            let drained: Vec<u8> = state.line_buf.drain(..n).collect();
-            return ReadInner::Done(Ok(Read::Raw(Bytes::from(drained))));
-        }
+        let Some(held) = held_raw(state, max_size) else {
+            // Pull from the network channel, handling interleaved commands.
+            tokio::select! {
+                biased;
 
-        // Then input no read has consumed, untouched.
-        if !state.input.is_empty() {
-            let n = state.input.len().min(max_size);
-            return ReadInner::Done(Ok(Read::Raw(state.input.split_to(n).freeze())));
-        }
+                cmd = cmd_rx.recv() => {
+                    let Some(cmd) = cmd else {
+                        return ReadInner::Done(Err(Error::Disconnected));
+                    };
+                    match handle_inline_cmd(state, network, cmd).await {
+                        InlineResult::Continue => {}
+                        InlineResult::ModeChanged => return ReadInner::ModeChanged,
+                    }
+                }
 
-        // Pull from the network channel, handling interleaved commands.
-        tokio::select! {
-            biased;
-
-            cmd = cmd_rx.recv() => {
-                let Some(cmd) = cmd else {
-                    return ReadInner::Done(Err(Error::Disconnected));
-                };
-                match handle_inline_cmd(state, network, cmd).await {
-                    InlineResult::Continue => {}
-                    InlineResult::ModeChanged => return ReadInner::ModeChanged,
+                data = feed_rx.recv() => {
+                    let Some(mut data) = data else {
+                        return ReadInner::Done(Err(Error::Disconnected));
+                    };
+                    // More data than requested: take what the read
+                    // asked for; the rest waits, unprocessed, in input.
+                    if data.len() > max_size {
+                        state.input.extend_from_slice(&data.split_off(max_size));
+                    }
+                    if !data.is_empty() {
+                        return ReadInner::Done(Ok(Read::Raw(data)));
+                    }
                 }
             }
-
-            data = feed_rx.recv() => {
-                let Some(mut data) = data else {
-                    return ReadInner::Done(Err(Error::Disconnected));
-                };
-                // More data than requested: take what the read
-                // asked for; the rest waits, unprocessed, in input.
-                if data.len() > max_size {
-                    state.input.extend_from_slice(&data.split_off(max_size));
-                }
-                if !data.is_empty() {
-                    return ReadInner::Done(Ok(Read::Raw(data)));
-                }
-            }
-        }
+            continue;
+        };
+        return ReadInner::Done(Ok(Read::Raw(held)));
     }
 }
 
 // ── Inline command handling ──────────────────────────────────────
+
+fn held_raw(state: &mut TtyState, max_size: usize) -> Option<Bytes> {
+    // A line a cooked read had begun comes first: it arrived first.
+    if !state.line_buf.is_empty() {
+        let n = state.line_buf.len().min(max_size);
+        let drained: Vec<u8> = state.line_buf.drain(..n).collect();
+        return Some(Bytes::from(drained));
+    }
+
+    // Then input no read has consumed, untouched.
+    if !state.input.is_empty() {
+        let n = state.input.len().min(max_size);
+        return Some(state.input.split_to(n).freeze());
+    }
+    None
+}
 
 enum InlineResult {
     Continue,
