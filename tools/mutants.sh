@@ -80,7 +80,7 @@ for crate in $crates; do
     set -- "$@" --file "$glob"
   done
   set +f
-  cargo mutants -p "$crate" --jobs "${MUTANTS_JOBS:-8}" --output "$out" \
+  cargo mutants -p "$crate" --jobs "${MUTANTS_JOBS:-8}" --output "$out" --gitignore true \
     --exclude '**/proofs.rs' "$@" >"$out/log" 2>&1
   status=$?
   jq -nc --arg crate "$crate" --argjson status "$status" \
