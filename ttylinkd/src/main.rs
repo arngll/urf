@@ -249,15 +249,17 @@ struct Caller {
     local_echo: bool,
 }
 
-/// Answer one call: put an operator on it, or say why not.
-async fn serve(config: Arc<Config>, operators: Operators, caller: Caller, circuit: Circuit) {
-    let who = caller.who;
-    let (sender, reader) = circuit.split();
+fn tty_config(caller: &Caller) -> tty::Config {
     let echo = (caller.terminal && !caller.local_echo).then_some(tty::EchoPolicy::Character);
     let line_ending = if caller.terminal { tty::LineEnding::CrLf } else { tty::LineEnding::Cr };
-    let config_tty =
-        tty::Config { echo, line_ending, mode: tty::Mode::Cooked, charset: tty::Charset::Ascii };
-    let (lines, to_caller, feed) = tty::spawn(config_tty, ToCircuit(sender.clone()));
+    tty::Config { echo, line_ending, mode: tty::Mode::Cooked, charset: tty::Charset::Ascii }
+}
+
+/// Answer one call: put an operator on it, or say why not.
+async fn serve(config: Arc<Config>, operators: Operators, caller: Caller, circuit: Circuit) {
+    let (sender, reader) = circuit.split();
+    let (lines, to_caller, feed) = tty::spawn(tty_config(&caller), ToCircuit(sender.clone()));
+    let who = caller.who;
     let mut tty = tty::Tty::new(lines, to_caller.clone());
     let Taken { id, who: operator, to_terminal } = match operators.answer(to_caller.clone()).await {
         Ok(taken) => taken,
