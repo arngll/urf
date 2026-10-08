@@ -529,6 +529,45 @@ fn a_frame_too_far_ahead_is_dropped_and_the_gap_requested() {
     assert_eq!(completions(&received), 1);
 }
 
+fn data_frame(seq: u16, key: &Key) -> Vec<u8> {
+    Frame {
+        header: FrameHeader {
+            kind: Kind::Data { eot: false, compressed: false },
+            direction: Direction::Push,
+            transfer_type: TransferType::File,
+            seq,
+            retx_index: 0,
+        },
+        payload: vec![0],
+    }
+    .encode(key)
+}
+
+#[test]
+fn the_farthest_requestable_frame_asks_for_the_gap_in_one_frame() {
+    let key = test_key();
+    let mut receiver = AbtpSession::new(&key);
+    receiver.begin_receive(make_transfer()).unwrap();
+    receiver.receive_frame(&data_frame(0x7FFE, &key)).unwrap();
+    let asked = frames_of(&receiver.drain_actions(), &key);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].payload.len(), 65534);
+    assert_eq!(
+        frame::decode_retransmit_request(&asked[0].payload),
+        Ok((0..=0x7FFE).collect::<Vec<u16>>())
+    );
+}
+
+#[test]
+fn a_frame_whose_gap_overflows_a_request_is_dropped() {
+    let key = test_key();
+    let mut receiver = AbtpSession::new(&key);
+    receiver.begin_receive(make_transfer()).unwrap();
+    receiver.receive_frame(&data_frame(0x7FFF, &key)).unwrap();
+    assert_eq!(receiver.drain_actions(), Vec::new());
+    assert_eq!(receiver.state(), State::Receiving);
+}
+
 // ── usrv-ruv.2 ─────────────────────────────────────────────
 
 fn completed(actions: &[Action]) -> u32 {
