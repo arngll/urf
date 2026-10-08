@@ -18,9 +18,10 @@ rule:
     field: body
     kind: block
 ---
-# A module of its own file declared under #[cfg(test)], #[cfg(kani)]
-# or #[cfg(all(test, x))]: a plain test run measures none of it (a
-# Kani proof or a loom model), or it is test code.
+# A module of its own file declared under #[cfg(test)], #[cfg(kani)],
+# a loom cfg, the fuzz feature or #[cfg(all(test, x))]: a plain test
+# run measures none of it (a Kani proof, a loom model or a fuzz
+# entry), or it is test code.
 id: gated-module
 language: Rust
 rule:
@@ -31,7 +32,7 @@ rule:
       kind: declaration_list
   follows:
     kind: attribute_item
-    regex: '^#\[cfg\((test|kani|all\(test, [a-z_]+\))\)\]$'
+    regex: '^#\[cfg\((test|kani|[a-z_]+_loom|feature = "fuzz"|all\(test, [a-z_]+\))\)\]$'
     stopBy:
       not:
         any:

@@ -124,12 +124,14 @@ def counts: [.covered, .count];
 # first, the excluded trees apart, the lines of the test log that say
 # why a run failed, and every source of $sources the run left
 # unmeasured.  A report it cannot read is an error, for exit 1.
+def resolved: split("/") | reduce .[] as $s ([]; if $s == ".." then .[:-1] else . + [$s] end) | join("/");
+
 def report($root; $status; $log; $sources):
   if (.data | type) == "array" and (.data | length) > 1 then error("expected one llvm-cov export")
   else . end
   | (.data[0].files // [])
   | map(if .filename | startswith($root) then . else error("source outside the workspace: \(.filename)") end
-        | {file: (.filename | ltrimstr($root)),
+        | {file: (.filename | ltrimstr($root) | resolved),
            lines: measure(.summary.lines), functions: measure(.summary.functions),
            regions: measure(.summary.regions)})
   | if (map(.file) | unique | length) != length then error("duplicate measured source") else . end
