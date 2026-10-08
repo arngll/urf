@@ -28,6 +28,14 @@ pub(crate) struct Answered {
     pub proven: session::Proven,
 }
 
+fn tty_config(terminal: bool, local_echo: bool, initial: &session::mode::Next) -> tty::Config {
+    let echo = (terminal && !local_echo).then_some(tty::EchoPolicy::Character);
+    let mode =
+        if *initial == session::mode::Next::Abtp { tty::Mode::Raw } else { tty::Mode::Cooked };
+    let line_ending = if terminal { tty::LineEnding::CrLf } else { tty::LineEnding::Cr };
+    tty::Config { echo, line_ending, mode, charset: tty::Charset::Ascii }
+}
+
 /// Handle an incoming radio session (L2 uplink or L4 NETROM).
 ///
 /// `initial` is the mode the caller reached:
@@ -45,12 +53,8 @@ pub(crate) async fn handle_radio_session(machinery: session::mode::Machinery, an
     let terminal = matches!(protocol, Protocol::Telnet | Protocol::Ssh);
     let hold = if terminal { std::time::Duration::ZERO } else { max_data_wait };
     let network = io::RadioNetworkHandle::new(sender.clone(), state.paclen.clone(), hold);
-    let echo = (terminal && !local_echo).then_some(tty::EchoPolicy::Character);
-    let mode =
-        if initial == session::mode::Next::Abtp { tty::Mode::Raw } else { tty::Mode::Cooked };
-    let line_ending = if terminal { tty::LineEnding::CrLf } else { tty::LineEnding::Cr };
-    let tty_config = tty::Config { echo, line_ending, mode, charset: tty::Charset::Ascii };
-    let (tty_reader, tty_writer, feed_tx) = tty::spawn(tty_config, network);
+    let (tty_reader, tty_writer, feed_tx) =
+        tty::spawn(tty_config(terminal, local_echo, &initial), network);
 
     // Bridging task: SessionEvent → TTY feed channel.
     tokio::spawn(io::radio_bridge(reader, feed_tx, tty_writer.clone()));
