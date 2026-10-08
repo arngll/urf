@@ -106,7 +106,7 @@ mod tests {
                 .map(|symbol| symbol.re)
                 .collect::<Vec<f32>>()
         };
-        assert_eq!(decide(0..29, &mut recovery), []);
+        assert_eq!(decide(0..29, &mut recovery), Vec::<f32>::new());
         assert_eq!(recovery.shift_to(15.5), -14.5);
         recovery.align(15.5);
         assert_eq!(decide(29..80, &mut recovery), [28.0, 44.5, 74.5]);

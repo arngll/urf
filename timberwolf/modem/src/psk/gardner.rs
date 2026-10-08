@@ -179,7 +179,7 @@ mod tests {
                 .map(|symbol| symbol.re)
                 .collect::<Vec<f32>>()
         };
-        assert_eq!(decide(0..29, &mut ted), []);
+        assert_eq!(decide(0..29, &mut ted), Vec::<f32>::new());
         assert_eq!(ted.shift_to(15.5), -14.5);
         ted.align(15.5);
         assert_eq!(decide(29..80, &mut ted), [28.0, 44.5, 74.5]);
