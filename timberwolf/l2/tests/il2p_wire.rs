@@ -261,3 +261,52 @@ fn a_packet_cut_short_does_not_swallow_the_packet_after_it() {
         .collect();
     assert_eq!(received, vec![bytes(UI_PACKET)]);
 }
+
+fn packets(wire: &[u8], crc: TrailingCrc) -> Vec<Vec<u8>> {
+    receive_with(wire, crc)
+        .0
+        .iter()
+        .map(|frame| frame.data.to_vec())
+        .collect()
+}
+
+#[test]
+fn with_the_trailing_crc_a_burst_across_a_header_byte_boundary_is_corrected() {
+    let mut wire = bytes(I_FRAME_CRC);
+    wire[7] ^= 0x01;
+    wire[8] ^= 0x80;
+    assert_eq!(packets(&wire, TrailingCrc::Present), vec![bytes(I_PACKET)]);
+}
+
+#[test]
+fn with_the_trailing_crc_a_burst_across_a_header_only_packets_boundary_is_corrected() {
+    let mut wire = bytes(UI_FRAME_CRC);
+    wire[10] ^= 0x03;
+    wire[11] ^= 0xc0;
+    assert_eq!(packets(&wire, TrailingCrc::Present), vec![bytes(UI_PACKET)]);
+}
+
+#[test]
+fn a_header_burst_and_one_more_damaged_symbol_are_refused_with_the_trailing_crc() {
+    let mut wire = bytes(I_FRAME_CRC);
+    wire[7] ^= 0x01;
+    wire[8] ^= 0x80;
+    wire[15] ^= 0x5a;
+    assert_eq!(packets(&wire, TrailingCrc::Present), Vec::<Vec<u8>>::new());
+}
+
+#[test]
+fn without_the_trailing_crc_a_burst_across_a_header_byte_boundary_is_refused() {
+    let mut wire = bytes(I_FRAME);
+    wire[7] ^= 0x01;
+    wire[8] ^= 0x80;
+    assert_eq!(packets(&wire, TrailingCrc::Absent), Vec::<Vec<u8>>::new());
+}
+
+#[test]
+fn two_header_symbols_damaged_apart_are_refused_with_the_trailing_crc() {
+    let mut wire = bytes(I_FRAME_CRC);
+    wire[5] ^= 0x10;
+    wire[12] ^= 0x5a;
+    assert_eq!(packets(&wire, TrailingCrc::Present), Vec::<Vec<u8>>::new());
+}
