@@ -629,13 +629,14 @@ async fn attach(
 
     let mut registered = Vec::new();
     let outcome = answer(&mut sessions, requests, &mut watching, &router, &mut registered).await;
-    let _ = tokio::time::timeout(CLEANUP_TIMEOUT, async {
-        for listener in registered {
-            let _ = sessions.hangup(CloseRequest { listener }).await;
-        }
-    })
-    .await;
+    let _ = tokio::time::timeout(CLEANUP_TIMEOUT, hang_up(&mut sessions, registered)).await;
     outcome
+}
+
+async fn hang_up(sessions: &mut Interface, registered: Vec<u64>) {
+    for listener in registered {
+        let _ = sessions.hangup(CloseRequest { listener }).await;
+    }
 }
 
 /// Register every listener and answer the circuits they accept.

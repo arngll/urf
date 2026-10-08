@@ -8,6 +8,7 @@
 //! the wire and what it does with the answers, without needing ukza.
 
 use std::collections::VecDeque;
+use std::ops::ControlFlow;
 use std::pin::Pin;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -179,6 +180,44 @@ impl Double {
         *self.receiving_fails.lock().unwrap() = Some(status);
         self
     }
+
+    async fn answer_dial(&self, from_client: tonic::Streaming<Outbound>, tx: ToClient) {
+        match self.answer.clone() {
+            Answer::Refuse(failed) => say(&tx, from_engine::Message::Failed(failed)).await,
+            Answer::Converse(established) => {
+                establish(&tx, established).await;
+                tokio::spawn(converse(from_client, tx, self.heard.clone()));
+            }
+            Answer::Deaf(established) => {
+                establish(&tx, established).await;
+                // Hold the client's half without reading it: that is
+                // what a far end that has stopped reading looks like.
+                tokio::spawn(deaf(from_client, tx, self.listening.clone(), self.heard.clone()));
+            }
+            Answer::Break(established, status) => {
+                establish(&tx, established).await;
+                let _ = tx.send(Err(status)).await;
+            }
+            Answer::Monologue(established, length) => {
+                establish(&tx, established).await;
+                tokio::spawn(monologue(from_client, tx, self.talked.clone(), length));
+            }
+            Answer::Hangup(established, close) => {
+                establish(&tx, established).await;
+                say(&tx, from_engine::Message::Close(close)).await;
+            }
+            Answer::Interrupt(established, reset) => {
+                interrupt(&tx, established, from_engine::Message::Reset(reset)).await;
+            }
+            Answer::Lose(established, loss) => {
+                interrupt(&tx, established, from_engine::Message::Loss(loss)).await;
+            }
+            Answer::Talkative(established) => {
+                establish(&tx, established).await;
+                tokio::spawn(talk(from_client, tx, self.talked.clone()));
+            }
+        }
+    }
 }
 
 #[tonic::async_trait]
@@ -214,92 +253,7 @@ impl Packet for Double {
         let _ = self.heard.send(Heard::Dialled(Box::new(endpoint)));
 
         let (tx, rx) = mpsc::channel(ENGINE_QUEUE);
-        match self.answer.clone() {
-            Answer::Refuse(failed) => {
-                let _ = tx.send(Ok(engine_says(from_engine::Message::Failed(failed)))).await;
-            }
-            Answer::Converse(established) => {
-                let _ =
-                    tx.send(Ok(engine_says(from_engine::Message::Established(established)))).await;
-                tokio::spawn(converse(from_client, tx, self.heard.clone()));
-            }
-            Answer::Deaf(established) => {
-                let _ =
-                    tx.send(Ok(engine_says(from_engine::Message::Established(established)))).await;
-                let listening = self.listening.clone();
-                let heard = self.heard.clone();
-                // Hold the client's half without reading it: that is
-                // what a far end that has stopped reading looks like.
-                tokio::spawn(async move {
-                    listening.notified().await;
-                    drain(from_client, heard).await;
-                    drop(tx);
-                });
-            }
-            Answer::Break(established, status) => {
-                let _ =
-                    tx.send(Ok(engine_says(from_engine::Message::Established(established)))).await;
-                let _ = tx.send(Err(status)).await;
-            }
-            Answer::Monologue(established, length) => {
-                let _ =
-                    tx.send(Ok(engine_says(from_engine::Message::Established(established)))).await;
-                let talked = self.talked.clone();
-                tokio::spawn(async move {
-                    let _held = from_client;
-                    let chunk = vec![0x42; 1024];
-                    for _ in 0..length {
-                        if tx
-                            .send(Ok(engine_says(from_engine::Message::Data(chunk.clone()))))
-                            .await
-                            .is_err()
-                        {
-                            return;
-                        }
-                        talked.fetch_add(1, Ordering::Relaxed);
-                    }
-                    let close = Close { reason: CloseReason::Normal as i32, detail: String::new() };
-                    let _ = tx.send(Ok(engine_says(from_engine::Message::Close(close)))).await;
-                });
-            }
-            Answer::Hangup(established, close) => {
-                let _ =
-                    tx.send(Ok(engine_says(from_engine::Message::Established(established)))).await;
-                let _ = tx.send(Ok(engine_says(from_engine::Message::Close(close)))).await;
-            }
-            Answer::Interrupt(established, reset) => {
-                let _ =
-                    tx.send(Ok(engine_says(from_engine::Message::Established(established)))).await;
-                let _ =
-                    tx.send(Ok(engine_says(from_engine::Message::Data(GREETING.to_vec())))).await;
-                let _ = tx.send(Ok(engine_says(from_engine::Message::Reset(reset)))).await;
-                let _ = tx.send(Ok(engine_says(from_engine::Message::Data(b"B\r".to_vec())))).await;
-            }
-            Answer::Lose(established, loss) => {
-                let _ =
-                    tx.send(Ok(engine_says(from_engine::Message::Established(established)))).await;
-                let _ =
-                    tx.send(Ok(engine_says(from_engine::Message::Data(GREETING.to_vec())))).await;
-                let _ = tx.send(Ok(engine_says(from_engine::Message::Loss(loss)))).await;
-                let _ = tx.send(Ok(engine_says(from_engine::Message::Data(b"B\r".to_vec())))).await;
-            }
-            Answer::Talkative(established) => {
-                let _ =
-                    tx.send(Ok(engine_says(from_engine::Message::Established(established)))).await;
-                let talked = self.talked.clone();
-                tokio::spawn(async move {
-                    let _held = from_client;
-                    let chunk = vec![0x42; 1024];
-                    while tx
-                        .send(Ok(engine_says(from_engine::Message::Data(chunk.clone()))))
-                        .await
-                        .is_ok()
-                    {
-                        talked.fetch_add(1, Ordering::Relaxed);
-                    }
-                });
-            }
-        }
+        self.answer_dial(from_client, tx).await;
         Ok(Response::new(replies(rx)))
     }
 
@@ -330,8 +284,7 @@ impl Packet for Double {
         let waiting = self.waiting.lock().unwrap().pop_front();
         match waiting {
             Some(established) => {
-                let _ =
-                    tx.send(Ok(engine_says(from_engine::Message::Established(established)))).await;
+                establish(&tx, established).await;
                 tokio::spawn(converse_inbound(from_client, tx, self.heard.clone()));
             }
             // Nothing is pending, so the accept waits: hold the
@@ -408,31 +361,75 @@ impl Packet for Double {
     }
 }
 
+type ToClient = mpsc::Sender<Result<FromEngine, Status>>;
+
+enum Said {
+    Data(Vec<u8>),
+    Disconnect,
+    Binary(bool),
+    First,
+}
+
+impl From<outbound::Message> for Said {
+    fn from(message: outbound::Message) -> Self {
+        match message {
+            outbound::Message::Data(bytes) => Self::Data(bytes),
+            outbound::Message::Disconnect(_) => Self::Disconnect,
+            outbound::Message::Binary(binary) => Self::Binary(binary),
+            outbound::Message::Endpoint(_) => Self::First,
+        }
+    }
+}
+
+impl From<inbound::Message> for Said {
+    fn from(message: inbound::Message) -> Self {
+        match message {
+            inbound::Message::Data(bytes) => Self::Data(bytes),
+            inbound::Message::Disconnect(_) => Self::Disconnect,
+            inbound::Message::Binary(binary) => Self::Binary(binary),
+            inbound::Message::Take(_) => Self::First,
+        }
+    }
+}
+
+fn overhear(heard: &mpsc::UnboundedSender<Heard>, said: &Said) {
+    let _ = match said {
+        Said::Data(bytes) => heard.send(Heard::Data(Bytes::from(bytes.clone()))),
+        Said::Disconnect => heard.send(Heard::Disconnected),
+        Said::Binary(binary) => heard.send(Heard::Binary(*binary)),
+        Said::First => Ok(()),
+    };
+}
+
+async fn echo(tx: &ToClient, said: Said) -> ControlFlow<()> {
+    match said {
+        Said::Data(bytes) => {
+            if tx.send(Ok(engine_says(from_engine::Message::Data(bytes)))).await.is_err() {
+                return ControlFlow::Break(());
+            }
+            ControlFlow::Continue(())
+        }
+        Said::Disconnect => {
+            say(tx, from_engine::Message::Close(normal_close())).await;
+            ControlFlow::Break(())
+        }
+        Said::Binary(_) => ControlFlow::Continue(()),
+        Said::First => ControlFlow::Break(()),
+    }
+}
+
 /// Greet the caller, then echo what it sends until it is done.
 async fn converse(
     mut from_client: tonic::Streaming<Outbound>,
-    tx: mpsc::Sender<Result<FromEngine, Status>>,
+    tx: ToClient,
     heard: mpsc::UnboundedSender<Heard>,
 ) {
-    let _ = tx.send(Ok(engine_says(from_engine::Message::Data(GREETING.to_vec())))).await;
+    say(&tx, from_engine::Message::Data(GREETING.to_vec())).await;
     while let Ok(Some(Outbound { message: Some(message) })) = from_client.message().await {
-        match message {
-            outbound::Message::Data(bytes) => {
-                let _ = heard.send(Heard::Data(Bytes::from(bytes.clone())));
-                if tx.send(Ok(engine_says(from_engine::Message::Data(bytes)))).await.is_err() {
-                    return;
-                }
-            }
-            outbound::Message::Disconnect(_) => {
-                let _ = heard.send(Heard::Disconnected);
-                let close = Close { reason: CloseReason::Normal as i32, detail: String::new() };
-                let _ = tx.send(Ok(engine_says(from_engine::Message::Close(close)))).await;
-                return;
-            }
-            outbound::Message::Binary(binary) => {
-                let _ = heard.send(Heard::Binary(binary));
-            }
-            outbound::Message::Endpoint(_) => return,
+        let said = Said::from(message);
+        overhear(&heard, &said);
+        if echo(&tx, said).await.is_break() {
+            return;
         }
     }
     let _ = heard.send(Heard::Vanished);
@@ -441,28 +438,15 @@ async fn converse(
 /// The same, for a circuit the engine accepted rather than dialled.
 async fn converse_inbound(
     mut from_client: tonic::Streaming<Inbound>,
-    tx: mpsc::Sender<Result<FromEngine, Status>>,
+    tx: ToClient,
     heard: mpsc::UnboundedSender<Heard>,
 ) {
-    let _ = tx.send(Ok(engine_says(from_engine::Message::Data(GREETING.to_vec())))).await;
+    say(&tx, from_engine::Message::Data(GREETING.to_vec())).await;
     while let Ok(Some(Inbound { message: Some(message) })) = from_client.message().await {
-        match message {
-            inbound::Message::Data(bytes) => {
-                let _ = heard.send(Heard::Data(Bytes::from(bytes.clone())));
-                if tx.send(Ok(engine_says(from_engine::Message::Data(bytes)))).await.is_err() {
-                    return;
-                }
-            }
-            inbound::Message::Disconnect(_) => {
-                let _ = heard.send(Heard::Disconnected);
-                let close = Close { reason: CloseReason::Normal as i32, detail: String::new() };
-                let _ = tx.send(Ok(engine_says(from_engine::Message::Close(close)))).await;
-                return;
-            }
-            inbound::Message::Binary(binary) => {
-                let _ = heard.send(Heard::Binary(binary));
-            }
-            inbound::Message::Take(_) => return,
+        let said = Said::from(message);
+        overhear(&heard, &said);
+        if echo(&tx, said).await.is_break() {
+            return;
         }
     }
 }
@@ -474,20 +458,67 @@ async fn converse_inbound(
 /// window instead of proving this one reopened.
 async fn drain(mut from_client: tonic::Streaming<Outbound>, heard: mpsc::UnboundedSender<Heard>) {
     while let Ok(Some(Outbound { message: Some(message) })) = from_client.message().await {
-        match message {
-            outbound::Message::Data(bytes) => {
-                let _ = heard.send(Heard::Data(Bytes::from(bytes)));
-            }
-            outbound::Message::Disconnect(_) => {
-                let _ = heard.send(Heard::Disconnected);
-                return;
-            }
-            outbound::Message::Binary(binary) => {
-                let _ = heard.send(Heard::Binary(binary));
-            }
-            outbound::Message::Endpoint(_) => return,
+        let said = Said::from(message);
+        overhear(&heard, &said);
+        if matches!(said, Said::Disconnect | Said::First) {
+            return;
         }
     }
+}
+
+async fn deaf(
+    from_client: tonic::Streaming<Outbound>,
+    tx: ToClient,
+    listening: Arc<Notify>,
+    heard: mpsc::UnboundedSender<Heard>,
+) {
+    listening.notified().await;
+    drain(from_client, heard).await;
+    drop(tx);
+}
+
+async fn monologue(
+    from_client: tonic::Streaming<Outbound>,
+    tx: ToClient,
+    talked: Arc<AtomicU64>,
+    length: u64,
+) {
+    let _held = from_client;
+    let chunk = vec![0x42; 1024];
+    for _ in 0..length {
+        if tx.send(Ok(engine_says(from_engine::Message::Data(chunk.clone())))).await.is_err() {
+            return;
+        }
+        talked.fetch_add(1, Ordering::Relaxed);
+    }
+    say(&tx, from_engine::Message::Close(normal_close())).await;
+}
+
+async fn talk(from_client: tonic::Streaming<Outbound>, tx: ToClient, talked: Arc<AtomicU64>) {
+    let _held = from_client;
+    let chunk = vec![0x42; 1024];
+    while tx.send(Ok(engine_says(from_engine::Message::Data(chunk.clone())))).await.is_ok() {
+        talked.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+async fn interrupt(tx: &ToClient, established: Established, between: from_engine::Message) {
+    establish(tx, established).await;
+    say(tx, from_engine::Message::Data(GREETING.to_vec())).await;
+    say(tx, between).await;
+    say(tx, from_engine::Message::Data(b"B\r".to_vec())).await;
+}
+
+async fn establish(tx: &ToClient, established: Established) {
+    say(tx, from_engine::Message::Established(established)).await;
+}
+
+async fn say(tx: &ToClient, message: from_engine::Message) {
+    let _ = tx.send(Ok(engine_says(message))).await;
+}
+
+fn normal_close() -> Close {
+    Close { reason: CloseReason::Normal as i32, detail: String::new() }
 }
 
 fn engine_says(message: from_engine::Message) -> FromEngine {

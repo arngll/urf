@@ -105,29 +105,34 @@ pub(crate) fn requests<M: FromClient>(
             match phase {
                 Phase::Opening(first) => Some((Some(first), (Phase::Open, rx, closed))),
                 Phase::Open => {
-                    // Both arms are cancel-safe, and what is queued
-                    // goes out ahead of the disconnect, so nothing
-                    // sent is lost.
-                    let next = tokio::select! {
-                        biased;
-                        data = rx.recv() => data,
-                        () = closed.cancelled() => None,
-                    };
-                    let message = match next {
-                        Some(Sent::Data(data)) => M::data(data),
-                        Some(Sent::Terminal(Terminal::Binary(binary))) => M::binary(binary),
-                        Some(Sent::Terminal(Terminal::LocalEcho(_))) => {
-                            return Some((None, (Phase::Open, rx, closed)));
-                        }
-                        None => return Some((Some(M::disconnect()), (Phase::Done, rx, closed))),
-                    };
-                    Some((Some(message), (Phase::Open, rx, closed)))
+                    let (message, phase) = next_request(&mut rx, &closed).await;
+                    Some((message, (phase, rx, closed)))
                 }
                 Phase::Done => None,
             }
         },
     )
     .filter_map(std::future::ready)
+}
+
+async fn next_request<M: FromClient>(
+    rx: &mut mpsc::Receiver<Sent>,
+    closed: &CancellationToken,
+) -> (Option<M>, Phase<M>) {
+    // Both arms are cancel-safe, and what is queued
+    // goes out ahead of the disconnect, so nothing
+    // sent is lost.
+    let next = tokio::select! {
+        biased;
+        data = rx.recv() => data,
+        () = closed.cancelled() => None,
+    };
+    match next {
+        Some(Sent::Data(data)) => (Some(M::data(data)), Phase::Open),
+        Some(Sent::Terminal(Terminal::Binary(binary))) => (Some(M::binary(binary)), Phase::Open),
+        Some(Sent::Terminal(Terminal::LocalEcho(_))) => (None, Phase::Open),
+        None => (Some(M::disconnect()), Phase::Done),
+    }
 }
 
 /// Wait for the engine to say whether the circuit is open.
