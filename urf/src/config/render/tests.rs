@@ -197,8 +197,19 @@ fn texts() -> impl Strategy<Value = Vec<String>> {
     vec(text(), 0..2)
 }
 
-fn forward_remote(four_char_continents: bool) -> BoxedStrategy<ForwardRemoteConfig> {
-    let calls = (
+type ForwardCalls = (
+    station::Id,
+    ForwardVia,
+    Option<cfg::AbtpPartner>,
+    bool,
+    Vec<message::Recipient>,
+    Vec<AtCall>,
+    Vec<String>,
+    Vec<String>,
+);
+
+fn forward_calls() -> impl Strategy<Value = ForwardCalls> {
+    (
         id(),
         forward_via(),
         option::of(abtp_partner()),
@@ -207,21 +218,33 @@ fn forward_remote(four_char_continents: bool) -> BoxedStrategy<ForwardRemoteConf
         vec(at_call(), 0..2),
         texts(),
         texts(),
-    );
-    let timing = (
+    )
+}
+
+type ForwardTiming =
+    (Option<Duration>, Option<Duration>, Duration, Vec<TimeBand>, Option<ha::Address>, Vec<String>);
+
+fn forward_timing(four_char_continents: bool) -> impl Strategy<Value = ForwardTiming> {
+    (
         option::of(nonzero(duration())),
         option::of(nonzero(duration())),
         duration(),
         vec(time_band(), 0..2),
         option::of(route(four_char_continents)),
         texts(),
-    );
+    )
+}
+
+fn forward_flags() -> impl Strategy<Value = (bool, usize, (Forwarding, bool, bool), bool, bool)> {
     let forwarding = prop_oneof![
         (any::<bool>(), any::<bool>()).prop_map(|(b1, b2)| (Forwarding::Fbb, b1, b2)),
         any::<bool>().prop_map(|ctrl_z| (Forwarding::Mbl { ctrl_z }, false, false)),
     ];
-    let flags = (any::<bool>(), any::<usize>(), forwarding, any::<bool>(), any::<bool>());
-    (calls, timing, flags)
+    (any::<bool>(), any::<usize>(), forwarding, any::<bool>(), any::<bool>())
+}
+
+fn forward_remote(four_char_continents: bool) -> BoxedStrategy<ForwardRemoteConfig> {
+    (forward_calls(), forward_timing(four_char_continents), forward_flags())
         .prop_map(
             |(
                 (id, via, abtp, enabled, to_calls, at_calls, ha_patterns, ha_patterns_personal),
@@ -392,32 +415,62 @@ fn mail_beacon() -> impl Strategy<Value = cfg::MailBeaconConfig> {
     )
 }
 
+type MailSettings = (
+    PathBuf,
+    bool,
+    Option<station::Id>,
+    Option<String>,
+    bool,
+    Vec<cfg::WpAddress>,
+    cfg::Lifetimes,
+    Option<cfg::MaintConfig>,
+    Option<cfg::MailBeaconConfig>,
+    Option<ha::Address>,
+);
+
+fn mail_settings(four_char_continents: bool) -> impl Strategy<Value = MailSettings> {
+    (
+        path(),
+        any::<bool>(),
+        option::of(id()),
+        option::of(text()),
+        any::<bool>(),
+        vec(wp_address(), 0..2),
+        lifetimes(),
+        option::of(maint()),
+        option::of(mail_beacon()),
+        option::of(route(four_char_continents)),
+    )
+}
+
+type MailRest = (
+    bool,
+    bool,
+    Vec<ForwardRemoteConfig>,
+    cfg::MailFilterConfig,
+    (bool, Duration),
+    Vec<Address>,
+    cfg::Listeners,
+    Option<Vec<Address>>,
+);
+
+fn mail_rest(four_char_continents: bool) -> impl Strategy<Value = MailRest> {
+    (
+        any::<bool>(),
+        any::<bool>(),
+        vec(forward_remote(four_char_continents), 0..2),
+        filters(),
+        (any::<bool>(), duration()),
+        addresses(),
+        listeners(),
+        option::of(addresses()),
+    )
+}
+
 fn mail() -> BoxedStrategy<MailConfig> {
     any::<bool>()
         .prop_flat_map(|four_char_continents| {
-            let settings = (
-                path(),
-                any::<bool>(),
-                option::of(id()),
-                option::of(text()),
-                any::<bool>(),
-                vec(wp_address(), 0..2),
-                lifetimes(),
-                option::of(maint()),
-                option::of(mail_beacon()),
-                option::of(route(four_char_continents)),
-            );
-            let rest = (
-                any::<bool>(),
-                any::<bool>(),
-                vec(forward_remote(four_char_continents), 0..2),
-                filters(),
-                (any::<bool>(), duration()),
-                addresses(),
-                listeners(),
-                option::of(addresses()),
-            );
-            (settings, rest).prop_map(
+            (mail_settings(four_char_continents), mail_rest(four_char_continents)).prop_map(
                 move |(
                     (
                         data_dir,
@@ -531,8 +584,16 @@ fn beacon() -> BoxedStrategy<services::BeaconConfig> {
         .boxed()
 }
 
-fn services() -> BoxedStrategy<ServicesConfig> {
-    let radio = (
+type RadioServices = (
+    Option<services::NodeService>,
+    Vec<services::BeaconConfig>,
+    Option<services::HeardConfig>,
+    Option<cfg::AprsConfig>,
+    Option<cfg::UpnpConfig>,
+);
+
+fn radio_services() -> impl Strategy<Value = RadioServices> {
+    (
         option::of(addresses().prop_map(|address| services::NodeService { address })),
         vec(beacon(), 0..2),
         option::of(
@@ -543,8 +604,19 @@ fn services() -> BoxedStrategy<ServicesConfig> {
                 .prop_map(|(address, icon_file)| cfg::AprsConfig { address, icon_file }),
         ),
         option::of(Just(cfg::UpnpConfig {})),
-    );
-    let internet = (
+    )
+}
+
+type InternetServices = (
+    Option<cfg::TelnetConfig>,
+    Option<cfg::SshConfig>,
+    Option<cfg::HttpConfig>,
+    Option<cfg::FingerConfig>,
+    Option<cfg::RelayConfig>,
+);
+
+fn internet_services() -> impl Strategy<Value = InternetServices> {
+    (
         option::of(
             (bindings(), transmit())
                 .prop_map(|(tcp, transmit)| cfg::TelnetConfig { tcp, transmit }),
@@ -565,15 +637,29 @@ fn services() -> BoxedStrategy<ServicesConfig> {
                 authenticate,
             },
         )),
-    );
-    let applications = (
+    )
+}
+
+type ApplicationServices = (
+    Option<MailConfig>,
+    Option<cfg::ChatConfig>,
+    Option<cfg::ConversConfig>,
+    Vec<services::SpawnServiceConfig>,
+    Vec<services::GatewayServiceConfig>,
+);
+
+fn application_services() -> impl Strategy<Value = ApplicationServices> {
+    (
         option::of(mail()),
         option::of(chat()),
         option::of(convers()),
         vec(spawn(), 0..2),
         vec(gateway(), 0..2),
-    );
-    (radio, internet, applications)
+    )
+}
+
+fn services() -> BoxedStrategy<ServicesConfig> {
+    (radio_services(), internet_services(), application_services())
         .prop_map(
             |(
                 (node, beacons, heard, aprs, upnp),

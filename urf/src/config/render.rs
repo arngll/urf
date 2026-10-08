@@ -302,94 +302,117 @@ fn isp(isp: &IspConfig) -> KdlNode {
 
 fn services(svc: &ServicesConfig) -> KdlNode {
     let mut children = Vec::new();
-    if let Some(telnet) = &svc.telnet {
-        let mut c = bindings(&telnet.tcp);
-        c.push(transmit(telnet.transmit));
-        children.push(block("telnet", c));
-    }
-    if let Some(ssh) = &svc.ssh {
-        let mut c = bindings(&ssh.tcp);
-        c.extend(ssh.host_key.as_deref().map(|k| value("host_key", path(k))));
-        c.push(transmit(ssh.transmit));
-        children.push(block("ssh", c));
-    }
-    if let Some(http) = &svc.http {
-        let mut c = bindings(&http.tcp);
-        c.push(value("rhp_enabled", http.rhp_enabled));
-        children.push(block("http", c));
-    }
+    children.extend(svc.telnet.as_ref().map(telnet));
+    children.extend(svc.ssh.as_ref().map(ssh));
+    children.extend(svc.http.as_ref().map(http));
     children.extend(svc.bbs.as_ref().map(mail));
     children.extend(svc.finger.as_ref().map(|f| block("finger", bindings(&f.tcp))));
-    if let Some(relay) = &svc.relay {
-        let mut c = bindings(&relay.tcp);
-        c.push(value("fallback_to_relay", relay.fallback_to_relay));
-        c.push(value("authenticate", relay.authenticate));
-        children.push(block("relay", c));
-    }
-    children.extend(svc.spawn.iter().map(|spawn| {
-        let mut command = vec![entry(path(spawn.program.as_path()))];
-        command.extend(spawn.args.iter().map(|a| entry(a.to_str().expect("an argument is text"))));
-        let mut c = vec![node("command", command)];
-        c.extend(addresses(&spawn.address));
-        with_children(node("spawn", [entry(spawn.name.as_str())]), c)
-    }));
-    children.extend(svc.gateway.iter().map(|gateway| {
-        let call = match &gateway.call {
-            GatewayCall::Ax25 { port, dst, via } => {
-                let mut entries =
-                    vec![entry("ax25"), entry(dst.to_string()), prop("port", port.as_str())];
-                if !via.is_empty() {
-                    entries.push(prop("via", comma_joined(via)));
-                }
-                node("call", entries)
-            }
-            GatewayCall::Netrom { dst } => node("call", [entry("netrom"), entry(dst.to_string())]),
-        };
-        let mut c = vec![call];
-        c.extend(addresses(&gateway.address));
-        with_children(node("gateway", [entry(gateway.name.as_str())]), c)
-    }));
-    children.extend(svc.chat.as_ref().map(|chat| {
-        let mut c = addresses(&chat.address);
-        c.push(value("welcome", chat.welcome.as_str()));
-        c.extend(chat.links.iter().map(|link| {
-            let mut l = vec![value("remote", link.remote.to_string())];
-            l.extend(link.alias.as_ref().map(|a| value("alias", a.to_string())));
-            block("link", l)
-        }));
-        block("chat", c)
-    }));
-    children.extend(svc.convers.as_ref().map(|convers| {
-        let mut c = addresses(&convers.address);
-        c.extend(convers.host.as_deref().map(|h| value("host", h)));
-        c.extend(convers.channels.iter().map(|(name, number)| {
-            node("channel", [entry(name.as_str()), entry(KdlValue::Integer((*number).into()))])
-        }));
-        if !convers.links.is_empty() {
-            c.push(node("link", convers.links.iter().map(|id| entry(id.to_string()))));
-        }
-        block("convers", c)
-    }));
+    children.extend(svc.relay.as_ref().map(relay));
+    children.extend(svc.spawn.iter().map(spawn));
+    children.extend(svc.gateway.iter().map(gateway));
+    children.extend(svc.chat.as_ref().map(chat));
+    children.extend(svc.convers.as_ref().map(convers));
     if !svc.beacons.is_empty() {
         children.push(block("beacons", svc.beacons.iter().map(beacon).collect()));
     }
-    children.extend(svc.heard.as_ref().map(|heard| {
-        block(
-            "heard",
-            vec![
-                integer("keep", u64::try_from(heard.keep).expect("a count fits")),
-                value("every", duration_text(heard.every)),
-            ],
-        )
-    }));
+    children.extend(svc.heard.as_ref().map(heard));
     children.extend(svc.node.as_ref().map(|n| block("node", addresses(&n.address))));
-    children.extend(svc.aprs.as_ref().map(|aprs| {
-        let mut c = vec![engine_address(&aprs.address)];
-        c.extend(aprs.icon_file.as_deref().map(|f| value("icon_file", f)));
-        block("aprs", c)
-    }));
+    children.extend(svc.aprs.as_ref().map(aprs));
     children.extend(svc.upnp.as_ref().map(|_| block("upnp", Vec::new())));
     block("services", children)
+}
+
+fn telnet(telnet: &config::TelnetConfig) -> KdlNode {
+    let mut c = bindings(&telnet.tcp);
+    c.push(transmit(telnet.transmit));
+    block("telnet", c)
+}
+
+fn ssh(ssh: &config::SshConfig) -> KdlNode {
+    let mut c = bindings(&ssh.tcp);
+    c.extend(ssh.host_key.as_deref().map(|k| value("host_key", path(k))));
+    c.push(transmit(ssh.transmit));
+    block("ssh", c)
+}
+
+fn http(http: &config::HttpConfig) -> KdlNode {
+    let mut c = bindings(&http.tcp);
+    c.push(value("rhp_enabled", http.rhp_enabled));
+    block("http", c)
+}
+
+fn relay(relay: &config::RelayConfig) -> KdlNode {
+    let mut c = bindings(&relay.tcp);
+    c.push(value("fallback_to_relay", relay.fallback_to_relay));
+    c.push(value("authenticate", relay.authenticate));
+    block("relay", c)
+}
+
+fn spawn(spawn: &config::services::SpawnServiceConfig) -> KdlNode {
+    let mut command = vec![entry(path(spawn.program.as_path()))];
+    command.extend(spawn.args.iter().map(|a| entry(a.to_str().expect("an argument is text"))));
+    let mut c = vec![node("command", command)];
+    c.extend(addresses(&spawn.address));
+    with_children(node("spawn", [entry(spawn.name.as_str())]), c)
+}
+
+fn gateway(gateway: &config::services::GatewayServiceConfig) -> KdlNode {
+    let mut c = vec![gateway_call(&gateway.call)];
+    c.extend(addresses(&gateway.address));
+    with_children(node("gateway", [entry(gateway.name.as_str())]), c)
+}
+
+fn gateway_call(call: &GatewayCall) -> KdlNode {
+    match call {
+        GatewayCall::Ax25 { port, dst, via } => {
+            let mut entries =
+                vec![entry("ax25"), entry(dst.to_string()), prop("port", port.as_str())];
+            if !via.is_empty() {
+                entries.push(prop("via", comma_joined(via)));
+            }
+            node("call", entries)
+        }
+        GatewayCall::Netrom { dst } => node("call", [entry("netrom"), entry(dst.to_string())]),
+    }
+}
+
+fn chat(chat: &config::ChatConfig) -> KdlNode {
+    let mut c = addresses(&chat.address);
+    c.push(value("welcome", chat.welcome.as_str()));
+    c.extend(chat.links.iter().map(|link| {
+        let mut l = vec![value("remote", link.remote.to_string())];
+        l.extend(link.alias.as_ref().map(|a| value("alias", a.to_string())));
+        block("link", l)
+    }));
+    block("chat", c)
+}
+
+fn convers(convers: &config::ConversConfig) -> KdlNode {
+    let mut c = addresses(&convers.address);
+    c.extend(convers.host.as_deref().map(|h| value("host", h)));
+    c.extend(convers.channels.iter().map(|(name, number)| {
+        node("channel", [entry(name.as_str()), entry(KdlValue::Integer((*number).into()))])
+    }));
+    if !convers.links.is_empty() {
+        c.push(node("link", convers.links.iter().map(|id| entry(id.to_string()))));
+    }
+    block("convers", c)
+}
+
+fn heard(heard: &config::services::HeardConfig) -> KdlNode {
+    block(
+        "heard",
+        vec![
+            integer("keep", u64::try_from(heard.keep).expect("a count fits")),
+            value("every", duration_text(heard.every)),
+        ],
+    )
+}
+
+fn aprs(aprs: &config::AprsConfig) -> KdlNode {
+    let mut c = vec![engine_address(&aprs.address)];
+    c.extend(aprs.icon_file.as_deref().map(|f| value("icon_file", f)));
+    block("aprs", c)
 }
 
 fn beacon(b: &config::services::BeaconConfig) -> KdlNode {
@@ -451,36 +474,47 @@ fn mail(mail: &MailConfig) -> KdlNode {
         ],
     ));
     c.extend(addresses(&mail.address));
-    let listeners = &mail.listeners;
+    c.extend(listeners(&mail.listeners));
+    c.extend(mail.maint.as_ref().map(maint));
+    c.extend(mail.beacon.as_ref().map(mail_beacon));
+    c.extend(mail.abtp.as_ref().map(|abtp| block("abtp", addresses(&abtp.address))));
+    block("bbs", c)
+}
+
+fn listeners(listeners: &config::Listeners) -> Vec<KdlNode> {
+    let mut c = Vec::new();
     c.extend(listeners.smtp.as_ref().map(|l| block("smtp", bindings(&l.tcp))));
     c.extend(listeners.pop3.as_ref().map(|l| block("pop3", bindings(&l.tcp))));
     c.extend(listeners.nntp.as_ref().map(|l| block("nntp", bindings(&l.tcp))));
     c.extend(listeners.imap.as_ref().map(|l| block("imap", bindings(&l.tcp))));
-    c.extend(listeners.ftp.as_ref().map(|ftp| {
-        let mut f = bindings(&ftp.tcp);
-        let (lo, hi) = ftp.passive_ports;
-        f.push(node(
-            "passive_ports",
-            [entry(KdlValue::Integer(lo.into())), entry(KdlValue::Integer(hi.into()))],
-        ));
-        block("ftp", f)
-    }));
-    c.extend(mail.maint.as_ref().map(|maint| {
-        let mut m = vec![duration_or_block("interval", maint.interval)];
-        m.extend(maint.packet_log_days.map(|days| integer("packet_log_days", days)));
-        block("maint", m)
-    }));
-    c.extend(mail.beacon.as_ref().map(|beacon| {
-        let mut b = vec![duration_or_block("every", beacon.every)];
-        if !beacon.ports.is_empty() {
-            b.push(node("port", beacon.ports.iter().map(|p| entry(p.to_string()))));
-        }
-        b.push(value("headers", beacon.headers));
-        b.push(value("mail_for", beacon.mail_for));
-        block("beacon", b)
-    }));
-    c.extend(mail.abtp.as_ref().map(|abtp| block("abtp", addresses(&abtp.address))));
-    block("bbs", c)
+    c.extend(listeners.ftp.as_ref().map(ftp));
+    c
+}
+
+fn ftp(ftp: &config::FtpConfig) -> KdlNode {
+    let mut f = bindings(&ftp.tcp);
+    let (lo, hi) = ftp.passive_ports;
+    f.push(node(
+        "passive_ports",
+        [entry(KdlValue::Integer(lo.into())), entry(KdlValue::Integer(hi.into()))],
+    ));
+    block("ftp", f)
+}
+
+fn maint(maint: &config::MaintConfig) -> KdlNode {
+    let mut m = vec![duration_or_block("interval", maint.interval)];
+    m.extend(maint.packet_log_days.map(|days| integer("packet_log_days", days)));
+    block("maint", m)
+}
+
+fn mail_beacon(beacon: &config::MailBeaconConfig) -> KdlNode {
+    let mut b = vec![duration_or_block("every", beacon.every)];
+    if !beacon.ports.is_empty() {
+        b.push(node("port", beacon.ports.iter().map(|p| entry(p.to_string()))));
+    }
+    b.push(value("headers", beacon.headers));
+    b.push(value("mail_for", beacon.mail_for));
+    block("beacon", b)
 }
 
 fn filters(f: &config::MailFilterConfig) -> KdlNode {
