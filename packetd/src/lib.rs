@@ -5,7 +5,6 @@
 //! library is the one place for what more than one of them needs.
 
 #![warn(
-    missing_docs,
     clippy::return_self_not_must_use,
     clippy::cast_lossless,
     clippy::manual_let_else,
