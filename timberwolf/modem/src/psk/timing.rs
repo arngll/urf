@@ -50,7 +50,7 @@ impl Recovery {
         self.counter += 1.0;
         let period = self.sps + self.correction;
         let symbol = if self.counter >= period {
-            let fraction = period - (self.counter - 1.0);
+            let fraction = (period - (self.counter - 1.0)).max(0.0);
             let symbol = self.previous_sample * (1.0 - fraction) + sample * fraction;
             if let Some(previous) = self.previous_symbol {
                 let error = error(previous, symbol);

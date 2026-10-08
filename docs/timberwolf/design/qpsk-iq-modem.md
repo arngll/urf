@@ -229,7 +229,15 @@ instant an eighth of a symbol.  It turns the Costas loop to the nearest
 of the measured phase's four rotations and moves the timing loop to the
 nearest measured instant, so a loop already locked keeps its rotation
 and its count of symbols when a stretch of flags inside a frame (FX.25's
-fill, an LDPC codeword's systematic half) is measured again.  O-QPSK
+fill, an LDPC codeword's systematic half) is measured again.  The
+nearest instant can lie up to half a symbol behind the sample the loop
+takes next; the loop then decides that symbol on its latest sample and
+the following symbols on the measured instants.  Interpolating toward
+the instant instead extrapolated the line through the last two samples
+up to 14 samples back, which at 30 samples a symbol decided (0.30, -6.34)
+on a unit constellation and moved Gardner's period 2.3 samples
+(timberwolf-z1r.54.8).  The channel gate and the decode counts are
+unchanged by it at 20 seeds.  O-QPSK
 takes the frequency alone: its staggered rails leave |r(n)|² no line at
 the symbol rate and the decision samples no common instant.
 

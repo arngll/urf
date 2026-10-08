@@ -100,7 +100,7 @@ impl GardnerTed {
         // Check if we've crossed the symbol boundary.
         if self.counter >= period {
             // Linear interpolation at the decision instant.
-            let frac = period - (self.counter - 1.0);
+            let frac = (period - (self.counter - 1.0)).max(0.0);
             let symbol = lerp_iq(self.prev_sample, sample, frac);
 
             // Gardner timing error.
