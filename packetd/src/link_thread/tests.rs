@@ -183,35 +183,65 @@ fn test_link_thread_speaking(
     crossbeam_channel::Receiver<Bytes>,
     crossbeam_channel::Receiver<switch::Command>,
 ) {
+    let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+    let origin = switch::Origin::Inbound {
+        via: std::vec::Vec::new(),
+        admitted: switch::Admitted::TextService,
+    };
+    link_thread_of(
+        born(key, params, origin, switch::Served::Nobody),
+        Instant::now(),
+    )
+}
+
+fn born(
+    key: LinkKey,
+    link_params: LinkParams,
+    origin: switch::Origin,
+    served: switch::Served,
+) -> switch::Born {
+    switch::Born {
+        key,
+        port: port::Id::num(1),
+        inbox: switch::Inbox {
+            frames: crossbeam_channel::never(),
+            attach: crossbeam_channel::never(),
+            control: crossbeam_channel::never(),
+        },
+        link_params,
+        origin,
+        served,
+    }
+}
+
+fn link_thread_of(
+    mut born: switch::Born,
+    at: Instant,
+) -> (
+    LinkThread,
+    FrameTx,
+    crossbeam_channel::Receiver<Bytes>,
+    crossbeam_channel::Receiver<switch::Command>,
+) {
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
     let (port_tx, port_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
     ports.insert(port::Id::num(1), test_mac(port_tx));
     let switch = switch::Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
     let (frame_tx, frame_rx) = crossbeam_channel::unbounded();
-    let frame_tx = FrameTx(frame_tx);
-    let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+    born.inbox.frames = frame_rx;
+    let lt = LinkThread::build(born, switch, at);
+    (lt, FrameTx(frame_tx), port_rx, mgmt_rx)
+}
 
-    let lt = LinkThread::build(
-        switch::Born {
-            key,
-            port: port::Id::num(1),
-            inbox: switch::Inbox {
-                frames: frame_rx,
-                attach: crossbeam_channel::never(),
-                control: crossbeam_channel::never(),
-            },
-            link_params: params,
-            origin: switch::Origin::Inbound {
-                via: std::vec::Vec::new(),
-                admitted: switch::Admitted::TextService,
-            },
-            served: switch::Served::Nobody,
-        },
-        switch,
-        Instant::now(),
-    );
-    (lt, frame_tx, port_rx, mgmt_rx)
+fn deliver(lt: &mut LinkThread, frame_tx: &FrameTx, frame: &Frame) {
+    frame_tx.send(frame).unwrap();
+    assert!(lt.process_one());
+}
+
+fn sent(port_rx: &crossbeam_channel::Receiver<Bytes>, expect: &str) -> Frame {
+    let raw = port_rx.try_recv().expect(expect);
+    Frame::parse(&raw).expect("valid AX.25 frame")
 }
 
 /// Create a SABM command frame: N7LEM -> NJ7P.
@@ -287,22 +317,14 @@ fn link_thread_processes_sabm() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
 
     // Send SABM (peer wants to connect).
-    frame_tx.send(&sabm_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &sabm_frame());
 
     // Link should have sent a UA response on the port channel.
-    let response_bytes = port_rx.try_recv().expect("expected UA on port channel");
-    let response = Frame::parse(&response_bytes).expect("valid AX.25 frame");
+    let response = sent(&port_rx, "expected UA on port channel");
 
     // UA is an unnumbered response.
     assert!(
-        matches!(
-            response.control(),
-            protocol::ax25::frame::ControlField::U {
-                kind: UnnumberedKind::Ua,
-                ..
-            }
-        ),
+        is_ua(response.control()),
         "expected UA response, got {:?}",
         response.control()
     );
@@ -319,8 +341,7 @@ fn link_thread_timer_fires() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
 
     // Establish connection via SABM.
-    frame_tx.send(&sabm_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &sabm_frame());
 
     // Drain the UA response.
     let _ = port_rx.try_recv();
@@ -340,10 +361,7 @@ fn link_thread_timer_fires() {
     lt.fire_expired_timers_at(now);
 
     // T3 expiry should produce an RR enquiry (P=1).
-    let response_bytes = port_rx
-        .try_recv()
-        .expect("expected RR enquiry after T3 expiry");
-    let response = Frame::parse(&response_bytes).expect("valid AX.25 frame");
+    let response = sent(&port_rx, "expected RR enquiry after T3 expiry");
     assert!(
         matches!(
             response.control(),
@@ -362,8 +380,7 @@ fn link_thread_graceful_shutdown_sends_disc() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
 
     // Establish connection via SABM.
-    frame_tx.send(&sabm_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &sabm_frame());
 
     // Drain the UA response.
     let _ = port_rx.try_recv();
@@ -371,10 +388,7 @@ fn link_thread_graceful_shutdown_sends_disc() {
     // Graceful shutdown should send DISC.
     lt.graceful_shutdown();
 
-    let response_bytes = port_rx
-        .try_recv()
-        .expect("expected DISC after graceful shutdown");
-    let response = Frame::parse(&response_bytes).expect("valid AX.25 frame");
+    let response = sent(&port_rx, "expected DISC after graceful shutdown");
     assert!(
         matches!(
             response.control(),
@@ -493,8 +507,7 @@ fn fire_expired_timers_only_fires_due() {
     let now = Instant::now();
 
     // Establish a connection so timer events are meaningful.
-    frame_tx.send(&sabm_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &sabm_frame());
     // Drain the UA response.
     let _ = port_rx.try_recv();
 
@@ -538,10 +551,7 @@ fn fire_expired_timers_only_fires_due() {
 
     // T1 firing should have dispatched T1Expired, producing a
     // supervisory frame (P=1 enquiry).
-    let response_bytes = port_rx
-        .try_recv()
-        .expect("T1 expiry should produce a transmitted frame");
-    let response = Frame::parse(&response_bytes).expect("valid AX.25 frame");
+    let response = sent(&port_rx, "T1 expiry should produce a transmitted frame");
     assert!(
         matches!(
             response.control(),
@@ -560,8 +570,7 @@ fn dcd_active_suppresses_t1_firing() {
     let now = Instant::now();
 
     // Establish connection.
-    frame_tx.send(&sabm_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &sabm_frame());
     let _ = port_rx.try_recv(); // drain UA
 
     // Set up a T1 timer.
@@ -685,8 +694,7 @@ fn t1_fires_immediately_after_dcd_clear_when_expired() {
     let now = Instant::now();
 
     // Establish connection.
-    frame_tx.send(&sabm_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &sabm_frame());
     let _ = port_rx.try_recv(); // drain UA
     lt.timing.timers.clear();
 
@@ -793,27 +801,15 @@ fn link_lifecycle_connect_disconnect() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
 
     // 1. SABM from peer -> UA response, link becomes Connected.
-    frame_tx.send(&sabm_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &sabm_frame());
 
     assert!(
         !matches!(lt.link, Link::Disconnected(_)),
         "link should be connected after SABM"
     );
 
-    let ua_bytes = port_rx.try_recv().expect("expected UA response");
-    let ua = Frame::parse(&ua_bytes).expect("valid AX.25 frame");
-    assert!(
-        matches!(
-            ua.control(),
-            protocol::ax25::frame::ControlField::U {
-                kind: UnnumberedKind::Ua,
-                ..
-            }
-        ),
-        "expected UA, got {:?}",
-        ua.control()
-    );
+    let ua = sent(&port_rx, "expected UA response");
+    assert!(is_ua(ua.control()), "expected UA, got {:?}", ua.control());
 
     // 2. DISC from peer -> UA response, link returns to Disconnected.
     let disc = Frame::command_u(
@@ -822,19 +818,11 @@ fn link_lifecycle_connect_disconnect() {
         UnnumberedKind::Disc,
         Poll::Poll,
     );
-    frame_tx.send(&disc).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &disc);
 
-    let disc_ua_bytes = port_rx.try_recv().expect("expected UA for DISC");
-    let disc_ua = Frame::parse(&disc_ua_bytes).expect("valid AX.25 frame");
+    let disc_ua = sent(&port_rx, "expected UA for DISC");
     assert!(
-        matches!(
-            disc_ua.control(),
-            protocol::ax25::frame::ControlField::U {
-                kind: UnnumberedKind::Ua,
-                ..
-            }
-        ),
+        is_ua(disc_ua.control()),
         "expected UA for DISC, got {:?}",
         disc_ua.control()
     );
@@ -884,8 +872,7 @@ fn connected_with_session() -> (
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
     let (attachment, session) = session::attach();
     lt.attach(attachment);
-    frame_tx.send(&sabm_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &sabm_frame());
     port_rx.try_recv().expect("UA for the SABM");
     (lt, frame_tx, port_rx, session)
 }
@@ -932,6 +919,26 @@ fn rr(nr: u8) -> ControlField {
     }
 }
 
+fn is_ua(control: &ControlField) -> bool {
+    matches!(
+        control,
+        ControlField::U {
+            kind: UnnumberedKind::Ua,
+            ..
+        }
+    )
+}
+
+fn peer_says(kind: SupervisoryKind, nr: u8) -> Frame {
+    Frame::response_s(
+        test_id("NJ7P"),
+        test_id("N7LEM"),
+        kind,
+        Seq::new(nr, Modulus::Mod8).unwrap(),
+        Final::NotFinal,
+    )
+}
+
 fn data_x() -> Received {
     Received::Data {
         pid: Pid::NoLayer3,
@@ -950,8 +957,7 @@ fn data_off_the_wire_reaches_the_session() {
     let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
     assert_eq!(session.try_recv(), Some(Received::Connected));
 
-    frame_tx.send(&i_frame(0, b"HELLO")).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"HELLO"));
 
     assert_eq!(
         session.try_recv(),
@@ -973,8 +979,7 @@ fn a_session_that_stops_reading_tells_the_peer_to_wait() {
     // nothing goes out while there is still room.
     let fills = UP_CAPACITY + WINDOW - 1;
     for n in 0..fills {
-        frame_tx.send(&i_frame((n % 8) as u8, b"x")).unwrap();
-        assert!(lt.process_one());
+        deliver(&mut lt, &frame_tx, &i_frame((n % 8) as u8, b"x"));
         assert_eq!(
             controls(&port_rx),
             vec![],
@@ -986,8 +991,7 @@ fn a_session_that_stops_reading_tells_the_peer_to_wait() {
     // frame has to be refused.  N(R) counts everything received,
     // read or not: what the peer must not do is send more.
     for n in fills..(fills + 3) {
-        frame_tx.send(&i_frame((n % 8) as u8, b"x")).unwrap();
-        assert!(lt.process_one());
+        deliver(&mut lt, &frame_tx, &i_frame((n % 8) as u8, b"x"));
         assert_eq!(
             controls(&port_rx),
             vec![rnr(((fills + 1) % 8) as u8)],
@@ -1008,8 +1012,7 @@ fn a_link_holding_what_its_session_had_no_room_for_looks_again_soon() {
     let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
     assert_eq!(session.try_recv(), Some(Received::Connected));
     for n in 0..=UP_CAPACITY {
-        frame_tx.send(&i_frame((n % 8) as u8, b"x")).unwrap();
-        assert!(lt.process_one());
+        deliver(&mut lt, &frame_tx, &i_frame((n % 8) as u8, b"x"));
     }
     assert_eq!(
         lt.deadline(),
@@ -1023,8 +1026,7 @@ fn a_session_that_starts_reading_again_lets_the_peer_continue() {
     assert_eq!(session.try_recv(), Some(Received::Connected));
     let fills = UP_CAPACITY + WINDOW - 1;
     for n in 0..=fills {
-        frame_tx.send(&i_frame((n % 8) as u8, b"x")).unwrap();
-        assert!(lt.process_one());
+        deliver(&mut lt, &frame_tx, &i_frame((n % 8) as u8, b"x"));
     }
     assert_eq!(controls(&port_rx), vec![rnr(((fills + 1) % 8) as u8)]);
 
@@ -1055,8 +1057,7 @@ fn what_arrives_is_acknowledged_when_t2_expires() {
     // at once: T2 is the wait that lets the acknowledgment ride
     // with whatever we send next.
     for n in 0..2u8 {
-        frame_tx.send(&i_frame(n, b"x")).unwrap();
-        assert!(lt.process_one());
+        deliver(&mut lt, &frame_tx, &i_frame(n, b"x"));
     }
     assert_eq!(controls(&port_rx), vec![]);
     assert_eq!(session.try_recv(), Some(data_x()));
@@ -1072,8 +1073,7 @@ fn what_arrives_is_acknowledged_when_t2_expires() {
 #[test]
 fn a_session_attached_to_a_link_already_up_is_told_at_once() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
-    frame_tx.send(&sabm_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &sabm_frame());
     port_rx.try_recv().expect("UA for the SABM");
 
     let (attachment, mut session) = session::attach();
@@ -1099,15 +1099,16 @@ fn dropping_the_session_takes_the_link_down() {
         "the link waits for the peer to answer the DISC"
     );
 
-    frame_tx
-        .send(&Frame::response_u(
+    deliver(
+        &mut lt,
+        &frame_tx,
+        &Frame::response_u(
             test_id("NJ7P"),
             test_id("N7LEM"),
             UnnumberedKind::Ua,
             Final::Final,
-        ))
-        .unwrap();
-    assert!(lt.process_one());
+        ),
+    );
     assert!(lt.finished(), "and then has nothing left to do");
 }
 
@@ -1156,16 +1157,7 @@ fn a_disconnect_waits_for_what_the_session_wrote_to_be_acknowledged() {
     assert!(matches!(lt.link, Link::Connected(_)));
 
     // The peer acknowledges it: the link may come down now.
-    frame_tx
-        .send(&Frame::response_s(
-            test_id("NJ7P"),
-            test_id("N7LEM"),
-            SupervisoryKind::Rr,
-            Seq::new(1, Modulus::Mod8).unwrap(),
-            Final::NotFinal,
-        ))
-        .unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 1));
     assert_eq!(
         controls(&port_rx),
         vec![ControlField::U {
@@ -1182,16 +1174,7 @@ fn a_disconnect_waits_for_what_the_peer_would_not_take_yet() {
 
     // The peer says it is busy, so the write stays held: the
     // transmit window will not take it.
-    frame_tx
-        .send(&Frame::response_s(
-            test_id("NJ7P"),
-            test_id("N7LEM"),
-            SupervisoryKind::Rnr,
-            Seq::zero(Modulus::Mod8),
-            Final::NotFinal,
-        ))
-        .unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
     session
         .send(Pid::NoLayer3, Bytes::from_static(b"greeting"))
         .unwrap();
@@ -1207,16 +1190,7 @@ fn a_disconnect_waits_for_what_the_peer_would_not_take_yet() {
     // The peer is ready again: the greeting goes.  The goodbye
     // behind it is read only now, since a link holding a piece the
     // window refused does not read its session's channel.
-    frame_tx
-        .send(&Frame::response_s(
-            test_id("NJ7P"),
-            test_id("N7LEM"),
-            SupervisoryKind::Rr,
-            Seq::zero(Modulus::Mod8),
-            Final::NotFinal,
-        ))
-        .unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 0));
     assert_eq!(i_frame_info(&port_rx), b"greeting");
     lt.process_requests();
     assert_eq!(
@@ -1226,16 +1200,7 @@ fn a_disconnect_waits_for_what_the_peer_would_not_take_yet() {
     );
 
     // The peer acknowledges it: the DISC follows.
-    frame_tx
-        .send(&Frame::response_s(
-            test_id("NJ7P"),
-            test_id("N7LEM"),
-            SupervisoryKind::Rr,
-            Seq::new(1, Modulus::Mod8).unwrap(),
-            Final::NotFinal,
-        ))
-        .unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 1));
     assert_eq!(
         controls(&port_rx),
         vec![ControlField::U {
@@ -1263,16 +1228,7 @@ fn a_link_whose_session_only_writes_is_not_reaped() {
         .unwrap();
     lt.process_requests();
     assert_eq!(i_frame_info(&port_rx), b"x");
-    frame_tx
-        .send(&Frame::response_s(
-            test_id("NJ7P"),
-            test_id("N7LEM"),
-            SupervisoryKind::Rr,
-            Seq::new(1, Modulus::Mod8).unwrap(),
-            Final::NotFinal,
-        ))
-        .unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 1));
     let written_at = Instant::now();
 
     lt.reap_if_idle_at(written_at + Duration::from_secs(1));
@@ -1304,15 +1260,16 @@ fn an_answered_xid_whose_sabm_never_comes_is_reaped() {
     let kill = test_link_params()
         .kill_timeout
         .expect("the test links reap");
-    frame_tx
-        .send(&Frame::command_u(
+    deliver(
+        &mut lt,
+        &frame_tx,
+        &Frame::command_u(
             test_id("NJ7P"),
             test_id("N7LEM"),
             UnnumberedKind::Xid,
             Poll::Poll,
-        ))
-        .unwrap();
-    assert!(lt.process_one());
+        ),
+    );
     let answered_at = lt.timing.now;
     assert_eq!(
         controls(&port_rx),
@@ -1349,8 +1306,7 @@ fn data_that_arrives_during_recovery_reaches_the_session() {
 
     // The peer sends data before it answers the poll.  It is the
     // session's now, not after recovery.
-    frame_tx.send(&i_frame(0, b"x")).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"x"));
     assert_eq!(session.try_recv(), Some(data_x()));
     assert!(matches!(lt.link, Link::TimerRecovery(_)));
 }
@@ -1386,15 +1342,11 @@ fn connected_at(
         Modulus::Mod8 => UnnumberedKind::Sabm,
         Modulus::Mod128 => UnnumberedKind::Sabme,
     };
-    frame_tx
-        .send(&Frame::command_u(
-            test_id("NJ7P"),
-            test_id("N7LEM"),
-            kind,
-            Poll::Poll,
-        ))
-        .unwrap();
-    assert!(lt.process_one());
+    deliver(
+        &mut lt,
+        &frame_tx,
+        &Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), kind, Poll::Poll),
+    );
     port_rx.try_recv().expect("UA");
     assert_eq!(session.try_recv(), Some(Received::Connected));
     (lt, frame_tx, port_rx, session)
@@ -1473,8 +1425,7 @@ fn segments_off_the_wire_reach_the_session_whole() {
         .segment_outbound(Pid::NoLayer3, &data, 256)
         .unwrap();
     for frame in peer_i_frames(&pieces, 0, Modulus::Mod128) {
-        frame_tx.send(&frame).unwrap();
-        assert!(lt.process_one());
+        deliver(&mut lt, &frame_tx, &frame);
     }
     assert_eq!(
         session.try_recv(),
@@ -1515,8 +1466,7 @@ fn compressed_frames_off_the_wire_reach_the_session_decompressed() {
         .segment_outbound(pid, &payload, 256)
         .unwrap();
     for frame in peer_i_frames(&pieces, 0, Modulus::Mod128) {
-        frame_tx.send(&frame).unwrap();
-        assert!(lt.process_one());
+        deliver(&mut lt, &frame_tx, &frame);
     }
     assert_eq!(
         session.try_recv(),
@@ -1734,8 +1684,7 @@ fn a_netrom_frame_reaches_its_tap_while_text_waits_for_the_session() {
 
     // The session stops reading with its channel full of text.
     for n in 0..UP_CAPACITY {
-        frame_tx.send(&i_frame((n % 8) as u8, b"x")).unwrap();
-        assert!(lt.process_one());
+        deliver(&mut lt, &frame_tx, &i_frame((n % 8) as u8, b"x"));
     }
     assert_eq!(session.try_recv(), Some(data_x()));
     assert_eq!(session.try_recv(), Some(data_x()));
@@ -1743,10 +1692,7 @@ fn a_netrom_frame_reaches_its_tap_while_text_waits_for_the_session() {
 
     // A NET/ROM frame arrives.  It is not the session's: it goes
     // to its tap at once, and nothing about the session stops it.
-    frame_tx
-        .send(&i_frame_with(0, Pid::NetRom, b"nodes"))
-        .unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"nodes"));
     let tapped = netrom_rx.try_recv().expect("tapped");
     assert_eq!(
         (tapped.key, tapped.port, &tapped.data[..]),
@@ -1767,8 +1713,7 @@ fn a_netrom_frame_reaches_its_tap_while_text_waits_for_the_session() {
     // for.  N(R) counts every frame received, the NET/ROM one at
     // sequence zero included.
     for n in 1..=(3 + WINDOW) as u8 {
-        frame_tx.send(&i_frame(n, b"x")).unwrap();
-        assert!(lt.process_one());
+        deliver(&mut lt, &frame_tx, &i_frame(n, b"x"));
     }
     let rnrs = vec![rnr((4 + WINDOW as u8 - 1) % 8); 2];
     assert_eq!(controls(&port_rx), rnrs);
@@ -1788,18 +1733,18 @@ fn a_full_tap_holds_rose_frames_in_the_window_and_the_peer_is_told_rnr() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
     let (rose_tx, rose_rx) = crossbeam_channel::bounded(1);
     lt.taps.rose = Some(rose_tx);
-    frame_tx.send(&sabm_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &sabm_frame());
     port_rx.try_recv().expect("UA for the SABM");
 
     // One fills the tap, WINDOW fill the window, and one more is
     // refused: the last two draw RNR.
     for n in 0..=(WINDOW + 1) as u8 {
         let info = format!("rose {n}");
-        frame_tx
-            .send(&i_frame_with(n, Pid::X25Plp, info.as_bytes()))
-            .unwrap();
-        assert!(lt.process_one());
+        deliver(
+            &mut lt,
+            &frame_tx,
+            &i_frame_with(n, Pid::X25Plp, info.as_bytes()),
+        );
     }
     let refused = (WINDOW + 1) as u8;
     assert_eq!(controls(&port_rx), vec![rnr(refused), rnr(refused)]);
@@ -1824,21 +1769,14 @@ fn the_first_netrom_frame_brings_the_router_an_end_that_writes_down_the_link() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
     let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
     lt.taps.netrom = Some(netrom_tx);
-    frame_tx.send(&sabm_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &sabm_frame());
     port_rx.try_recv().expect("UA for the SABM");
 
-    frame_tx
-        .send(&i_frame_with(0, Pid::NetRom, b"first"))
-        .unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"first"));
     let first = netrom_rx.try_recv().expect("tapped");
     let mut router = first.session.expect("the router's end");
     assert_eq!(router.try_recv(), Some(Received::Connected));
-    frame_tx
-        .send(&i_frame_with(1, Pid::NetRom, b"second"))
-        .unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &i_frame_with(1, Pid::NetRom, b"second"));
     let second = netrom_rx.try_recv().expect("tapped");
     assert!(second.session.is_none(), "made once per link");
     assert_eq!(&second.data[..], b"second");
@@ -1884,8 +1822,7 @@ fn i_frames_of(port_rx: &crossbeam_channel::Receiver<Bytes>) -> Vec<(Pid, Bytes)
 #[test]
 fn a_session_served_on_a_running_link_is_told_it_is_up_and_a_second_is_told_busy() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
-    frame_tx.send(&sabm_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &sabm_frame());
     port_rx.try_recv().expect("UA");
 
     let (first, mut first_session) = session::attach();
@@ -1920,8 +1857,7 @@ fn a_session_is_refused_a_link_with_netrom_or_rose_on_it() {
 /// the link is an internode link, and nothing goes out.
 fn refuses_a_session_beside(owner: fn(session::Attachment) -> switch::Served) {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
-    frame_tx.send(&sabm_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &sabm_frame());
     port_rx.try_recv().expect("UA");
     let (end, mut owner_session) = session::attach();
     lt.serve(owner(end));
@@ -1941,23 +1877,15 @@ fn text_nobody_serves_on_a_link_the_router_uses_is_dropped_and_the_link_stays() 
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
     let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
     lt.taps.netrom = Some(netrom_tx);
-    frame_tx.send(&sabm_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &sabm_frame());
     port_rx.try_recv().expect("UA");
-    frame_tx
-        .send(&i_frame_with(0, Pid::NetRom, b"nodes"))
-        .unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"nodes"));
     let _router = netrom_rx.try_recv().expect("tapped").session;
 
     // Text with no listener: dropped, and what follows it still
     // reaches the router; no DISC.
-    frame_tx.send(&i_frame(1, b"hello?")).unwrap();
-    assert!(lt.process_one());
-    frame_tx
-        .send(&i_frame_with(2, Pid::NetRom, b"more"))
-        .unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &i_frame(1, b"hello?"));
+    deliver(&mut lt, &frame_tx, &i_frame_with(2, Pid::NetRom, b"more"));
     assert_eq!(&netrom_rx.try_recv().expect("tapped").data[..], b"more");
     assert!(!controls(&port_rx).iter().any(|c| matches!(
         c,
@@ -1976,13 +1904,11 @@ fn a_link_placed_for_netrom_tells_the_router_it_is_up_and_that_it_is_gone() {
     lt.attach_owner(Owner::Netrom, router);
     assert_eq!(session.try_recv(), None, "not up yet");
     // The far end opens the link; the router hears it come up.
-    frame_tx.send(&sabm_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &sabm_frame());
     port_rx.try_recv().expect("UA");
     assert_eq!(session.try_recv(), Some(Received::Connected));
     // The far end takes it down; the router hears that too.
-    frame_tx.send(&disc_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &disc_frame());
     assert_eq!(
         session.try_recv(),
         Some(Received::Closed(session::Closed::Normal))
@@ -2002,8 +1928,7 @@ fn a_link_a_peer_opened_offers_the_connection_when_it_comes_up() {
     // The peer's SABM is answered, and the connection is offered
     // to whoever listens for the address it dialled.  A caller
     // that says nothing until it is greeted is every TNC user.
-    frame_tx.send(&sabm_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &sabm_frame());
     port_rx.try_recv().expect("UA for the SABM");
     let call = calls.try_take().expect("the link offers the connection");
     let crate::listener::Incoming::Link {
@@ -2018,8 +1943,7 @@ fn a_link_a_peer_opened_offers_the_connection_when_it_comes_up() {
 
     // What the peer says afterwards reaches it, and nothing else
     // is offered: one connection, offered once.
-    frame_tx.send(&i_frame(0, b"hello")).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"hello"));
     assert_eq!(
         session.try_recv(),
         Some(Received::Data {
@@ -2039,16 +1963,12 @@ fn a_link_nobody_listens_for_waits_for_its_first_frame_to_say_what_it_is() {
     // Nobody is listening for the address the peer dialled, and
     // the link stays: a NET/ROM neighbor's link is claimed by its
     // first frame, not by a listener.
-    frame_tx.send(&sabm_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &sabm_frame());
     port_rx.try_recv().expect("UA for the SABM");
     assert_eq!(controls(&port_rx), vec![], "the link stays up");
 
     // Its first frame says NET/ROM, and the router takes it.
-    frame_tx
-        .send(&i_frame_with(0, Pid::NetRom, b"nodes"))
-        .unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"nodes"));
     assert!(netrom_rx.try_recv().is_ok(), "the router's frame");
     assert_eq!(controls(&port_rx), vec![], "and the link stays up");
 }
@@ -2056,12 +1976,10 @@ fn a_link_nobody_listens_for_waits_for_its_first_frame_to_say_what_it_is() {
 #[test]
 fn text_nobody_will_take_a_session_for_ends_the_link() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
-    frame_tx.send(&sabm_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &sabm_frame());
     port_rx.try_recv().expect("UA for the SABM");
 
-    frame_tx.send(&i_frame(0, b"hello")).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"hello"));
     assert_eq!(
         controls(&port_rx),
         vec![ControlField::U {
@@ -2132,25 +2050,24 @@ fn a_peer_asking_for_v22_on_a_v20_only_link_ends_it_and_the_session_hears() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
     let (attachment, mut session) = session::attach();
     lt.attach(attachment);
-    frame_tx.send(&sabm_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &sabm_frame());
     port_rx.try_recv().expect("UA for the SABM");
     assert_eq!(session.try_recv(), Some(Received::Connected));
 
     // The peer resets the link asking for v2.2.  This link cannot
     // give it that, so it says so and comes down, and the session
     // is told rather than left on a link that no longer exists.
-    frame_tx
-        .send(&Frame::command_u(
+    deliver(
+        &mut lt,
+        &frame_tx,
+        &Frame::command_u(
             test_id("NJ7P"),
             test_id("N7LEM"),
             UnnumberedKind::Sabme,
             Poll::Poll,
-        ))
-        .unwrap();
-    assert!(lt.process_one());
-    let raw = port_rx.try_recv().expect("a DM refusing the SABME");
-    let reply = Frame::parse(&raw).expect("valid AX.25 frame");
+        ),
+    );
+    let reply = sent(&port_rx, "a DM refusing the SABME");
     assert_eq!(
         reply.control(),
         &protocol::ax25::frame::ControlField::U {
@@ -2176,8 +2093,7 @@ fn a_peer_starting_the_link_over_tells_the_session_it_was_reset() {
     assert_eq!(session.try_recv(), Some(Received::Connected));
     // The peer has spoken on the link, so a SABM now is no repeat of
     // the one that made it (ukza-831.57).
-    frame_tx.send(&i_frame(0, b"before")).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"before"));
     assert_eq!(
         session.try_recv(),
         Some(Received::Data {
@@ -2189,8 +2105,7 @@ fn a_peer_starting_the_link_over_tells_the_session_it_was_reset() {
     // The peer's SABM on a link that is up starts it over (AX.25
     // 6.3.1).  The link answers UA and stays up; the session is
     // told it was reset, not connected again.
-    frame_tx.send(&sabm_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &sabm_frame());
     port_rx.try_recv().expect("UA for the SABM");
     assert_eq!(session.try_recv(), Some(Received::Reset(Reset::Remote)));
     assert_eq!(session.try_recv(), None);
@@ -2198,8 +2113,7 @@ fn a_peer_starting_the_link_over_tells_the_session_it_was_reset() {
 
     // The new link starts from zero, and its data reaches the
     // session.
-    frame_tx.send(&i_frame(0, b"again")).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"again"));
     assert_eq!(
         session.try_recv(),
         Some(Received::Data {
@@ -2217,25 +2131,17 @@ fn a_reset_waits_behind_what_the_session_has_not_read() {
     // peer's frames fill the rest, and the last one stays in the
     // receive window.
     for ns in 0..8u8 {
-        frame_tx.send(&i_frame(ns, &[b'0' + ns])).unwrap();
-        assert!(lt.process_one());
+        deliver(&mut lt, &frame_tx, &i_frame(ns, &[b'0' + ns]));
     }
 
     // The peer starts the link over.  The frame still in the old
     // receive window is handed out ahead of the reset; the session
     // has no room to be told of either, so the link holds them until
     // it has.
-    frame_tx.send(&sabm_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &sabm_frame());
     let ua = port_rx.try_iter().last().expect("UA for the SABM");
     let ua = Frame::parse(&ua).expect("valid AX.25 frame");
-    assert!(matches!(
-        ua.control(),
-        ControlField::U {
-            kind: UnnumberedKind::Ua,
-            ..
-        }
-    ));
+    assert!(is_ua(ua.control()));
     assert!(!lt.finished(), "the link is still up");
 
     // When the session does read, it gets what the old link took
@@ -2256,8 +2162,7 @@ fn a_reset_waits_behind_what_the_session_has_not_read() {
         None,
         "the last frame and the Reset wait for room"
     );
-    frame_tx.send(&i_frame(0, b"new")).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"new"));
     assert_eq!(
         session.try_recv(),
         Some(Received::Data {
@@ -2283,11 +2188,9 @@ fn a_link_that_times_out_with_a_reset_waiting_tells_the_session_of_both() {
     // channel, and the peer starts the link over with no room left to
     // say so.
     for ns in 0..8u8 {
-        frame_tx.send(&i_frame(ns, &[b'0' + ns])).unwrap();
-        assert!(lt.process_one());
+        deliver(&mut lt, &frame_tx, &i_frame(ns, &[b'0' + ns]));
     }
-    frame_tx.send(&sabm_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &sabm_frame());
 
     // What the session writes goes out, and nobody answers it: the
     // link times out while the Reset still waits (ukza-831.101).
@@ -2329,55 +2232,43 @@ fn a_session_given_a_link_that_is_still_calling_waits_for_it_to_come_up() {
     assert_eq!(session.try_recv(), None, "the link is not up yet");
 
     // The far end answers: now the session is told.
-    frame_tx
-        .send(&Frame::response_u(
+    deliver(
+        &mut lt,
+        &frame_tx,
+        &Frame::response_u(
             test_id("NJ7P"),
             test_id("N7LEM"),
             UnnumberedKind::Ua,
             Final::Final,
-        ))
-        .unwrap();
-    assert!(lt.process_one());
+        ),
+    );
     assert_eq!(session.try_recv(), Some(Received::Connected));
 }
 
 #[test]
 fn a_call_through_a_digipeater_is_addressed_through_it() {
-    let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
-    let (port_tx, port_rx) = crossbeam_channel::unbounded();
-    let mut ports = BTreeMap::new();
-    ports.insert(port::Id::num(1), test_mac(port_tx));
-    let switch = switch::Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
-    let (frame_tx, frame_rx) = crossbeam_channel::unbounded();
-    let frame_tx = FrameTx(frame_tx);
     let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
     let (attachment, mut session) = session::attach();
     // The call is placed as the link is made, and its SABM goes out
     // addressed through the digipeaters, in the order it visits them,
     // none of them repeated yet.
-    let mut lt = LinkThread::build(
-        switch::Born {
+    let link_params = LinkParams {
+        version: Version::V20,
+        ..test_link_params()
+    };
+    let origin = switch::Origin::Outbound {
+        route: switch::Route::through(std::vec![test_id("VK3XX"), test_id("VK2DOT")]),
+    };
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
+        born(
             key,
-            port: port::Id::num(1),
-            inbox: switch::Inbox {
-                frames: frame_rx,
-                attach: crossbeam_channel::never(),
-                control: crossbeam_channel::never(),
-            },
-            link_params: LinkParams {
-                version: Version::V20,
-                ..test_link_params()
-            },
-            origin: switch::Origin::Outbound {
-                route: switch::Route::through(std::vec![test_id("VK3XX"), test_id("VK2DOT")]),
-            },
-            served: switch::Served::Session(attachment),
-        },
-        switch,
+            link_params,
+            origin,
+            switch::Served::Session(attachment),
+        ),
         Instant::now(),
     );
-    let raw = port_rx.try_recv().expect("the SABM");
-    let sabm = Frame::parse(&raw).expect("valid AX.25 frame");
+    let sabm = sent(&port_rx, "the SABM");
     assert_eq!(
         sabm.digipeaters(),
         std::vec![test_id("VK3XX"), test_id("VK2DOT")]
@@ -2385,22 +2276,22 @@ fn a_call_through_a_digipeater_is_addressed_through_it() {
 
     // The answer comes back the way it went, and what we send on
     // the link takes the same road.
-    frame_tx
-        .send(&Frame::response_u(
+    deliver(
+        &mut lt,
+        &frame_tx,
+        &Frame::response_u(
             test_id("NJ7P"),
             test_id("N7LEM"),
             UnnumberedKind::Ua,
             Final::Final,
-        ))
-        .unwrap();
-    assert!(lt.process_one());
+        ),
+    );
     assert_eq!(session.try_recv(), Some(Received::Connected));
     session
         .send(Pid::NoLayer3, Bytes::from_static(b"through the digi"))
         .unwrap();
     lt.process_requests();
-    let raw = port_rx.try_recv().expect("the I frame");
-    let i = Frame::parse(&raw).expect("valid AX.25 frame");
+    let i = sent(&port_rx, "the I frame");
     assert_eq!(
         i.digipeaters(),
         std::vec![test_id("VK3XX"), test_id("VK2DOT")]
@@ -2412,15 +2303,16 @@ fn a_link_that_goes_down_tells_its_session() {
     let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
     assert_eq!(session.try_recv(), Some(Received::Connected));
 
-    frame_tx
-        .send(&Frame::command_u(
+    deliver(
+        &mut lt,
+        &frame_tx,
+        &Frame::command_u(
             test_id("NJ7P"),
             test_id("N7LEM"),
             UnnumberedKind::Disc,
             Poll::Poll,
-        ))
-        .unwrap();
-    assert!(lt.process_one());
+        ),
+    );
 
     assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Normal)));
 }
@@ -2437,11 +2329,9 @@ fn hung_up_on_while_stalled() -> (
 ) {
     let (mut lt, frame_tx, port_rx, session) = connected_with_session();
     for ns in 0..8u8 {
-        frame_tx.send(&i_frame(ns, &[b'0' + ns])).unwrap();
-        assert!(lt.process_one());
+        deliver(&mut lt, &frame_tx, &i_frame(ns, &[b'0' + ns]));
     }
-    frame_tx.send(&disc_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &disc_frame());
     (lt, frame_tx, port_rx, session)
 }
 
@@ -2517,8 +2407,7 @@ fn a_peer_that_calls_again_while_the_close_waits_starts_the_link_over() {
 
     // The session has not heard the link go down, so a link that
     // comes up under it is one that started over.
-    frame_tx.send(&sabm_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &sabm_frame());
     assert_eq!(controls(&port_rx), vec![ua()]);
     read_what_the_channel_took(&mut session);
     assert!(lt.step(Woke::Timeout, Instant::now()));
@@ -2538,8 +2427,7 @@ fn a_peer_that_calls_again_while_the_close_waits_starts_the_link_over() {
 fn a_peer_that_hangs_up_on_a_session_that_has_hung_up_closes_it_at_once() {
     let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
     for ns in 0..8u8 {
-        frame_tx.send(&i_frame(ns, &[b'0' + ns])).unwrap();
-        assert!(lt.process_one());
+        deliver(&mut lt, &frame_tx, &i_frame(ns, &[b'0' + ns]));
     }
     session
         .send(Pid::NoLayer3, Bytes::from_static(b"x"))
@@ -2549,8 +2437,7 @@ fn a_peer_that_hangs_up_on_a_session_that_has_hung_up_closes_it_at_once() {
     assert_eq!(i_frame_info(&port_rx), b"x", "and the goodbye waits for it");
 
     // The session hung up, so it reads nothing the link held for it.
-    frame_tx.send(&disc_frame()).unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &disc_frame());
     assert!(lt.finished());
     read_what_the_channel_took(&mut session);
     assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Normal)));
@@ -2598,16 +2485,7 @@ fn a_peer_ack_lets_the_held_frame_out() {
 
     // The peer acknowledges all four.  The frame the link held
     // goes out, and the one still with the session follows it.
-    frame_tx
-        .send(&Frame::response_s(
-            test_id("NJ7P"),
-            test_id("N7LEM"),
-            SupervisoryKind::Rr,
-            Seq::new(4, Modulus::Mod8).unwrap(),
-            Final::NotFinal,
-        ))
-        .unwrap();
-    assert!(lt.process_one());
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 4));
     lt.process_requests();
     assert_eq!(i_frame_info(&port_rx), b"45");
     assert_eq!(lt.held_for_transmit(), 0);
@@ -2681,16 +2559,17 @@ fn a_writer_that_outruns_the_link_is_made_to_wait() {
     // from the channel, so the link is served again once the
     // writer is done, to take the rest of what the window has
     // room for.
-    frame_tx
-        .send(&Frame::response_s(
+    deliver(
+        &mut lt,
+        &frame_tx,
+        &Frame::response_s(
             test_id("NJ7P"),
             test_id("N7LEM"),
             SupervisoryKind::Rr,
             Seq::new(4, Modulus::Mod8).unwrap(),
             protocol::ax25::frame::Final::NotFinal,
-        ))
-        .unwrap();
-    assert!(lt.process_one());
+        ),
+    );
     settle(&mut lt, &sent, 14);
     let session = writer.join().unwrap();
     lt.process_requests();
@@ -2705,44 +2584,31 @@ fn a_writer_that_outruns_the_link_is_made_to_wait() {
 /// having repeated it, so the user's TNC takes it as VE7APU's answer.
 #[test]
 fn a_users_link_is_answered_as_though_from_its_destination() {
-    let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
-    let (port_tx, port_rx) = crossbeam_channel::unbounded();
-    let mut ports = BTreeMap::new();
-    ports.insert(port::Id::num(1), test_mac(port_tx));
-    let switch = switch::Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
-    let (frame_tx, frame_rx) = crossbeam_channel::unbounded();
-    let frame_tx = FrameTx(frame_tx);
     let via = [test_id("NJ7P"), test_id("201478")];
-    let mut lt = LinkThread::build(
-        switch::Born {
-            key: (test_id("W1AW"), test_id("VE7APU")),
-            port: port::Id::num(1),
-            inbox: switch::Inbox {
-                frames: frame_rx,
-                attach: crossbeam_channel::never(),
-                control: crossbeam_channel::never(),
-            },
-            link_params: test_link_params(),
-            origin: switch::Origin::Access {
-                route: switch::Route::along(via.iter().rev().copied().collect(), vec![]),
-            },
-            served: switch::Served::Nobody,
-        },
-        switch,
+    let link_params = test_link_params();
+    let origin = switch::Origin::Access {
+        route: switch::Route::along(via.iter().rev().copied().collect(), vec![]),
+    };
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
+        born(
+            (test_id("W1AW"), test_id("VE7APU")),
+            link_params,
+            origin,
+            switch::Served::Nobody,
+        ),
         Instant::now(),
     );
-    frame_tx
-        .send(
-            &Frame::command_u(
-                test_id("VE7APU"),
-                test_id("W1AW"),
-                UnnumberedKind::Sabm,
-                Poll::Poll,
-            )
-            .with_digipeaters(&via),
+    deliver(
+        &mut lt,
+        &frame_tx,
+        &Frame::command_u(
+            test_id("VE7APU"),
+            test_id("W1AW"),
+            UnnumberedKind::Sabm,
+            Poll::Poll,
         )
-        .unwrap();
-    assert!(lt.process_one());
+        .with_digipeaters(&via),
+    );
 
     let mut ua = Frame::response_u(
         test_id("W1AW"),
@@ -2762,49 +2628,38 @@ fn a_users_link_is_answered_as_though_from_its_destination() {
 /// before, and the link lasts until it does (ukza-831.96.71).
 #[test]
 fn a_call_placed_after_one_refused_goes_when_the_frame_lifetime_runs_out() {
-    let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
-    let (port_tx, port_rx) = crossbeam_channel::unbounded();
-    let mut ports = BTreeMap::new();
-    ports.insert(port::Id::num(1), test_mac(port_tx));
-    let switch = switch::Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
-    let (frame_tx, frame_rx) = crossbeam_channel::unbounded();
-    let frame_tx = FrameTx(frame_tx);
     let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
     let (attachment, mut session) = session::attach();
     let lifetime = Duration::from_millis(450);
     let start = Instant::now();
-    let mut lt = LinkThread::build(
-        switch::Born {
+    let link_params = LinkParams {
+        version: Version::V20,
+        frame_lifetime: Some(lifetime),
+        ..test_link_params()
+    };
+    let origin = switch::Origin::Outbound {
+        route: switch::Route::through(std::vec![]),
+    };
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
+        born(
             key,
-            port: port::Id::num(1),
-            inbox: switch::Inbox {
-                frames: frame_rx,
-                attach: crossbeam_channel::never(),
-                control: crossbeam_channel::never(),
-            },
-            link_params: LinkParams {
-                version: Version::V20,
-                frame_lifetime: Some(lifetime),
-                ..test_link_params()
-            },
-            origin: switch::Origin::Outbound {
-                route: switch::Route::through(std::vec![]),
-            },
-            served: switch::Served::Session(attachment),
-        },
-        switch,
+            link_params,
+            origin,
+            switch::Served::Session(attachment),
+        ),
         start,
     );
     port_rx.try_recv().expect("the first SABM");
-    frame_tx
-        .send(&Frame::response_u(
+    deliver(
+        &mut lt,
+        &frame_tx,
+        &Frame::response_u(
             test_id("NJ7P"),
             test_id("N7LEM"),
             UnnumberedKind::Dm,
             Final::Final,
-        ))
-        .unwrap();
-    assert!(lt.process_one());
+        ),
+    );
     assert_eq!(
         session.try_recv(),
         Some(Received::Closed(session::Closed::Normal))
@@ -2818,8 +2673,7 @@ fn a_call_placed_after_one_refused_goes_when_the_frame_lifetime_runs_out() {
     lt.fire_expired_timers_at(refused_at + lifetime / 2);
     assert_eq!(port_rx.try_recv().ok(), None, "nothing goes yet");
     lt.fire_expired_timers_at(refused_at + lifetime);
-    let raw = port_rx.try_recv().expect("the second SABM");
-    let sabm = Frame::parse(&raw).expect("valid AX.25 frame");
+    let sabm = sent(&port_rx, "the second SABM");
     assert!(matches!(
         sabm.control(),
         ControlField::U {
