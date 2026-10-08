@@ -486,18 +486,7 @@ pub fn process_byte(
 ) {
     match byte {
         // Backspace / DEL — erase last character.
-        0x08 | 0x7F => {
-            if !buf.is_empty() {
-                let old_width = visual_width(buf, charset);
-                let last = std::str::from_utf8(buf)
-                    .ok()
-                    .filter(|_| charset == Charset::Utf8)
-                    .and_then(|text| text.chars().next_back())
-                    .map_or(1, char::len_utf8);
-                buf.truncate(buf.len() - last);
-                push_erase(echo, old_width - visual_width(buf, charset));
-            }
-        }
+        0x08 | 0x7F => erase_char(buf, echo, charset),
         // Tab — advance to next 8-column stop.
         0x09 => {
             let col = visual_width(buf, charset);
@@ -511,16 +500,7 @@ pub fn process_byte(
             buf.clear();
         }
         // ^W — kill word.
-        0x17 => {
-            let old_width = visual_width(buf, charset);
-            // Strip trailing whitespace, then back to previous whitespace.
-            let trimmed =
-                buf.len() - buf.iter().rev().take_while(|&&c| c == b' ' || c == b'\t').count();
-            let word_start =
-                buf[..trimmed].iter().rposition(|&c| c == b' ' || c == b'\t').map_or(0, |p| p + 1);
-            buf.truncate(word_start);
-            push_erase(echo, old_width - visual_width(buf, charset));
-        }
+        0x17 => erase_word(buf, echo, charset),
         // CR — line complete.
         0x0D => {
             echo.extend_from_slice(line_ending.as_bytes());
@@ -534,6 +514,30 @@ pub fn process_byte(
             echo.push(byte);
         }
     }
+}
+
+fn erase_char(buf: &mut Vec<u8>, echo: &mut Vec<u8>, charset: Charset) {
+    if buf.is_empty() {
+        return;
+    }
+    let old_width = visual_width(buf, charset);
+    let last = std::str::from_utf8(buf)
+        .ok()
+        .filter(|_| charset == Charset::Utf8)
+        .and_then(|text| text.chars().next_back())
+        .map_or(1, char::len_utf8);
+    buf.truncate(buf.len() - last);
+    push_erase(echo, old_width - visual_width(buf, charset));
+}
+
+fn erase_word(buf: &mut Vec<u8>, echo: &mut Vec<u8>, charset: Charset) {
+    let old_width = visual_width(buf, charset);
+    // Strip trailing whitespace, then back to previous whitespace.
+    let trimmed = buf.len() - buf.iter().rev().take_while(|&&c| c == b' ' || c == b'\t').count();
+    let word_start =
+        buf[..trimmed].iter().rposition(|&c| c == b' ' || c == b'\t').map_or(0, |p| p + 1);
+    buf.truncate(word_start);
+    push_erase(echo, old_width - visual_width(buf, charset));
 }
 
 /// Extract a complete line (delimited by `\n`) from the buffer.
