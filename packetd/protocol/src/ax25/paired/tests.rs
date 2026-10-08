@@ -287,6 +287,184 @@ enum Channel {
     WithinT1,
 }
 
+fn expiry(slot: usize) -> Event {
+    match slot {
+        T1 => Event::T1Expired,
+        T2 => Event::T2Expired,
+        T3 => Event::T3Expired,
+        _ => Event::LifetimeExpired,
+    }
+}
+
+struct Pair {
+    caller: End,
+    called: End,
+    // The channel: frames in flight, and which end each is for.
+    air: Vec<(bool, Frame)>,
+    written: Vec<u32>,
+    next: u32,
+}
+
+impl Pair {
+    fn new(caller: Station, called: Station) -> Self {
+        Self {
+            caller: End::new("N7LEM", "NJ7P", caller),
+            called: End::new("NJ7P", "N7LEM", called),
+            air: Vec::new(),
+            written: Vec::new(),
+            next: 0,
+        }
+    }
+
+    fn connect(&mut self) {
+        let frames = self.caller.handle(Event::ConnectRequest);
+        self.send(true, frames);
+    }
+
+    fn end(&mut self, at_caller: bool) -> &mut End {
+        if at_caller {
+            &mut self.caller
+        } else {
+            &mut self.called
+        }
+    }
+
+    fn send(&mut self, from_caller: bool, frames: Vec<Frame>) {
+        self.air
+            .extend(frames.into_iter().map(|frame| (!from_caller, frame)));
+    }
+
+    fn reset(&self) -> bool {
+        self.caller.reset || self.called.reset
+    }
+
+    fn write(&mut self) {
+        self.caller
+            .held
+            .push_back(Bytes::copy_from_slice(&self.next.to_be_bytes()));
+        self.written.push(self.next);
+        self.next += 1;
+    }
+
+    fn offer(&mut self) {
+        let frames = self.caller.offer();
+        self.send(true, frames);
+    }
+
+    fn deliver(&mut self, to: bool, keep: bool) -> bool {
+        let Some(i) = self.air.iter().position(|(to_caller, _)| *to_caller == to) else {
+            return false;
+        };
+        let frame = if keep {
+            self.air[i].1.clone()
+        } else {
+            self.air.remove(i).1
+        };
+        let frames = self.end(to).handle(Event::FrameReceived(frame));
+        self.send(to, frames);
+        true
+    }
+
+    fn lose(&mut self, to: bool) {
+        if let Some(i) = self.air.iter().position(|(to_caller, _)| *to_caller == to) {
+            self.air.remove(i);
+        }
+    }
+
+    fn stop(&mut self, at_caller: bool, timer: usize) -> bool {
+        let end = self.end(at_caller);
+        std::mem::replace(&mut end.running[timer], false)
+    }
+
+    fn fire(&mut self, at_caller: bool, timer: usize) {
+        let frames = self.end(at_caller).handle(expiry(timer));
+        self.send(at_caller, frames);
+    }
+
+    fn step(&mut self, step: &Step, channel: Channel) -> bool {
+        match *step {
+            Step::Write => {
+                self.write();
+                self.offer();
+                true
+            }
+            Step::Deliver(to) => self.deliver(to, false),
+            Step::Duplicate(to) => self.deliver(to, true),
+            Step::Drop(to) => {
+                self.lose(to);
+                false
+            }
+            Step::Expire(at_caller, timer) => {
+                if !self.stop(at_caller, timer) {
+                    return false;
+                }
+                if timer == T1 && channel == Channel::WithinT1 {
+                    self.air.clear();
+                }
+                self.fire(at_caller, timer);
+                true
+            }
+        }
+    }
+
+    fn check(&self) -> Result<(), TestCaseError> {
+        let delivered = &self.called.delivered;
+        // What was handed over came in the order written, once each.
+        prop_assert!(
+            delivered.windows(2).all(|w| w[0] < w[1]),
+            "out of order or repeated: {:?}",
+            delivered
+        );
+        prop_assert!(delivered.iter().all(|n| self.written.contains(n)));
+        // With no reset on either side, nothing was skipped either.
+        if !self.reset() {
+            prop_assert_eq!(&delivered[..], &self.written[..delivered.len()]);
+        }
+        // Neither side has more outstanding than the window it holds.
+        for end in [&self.caller, &self.called] {
+            prop_assert!(end.link.outstanding() <= end.ctx.params.window_size.get());
+        }
+        Ok(())
+    }
+
+    /// Pass everything in flight, oldest first, until the air is quiet,
+    /// ending any T2 that holds an acknowledgment back.
+    fn settle(&mut self) {
+        for _ in 0..1000 {
+            self.offer();
+            if self.air.is_empty() {
+                for at_caller in [true, false] {
+                    if self.stop(at_caller, T2) {
+                        self.fire(at_caller, T2);
+                    }
+                }
+                if self.air.is_empty() {
+                    return;
+                }
+            }
+            let (to_caller, _) = self.air[0];
+            self.deliver(to_caller, false);
+        }
+        panic!("the air never went quiet");
+    }
+
+    // Once the channel stops losing frames and the timers are left to
+    // run, everything written arrives, unless a side gave up.
+    fn run_out(&mut self) {
+        for _ in 0..64 {
+            self.settle();
+            let Some(at_caller) = [true, false]
+                .into_iter()
+                .find(|&at_caller| self.end(at_caller).running[T1])
+            else {
+                break;
+            };
+            self.stop(at_caller, T1);
+            self.fire(at_caller, T1);
+        }
+    }
+}
+
 /// Run `steps` between N7LEM set up as `caller` says and NJ7P as
 /// `called` says, checking the invariants after each, over `channel`.
 fn run(
@@ -295,108 +473,28 @@ fn run(
     called: Station,
     channel: Channel,
 ) -> Result<(), TestCaseError> {
-    let mut caller = End::new("N7LEM", "NJ7P", caller);
-    let mut called = End::new("NJ7P", "N7LEM", called);
+    let mut pair = Pair::new(caller, called);
     let slot = trace::slot();
     if slot.is_some() {
-        caller.record_from_here();
-        called.record_from_here();
+        pair.caller.record_from_here();
+        pair.called.record_from_here();
     }
-    // The channel: frames in flight, and which end each is for.
-    let mut air: Vec<(bool, Frame)> = caller
-        .handle(Event::ConnectRequest)
-        .into_iter()
-        .map(|frame| (false, frame))
-        .collect();
-    let mut written: Vec<u32> = Vec::new();
-    let mut next = 0u32;
+    pair.connect();
     for step in steps {
-        let (from_caller, frames) = match step {
-            Step::Write => {
-                caller
-                    .held
-                    .push_back(Bytes::copy_from_slice(&next.to_be_bytes()));
-                written.push(next);
-                next += 1;
-                (true, caller.offer())
-            }
-            Step::Deliver(to) | Step::Duplicate(to) => {
-                let Some(i) = air.iter().position(|(to_caller, _)| to_caller == to) else {
-                    continue;
-                };
-                let frame = if matches!(step, Step::Duplicate(_)) {
-                    air[i].1.clone()
-                } else {
-                    air.remove(i).1
-                };
-                let end = if *to { &mut caller } else { &mut called };
-                (*to, end.handle(Event::FrameReceived(frame)))
-            }
-            Step::Drop(to) => {
-                if let Some(i) = air.iter().position(|(to_caller, _)| to_caller == to) {
-                    air.remove(i);
-                }
-                continue;
-            }
-            Step::Expire(at_caller, timer) => {
-                let end = if *at_caller { &mut caller } else { &mut called };
-                if !end.running[*timer] {
-                    continue;
-                }
-                end.running[*timer] = false;
-                if *timer == T1 && channel == Channel::WithinT1 {
-                    air.clear();
-                }
-                let event = match *timer {
-                    T1 => Event::T1Expired,
-                    T2 => Event::T2Expired,
-                    T3 => Event::T3Expired,
-                    _ => Event::LifetimeExpired,
-                };
-                (*at_caller, end.handle(event))
-            }
-        };
-        air.extend(frames.into_iter().map(|frame| (!from_caller, frame)));
-        air.extend(caller.offer().into_iter().map(|frame| (false, frame)));
-        // What was handed over came in the order written, once each.
-        prop_assert!(
-            called.delivered.windows(2).all(|w| w[0] < w[1]),
-            "out of order or repeated: {:?}",
-            called.delivered
-        );
-        prop_assert!(called.delivered.iter().all(|n| written.contains(n)));
-        // With no reset on either side, nothing was skipped either.
-        if !caller.reset && !called.reset {
-            prop_assert_eq!(&called.delivered[..], &written[..called.delivered.len()]);
-        }
-        // Neither side has more outstanding than the window it holds.
-        for end in [&caller, &called] {
-            prop_assert!(end.link.outstanding() <= end.ctx.params.window_size.get());
+        if pair.step(step, channel) {
+            pair.offer();
+            pair.check()?;
         }
     }
-    // Once the channel stops losing frames and the timers are left to
-    // run, everything written arrives, unless a side gave up.
-    for _ in 0..64 {
-        settle(&mut caller, &mut called, &mut air);
-        let Some((at_caller, end)) = [(true, &mut caller), (false, &mut called)]
-            .into_iter()
-            .find(|(_, end)| end.running[T1])
-        else {
-            break;
-        };
-        end.running[T1] = false;
-        air.extend(
-            end.handle(Event::T1Expired)
-                .into_iter()
-                .map(|frame| (!at_caller, frame)),
-        );
-    }
+    pair.run_out();
     if let Some((dir, run)) = slot {
-        caller.write_trace(&dir, &format!("{run:04}-caller.jsonl"));
-        called.write_trace(&dir, &format!("{run:04}-called.jsonl"));
+        pair.caller
+            .write_trace(&dir, &format!("{run:04}-caller.jsonl"));
+        pair.called
+            .write_trace(&dir, &format!("{run:04}-called.jsonl"));
     }
-    if !caller.reset && !called.reset {
-        prop_assert_eq!(called.delivered, written);
+    if !pair.reset() {
+        prop_assert_eq!(pair.called.delivered, pair.written);
     }
     Ok(())
 }
@@ -462,41 +560,6 @@ proptest! {
     }
 }
 
-/// Pass everything in flight, oldest first, until the air is quiet,
-/// ending any T2 that holds an acknowledgment back.
-fn settle(caller: &mut End, called: &mut End, air: &mut Vec<(bool, Frame)>) {
-    for _ in 0..1000 {
-        air.extend(caller.offer().into_iter().map(|f| (false, f)));
-        if air.is_empty() {
-            for (at_caller, end) in [(true, &mut *caller), (false, &mut *called)] {
-                if end.running[T2] {
-                    end.running[T2] = false;
-                    air.extend(
-                        end.handle(Event::T2Expired)
-                            .into_iter()
-                            .map(|f| (!at_caller, f)),
-                    );
-                }
-            }
-            if air.is_empty() {
-                return;
-            }
-        }
-        let (to_caller, frame) = air.remove(0);
-        let end = if to_caller {
-            &mut *caller
-        } else {
-            &mut *called
-        };
-        air.extend(
-            end.handle(Event::FrameReceived(frame))
-                .into_iter()
-                .map(|f| (!to_caller, f)),
-        );
-    }
-    panic!("the air never went quiet");
-}
-
 /// On a channel that loses nothing, each pairing opens the link it
 /// should and every piece written arrives, in order: two 2.0 stations
 /// at modulo 8, two 2.2 stations at modulo 128, a 2.2 station calling
@@ -513,20 +576,14 @@ fn a_clean_channel_opens_the_link_each_pairing_should() {
         (v22(), no_xid(), None),
         (v20_plus(), v20(), None),
     ] {
-        let mut caller = End::new("N7LEM", "NJ7P", ours);
-        let mut called = End::new("NJ7P", "N7LEM", theirs);
-        let mut air: Vec<(bool, Frame)> = caller
-            .handle(Event::ConnectRequest)
-            .into_iter()
-            .map(|frame| (false, frame))
-            .collect();
-        settle(&mut caller, &mut called, &mut air);
-        for n in 0..10u32 {
-            caller
-                .held
-                .push_back(Bytes::copy_from_slice(&n.to_be_bytes()));
-            settle(&mut caller, &mut called, &mut air);
+        let mut pair = Pair::new(ours, theirs);
+        pair.connect();
+        pair.settle();
+        for _ in 0..10 {
+            pair.write();
+            pair.settle();
         }
+        let Pair { caller, called, .. } = pair;
         let pairing = (ours, theirs);
         let Some(modulus) = modulus else {
             assert!(caller.reset, "{pairing:?}");
