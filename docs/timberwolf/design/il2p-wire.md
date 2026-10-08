@@ -9,8 +9,16 @@ Parity is appended unchanged. The receiver applies RS correction to the
 15 wire bytes before descrambling the corrected 13 data bytes. Shortened
 codewords have implicit leading zero bytes; a correction that changes those
 implicit bytes is invalid, and the RS decoder never makes one.
-Payload blocks use the same order with 16 parity bytes. Header errors
-return the decoder to sync hunting immediately.
+Payload blocks use the same order with 16 parity bytes.
+
+The decoder hunts for the sync word on every bit, also while it collects
+a packet: each sync word starts a candidate packet of its own, an error in
+a candidate's header, payload or CRC ends that candidate alone, and a
+decoded packet ends all the others. A false sync in noise or scrambled
+data, whose header fails or RS-corrects to a plausible byte count, then
+cannot swallow a real sync word that follows it. On KK4HEJ's
+modem-test-snr tracks a single hunt lost QPSK 3600 frame 80 at 6 dB
+(timberwolf-z1r.90).
 
 Type 0 encapsulates the entire packet in the payload. Its byte count must
 be nonzero. Without the trailing CRC its address/control fields must also

@@ -245,12 +245,17 @@ impl BlockLayout {
 pub struct Il2pDecoder {
     /// 24-bit shift register for sync word detection.
     shift_reg: u32,
+    crc: TrailingCrc,
+    candidates: Vec<Candidate>,
+}
+
+struct Candidate {
     /// True if the sync word was detected with inverted polarity.
     inverted: bool,
-    crc: TrailingCrc,
     /// The bytes following a sync word being collected, and which part of
-    /// the packet they are; `None` while hunting for the sync word.
-    collecting: Option<(Octets, Section)>,
+    /// the packet they are.
+    octets: Octets,
+    section: Section,
 }
 
 /// A part of an IL2P packet the decoder collects whole before decoding it.
@@ -345,9 +350,8 @@ impl Il2pDecoder {
     pub fn new(crc: TrailingCrc) -> Self {
         Self {
             shift_reg: 0,
-            inverted: false,
             crc,
-            collecting: None,
+            candidates: Vec::new(),
         }
     }
 
@@ -359,23 +363,27 @@ impl Il2pDecoder {
     /// Feed one bit (MSB first). Returns a decoded frame when a complete
     /// IL2P packet is received and all RS blocks decode successfully.
     pub fn push_bit(&mut self, raw_bit: bool) -> Result<Option<Il2pFrame>, Il2pError> {
-        let Some((mut octets, section)) = self.collecting.take() else {
-            self.hunt(raw_bit);
-            return Ok(None);
-        };
-        let Some(wire) = octets.push(raw_bit ^ self.inverted) else {
-            self.collecting = Some((octets, section));
-            return Ok(None);
-        };
-        match section {
-            Section::Header => self.process_header(&wire),
-            Section::Payload {
-                header,
-                layout,
-                header_rs_corrections,
-            } => self.finish(reassemble(header, layout, &wire, header_rs_corrections)?),
-            Section::Crc(frame) => confirm(frame, &wire),
+        let crc = self.crc;
+        let mut outcome = Ok(None);
+        self.candidates
+            .retain_mut(|candidate| match candidate.push(raw_bit, crc) {
+                Ok(None) => true,
+                Ok(Some(frame)) => {
+                    outcome = Ok(Some(frame));
+                    false
+                }
+                Err(error) => {
+                    if matches!(outcome, Ok(None)) {
+                        outcome = Err(error);
+                    }
+                    false
+                }
+            });
+        if matches!(outcome, Ok(Some(_))) {
+            self.candidates.clear();
         }
+        self.hunt(raw_bit);
+        outcome
     }
 
     /// Watch for the sync word, in either polarity (some FM radios invert
@@ -386,39 +394,78 @@ impl Il2pDecoder {
         let inverted =
             ((!self.shift_reg & 0xFF_FFFF) ^ SYNC_WORD).count_ones() <= MAX_SYNC_HAMMING_DISTANCE;
         if normal || inverted {
-            self.inverted = inverted && !normal;
-            self.collecting = Some((Octets::new(HEADER_WIRE_BYTES), Section::Header));
+            self.candidates.push(Candidate {
+                inverted: inverted && !normal,
+                octets: Octets::new(HEADER_WIRE_BYTES),
+                section: Section::Header,
+            });
+        }
+    }
+}
+
+impl Candidate {
+    fn push(&mut self, raw_bit: bool, crc: TrailingCrc) -> Result<Option<Il2pFrame>, Il2pError> {
+        let Some(wire) = self.octets.push(raw_bit ^ self.inverted) else {
+            return Ok(None);
+        };
+        match std::mem::replace(&mut self.section, Section::Header) {
+            Section::Header => self.process_header(&wire, crc),
+            Section::Payload {
+                header,
+                layout,
+                header_rs_corrections,
+            } => self.finish(
+                reassemble(header, layout, &wire, header_rs_corrections)?,
+                crc,
+            ),
+            Section::Crc(frame) => confirm(frame, &wire),
         }
     }
 
+    fn collect(&mut self, count: usize, section: Section) {
+        self.octets = Octets::new(count);
+        self.section = section;
+    }
+
     /// RS-decode the header, extract payload info, and collect what follows.
-    fn process_header(&mut self, wire: &[u8]) -> Result<Option<Il2pFrame>, Il2pError> {
+    fn process_header(
+        &mut self,
+        wire: &[u8],
+        crc: TrailingCrc,
+    ) -> Result<Option<Il2pFrame>, Il2pError> {
         let rs = RsCodec::new(HEADER_NROOTS, 0, 1);
         let mut data = [0u8; HEADER_DATA_BYTES];
         let header_rs_corrections =
             correct(&rs, wire, &mut data).ok_or(Il2pError::HeaderRsFailed)?;
-        let header = header::parse(&data, self.crc)?;
+        let header = header::parse(&data, crc)?;
         let Some(layout) = BlockLayout::compute(header.payload_byte_count) else {
-            return self.finish(Il2pFrame {
-                data: Bytes::from(header.prefix()),
-                rs_corrections: header_rs_corrections,
-            });
+            return self.finish(
+                Il2pFrame {
+                    data: Bytes::from(header.prefix()),
+                    rs_corrections: header_rs_corrections,
+                },
+                crc,
+            );
         };
         let section = Section::Payload {
             header,
             layout,
             header_rs_corrections,
         };
-        self.collecting = Some((Octets::new(layout.total_wire_bytes()), section));
+        self.collect(layout.total_wire_bytes(), section);
         Ok(None)
     }
 
     /// Emit a reassembled frame, or first collect its trailing CRC.
-    fn finish(&mut self, frame: Il2pFrame) -> Result<Option<Il2pFrame>, Il2pError> {
-        match self.crc {
+    fn finish(
+        &mut self,
+        frame: Il2pFrame,
+        crc: TrailingCrc,
+    ) -> Result<Option<Il2pFrame>, Il2pError> {
+        match crc {
             TrailingCrc::Absent => Ok(Some(frame)),
             TrailingCrc::Present => {
-                self.collecting = Some((Octets::new(hamming::WIRE_BYTES), Section::Crc(frame)));
+                self.collect(hamming::WIRE_BYTES, Section::Crc(frame));
                 Ok(None)
             }
         }
@@ -484,7 +531,13 @@ mod tests {
         // After feeding 24 bits, the decoder should have transitioned
         // to CollectHeader state.
         assert!(
-            matches!(decoder.collecting, Some((_, Section::Header))),
+            matches!(
+                decoder.candidates.as_slice(),
+                [Candidate {
+                    section: Section::Header,
+                    ..
+                }]
+            ),
             "expected CollectHeader state after sync word"
         );
     }
@@ -506,7 +559,13 @@ mod tests {
             }
 
             assert!(
-                matches!(decoder.collecting, Some((_, Section::Header))),
+                matches!(
+                    decoder.candidates.as_slice(),
+                    [Candidate {
+                        section: Section::Header,
+                        ..
+                    }]
+                ),
                 "failed to detect sync word with bit {flip_pos} flipped"
             );
         }
@@ -528,7 +587,7 @@ mod tests {
         }
 
         assert!(
-            decoder.collecting.is_none(),
+            decoder.candidates.is_empty(),
             "should reject sync word with 2-bit error"
         );
     }
