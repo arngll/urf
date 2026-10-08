@@ -9,6 +9,8 @@
 //!
 //! Fields are `pub` to allow disjoint borrowing in `tokio::select!` blocks.
 
+use std::ops::ControlFlow;
+
 use bytes::{Buf, BytesMut};
 use futures_util::StreamExt;
 use futures_util::sink::SinkExt;
@@ -60,20 +62,32 @@ impl tokio_util::codec::Decoder for Decode {
             let Some(&command) = buf.get(1) else {
                 return Ok(None);
             };
-            match command {
-                IAC => {
-                    buf.advance(2);
-                    return Ok(Some(TelnetEvent::Character(IAC)));
-                }
-                WILL => return Ok(negotiation(buf, TelnetEvent::Will)),
-                WONT => return Ok(negotiation(buf, TelnetEvent::Wont)),
-                DO => return Ok(negotiation(buf, TelnetEvent::Do)),
-                DONT => return Ok(negotiation(buf, TelnetEvent::Dont)),
-                SB => {
-                    buf.advance(2);
-                    self.skipping = true;
-                }
-                _ => buf.advance(2),
+            if let ControlFlow::Break(event) = self.command(command, buf) {
+                return Ok(event);
+            }
+        }
+    }
+}
+
+impl Decode {
+    fn command(&mut self, command: u8, buf: &mut BytesMut) -> ControlFlow<Option<TelnetEvent>> {
+        match command {
+            IAC => {
+                buf.advance(2);
+                ControlFlow::Break(Some(TelnetEvent::Character(IAC)))
+            }
+            WILL => ControlFlow::Break(negotiation(buf, TelnetEvent::Will)),
+            WONT => ControlFlow::Break(negotiation(buf, TelnetEvent::Wont)),
+            DO => ControlFlow::Break(negotiation(buf, TelnetEvent::Do)),
+            DONT => ControlFlow::Break(negotiation(buf, TelnetEvent::Dont)),
+            SB => {
+                buf.advance(2);
+                self.skipping = true;
+                ControlFlow::Continue(())
+            }
+            _ => {
+                buf.advance(2);
+                ControlFlow::Continue(())
             }
         }
     }
@@ -146,21 +160,33 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
     /// `WILL` during [`negotiate`](Self::negotiate)), updates echo state
     /// on `DONT ECHO`, and rejects any unsolicited option requests.
     pub(crate) async fn answer(&mut self, event: &TelnetEvent) -> Result<(), Error> {
-        match event {
-            TelnetEvent::Do(TelnetOption::Echo) => self.echo = true,
-            TelnetEvent::Dont(TelnetOption::Echo) => self.echo = false,
-            TelnetEvent::Do(TelnetOption::SuppressGoAhead) => {}
-            TelnetEvent::Do(TelnetOption::Binary) | TelnetEvent::Will(TelnetOption::Binary)
-                if self.binary => {}
-            TelnetEvent::Do(opt) => {
-                self.writer.send(TelnetEvent::Wont(*opt)).await?;
-            }
-            TelnetEvent::Will(opt) => {
-                self.writer.send(TelnetEvent::Dont(*opt)).await?;
-            }
-            _ => {}
-        }
+        let Some(refusal) = self.reply(event) else {
+            return Ok(());
+        };
+        self.writer.send(refusal).await?;
         Ok(())
+    }
+
+    fn reply(&mut self, event: &TelnetEvent) -> Option<TelnetEvent> {
+        match event {
+            TelnetEvent::Do(TelnetOption::Echo) => {
+                self.echo = true;
+                None
+            }
+            TelnetEvent::Dont(TelnetOption::Echo) => {
+                self.echo = false;
+                None
+            }
+            TelnetEvent::Do(TelnetOption::SuppressGoAhead) => None,
+            TelnetEvent::Do(TelnetOption::Binary) | TelnetEvent::Will(TelnetOption::Binary)
+                if self.binary =>
+            {
+                None
+            }
+            TelnetEvent::Do(opt) => Some(TelnetEvent::Wont(*opt)),
+            TelnetEvent::Will(opt) => Some(TelnetEvent::Dont(*opt)),
+            _ => None,
+        }
     }
 
     pub(crate) async fn set_binary(&mut self, binary: bool) -> Result<(), Error> {
