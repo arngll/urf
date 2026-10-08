@@ -14,7 +14,8 @@ use super::{BAUD_RATE, MARK_FREQ, SPACE_FREQ};
 pub struct Afsk1200Tx {
     sample_rate: f32,
     /// Samples per bit period.
-    samples_per_bit: f32,
+    samples_per_bit: f64,
+    bit_end: f64,
     /// Current oscillator phase (radians), maintained across calls.
     phase: f32,
     /// NRZI encoder state, maintained across calls.
@@ -26,7 +27,8 @@ impl Afsk1200Tx {
     pub fn new(sample_rate: f32) -> Self {
         Self {
             sample_rate,
-            samples_per_bit: sample_rate / BAUD_RATE,
+            samples_per_bit: f64::from(sample_rate / BAUD_RATE),
+            bit_end: 0.0,
             phase: 0.0,
             nrzi: NrziEncoder::new(),
         }
@@ -38,26 +40,8 @@ impl Afsk1200Tx {
     /// continuous-phase sine wave at the mark or space frequency.
     /// Phase continuity is maintained across calls.
     pub fn encode_bits(&mut self, bits: &[bool]) -> Vec<f32> {
-        let total_samples = (bits.len() as f32 * self.samples_per_bit).ceil() as usize;
-        let mut output = Vec::with_capacity(total_samples);
-
-        for &bit in bits {
-            let symbol = self.nrzi.encode(bit);
-            let freq = if symbol { MARK_FREQ } else { SPACE_FREQ };
-            let phase_inc = 2.0 * PI * freq / self.sample_rate;
-
-            let num_samples = self.samples_per_bit.round() as usize;
-            for _ in 0..num_samples {
-                output.push(self.phase.sin());
-                self.phase += phase_inc;
-                // Keep phase in [0, 2*PI) to avoid floating-point drift.
-                if self.phase >= 2.0 * PI {
-                    self.phase -= 2.0 * PI;
-                }
-            }
-        }
-
-        output
+        let symbols: Vec<bool> = bits.iter().map(|&bit| self.nrzi.encode(bit)).collect();
+        self.encode_symbols(&symbols)
     }
 
     /// Encode pre-NRZI symbols directly into audio samples.
@@ -66,17 +50,20 @@ impl Afsk1200Tx {
     /// stream that should be transmitted as-is). `true` = mark (1200 Hz),
     /// `false` = space (2200 Hz). Phase continuity is maintained.
     pub fn encode_symbols(&mut self, symbols: &[bool]) -> Vec<f32> {
-        let total_samples = (symbols.len() as f32 * self.samples_per_bit).ceil() as usize;
+        let total_samples = (symbols.len() as f64 * self.samples_per_bit).ceil() as usize;
         let mut output = Vec::with_capacity(total_samples);
 
         for &symbol in symbols {
             let freq = if symbol { MARK_FREQ } else { SPACE_FREQ };
             let phase_inc = 2.0 * PI * freq / self.sample_rate;
 
-            let num_samples = self.samples_per_bit.round() as usize;
+            let start = self.bit_end.round();
+            self.bit_end += self.samples_per_bit;
+            let num_samples = (self.bit_end.round() - start) as usize;
             for _ in 0..num_samples {
                 output.push(self.phase.sin());
                 self.phase += phase_inc;
+                // Keep phase in [0, 2*PI) to avoid floating-point drift.
                 if self.phase >= 2.0 * PI {
                     self.phase -= 2.0 * PI;
                 }
