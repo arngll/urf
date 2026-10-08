@@ -490,7 +490,7 @@ pub fn process_byte(
         // Tab — advance to next 8-column stop.
         0x09 => {
             let col = visual_width(buf, charset);
-            let next_stop = (col / TAB_STOP + 1) * TAB_STOP;
+            let next_stop = next_tab_stop(col);
             buf.push(b'\t');
             echo.extend(std::iter::repeat_n(b' ', next_stop - col));
         }
@@ -558,29 +558,19 @@ fn extract_line(buf: &mut Vec<u8>) -> Option<Vec<u8>> {
 /// Invalid UTF-8 sequences and control characters count as 1 column each,
 /// matching the replacement-character behavior of most terminals.
 fn visual_width(buf: &[u8], charset: Charset) -> usize {
-    let mut col = 0;
     match std::str::from_utf8(buf).ok().filter(|_| charset == Charset::Utf8) {
-        Some(s) => {
-            for ch in s.chars() {
-                if ch == '\t' {
-                    col = (col / TAB_STOP + 1) * TAB_STOP;
-                } else {
-                    col += ch.width().unwrap_or(1);
-                }
-            }
-        }
+        Some(s) => s.chars().fold(0, |col, ch| advance(col, ch == '\t', ch.width().unwrap_or(1))),
         // Non-UTF-8 input (rare in packet radio): fall back to byte counting.
-        None => {
-            for &b in buf {
-                if b == b'\t' {
-                    col = (col / TAB_STOP + 1) * TAB_STOP;
-                } else {
-                    col += 1;
-                }
-            }
-        }
+        None => buf.iter().fold(0, |col, &b| advance(col, b == b'\t', 1)),
     }
-    col
+}
+
+fn advance(col: usize, tab: bool, width: usize) -> usize {
+    if tab { next_tab_stop(col) } else { col + width }
+}
+
+fn next_tab_stop(col: usize) -> usize {
+    (col / TAB_STOP + 1) * TAB_STOP
 }
 
 /// Append `n` backspace-space-backspace erase sequences.
