@@ -1015,44 +1015,25 @@ mod tests {
     }
 
     #[test]
-    fn a_configured_alias_is_digipeated_onto_the_cross_ports() {
+    fn a_frame_heard_through_an_alias_is_not_sent_again_by_aprsd() {
         let station = crate::config::AprsConfig {
             id: "N7LEM-9".into(),
-            ports: vec!["vhf".into(), "uhf".into()],
-            digipeat: crate::config::AprsDigipeat {
-                alias: vec![urf::types::station::Id::parse("RELAY").unwrap()],
-                cross: vec![crate::config::AprsCross {
-                    from: "vhf".into(),
-                    to: vec!["vhf".into(), "uhf".into()],
-                }],
-                ..crate::config::AprsDigipeat::default()
-            },
+            ports: vec!["vhf".into()],
             ..crate::config::AprsConfig::default()
         };
         let mut engine = Engine::for_service(&station, &[]);
-        let sent_on = |actions: Vec<Action>| -> Vec<String> {
-            actions
+        let info = b"!4200.00N/07200.00W#";
+        for (from, via) in [("W1AW", "WIDE2-2"), ("W2XX", "WIDE1-1"), ("W3XX", "N7LEM-9")] {
+            let sent: Vec<String> = engine
+                .process_rf_frame(from, "APRS", &[via.into()], info, "vhf", 1000)
                 .into_iter()
                 .filter_map(|a| match a {
                     Action::TransmitRf { port, .. } => Some(port),
                     _ => None,
                 })
-                .collect()
-        };
-        let info = b"!4200.00N/07200.00W#";
-        assert_eq!(
-            sent_on(engine.process_rf_frame("W1AW", "APRS", &["RELAY".into()], info, "vhf", 1000)),
-            ["vhf", "uhf"]
-        );
-        assert_eq!(
-            sent_on(engine.process_rf_frame("W2XX", "APRS", &["relay".into()], info, "uhf", 1000)),
-            ["uhf"],
-            "a port with no cross entry digipeats onto itself"
-        );
-        assert_eq!(
-            sent_on(engine.process_rf_frame("W3XX", "APRS", &["OTHER".into()], info, "vhf", 1000)),
-            Vec::<String>::new()
-        );
+                .collect();
+            assert_eq!(sent, Vec::<String>::new(), "{via}");
+        }
     }
 
     const T: u64 = 1_800_000_000;

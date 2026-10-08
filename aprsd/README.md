@@ -56,12 +56,6 @@ aprs {
         comment "Hamfest, Saturday"
         interval "10m"
     }
-    digipeat {
-        alias "RELAY" "N7LEM-1"
-        cross "vhf" "vhf" "uhf"
-        trace "WIDE" hops=7
-        flood "TEMP" hops=2
-    }
 }
 ```
 

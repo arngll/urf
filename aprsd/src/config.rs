@@ -105,77 +105,14 @@ mod tests {
         .map(|daemon| daemon.aprs)
     }
 
-    fn id(text: &str) -> urf::types::station::Id {
-        urf::types::station::Id::parse(text).unwrap()
-    }
-
     #[test]
-    fn digipeat_aliases_and_cross_ports_are_configured() {
-        let a = aprs(
-            r#"digipeat {
-                alias "relay" "N7LEM-1"
-                alias "WIDE"
-                cross "vhf" "vhf" "uhf"
-                cross "uhf" "vhf"
-                trace "wide" hops=7
-            }"#,
-        )
-        .unwrap();
+    fn a_digipeat_block_is_refused_as_packetds() {
+        let refused = aprs(r#"digipeat { trace "WIDE" hops=7 }"#);
+        assert_eq!(refused, Err(ConfigError::Digipeat));
         assert_eq!(
-            a.digipeat,
-            AprsDigipeat {
-                alias: vec![id("RELAY"), id("N7LEM-1"), id("WIDE")],
-                cross: vec![
-                    AprsCross { from: "vhf".into(), to: vec!["vhf".into(), "uhf".into()] },
-                    AprsCross { from: "uhf".into(), to: vec!["vhf".into()] },
-                ],
-                trace: vec![AprsPathAlias { call: "WIDE".into(), hops: 7 }],
-                flood: vec![],
-            }
-        );
-    }
-
-    #[test]
-    fn a_bad_digipeat_alias_or_cross_entry_is_refused() {
-        assert_eq!(
-            aprs(r#"digipeat { alias "TOOLONG1" }"#),
-            Err(ConfigError::Invalid {
-                key: "digipeat alias".into(),
-                value: "TOOLONG1".into(),
-                reason: "expected a callsign such as RELAY or N7LEM-1".into(),
-            })
-        );
-        assert_eq!(
-            aprs(r#"digipeat { alias "RELAY-16" }"#),
-            Err(ConfigError::Invalid {
-                key: "digipeat alias".into(),
-                value: "RELAY-16".into(),
-                reason: "expected a callsign such as RELAY or N7LEM-1".into(),
-            })
-        );
-        assert_eq!(
-            aprs(r#"digipeat { alias }"#),
-            Err(ConfigError::Invalid {
-                key: "digipeat alias".into(),
-                value: "".into(),
-                reason: "expected one or more callsigns".into(),
-            })
-        );
-        assert_eq!(
-            aprs(r#"digipeat { cross "vhf" }"#),
-            Err(ConfigError::Invalid {
-                key: "digipeat cross".into(),
-                value: "vhf".into(),
-                reason: "expected the port heard on and the ports to digipeat onto".into(),
-            })
-        );
-        assert_eq!(
-            aprs(r#"digipeat { cross "vhf" "uhf"; cross "vhf" "hf" }"#),
-            Err(ConfigError::Invalid {
-                key: "digipeat cross".into(),
-                value: "vhf".into(),
-                reason: "a port has one cross entry".into(),
-            })
+            refused.unwrap_err().to_string(),
+            "aprs.digipeat: digipeating is packetd's; name the aliases on its port with \
+             digipeat-trace and digipeat-flood"
         );
     }
 
@@ -397,15 +334,8 @@ mod tests {
         let example = readme.split("```kdl\n").nth(1).and_then(|r| r.split("```").next()).unwrap();
         let aprs = Daemon::parse(example).unwrap().aprs;
         assert_eq!(
-            (
-                aprs.id.as_str(),
-                aprs.digipeat.alias.len(),
-                aprs.digipeat.cross.len(),
-                aprs.objects.len(),
-                aprs.weather.is_some(),
-                aprs.gps.is_some(),
-            ),
-            ("N7LEM-9", 2, 1, 1, true, true)
+            (aprs.id.as_str(), aprs.objects.len(), aprs.weather.is_some(), aprs.gps.is_some()),
+            ("N7LEM-9", 1, true, true)
         );
     }
 
@@ -593,6 +523,11 @@ pub enum ConfigError {
     Missing(String),
     #[error("{key} = {value:?}: {reason}")]
     Invalid { key: String, value: String, reason: String },
+    #[error(
+        "aprs.digipeat: digipeating is packetd's; name the aliases on its port with \
+         digipeat-trace and digipeat-flood"
+    )]
+    Digipeat,
 }
 
 impl From<urf::kdl::Invalid> for ConfigError {
