@@ -53,6 +53,13 @@ fn xid_response(ctx: &LinkContext) -> Frame {
     frame
 }
 
+fn sent_alone(effects: &Effects) -> &Frame {
+    let [ref frame] = effects.transmit[..] else {
+        panic!("expected Send");
+    };
+    frame
+}
+
 fn ua_response() -> Frame {
     inbound_response(UnnumberedKind::Ua, Final::Final)
 }
@@ -61,19 +68,14 @@ fn disc_command() -> Frame {
     inbound_command(UnnumberedKind::Disc)
 }
 
-#[test]
-fn lifecycle_connect_send_disconnect() {
-    let mut ctx = test_ctx();
-
+fn negotiated_to_sabme(ctx: &mut LinkContext) -> Link {
     // 1. Start disconnected.
     let link = Link::Disconnected(Disconnected);
 
     // 2. Connect request → XidSent: negotiation comes first.
-    let (link, effects) = link.handle(&mut ctx, Event::ConnectRequest);
+    let (link, effects) = link.handle(ctx, Event::ConnectRequest);
     assert!(matches!(link, Link::XidSent(_)));
-    let [ref frame] = effects.transmit[..] else {
-        panic!("expected Send");
-    };
+    let frame = sent_alone(&effects);
     assert_eq!(
         frame.control,
         ControlField::U {
@@ -83,12 +85,10 @@ fn lifecycle_connect_send_disconnect() {
     );
 
     // 2a. The answer says modulo 128, so the SABME follows it.
-    let answer = xid_response(&ctx);
-    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(answer));
+    let answer = xid_response(ctx);
+    let (link, effects) = link.handle(ctx, Event::FrameReceived(answer));
     assert!(matches!(link, Link::SabmeSent(_)));
-    let [ref frame] = effects.transmit[..] else {
-        panic!("expected Send");
-    };
+    let frame = sent_alone(&effects);
     assert_eq!(
         frame.control,
         ControlField::U {
@@ -97,6 +97,14 @@ fn lifecycle_connect_send_disconnect() {
         }
     );
     assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()));
+    link
+}
+
+#[test]
+fn lifecycle_connect_send_disconnect() {
+    let mut ctx = test_ctx();
+
+    let link = negotiated_to_sabme(&mut ctx);
 
     // 3. UA received → Connected, and the link is up: there is
     // nothing left to ask, the negotiation being over.
@@ -111,9 +119,7 @@ fn lifecycle_connect_send_disconnect() {
         Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"hello")),
     );
     assert!(matches!(link, Link::Connected(_)));
-    let frames = effects.transmit;
-    assert_eq!(frames.len(), 1);
-    let frame = &frames[0];
+    let frame = sent_alone(&effects);
     assert!(matches!(
         frame.control,
         ControlField::I {
@@ -125,9 +131,7 @@ fn lifecycle_connect_send_disconnect() {
     // 5. DISC received → Disconnected, UA sent.
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(disc_command()));
     assert!(matches!(link, Link::Disconnected(_)));
-    let [ref frame] = effects.transmit[..] else {
-        panic!("expected Send");
-    };
+    let frame = sent_alone(&effects);
     assert_eq!(
         frame.control,
         ControlField::U {
@@ -390,15 +394,7 @@ fn a_peers_xid_on_a_link_that_is_up_leaves_the_sequence_numbers_alone() {
     // received.
     let mut ctx = test_ctx();
     let link = connected_link(&mut ctx);
-    let i_frame = Frame::command_i(
-        local_id(),
-        remote_id(),
-        Seq::zero(Modulus::Mod8),
-        Seq::zero(Modulus::Mod8),
-        Poll::NoPoll,
-        super::super::Pid::NoLayer3,
-        Bytes::from_static(b"one"),
-    );
+    let i_frame = inbound_i(0, 0, b"one");
     let (mut link, _effects) = link.handle(&mut ctx, Event::FrameReceived(i_frame));
     let Link::Connected(ref mut connected) = link else {
         panic!("expected Connected, got {link}");
@@ -432,6 +428,18 @@ fn a_peers_xid_on_a_link_that_is_up_leaves_the_sequence_numbers_alone() {
 // --- The frame lifetime guard (ukza-ekp) ---
 
 /// A peer's RR acknowledging up to `nr`.
+fn inbound_i(ns: u8, nr: u8, data: &'static [u8]) -> Frame {
+    Frame::command_i(
+        local_id(),
+        remote_id(),
+        Seq::new(ns, Modulus::Mod8).unwrap(),
+        Seq::new(nr, Modulus::Mod8).unwrap(),
+        Poll::NoPoll,
+        super::super::Pid::NoLayer3,
+        Bytes::from(data),
+    )
+}
+
 fn rr(nr: u8) -> Frame {
     Frame::response_s(
         local_id(),
@@ -738,15 +746,7 @@ fn a_copy_of_the_sabm_is_answered_again_after_an_xid_on_the_new_link() {
 
     // A frame each way, so that a reset would show in V(S) and V(R).
     let (link, _) = send(link, &mut ctx);
-    let reply = Frame::command_i(
-        local_id(),
-        remote_id(),
-        Seq::zero(Modulus::Mod8),
-        Seq::new(1, Modulus::Mod8).unwrap(),
-        Poll::NoPoll,
-        super::super::Pid::NoLayer3,
-        Bytes::from_static(b"data"),
-    );
+    let reply = inbound_i(0, 1, b"data");
     let (link, _) = link.handle(&mut ctx, Event::FrameReceived(reply));
 
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(sabm_command()));
@@ -837,9 +837,7 @@ fn a_t1_with_the_sabme_out_asks_again() {
     // T1 expired with retries remaining → the SABME again.
     let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
     assert!(matches!(link, Link::SabmeSent(_)));
-    let [ref frame] = effects.transmit[..] else {
-        panic!("expected Send");
-    };
+    let frame = sent_alone(&effects);
     // Retransmits the SABME.
     assert!(matches!(
         frame.control,
@@ -865,9 +863,7 @@ fn awaiting_release_t1_expired_retry() {
     // T1 expired → retry, stays in AwaitingRelease.
     let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
     assert!(matches!(link, Link::AwaitingRelease(_)));
-    let [ref frame] = effects.transmit[..] else {
-        panic!("expected Send");
-    };
+    let frame = sent_alone(&effects);
     assert_eq!(
         frame.control,
         ControlField::U {
@@ -889,9 +885,7 @@ fn connected_t1_expired_enters_timer_recovery() {
     let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
     assert!(matches!(link, Link::TimerRecovery(_)));
     // Enquiry RR P=1 sent.
-    let [ref frame] = effects.transmit[..] else {
-        panic!("expected Send");
-    };
+    let frame = sent_alone(&effects);
     assert!(matches!(
         frame.control,
         ControlField::S {
@@ -961,15 +955,7 @@ fn connected_t2_expired_sends_rr_when_ack_pending() {
     let link = connected_link(&mut ctx);
 
     // Receive an I-frame to set ack_pending = true.
-    let i_frame = Frame::command_i(
-        station::Id::try_from("NJ7P").unwrap(),
-        station::Id::try_from("N7LEM").unwrap(),
-        super::super::Seq::zero(super::super::Modulus::Mod8),
-        super::super::Seq::zero(super::super::Modulus::Mod8),
-        Poll::NoPoll,
-        super::super::Pid::NoLayer3,
-        Bytes::from_static(b"data"),
-    );
+    let i_frame = inbound_i(0, 0, b"data");
     let (mut link, _effects) = link.handle(&mut ctx, Event::FrameReceived(i_frame));
     // Taken by the session is what makes it acknowledged.
     let Link::Connected(ref mut connected) = link else {
@@ -1107,9 +1093,7 @@ fn connected_disc_received_disconnects() {
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(disc_command()));
     assert!(matches!(link, Link::Disconnected(_)));
     // UA sent.
-    let [ref frame] = effects.transmit[..] else {
-        panic!("expected Send");
-    };
+    let frame = sent_alone(&effects);
     assert_eq!(
         frame.control,
         ControlField::U {
@@ -1211,15 +1195,7 @@ fn stray_rnr_and_rej_commands_are_answered_dm_too() {
 
 #[test]
 fn a_stray_i_frame_is_answered_dm_with_f_copied_from_p() {
-    let i_frame = Frame::command_i(
-        local_id(),
-        remote_id(),
-        Seq::zero(Modulus::Mod8),
-        Seq::zero(Modulus::Mod8),
-        Poll::NoPoll,
-        super::super::Pid::NoLayer3,
-        Bytes::from_static(b"lost"),
-    );
+    let i_frame = inbound_i(0, 0, b"lost");
     let effects = stray(i_frame);
     assert_eq!(effects.transmit, dm_with(Final::NotFinal));
     assert!(
@@ -1249,15 +1225,7 @@ fn unhandled_frame_while_a_sabme_is_out_is_noop() {
     assert!(matches!(link, Link::SabmeSent(_)));
 
     // An I-frame with no link → catch-all no-op.
-    let i_frame = Frame::command_i(
-        station::Id::try_from("NJ7P").unwrap(),
-        station::Id::try_from("N7LEM").unwrap(),
-        super::super::Seq::zero(super::super::Modulus::Mod8),
-        super::super::Seq::zero(super::super::Modulus::Mod8),
-        Poll::NoPoll,
-        super::super::Pid::NoLayer3,
-        Bytes::from_static(b"stray"),
-    );
+    let i_frame = inbound_i(0, 0, b"stray");
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(i_frame));
     assert!(matches!(link, Link::SabmeSent(_)));
     assert_eq!(effects, Effects::EMPTY);
@@ -1697,9 +1665,7 @@ fn disconnected_disc_received_sends_dm() {
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(disc_command()));
     assert!(matches!(link, Link::Disconnected(_)));
     // DM response sent.
-    let [ref frame] = effects.transmit[..] else {
-        panic!("expected Send");
-    };
+    let frame = sent_alone(&effects);
     assert_eq!(
         frame.control,
         ControlField::U {
@@ -1740,9 +1706,7 @@ fn disconnected_ui_with_poll_sends_dm_response() {
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frame));
     assert!(matches!(link, Link::Disconnected(_)));
     // P=1 → DM response sent.
-    let [ref frame] = effects.transmit[..] else {
-        panic!("expected Send");
-    };
+    let frame = sent_alone(&effects);
     assert_eq!(
         frame.control,
         ControlField::U {
@@ -1769,9 +1733,7 @@ fn awaiting_connection_dm_mod8_disconnects() {
     let (link, effects) = refused_and_waited(&mut ctx, link, UnnumberedKind::Dm);
     assert!(matches!(link, Link::SabmSent(_)));
     // SABM fallback command sent.
-    let [ref frame] = effects.transmit[..] else {
-        panic!("expected Send");
-    };
+    let frame = sent_alone(&effects);
     assert_eq!(
         frame.control,
         ControlField::U {
@@ -1888,15 +1850,7 @@ fn awaiting_release_unhandled_frame_is_noop() {
     let link = awaiting_release_link(&mut ctx);
 
     // An I-frame that does not poll gets no answer → stays, empty effects.
-    let i_frame = Frame::command_i(
-        station::Id::try_from("NJ7P").unwrap(),
-        station::Id::try_from("N7LEM").unwrap(),
-        super::super::Seq::zero(super::super::Modulus::Mod8),
-        super::super::Seq::zero(super::super::Modulus::Mod8),
-        Poll::NoPoll,
-        super::super::Pid::NoLayer3,
-        Bytes::from_static(b"stray"),
-    );
+    let i_frame = inbound_i(0, 0, b"stray");
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(i_frame));
     assert!(matches!(link, Link::AwaitingRelease(_)));
     assert_eq!(effects, Effects::EMPTY);
@@ -2042,15 +1996,7 @@ fn timer_recovery_i_frame_received() {
     let link = timer_recovery_link(&mut ctx);
 
     // I-frame during recovery → processed, stays in TimerRecovery.
-    let i_frame = Frame::command_i(
-        station::Id::try_from("NJ7P").unwrap(),
-        station::Id::try_from("N7LEM").unwrap(),
-        super::super::Seq::zero(super::super::Modulus::Mod8),
-        super::super::Seq::zero(super::super::Modulus::Mod8),
-        Poll::NoPoll,
-        super::super::Pid::NoLayer3,
-        Bytes::from_static(b"recovery-data"),
-    );
+    let i_frame = inbound_i(0, 0, b"recovery-data");
     let (mut link, _effects) = link.handle(&mut ctx, Event::FrameReceived(i_frame));
     assert!(matches!(link, Link::TimerRecovery(_)));
     // Data is in the receive window, where the session reads it.
@@ -2132,9 +2078,7 @@ fn a_disconnect_request_while_recovering_sends_disc_as_from_connected() {
     let link = timer_recovery_link(&mut ctx);
     let (link, effects) = link.handle(&mut ctx, Event::DisconnectRequest);
     assert!(matches!(link, Link::AwaitingRelease(_)));
-    let [ref frame] = effects.transmit[..] else {
-        panic!("expected Send");
-    };
+    let frame = sent_alone(&effects);
     assert_eq!(
         frame.control,
         ControlField::U {
@@ -2178,9 +2122,7 @@ fn timer_recovery_disc_received_disconnects() {
 
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(disc_command()));
     assert!(matches!(link, Link::Disconnected(_)));
-    let [ref frame] = effects.transmit[..] else {
-        panic!("expected Send");
-    };
+    let frame = sent_alone(&effects);
     assert_eq!(
         frame.control,
         ControlField::U {
@@ -2234,9 +2176,7 @@ fn timer_recovery_t1_expired_retry() {
     // T1 expired with retries remaining → stays in TimerRecovery.
     let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
     assert!(matches!(link, Link::TimerRecovery(_)));
-    let [ref frame] = effects.transmit[..] else {
-        panic!("expected Send");
-    };
+    let frame = sent_alone(&effects);
     assert!(matches!(
         frame.control,
         ControlField::S {
@@ -2793,15 +2733,7 @@ fn a_peers_disc_does_not_drop_what_it_sent_first() {
     // session has read loses what it sent (ukza-6tc.6).
     let mut ctx = test_ctx();
     let link = connected_link(&mut ctx);
-    let i_frame = Frame::command_i(
-        local_id(),
-        remote_id(),
-        Seq::zero(Modulus::Mod8),
-        Seq::zero(Modulus::Mod8),
-        Poll::NoPoll,
-        super::super::Pid::NoLayer3,
-        Bytes::from_static(b"the last thing said"),
-    );
+    let i_frame = inbound_i(0, 0, b"the last thing said");
     // Received, and not taken by the session.
     let (link, _) = link.handle(&mut ctx, Event::FrameReceived(i_frame));
 
@@ -2967,15 +2899,7 @@ fn a_recovering_link_hands_a_piece_back() {
 
 /// The peer's first I frame on a link at modulus 8.
 fn first_i_frame() -> Frame {
-    Frame::command_i(
-        local_id(),
-        remote_id(),
-        Seq::zero(Modulus::Mod8),
-        Seq::zero(Modulus::Mod8),
-        Poll::NoPoll,
-        super::super::Pid::NoLayer3,
-        Bytes::from_static(b"data"),
-    )
+    inbound_i(0, 0, b"data")
 }
 
 /// A link that answered the peer's SABM and has sent a frame of its
@@ -3915,15 +3839,7 @@ fn a_link_reset_by_the_peer_hands_out_what_the_peer_sent_first() {
 fn an_nr_outside_the_window_is_reported_and_dropped_and_the_link_stays_up() {
     let mut ctx = test_ctx();
     let link = connected_link(&mut ctx);
-    let stale_i = Frame::command_i(
-        local_id(),
-        remote_id(),
-        Seq::zero(Modulus::Mod8),
-        Seq::new(3, Modulus::Mod8).unwrap(),
-        Poll::NoPoll,
-        super::super::Pid::NoLayer3,
-        Bytes::from_static(b"late"),
-    );
+    let stale_i = inbound_i(0, 3, b"late");
     let error_j = Effects {
         indications: vec![Indication::Error {
             code: super::super::state::ErrorCode::J,
