@@ -696,22 +696,24 @@ fn do_expire_bids(
     now: Timestamp,
 ) -> Result<usize, StoreError> {
     let cutoff = now - max_age;
-    let expired = {
-        let mut stmt = conn.prepare("SELECT bid, created FROM msg_bids")?;
-        let rows = stmt.query_map([], |row| {
-            let created: String = row.get(1)?;
-            Ok((row.get::<_, String>(0)?, parse_db_timestamp(&created)?))
-        })?;
-        rows.filter_map(|row| match row {
-            Ok((bid, created)) => (created < cutoff).then_some(Ok(bid)),
-            Err(e) => Some(Err(e)),
-        })
-        .collect::<Result<Vec<_>, _>>()?
-    };
+    let expired: Vec<String> = bids_created(conn)?
+        .into_iter()
+        .filter(|(_, created)| *created < cutoff)
+        .map(|(bid, _)| bid)
+        .collect();
     for bid in &expired {
         conn.execute("DELETE FROM msg_bids WHERE bid = ?1", params![bid])?;
     }
     Ok(expired.len())
+}
+
+fn bids_created(conn: &Connection) -> rusqlite::Result<Vec<(String, Timestamp)>> {
+    let mut stmt = conn.prepare("SELECT bid, created FROM msg_bids")?;
+    let rows = stmt.query_map([], |row| {
+        let created: String = row.get(1)?;
+        Ok((row.get::<_, String>(0)?, parse_db_timestamp(&created)?))
+    })?;
+    rows.collect()
 }
 
 fn do_run_housekeeping(
