@@ -123,8 +123,36 @@ async fn operator_terminals(
     }
 }
 
+async fn to_operator<W>(mut write: W, mut out: mpsc::Receiver<Bytes>)
+where
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    while let Some(data) = out.recv().await {
+        if write.write_all(&data).await.is_err() {
+            break;
+        }
+    }
+}
+
+async fn from_operator<R>(mut read: R, feed: mpsc::Sender<Bytes>)
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    let mut buf = [0u8; 1024];
+    loop {
+        match read.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if feed.send(Bytes::copy_from_slice(&buf[..n])).await.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
 async fn operator_session<R, W>(
-    mut read: R,
+    read: R,
     mut write: W,
     operators: Operators,
     who: station::Callsign,
@@ -133,7 +161,7 @@ async fn operator_session<R, W>(
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
     W: tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
-    let (to_terminal, mut out) = mpsc::channel::<Bytes>(QUEUE);
+    let (to_terminal, out) = mpsc::channel::<Bytes>(QUEUE);
     let to_terminal_too = to_terminal.clone();
     let Some(id) = operators.attach(who, to_terminal).await else {
         log::error!("operator {who}: no operators task to hold the terminal");
@@ -143,13 +171,7 @@ async fn operator_session<R, W>(
     log::info!("operator {who} ({id}) attached a terminal from {from}");
     let _ = write.write_all(format!("ttylinkd: {who}, waiting for a call.\r\n").as_bytes()).await;
 
-    let writing = tokio::spawn(async move {
-        while let Some(data) = out.recv().await {
-            if write.write_all(&data).await.is_err() {
-                break;
-            }
-        }
-    });
+    let writing = tokio::spawn(to_operator(write, out));
 
     let config = tty::Config {
         echo: None,
@@ -159,19 +181,7 @@ async fn operator_session<R, W>(
     };
     let (lines, typing, feed) = tty::spawn(config, ToTerminal(to_terminal_too));
     let mut typed = tty::Tty::new(lines, typing);
-    let feeding = tokio::spawn(async move {
-        let mut buf = [0u8; 1024];
-        loop {
-            match read.read(&mut buf).await {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    if feed.send(Bytes::copy_from_slice(&buf[..n])).await.is_err() {
-                        break;
-                    }
-                }
-            }
-        }
-    });
+    let feeding = tokio::spawn(from_operator(read, feed));
 
     // The terminal is held until the operator drops it; what
     // they type while no call is up is theirs to keep.
