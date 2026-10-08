@@ -229,3 +229,28 @@ fn trailing_crc_confirms_headers_corrected_outside_the_byte_count() {
     assert_eq!(received, vec![bytes(MISCORRECTED_PACKET)]);
     assert_eq!(receive_with(&wire, TrailingCrc::Absent).0.len(), 0);
 }
+
+#[test]
+fn a_sync_word_inside_a_failed_header_starts_its_own_packet() {
+    let mut wire = bytes("f15e48a5c3961e7b");
+    wire.extend(bytes(UI_FRAME_CRC));
+    let (frames, errors) = receive_with(&wire, TrailingCrc::Present);
+    let received: Vec<_> = frames.iter().map(|frame| frame.data.to_vec()).collect();
+    assert_eq!((received, errors), (vec![bytes(UI_PACKET)], 1));
+}
+
+#[test]
+fn a_packet_cut_short_does_not_swallow_the_packet_after_it() {
+    let long = il2p_encode(&[0x5a; 500], TrailingCrc::Present).unwrap();
+    let mut wire = long[..60].to_vec();
+    wire.extend(bytes(UI_FRAME_CRC));
+    wire.extend([0x55; 8]);
+    let mut decoder = Il2pDecoder::new(TrailingCrc::Present);
+    let received: Vec<Vec<u8>> = wire
+        .iter()
+        .flat_map(|byte| (0..8).rev().map(move |bit| byte & (1 << bit) != 0))
+        .filter_map(|bit| decoder.push_bit(bit).ok().flatten())
+        .map(|frame| frame.data.to_vec())
+        .collect();
+    assert_eq!(received, vec![bytes(UI_PACKET)]);
+}
