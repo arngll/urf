@@ -459,37 +459,27 @@ struct TestChannels {
     _mgmt_rx: crossbeam_channel::Receiver<switch::Command>,
 }
 
-fn test_port_channels() -> (Port, TestChannels) {
-    let (in_tx, in_rx) = crossbeam_channel::bounded(HEARD_STATIONS.get() + 16);
-    let (out_tx, out_rx) = tokio::sync::mpsc::channel(16);
+fn port_handle(
+    rx: crossbeam_channel::Receiver<crate::modem::Frame>,
+    tx: tokio::sync::mpsc::Sender<TransmitRequest>,
+) -> PortHandle {
+    PortHandle {
+        rx,
+        tx,
+        dcd_rx: crossbeam_channel::bounded(1).1,
+    }
+}
 
+fn port_on_switch(
+    config: &PortConfig,
+    handle: PortHandle,
+    mgmt_tx: crossbeam_channel::Sender<switch::Command>,
+) -> (Port, switch::Handle) {
     // Build a switch::Handle with a port transmit channel.
-    let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
     let (port_tx, port_rx) = crossbeam_channel::unbounded();
-
-    let config = PortConfig {
-        digipeat_to: None,
-        digipeat: Digipeat::On,
-        digipeat_n_n: Vec::new(),
-        name: "test".into(),
-        number: Id::num(1),
-        modem: "tw".into(),
-        channel: "test-ch".into(),
-        callsign: Some(test_id("VK3XX-1")),
-        hamaddr: None,
-        medium: Medium::Radio {
-            modulation: Modulation::Afsk1200,
-            framing: Framing::Hdlc,
-        },
-        ax25: Ax25Params::default(),
-        digipeat_aliases: vec![test_id("RELAY")],
-        netrom: crate::config::PortNetrom::default(),
-        arngll: crate::config::PortArngll::default(),
-    };
-
     let mac = Arc::new(
         Mac::from_config(
-            &config,
+            config,
             test_id("VK3XX"),
             ham("VK3XX"),
             BTreeMap::new(),
@@ -498,6 +488,7 @@ fn test_port_channels() -> (Port, TestChannels) {
         .unwrap(),
     );
 
+    // Register the Mac in the switch so route_frame can find it.
     let mut ports = BTreeMap::new();
     ports.insert(Id::num(1), Arc::clone(&mac));
     let switch = switch::Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
@@ -509,15 +500,26 @@ fn test_port_channels() -> (Port, TestChannels) {
     let port = Port::new(
         Id::num(1),
         mac,
-        &config,
-        PortHandle {
-            rx: in_rx,
-            tx: out_tx,
-            dcd_rx: crossbeam_channel::bounded(1).1,
-        },
+        config,
+        handle,
         Arc::new(AtomicBool::new(false)),
         switch_port,
     );
+    (port, switch)
+}
+
+fn test_port_channels() -> (Port, TestChannels) {
+    let (in_tx, in_rx) = crossbeam_channel::bounded(HEARD_STATIONS.get() + 16);
+    let (out_tx, out_rx) = tokio::sync::mpsc::channel(16);
+
+    let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
+
+    let config = PortConfig {
+        channel: "test-ch".into(),
+        ..test_port_config("test", Some("VK3XX-1"))
+    };
+
+    let (port, switch) = port_on_switch(&config, port_handle(in_rx, out_tx), mgmt_tx);
     (
         port,
         TestChannels {
@@ -749,66 +751,19 @@ fn run_loop_processes_frame_from_channel() {
     let (in_tx, in_rx) = crossbeam_channel::bounded(16);
     let (out_tx, _out_rx) = tokio::sync::mpsc::channel(16);
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
-    let (port_tx, port_rx) = crossbeam_channel::unbounded();
 
     let config = PortConfig {
-        digipeat_to: None,
-        digipeat: Digipeat::On,
-        digipeat_n_n: Vec::new(),
-        name: "run-test".into(),
-        number: Id::num(1),
-        modem: "tw".into(),
-        channel: "ch".into(),
-        callsign: Some(test_id("VK3XX-1")),
-        hamaddr: None,
-        medium: Medium::Radio {
-            modulation: Modulation::Afsk1200,
-            framing: Framing::Hdlc,
-        },
-        ax25: Ax25Params::default(),
         digipeat_aliases: vec![],
-        netrom: crate::config::PortNetrom::default(),
-        arngll: crate::config::PortArngll::default(),
+        ..test_port_config("run-test", Some("VK3XX-1"))
     };
 
-    let mac = Arc::new(
-        Mac::from_config(
-            &config,
-            test_id("VK3XX"),
-            ham("VK3XX"),
-            BTreeMap::new(),
-            port_tx,
-        )
-        .unwrap(),
-    );
-
-    // Register the Mac in the switch so route_frame can find it.
-    let mut ports = BTreeMap::new();
-    ports.insert(Id::num(1), Arc::clone(&mac));
-    let switch = switch::Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
+    let (mut port, switch) = port_on_switch(&config, port_handle(in_rx, out_tx), mgmt_tx);
     // The node answers only calls a listener registered for.
     let (_listener, _calls) = switch.listeners().register(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(test_id("VK3XX-1")),
         crate::listener::Ports::Every,
         std::num::NonZeroUsize::new(4).unwrap(),
-    );
-
-    let switch_port = SwitchPort {
-        switch: switch.clone(),
-        port_rx,
-    };
-    let mut port = Port::new(
-        Id::num(1),
-        mac,
-        &config,
-        PortHandle {
-            rx: in_rx,
-            tx: out_tx,
-            dcd_rx: crossbeam_channel::bounded(1).1,
-        },
-        Arc::new(AtomicBool::new(false)),
-        switch_port,
     );
 
     // Send a SABM frame via the inbound channel, then drop to trigger shutdown.
