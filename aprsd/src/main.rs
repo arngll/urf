@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! aprsd — APRS on ukza's session interface: a digipeater, an IGate,
+//! aprsd — APRS on ukza's session interface: an IGate,
 //! beacons and messaging, serving what it hears to noded.
 
 mod gps_feed;

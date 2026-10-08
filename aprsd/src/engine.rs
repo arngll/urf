@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! APRS engine — ties together station DB, dupe filter, digi, messaging, and gating.
+//! APRS engine — ties together station DB, dupe filter, messaging, and gating.
 
 use std::collections::HashMap;
 
@@ -9,7 +9,6 @@ use crate::beacon;
 use crate::config::AprsBeacon;
 use crate::config::AprsObject;
 use crate::config::Config;
-use crate::digi::{self, DigiHop, DigiResult};
 use crate::dupe::DupeFilter;
 use crate::gate;
 use crate::message_handler::{MessageAction, MessageQueue};
@@ -116,18 +115,6 @@ impl Engine {
             rx_only: a.rx_only,
             beacon: a.beacon.clone(),
             gated_path: a.igate.as_ref().map(|igate| igate.path.clone()).unwrap_or_default(),
-            digi: crate::digi::DigiConfig {
-                my_id: a.id.clone(),
-                standard_aliases: a.digipeat.alias.clone(),
-                trace_aliases: a.digipeat.trace.clone(),
-                flood_aliases: a.digipeat.flood.clone(),
-                cross_port_map: a
-                    .digipeat
-                    .cross
-                    .iter()
-                    .map(|c| (c.from.clone(), c.to.clone()))
-                    .collect(),
-            },
             max_stations: a.max_stations,
             objects: a.objects.clone(),
             position: a.position,
@@ -176,7 +163,7 @@ impl Engine {
 
     /// Process a received RF frame (raw AX.25 info field, with source call and dst).
     ///
-    /// Returns actions to dispatch (IS gating, digi retransmission, etc.).
+    /// Returns actions to dispatch (IS gating, etc.).
     pub fn process_rf_frame(
         &mut self,
         source: &str,
@@ -246,26 +233,6 @@ impl Engine {
         let info_str = String::from_utf8_lossy(info);
         if let Some(is_line) = gate::gate_rf_to_is(source, dst, path, &info_str, &self.config.id) {
             actions.push(Action::SendToIs { line: is_line });
-        }
-
-        // Digipeating
-        let digi_path: Vec<DigiHop> = path
-            .iter()
-            .map(|s| {
-                let repeated = s.ends_with('*');
-                let call = if repeated { &s[..s.len() - 1] } else { s };
-                DigiHop::new(call, repeated)
-            })
-            .collect();
-
-        if let DigiResult::Digipeat { path: new_path, ports } =
-            digi::try_aprs_digi(&self.config.digi, &digi_path, port)
-        {
-            // Build info with modified path for digipeated frame
-            for tx_port in &ports {
-                actions.push(Action::TransmitRf { port: tx_port.clone(), info: info.to_vec() });
-            }
-            let _ = new_path; // Path modification handled by caller
         }
 
         actions

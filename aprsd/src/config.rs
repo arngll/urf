@@ -2,8 +2,6 @@
 
 //! APRS configuration types.
 
-use crate::digi::DigiConfig;
-
 /// Complete APRS system configuration.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -17,8 +15,6 @@ pub struct Config {
     pub beacon: Option<AprsBeacon>,
     /// Gated path for IS→RF (e.g., ["WIDE2-1"]).
     pub gated_path: Vec<String>,
-    /// Digipeater configuration.
-    pub digi: DigiConfig,
     /// Maximum stations in the database.
     pub max_stations: usize,
     pub objects: Vec<AprsObject>,
@@ -36,7 +32,6 @@ impl Default for Config {
             rx_only: false,
             beacon: None,
             gated_path: Vec::new(),
-            digi: DigiConfig::default(),
             max_stations: 5000,
             objects: Vec::new(),
             position: None,
@@ -364,7 +359,6 @@ pub struct AprsConfig {
     pub position: Option<Position>,
     pub beacon: Option<AprsBeacon>,
     pub igate: Option<AprsIgate>,
-    pub digipeat: AprsDigipeat,
     pub objects: Vec<AprsObject>,
     pub weather: Option<AprsWeather>,
     pub gps: Option<AprsGps>,
@@ -382,7 +376,6 @@ impl Default for AprsConfig {
             position: None,
             beacon: None,
             igate: None,
-            digipeat: AprsDigipeat::default(),
             objects: Vec::new(),
             weather: None,
             gps: None,
@@ -443,27 +436,6 @@ pub struct AprsIgate {
     pub filter: String,
     /// The path for packets gated to RF.
     pub path: Vec<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct AprsDigipeat {
-    pub alias: Vec<urf::types::station::Id>,
-    pub cross: Vec<AprsCross>,
-    pub trace: Vec<AprsPathAlias>,
-    pub flood: Vec<AprsPathAlias>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AprsCross {
-    pub from: String,
-    pub to: Vec<String>,
-}
-
-/// A digipeater alias and how many hops it allows, such as WIDE 7.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AprsPathAlias {
-    pub call: String,
-    pub hops: u8,
 }
 
 /// APRS-IS authentication passcode (a 15-bit hash, 0-32767).
@@ -814,71 +786,8 @@ impl AprsConfig {
                 })
             }
         };
-        let mut digipeat = AprsDigipeat::default();
-        if let Some(d) = node(block, "digipeat").and_then(|n| n.children()) {
-            for n in d.nodes() {
-                let name = n.name().value();
-                let aliases = match name {
-                    "trace" => &mut digipeat.trace,
-                    "flood" => &mut digipeat.flood,
-                    "alias" => {
-                        let calls = strings_of(n, "digipeat alias")?;
-                        if calls.is_empty() {
-                            return Err(invalid(
-                                "digipeat alias",
-                                "",
-                                "expected one or more callsigns",
-                            ));
-                        }
-                        for call in calls {
-                            let id = urf::types::station::Id::parse(&call).map_err(|_| {
-                                invalid(
-                                    "digipeat alias",
-                                    &call,
-                                    "expected a callsign such as RELAY or N7LEM-1",
-                                )
-                            })?;
-                            digipeat.alias.push(id);
-                        }
-                        continue;
-                    }
-                    "cross" => {
-                        let mut ports = strings_of(n, "digipeat cross")?.into_iter();
-                        let from = ports.next().unwrap_or_default();
-                        let to: Vec<String> = ports.collect();
-                        if to.is_empty() {
-                            return Err(invalid(
-                                "digipeat cross",
-                                &from,
-                                "expected the port heard on and the ports to digipeat onto",
-                            ));
-                        }
-                        if digipeat.cross.iter().any(|c| c.from == from) {
-                            return Err(invalid(
-                                "digipeat cross",
-                                &from,
-                                "a port has one cross entry",
-                            ));
-                        }
-                        digipeat.cross.push(AprsCross { from, to });
-                        continue;
-                    }
-                    _ => continue,
-                };
-                let call = n
-                    .get(0)
-                    .and_then(|v| v.as_string())
-                    .ok_or_else(|| invalid(name, "", "expected an alias"))?
-                    .to_ascii_uppercase();
-                let hops = n
-                    .get("hops")
-                    .ok_or_else(|| ConfigError::Missing(format!("hops= on {name} \"{call}\"")))?;
-                let hops =
-                    hops.as_integer().and_then(|h| u8::try_from(h).ok()).ok_or_else(|| {
-                        invalid(&format!("{name} hops"), hops, "expected an integer from 0 to 255")
-                    })?;
-                aliases.push(AprsPathAlias { call, hops });
-            }
+        if node(block, "digipeat").is_some() {
+            return Err(ConfigError::Digipeat);
         }
         let max_stations = match integer(block, "max_stations")? {
             None => 5000,
@@ -895,7 +804,6 @@ impl AprsConfig {
             position,
             beacon,
             igate,
-            digipeat,
             objects: objects(block)?,
             weather: weather(block)?,
             gps: gps(block)?,

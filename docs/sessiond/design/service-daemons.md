@@ -16,7 +16,7 @@ One binary per kind of service on the ports:
 | usrv | sessions and terminals | ukza; noded |
 | noded | the applications: node, BBS, mail, HTTP | usrv; uaprsd for its APRS pages and commands |
 | ttylinkd | an operator's terminal | ukza |
-| uaprsd | the APRS engine: digipeating, IGate, beacons, messaging, the station database | ukza; APRS-IS; noded as its client |
+| uaprsd | the APRS engine: IGate, beacons, messaging, the station database | ukza; APRS-IS; noded as its client |
 | utncemud | TNC emulation: the PTYs, TNC2 command mode, later WA8DED hostmode | ukza |
 
 uaprsd and utncemud are projects of their own beside usrv, ukza and

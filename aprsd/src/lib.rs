@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! APRS: the engine that hears, digipeats, gates and beacons, sans
+//! APRS: the engine that hears, gates and beacons, sans
 //! I/O, and what a client of the daemon needs to reach it.
 //!
 //! The daemon (`src/main.rs`) runs the engine on ukza's session
@@ -10,7 +10,6 @@
 pub mod beacon;
 pub mod client;
 pub mod config;
-pub mod digi;
 pub mod dupe;
 pub mod engine;
 pub mod error;

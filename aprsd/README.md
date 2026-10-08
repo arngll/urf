@@ -2,7 +2,7 @@
 
 APRS for a station that runs [ukza](../ukza): uaprsd hears the UI
 frames the engine reports over its session interface, keeps the
-station database, digipeats, gates to and from APRS-IS, beacons, and
+station database, gates to and from APRS-IS, beacons, and
 sends and acknowledges messages.  It serves what it has heard to
 [noded](../usrv) over a small gRPC service of its own, `aprs.proto`,
 for the node's APRS pages and commands; `uaprsd::client::Client` is
@@ -66,11 +66,9 @@ engine ports it hears and sends on, every port when none are named;
 `rx_only #true` sends nothing; `max_stations` (default 5000) bounds
 the database; `position` is needed by `beacon`, unless there is a `gps`; `igate.passcode` must
 be the passcode for `id`, and without one the uplink is receive-only;
-`digipeat.trace` and `digipeat.flood` name the aliases digipeated and
-their hop limits; `digipeat.alias` names callsigns digipeated by exact
-match; `digipeat.cross` names a port and the ports what is digipeated
-from it goes out on, which leave that port out unless they name it.
-A port with no `cross` entry digipeats onto itself.  Each `object "NAME"`
+aprsd does not digipeat: packetd's ports do, by `digipeat-trace`,
+`digipeat-flood` and `digipeat-aliases`, and aprsd refuses a
+`digipeat` block.  Each `object "NAME"`
 is an APRS object the station beacons, to APRS-IS and on its ports,
 from when it starts and then every `interval` (default `"30m"`): its
 name is 1 to 9 printable characters, and it needs a `position` and a
