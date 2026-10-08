@@ -42,17 +42,20 @@ pub(crate) fn subfield<'a, E: wire::Error<'a, DecodeError>>(
 ) -> Result<(Callsign, SsidByte), E> {
     let bytes: [u8; 7] = wire::array(input)?;
     let mut call = [0u8; 6];
+    let mut len = call.len();
     for (byte_index, (slot, &raw)) in call.iter_mut().zip(&bytes).enumerate() {
         // A callsign is uppercase; a station that sends lowercase is
         // heard as the uppercase station.
         let ch = CharByte::from_bits(raw).ascii().to_ascii_uppercase();
-        if !matches!(ch, b'A'..=b'Z' | b'0'..=b'9' | b' ') {
-            let error = DecodeError::InvalidChar { byte_index, raw };
-            return Err(E::from_external_error(input, error));
+        match ch {
+            b' ' => len = len.min(byte_index),
+            b'A'..=b'Z' | b'0'..=b'9' if byte_index < len => *slot = ch,
+            _ => {
+                let error = DecodeError::InvalidChar { byte_index, raw };
+                return Err(E::from_external_error(input, error));
+            }
         }
-        *slot = if ch == b' ' { 0 } else { ch };
     }
-    let len = call.iter().position(|&b| b == 0).unwrap_or(call.len());
     let Ok(call) = Callsign::from_ascii(&call[..len]) else {
         let error = DecodeError::Callsign(callsign::Error::Empty);
         return Err(E::from_external_error(input, error));
