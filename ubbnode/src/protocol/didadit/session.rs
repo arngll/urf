@@ -645,6 +645,46 @@ mod tests {
         assert_eq!(receiver.state(), State::AwaitInfo);
     }
 
+    #[test]
+    fn an_info_block_that_will_not_parse_is_refused_with_an_err() {
+        let mut receiver = DidaditSession::new_receiver();
+        receiver.receive_bytes(HANDSHAKE_INIT);
+        receiver.drain_actions();
+        let info = Block { block_type: BlockType::Info, payload: b"FILENAME=x\r".to_vec() };
+        receiver.receive_bytes(&framing::encode(&info.encode()));
+        assert_eq!(
+            receiver.drain_actions(),
+            vec![
+                Action::Send(framing::encode(
+                    &block::encode_err("bad INFO: missing required field: FILESIZE").encode()
+                )),
+                Action::Error("bad INFO block: missing required field: FILESIZE".to_owned()),
+            ]
+        );
+        assert_eq!(receiver.state(), State::Failed);
+    }
+
+    #[test]
+    fn a_start_block_that_will_not_parse_is_refused_with_an_err() {
+        let mut sender = DidaditSession::new_sender(test_info());
+        sender.on_connected();
+        sender.receive_bytes(HANDSHAKE_OK);
+        sender.drain_actions();
+        assert_eq!(sender.state(), State::AwaitStart);
+        let start = Block { block_type: BlockType::Start, payload: b"OFFSET=x\r".to_vec() };
+        sender.receive_bytes(&framing::encode(&start.encode()));
+        assert_eq!(
+            sender.drain_actions(),
+            vec![
+                Action::Send(framing::encode(
+                    &block::encode_err("bad START: invalid value for field: OFFSET").encode()
+                )),
+                Action::Error("bad START block: invalid value for field: OFFSET".to_owned()),
+            ]
+        );
+        assert_eq!(sender.state(), State::Failed);
+    }
+
     // -- Full transfer: small file --
 
     #[test]
