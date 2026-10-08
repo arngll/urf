@@ -44,48 +44,51 @@ fn check(seed: u64, outcome: &Outcome) -> Result<(), String> {
             .iter()
             .any(|closed| closed.is_some_and(|why| why != session::Closed::Normal));
     for (to, from) in [(0, 1), (1, 0)] {
-        let heard = &outcome.heard[to];
-        let written = &outcome.written[from];
-        if !heard.windows(2).all(|w| w[0] < w[1]) {
-            return Err(format!(
-                "seed {seed}: end {to} heard out of order or twice: {heard:?}"
-            ));
-        }
-        if !heard.iter().all(|n| written.contains(n)) {
-            return Err(format!(
-                "seed {seed}: end {to} heard what was not written: {heard:?}"
-            ));
-        }
-        if !restarted && heard[..] != written[..heard.len().min(written.len())] {
-            return Err(format!(
-                "seed {seed}: end {to} missed a piece: {heard:?} of {written:?}"
-            ));
-        }
-        if !cut_short && heard != written {
-            return Err(format!(
-                "seed {seed}: end {to} heard {heard:?} of {written:?}"
-            ));
-        }
+        check_heard(
+            &outcome.heard[to],
+            &outcome.written[from],
+            restarted,
+            cut_short,
+        )
+        .map_err(|failure| format!("seed {seed}: end {to} {failure}"))?;
     }
+    check_ended(outcome).map_err(|failure| format!("seed {seed}: {failure}"))
+}
+
+fn check_heard(
+    heard: &[u32],
+    written: &[u32],
+    restarted: bool,
+    cut_short: bool,
+) -> Result<(), String> {
+    if !heard.windows(2).all(|w| w[0] < w[1]) {
+        return Err(format!("heard out of order or twice: {heard:?}"));
+    }
+    if !heard.iter().all(|n| written.contains(n)) {
+        return Err(format!("heard what was not written: {heard:?}"));
+    }
+    if !restarted && heard[..] != written[..heard.len().min(written.len())] {
+        return Err(format!("missed a piece: {heard:?} of {written:?}"));
+    }
+    if !cut_short && heard != written {
+        return Err(format!("heard {heard:?} of {written:?}"));
+    }
+    Ok(())
+}
+
+fn check_ended(outcome: &Outcome) -> Result<(), String> {
     if outcome.closed[0].is_none() {
-        return Err(format!(
-            "seed {seed}: the caller was never told the call ended"
-        ));
+        return Err("the caller was never told the call ended".to_string());
     }
     if outcome.closed[1].is_none() && !outcome.written[1].is_empty() {
-        return Err(format!(
-            "seed {seed}: the called end was never told the call ended"
-        ));
+        return Err("the called end was never told the call ended".to_string());
     }
     if outcome.left.iter().any(|left| *left != (0, 0)) {
-        return Err(format!(
-            "seed {seed}: links left running: {:?}",
-            outcome.left
-        ));
+        return Err(format!("links left running: {:?}", outcome.left));
     }
     if outcome.pairings != 0 {
         return Err(format!(
-            "seed {seed}: {} switched calls or held channels left once the call was over",
+            "{} switched calls or held channels left once the call was over",
             outcome.pairings
         ));
     }
@@ -175,12 +178,6 @@ fn the_first_seeds_hold() {
 #[test]
 #[ignore = "tools/sim.sh runs the seeds"]
 fn seeds() {
-    let number = |name: &str, default: u64| {
-        std::env::var(name)
-            .ok()
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(default)
-    };
     let first = number("SIM_FIRST", 0);
     for seed in first..first + number("SIM_SEEDS", 500) {
         for (plan, protocol) in [
@@ -189,16 +186,26 @@ fn seeds() {
             (faulty_rose(40), "ROSE"),
             (faulty_rose_transit(40), "ROSE transit"),
         ] {
-            let outcome = run(seed, plan);
-            let held = check(seed, &outcome).and_then(|()| match seed % SAMPLE {
-                0 => repeated(seed, &outcome, &run(seed, plan)),
-                _ => Ok(()),
-            });
-            if let Err(failure) = held {
+            if let Err(failure) = held(seed, plan) {
                 panic!("{failure} ({protocol})");
             }
         }
     }
+}
+
+fn number(name: &str, default: u64) -> u64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(default)
+}
+
+fn held(seed: u64, plan: Plan) -> Result<(), String> {
+    let outcome = run(seed, plan);
+    check(seed, &outcome).and_then(|()| match seed % SAMPLE {
+        0 => repeated(seed, &outcome, &run(seed, plan)),
+        _ => Ok(()),
+    })
 }
 
 /// [`clean`], the call a NET/ROM circuit between the nodes.
