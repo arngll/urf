@@ -376,26 +376,26 @@ mod tests {
         assert_eq!((burst.phase, burst.instant), (None, None));
     }
 
-    #[test]
-    fn il2p_fill_under_o_qpsk_gives_the_carrier_and_the_decision_instants_of_one_pairing() {
+    fn assert_one_pairing(symbol_rate: f32, frequency_within: f32) {
         let il2p = Framing::Il2p(twl2::il2p::TrailingCrc::Absent);
+        let sps = SAMPLE_RATE / symbol_rate;
         for (offset_hz, phase, delay) in [
             (0.0, 0.0, 0),
             (0.0, 1.0, 15),
             (25.0, 0.5, 7),
             (-40.0, 2.0, 22),
         ] {
-            let (n, burst) = measure(il2p, Mode::Oqpsk, 1600.0, offset_hz, phase, delay);
+            let (n, burst) = measure(il2p, Mode::Oqpsk, symbol_rate, offset_hz, phase, delay);
             let turn = TAU * offset_hz / SAMPLE_RATE;
             let carrier = phase + turn * (n - delay - FILTER_DELAY) as f32;
-            let q_instant = (delay + 2 * FILTER_DELAY + 15) as f32 - n as f32;
-            let shift = (burst.instant.expect("the fill has timing") - q_instant).rem_euclid(30.0);
-            let pairing = (shift / 15.0).round();
-            let late = shift - 15.0 * pairing;
+            let q_instant = (delay + 2 * FILTER_DELAY) as f32 + sps / 2.0 - n as f32;
+            let shift = (burst.instant.expect("the fill has timing") - q_instant).rem_euclid(sps);
+            let pairing = (shift / (sps / 2.0)).round();
+            let late = shift - sps / 2.0 * pairing;
             let error = burst.phase.expect("the fill has a phase") - carrier - FRAC_PI_2 * pairing;
             let error = error - PI * (error / PI).round();
             assert!(
-                (burst.frequency - turn).abs() < 1e-6,
+                (burst.frequency - turn).abs() < frequency_within,
                 "{offset_hz} Hz: {}",
                 burst.frequency
             );
@@ -405,13 +405,25 @@ mod tests {
     }
 
     #[test]
+    fn il2p_fill_under_o_qpsk_gives_the_carrier_and_the_decision_instants_of_one_pairing() {
+        assert_one_pairing(1600.0, 1e-6);
+    }
+
+    #[test]
+    fn il2p_fill_under_o_qpsk_at_three_samples_a_symbol_gives_one_pairing() {
+        assert_one_pairing(16000.0, 1e-4);
+    }
+
+    #[test]
     fn hdlc_flags_under_o_qpsk_give_the_frequency_alone() {
-        let (_, burst) = measure(Framing::Hdlc, Mode::Oqpsk, 1600.0, 25.0, 0.5, 7);
-        assert!(
-            (burst.frequency - TAU * 25.0 / SAMPLE_RATE).abs() < 1e-6,
-            "{}",
-            burst.frequency
-        );
-        assert_eq!((burst.phase, burst.instant), (None, None));
+        for (symbol_rate, frequency_within) in [(1600.0, 1e-6), (16000.0, 1e-4)] {
+            let (_, burst) = measure(Framing::Hdlc, Mode::Oqpsk, symbol_rate, 25.0, 0.5, 7);
+            assert!(
+                (burst.frequency - TAU * 25.0 / SAMPLE_RATE).abs() < frequency_within,
+                "{symbol_rate}: {}",
+                burst.frequency
+            );
+            assert_eq!((burst.phase, burst.instant), (None, None));
+        }
     }
 }

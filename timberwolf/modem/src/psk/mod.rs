@@ -737,6 +737,108 @@ mod acquisition {
             .collect()
     }
 
+    const IL2P: Framing = Framing::Il2p(twl2::il2p::TrailingCrc::Absent);
+
+    const RRC_PAIR_DELAY: usize = 64;
+
+    fn uncoded_oqpsk(symbol_rate: f32) -> Modulation {
+        Modulation::Psk {
+            mode: Mode::Oqpsk,
+            symbol_rate,
+            rrc_alpha: 0.25,
+            coding: coding::Code::None,
+        }
+    }
+
+    fn hypotheses_decoding(
+        symbol_rate: f32,
+        bits: &[bool],
+        offset_hz: f32,
+        phase: f32,
+        delay: usize,
+    ) -> Vec<Vec<u8>> {
+        let Signal::Iq(sent) = Tx::new(uncoded_oqpsk(symbol_rate), 48000.0).burst(bits, IL2P)
+        else {
+            unreachable!("PSK transmits IQ")
+        };
+        let turn = 2.0 * std::f32::consts::PI * offset_hz / 48000.0;
+        let received: Vec<Iq> = std::iter::repeat_n(Iq::default(), delay)
+            .chain(sent.into_iter().enumerate().map(|(n, sample)| {
+                sample * Iq::from_polar(1.0, phase.to_radians() + turn * n as f32)
+            }))
+            .collect();
+        let mut quadrants = quadrants::Quadrants::new(Mode::Oqpsk, symbol_rate, 48000.0, 0.25);
+        let mut decoded = vec![Vec::new(); quadrants.hypotheses()];
+        quadrants.process(&received, |hypothesis, soft| {
+            decoded[hypothesis].extend(soft.iter().map(|symbol| symbol.bits));
+        });
+        decoded
+    }
+
+    fn oqpsk_il2p_unlocked(symbol_rate: f32, offset_hz: f32) -> Vec<(u8, Vec<usize>)> {
+        let mut bits = framing::preamble(IL2P, uncoded_oqpsk(symbol_rate), None);
+        let preamble_symbols = bits.len() / 2;
+        bits.extend((0..600).map(|i| (i * 7 + 3) % 11 < 5));
+        let sent = symbols(&bits);
+        let samples_per_symbol = (48000.0 / symbol_rate) as usize;
+        (0..90)
+            .step_by(15)
+            .map(|phase| {
+                let delays = (0..samples_per_symbol)
+                    .step_by(samples_per_symbol.div_ceil(10))
+                    .filter(|&delay| {
+                        let filtered = (RRC_PAIR_DELAY + delay) / samples_per_symbol;
+                        hypotheses_decoding(symbol_rate, &bits, offset_hz, f32::from(phase), delay)
+                            .iter()
+                            .all(|decoded| {
+                                let decoded = decoded.get(filtered..).unwrap_or_default();
+                                locked(decoded, &sent, preamble_symbols).is_err()
+                            })
+                    })
+                    .collect();
+                (phase, delays)
+            })
+            .filter(|(_, delays): &(u8, Vec<usize>)| !delays.is_empty())
+            .collect()
+    }
+
+    #[test]
+    fn an_uncoded_oqpsk_il2p_burst_on_carrier_locks_within_the_preamble_from_every_phase() {
+        assert_eq!(
+            (
+                oqpsk_il2p_unlocked(1600.0, 0.0),
+                oqpsk_il2p_unlocked(16000.0, 0.0)
+            ),
+            (Vec::new(), Vec::new())
+        );
+    }
+
+    #[test]
+    fn an_uncoded_oqpsk_il2p_burst_25_hz_off_carrier_locks_within_the_preamble() {
+        assert_eq!(
+            (
+                oqpsk_il2p_unlocked(1600.0, -25.0),
+                oqpsk_il2p_unlocked(1600.0, 25.0),
+                oqpsk_il2p_unlocked(16000.0, -25.0),
+                oqpsk_il2p_unlocked(16000.0, 25.0)
+            ),
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new())
+        );
+    }
+
+    #[test]
+    fn an_uncoded_oqpsk_il2p_burst_40_hz_off_carrier_locks_within_the_preamble() {
+        assert_eq!(
+            (
+                oqpsk_il2p_unlocked(1600.0, -40.0),
+                oqpsk_il2p_unlocked(1600.0, 40.0),
+                oqpsk_il2p_unlocked(16000.0, -40.0),
+                oqpsk_il2p_unlocked(16000.0, 40.0)
+            ),
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new())
+        );
+    }
+
     #[test]
     fn a_burst_on_carrier_locks_within_the_preamble_from_every_phase_and_start_sample() {
         assert_eq!(unlocked(Detector::DecisionDirected, 0.0), Vec::new());
