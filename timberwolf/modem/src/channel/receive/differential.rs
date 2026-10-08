@@ -10,10 +10,10 @@ use crate::framing::Framing;
 use crate::iq::Iq;
 use crate::psk::{OqpskDemod, OqpskDemodBuilder, differential};
 
+const ACQUIRING_TIMING_BANDWIDTH: f32 = 0.03;
+
 pub struct Differential {
-    demod: OqpskDemod,
-    decoder: differential::Decoder,
-    frames: Frames,
+    paths: [Path; 2],
 }
 
 impl Differential {
@@ -24,23 +24,52 @@ impl Differential {
         rrc_alpha: f32,
         framings: &[Framing],
     ) -> Self {
-        Self {
-            demod: OqpskDemodBuilder::new(symbol_rate, sample_rate)
+        let demod = || {
+            OqpskDemodBuilder::new(symbol_rate, sample_rate)
                 .mode(map.mode())
                 .rrc_alpha(rrc_alpha)
-                .build(),
-            decoder: differential::Decoder::new(map),
-            frames: Frames::new(framings),
+        };
+        Self {
+            paths: [
+                Path::new(demod().build(), map, framings),
+                Path::new(
+                    demod().ted_bw(ACQUIRING_TIMING_BANDWIDTH).build(),
+                    map,
+                    framings,
+                ),
+            ],
         }
     }
 
     pub fn process(&mut self, samples: &[Iq]) -> Vec<Event> {
         let mut events = Vec::new();
-        for symbol in self.demod.process(samples) {
-            for bit in self.decoder.decode(symbol.bits) {
-                self.frames.push(bit, bit, &mut events);
-            }
+        for path in &mut self.paths {
+            path.process(samples, &mut events);
         }
         events
+    }
+}
+
+struct Path {
+    demod: OqpskDemod,
+    decoder: differential::Decoder,
+    frames: Frames,
+}
+
+impl Path {
+    fn new(demod: OqpskDemod, map: differential::Map, framings: &[Framing]) -> Self {
+        Self {
+            demod,
+            decoder: differential::Decoder::new(map),
+            frames: Frames::new(framings),
+        }
+    }
+
+    fn process(&mut self, samples: &[Iq], events: &mut Vec<Event>) {
+        for symbol in self.demod.process(samples) {
+            for bit in self.decoder.decode(symbol.bits) {
+                self.frames.push(bit, bit, events);
+            }
+        }
     }
 }

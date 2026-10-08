@@ -72,6 +72,8 @@ const SHIFT_ABOVE: f32 = 0.125;
 /// whose 0x55 octets are one repeated QPSK point and carry no timing.
 const GARDNER_BANDWIDTH: f32 = 0.01;
 
+const DECISION_DIRECTED_BANDWIDTH: f32 = 0.03;
+
 /// The fewest samples a symbol at which Gardner's detector times BPSK
 /// and QPSK: at 16000 symbols a second's 3 its midpoint is interpolated
 /// between samples a third of a symbol apart.  On KK4HEJ's tracks it
@@ -110,14 +112,16 @@ enum Timing {
 }
 
 impl Timing {
-    fn new(detector: Detector, samples_per_symbol: f32, bandwidth: f32) -> Self {
+    fn new(detector: Detector, samples_per_symbol: f32, bandwidth: Option<f32>) -> Self {
         match detector {
-            Detector::Gardner => {
-                Self::Gardner(GardnerTed::new(samples_per_symbol, GARDNER_BANDWIDTH))
-            }
-            Detector::DecisionDirected => {
-                Self::DecisionDirected(Recovery::new(samples_per_symbol, bandwidth))
-            }
+            Detector::Gardner => Self::Gardner(GardnerTed::new(
+                samples_per_symbol,
+                bandwidth.unwrap_or(GARDNER_BANDWIDTH),
+            )),
+            Detector::DecisionDirected => Self::DecisionDirected(Recovery::new(
+                samples_per_symbol,
+                bandwidth.unwrap_or(DECISION_DIRECTED_BANDWIDTH),
+            )),
         }
     }
 
@@ -160,7 +164,7 @@ pub struct OqpskDemodBuilder {
     rrc_taps: usize,
     /// Costas loop bandwidth (normalized).
     costas_bw: f32,
-    ted_bw: f32,
+    ted_bw: Option<f32>,
     /// The timing detector, else the one the mode and rate choose.
     detector: Option<Detector>,
 }
@@ -175,7 +179,7 @@ impl OqpskDemodBuilder {
             rrc_alpha: 0.25,
             rrc_taps: 65,
             costas_bw: 0.04,
-            ted_bw: 0.03,
+            ted_bw: None,
             detector: None,
         }
     }
@@ -204,7 +208,7 @@ impl OqpskDemodBuilder {
     }
 
     pub fn ted_bw(mut self, bw: f32) -> Self {
-        self.ted_bw = bw;
+        self.ted_bw = Some(bw);
         self
     }
 

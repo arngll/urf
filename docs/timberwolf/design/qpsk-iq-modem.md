@@ -470,6 +470,26 @@ one path decodes: no rotation hypotheses. The preamble measurement takes
 the carrier's phase from the decision samples raised to the
 constellation's order (squared for BPSK), within its ambiguity.
 
+The receiver runs two such paths over the same samples, each with its
+own demodulator, decoder and IL2P state, and reports the frames of
+both; the daemon suppresses the duplicates, as for AFSK's paths. They
+differ in the timing loop's bandwidth: Gardner's 0.01 and 0.03
+(timberwolf-z1r.81). At 0.01 the loop pulls in over some 100 symbols,
+longer than a keying's preamble, and below about 5 dB the preamble
+measurement does not fire, so a keying that starts a fraction of a
+symbol off the last loses its first frame; on the 4 dB BPSK track
+frame 25, which opens the third keying after 861 bits of noise, came
+out with 122 bit errors. The 0.03 path acquires within the preamble
+but alone loses frames the narrow loop keeps (QPSK 6 dB 65 -> 64,
+9 dB 99 -> 98). Together they decode 2243 listed frames on the
+modem-test-snr IL2P+CRC tracks against 2210, losing none, at about
+1.7 times the receive time (62 s of the 4 dB BPSK track in 0.068 s
+against 0.039 s). Without tx delay, BPSK keyings a fraction of a symbol
+apart lost a frame at three of 18 start samples; QPSK with 5 ms lost
+one at three of 12; with both paths none is lost. The builder's
+`ted_bw` sets either detector's bandwidth, each otherwise at its own
+default (Gardner 0.01, decision-directed 0.03).
+
 The receiver has no AGC: the Costas and Gardner errors scale with the
 input level. On the BPSK tracks a level 6 dB lower or higher than
 recorded decodes 754 and 762 listed frames against 756, 12 dB lower
