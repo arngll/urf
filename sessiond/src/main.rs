@@ -29,6 +29,20 @@ fn check(invocation: &Invocation) -> anyhow::Result<()> {
     Ok(())
 }
 
+async fn serve_sessions(
+    sc: &station::Config,
+    sessions: &urf::types::config::SessionsConfig,
+    stop: tokio_util::sync::CancellationToken,
+) -> anyhow::Result<()> {
+    let identities = urf::identity::store::Handle::open(&urf::store::db_path(sc, "identity.db")?)?;
+    let identity = urf::identity::Local::new(identities);
+    let auth = urf::auth::AuthService::new(urf::auth::Config::from(sc), identity);
+    terminals::serve(terminals::Service::new(auth), &sessions.address, stop)
+        .await
+        .map_err(|e| anyhow::anyhow!("cannot serve sessions on {}: {e}", sessions.address))?;
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // Parse config before telemetry so config-file settings take effect.
@@ -54,13 +68,7 @@ async fn main() -> anyhow::Result<()> {
 
     let cancel = tokio_util::sync::CancellationToken::new();
     if let Some(sessions) = &sc.sessions {
-        let identities =
-            urf::identity::store::Handle::open(&urf::store::db_path(sc, "identity.db")?)?;
-        let identity = urf::identity::Local::new(identities);
-        let auth = urf::auth::AuthService::new(urf::auth::Config::from(sc), identity);
-        terminals::serve(terminals::Service::new(auth), &sessions.address, cancel.child_token())
-            .await
-            .map_err(|e| anyhow::anyhow!("cannot serve sessions on {}: {e}", sessions.address))?;
+        serve_sessions(sc, sessions, cancel.child_token()).await?;
     }
 
     // ── Main loop: shutdown coordination only ───────────────────────
