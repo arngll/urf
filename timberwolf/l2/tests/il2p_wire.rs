@@ -153,10 +153,17 @@ fn corrupt(wire: &str, edits: &[(usize, u8)]) -> Vec<u8> {
 fn trailing_crc_decides_only_packets_that_needed_correction() {
     let payload_error = (21, 0x00);
     let crc_bit_error = (43, 0x5d);
-    let crc_word_error = (43, 0x1e);
+    let crc_pair_error = (43, 0x1e);
+    let crc_second_pair_error = (44, 0x59);
+    let crc_word_error = (43, 0x0e);
     for (edits, accepted) in [
         (vec![crc_word_error], true),
         (vec![payload_error, crc_bit_error], true),
+        (vec![payload_error, crc_pair_error], true),
+        (
+            vec![payload_error, crc_pair_error, crc_second_pair_error],
+            false,
+        ),
         (vec![payload_error, crc_word_error], false),
     ] {
         let (frames, errors) = receive_with(&corrupt(I_FRAME_CRC, &edits), TrailingCrc::Present);
