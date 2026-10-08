@@ -1567,8 +1567,10 @@ at or after its next unrepeated hop, that hop becomes the port's
 callsign, marked repeated, and the unrepeated hops before it are
 marked repeated (`mark`) or every hop before it is dropped (`drop`).
 Preemption is tried before the n-N aliases and matches only the
-port's own callsign and aliases, never an n-N alias, which the
-document says generic n-N digipeating must not preempt. A preempted
+port's own callsign and aliases, and never one whose callsign ends in a
+digit, as an n-N alias's does (a fill-in `WIDE1-1` among the aliases):
+the document says generic n-N digipeating must not preempt, and a
+callsign ends in a letter. A preempted
 frame is checked against the same duplicate list and leaves by the
 same port as one passed by an n-N alias. The document's marking of the
 reserved bits in `mark` mode is not done.

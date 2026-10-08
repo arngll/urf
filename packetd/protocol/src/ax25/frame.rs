@@ -771,7 +771,7 @@ impl Path {
         };
         let Some(at) = self.digipeaters[next..]
             .iter()
-            .position(|d| ours.contains(&d.id))
+            .position(|d| ours.contains(&d.id) && !n_n::is_alias_shaped(d.id))
             .map(|offset| next + offset)
         else {
             return false;
