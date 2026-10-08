@@ -145,28 +145,9 @@ impl Session {
                 // 334 VXNlcm5hbWU6 = base64("Username:")
                 vec![Response::Reply("334 VXNlcm5hbWU6".into())]
             }
-            Request::Mail { from } => {
-                let Some(login) = &self.authenticated_call else {
-                    return vec![Response::Reply("530 Authentication required".into())];
-                };
-                if crate::mail::rfc822::operator(&from.address).as_ref() != Ok(login) {
-                    let call = crate::mail::rfc822::local_part(&from.address).to_ascii_uppercase();
-                    return vec![Response::Reply(format!("553 {call} is not your callsign"))];
-                }
-                self.state = State::MailFrom(*login);
-                vec![Response::Reply("250 OK".into())]
-            }
+            Request::Mail { from } => self.mail(&from.address),
             Request::Rcpt { to } => self.rcpt(&to.address),
-            Request::Data => match std::mem::replace(&mut self.state, State::Ready) {
-                State::RcptTo { from, to } => {
-                    self.state = State::Data { from, to, lines: Vec::new() };
-                    vec![Response::Reply("354 Start mail input; end with <CRLF>.<CRLF>".into())]
-                }
-                other => {
-                    self.state = other;
-                    vec![Response::Reply("503 Bad sequence of commands".into())]
-                }
-            },
+            Request::Data => self.data(),
             Request::Rset => {
                 self.state = State::Ready;
                 vec![Response::Reply("250 OK".into())]
@@ -188,6 +169,31 @@ impl Session {
             }
             Request::StartTls => {
                 vec![Response::Reply("502 STARTTLS not supported".into())]
+            }
+        }
+    }
+
+    fn mail(&mut self, address: &str) -> Vec<Response> {
+        let Some(login) = &self.authenticated_call else {
+            return vec![Response::Reply("530 Authentication required".into())];
+        };
+        if crate::mail::rfc822::operator(address).as_ref() != Ok(login) {
+            let call = crate::mail::rfc822::local_part(address).to_ascii_uppercase();
+            return vec![Response::Reply(format!("553 {call} is not your callsign"))];
+        }
+        self.state = State::MailFrom(*login);
+        vec![Response::Reply("250 OK".into())]
+    }
+
+    fn data(&mut self) -> Vec<Response> {
+        match std::mem::replace(&mut self.state, State::Ready) {
+            State::RcptTo { from, to } => {
+                self.state = State::Data { from, to, lines: Vec::new() };
+                vec![Response::Reply("354 Start mail input; end with <CRLF>.<CRLF>".into())]
+            }
+            other => {
+                self.state = other;
+                vec![Response::Reply("503 Bad sequence of commands".into())]
             }
         }
     }
