@@ -648,13 +648,8 @@ mod tests {
         assert!(Arc::ptr_eq(&received1, &received2));
     }
 
-    #[test]
-    fn dcd_loopback_asserts_on_tone_deasserts_on_silence() {
-        use twaudio::backend::{AudioOutput, loopback_pair};
-
+    fn write_tone_between_silences(tx_out: &mut impl twaudio::backend::AudioOutput) {
         let sr = 48000.0;
-        let (mut tx_out, rx_in) = loopback_pair(48000 * 4);
-
         // 2s silence to settle noise floor, then 0.5s tone, then 0.5s silence.
         let silence_settle: Vec<f32> = vec![0.0; (sr * 2.0) as usize];
         let tone: Vec<f32> = (0..(sr * 0.5) as usize)
@@ -665,6 +660,32 @@ mod tests {
         tx_out.write(&silence_settle);
         tx_out.write(&tone);
         tx_out.write(&silence_after);
+    }
+
+    fn carrier_edges(dcd_rx: &mut broadcast::Receiver<modem_api::DcdEvent>) -> Vec<bool> {
+        // Collect DCD events: poll until the reader finishes
+        // (loopback returns 0 after all data consumed, reader exits).
+        let mut events = Vec::new();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            match dcd_rx.try_recv() {
+                Ok(event) => events.push(event.carrier_detected),
+                Err(broadcast::error::TryRecvError::Empty) => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(broadcast::error::TryRecvError::Closed) => break,
+                Err(broadcast::error::TryRecvError::Lagged(_)) => continue,
+            }
+        }
+        events
+    }
+
+    #[test]
+    fn dcd_loopback_asserts_on_tone_deasserts_on_silence() {
+        use twaudio::backend::loopback_pair;
+
+        let (mut tx_out, rx_in) = loopback_pair(48000 * 4);
+        write_tone_between_silences(&mut tx_out);
 
         let telem = Arc::new(Mutex::new(ChannelTelemetry::new()));
         let dcd_active = Arc::new(AtomicBool::new(false));
@@ -692,20 +713,7 @@ mod tests {
             );
         });
 
-        // Collect DCD events: poll until the reader finishes
-        // (loopback returns 0 after all data consumed, reader exits).
-        let mut events = Vec::new();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while std::time::Instant::now() < deadline {
-            match dcd_rx.try_recv() {
-                Ok(event) => events.push(event.carrier_detected),
-                Err(broadcast::error::TryRecvError::Empty) => {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-                Err(broadcast::error::TryRecvError::Closed) => break,
-                Err(broadcast::error::TryRecvError::Lagged(_)) => continue,
-            }
-        }
+        let events = carrier_edges(&mut dcd_rx);
 
         shutdown.store(true, Ordering::Relaxed);
         let _ = reader.join();

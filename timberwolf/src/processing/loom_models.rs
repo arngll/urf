@@ -44,6 +44,40 @@ const PREEMPTIONS: usize = 2;
 const SAMPLES: usize = 1;
 const DEMODULATORS: usize = 2;
 
+fn demodulator(audio_rx: channel::Receiver<Arc<[f32]>>) -> loom::thread::JoinHandle<Vec<Vec<f32>>> {
+    loom::thread::spawn(move || {
+        chunks(&audio_rx)
+            .map(|chunk| chunk.to_vec())
+            .collect::<Vec<_>>()
+    })
+}
+
+fn spawn_reader(
+    read: Arc<AtomicUsize>,
+    shutdown: Arc<AtomicBool>,
+    outs: Vec<channel::Sender<Arc<[f32]>>>,
+) -> loom::thread::JoinHandle<()> {
+    let device = Device {
+        samples: (1..=SAMPLES).map(|n| n as f32).collect(),
+        read,
+    };
+    loom::thread::spawn(move || {
+        run_reader(
+            "loom".into(),
+            48000,
+            Box::new(device),
+            Arc::new(Mutex::new(ChannelTelemetry::new())),
+            Arc::new(AtomicBool::new(false)),
+            broadcast::channel(1).0,
+            outs,
+            1,
+            shutdown,
+            50.0,
+            None,
+        );
+    })
+}
+
 /// Every chunk the reader takes from the sound card reaches every
 /// demodulator, once and in order, wherever the shutdown falls.
 #[test]
@@ -52,38 +86,8 @@ fn every_chunk_read_reaches_every_demodulator_once_in_order() {
         let shutdown = Arc::new(AtomicBool::new(false));
         let read = Arc::new(AtomicUsize::new(0));
         let (outs, ins): (Vec<_>, Vec<_>) = (0..DEMODULATORS).map(|_| channel::bounded(1)).unzip();
-        let demodulators: Vec<_> = ins
-            .into_iter()
-            .map(|audio_rx| {
-                loom::thread::spawn(move || {
-                    chunks(&audio_rx)
-                        .map(|chunk| chunk.to_vec())
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        let reader = {
-            let device = Device {
-                samples: (1..=SAMPLES).map(|n| n as f32).collect(),
-                read: Arc::clone(&read),
-            };
-            let shutdown = Arc::clone(&shutdown);
-            loom::thread::spawn(move || {
-                run_reader(
-                    "loom".into(),
-                    48000,
-                    Box::new(device),
-                    Arc::new(Mutex::new(ChannelTelemetry::new())),
-                    Arc::new(AtomicBool::new(false)),
-                    broadcast::channel(1).0,
-                    outs,
-                    1,
-                    shutdown,
-                    50.0,
-                    None,
-                );
-            })
-        };
+        let demodulators: Vec<_> = ins.into_iter().map(demodulator).collect();
+        let reader = spawn_reader(Arc::clone(&read), Arc::clone(&shutdown), outs);
         loom::thread::spawn(move || shutdown.store(true, Ordering::Relaxed))
             .join()
             .expect("the shutdown");
