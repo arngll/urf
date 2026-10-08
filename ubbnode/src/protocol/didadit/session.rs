@@ -264,22 +264,24 @@ impl DidaditSession {
             frames.push(frame);
         }
         for frame_data in frames {
-            match Block::decode(&frame_data) {
-                Ok(block) => self.process_block(&block),
-                Err(block::BlockError::CrcMismatch { .. })
-                    if self.role == Role::Receiver && self.state == State::Transferring =>
+            self.receive_frame(&frame_data);
+        }
+    }
+
+    fn receive_frame(&mut self, frame_data: &[u8]) {
+        match Block::decode(frame_data) {
+            Ok(block) => self.process_block(&block),
+            Err(block::BlockError::CrcMismatch { .. })
+                if self.role == Role::Receiver && self.state == State::Transferring =>
+            {
+                if frame_data.first().and_then(|&b| BlockType::try_from(b).ok())
+                    == Some(BlockType::Fin)
                 {
-                    if frame_data.first().and_then(|&b| BlockType::try_from(b).ok())
-                        == Some(BlockType::Fin)
-                    {
-                        let file_size = self.info.as_ref().map_or(0, |info| info.file_size);
-                        let req = block::encode_req(&self.missing(file_size));
-                        self.send_block(&req);
-                    }
+                    self.ask_for_missing(self.info.as_ref().map_or(0, |info| info.file_size));
                 }
-                Err(e) => {
-                    self.actions.push(Action::Error(format!("block decode error: {e}")));
-                }
+            }
+            Err(e) => {
+                self.actions.push(Action::Error(format!("block decode error: {e}")));
             }
         }
     }
@@ -415,8 +417,7 @@ impl DidaditSession {
                             ));
                         }
                     } else {
-                        let req = block::encode_req(&self.missing(file_size));
-                        self.send_block(&req);
+                        self.ask_for_missing(file_size);
                     }
                 }
             }
@@ -456,6 +457,11 @@ impl DidaditSession {
     // -----------------------------------------------------------------------
     // Helpers
     // -----------------------------------------------------------------------
+
+    fn ask_for_missing(&mut self, file_size: u32) {
+        let req = block::encode_req(&self.missing(file_size));
+        self.send_block(&req);
+    }
 
     fn refuse(&mut self, why: String) {
         self.send_block(&block::encode_err(&why));
