@@ -255,10 +255,8 @@ fn a_forwarded_body_starts_with_this_bbss_r_line_and_its_size_counts_it() {
     store.enqueue_for_remotes(msg_id, vec![id("W1AW")], ts(0)).unwrap();
 
     let queue = engine.build_tx_queue(&id("W1AW"), &store).unwrap();
-    let body = format!(
-        "R:260926/1432Z 1@AB8PA.MI.USA.NA ubb{}\r\n\r\nHello\n",
-        env!("CARGO_PKG_VERSION")
-    );
+    let body =
+        format!("R:260926/1432Z 1@AB8PA.MI.USA.NA ubb{}\r\n\r\nHello\n", env!("CARGO_PKG_VERSION"));
     assert_eq!(String::from_utf8(queue[0].body.clone()).unwrap(), body);
     assert_eq!(queue[0].proposal.size, body.len());
 }

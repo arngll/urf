@@ -1435,6 +1435,124 @@ fn an_addressed_frame_is_digipeated_with_the_rest_as_it_came() {
     assert!(frame.path_complete());
 }
 
+fn shown(path: &Path) -> String {
+    path.hops()
+        .map(|(id, repeated)| format!("{id}{}", if repeated { "*" } else { "" }))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn heard(via: &str) -> Path {
+    path(
+        via.split(',')
+            .filter(|hop| !hop.is_empty())
+            .map(|hop| match hop.strip_suffix('*') {
+                Some(hop) => wire(hop, true),
+                None => wire(hop, false),
+            })
+            .collect(),
+    )
+}
+
+fn trace(name: &str, hops: u8) -> n_n::Alias {
+    n_n::Alias::new(name, hops, n_n::Kind::Trace).unwrap()
+}
+
+fn flood(name: &str, hops: u8) -> n_n::Alias {
+    n_n::Alias::new(name, hops, n_n::Kind::Flood).unwrap()
+}
+
+fn passed(via: &str, aliases: &[n_n::Alias]) -> Option<String> {
+    let mut path = heard(via);
+    path.repeat_n_n(aliases, id("VK3XX-1"))
+        .then(|| shown(&path))
+}
+
+#[test]
+fn a_trace_hop_is_passed_with_our_callsign_before_it() {
+    let aliases = [trace("WIDE", 2)];
+    assert_eq!(
+        passed("WIDE2-2", &aliases).as_deref(),
+        Some("VK3XX-1*,WIDE2-1")
+    );
+    assert_eq!(
+        passed("W1AW*,WIDE2-1", &aliases).as_deref(),
+        Some("W1AW*,VK3XX-1*,WIDE2*")
+    );
+    assert_eq!(
+        passed("WIDE1-1,WIDE2-2", &aliases).as_deref(),
+        Some("VK3XX-1*,WIDE1*,WIDE2-2")
+    );
+}
+
+#[test]
+fn a_trace_hop_in_a_full_path_is_only_counted_down() {
+    let aliases = [trace("WIDE", 2)];
+    assert_eq!(
+        passed("A*,B*,C*,D*,E*,F*,G*,WIDE2-2", &aliases).as_deref(),
+        Some("A*,B*,C*,D*,E*,F*,G*,WIDE2-1")
+    );
+    assert_eq!(
+        passed("A*,B*,C*,D*,E*,F*,G*,WIDE2-1", &aliases).as_deref(),
+        Some("A*,B*,C*,D*,E*,F*,G*,WIDE2*")
+    );
+    assert_eq!(
+        passed("A*,B*,C*,D*,E*,F*,WIDE2-1", &aliases).as_deref(),
+        Some("A*,B*,C*,D*,E*,F*,VK3XX-1*,WIDE2*")
+    );
+}
+
+#[test]
+fn a_flood_hop_is_counted_down_without_our_callsign() {
+    let aliases = [flood("TEMP", 2)];
+    assert_eq!(passed("TEMP2-2", &aliases).as_deref(), Some("TEMP2-1"));
+    assert_eq!(
+        passed("W1AW*,TEMP2-1,WIDE2-2", &aliases).as_deref(),
+        Some("W1AW*,TEMP2*,WIDE2-2")
+    );
+}
+
+#[test]
+fn each_alias_is_passed_as_its_kind() {
+    let aliases = [trace("WIDE", 2), flood("TEMP", 3)];
+    assert_eq!(
+        passed("WIDE2-2", &aliases).as_deref(),
+        Some("VK3XX-1*,WIDE2-1")
+    );
+    assert_eq!(passed("TEMP3-3", &aliases).as_deref(), Some("TEMP3-2"));
+}
+
+#[test]
+fn an_n_n_hop_not_next_or_not_within_the_hops_is_left_alone() {
+    let aliases = [trace("WIDE", 2), flood("TEMP", 2)];
+    for via in [
+        "",
+        "WIDE2-2*",
+        "W1AW,WIDE2-2",
+        "WIDE3-3",
+        "WIDE2-3",
+        "WIDE2",
+        "TEMP3-1",
+        "RELAY",
+    ] {
+        assert_eq!(passed(via, &aliases), None, "{via}");
+        let mut path = heard(via);
+        path.repeat_n_n(&aliases, id("VK3XX-1"));
+        assert_eq!(path, heard(via), "{via} left as it was");
+    }
+}
+
+#[test]
+fn an_addressed_frame_is_passed_by_an_n_n_alias_with_the_rest_as_it_came() {
+    let mut frame = Addressed {
+        path: heard("WIDE1-1"),
+        rest: Bytes::from_static(&[0x03, 0xF0]),
+    };
+    assert!(frame.digipeat_n_n(&[trace("WIDE", 2)], id("VK3XX-1")));
+    assert_eq!(shown(frame.path()), "VK3XX-1*,WIDE1*");
+    assert_eq!(frame.encode()[28..], [0x03, 0xF0]);
+}
+
 // --- Parsed to the addresses, the rest as it came ---
 
 /// A mod-128 I-frame, NJ7P <- N7LEM, whose control field is two bytes.
@@ -1748,6 +1866,56 @@ mod properties {
                 prop_assert_eq!(set, i + 1);
             }
             prop_assert!(path.complete());
+        }
+
+        #[test]
+        fn an_n_n_hop_next_in_line_is_passed_by_the_rule_and_nothing_else_changes(
+            repeated in prop::collection::vec(strategy::id(), 0..=7),
+            name in prop_oneof![Just("WIDE"), Just("WIDX"), Just("WID")],
+            digit in 0u8..=9,
+            left in strategy::ssid(),
+            after in prop::collection::vec(strategy::id(), 0..=1),
+            hops in 1u8..=n_n::MAX_HOPS,
+            kind in prop_oneof![Just(n_n::Kind::Trace), Just(n_n::Kind::Flood)],
+        ) {
+            let ours = station::Id::try_from("VK3XX-1").unwrap();
+            let call = crate::callsign::Callsign::new(&format!("{name}{digit}")).unwrap();
+            let hop = station::Id::new(call, left);
+            let after = &after[..after.len().min(7 - repeated.len())];
+            let before_hop = repeated.iter().map(|&id| WireId::new(id, true));
+            let after_hop = after.iter().map(|&id| WireId::new(id, false));
+            let before = path(
+                before_hop
+                    .clone()
+                    .chain([WireId::new(hop, false)])
+                    .chain(after_hop.clone())
+                    .collect(),
+            );
+            let mut passed = before.clone();
+            let alias = n_n::Alias::new("WIDE", hops, kind).unwrap();
+
+            let answered = passed.repeat_n_n(&[alias], ours);
+
+            let left = left.get();
+            if name != "WIDE" || left == 0 || left > digit || digit > hops {
+                prop_assert!(!answered);
+                prop_assert_eq!(passed, before);
+                return Ok(());
+            }
+            prop_assert!(answered);
+            let counted = WireId::new(
+                hop.with_ssid(station::Ssid::from_repr(left - 1).unwrap()),
+                left == 1,
+            );
+            let traced = kind == n_n::Kind::Trace && before.digipeaters.len() < 8;
+            let inserted = traced.then(|| WireId::new(ours, true));
+            let expected: Vec<WireId> = before_hop
+                .chain(inserted)
+                .chain([counted])
+                .chain(after_hop)
+                .collect();
+            prop_assert_eq!(passed.digipeaters, expected);
+            prop_assert_eq!((passed.dst, passed.src), (before.dst, before.src));
         }
     }
 }

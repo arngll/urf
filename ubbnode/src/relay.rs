@@ -586,8 +586,9 @@ mod tests {
             while let Some(command) = rx.recv().await {
                 match command {
                     ForwardCommand::Offer { reply, .. } => {
-                        let _ = reply.send(sid::parse_sid("[ubb-0.1.0-FHB1$]").map(|sid| {
-                            Offer { sid, open_for: std::time::Duration::from_secs(120) }
+                        let _ = reply.send(sid::parse_sid("[ubb-0.1.0-FHB1$]").map(|sid| Offer {
+                            sid,
+                            open_for: std::time::Duration::from_secs(120),
                         }));
                     }
                     ForwardCommand::Dispositions { reply, .. } => {

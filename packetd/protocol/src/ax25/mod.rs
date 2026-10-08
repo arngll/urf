@@ -7,6 +7,7 @@
 pub mod compress;
 pub mod frame;
 pub mod link;
+pub mod n_n;
 pub mod segment;
 // A transition consumes the state it leaves and may read nothing of
 // it; that receiver is the point, so the lint that would drop it does

@@ -20,6 +20,7 @@ use winnow::error::{FromExternalError, ParserError};
 use winnow::prelude::*;
 use winnow::{binary, token};
 
+use super::n_n;
 use crate::station::{self, WireId};
 use crate::wire::{self, Input};
 
@@ -739,6 +740,11 @@ impl Path {
         Some(next.id)
     }
 
+    pub fn repeat_n_n(&mut self, aliases: &[n_n::Alias], ours: station::Id) -> bool {
+        let _ = (aliases, ours);
+        false
+    }
+
     /// The command/response bit, read from the C bits of the addresses.
     pub fn command_response(&self) -> CommandResponse {
         match (self.dst.c_or_h, self.src.c_or_h) {
@@ -1177,6 +1183,10 @@ impl Addressed {
     /// this is [`Path::repeat`] on a frame parsed no further.
     pub fn digipeat(&mut self, our_ids: &[station::Id]) -> Option<station::Id> {
         self.path.repeat(our_ids)
+    }
+
+    pub fn digipeat_n_n(&mut self, aliases: &[n_n::Alias], ours: station::Id) -> bool {
+        self.path.repeat_n_n(aliases, ours)
     }
 
     /// The kind of U-frame this is, if it is one.

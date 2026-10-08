@@ -260,21 +260,12 @@ mod tests {
         let mut partner = ForwardRemoteConfig::new(urf::types::station::Id::parse("W1AW").unwrap());
         assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubb-{version}-FHBD$]"));
         partner.allow_b1 = true;
-        assert_eq!(
-            SidFlags::offered_to(Some(&partner)).line(),
-            format!("[ubb-{version}-FHB1D$]")
-        );
+        assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubb-{version}-FHB1D$]"));
         partner.allow_b1 = false;
         partner.allow_b2 = true;
-        assert_eq!(
-            SidFlags::offered_to(Some(&partner)).line(),
-            format!("[ubb-{version}-FHB2D$]")
-        );
+        assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubb-{version}-FHB2D$]"));
         partner.allow_b1 = true;
-        assert_eq!(
-            SidFlags::offered_to(Some(&partner)).line(),
-            format!("[ubb-{version}-FHB12D$]")
-        );
+        assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubb-{version}-FHB12D$]"));
     }
 
     #[test]
