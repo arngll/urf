@@ -296,46 +296,46 @@ impl AbtpSession {
             (transfer.direction, transfer.transfer_type, transfer.compressed);
 
         self.tx_crc.update(data);
-        let mut count = 0;
-        let mut last = None;
-
         let chunks: Vec<&[u8]> =
             if data.is_empty() { vec![&[]] } else { data.chunks(frame::MAX_PAYLOAD_LEN).collect() };
+        let mut last = None;
         for (index, chunk) in chunks.iter().enumerate() {
-            let is_final_chunk = index + 1 == chunks.len();
-            let seq = self.next_seq;
-            self.next_seq = self.next_seq.wrapping_add(1);
-
-            let frame = Frame {
-                header: FrameHeader {
-                    kind: Kind::Data { eot: is_final_chunk && is_last, compressed },
-                    direction,
-                    transfer_type,
-                    seq,
-                    retx_index: 0,
-                },
-                payload: chunk.to_vec(),
-            };
-
-            let encoded = frame.encode(&self.session_key);
-            self.sent_frames.push_back((seq, encoded.clone()));
-            if self.sent_frames.len() > RETX_CACHE {
-                self.sent_frames.pop_front();
-            }
-            last = Some(encoded.clone());
-            self.actions.push(Action::SendFrame(encoded));
-            count += 1;
+            let eot = is_last && index + 1 == chunks.len();
+            let kind = Kind::Data { eot, compressed };
+            last = Some(self.send_data_frame(kind, direction, transfer_type, chunk));
         }
+        let crc32 = is_last.then(|| self.finish_sending(last));
+        Ok(Sent { frames: chunks.len(), crc32 })
+    }
 
-        let crc32 = is_last.then(|| {
-            self.stage = Stage::Ready;
-            let number = self.outgoing;
-            let init = self.init.take().filter(|(n, _)| *n == number).map(|(_, frame)| frame);
-            self.unanswered = last.map(|last| Unanswered { number, init, last });
-            self.tx_crc.clone().finalize()
-        });
+    fn send_data_frame(
+        &mut self,
+        kind: Kind,
+        direction: Direction,
+        transfer_type: TransferType,
+        payload: &[u8],
+    ) -> Vec<u8> {
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1);
+        let frame = Frame {
+            header: FrameHeader { kind, direction, transfer_type, seq, retx_index: 0 },
+            payload: payload.to_vec(),
+        };
+        let encoded = frame.encode(&self.session_key);
+        self.sent_frames.push_back((seq, encoded.clone()));
+        if self.sent_frames.len() > RETX_CACHE {
+            self.sent_frames.pop_front();
+        }
+        self.actions.push(Action::SendFrame(encoded.clone()));
+        encoded
+    }
 
-        Ok(Sent { frames: count, crc32 })
+    fn finish_sending(&mut self, last: Option<Vec<u8>>) -> u32 {
+        self.stage = Stage::Ready;
+        let number = self.outgoing;
+        let init = self.init.take().filter(|(n, _)| *n == number).map(|(_, frame)| frame);
+        self.unanswered = last.map(|last| Unanswered { number, init, last });
+        self.tx_crc.clone().finalize()
     }
 
     // -----------------------------------------------------------------------
