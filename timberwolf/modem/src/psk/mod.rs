@@ -20,6 +20,8 @@ pub mod quadrants;
 pub mod tx;
 pub mod viterbi;
 
+use std::f32::consts::FRAC_PI_2;
+
 use crate::g3ruh::rrc_filter::RrcFilter;
 use crate::iq::{Iq, iq};
 use constellation::{Constellation, SoftSymbol, demap};
@@ -74,11 +76,11 @@ const GARDNER_BANDWIDTH: f32 = 0.01;
 
 const DECISION_DIRECTED_BANDWIDTH: f32 = 0.03;
 
-/// The fewest samples a symbol at which Gardner's detector times BPSK
-/// and QPSK: at 16000 symbols a second's 3 its midpoint is interpolated
-/// between samples a third of a symbol apart.  On KK4HEJ's tracks it
-/// decodes more than the decision-directed loop at NinoTNC's BPSK, 6
-/// samples a symbol, and QPSK, 4.
+/// The fewest samples a symbol at which Gardner's detector times BPSK,
+/// QPSK and O-QPSK: at 16000 symbols a second's 3 its midpoint is
+/// interpolated between samples a third of a symbol apart.  On KK4HEJ's
+/// tracks it decodes more than the decision-directed loop at NinoTNC's
+/// BPSK, 6 samples a symbol, and QPSK, 4.
 const GARDNER_SAMPLES_PER_SYMBOL: f32 = 4.0;
 
 /// A symbol timing detector.
@@ -91,16 +93,13 @@ pub enum Detector {
 }
 
 impl Detector {
-    /// The detector that times `mode` at `samples_per_symbol`: Gardner's
-    /// for BPSK and QPSK sampled finely enough to place its midpoint,
-    /// decisions otherwise.  O-QPSK keeps the decision-directed loop at
-    /// every rate.
-    fn timing(mode: Mode, samples_per_symbol: f32) -> Self {
-        match mode {
-            Mode::Bpsk | Mode::Qpsk if samples_per_symbol >= GARDNER_SAMPLES_PER_SYMBOL => {
-                Self::Gardner
-            }
-            Mode::Bpsk | Mode::Qpsk | Mode::Oqpsk => Self::DecisionDirected,
+    /// The detector that times `samples_per_symbol`: Gardner's sampled
+    /// finely enough to place its midpoint, decisions otherwise.
+    fn timing(samples_per_symbol: f32) -> Self {
+        if samples_per_symbol >= GARDNER_SAMPLES_PER_SYMBOL {
+            Self::Gardner
+        } else {
+            Self::DecisionDirected
         }
     }
 }
@@ -221,7 +220,7 @@ impl OqpskDemodBuilder {
     /// Build the demodulator.
     pub fn build(self) -> OqpskDemod {
         let sps = self.sample_rate / self.symbol_rate;
-        let detector = self.detector.unwrap_or(Detector::timing(self.mode, sps));
+        let detector = self.detector.unwrap_or(Detector::timing(sps));
 
         OqpskDemod {
             rrc_i: RrcFilter::new(
@@ -237,7 +236,7 @@ impl OqpskDemodBuilder {
                 self.rrc_taps,
             ),
             costas: CostasLoop::new(self.mode.constellation(), self.costas_bw),
-            preamble: preamble::Preamble::new(sps, self.mode.constellation()),
+            preamble: preamble::Preamble::new(sps, self.mode),
             ted: Timing::new(detector, sps, self.ted_bw),
             mode: self.mode,
             i_delay: delay::Delay::new(self.mode.delay(sps)),
@@ -287,17 +286,31 @@ impl OqpskDemod {
 
     /// Set the carrier and timing loops to the burst as measured over a
     /// preamble, when `filtered` completes one and the loops are further
-    /// from it than their own tracking puts them.  O-QPSK takes the
-    /// frequency alone: its staggered rails give the measurement no
-    /// decision instant common to both.
+    /// from it than their own tracking puts them.
     fn acquire(&mut self, filtered: Iq) {
         let Some(burst) = self.preamble.push(filtered) else {
             return;
         };
-        match self.mode {
-            Mode::Bpsk | Mode::Qpsk if self.is_off(&burst) => self.take(&burst),
-            Mode::Oqpsk if self.is_detuned(burst.frequency) => self.costas.retune(burst.frequency),
-            Mode::Bpsk | Mode::Qpsk | Mode::Oqpsk => {}
+        let burst = match self.mode {
+            Mode::Bpsk | Mode::Qpsk => burst,
+            Mode::Oqpsk => self.paired(burst),
+        };
+        if self.is_off(&burst) {
+            self.take(&burst);
+        }
+    }
+
+    fn paired(&self, burst: preamble::Acquisition) -> preamble::Acquisition {
+        let (Some(phase), Some(instant)) = (burst.phase, burst.instant) else {
+            return burst;
+        };
+        let quarters = ((self.costas.phase_estimate() - phase) / FRAC_PI_2).round();
+        preamble::Acquisition {
+            phase: Some(phase + FRAC_PI_2 * quarters),
+            instant: Some(
+                instant + quarters.rem_euclid(2.0) * self.mode.delay(self.samples_per_symbol),
+            ),
+            ..burst
         }
     }
 

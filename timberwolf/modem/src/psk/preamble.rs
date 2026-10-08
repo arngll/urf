@@ -41,11 +41,11 @@
 //!
 //! Design: [QPSK/I/Q Modem](../../../docs/design/qpsk-iq-modem.md)
 
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 
 use crate::iq::Iq;
 
-use super::constellation::Constellation;
+use super::Mode;
 use super::delay::Line;
 
 /// The symbols a preamble's pattern repeats over.
@@ -64,6 +64,8 @@ const ENDED_BELOW: f32 = 0.5;
 /// that times the symbols: HDLC's flags give 0.034 at 1600 symbols a
 /// second, 0x55 octets none.
 const TIMED_ABOVE: f32 = 0.01;
+
+const STAGGERED_TIMED_ABOVE: f32 = 0.04;
 
 /// The least agreement of the decision samples' fourth powers, as their
 /// sum's magnitude against the sum of their magnitudes, that gives the
@@ -89,7 +91,7 @@ pub(super) struct Acquisition {
 
 pub(super) struct Preamble {
     samples_per_symbol: f32,
-    constellation: Constellation,
+    mode: Mode,
     /// The window's samples and the period before it.
     samples: Line<Iq>,
     /// The window's products r(n)·conj(r(n - P)).
@@ -104,11 +106,11 @@ pub(super) struct Preamble {
 }
 
 impl Preamble {
-    pub(super) fn new(samples_per_symbol: f32, constellation: Constellation) -> Self {
+    pub(super) fn new(samples_per_symbol: f32, mode: Mode) -> Self {
         let samples = |symbols: f32| (symbols * samples_per_symbol).round() as usize;
         Self {
             samples_per_symbol,
-            constellation,
+            mode,
             samples: Line::new(samples(WINDOW_SYMBOLS + PERIOD_SYMBOLS)),
             products: Line::new(samples(WINDOW_SYMBOLS)),
             sum: Iq::default(),
@@ -165,11 +167,42 @@ impl Preamble {
                 instant: None,
             };
         }
-        let instant = self.instant();
+        match self.mode {
+            Mode::Bpsk | Mode::Qpsk => {
+                let instant = self.instant();
+                Acquisition {
+                    frequency,
+                    phase: self.phase(frequency, instant.unwrap_or(0.0)),
+                    instant,
+                }
+            }
+            Mode::Oqpsk => self.staggered(frequency),
+        }
+    }
+
+    fn staggered(&self, frequency: f32) -> Acquisition {
+        let sps = self.samples_per_symbol;
+        let (above, below, magnitude) = (0..self.products.len())
+            .map(|age| {
+                let sample = self.samples.ago(age) * Iq::from_polar(1.0, frequency * age as f32);
+                (TAU * age as f32 / sps, sample * sample)
+            })
+            .fold(
+                (Iq::default(), Iq::default(), 0.0),
+                |(above, below, magnitude), (turn, square)| {
+                    (
+                        above + square * Iq::from_polar(1.0, turn),
+                        below + square * Iq::from_polar(1.0, -turn),
+                        magnitude + square.norm(),
+                    )
+                },
+            );
+        let timed = above.norm().min(below.norm()) > STAGGERED_TIMED_ABOVE * magnitude;
+        let lag = ((below * above.conj()).arg() / 2.0).rem_euclid(PI);
         Acquisition {
             frequency,
-            phase: self.phase(frequency, instant.unwrap_or(0.0)),
-            instant,
+            phase: timed.then(|| (above.arg() + lag) / 2.0),
+            instant: timed.then(|| (lag / TAU * sps + sps / 2.0).rem_euclid(sps)),
         }
     }
 
@@ -193,7 +226,7 @@ impl Preamble {
     /// M-th powers agree.
     fn phase(&self, frequency: f32, instant: f32) -> Option<f32> {
         let sps = self.samples_per_symbol;
-        let order = self.constellation.order() as i32;
+        let order = self.mode.constellation().order() as i32;
         let oldest = (self.products.len() - 1) as f32;
         let (power, magnitude) = (1..)
             .map(|symbols| symbols as f32 * sps - instant)
@@ -208,7 +241,7 @@ impl Preamble {
             .fold((Iq::default(), 0.0), |(sum, magnitude), power| {
                 (sum + power, magnitude + power.norm())
             });
-        let points = self.constellation.map(0).powi(order).arg();
+        let points = self.mode.constellation().map(0).powi(order).arg();
         (power.norm() > AGREEING_ABOVE * magnitude).then(|| (power.arg() - points) / order as f32)
     }
 }

@@ -85,7 +85,7 @@ receiver select `psk::Mode::Qpsk` or `psk::Mode::Oqpsk`; the daemon
 maps its modulation configuration to that mode at both boundaries.
 
 The shared transmitter applies the delay to shaped Q samples. The receiver
-delays carrier-corrected I by the same amount before decision-directed timing recovery,
+delays carrier-corrected I by the same amount before timing recovery,
 so the decision sample contains the I and Q components of the same symbol.
 QPSK uses zero delay. Delay state persists across input chunks and starts
 with zeros.
@@ -237,9 +237,41 @@ the instant instead extrapolated the line through the last two samples
 up to 14 samples back, which at 30 samples a symbol decided (0.30, -6.34)
 on a unit constellation and moved Gardner's period 2.3 samples
 (timberwolf-z1r.54.8).  The channel gate and the decode counts are
-unchanged by it at 20 seeds.  O-QPSK
-takes the frequency alone: its staggered rails leave |r(n)|² no line at
-the symbol rate and the decision samples no common instant.
+unchanged by it at 20 seeds.
+
+O-QPSK's carrier and timing are measured together.  The receiver delays
+I by half a symbol so that the timing loop takes I and Q of one symbol
+at one instant; a quarter turn of the carrier with half a symbol of
+timing pairs each Q rail with the next symbol's I rail instead, a lock
+as good (the quadrant hypotheses re-pair it).  The locks lie on the
+lattice (τ, θ), (τ + T/2, θ + 90°), and halfway between two of them, a
+quarter symbol and 45° off, is a saddle.  There Gardner's detector has
+no gain: a carrier error θ mixes into each rail the other rail, whose
+pulses lie half a symbol off, and Gardner's mean error half a symbol
+off is the negation of its own, so the detector's mean error is cos 2θ
+times its S-curve.  Measured 6 samples of 30 early on 0x1b octets its
+magnitude is 0.194, 0.134, 0.063 and 0.003 at 0°, 22.5°, 35° and 45°,
+and reversed beyond; random data gives the same proportions.  |r(n)|²
+has no line at the symbol rate under the stagger, but r(n)² does: E[r²] =
+e^{2jθ}(E[I²] − E[Q²]), and I² and Q² peak half a symbol apart, so with
+τ the I rail's instant the line at +1/T has phase 2θ − 2πτ/T and the
+line at −1/T has phase 2θ + 2πτ/T.  Over the window, its squared samples
+turned back by the measured frequency, their ratio gives τ within half a
+symbol and then one of them θ within 180°: one of the two pairings,
+each a lock.  The demodulator takes the pairing whose phase is nearer
+the Costas loop's, moving the timing loop to that pairing's instant (the
+Q rail's, which the delayed I rail meets), and sets the loops as for
+QPSK.  A pattern whose rails' product has a line at the symbol rate
+pulls the two lines' magnitudes apart: under O-QPSK HDLC's flags give
+one 0.06 to 0.08 of the window's energy and the other under 0.007, the
+K=7 code's 0xdd one 0.047 to 0.066 and the other 0.006 or less, and
+IL2P's 0x1b both 0.094 clean and above 0.057 at −6 dB.  The measurement
+takes O-QPSK's timing only when both lines exceed 0.04 of the window's
+energy: at
+QPSK's 0.01, stretches of LDPC-coded HDLC frames that repeated for a
+window, the smaller line at most 0.02, set the loops wrong and LDPC HDLC
+fell from 1374 frames to 1240 over the channel gate, six cases below
+their bounds.  Flags, coded or not, give O-QPSK the frequency alone.
 
 With it the burst locks within the preamble from every carrier phase
 and start sample at 0, ±10, ±25 and ±40 Hz.  Over the channel gate's
@@ -267,12 +299,13 @@ of the nominal period in either direction. The proportional correction
 applies to the next interval. The first symbol establishes history.
 
 Gardner's detector, `e = Re((current - previous) * conj(midpoint))`, in
-`psk::gardner`, times BPSK and QPSK at 4 or more samples a symbol (QPSK
-at 1600 symbols a second at 48 kHz; NinoTNC's BPSK 1200 and QPSK 3600 at
-7200 Hz), at a loop bandwidth of 0.01 (timberwolf-z1r.54); the builder
-chooses it by mode and rate unless told a detector. On KK4HEJ's BPSK
-tracks it decodes 756 listed frames where the decision-directed loop,
-whose sign decisions on BPSK's empty Q rail are noise, decodes 612; on
+`psk::gardner`, times BPSK, QPSK and O-QPSK at 4 or more samples a
+symbol (QPSK and O-QPSK at 1600 symbols a second at 48 kHz; NinoTNC's
+BPSK 1200 and QPSK 3600 at 7200 Hz), at a loop bandwidth of 0.01
+(timberwolf-z1r.54); the builder chooses it by rate unless told a
+detector. On KK4HEJ's BPSK tracks it decodes 756 listed frames where
+the decision-directed loop, whose sign decisions on BPSK's empty Q rail
+are noise, decodes 612; on
 the QPSK tracks, at 4 samples a symbol, 1338 against 1314. On a
 burst that starts a third of a symbol off, the four-symbol pattern of
 HDLC's flags held it at a false equilibrium through the whole
@@ -294,12 +327,45 @@ them; hence its own bandwidth. It is not used at 16000 symbols a second:
 at 3 samples a symbol its midpoint is interpolated between samples a
 third of a symbol apart, and there (at 0.03) QPSK recovered 8609 frames
 against the decision-directed loop's 8907 and O-QPSK lost clean IL2P
-controls (LDPC 80 to 0). O-QPSK keeps the decision-directed loop at
-every rate: with Gardner, O-QPSK 1600 IL2P lost a clean-control frame
-and 33 cases fell below their bounds over IL2P's 0x55 preamble, and with
-the timing-bearing fill (IL2P's preamble on coherent QPSK and O-QPSK,
-below) uncoded IL2P still falls below its bounds at 0 dB and off
-frequency.
+controls (LDPC 80 to 0).
+
+O-QPSK at 1600 symbols a second was timed by the decision-directed loop
+until its preamble was measured (Preamble acquisition, above).  With
+Gardner and the frequency alone measured, O-QPSK 1600 IL2P lost a
+clean-control frame and 33 cases fell below their bounds over IL2P's
+0x55 preamble, and with the timing-bearing fill (IL2P's preamble on
+coherent QPSK and O-QPSK, below) uncoded IL2P fell 1370 -> 1347 frames,
+six cases below their bounds, at 0 dB 25 Hz off 59 of a bound of 74.
+From carrier phases near 45° the loops sat at the saddle through the
+preamble: at 0 dB 25 Hz off, seed 2, the timing stayed a quarter symbol
+off and the carrier 30-37° off from the frequency's measurement to the
+sync word, and on a clean burst the demodulator timed by Gardner was not
+decoding right by the end of IL2P's preamble from most start samples at
+most carrier phases.  The decision-directed loop, three times as wide,
+left the saddle within the frame's first symbols.  With the staggered
+measurement the burst timed by Gardner decodes right by the end of the
+preamble from every carrier phase and start sample on carrier and
+25 Hz either side, and over the channel gate at 20 seeds O-QPSK 1600
+recovers 12794 frames against the decision-directed loop's 12156
+(12163 with the measurement, before the bound on the decision fraction):
+
+| O-QPSK 1600 | Decision-directed | Gardner |
+|---|---|---|
+| HDLC uncoded | 1339 | 1339 |
+| FX.25 uncoded | 1386 | 1461 |
+| IL2P uncoded | 1370 | 1424 |
+| HDLC K=7 | 1313 | 1391 |
+| FX.25 K=7 | 1252 | 1462 |
+| IL2P K=7 | 1449 | 1647 |
+| HDLC LDPC | 1357 | 1374 |
+| FX.25 LDPC | 1346 | 1346 |
+| IL2P LDPC | 1344 | 1350 |
+
+Forty cases are better and twenty worse, none below its bound.  The
+largest losses are K=7 HDLC 25 Hz off, at 0 dB 60 -> 43 frames (bound
+14), as with Gardner alone: K=7-coded flags repeat every eight symbols,
+so that preamble is not measured.  O-QPSK at 16000 symbols a second
+keeps the decision-directed loop.
 
 The previous Gardner detector did not acquire the configured coded-flag
 preamble at 16000 symbols/s. On the fixed waveform, its mean timing error
@@ -508,11 +574,13 @@ Two cases fell, both within their bounds: uncoded O-QPSK 1600 IL2P at
 0 dB off frequency, 80 -> 77, and uncoded O-QPSK 16000 IL2P at 6 dB with
 every impairment, 78 -> 76.
 
-O-QPSK at 1600 symbols a second keeps the decision-directed loop. Timed
-by Gardner's detector with 0x1b it recovers 12674 frames against 12156
-(K=7 IL2P 1449 -> 1613, K=7 FX.25 1252 -> 1462, uncoded FX.25 1386 ->
-1459), but uncoded IL2P falls 1370 -> 1347, six cases below their
-bounds (at 0 dB off frequency 59 of a bound of 74); with 0x27, ten.
+Timed by Gardner's detector with the frequency alone measured, O-QPSK
+1600 with 0x1b recovered 12674 frames against the decision-directed
+loop's 12156 (K=7 IL2P 1449 -> 1613, K=7 FX.25 1252 -> 1462, uncoded
+FX.25 1386 -> 1459), but uncoded IL2P fell 1370 -> 1347, six cases
+below their bounds (at 0 dB off frequency 59 of a bound of 74); with
+0x27, ten.  With O-QPSK's carrier and timing measured over 0x1b
+(Preamble acquisition) Gardner times O-QPSK 1600, uncoded IL2P 1424.
 
 ### IL2P v0.6 differential PSK (NinoTNC)
 
@@ -685,7 +753,7 @@ code serves here, operating on complex samples instead of real.
 
 - **RRC filter**: reuse `modem/src/g3ruh/rrc_filter.rs`, extend for
   complex samples or run two instances (I and Q independently).
-- **Timing recovery**: Gardner's (`psk::gardner`) for BPSK and QPSK at 4 or more samples a symbol, the decision-directed Mueller–Muller loop otherwise.
+- **Timing recovery**: Gardner's (`psk::gardner`) for BPSK, QPSK and O-QPSK at 4 or more samples a symbol, the decision-directed Mueller–Muller loop otherwise.
 - **Viterbi**: the GPU compute shader (`gpu/src/viterbi_scrambler.wgsl`)
   is the wrong trellis (scrambler, not convolutional code), but the
   dispatch structure applies. New shader for the K=7 convolutional code.
