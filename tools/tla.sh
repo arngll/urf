@@ -161,8 +161,15 @@ fi
 # The configurations to run, as paths.
 if [ $# -eq 0 ]; then
   report=$(gate) || exit 1
+  for formal in $formals; do
+    [ -f "$formal/results.json" ] || continue
+    jq -c --arg f "$formal" 'with_entries(.key = "\($f)/\(.key)" | .value = .value.seconds)' \
+      "$formal/results.json"
+  done | jq -sc 'add // {}' >"$scratch/seconds" || exit 1
   set -- $(printf '%s' "$report" |
-    jq -r '.problems[] | select(.problem == "no result" or .problem == "stale") | .config')
+    jq -r -L tools --slurpfile seconds "$scratch/seconds" 'include "tla";
+      [.problems[] | select(.problem == "no result" or .problem == "stale") | .config]
+      | quickest_first($seconds[0])[]')
 else
   for config; do
     case $config in

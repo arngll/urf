@@ -107,6 +107,9 @@ def check_all($formals):
 
 # One observation of a trace as a TLA+ record: strings quoted,
 # booleans TRUE or FALSE, numbers as they are.
+def quickest_first($seconds):
+  sort_by([$seconds[.] == null, $seconds[.] // 0, .]);
+
 def tla_value:
   if type == "string" then tojson
   elif type == "boolean" then (if . then "TRUE" else "FALSE" end)
