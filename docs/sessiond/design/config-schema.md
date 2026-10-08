@@ -259,6 +259,10 @@ next to the locator, and a beacon requires it.  `ports 1 2` names
 the ports APRS uses in place of a bit mask.  The APRS-IS server is
 an address like every other: `address tcp "host" port`.
 
+Since 2026-10-08 (uaprsd-841) digipeating is packetd's: a port's
+`digipeat-trace` and `digipeat-flood` name the n-N aliases it repeats,
+and aprsd refuses a `digipeat` block.
+
 ## Which binary reads a key (2026-09-21, usrv-6so.92)
 
 Each key declares who reads it: both binaries, the usrv daemon, or

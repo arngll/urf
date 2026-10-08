@@ -57,7 +57,8 @@ port "vhf0" {
     quality 200
 }
 
-// 144.390.  noded's APRS service beacons, igates and digipeats here;
+// 144.390.  noded's APRS service beacons and igates here, and the
+// port digipeats;
 // nothing answers a connect, so its quality is the floor.
 port "vhf1" {
     modem "tw"
@@ -65,6 +66,7 @@ port "vhf1" {
     modulation "AFSK1200"
     framing "HDLC"
     quality 10
+    digipeat-trace "WIDE" hops=2
 }
 
 port "udp0" {
