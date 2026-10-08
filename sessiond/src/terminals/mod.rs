@@ -230,6 +230,33 @@ impl Service {
         self.circuits().insert(id, live);
         id
     }
+
+    fn establish(&self, offer: &Offer) -> Established {
+        let circuit_id = self.admit(Live {
+            protocol: offer.protocol,
+            remote: offer.remote,
+            local: offer.local,
+            user: offer.user,
+            opened: jiff::Timestamp::now(),
+        });
+        log::info!(
+            "{} circuit {circuit_id} taken: {} from {} on {}",
+            offer.protocol,
+            offer.user,
+            offer.remote,
+            offer.local
+        );
+        Established {
+            circuit_id,
+            protocol: wire_protocol(offer.protocol) as i32,
+            port: None,
+            remote: Some(wire_socket(offer.remote)),
+            local: Some(wire_socket(offer.local)),
+            user: Some(packet_api::Station::from(&offer.user)),
+            authenticated: offer.authenticated,
+            local_echo: offer.local_echo,
+        }
+    }
 }
 
 fn wire_protocol(protocol: Protocol) -> packet_api::Protocol {
@@ -305,6 +332,34 @@ where
     sender.disconnect();
 }
 
+async fn pump_out(
+    established: Established,
+    mut reader: Box<dyn circuit::Reader>,
+    sender: Sender,
+    to_client: mpsc::Sender<Result<FromEngine, Status>>,
+) {
+    let first = FromEngine { message: Some(from_engine::Message::Established(established)) };
+    if to_client.send(Ok(first)).await.is_err() {
+        sender.disconnect();
+        return;
+    }
+    loop {
+        let Some(message) = relayed(reader.recv().await) else {
+            continue;
+        };
+        let ended = matches!(message, from_engine::Message::Close(_));
+        if to_client.send(Ok(FromEngine { message: Some(message) })).await.is_err() {
+            if !ended {
+                sender.disconnect();
+            }
+            return;
+        }
+        if ended {
+            return;
+        }
+    }
+}
+
 #[tonic::async_trait]
 impl Packet for Service {
     async fn listen(
@@ -363,57 +418,14 @@ impl Packet for Service {
             over = requests.next() => return Err(urf::listen::given_up(over)),
         };
 
-        let circuit_id = self.admit(Live {
-            protocol: offer.protocol,
-            remote: offer.remote,
-            local: offer.local,
-            user: offer.user,
-            opened: jiff::Timestamp::now(),
-        });
-        let established = Established {
-            circuit_id,
-            protocol: wire_protocol(offer.protocol) as i32,
-            port: None,
-            remote: Some(wire_socket(offer.remote)),
-            local: Some(wire_socket(offer.local)),
-            user: Some(packet_api::Station::from(&offer.user)),
-            authenticated: offer.authenticated,
-            local_echo: offer.local_echo,
-        };
-        log::info!(
-            "{} circuit {circuit_id} taken: {} from {} on {}",
-            offer.protocol,
-            offer.user,
-            offer.remote,
-            offer.local
-        );
-
-        let (sender, mut reader) = offer.circuit.split();
+        let established = self.establish(&offer);
+        let circuit_id = established.circuit_id;
+        let (sender, reader) = offer.circuit.split();
         tokio::spawn(pump_in(requests, sender.clone()));
         let (to_client, from_circuit) = mpsc::channel(1);
         let service = self.clone();
         tokio::spawn(async move {
-            let first =
-                FromEngine { message: Some(from_engine::Message::Established(established)) };
-            if to_client.send(Ok(first)).await.is_ok() {
-                loop {
-                    let Some(message) = relayed(reader.recv().await) else {
-                        continue;
-                    };
-                    let ended = matches!(message, from_engine::Message::Close(_));
-                    if to_client.send(Ok(FromEngine { message: Some(message) })).await.is_err() {
-                        if !ended {
-                            sender.disconnect();
-                        }
-                        break;
-                    }
-                    if ended {
-                        break;
-                    }
-                }
-            } else {
-                sender.disconnect();
-            }
+            pump_out(established, reader, sender, to_client).await;
             service.circuits().remove(&circuit_id);
         });
         Ok(Response::new(Box::pin(tokio_stream::wrappers::ReceiverStream::new(from_circuit))))
