@@ -1652,11 +1652,64 @@ fn parse_digipeat_n_n(
     doc: &kdl::KdlDocument,
     parent: &str,
 ) -> Result<Vec<protocol::ax25::n_n::Alias>, ConfigError> {
-    let _ = parent;
-    match doc.get("digipeat-trace") {
-        Some(_) => Err(ConfigError::MissingNode("digipeat-trace")),
-        None => Ok(Vec::new()),
+    use protocol::ax25::n_n::Kind;
+    let mut aliases: Vec<protocol::ax25::n_n::Alias> = Vec::new();
+    for node in doc.nodes() {
+        let (field, kind) = match node.name().value() {
+            "digipeat-trace" => ("digipeat-trace", Kind::Trace),
+            "digipeat-flood" => ("digipeat-flood", Kind::Flood),
+            _ => continue,
+        };
+        let (name, alias) = n_n_alias(node, parent, field, kind)?;
+        if aliases.iter().any(|a| a.name() == alias.name()) {
+            return Err(ConfigError::InvalidValue {
+                node: parent.to_owned(),
+                field,
+                value: name.to_owned(),
+                reason: format!("{} is named twice", alias.name()),
+            });
+        }
+        aliases.push(alias);
     }
+    Ok(aliases)
+}
+
+fn n_n_alias<'a>(
+    node: &'a kdl::KdlNode,
+    parent: &str,
+    field: &'static str,
+    kind: protocol::ax25::n_n::Kind,
+) -> Result<(&'a str, protocol::ax25::n_n::Alias), ConfigError> {
+    let wrong = |expected| ConfigError::WrongType {
+        node: parent.to_owned(),
+        field,
+        expected,
+    };
+    let name = node
+        .get(0)
+        .and_then(kdl::KdlValue::as_string)
+        .ok_or_else(|| wrong("an alias name"))?;
+    let hops = node
+        .get("hops")
+        .and_then(kdl::KdlValue::as_integer)
+        .ok_or_else(|| wrong("hops=1..=7"))?;
+    let out_of_range = || ConfigError::OutOfRange {
+        node: parent.to_owned(),
+        field,
+        value: hops,
+        range: "1..=7",
+    };
+    let honoured = u8::try_from(hops).map_err(|_| out_of_range())?;
+    let alias = protocol::ax25::n_n::Alias::new(name, honoured, kind).map_err(|e| match e {
+        protocol::ax25::n_n::Error::Hops(_) => out_of_range(),
+        e => ConfigError::InvalidValue {
+            node: parent.to_owned(),
+            field,
+            value: name.to_owned(),
+            reason: e.to_string(),
+        },
+    })?;
+    Ok((name, alias))
 }
 
 fn parse_digipeat_aliases(

@@ -42,6 +42,10 @@ impl Alias {
         Ok(Self { name, hops, kind })
     }
 
+    pub fn name(&self) -> Callsign {
+        self.name
+    }
+
     pub(crate) fn kind(&self) -> Kind {
         self.kind
     }
