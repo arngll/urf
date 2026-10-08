@@ -460,6 +460,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn each_negotiating_verb_is_read_as_its_event() {
+        assert_eq!(
+            events_from(&[&[IAC, WILL, 1, IAC, WONT, 3, IAC, DO, 24, IAC, DONT, 31]], 4).await,
+            [
+                TelnetEvent::Will(TelnetOption::Echo),
+                TelnetEvent::Wont(TelnetOption::SuppressGoAhead),
+                TelnetEvent::Do(TelnetOption::from(24)),
+                TelnetEvent::Dont(TelnetOption::from(31)),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_subnegotiation_split_inside_its_end_is_passed_over() {
+        assert_eq!(
+            events_from(&[&[b'a', IAC, SB, 31, 0, 80, IAC], &[SE, b'x']], 2).await,
+            [TelnetEvent::Character(b'a'), TelnetEvent::Character(b'x')]
+        );
+    }
+
+    #[tokio::test]
     async fn negotiate_sends_will_echo_sga() {
         let (client, server) = tokio::io::duplex(1024);
         let mut ts = TelnetStream::new(server);
