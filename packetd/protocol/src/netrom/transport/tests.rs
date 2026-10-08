@@ -111,6 +111,10 @@ fn data(effects: &Effects) -> Vec<&[u8]> {
         .collect()
 }
 
+fn heard(circuits: &mut Circuits, from: &str, header: &TransportHeader, info: Bytes) -> Demuxed {
+    circuits.on_frame(t0(), id(from), header, info, &params())
+}
+
 // --- connecting ---
 
 #[test]
@@ -1104,7 +1108,7 @@ fn a_reset_while_connecting_ends_the_circuit() {
         let (ours, _) = circuits.connect(id("N7LEM"), id("NJ7P-5"), id("NJ7P"), params());
         assert_eq!(ours, LOCAL);
         assert_eq!(
-            circuits.on_frame(t0(), id("W1AW"), &header, Bytes::new(), &params()),
+            heard(&mut circuits, "W1AW", &header, Bytes::new()),
             Demuxed::Unknown {
                 named: CircuitId::new(header.circuit_index(), header.circuit_id()),
                 reset: None
@@ -1112,7 +1116,7 @@ fn a_reset_while_connecting_ends_the_circuit() {
             "from another node: {header:?}"
         );
         assert_eq!(
-            circuits.on_frame(t0(), id("N7LEM"), &header, Bytes::new(), &params()),
+            heard(&mut circuits, "N7LEM", &header, Bytes::new()),
             Demuxed::On(
                 ours,
                 Effects {
@@ -1167,9 +1171,8 @@ fn circuits_are_found_by_our_name_and_a_request_by_the_far_ends() {
     let (ours, _) = circuits.connect(id("N7LEM"), id("NJ7P-5"), id("NJ7P"), params());
     assert_eq!(ours, CircuitId::new(1, 1));
     let (header, info) = request(4);
-    let request_bytes = Bytes::copy_from_slice(&info.encode());
-    let Demuxed::Asked(theirs, asked) =
-        circuits.on_frame(t0(), id("N7LEM"), &header, request_bytes.clone(), &params())
+    let bytes = Bytes::copy_from_slice(&info.encode());
+    let Demuxed::Asked(theirs, asked) = heard(&mut circuits, "N7LEM", &header, bytes.clone())
     else {
         panic!("a new circuit");
     };
@@ -1184,48 +1187,39 @@ fn circuits_are_found_by_our_name_and_a_request_by_the_far_ends() {
     );
     assert_eq!(circuits.len(), 2);
     // The same request again finds the same circuit.
-    let Demuxed::On(again, effects) =
-        circuits.on_frame(t0(), id("N7LEM"), &header, request_bytes.clone(), &params())
-    else {
+    let Demuxed::On(again, effects) = heard(&mut circuits, "N7LEM", &header, bytes.clone()) else {
         panic!("the same circuit");
     };
     assert_eq!(again, theirs);
     assert_eq!(effects, Effects::default(), "still waiting on the session");
     // From another node it is another circuit.
-    let Demuxed::Asked(other, _) =
-        circuits.on_frame(t0(), id("W1AW"), &header, request_bytes.clone(), &params())
-    else {
+    let Demuxed::Asked(other, _) = heard(&mut circuits, "W1AW", &header, bytes.clone()) else {
         panic!("a new circuit");
     };
     assert_eq!(other, CircuitId::new(3, 3));
     // A request that does not parse names nothing.
-    let broken = circuits.on_frame(t0(), id("W1AW"), &header, Bytes::new(), &params());
     assert_eq!(
-        broken,
+        heard(&mut circuits, "W1AW", &header, Bytes::new()),
         Demuxed::Unknown {
             named: CircuitId::new(7, 9),
             reset: None
         }
     );
-
     let effects = circuits.drive(theirs, Circuit::accept).unwrap();
     assert_eq!(effects.transmit[0].header.tx_seq(), theirs.index);
     assert!(circuits.get(theirs).unwrap().is_connected());
     assert_eq!(circuits.iter().count(), 3);
-
     // A frame names our circuit.
-    let (h, d) = (
-        hdr(theirs, 0, 0, Opcode::Information),
-        Bytes::from_static(b"hi"),
-    );
-    let Demuxed::On(named, effects) = circuits.on_frame(t0(), id("N7LEM"), &h, d, &params()) else {
+    let hi = hdr(theirs, 0, 0, Opcode::Information);
+    let Demuxed::On(named, effects) = heard(&mut circuits, "N7LEM", &hi, Bytes::from_static(b"hi"))
+    else {
         panic!("found");
     };
     assert_eq!(named, theirs);
     assert_eq!(data(&effects), vec![&b"hi"[..]]);
     let stranger = hdr(CircuitId::new(9, 9), 0, 0, Opcode::Information);
     assert_eq!(
-        circuits.on_frame(t0(), id("N7LEM"), &stranger, Bytes::new(), &params()),
+        heard(&mut circuits, "N7LEM", &stranger, Bytes::new()),
         Demuxed::Unknown {
             named: CircuitId::new(9, 9),
             reset: Some(reset(CircuitId::new(9, 9)))
@@ -1239,9 +1233,7 @@ fn a_closed_circuit_is_forgotten() {
     let (ours, _) = circuits.connect(id("N7LEM"), id("NJ7P-5"), id("NJ7P"), params());
     assert!(!circuits.is_empty());
     let refused = hdr(ours, 0, 0, Opcode::ConnectAck).with_flags(false, false, true);
-    let Demuxed::On(_, effects) =
-        circuits.on_frame(t0(), id("N7LEM"), &refused, Bytes::new(), &params())
-    else {
+    let Demuxed::On(_, effects) = heard(&mut circuits, "N7LEM", &refused, Bytes::new()) else {
         panic!("found");
     };
     assert_eq!(
@@ -1302,6 +1294,43 @@ impl End {
     fn take(&mut self) -> Vec<Indication> {
         std::mem::take(&mut self.heard)
     }
+
+    fn hear(
+        &mut self,
+        now: Instant,
+        frames: Vec<Outgoing>,
+        lose: &mut impl FnMut(&Outgoing) -> bool,
+    ) -> Vec<Outgoing> {
+        let mut answers = Vec::new();
+        for out in frames {
+            if lose(&out) {
+                continue;
+            }
+            answers.extend(self.act(|c| c.on_frame(now, &out.header, out.info)));
+        }
+        answers
+    }
+
+    fn t2_expiry(&mut self) -> Option<Vec<Outgoing>> {
+        self.t2.take().map(|_| self.act(Circuit::t2_expired))
+    }
+}
+
+fn call(a_params: Params, b_params: Params) -> (End, End, Asked) {
+    let (a_circuit, effects) =
+        Circuit::connect(CircuitId::new(1, 1), id("B"), id("A-5"), id("A"), a_params);
+    let (a, to_b) = End::new(a_circuit, effects);
+    let request = &to_b[0];
+    let info = ConnectRequestInfo::parse(&request.info).unwrap();
+    let (b_circuit, asked) = Circuit::answer(
+        CircuitId::new(7, 7),
+        id("A"),
+        &request.header,
+        &info,
+        b_params,
+    );
+    let (b, _) = End::new(b_circuit, Effects::default());
+    (a, b, asked)
 }
 
 /// Every frame reaches the other end, but those `lose` says, until
@@ -1317,86 +1346,21 @@ fn exchange(
 ) {
     loop {
         while !to_b.is_empty() || !to_a.is_empty() {
-            let mut next_to_a = Vec::new();
-            for out in to_b.drain(..) {
-                if lose(&out) {
-                    continue;
-                }
-                next_to_a.extend(b.act(|c| c.on_frame(now, &out.header, out.info)));
-            }
-            let mut next_to_b = Vec::new();
-            for out in to_a.drain(..) {
-                if lose(&out) {
-                    continue;
-                }
-                next_to_b.extend(a.act(|c| c.on_frame(now, &out.header, out.info)));
-            }
+            let next_to_a = b.hear(now, std::mem::take(&mut to_b), lose);
+            to_b = a.hear(now, std::mem::take(&mut to_a), lose);
             to_a = next_to_a;
-            to_b = next_to_b;
         }
-        let mut fired = false;
-        if a.t2.take().is_some() {
-            to_b.extend(a.act(Circuit::t2_expired));
-            fired = true;
-        }
-        if b.t2.take().is_some() {
-            to_a.extend(b.act(Circuit::t2_expired));
-            fired = true;
-        }
-        if !fired {
+        let (from_a, from_b) = (a.t2_expiry(), b.t2_expiry());
+        if from_a.is_none() && from_b.is_none() {
             return;
         }
+        to_b.extend(from_a.into_iter().flatten());
+        to_a.extend(from_b.into_iter().flatten());
     }
 }
 
-#[test]
-fn two_circuits_connect_exchange_data_with_a_lost_frame_choke_and_disconnect() {
-    let now = t0();
+fn first_of_two_lost(a: &mut End, b: &mut End, now: Instant) {
     let mut lost = 0;
-    let mut lose_nothing = |_: &Outgoing| false;
-
-    // A asks; B is offered the request and takes it.
-    let (a_circuit, effects) = Circuit::connect(
-        CircuitId::new(1, 1),
-        id("B"),
-        id("A-5"),
-        id("A"),
-        windowed(2),
-    );
-    let (mut a, to_b) = End::new(a_circuit, effects);
-    let request = &to_b[0];
-    let info = ConnectRequestInfo::parse(&request.info).unwrap();
-    let (b_circuit, asked) = Circuit::answer(
-        CircuitId::new(7, 7),
-        id("A"),
-        &request.header,
-        &info,
-        windowed(4),
-    );
-    let (mut b, _) = End::new(b_circuit, Effects::default());
-    assert_eq!(
-        asked,
-        Asked {
-            node: id("A"),
-            user: id("A-5"),
-            window: Window::new(2).unwrap(),
-        }
-    );
-    let to_a = b.act(Circuit::accept);
-    exchange(&mut a, &mut b, now, vec![], to_a, &mut lose_nothing);
-    assert_eq!(
-        a.take(),
-        vec![Indication::Connected {
-            window: Window::new(2).unwrap()
-        }]
-    );
-    assert!(a.circuit.is_connected() && b.circuit.is_connected());
-    assert_eq!(a.circuit.remote(), Some(CircuitId::new(7, 7)));
-    assert_eq!(b.circuit.remote(), Some(CircuitId::new(1, 1)));
-    assert_eq!((a.t1, b.t1), (None, None));
-
-    // A sends two frames; the first is lost.  B's NAK on the
-    // second brings the first again, and both arrive in order.
     let mut to_b = a.act(|c| c.send(now, Bytes::from_static(b"hello")));
     to_b.extend(a.act(|c| c.send(now, Bytes::from_static(b"world"))));
     let mut lose_first_data = |out: &Outgoing| {
@@ -1407,7 +1371,7 @@ fn two_circuits_connect_exchange_data_with_a_lost_frame_choke_and_disconnect() {
         }
         false
     };
-    exchange(&mut a, &mut b, now, to_b, vec![], &mut lose_first_data);
+    exchange(a, b, now, to_b, vec![], &mut lose_first_data);
     assert_eq!(
         b.take(),
         vec![
@@ -1423,11 +1387,12 @@ fn two_circuits_connect_exchange_data_with_a_lost_frame_choke_and_disconnect() {
     );
     assert_eq!(a.circuit.outstanding(), 0, "both acknowledged");
     assert_eq!(a.t1, None);
+}
 
-    // B answers, in three pieces at its paclen; A hears them in order.
+fn reply_heard(a: &mut End, b: &mut End, now: Instant) {
     let to_a = b.act(|c| c.send(now, Bytes::from_static(b"reply")));
     assert_eq!(to_a.len(), 1);
-    exchange(&mut a, &mut b, now, vec![], to_a, &mut lose_nothing);
+    exchange(a, b, now, vec![], to_a, &mut |_| false);
     assert_eq!(
         a.take(),
         vec![Indication::Data {
@@ -1436,16 +1401,17 @@ fn two_circuits_connect_exchange_data_with_a_lost_frame_choke_and_disconnect() {
         }]
     );
     assert_eq!(b.circuit.outstanding(), 0);
+}
 
-    // B has no room: A's next frame waits; room again lets it go.
+fn held_while_choked(a: &mut End, b: &mut End, now: Instant) {
     let to_a = b.act(|c| c.room(false));
-    exchange(&mut a, &mut b, now, vec![], to_a, &mut lose_nothing);
+    exchange(a, b, now, vec![], to_a, &mut |_| false);
     assert!(a.circuit.peer_choked());
     let to_b = a.act(|c| c.send(now, Bytes::from_static(b"later")));
     assert!(to_b.is_empty());
     assert_eq!(a.circuit.queued(), 1);
     let to_a = b.act(|c| c.room(true));
-    exchange(&mut a, &mut b, now, vec![], to_a, &mut lose_nothing);
+    exchange(a, b, now, vec![], to_a, &mut |_| false);
     assert_eq!(
         b.take(),
         vec![Indication::Data {
@@ -1455,10 +1421,48 @@ fn two_circuits_connect_exchange_data_with_a_lost_frame_choke_and_disconnect() {
     );
     assert_eq!(a.circuit.queued(), 0);
     assert_eq!(a.circuit.outstanding(), 0);
+}
+
+#[test]
+fn two_circuits_connect_exchange_data_with_a_lost_frame_choke_and_disconnect() {
+    let now = t0();
+
+    // A asks; B is offered the request and takes it.
+    let (mut a, mut b, asked) = call(windowed(2), windowed(4));
+    assert_eq!(
+        asked,
+        Asked {
+            node: id("A"),
+            user: id("A-5"),
+            window: Window::new(2).unwrap(),
+        }
+    );
+    let to_a = b.act(Circuit::accept);
+    exchange(&mut a, &mut b, now, vec![], to_a, &mut |_| false);
+    assert_eq!(
+        a.take(),
+        vec![Indication::Connected {
+            window: Window::new(2).unwrap()
+        }]
+    );
+    assert!(a.circuit.is_connected() && b.circuit.is_connected());
+    assert_eq!(a.circuit.remote(), Some(CircuitId::new(7, 7)));
+    assert_eq!(b.circuit.remote(), Some(CircuitId::new(1, 1)));
+    assert_eq!((a.t1, b.t1), (None, None));
+
+    // A sends two frames; the first is lost.  B's NAK on the
+    // second brings the first again, and both arrive in order.
+    first_of_two_lost(&mut a, &mut b, now);
+
+    // B answers, in three pieces at its paclen; A hears them in order.
+    reply_heard(&mut a, &mut b, now);
+
+    // B has no room: A's next frame waits; room again lets it go.
+    held_while_choked(&mut a, &mut b, now);
 
     // A hangs up.
     let to_b = a.act(Circuit::disconnect);
-    exchange(&mut a, &mut b, now, to_b, vec![], &mut lose_nothing);
+    exchange(&mut a, &mut b, now, to_b, vec![], &mut |_| false);
     assert_eq!(a.take(), vec![Indication::Closed(Closed::Local)]);
     assert_eq!(b.take(), vec![Indication::Closed(Closed::Peer)]);
     assert!(a.circuit.is_closed() && b.circuit.is_closed());
@@ -1468,23 +1472,7 @@ fn two_circuits_connect_exchange_data_with_a_lost_frame_choke_and_disconnect() {
 #[test]
 fn a_lost_acknowledgment_is_recovered_by_t1() {
     let now = t0();
-    let (a_circuit, effects) = Circuit::connect(
-        CircuitId::new(1, 1),
-        id("B"),
-        id("A-5"),
-        id("A"),
-        windowed(2),
-    );
-    let (mut a, to_b) = End::new(a_circuit, effects);
-    let info = ConnectRequestInfo::parse(&to_b[0].info).unwrap();
-    let (b_circuit, _) = Circuit::answer(
-        CircuitId::new(7, 7),
-        id("A"),
-        &to_b[0].header,
-        &info,
-        windowed(2),
-    );
-    let (mut b, _) = End::new(b_circuit, Effects::default());
+    let (mut a, mut b, _) = call(windowed(2), windowed(2));
     let to_a = b.act(Circuit::accept);
     exchange(&mut a, &mut b, now, vec![], to_a, &mut |_| false);
     assert_eq!(a.take().len(), 1);
@@ -1709,23 +1697,7 @@ mod paired {
                 n2: 10,
                 ..windowed(window)
             };
-            let (a_circuit, effects) = Circuit::connect(
-                CircuitId::new(1, 1),
-                id("B"),
-                id("A-5"),
-                id("A"),
-                params.clone(),
-            );
-            let (mut a, to_b) = End::new(a_circuit, effects);
-            let request = ConnectRequestInfo::parse(&to_b[0].info).expect("a connect request");
-            let (b_circuit, _) = Circuit::answer(
-                CircuitId::new(7, 7),
-                id("A"),
-                &to_b[0].header,
-                &request,
-                params,
-            );
-            let (mut b, _) = End::new(b_circuit, Effects::default());
+            let (mut a, mut b, _) = call(params.clone(), params);
             let to_a = b.act(Circuit::accept);
             exchange(&mut a, &mut b, now, vec![], to_a, &mut |_| false);
             a.take();
@@ -1755,39 +1727,52 @@ mod paired {
         fn step(&mut self, step: &Step) {
             let now = self.now;
             match *step {
-                Step::Write(at_a) => {
-                    let piece = Bytes::copy_from_slice(&self.next.to_be_bytes());
-                    let side = if at_a { &mut self.a } else { &mut self.b };
-                    side.written.push(self.next);
-                    self.next += 1;
-                    self.act(at_a, |c| c.send(now, piece));
-                }
-                Step::Deliver(to_a) | Step::Duplicate(to_a) => {
-                    let air = if to_a { &mut self.to_a } else { &mut self.to_b };
-                    let frame = if matches!(step, Step::Duplicate(_)) {
-                        air.front().cloned()
-                    } else {
-                        air.pop_front()
-                    };
-                    if let Some(frame) = frame {
-                        self.act(to_a, |c| c.on_frame(now, &frame.header, frame.info));
-                    }
-                }
+                Step::Write(at_a) => self.write(at_a),
+                Step::Deliver(to_a) => self.deliver(to_a, false),
+                Step::Duplicate(to_a) => self.deliver(to_a, true),
                 Step::Drop(to_a) => {
-                    let air = if to_a { &mut self.to_a } else { &mut self.to_b };
-                    air.pop_front();
+                    self.air(to_a).pop_front();
                 }
-                Step::T1(at_a) => {
-                    if self.end_mut(at_a).t1.take().is_some() {
-                        self.act(at_a, |c| c.t1_expired(now));
-                    }
-                }
-                Step::T2(at_a) => {
-                    if self.end_mut(at_a).t2.take().is_some() {
-                        self.act(at_a, Circuit::t2_expired);
-                    }
-                }
+                Step::T1(at_a) => self.expire(at_a, |end| &mut end.t1, |c| c.t1_expired(now)),
+                Step::T2(at_a) => self.expire(at_a, |end| &mut end.t2, Circuit::t2_expired),
                 Step::Room(has_room) => self.act(false, |c| c.room(has_room)),
+            }
+        }
+
+        fn write(&mut self, at_a: bool) {
+            let now = self.now;
+            let piece = Bytes::copy_from_slice(&self.next.to_be_bytes());
+            let side = if at_a { &mut self.a } else { &mut self.b };
+            side.written.push(self.next);
+            self.next += 1;
+            self.act(at_a, |c| c.send(now, piece));
+        }
+
+        fn air(&mut self, to_a: bool) -> &mut VecDeque<Outgoing> {
+            if to_a { &mut self.to_a } else { &mut self.to_b }
+        }
+
+        fn deliver(&mut self, to_a: bool, keep: bool) {
+            let now = self.now;
+            let air = self.air(to_a);
+            let frame = if keep {
+                air.front().cloned()
+            } else {
+                air.pop_front()
+            };
+            if let Some(frame) = frame {
+                self.act(to_a, |c| c.on_frame(now, &frame.header, frame.info));
+            }
+        }
+
+        fn expire(
+            &mut self,
+            at_a: bool,
+            timer: impl FnOnce(&mut End) -> &mut Option<Duration>,
+            act: impl FnOnce(&mut Circuit) -> Effects,
+        ) {
+            if timer(self.end_mut(at_a)).take().is_some() {
+                self.act(at_a, act);
             }
         }
 
@@ -1807,20 +1792,25 @@ mod paired {
         /// T2 where it holds an acknowledgment back.
         fn settle(&mut self) {
             for _ in 0..10_000 {
-                if !self.to_b.is_empty() {
-                    self.step(&Step::Deliver(false));
-                } else if !self.to_a.is_empty() {
-                    self.step(&Step::Deliver(true));
-                } else if let Some(at_a) = [true, false]
-                    .into_iter()
-                    .find(|&at_a| self.end(at_a).t2.is_some())
-                {
-                    self.step(&Step::T2(at_a));
-                } else {
+                let Some(step) = self.pending() else {
                     return;
-                }
+                };
+                self.step(&step);
             }
             panic!("the air never went quiet");
+        }
+
+        fn pending(&self) -> Option<Step> {
+            if !self.to_b.is_empty() {
+                return Some(Step::Deliver(false));
+            }
+            if !self.to_a.is_empty() {
+                return Some(Step::Deliver(true));
+            }
+            [true, false]
+                .into_iter()
+                .find(|&at_a| self.end(at_a).t2.is_some())
+                .map(Step::T2)
         }
     }
 
@@ -1884,9 +1874,7 @@ mod paired {
 fn made(circuits: &mut Circuits) -> CircuitId {
     let (ours, _) = circuits.connect(id("N7LEM"), id("NJ7P-5"), id("NJ7P"), params());
     let ack = hdr(ours, REMOTE.index, REMOTE.id, Opcode::ConnectAck);
-    let Demuxed::On(_, effects) =
-        circuits.on_frame(t0(), id("N7LEM"), &ack, Bytes::from_static(&[4]), &params())
-    else {
+    let Demuxed::On(_, effects) = heard(circuits, "N7LEM", &ack, Bytes::from_static(&[4])) else {
         panic!("our circuit");
     };
     assert!(matches!(
@@ -1913,7 +1901,7 @@ fn a_frame_for_no_circuit_is_answered_with_a_reset_naming_the_pair_it_named() {
     ] {
         let header = hdr(named, 3, 4, opcode);
         assert_eq!(
-            circuits.on_frame(t0(), id("N7LEM"), &header, Bytes::new(), &params()),
+            heard(&mut circuits, "N7LEM", &header, Bytes::new()),
             Demuxed::Unknown {
                 named,
                 reset: Some(reset(named)),
@@ -1928,7 +1916,7 @@ fn a_reset_for_no_circuit_is_not_answered() {
     let mut circuits = Circuits::default();
     let named = CircuitId::new(9, 7);
     assert_eq!(
-        circuits.on_frame(t0(), id("N7LEM"), &reset(named), Bytes::new(), &params()),
+        heard(&mut circuits, "N7LEM", &reset(named), Bytes::new()),
         Demuxed::Unknown { named, reset: None }
     );
 }
@@ -1939,7 +1927,7 @@ fn a_reset_closes_the_circuit_whose_far_end_it_names() {
     let ours = made(&mut circuits);
     // From another node, or naming another pair, it is not ours.
     assert_eq!(
-        circuits.on_frame(t0(), id("W1AW"), &reset(REMOTE), Bytes::new(), &params()),
+        heard(&mut circuits, "W1AW", &reset(REMOTE), Bytes::new()),
         Demuxed::Unknown {
             named: REMOTE,
             reset: None
@@ -1947,14 +1935,13 @@ fn a_reset_closes_the_circuit_whose_far_end_it_names() {
     );
     let other = CircuitId::new(11, 21);
     assert_eq!(
-        circuits.on_frame(t0(), id("N7LEM"), &reset(other), Bytes::new(), &params()),
+        heard(&mut circuits, "N7LEM", &reset(other), Bytes::new()),
         Demuxed::Unknown {
             named: other,
             reset: None
         }
     );
-    let Demuxed::On(closed, effects) =
-        circuits.on_frame(t0(), id("N7LEM"), &reset(REMOTE), Bytes::new(), &params())
+    let Demuxed::On(closed, effects) = heard(&mut circuits, "N7LEM", &reset(REMOTE), Bytes::new())
     else {
         panic!("our circuit");
     };
@@ -1969,8 +1956,7 @@ fn a_reset_while_disconnecting_is_the_disconnect_done() {
     let mut circuits = Circuits::default();
     let ours = made(&mut circuits);
     let _ = circuits.drive(ours, Circuit::disconnect);
-    let Demuxed::On(_, effects) =
-        circuits.on_frame(t0(), id("N7LEM"), &reset(REMOTE), Bytes::new(), &params())
+    let Demuxed::On(_, effects) = heard(&mut circuits, "N7LEM", &reset(REMOTE), Bytes::new())
     else {
         panic!("our circuit");
     };
@@ -1988,8 +1974,7 @@ fn a_reset_naming_the_pair_in_either_place_closes_the_circuit() {
     ] {
         let mut circuits = Circuits::default();
         let ours = made(&mut circuits);
-        let Demuxed::On(closed, effects) =
-            circuits.on_frame(t0(), id("N7LEM"), &header, Bytes::new(), &params())
+        let Demuxed::On(closed, effects) = heard(&mut circuits, "N7LEM", &header, Bytes::new())
         else {
             panic!("our circuit: {header:?}");
         };
