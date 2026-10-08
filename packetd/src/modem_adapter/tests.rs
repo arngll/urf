@@ -169,10 +169,7 @@ fn transmit_request_fields() {
     assert_eq!(&req.payload[..], &[0xDE, 0xAD]);
 }
 
-#[test]
-fn a_modem_spec_groups_the_ports_on_each_modem() {
-    let config = crate::config::Config::parse(
-        r#"
+const TWO_MODEMS: &str = r#"
 node {
 callsign "VK3XX"
 hamaddr "VK3XX"
@@ -204,9 +201,11 @@ channel "vk2rza"
 modulation "AFSK1200"
 framing "HDLC"
 }
-"#,
-    )
-    .unwrap();
+"#;
+
+#[test]
+fn a_modem_spec_groups_the_ports_on_each_modem() {
+    let config = crate::config::Config::parse(TWO_MODEMS).unwrap();
     let ports = |spec: &ModemSpec| {
         spec.ports
             .iter()
