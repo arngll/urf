@@ -1694,12 +1694,7 @@ impl Connected {
         // I-frames always have a PID; default to NoLayer3 defensively.
         let pid = frame.pid.unwrap_or(super::Pid::NoLayer3);
         if !self.windows.rx.insert(ns, (pid, frame.info.clone())) {
-            // A copy of a frame already buffered: past V(R), since
-            // V(R)'s slot is the first empty one, so out of sequence
-            // and rejected as such when no REJ stands.
-            if self.reject_mode == RejectMode::Rej {
-                self.reject_out_of_sequence(ctx);
-            }
+            self.reject_copy(ctx);
             return WindowEffects::NONE;
         }
 
@@ -1729,6 +1724,15 @@ impl Connected {
         WindowEffects {
             timers: Timers::start(TimerId::T2, ctx.params.resp_delay),
             ..WindowEffects::NONE
+        }
+    }
+
+    fn reject_copy(&mut self, ctx: &LinkContext) {
+        // A copy of a frame already buffered: past V(R), since
+        // V(R)'s slot is the first empty one, so out of sequence
+        // and rejected as such when no REJ stands.
+        if self.reject_mode == RejectMode::Rej {
+            self.reject_out_of_sequence(ctx);
         }
     }
 
@@ -2095,6 +2099,18 @@ impl TimerRecovery {
         }
     }
 
+    fn enquiry_round_trip(&mut self, ctx: &LinkContext) -> RoundTrip {
+        // The enquiry's answer, and the round trip it measures: an
+        // enquiry is short and answered at once, so a data frame's
+        // allowance is added.
+        match self.inner.conditions.timed.take() {
+            Some(Timed::Poll) => RoundTrip::End {
+                allowance: ctx.timing.poll_allowance(ctx.params.resp_delay),
+            },
+            _ => RoundTrip::None,
+        }
+    }
+
     /// RR or RNR response with F=1: the answer to our enquiry, which
     /// ends recovery only where it leaves nothing unacknowledged (SDL
     /// C4.5b).
@@ -2112,15 +2128,7 @@ impl TimerRecovery {
             };
             return Answered::Recovering(self, effects);
         }
-        // The enquiry's answer, and the round trip it measures: an
-        // enquiry is short and answered at once, so a data frame's
-        // allowance is added.
-        let round_trip = match self.inner.conditions.timed.take() {
-            Some(Timed::Poll) => RoundTrip::End {
-                allowance: ctx.timing.poll_allowance(ctx.params.resp_delay),
-            },
-            _ => RoundTrip::None,
-        };
+        let round_trip = self.enquiry_round_trip(ctx);
         self.inner.acknowledge_up_to(nr);
         if kind == SupervisoryKind::Rnr {
             self.inner.enter_tx_busy();

@@ -712,40 +712,44 @@ impl AwaitingRelease {
     fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
         let s = self;
         match event {
-            Event::FrameReceived(frame) => match frame.control {
-                ControlField::U {
-                    kind: UnnumberedKind::Ua | UnnumberedKind::Dm,
-                    ..
-                } if frame.poll_final() => match s.released(ctx) {
-                    Released::Down(next, out) => (Link::Disconnected(next), out),
-                    Released::Recalled(result) => asked(result),
-                },
-                // A UA without F answers no DISC of ours, which went
-                // with P set: error D, and the wait goes on (C4.3).  A
-                // DM without F is sent unsolicited (6.3.6.3), and the
-                // last arm leaves it alone.
-                ControlField::U {
-                    kind: UnnumberedKind::Ua,
-                    ..
-                } => (Link::AwaitingRelease(s), unasked_ua()),
-                ControlField::U {
-                    kind: UnnumberedKind::Disc,
-                    ..
-                } => {
-                    let (next, out) = s.on_disc(ctx, &frame);
-                    (Link::AwaitingRelease(next), out)
-                }
-                _ => {
-                    let out = s.answer(ctx, &frame);
-                    (Link::AwaitingRelease(s), out)
-                }
-            },
+            Event::FrameReceived(frame) => s.dispatch_frame(ctx, &frame),
             Event::T1Expired => retried(s.on_t1_expired(ctx), Link::AwaitingRelease),
             Event::DisconnectRequest => (
                 Link::AwaitingRelease(s.on_disconnect_request()),
                 Effects::EMPTY,
             ),
             event => unanswered(Link::AwaitingRelease(s), event),
+        }
+    }
+
+    fn dispatch_frame(self, ctx: &mut LinkContext, frame: &Frame) -> (Link, Effects) {
+        match frame.control {
+            ControlField::U {
+                kind: UnnumberedKind::Ua | UnnumberedKind::Dm,
+                ..
+            } if frame.poll_final() => match self.released(ctx) {
+                Released::Down(next, out) => (Link::Disconnected(next), out),
+                Released::Recalled(result) => asked(result),
+            },
+            // A UA without F answers no DISC of ours, which went
+            // with P set: error D, and the wait goes on (C4.3).  A
+            // DM without F is sent unsolicited (6.3.6.3), and the
+            // last arm leaves it alone.
+            ControlField::U {
+                kind: UnnumberedKind::Ua,
+                ..
+            } => (Link::AwaitingRelease(self), unasked_ua()),
+            ControlField::U {
+                kind: UnnumberedKind::Disc,
+                ..
+            } => {
+                let (next, out) = self.on_disc(ctx, frame);
+                (Link::AwaitingRelease(next), out)
+            }
+            _ => {
+                let out = self.answer(ctx, frame);
+                (Link::AwaitingRelease(self), out)
+            }
         }
     }
 }
@@ -826,30 +830,7 @@ impl TimerRecovery {
     fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
         let mut tr = self;
         match event {
-            Event::FrameReceived(frame) => match frame.control {
-                ControlField::I { .. } => {
-                    let out = tr.on_i_frame(ctx, &frame);
-                    (Link::TimerRecovery(tr), out.into())
-                }
-                ControlField::S {
-                    poll_final,
-                    kind,
-                    nr,
-                } if poll_final.is_set()
-                    && frame.command_response() == CommandResponse::Response =>
-                {
-                    answered(tr.on_final_response(ctx, kind, nr))
-                }
-                ControlField::S { .. } => {
-                    // Any other S-frame during recovery: process the
-                    // ack, and answer it if it is the peer's enquiry.
-                    let out = tr.on_s_frame(ctx, &frame);
-                    (Link::TimerRecovery(tr), out.into())
-                }
-                ControlField::U { kind, .. } => {
-                    unnumbered_on(tr.inner, ctx, &frame, kind, recovering)
-                }
-            },
+            Event::FrameReceived(frame) => tr.dispatch_frame(ctx, &frame),
             // A session that hangs up while the link is recovering
             // still hangs up: DISC goes as from Connected.
             Event::DisconnectRequest => {
@@ -868,6 +849,29 @@ impl TimerRecovery {
                 (Link::TimerRecovery(tr), out.into())
             }
             event => unanswered(Link::TimerRecovery(tr), event),
+        }
+    }
+
+    fn dispatch_frame(mut self, ctx: &mut LinkContext, frame: &Frame) -> (Link, Effects) {
+        match frame.control {
+            ControlField::I { .. } => {
+                let out = self.on_i_frame(ctx, frame);
+                (Link::TimerRecovery(self), out.into())
+            }
+            ControlField::S {
+                poll_final,
+                kind,
+                nr,
+            } if poll_final.is_set() && frame.command_response() == CommandResponse::Response => {
+                answered(self.on_final_response(ctx, kind, nr))
+            }
+            ControlField::S { .. } => {
+                // Any other S-frame during recovery: process the
+                // ack, and answer it if it is the peer's enquiry.
+                let out = self.on_s_frame(ctx, frame);
+                (Link::TimerRecovery(self), out.into())
+            }
+            ControlField::U { kind, .. } => unnumbered_on(self.inner, ctx, frame, kind, recovering),
         }
     }
 }
