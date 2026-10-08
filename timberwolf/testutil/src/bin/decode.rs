@@ -187,26 +187,44 @@ fn decode(
     Ok(result)
 }
 
-fn run() -> Result<(), Box<dyn Error>> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let (file, phase) = match args.as_slice() {
-        [file] => (file, None),
-        [file, flag, phase] if flag == "--phase-correction" => (file, Some(phase.parse::<f32>()?)),
-        [file, flag, modem] if flag == "--modem" => {
-            let modem = NinoTnc::named(modem).ok_or(USAGE)?;
-            let frames = modem.decode(&mut open(Path::new(file))?)?;
-            println!("{}", serde_json::to_string(&frames)?);
-            return Ok(());
-        }
-        _ => return Err(USAGE.into()),
-    };
-    if phase.is_some_and(|p| !p.is_finite() || !(0.0..=1.0).contains(&p)) {
+enum Decoder {
+    Afsk { phase: Option<f32> },
+    Psk(NinoTnc),
+}
+
+fn invocation(args: &[String]) -> Result<(&Path, Decoder), Box<dyn Error>> {
+    match args {
+        [file] => Ok((Path::new(file), Decoder::Afsk { phase: None })),
+        [file, flag, phase] if flag == "--phase-correction" => Ok((
+            Path::new(file),
+            Decoder::Afsk {
+                phase: Some(phase_correction(phase)?),
+            },
+        )),
+        [file, flag, modem] if flag == "--modem" => Ok((
+            Path::new(file),
+            Decoder::Psk(NinoTnc::named(modem).ok_or(USAGE)?),
+        )),
+        _ => Err(USAGE.into()),
+    }
+}
+
+fn phase_correction(text: &str) -> Result<f32, Box<dyn Error>> {
+    let phase = text.parse::<f32>()?;
+    if !(0.0..=1.0).contains(&phase) {
         return Err("phase correction must be finite and between 0 and 1".into());
     }
-    println!(
-        "{}",
-        serde_json::to_string(&decode(Path::new(file), phase)?)?
-    );
+    Ok(phase)
+}
+
+fn run() -> Result<(), Box<dyn Error>> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (file, decoder) = invocation(&args)?;
+    let frames = match decoder {
+        Decoder::Afsk { phase } => decode(file, phase)?,
+        Decoder::Psk(modem) => modem.decode(&mut open(file)?)?,
+    };
+    println!("{}", serde_json::to_string(&frames)?);
     Ok(())
 }
 
