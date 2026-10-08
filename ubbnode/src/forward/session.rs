@@ -403,22 +403,10 @@ async fn run_script_phase(
                     send_all(l4, sends).await?;
                     next
                 }
-                None => match l4.recv().await {
-                    Ok(Received::Data(data)) => {
-                        line_buf.extend_from_slice(&data);
-                        Running::AwaitingLine(waiting)
-                    }
-                    Ok(Received::Reset(reset)) => {
-                        return Err(Error::ScriptReset(reset));
-                    }
-                    Ok(Received::Lost(loss)) => {
-                        return Err(Error::ScriptLost(loss));
-                    }
-                    Ok(Received::Terminal(_)) => Running::AwaitingLine(waiting),
-                    Ok(Received::Closed(_)) | Err(_) => {
-                        return Err(Error::ScriptDisconnected);
-                    }
-                },
+                None => {
+                    script_heard(l4.recv().await, &mut line_buf)?;
+                    Running::AwaitingLine(waiting)
+                }
             },
         };
     }
@@ -437,14 +425,24 @@ async fn wait(l4: &mut Circuit, delay: Duration, line_buf: &mut Vec<u8>) -> Resu
     loop {
         tokio::select! {
             () = &mut over => return Ok(()),
-            received = l4.recv() => match received {
-                Ok(Received::Data(data)) => line_buf.extend_from_slice(&data),
-                Ok(Received::Reset(reset)) => return Err(Error::ScriptReset(reset)),
-                Ok(Received::Lost(loss)) => return Err(Error::ScriptLost(loss)),
-                Ok(Received::Terminal(_)) => {}
-                Ok(Received::Closed(_)) | Err(_) => return Err(Error::ScriptDisconnected),
-            },
+            received = l4.recv() => script_heard(received, line_buf)?,
         }
+    }
+}
+
+fn script_heard(
+    received: Result<Received, urf::circuit::Error>,
+    line_buf: &mut Vec<u8>,
+) -> Result<(), Error> {
+    match received {
+        Ok(Received::Data(data)) => {
+            line_buf.extend_from_slice(&data);
+            Ok(())
+        }
+        Ok(Received::Reset(reset)) => Err(Error::ScriptReset(reset)),
+        Ok(Received::Lost(loss)) => Err(Error::ScriptLost(loss)),
+        Ok(Received::Terminal(_)) => Ok(()),
+        Ok(Received::Closed(_)) | Err(_) => Err(Error::ScriptDisconnected),
     }
 }
 
