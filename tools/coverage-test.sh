@@ -189,6 +189,11 @@ report=$(jq -nc -L tools --argjson inline "$inline" --argjson outline "$outline"
             files: ["packetd/src/b.rs", "packetd/src/a.rs"],
             unmeasured: [], log: null, blocked: false}},
 
+    {name: "a file a binary includes by a path through .. is reported at its own path",
+     got: export([["packetd/src/bin/../modems.rs", 9, 10]])
+          | report("/w/"; 0; ""; ["packetd/src/modems.rs"]) | {files: [.files[].file], unmeasured},
+     want: {files: ["packetd/src/modems.rs"], unmeasured: []}},
+
     {name: "the GPU crate is left out of the totals and the snapshot, and shown apart",
      got: export([["timberwolf/src/a.rs", 80, 100], ["timberwolf/gpu/src/lib.rs", 0, 200]])
           | report("/w/"; 0; ""; []) | {lines: .totals.lines, gpu: [.excluded[].files[] | {file, lines}],

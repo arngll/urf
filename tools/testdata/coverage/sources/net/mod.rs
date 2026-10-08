@@ -6,3 +6,6 @@ pub fn open() -> bool {
 
 #[cfg(all(test, fixture_loom))]
 mod loom_models;
+
+#[cfg(fixture_loom)]
+mod channel;

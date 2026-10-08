@@ -10,5 +10,8 @@ pub fn answer() -> u32 {
 #[cfg(kani)]
 mod proofs;
 
+#[cfg(feature = "fuzz")]
+pub mod fuzz;
+
 #[cfg(test)]
 mod tests;
