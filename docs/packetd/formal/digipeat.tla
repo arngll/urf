@@ -36,6 +36,7 @@ CONSTANTS
     NumAliases,
     MaxN,
     MaxDigis,
+    PreemptModes,
     Fault           \* The seeded bug, or "None"
 
 Faults == {"None", "ClearsH", "RepeatsAnyHop", "RepeatsPastAHop",
@@ -45,7 +46,9 @@ Faults == {"None", "ClearsH", "RepeatsAnyHop", "RepeatsPastAHop",
            "InsertsWhenFull", "FloodInserts", "MarksEveryCount",
            "RepeatsDuplicates", "Forgets", "RepeatsConnectedByAlias",
            "AliasIgnoresTheSetting", "AliasBeforeExact",
-           "AliasPastUserAccess", "PassesAnyCount", "IgnoresDigipeatTo"}
+           "AliasPastUserAccess", "PassesAnyCount", "IgnoresDigipeatTo",
+           "PreemptsAnAlias", "AliasBeforePreempt", "PreemptsUnasked",
+           "PreemptsAnyOfOurs", "DropsTheRest"}
 
 ASSUME NumPorts >= 1
 ASSUME PathLens \subseteq Nat
@@ -54,6 +57,7 @@ ASSUME Digits \subseteq 1..NumIds
 ASSUME NumAliases >= 0
 ASSUME MaxN >= 1
 ASSUME \A k \in PathLens : k <= MaxDigis
+ASSUME PreemptModes \subseteq {"off", "mark", "drop"} /\ "off" \in PreemptModes
 ASSUME Fault \in Faults
 
 \* Port IDs: 1..NumPorts.  Station IDs: 1..NumIds.  0 is neither.
@@ -101,13 +105,16 @@ VARIABLES
     local,
     n_n,
     n_n_at,
-    recent
+    recent,
+    preempt,
+    preempt_at
 
 \* The frame as heard and the station hearing it: no action changes them.
 given == <<heard, dst, id_to_port, our_ids, input_port, digipeat_to,
-           digipeat, ui, answered, rose, local, n_n>>
+           digipeat, ui, answered, rose, local, n_n, preempt>>
 
-decided == <<given, path, last_hop, done, delivered, sent_on, taken, n_n_at>>
+decided == <<given, path, last_hop, done, delivered, sent_on, taken, n_n_at,
+             preempt_at>>
 
 vars == <<decided, recent>>
 
@@ -196,6 +203,10 @@ AliasLeavesBy ==
 
 Passing == n_n_at = 0 /\ n_n_at' # 0
 
+Passed == n_n_at # 0 \/ preempt_at # 0
+
+Preempting == preempt_at = 0 /\ preempt_at' # 0
+
 \* ================================================================
 \* Init
 \* ================================================================
@@ -220,7 +231,9 @@ Init ==
     /\ delivered = FALSE
     /\ sent_on = NoPort
     /\ taken = FALSE
-    /\ local \in IF NumAliases = 0 THEN {NoHop}
+    /\ preempt \in PreemptModes
+    /\ preempt_at = 0
+    /\ local \in IF NumAliases = 0 /\ PreemptModes = {"off"} THEN {NoHop}
                  ELSE {i \in our_ids \cap Ids : id_to_port[i] = input_port}
     /\ n_n \in [Aliases -> AliasSettings]
     /\ n_n_at = 0
@@ -251,6 +264,7 @@ Answering ==
 ConsumeHop ==
     /\ ~done \/ Fault = "ConsumesAfterDeciding"
     /\ n_n_at = 0
+    /\ preempt_at = 0
     /\ ~Answering
     /\ \E i \in NextHops :
           /\ path[i].id \in our_ids \/ Fault = "RepeatsAnyHop"
@@ -262,7 +276,8 @@ ConsumeHop ==
           /\ last_hop' = IF Fault = "FirstHopPort" /\ last_hop # NoHop
                          THEN last_hop
                          ELSE path[i].id
-    /\ UNCHANGED <<given, done, delivered, sent_on, taken, n_n_at, recent>>
+    /\ UNCHANGED <<given, done, delivered, sent_on, taken, n_n_at, recent,
+                   preempt_at>>
 
 \* The next unrepeated hop is NOT ours (or no unrepeated hops), or
 \* the input port does not repeat the frame, or the switch answers it.
@@ -272,6 +287,35 @@ CannotConsumeMore ==
     \/ FirstUnrepeated = 0
     \/ FirstUnrepeated > 0 /\ path[FirstUnrepeated].id \notin our_ids
     \/ Answering
+
+PortIds ==
+    {i \in our_ids : id_to_port[i] = input_port}
+        \ (IF Fault = "PreemptsAnAlias" THEN {} ELSE DOMAIN NN)
+
+PreemptTargets ==
+    IF FirstUnrepeated = 0 THEN {}
+    ELSE {j \in FirstUnrepeated..Len(path) : path[j].id \in PortIds}
+
+PreemptAt == CHOOSE j \in PreemptTargets : \A k \in PreemptTargets : j <= k
+
+CanPreempt ==
+    /\ path = heard /\ CannotConsumeMore
+    /\ ui
+    /\ Repeats
+    /\ ~Answering
+    /\ ~recent
+    /\ preempt # "off"
+    /\ PreemptTargets # {}
+
+Preempted(j) ==
+    IF preempt = "mark"
+    THEN [k \in 1..Len(path) |->
+            CASE k = j -> [id |-> local, h |-> TRUE]
+              [] k \in FirstUnrepeated..j - 1 -> [path[k] EXCEPT !.h = TRUE]
+              [] OTHER -> path[k]]
+    ELSE IF Fault = "DropsTheRest"
+         THEN <<[id |-> local, h |-> TRUE]>>
+         ELSE <<[id |-> local, h |-> TRUE]>> \o SubSeq(path, j + 1, Len(path))
 
 AliasNext ==
     /\ FirstUnrepeated # 0
@@ -284,6 +328,7 @@ CanPassAlias ==
     /\ Repeats
     /\ ~Answering
     /\ ~recent
+    /\ ~CanPreempt
     /\ AliasNext
 
 PassAlias ==
@@ -294,6 +339,8 @@ PassAlias ==
     /\ Repeats \/ Fault = "AliasIgnoresTheSetting"
     /\ ~Answering \/ Fault = "AliasPastUserAccess"
     /\ ~recent \/ Fault = "RepeatsDuplicates"
+    /\ preempt_at = 0
+    /\ ~CanPreempt \/ Fault = "AliasBeforePreempt"
     /\ AliasNext
     /\ LET at == FirstUnrepeated
        IN /\ path' = IF Inserting(at)
@@ -303,7 +350,23 @@ PassAlias ==
                      ELSE [path EXCEPT ![at] = Counted(at)]
           /\ n_n_at' = at
     /\ recent' = (Fault # "Forgets" \/ recent)
-    /\ UNCHANGED <<given, last_hop, done, delivered, sent_on, taken>>
+    /\ UNCHANGED <<given, last_hop, done, delivered, sent_on, taken, preempt_at>>
+
+PassPreempt ==
+    /\ ~done
+    /\ n_n_at = 0
+    /\ preempt_at = 0
+    /\ \/ CanPreempt
+       \/ /\ Fault = "PreemptsUnasked"
+          /\ preempt = "off"
+          /\ path = heard /\ CannotConsumeMore /\ ui /\ Repeats
+          /\ ~Answering /\ ~recent /\ PreemptTargets # {}
+    /\ \E j \in PreemptTargets :
+          /\ j = PreemptAt \/ Fault = "PreemptsAnyOfOurs"
+          /\ path' = Preempted(j)
+          /\ preempt_at' = j
+    /\ recent' = TRUE
+    /\ UNCHANGED <<given, last_hop, done, delivered, sent_on, taken, n_n_at>>
 
 Expire ==
     /\ recent
@@ -312,8 +375,8 @@ Expire ==
 
 Finalize ==
     /\ ~done
-    /\ \/ CannotConsumeMore /\ ~CanPassAlias
-       \/ n_n_at # 0
+    /\ \/ CannotConsumeMore /\ ~CanPassAlias /\ ~CanPreempt
+       \/ Passed
        \/ Fault \in {"StopsEarly", "ConsumesAfterDeciding"}
     /\ done' = TRUE
     /\ delivered' = IF Fault = "DeliversIncomplete" THEN Answers ELSE ForUs
@@ -321,12 +384,12 @@ Finalize ==
                        /\ ~ForUs \/ Fault = "SendsWhenForUs"
                        /\ ~Answering
                          -> RepeatsTo(last_hop)
-                    [] n_n_at # 0 /\ ~ForUs /\ ~Answering -> AliasLeavesBy
+                    [] Passed /\ ~ForUs /\ ~Answering -> AliasLeavesBy
                     [] OTHER -> NoPort
     /\ taken' = Answering
-    /\ UNCHANGED <<given, path, last_hop, n_n_at, recent>>
+    /\ UNCHANGED <<given, path, last_hop, n_n_at, recent, preempt_at>>
 
-Next == ConsumeHop \/ PassAlias \/ Expire \/ Finalize
+Next == ConsumeHop \/ PassAlias \/ PassPreempt \/ Expire \/ Finalize
 
 \* ================================================================
 \* Safety invariants
@@ -336,12 +399,12 @@ Next == ConsumeHop \/ PassAlias \/ Expire \/ Finalize
 \* input port repeats the frame: a frame is not sent on, or taken,
 \* with one of our hops still ahead of it.
 ConsumesTheWholeRun ==
-    done /\ n_n_at = 0 => CannotConsumeMore
+    done /\ ~Passed => CannotConsumeMore
 
 \* A hop is repeated only when the input port's setting repeats a
 \* frame of this kind.
 RepeatedAsThePortAllows ==
-    Repeated # {} \/ n_n_at # 0 => Repeats
+    Passed \/ Repeated # {} => Repeats
 
 \* A frame is delivered exactly when it is for us and every hop has
 \* repeated it.
@@ -352,7 +415,7 @@ DeliveredExactly ==
 \* it, and it is neither for us here nor taken as a user's link.
 RetransmittedExactly ==
     done => ((sent_on # NoPort) <=>
-             ((Repeated # {} \/ n_n_at # 0) /\ ~ForUs /\ ~taken))
+             ((Passed \/ Repeated # {}) /\ ~ForUs /\ ~taken))
 
 \* A ROSE switch takes a frame as a user's link exactly when its own hop
 \* is next with an address after it, whatever the input port's digipeat
@@ -363,14 +426,14 @@ TakenExactly ==
 \* A retransmission leaves by the input port's digipeat-to, else by the
 \* port of the last hop repeated, the station that transmits it.
 SentByTheLastHop ==
-    sent_on # NoPort /\ n_n_at = 0 => sent_on = RepeatsTo(path[LastRepeated].id)
+    sent_on # NoPort /\ ~Passed => sent_on = RepeatsTo(path[LastRepeated].id)
 
 SentByTheHearingPort ==
-    sent_on # NoPort /\ n_n_at # 0 =>
+    sent_on # NoPort /\ Passed =>
         sent_on = IF digipeat_to # NoPort THEN digipeat_to ELSE input_port
 
 AliasesRepeatOnlyUI ==
-    n_n_at # 0 => ui
+    Passed => ui
 
 PathFits ==
     Len(path) <= MaxDigis
@@ -392,20 +455,20 @@ SafetyInvariant ==
 
 \* H-bits are monotonic: once set, never cleared.
 HBitsAreNeverCleared ==
-    [][\A i \in 1..Len(path) : path[i].h => path'[Moved(i)].h]_vars
+    [][~Preempting => \A i \in 1..Len(path) : path[i].h => path'[Moved(i)].h]_vars
 
 \* 3.12.4: a station repeats only a hop addressed to it.
 OnlyOurHopsAreRepeated ==
-    [][\A i \in 1..Len(path) :
+    [][~Preempting => \A i \in 1..Len(path) :
          NewlySet(i) => path[i].id \in our_ids \/ (Passing /\ i = n_n_at')]_vars
 
 \* 3.12.4: a hop is repeated only when every hop before it has been.
 HopsAreRepeatedInOrder ==
-    [][\A i \in 1..Len(path) : NewlySet(i) => \A j \in 1..i - 1 : path[j].h]_vars
+    [][~Preempting => \A i \in 1..Len(path) : NewlySet(i) => \A j \in 1..i - 1 : path[j].h]_vars
 
 \* 3.12.5: a repeater changes nothing in the addresses but H bits.
 OnlyHBitsChange ==
-    [][~Passing =>
+    [][~Passing /\ ~Preempting =>
          /\ Len(path') = Len(path)
          /\ \A i \in 1..Len(path) : path'[i].id = path[i].id]_vars
 
@@ -416,7 +479,7 @@ DecisionIsFinal ==
 \* W2VY: a ROSE switch never repeats its own hop toward an address; it
 \* answers the link instead.
 HopsBeforeAnAddressAreNotRepeated ==
-    [][\A i \in 1..Len(path) :
+    [][~Preempting => \A i \in 1..Len(path) :
          NewlySet(i) /\ path[i].id \in our_ids => ~(rose /\ AddressFollows(i))]_vars
 
 ExactMatchFirst ==
@@ -443,6 +506,36 @@ NoDuplicateIsRepeated ==
 
 RemembersWhatItRepeats ==
     [][Passing => recent']_vars
+
+PreemptsOnlyWhenItMay ==
+    [][Preempting => CanPreempt]_vars
+
+PreemptsBeforeAnAlias ==
+    [][Passing => ~CanPreempt]_vars
+
+NeverPreemptsAnNNAlias ==
+    [][Preempting => path[preempt_at'].id \notin DOMAIN NN]_vars
+
+PreemptsTheFirstOfOurs ==
+    [][Preempting =>
+         LET ours == {j \in FirstUnrepeated..Len(path) :
+                        /\ path[j].id \in our_ids \ DOMAIN NN
+                        /\ id_to_port[path[j].id] = input_port}
+             j == preempt_at'
+         IN /\ j \in ours
+            /\ \A k \in ours : j <= k
+            /\ IF preempt = "mark"
+               THEN /\ Len(path') = Len(path)
+                    /\ path'[j] = [id |-> local, h |-> TRUE]
+                    /\ \A k \in 1..j - 1 : path'[k].id = path[k].id
+                    /\ \A k \in FirstUnrepeated..j - 1 : path'[k].h
+                    /\ \A k \in j + 1..Len(path) : path'[k] = path[k]
+               ELSE /\ Len(path') = Len(path) - j + 1
+                    /\ path'[1] = [id |-> local, h |-> TRUE]
+                    /\ \A k \in 2..Len(path') : path'[k] = path[j + k - 1]]_vars
+
+RemembersWhatItPreempts ==
+    [][Preempting => recent']_vars
 
 \* ================================================================
 \* Spec
