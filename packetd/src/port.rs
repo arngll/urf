@@ -379,6 +379,7 @@ impl Mac {
         self.digipeat
     }
 
+    #[cfg(test)]
     pub(crate) fn digipeat_n_n(&self) -> &[protocol::ax25::n_n::Alias] {
         &self.digipeat_n_n
     }
