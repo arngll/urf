@@ -30,20 +30,30 @@ EXTENDS Integers, Sequences, FiniteSets
 
 CONSTANTS
     NumPorts,       \* Number of ports (each has its own IDs)
-    PathLen,        \* Length of the digipeater path
+    PathLens,       \* Lengths of the digipeater path
     NumIds,         \* Total station IDs across all ports
     Digits,         \* The IDs whose address fields are all digits
+    NumAliases,
+    MaxN,
+    MaxDigis,
     Fault           \* The seeded bug, or "None"
 
 Faults == {"None", "ClearsH", "RepeatsAnyHop", "RepeatsPastAHop",
            "RewritesTheHop", "ConsumesAfterDeciding", "StopsEarly",
            "DeliversIncomplete", "SendsWhenForUs", "FirstHopPort",
-           "IgnoresTheSetting", "NoUserAccess", "TakesOthersHop"}
+           "IgnoresTheSetting", "NoUserAccess", "TakesOthersHop",
+           "InsertsWhenFull", "FloodInserts", "MarksEveryCount",
+           "RepeatsDuplicates", "Forgets", "RepeatsConnectedByAlias",
+           "AliasIgnoresTheSetting", "AliasBeforeExact",
+           "AliasPastUserAccess", "PassesAnyCount", "IgnoresDigipeatTo"}
 
 ASSUME NumPorts >= 1
-ASSUME PathLen >= 0
+ASSUME PathLens \subseteq Nat
 ASSUME NumIds >= 1
 ASSUME Digits \subseteq 1..NumIds
+ASSUME NumAliases >= 0
+ASSUME MaxN >= 1
+ASSUME \A k \in PathLens : k <= MaxDigis
 ASSUME Fault \in Faults
 
 \* Port IDs: 1..NumPorts.  Station IDs: 1..NumIds.  0 is neither.
@@ -52,10 +62,20 @@ Ids == 1..NumIds
 NoPort == 0
 NoHop == 0
 
-Hop == [id: Ids, h: BOOLEAN]
+Aliases == 1..NumAliases
+NNs == [alias: Aliases, n: 1..MaxN, left: 0..MaxN]
+NNCode(r) == NumIds + ((r.alias - 1) * MaxN + r.n - 1) * (MaxN + 1) + r.left + 1
+NN == [c \in {NNCode(r) : r \in NNs} |-> CHOOSE r \in NNs : NNCode(r) = c]
+FillIn == {NNCode([alias |-> a, n |-> 1, left |-> 1]) : a \in Aliases \cap {1}}
+Addrs == Ids \cup DOMAIN NN
+
+Hop == [id: Addrs, h: BOOLEAN]
 
 \* A port's digipeat setting: which frames it repeats.
 Settings == {"off", "ui-only", "on"}
+
+AliasSettings == {[kind |-> "none", hops |-> 0]}
+                 \cup [kind: {"trace", "flood"}, hops: 1..MaxN]
 
 \* ================================================================
 \* Variables
@@ -77,13 +97,19 @@ VARIABLES
     done,           \* Routing decision complete
     delivered,      \* Frame delivered to local link
     sent_on,        \* The port the frame was retransmitted on, or NoPort
-    taken           \* The frame was taken as a ROSE user's link
+    taken,          \* The frame was taken as a ROSE user's link
+    local,
+    n_n,
+    n_n_at,
+    recent
 
 \* The frame as heard and the station hearing it: no action changes them.
 given == <<heard, dst, id_to_port, our_ids, input_port, digipeat_to,
-           digipeat, ui, answered, rose>>
+           digipeat, ui, answered, rose, local, n_n>>
 
-vars == <<given, path, last_hop, done, delivered, sent_on, taken>>
+decided == <<given, path, last_hop, done, delivered, sent_on, taken, n_n_at>>
+
+vars == <<decided, recent>>
 
 \* ================================================================
 \* Helpers
@@ -120,7 +146,7 @@ UserAccess ==
     /\ AddressFollows(FirstUnrepeated)
 
 \* The hops this station repeated: set now, clear as heard.
-Repeated == {i \in 1..Len(path) : path[i].h /\ ~heard[i].h}
+Repeated == {i \in 1..Len(heard) : path[i].h /\ ~heard[i].h}
 
 \* The station that transmits the frame: the last hop repeated.
 LastRepeated == CHOOSE i \in Repeated : \A j \in Repeated : j <= i
@@ -129,8 +155,46 @@ LastRepeated == CHOOSE i \in Repeated : \A j \in Repeated : j <= i
 RepeatsTo(hop) ==
     IF digipeat_to # NoPort THEN digipeat_to ELSE id_to_port[hop]
 
+Moved(i) == IF Len(path') > Len(path) /\ i >= n_n_at' THEN i + 1 ELSE i
+
 \* Hop i is set in this step.
-NewlySet(i) == ~path[i].h /\ path'[i].h
+NewlySet(i) == ~path[i].h /\ path'[Moved(i)].h
+
+IsAlias(i) == path[i].id \in DOMAIN NN
+
+AliasOf(i) == NN[path[i].id]
+
+SettingOf(i) == n_n[AliasOf(i).alias]
+
+Named(i) ==
+    LET r == AliasOf(i)
+        s == SettingOf(i)
+    IN /\ s.kind # "none"
+       /\ 1 <= r.left
+       /\ r.left <= r.n
+       /\ r.n <= s.hops
+
+Countdown(i) ==
+    LET r == AliasOf(i)
+    IN [id |-> NNCode([r EXCEPT !.left = r.left - 1]), h |-> r.left = 1]
+
+Counted(i) ==
+    IF Fault = "MarksEveryCount"
+    THEN [Countdown(i) EXCEPT !.h = TRUE]
+    ELSE Countdown(i)
+
+Room == Len(path) < MaxDigis
+
+Inserting(i) ==
+    \/ SettingOf(i).kind = "trace" /\ (Room \/ Fault = "InsertsWhenFull")
+    \/ SettingOf(i).kind = "flood" /\ Room /\ Fault = "FloodInserts"
+
+AliasLeavesBy ==
+    IF digipeat_to # NoPort /\ Fault # "IgnoresDigipeatTo"
+    THEN digipeat_to
+    ELSE input_port
+
+Passing == n_n_at = 0 /\ n_n_at' # 0
 
 \* ================================================================
 \* Init
@@ -139,11 +203,11 @@ NewlySet(i) == ~path[i].h /\ path'[i].h
 \* Non-deterministic: any path, any dst, any port mapping.
 \* The model checker explores all combinations.
 Init ==
-    /\ heard \in [1..PathLen -> Hop]
+    /\ heard \in UNION {[1..k -> Hop] : k \in PathLens}
     /\ path = heard
     /\ dst \in Ids
-    /\ id_to_port \in [Ids -> Ports]
-    /\ our_ids \in SUBSET Ids
+    /\ id_to_port \in [Ids \cup FillIn -> Ports]
+    /\ our_ids \in SUBSET (Ids \cup FillIn)
     /\ our_ids # {}
     /\ input_port \in Ports
     /\ digipeat_to \in Ports \cup {NoPort}
@@ -156,6 +220,11 @@ Init ==
     /\ delivered = FALSE
     /\ sent_on = NoPort
     /\ taken = FALSE
+    /\ local \in IF NumAliases = 0 THEN {NoHop}
+                 ELSE {i \in our_ids \cap Ids : id_to_port[i] = input_port}
+    /\ n_n \in [Aliases -> AliasSettings]
+    /\ n_n_at = 0
+    /\ recent \in IF NumAliases = 0 THEN {FALSE} ELSE BOOLEAN
 
 \* ================================================================
 \* Actions
@@ -181,6 +250,7 @@ Answering ==
 \* This is one Addressed::digipeat call of Handle::repeat's.
 ConsumeHop ==
     /\ ~done \/ Fault = "ConsumesAfterDeciding"
+    /\ n_n_at = 0
     /\ ~Answering
     /\ \E i \in NextHops :
           /\ path[i].id \in our_ids \/ Fault = "RepeatsAnyHop"
@@ -192,7 +262,7 @@ ConsumeHop ==
           /\ last_hop' = IF Fault = "FirstHopPort" /\ last_hop # NoHop
                          THEN last_hop
                          ELSE path[i].id
-    /\ UNCHANGED <<given, done, delivered, sent_on, taken>>
+    /\ UNCHANGED <<given, done, delivered, sent_on, taken, n_n_at, recent>>
 
 \* The next unrepeated hop is NOT ours (or no unrepeated hops), or
 \* the input port does not repeat the frame, or the switch answers it.
@@ -203,20 +273,60 @@ CannotConsumeMore ==
     \/ FirstUnrepeated > 0 /\ path[FirstUnrepeated].id \notin our_ids
     \/ Answering
 
+AliasNext ==
+    /\ FirstUnrepeated # 0
+    /\ IsAlias(FirstUnrepeated)
+    /\ Named(FirstUnrepeated) \/ Fault = "PassesAnyCount"
+
+CanPassAlias ==
+    /\ path = heard /\ CannotConsumeMore
+    /\ ui
+    /\ Repeats
+    /\ ~Answering
+    /\ ~recent
+    /\ AliasNext
+
+PassAlias ==
+    /\ ~done
+    /\ n_n_at = 0
+    /\ (path = heard /\ CannotConsumeMore) \/ Fault = "AliasBeforeExact"
+    /\ ui \/ Fault = "RepeatsConnectedByAlias"
+    /\ Repeats \/ Fault = "AliasIgnoresTheSetting"
+    /\ ~Answering \/ Fault = "AliasPastUserAccess"
+    /\ ~recent \/ Fault = "RepeatsDuplicates"
+    /\ AliasNext
+    /\ LET at == FirstUnrepeated
+       IN /\ path' = IF Inserting(at)
+                     THEN SubSeq(path, 1, at - 1)
+                          \o <<[id |-> local, h |-> TRUE], Counted(at)>>
+                          \o SubSeq(path, at + 1, Len(path))
+                     ELSE [path EXCEPT ![at] = Counted(at)]
+          /\ n_n_at' = at
+    /\ recent' = (Fault # "Forgets" \/ recent)
+    /\ UNCHANGED <<given, last_hop, done, delivered, sent_on, taken>>
+
+Expire ==
+    /\ recent
+    /\ recent' = FALSE
+    /\ UNCHANGED decided
+
 Finalize ==
     /\ ~done
-    /\ CannotConsumeMore \/ Fault \in {"StopsEarly", "ConsumesAfterDeciding"}
+    /\ \/ CannotConsumeMore /\ ~CanPassAlias
+       \/ n_n_at # 0
+       \/ Fault \in {"StopsEarly", "ConsumesAfterDeciding"}
     /\ done' = TRUE
     /\ delivered' = IF Fault = "DeliversIncomplete" THEN Answers ELSE ForUs
-    /\ sent_on' = IF /\ last_hop # NoHop
-                     /\ ~ForUs \/ Fault = "SendsWhenForUs"
-                     /\ ~Answering
-                  THEN RepeatsTo(last_hop)
-                  ELSE NoPort
+    /\ sent_on' = CASE /\ last_hop # NoHop
+                       /\ ~ForUs \/ Fault = "SendsWhenForUs"
+                       /\ ~Answering
+                         -> RepeatsTo(last_hop)
+                    [] n_n_at # 0 /\ ~ForUs /\ ~Answering -> AliasLeavesBy
+                    [] OTHER -> NoPort
     /\ taken' = Answering
-    /\ UNCHANGED <<given, path, last_hop>>
+    /\ UNCHANGED <<given, path, last_hop, n_n_at, recent>>
 
-Next == ConsumeHop \/ Finalize
+Next == ConsumeHop \/ PassAlias \/ Expire \/ Finalize
 
 \* ================================================================
 \* Safety invariants
@@ -226,12 +336,12 @@ Next == ConsumeHop \/ Finalize
 \* input port repeats the frame: a frame is not sent on, or taken,
 \* with one of our hops still ahead of it.
 ConsumesTheWholeRun ==
-    done => CannotConsumeMore
+    done /\ n_n_at = 0 => CannotConsumeMore
 
 \* A hop is repeated only when the input port's setting repeats a
 \* frame of this kind.
 RepeatedAsThePortAllows ==
-    Repeated # {} => Repeats
+    Repeated # {} \/ n_n_at # 0 => Repeats
 
 \* A frame is delivered exactly when it is for us and every hop has
 \* repeated it.
@@ -239,10 +349,10 @@ DeliveredExactly ==
     done => (delivered <=> ForUs)
 
 \* A frame is retransmitted exactly when this station repeated a hop of
-\* it, so it goes out with more H bits than it arrived with, and it is
-\* neither for us here nor taken as a user's link.
+\* it, and it is neither for us here nor taken as a user's link.
 RetransmittedExactly ==
-    done => ((sent_on # NoPort) <=> (Repeated # {} /\ ~ForUs /\ ~taken))
+    done => ((sent_on # NoPort) <=>
+             ((Repeated # {} \/ n_n_at # 0) /\ ~ForUs /\ ~taken))
 
 \* A ROSE switch takes a frame as a user's link exactly when its own hop
 \* is next with an address after it, whatever the input port's digipeat
@@ -253,7 +363,17 @@ TakenExactly ==
 \* A retransmission leaves by the input port's digipeat-to, else by the
 \* port of the last hop repeated, the station that transmits it.
 SentByTheLastHop ==
-    sent_on # NoPort => sent_on = RepeatsTo(path[LastRepeated].id)
+    sent_on # NoPort /\ n_n_at = 0 => sent_on = RepeatsTo(path[LastRepeated].id)
+
+SentByTheHearingPort ==
+    sent_on # NoPort /\ n_n_at # 0 =>
+        sent_on = IF digipeat_to # NoPort THEN digipeat_to ELSE input_port
+
+AliasesRepeatOnlyUI ==
+    n_n_at # 0 => ui
+
+PathFits ==
+    Len(path) <= MaxDigis
 
 SafetyInvariant ==
     /\ ConsumesTheWholeRun
@@ -262,6 +382,9 @@ SafetyInvariant ==
     /\ RetransmittedExactly
     /\ SentByTheLastHop
     /\ TakenExactly
+    /\ SentByTheHearingPort
+    /\ AliasesRepeatOnlyUI
+    /\ PathFits
 
 \* ================================================================
 \* Action properties
@@ -269,11 +392,12 @@ SafetyInvariant ==
 
 \* H-bits are monotonic: once set, never cleared.
 HBitsAreNeverCleared ==
-    [][\A i \in 1..Len(path) : path[i].h => path'[i].h]_vars
+    [][\A i \in 1..Len(path) : path[i].h => path'[Moved(i)].h]_vars
 
 \* 3.12.4: a station repeats only a hop addressed to it.
 OnlyOurHopsAreRepeated ==
-    [][\A i \in 1..Len(path) : NewlySet(i) => path[i].id \in our_ids]_vars
+    [][\A i \in 1..Len(path) :
+         NewlySet(i) => path[i].id \in our_ids \/ (Passing /\ i = n_n_at')]_vars
 
 \* 3.12.4: a hop is repeated only when every hop before it has been.
 HopsAreRepeatedInOrder ==
@@ -281,17 +405,44 @@ HopsAreRepeatedInOrder ==
 
 \* 3.12.5: a repeater changes nothing in the addresses but H bits.
 OnlyHBitsChange ==
-    [][/\ Len(path') = Len(path)
-       /\ \A i \in 1..Len(path) : path'[i].id = path[i].id]_vars
+    [][~Passing =>
+         /\ Len(path') = Len(path)
+         /\ \A i \in 1..Len(path) : path'[i].id = path[i].id]_vars
 
 \* Once done, the decision is final.
 DecisionIsFinal ==
-    [][done => UNCHANGED vars]_vars
+    [][done => UNCHANGED decided]_vars
 
 \* W2VY: a ROSE switch never repeats its own hop toward an address; it
 \* answers the link instead.
 HopsBeforeAnAddressAreNotRepeated ==
-    [][\A i \in 1..Len(path) : NewlySet(i) => ~(rose /\ AddressFollows(i))]_vars
+    [][\A i \in 1..Len(path) :
+         NewlySet(i) /\ path[i].id \in our_ids => ~(rose /\ AddressFollows(i))]_vars
+
+ExactMatchFirst ==
+    [][Passing => path = heard /\ path[n_n_at'].id \notin our_ids]_vars
+
+PassesOnlyItsAliases ==
+    [][Passing => IsAlias(n_n_at') /\ Named(n_n_at')]_vars
+
+CountsDownTheNextHop ==
+    [][Passing =>
+         /\ n_n_at' = FirstUnrepeated
+         /\ path'[Moved(n_n_at')] = Countdown(n_n_at')
+         /\ \A i \in 1..Len(path) \ {n_n_at'} : path'[Moved(i)] = path[i]]_vars
+
+InsertsOurCallWhenTracing ==
+    [][Passing =>
+         IF SettingOf(n_n_at').kind = "trace" /\ Room
+         THEN /\ Len(path') = Len(path) + 1
+              /\ path'[n_n_at'] = [id |-> local, h |-> TRUE]
+         ELSE Len(path') = Len(path)]_vars
+
+NoDuplicateIsRepeated ==
+    [][Passing => ~recent]_vars
+
+RemembersWhatItRepeats ==
+    [][Passing => recent']_vars
 
 \* ================================================================
 \* Spec

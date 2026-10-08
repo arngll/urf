@@ -1556,6 +1556,21 @@ from another digipeater (the APRS duplicate check, as aprsd and
 Direwolf keep it).  The frame leaves by the port's `digipeat-to`, else
 the port that heard it.
 
+`docs/packetd/formal/digipeat.tla` models these rules beside the exact
+ones, checked with TLC (`digipeat_n_n.cfg`): only a UI frame on a port
+repeating UI frames passes an alias (`AliasesRepeatOnlyUI`,
+`RepeatedAsThePortAllows`), and only when no exact hop was repeated and
+the hop is not one of ours (`ExactMatchFirst`); only an alias the port
+names, within its hops (`PassesOnlyItsAliases`); the hop is counted down
+and marked repeated at zero (`CountsDownTheNextHop`), a trace inserts
+the port's callsign only while the path has room
+(`InsertsOurCallWhenTracing`, `PathFits`); a frame passed is remembered
+and a copy is not passed again (`RemembersWhatItRepeats`,
+`NoDuplicateIsRepeated`), the 30 seconds abstracted to an expiry that
+may come at any time; and it leaves by `digipeat-to`, else the port
+that heard it (`SentByTheHearingPort`).  A configuration for each rule
+seeds a switch without it, and TLC finds it broken.
+
 #### `arngll::frame`
 
 Core types for ARNGLL frame parsing and encoding, reimplemented from
