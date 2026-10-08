@@ -2552,3 +2552,159 @@ fn a_ui_frame_passed_by_an_n_n_alias_is_heard_by_the_path_it_came_with() {
         Some("W1AW*,VK3XX-1*,WIDE2*")
     );
 }
+
+fn exact_hop_port(hop: &str) -> Option<port::Id> {
+    match hop {
+        "RELAY" => Some(VHF),
+        "VK3XX-2" => Some(UHF),
+        _ => None,
+    }
+}
+
+fn n_n_counted(hop: &str, room: bool) -> Option<Vec<String>> {
+    let (call, left) = hop.split_once('-').unwrap_or((hop, "0"));
+    let left: u8 = left.parse().ok()?;
+    let (alias, n) = call.split_at(call.len() - 1);
+    let n: u8 = n.parse().ok()?;
+    let (hops, trace) = match alias {
+        "WIDE" => (2, true),
+        "TEMP" => (2, false),
+        _ => return None,
+    };
+    if !(1..=n).contains(&left) || n > hops {
+        return None;
+    }
+    let counted = match left - 1 {
+        0 => format!("{alias}{n}*"),
+        left => format!("{alias}{n}-{left}"),
+    };
+    Some(if trace && room {
+        vec!["VK3XX-1*".to_string(), counted]
+    } else {
+        vec![counted]
+    })
+}
+
+struct Routed {
+    port: port::Id,
+    via: String,
+    by_n_n: bool,
+}
+
+fn routed_by_digipeat_tla(
+    path: &[String],
+    ui: bool,
+    setting: crate::config::Digipeat,
+    digipeat_to: Option<port::Id>,
+) -> Option<Routed> {
+    use crate::config::Digipeat;
+    let repeats = match setting {
+        Digipeat::Off => false,
+        Digipeat::UiOnly => ui,
+        Digipeat::On => true,
+    };
+    let at = path.iter().position(|hop| !hop.ends_with('*'))?;
+    if !repeats {
+        return None;
+    }
+    let run = path[at..]
+        .iter()
+        .take_while(|hop| exact_hop_port(hop).is_some())
+        .count();
+    let (port, replaced, by_n_n) = if run > 0 {
+        let marked = path[at..at + run].iter().map(|hop| format!("{hop}*"));
+        let port = exact_hop_port(&path[at + run - 1])?;
+        (port, marked.collect(), false)
+    } else if ui {
+        (VHF, n_n_counted(&path[at], path.len() < 8)?, true)
+    } else {
+        return None;
+    };
+    let via = path[..at]
+        .iter()
+        .cloned()
+        .chain(replaced)
+        .chain(path[at + run.max(1)..].iter().cloned())
+        .collect::<Vec<_>>()
+        .join(",");
+    Some(Routed {
+        port: digipeat_to.unwrap_or(port),
+        via,
+        by_n_n,
+    })
+}
+
+fn every_path_of_n_n_hops() -> Vec<Vec<String>> {
+    let names = [
+        "RELAY", "VK3XX-2", "W1AW", "WIDE1-1", "WIDE2-2", "WIDE2-1", "WIDE2", "WIDE1-2", "WIDE3-3",
+        "TEMP2-2", "TEMP2-1",
+    ];
+    let hops: Vec<String> = names
+        .iter()
+        .flat_map(|name| [name.to_string(), format!("{name}*")])
+        .collect();
+    let short = hops.iter().map(|a| vec![a.clone()]).chain(
+        hops.iter()
+            .flat_map(|a| hops.iter().map(move |b| vec![a.clone(), b.clone()])),
+    );
+    short
+        .flat_map(|path| {
+            let full = std::iter::repeat_n("W1AW*".to_string(), 8 - path.len())
+                .chain(path.iter().cloned())
+                .collect();
+            [path, full]
+        })
+        .collect()
+}
+
+fn n_n_frame(via: &str, ui: bool, info: &[u8]) -> Bytes {
+    if ui {
+        return aprs_ui(via, info);
+    }
+    let mut frame = Frame::command_u(
+        test_id("APRS"),
+        test_id("N7LEM"),
+        UnnumberedKind::Sabm,
+        protocol::ax25::Poll::Poll,
+    );
+    frame.along(&n_n_hops(via));
+    frame.encode()
+}
+
+fn sent_by(digi: &AprsDigipeater) -> Vec<(port::Id, String)> {
+    [(VHF, &digi.vhf), (UHF, &digi.uhf)]
+        .into_iter()
+        .flat_map(|(port, rx)| std::iter::from_fn(|| sent_via(rx)).map(move |via| (port, via)))
+        .collect()
+}
+
+#[test]
+fn routing_properties_of_n_n_aliases() {
+    use crate::config::Digipeat;
+    let paths = every_path_of_n_n_hops();
+    let mut heard = 0u32;
+    for setting in [Digipeat::Off, Digipeat::UiOnly, Digipeat::On] {
+        for digipeat_to in [None, Some(UHF)] {
+            let digi = aprs_digipeater(setting, &["RELAY"], digipeat_to);
+            let now = Instant::now();
+            for path in &paths {
+                for ui in [true, false] {
+                    heard += 1;
+                    let raw = n_n_frame(&path.join(","), ui, format!("!{heard}").as_bytes());
+                    let want = routed_by_digipeat_tla(path, ui, setting, digipeat_to);
+                    let first: Vec<_> = want.iter().map(|r| (r.port, r.via.clone())).collect();
+                    let again: Vec<_> = want
+                        .iter()
+                        .filter(|r| !r.by_n_n)
+                        .map(|r| (r.port, r.via.clone()))
+                        .collect();
+                    let case = format!("{path:?} ui={ui} {setting} to={digipeat_to:?}");
+                    digi.handle.route_frame_at(VHF, &raw, now);
+                    assert_eq!(sent_by(&digi), first, "{case}");
+                    digi.handle.route_frame_at(VHF, &raw, now);
+                    assert_eq!(sent_by(&digi), again, "{case}: a second copy");
+                }
+            }
+        }
+    }
+}

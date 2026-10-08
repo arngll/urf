@@ -1569,7 +1569,9 @@ and a copy is not passed again (`RemembersWhatItRepeats`,
 `NoDuplicateIsRepeated`), the 30 seconds abstracted to an expiry that
 may come at any time; and it leaves by `digipeat-to`, else the port
 that heard it (`SentByTheHearingPort`).  A configuration for each rule
-seeds a switch without it, and TLC finds it broken.
+seeds a switch without it, and TLC finds it broken.  The switch's
+routing tests check the same rules over every path of one or two hops,
+and each padded to eight digipeaters (`routing_properties_of_n_n_aliases`).
 
 #### `arngll::frame`
 
