@@ -70,6 +70,13 @@ const PORT: Port = Port {
     normalize: false,
 };
 
+fn port_at(quality: u8) -> Port {
+    Port {
+        quality: q(quality),
+        normalize: false,
+    }
+}
+
 fn entry(dst: &str, best: &str, quality: u8) -> NodesEntry {
     NodesEntry {
         destination: id(dst),
@@ -279,14 +286,7 @@ fn fragments_fit_paclen_and_an_empty_broadcast_still_says_alive() {
 #[test]
 fn the_sender_becomes_a_neighbor_and_a_destination_through_itself() {
     let mut t = table();
-    t.heard_nodes(
-        via("VK2RZA", 1),
-        Port {
-            quality: q(200),
-            normalize: false,
-        },
-        &nodes(vec![]),
-    );
+    t.heard_nodes(via("VK2RZA", 1), port_at(200), &nodes(vec![]));
     let n = t.neighbors().next().unwrap();
     assert_eq!(
         (n.via, n.quality, n.locked),
@@ -303,10 +303,7 @@ fn the_sender_becomes_a_neighbor_and_a_destination_through_itself() {
 fn a_route_heard_is_worth_the_product_rounded_and_refreshes() {
     let mut t = table();
     let from = via("VK2RZA", 1);
-    let port = Port {
-        quality: q(200),
-        normalize: false,
-    };
+    let port = port_at(200);
     let heard = nodes(vec![NodesEntry {
         alias: alias("HIRAM"),
         ..entry("W1AW", "W1AW", 200)
@@ -350,10 +347,7 @@ fn a_route_below_the_minimum_quality_is_not_taken() {
     // (50 * 40 + 128) / 256 = 8, below 10.
     t.heard_nodes(
         via("VK2RZA", 1),
-        Port {
-            quality: q(50),
-            normalize: false,
-        },
+        port_at(50),
         &nodes(vec![entry("W1AW", "W1AW", 40)]),
     );
     assert!(t.find("W1AW").is_none());
@@ -581,10 +575,7 @@ fn a_normalizing_port_rescales_by_the_other_end_and_caps_at_the_neighbor() {
 
     // A port that does not normalize takes the product as is.
     let mut t = table();
-    let plain = Port {
-        quality: q(200),
-        normalize: false,
-    };
+    let plain = port_at(200);
     t.heard_nodes(from, plain, &nodes(vec![entry("NJ7P", "NJ7P", 100)]));
     t.heard_nodes(from, plain, &nodes(vec![entry("W1AW", "W1AW", 150)]));
     assert_eq!(qualities(&t, "W1AW"), vec![(from, 117)]);
@@ -608,10 +599,7 @@ fn a_locked_route_is_configured_and_nothing_heard_moves_it() {
     // Its own NODES does not change the locked destination.
     t.heard_nodes(
         from,
-        Port {
-            quality: q(10),
-            normalize: false,
-        },
+        port_at(10),
         &nodes(vec![entry("VK2RZA", "VK2RZA", 5)]),
     );
     assert_eq!(qualities(&t, "VK2RZA"), vec![(from, 220)]);
@@ -728,22 +716,8 @@ fn a_lost_link_derates_the_neighbor_and_its_routes_so_another_way_wins() {
     let mut t = table();
     let n1 = via("VK2RZA", 1);
     let n2 = via("VK3ABC", 2);
-    t.heard_nodes(
-        n1,
-        Port {
-            quality: q(150),
-            normalize: false,
-        },
-        &nodes(vec![]),
-    );
-    t.heard_nodes(
-        n2,
-        Port {
-            quality: q(200),
-            normalize: false,
-        },
-        &nodes(vec![]),
-    );
+    t.heard_nodes(n1, port_at(150), &nodes(vec![]));
+    t.heard_nodes(n2, port_at(200), &nodes(vec![]));
     t.heard_nodes(n1, PORT, &nodes(vec![entry("W1AW", "W1AW", 255)]));
     t.heard_nodes(n2, PORT, &nodes(vec![entry("W1AW", "W1AW", 170)]));
     // n1: (150 * 254 + 128) / 256 = 149; n2: (200 * 170 + 128) / 256 = 133.
@@ -773,22 +747,8 @@ fn what_is_advertised_is_each_best_route_with_same_port_routes_adjusted() {
     let mut t = table();
     let n1 = via("VK2RZA", 1);
     let n2 = via("VK3ABC", 2);
-    t.heard_nodes(
-        n1,
-        Port {
-            quality: q(200),
-            normalize: false,
-        },
-        &nodes(vec![]),
-    );
-    t.heard_nodes(
-        n2,
-        Port {
-            quality: q(200),
-            normalize: false,
-        },
-        &nodes(vec![]),
-    );
+    t.heard_nodes(n1, port_at(200), &nodes(vec![]));
+    t.heard_nodes(n2, port_at(200), &nodes(vec![]));
     t.heard_nodes(
         n1,
         PORT,
@@ -801,9 +761,8 @@ fn what_is_advertised_is_each_best_route_with_same_port_routes_adjusted() {
         ]),
     );
     // W1AW: (200 * 230 + 128) / 256 = 180 via n1.  LOW: 9, below 10, not taken.
-    let on_port_2 = parse_all(&t.nodes_for(2, 236));
     assert_eq!(
-        on_port_2,
+        parse_all(&t.nodes_for(2, 236)),
         vec![
             NodesEntry {
                 destination: id("VK2RZA"),
@@ -931,27 +890,13 @@ fn an_application_is_advertised_through_the_node_at_its_quality_and_is_local() {
 fn a_frame_from_a_node_teaches_the_way_it_came() {
     let mut t = table();
     let from = via("VK2RZA", 1);
-    t.learn(
-        id("W1AW"),
-        from,
-        Port {
-            quality: q(150),
-            normalize: false,
-        },
-    );
+    t.learn(id("W1AW"), from, port_at(150));
     assert_eq!(t.neighbors().next().unwrap().quality, q(150));
     assert_eq!(qualities(&t, "W1AW"), vec![(from, 150)]);
     // Heard again: refreshed, not doubled; a known neighbor keeps
     // its quality.
     t.age();
-    t.learn(
-        id("W1AW"),
-        from,
-        Port {
-            quality: q(10),
-            normalize: false,
-        },
-    );
+    t.learn(id("W1AW"), from, port_at(10));
     assert_eq!(qualities(&t, "W1AW"), vec![(from, 150)]);
     assert_eq!(t.best(id("W1AW")).unwrap().obsolescence, 6);
     // Not ourselves, not our applications, not a locked destination.
@@ -968,14 +913,7 @@ fn a_same_port_route_at_quality_one_is_still_advertised_at_one() {
         min_quality: 1,
         ..params()
     });
-    t.heard_nodes(
-        via("VK2RZA", 1),
-        Port {
-            quality: q(1),
-            normalize: false,
-        },
-        &nodes(vec![]),
-    );
+    t.heard_nodes(via("VK2RZA", 1), port_at(1), &nodes(vec![]));
     let entries = parse_all(&t.nodes_for(1, 236));
     assert_eq!(entries[0].quality, Quality::new(1));
 }
@@ -1904,10 +1842,7 @@ mod theorems {
 fn a_node_behind_a_neighbor_is_learned_from_its_broadcast() {
     let mut t = table();
     let from = via("W1MV", 1);
-    let port = Port {
-        quality: q(200),
-        normalize: false,
-    };
+    let port = port_at(200);
     t.heard_nodes(
         from,
         port,
