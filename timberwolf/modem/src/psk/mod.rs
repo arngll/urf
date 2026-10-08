@@ -68,8 +68,8 @@ const SHIFT_ABOVE: f32 = 0.125;
 
 /// Gardner's loop bandwidth.  At the demodulator's 0.03 the loop swings
 /// the symbol period by some 0.7 samples a symbol at 30 samples a
-/// symbol and slips a symbol when a frame starts after IL2P's preamble,
-/// whose 0x55 octets are one repeated QPSK point and carry no timing.
+/// symbol and slips a symbol when a frame starts after 0x55 octets,
+/// which are one repeated QPSK point and carry no timing.
 const GARDNER_BANDWIDTH: f32 = 0.01;
 
 const DECISION_DIRECTED_BANDWIDTH: f32 = 0.03;

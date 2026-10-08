@@ -7,6 +7,7 @@ use twl2::il2p::TrailingCrc;
 use twl2::il2p_encode::il2p_encode;
 
 use crate::channel::Modulation;
+use crate::psk::Mode;
 use crate::psk::coding::Code;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -99,6 +100,13 @@ impl Framing {
                     ..
                 },
             ) => il2p(0xdd),
+            (
+                Framing::Il2p(_),
+                Modulation::Psk {
+                    mode: Mode::Qpsk | Mode::Oqpsk,
+                    ..
+                },
+            ) => il2p(0x1b),
             (
                 Framing::Il2p(_),
                 Modulation::Afsk1200 | Modulation::G3ruh9600 | Modulation::Psk { .. },

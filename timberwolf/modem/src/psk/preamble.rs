@@ -12,7 +12,7 @@
 //! where the loops are further from the measurement than tracking puts
 //! them, sets them to it, and they track from there.
 //!
-//! HDLC's flags, and IL2P's 0x55 octets, repeat every four QPSK symbols,
+//! HDLC's flags, and IL2P's 0x1b octets, repeat every four QPSK symbols,
 //! so over a preamble the received signal repeats every four symbols
 //! but for the carrier's turn: r(n) = s(n)·e^(jωn) with s(n + P) = s(n)
 //! gives r(n)·conj(r(n - P)) = |s(n)|²·e^(jωP).  The phase of that
@@ -28,7 +28,7 @@
 //! On a four-symbol pattern that line is the product of the pattern's
 //! two components at half the symbol rate, which are equal, so the
 //! pattern does not bias its phase; a pattern with no such component,
-//! as IL2P's one repeated point, has no timing in it, and the line's
+//! as 0x55 octets' one repeated point, has no timing in it, and the line's
 //! magnitude against the window's energy says so.
 //!
 //! The carrier's phase is the M-th power's, M the constellation's
@@ -62,7 +62,7 @@ const ENDED_BELOW: f32 = 0.5;
 
 /// The least symbol-rate line in |r(n)|², against the window's energy,
 /// that times the symbols: HDLC's flags give 0.034 at 1600 symbols a
-/// second, IL2P's 0x55 octets none.
+/// second, 0x55 octets none.
 const TIMED_ABOVE: f32 = 0.01;
 
 /// The least agreement of the decision samples' fourth powers, as their

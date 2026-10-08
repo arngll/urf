@@ -201,7 +201,7 @@ ahead of the Costas loop, fell into the same lock.
 So `psk::preamble` measures the burst over its preamble with no loop,
 and the demodulator sets the loops to the measurement:
 
-- **Frequency.**  HDLC's flags and IL2P's 0x55 octets repeat every four
+- **Frequency.**  HDLC's flags and IL2P's fill octets repeat every four
   QPSK symbols, so the received signal r(n) repeats every P = 4 symbols
   but for the carrier's turn, and the sum of r(n)·conj(r(n − P)) over a
   16-symbol window has phase ωP, unambiguous within 200 Hz at 1600
@@ -213,10 +213,10 @@ and the demodulator sets the loops to the measurement:
   at the symbol rate is the decision instants', whatever the carrier.
   On a four-symbol pattern that line is the product of the pattern's two
   equal components at half the symbol rate, so the pattern does not bias
-  it.  IL2P's one repeated point has none, and a line under 0.01 of the
-  window's energy (the flags give 0.034) gives no timing.  It needs four
-  samples a symbol, so at 16000 symbols a second (three) the burst's
-  frequency is all that is measured.
+  it.  One repeated point, as 0x55 octets on QPSK, has none, and a line
+  under 0.01 of the window's energy (the flags give 0.034) gives no
+  timing.  It needs four samples a symbol, so at 16000 symbols a
+  second (three) the burst's frequency is all that is measured.
 - **Phase.**  The window's decision samples raised to the fourth power,
   turned by the measured frequency to the present sample, have phase
   four times the carrier's plus π, within QPSK's 90° ambiguity, taken
@@ -280,16 +280,18 @@ the channel gate's QPSK 1600 cases it recovers 22059 frames at 20 seeds
 where the decision-directed loop recovers 21148, and 21847 with its own
 bandwidth narrowed to 0.01, so the detector and not only the narrower
 loop gains. At the demodulator's 0.03 Gardner swings the period by some
-0.7 samples a symbol and slips a symbol at IL2P frame onset, where the
-preamble's 0x55 octets are one repeated QPSK point with no timing in
+0.7 samples a symbol and slipped a symbol at IL2P frame onset, where the
+preamble was then 0x55 octets, one repeated QPSK point with no timing in
 them; hence its own bandwidth. It is not used at 16000 symbols a second:
 at 3 samples a symbol its midpoint is interpolated between samples a
 third of a symbol apart, and there (at 0.03) QPSK recovered 8609 frames
 against the decision-directed loop's 8907 and O-QPSK lost clean IL2P
 controls (LDPC 80 to 0). O-QPSK keeps the decision-directed loop at
 every rate: with Gardner, O-QPSK 1600 IL2P lost a clean-control frame
-and 33 cases fell below their bounds, and timberwolf-z1r.38.2 settles
-the PSK IL2P preamble and O-QPSK's loop together.
+and 33 cases fell below their bounds over IL2P's 0x55 preamble, and with
+the timing-bearing fill (IL2P's preamble on coherent QPSK and O-QPSK,
+below) uncoded IL2P still falls below its bounds at 0 dB and off
+frequency.
 
 The previous Gardner detector did not acquire the configured coded-flag
 preamble at 16000 symbols/s. On the fixed waveform, its mean timing error
@@ -410,9 +412,11 @@ Exact configured tests cover QPSK and O-QPSK at 1600 and 16000 symbols/s,
 all four rotations, and 1024-float and single-IQ-sample input chunks.
 They require one exact payload and reject a frame with a corrupted FCS.
 A clean BPSK, QPSK and O-QPSK channel at 1600 symbols/s decodes every
-frame of every coding and framing, and a clean O-QPSK Viterbi IL2P
+frame of every coding and framing, a clean O-QPSK Viterbi IL2P
 channel at 1600 and 16000 symbols/s every frame from each start sample
-through a symbol. The coherent modes use no differential encoding; IL2P
+through a symbol, and a clean uncoded and LDPC-coded QPSK and O-QPSK
+IL2P channel at 1600 symbols/s every frame from each of the 30 start
+samples. The coherent modes use no differential encoding; IL2P
 v0.6's differential maps are a modulation of their own, below.
 
 ### IL2P's preamble under the K=7 code
@@ -433,15 +437,74 @@ symbols. Every period-of-four octet codes to rails that are equal, so
 none gives Oerder and Meyr's estimator a line under O-QPSK; 0xdd gives
 the decision-directed loops one lock instead of a line of them.
 
-Uncoded and LDPC-coded PSK, AFSK and G3RUH keep 0x55: with 0xdd
+Uncoded and LDPC-coded PSK, AFSK and G3RUH kept 0x55 then: with 0xdd
 uncoded and LDPC IL2P lost frames at both rates (O-QPSK 16000 uncoded
-IL2P's clean control decoded 60 of 80), so the octet changes only
+IL2P's clean control decoded 60 of 80), so the octet changed only
 where the code made the tone. Over the channel gate at 20 seeds the
 Viterbi IL2P cases gain 586 frames (O-QPSK 1600 +180 in 20 cases, none
 worse; O-QPSK 16000 +377, one case 1 frame worse; QPSK 1600 +19; QPSK
 16000 +10), every Viterbi IL2P noise/18 case decodes 80 of 80, and the
 clean O-QPSK Viterbi IL2P channel decodes every frame from every start
 sample at 1600 and 16000 symbols a second.
+
+Under the K=7 code the only octets whose symbols alternate are 0x55 and
+0xaa, both rails together, the tone under O-QPSK's stagger; a
+period-of-four octet, which the preamble measurement needs, codes to
+equal rails. Measured against 0xdd over the channel gate at 20 seeds,
+0x55 cost QPSK 1600 19 frames and O-QPSK 16000 376; 0x33, 0x66 and
+0x99 cost O-QPSK 1600 17 to 23, and 0x11, 0x33 and 0x99 left QPSK
+within 2. The K=7 code keeps 0xdd on every coherent mode.
+
+### IL2P's preamble on coherent QPSK and O-QPSK
+
+IL2P's 0x55 octets are the QPSK point `01` repeated: neither rail
+changes, so neither timing detector nor the preamble measurement takes
+an instant from them, and a frame began wherever the timing loop had
+run to. Started near half a symbol off, Gardner's loop stayed there
+through the sync word, its decisions near zero on a rail: a clean QPSK
+channel at 1600 symbols a second lost the first frame uncoded from start
+samples 6-12 of 30, and with LDPC from 9 (timberwolf-z1r.54.6). IL2P
+v0.6 recommends a preamble that reverses the carrier for PSK, as its
+differential maps' zeros do (below), and coherent PSK is timberwolf's
+own wire format, so uncoded and LDPC-coded IL2P on coherent QPSK and
+O-QPSK idle with 0x1b, the symbols `00, 01, 10, 11`: the Q rail reverses
+every symbol and the I rail every second symbol, repeating every four.
+Under LDPC the preamble's 32 octets are one block, sent as the marker,
+the fill as the codeword's systematic half, and its parity. BPSK keeps
+0x55, which on BPSK reverses the carrier every symbol.
+
+The fill must time both detectors at both rates. 0x33, the symbols
+`00, 11` alternating, reverses both rails every symbol, which suits
+Gardner's detector, but Mueller and Muller's detector, which times 16000
+symbols a second and O-QPSK, has no error on a sequence that alternates
+every symbol, and under O-QPSK's stagger two rails alternating together
+are again a tone. Measured over the channel gate at 20 seeds against
+0x55, 0x33 gained QPSK 1600 85 frames uncoded and 44 with LDPC but cost
+QPSK 16000 13 and 56, six cases below their bounds, and lost O-QPSK
+LDPC frames on the clean channel from some start samples at both rates.
+Of the octets with one rail alternating and the other repeating every
+four symbols, 0x27, 0xb1, 0x4e, 0x72 and 0x8d put one, three, six, six
+and six of O-QPSK 1600's uncoded IL2P cases, off frequency or combined,
+below their bounds; on QPSK 0x1b, 0x27, 0x6c, 0x72 and 0xe4 gained
+alike. With 0x1b no case falls below its bound and no frame is
+wrongly decoded:
+
+| Profile | IL2P uncoded | IL2P LDPC | All cases |
+|---|---|---|---|
+| QPSK 1600 | 1369 -> 1440 | 1325 -> 1360 | 13206 -> 13312 |
+| QPSK 16000 | 1021 -> 1038 | 909 -> 963 | 8923 -> 8994 |
+| O-QPSK 1600 | 1360 -> 1370 | 1333 -> 1344 | 12135 -> 12156 |
+| O-QPSK 16000 | 1031 -> 1031 | 938 -> 960 | 8966 -> 8988 |
+
+Two cases fell, both within their bounds: uncoded O-QPSK 1600 IL2P at
+0 dB off frequency, 80 -> 77, and uncoded O-QPSK 16000 IL2P at 6 dB with
+every impairment, 78 -> 76.
+
+O-QPSK at 1600 symbols a second keeps the decision-directed loop. Timed
+by Gardner's detector with 0x1b it recovers 12674 frames against 12156
+(K=7 IL2P 1449 -> 1613, K=7 FX.25 1252 -> 1462, uncoded FX.25 1386 ->
+1459), but uncoded IL2P falls 1370 -> 1347, six cases below their
+bounds (at 0 dB off frequency 59 of a bound of 74); with 0x27, ten.
 
 ### IL2P v0.6 differential PSK (NinoTNC)
 
