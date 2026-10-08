@@ -192,7 +192,7 @@ impl DidaditSession {
             return;
         }
         let Some((asked, length)) = self.asked.take() else { return };
-        if offset != asked || u32::try_from(data.len()).ok() != Some(length) {
+        if (offset, u32::try_from(data.len()).ok()) != (asked, Some(length)) {
             self.state = State::Failed;
             self.actions.push(Action::Error(format!(
                 "{} bytes at {offset} given for the {length} asked at {asked}",
@@ -339,18 +339,17 @@ impl DidaditSession {
             Ok(start) => start,
             Err(e) => return self.refuse_malformed("START", &e),
         };
+        self.start_at(start.offset);
+    }
+
+    fn start_at(&mut self, offset: u32) {
         let announced = self.info.as_ref().map_or(0, |info| info.file_size);
-        if start.offset > announced {
-            self.refuse(format!(
-                "START at {} is past the {announced} bytes announced",
-                start.offset
-            ));
+        if offset > announced {
+            self.refuse(format!("START at {offset} is past the {announced} bytes announced"));
             return;
         }
-        self.unsent = [(start.offset, announced - start.offset)]
-            .into_iter()
-            .filter(|&(_, length)| length > 0)
-            .collect();
+        self.unsent =
+            [(offset, announced - offset)].into_iter().filter(|&(_, length)| length > 0).collect();
         self.state = State::Transferring;
         self.send_next();
     }

@@ -80,9 +80,7 @@ impl Link {
         match self.fates.pop_front().unwrap_or(Fate::Carried) {
             Fate::Carried => {
                 to.extend_from_slice(&frame);
-                for held in self.held.drain(..) {
-                    to.extend_from_slice(&held);
-                }
+                self.release(to);
             }
             Fate::Lost => {}
             Fate::Doubled => {
@@ -91,6 +89,12 @@ impl Link {
             }
             Fate::Held => self.held.push(frame),
             Fate::Corrupted => to.extend_from_slice(&corrupted(&frame)),
+        }
+    }
+
+    fn release(&mut self, to: &mut Vec<u8>) {
+        for held in self.held.drain(..) {
+            to.extend_from_slice(&held);
         }
     }
 }
@@ -104,69 +108,94 @@ struct Transfer {
     states: (State, State),
 }
 
+struct Run {
+    tx: DidaditSession,
+    rx: DidaditSession,
+    link: Link,
+    sender: Sender,
+    receiver: Receiver,
+}
+
+impl Run {
+    fn round(&mut self, file: &[u8]) -> bool {
+        let mut to_rx = Vec::new();
+        let mut to_tx = Vec::new();
+        let from_tx = self.tx.drain_actions();
+        let from_rx = self.rx.drain_actions();
+        if from_tx.is_empty() && from_rx.is_empty() {
+            if self.link.held.is_empty() {
+                return false;
+            }
+            self.link.release(&mut to_rx);
+        }
+        for action in from_tx {
+            self.sender_acted(action, file, &mut to_rx);
+        }
+        for action in from_rx {
+            self.receiver_acted(action, &mut to_tx);
+        }
+        if !to_rx.is_empty() {
+            self.rx.receive_bytes(&to_rx);
+        }
+        if !to_tx.is_empty() {
+            self.tx.receive_bytes(&to_tx);
+        }
+        true
+    }
+
+    fn sender_acted(&mut self, action: Action, file: &[u8], to_rx: &mut Vec<u8>) {
+        match action {
+            Action::Send(frame) => self.link.carry(frame, to_rx),
+            Action::NeedData { offset, length } => {
+                self.sender.asked.push((offset, length));
+                let start = (offset as usize).min(file.len());
+                let end = start.saturating_add(length as usize).min(file.len());
+                self.tx.provide_data(offset, &file[start..end]);
+            }
+            Action::SendComplete => self.sender.sent += 1,
+            Action::Error(e) => self.sender.errors.push(e),
+            other => panic!("the sender acted as a receiver: {other:?}"),
+        }
+    }
+
+    fn receiver_acted(&mut self, action: Action, to_tx: &mut Vec<u8>) {
+        match action {
+            Action::Send(frame) => to_tx.extend_from_slice(&frame),
+            Action::DeliverData { offset, data } => self.receiver.delivered.push((offset, data)),
+            Action::TransferComplete { filename, md5 } => {
+                self.receiver.completed.push((filename, md5));
+            }
+            Action::Error(e) => self.receiver.errors.push(e),
+            other => panic!("the receiver acted as a sender: {other:?}"),
+        }
+    }
+}
+
 fn transfer(file: Vec<u8>, block_size: NonZeroU16, fates: Vec<Fate>) -> Transfer {
     let info = InfoFields::for_body("file.bin".into(), &file, None).unwrap();
-    let mut tx = DidaditSession::with_block_size(info, block_size);
-    let mut rx = DidaditSession::new_receiver();
-    let mut link = Link { fates: fates.into(), held: Vec::new() };
-    let mut sender = Sender::default();
-    let mut receiver = Receiver::default();
-    tx.on_connected();
-    rx.on_connected();
+    let mut run = Run {
+        tx: DidaditSession::with_block_size(info, block_size),
+        rx: DidaditSession::new_receiver(),
+        link: Link { fates: fates.into(), held: Vec::new() },
+        sender: Sender::default(),
+        receiver: Receiver::default(),
+    };
+    run.tx.on_connected();
+    run.rx.on_connected();
     let mut rounds = 0;
     while rounds < 100_000 {
         rounds += 1;
-        let mut to_rx = Vec::new();
-        let mut to_tx = Vec::new();
-        let from_tx = tx.drain_actions();
-        let from_rx = rx.drain_actions();
-        if from_tx.is_empty() && from_rx.is_empty() {
-            if link.held.is_empty() {
-                break;
-            }
-            for held in link.held.drain(..) {
-                to_rx.extend_from_slice(&held);
-            }
-        }
-        for action in from_tx {
-            match action {
-                Action::Send(frame) => link.carry(frame, &mut to_rx),
-                Action::NeedData { offset, length } => {
-                    sender.asked.push((offset, length));
-                    let start = (offset as usize).min(file.len());
-                    let end = start.saturating_add(length as usize).min(file.len());
-                    tx.provide_data(offset, &file[start..end]);
-                }
-                Action::SendComplete => sender.sent += 1,
-                Action::Error(e) => sender.errors.push(e),
-                other => panic!("the sender acted as a receiver: {other:?}"),
-            }
-        }
-        for action in from_rx {
-            match action {
-                Action::Send(frame) => to_tx.extend_from_slice(&frame),
-                Action::DeliverData { offset, data } => receiver.delivered.push((offset, data)),
-                Action::TransferComplete { filename, md5 } => {
-                    receiver.completed.push((filename, md5));
-                }
-                Action::Error(e) => receiver.errors.push(e),
-                other => panic!("the receiver acted as a sender: {other:?}"),
-            }
-        }
-        if !to_rx.is_empty() {
-            rx.receive_bytes(&to_rx);
-        }
-        if !to_tx.is_empty() {
-            tx.receive_bytes(&to_tx);
+        if !run.round(&file) {
+            break;
         }
     }
     Transfer {
         file,
         block_size: block_size.get(),
-        sender,
-        receiver,
+        states: (run.tx.state(), run.rx.state()),
+        sender: run.sender,
+        receiver: run.receiver,
         rounds,
-        states: (tx.state(), rx.state()),
     }
 }
 
