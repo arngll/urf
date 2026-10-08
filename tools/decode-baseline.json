@@ -7,8 +7,8 @@
       "path-1": 832,
       "path-2": 837,
       "path-3": 836,
-      "path-4": 834,
-      "path-5": 783
+      "path-4": 836,
+      "path-5": 785
     }
   },
   "wa8lmf02": {
@@ -19,8 +19,8 @@
       "path-1": 696,
       "path-2": 692,
       "path-3": 667,
-      "path-4": 789,
-      "path-5": 824
+      "path-4": 791,
+      "path-5": 825
     }
   },
   "wa8lmf03": {
@@ -39,7 +39,7 @@
     "sha256": "f9a319123c03abcb736dc6daa0dd5b48612d3e1dfa1965604eaa44a240a190fb",
     "counts": {
       "multi": 103,
-      "path-0": 94,
+      "path-0": 95,
       "path-1": 99,
       "path-2": 98,
       "path-3": 99,
@@ -158,12 +158,12 @@
   "afsk_1200_ax25_06dB": {
     "sha256": "e934ce677b5da01f3f907fc007aca31f4dfa92e6e2784f83af75f923500ffab0",
     "counts": {
-      "multi": 85,
-      "path-0": 43,
+      "multi": 86,
+      "path-0": 44,
       "path-1": 76,
       "path-2": 77,
       "path-3": 67,
-      "path-4": 51,
+      "path-4": 52,
       "path-5": 6
     }
   },
@@ -171,11 +171,11 @@
     "sha256": "f2c691aa7544e5b54396e579bc83ebe9188fac7f99a6a3c073f87b3b1be7831f",
     "counts": {
       "multi": 98,
-      "path-0": 78,
+      "path-0": 79,
       "path-1": 98,
       "path-2": 98,
       "path-3": 93,
-      "path-4": 82,
+      "path-4": 83,
       "path-5": 36
     }
   },
@@ -187,7 +187,7 @@
       "path-1": 99,
       "path-2": 99,
       "path-3": 99,
-      "path-4": 96,
+      "path-4": 98,
       "path-5": 69
     }
   },
