@@ -83,9 +83,8 @@ impl Callsign {
             return Err(Error::InvalidChar(bad));
         }
         let mut bytes = [0u8; 6];
-        for (slot, byte) in bytes.iter_mut().zip(s.bytes()) {
-            *slot = byte.to_ascii_uppercase();
-        }
+        bytes[..s.len()].copy_from_slice(s.as_bytes());
+        bytes.make_ascii_uppercase();
         Ok(Self(bytes))
     }
 

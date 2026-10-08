@@ -138,7 +138,7 @@ impl Address {
 
     pub fn parse(s: &str) -> Result<Self, Error> {
         let mut input = s;
-        let digits = take_while::<_, _, ContextError>(0.., |c: char| c.is_ascii_digit())
+        let digits = take_while::<_, _, ContextError>(0.., '0'..='9')
             .parse_next(&mut input)
             .unwrap_or_default();
         if let Some(bad) = input.chars().next() {

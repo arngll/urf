@@ -41,10 +41,8 @@ impl Address {
             return Err(Error::Empty);
         }
         let mut input = folded.as_str();
-        let _ = take_while::<_, _, ContextError>(0.., |c: char| {
-            c.is_ascii_alphanumeric() || c == '/' || c == '-'
-        })
-        .parse_next(&mut input);
+        let _ = take_while::<_, _, ContextError>(0.., ('0'..='9', 'A'..='Z', 'a'..='z', '/', '-'))
+            .parse_next(&mut input);
         if let Some(bad) = input.chars().next() {
             return Err(Error::BadChar(bad));
         }

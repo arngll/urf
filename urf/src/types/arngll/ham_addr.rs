@@ -159,15 +159,12 @@ impl HamAddr {
     /// What this address is, by its first chunk.
     pub fn kind(&self) -> Kind {
         let [first, second, third, fourth] = self.chunks();
-        let rest_zero = second == 0 && third == 0 && fourth == 0;
         match first {
-            0 if rest_zero => Kind::Empty,
-            0x0001..=0x0639 if rest_zero => Kind::Short(first),
             // A callsign: valid chunks, then zeros to the end.
             0x0640..=0xF9FF if callsign_tail([second, third, fourth]) => Kind::Station,
             0xFA00..=0xFAFF => Kind::Ipv6Multicast,
             0xFB00..=0xFBFF if third == 0 && fourth == 0 => Kind::Ipv4Multicast,
-            0xFFFF if rest_zero => Kind::Broadcast,
+            _ if second == 0 && third == 0 && fourth == 0 => zero_tail_kind(first),
             _ => Kind::Reserved,
         }
     }
@@ -229,6 +226,15 @@ impl fmt::Display for HamAddr {
 impl fmt::Debug for HamAddr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "HamAddr({self})")
+    }
+}
+
+fn zero_tail_kind(first: u16) -> Kind {
+    match first {
+        0 => Kind::Empty,
+        0x0001..=0x0639 => Kind::Short(first),
+        0xFFFF => Kind::Broadcast,
+        _ => Kind::Reserved,
     }
 }
 
