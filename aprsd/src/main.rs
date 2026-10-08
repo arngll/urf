@@ -9,10 +9,12 @@ mod serve;
 mod task;
 
 use anyhow::Context;
-use aprsd::config::Daemon;
+use aprsd::config::{AprsConfig, AprsWeather, Daemon};
 use aprsd::engine::Engine;
 use packet_api::packet_client::PacketClient;
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
+use weather_api::weather_client::WeatherClient;
 
 fn main() -> anyhow::Result<()> {
     let path = std::env::args().nth(1).context("usage: aprsd <config.kdl>")?;
@@ -36,11 +38,10 @@ async fn dial(
     Ok(PacketClient::new(channel))
 }
 
-async fn run(mut config: Daemon) -> anyhow::Result<()> {
-    let mut sessions = dial(&config.engine)
-        .await
-        .with_context(|| format!("reaching the engine at {}", config.engine))?;
-    let offered: Vec<String> = sessions
+async fn offered_ports(
+    sessions: &mut PacketClient<tonic::transport::Channel>,
+) -> anyhow::Result<Vec<String>> {
+    Ok(sessions
         .ports(packet_api::PortsRequest {})
         .await
         .context("asking the engine for its ports")?
@@ -48,12 +49,53 @@ async fn run(mut config: Daemon) -> anyhow::Result<()> {
         .ports
         .into_iter()
         .map(|p| p.name)
-        .collect();
-    if let Some(path) = &config.aprs.killed_objects {
+        .collect())
+}
+
+fn forget_killed(aprs: &mut AprsConfig) -> anyhow::Result<()> {
+    if let Some(path) = &aprs.killed_objects {
         let killed = aprsd::killed::load(path)
             .with_context(|| format!("reading killed objects from {}", path.display()))?;
-        config.aprs.objects.retain(|object| !killed.contains(object.name.as_str()));
+        aprs.objects.retain(|object| !killed.contains(object.name.as_str()));
     }
+    Ok(())
+}
+
+type Uplink = (is_client::IsClientConfig, (mpsc::Sender<String>, mpsc::Receiver<String>));
+
+fn uplink(aprs: &AprsConfig) -> Option<Uplink> {
+    aprs.igate.as_ref().map(|igate| {
+        (
+            is_client::IsClientConfig {
+                host: igate.host.clone(),
+                port: igate.port,
+                id: aprs.id.clone(),
+                passcode: igate.passcode,
+                filter: igate.filter.clone(),
+            },
+            mpsc::channel(64),
+        )
+    })
+}
+
+fn weather_client(
+    weather: Option<&AprsWeather>,
+) -> anyhow::Result<Option<WeatherClient<tonic::transport::Channel>>> {
+    weather
+        .map(|weather| {
+            let channel = aprsd::client::channel(&weather.address)
+                .with_context(|| format!("reaching the weather server at {}", weather.address))?;
+            Ok(WeatherClient::new(channel))
+        })
+        .transpose()
+}
+
+async fn run(mut config: Daemon) -> anyhow::Result<()> {
+    let mut sessions = dial(&config.engine)
+        .await
+        .with_context(|| format!("reaching the engine at {}", config.engine))?;
+    let offered = offered_ports(&mut sessions).await?;
+    forget_killed(&mut config.aprs)?;
     let engine = Engine::for_service(&config.aprs, &offered);
     tracing::info!(
         "APRS as {} on ports {:?} through {}",
@@ -63,25 +105,8 @@ async fn run(mut config: Daemon) -> anyhow::Result<()> {
     );
 
     let cancel = CancellationToken::new();
-    let uplink = config.aprs.igate.as_ref().map(|igate| {
-        (
-            is_client::IsClientConfig {
-                host: igate.host.clone(),
-                port: igate.port,
-                id: config.aprs.id.clone(),
-                passcode: igate.passcode,
-                filter: igate.filter.clone(),
-            },
-            tokio::sync::mpsc::channel(64),
-        )
-    });
-    let weather = match &config.aprs.weather {
-        None => None,
-        Some(weather) => Some(weather_api::weather_client::WeatherClient::new(
-            aprsd::client::channel(&weather.address)
-                .with_context(|| format!("reaching the weather server at {}", weather.address))?,
-        )),
-    };
+    let uplink = uplink(&config.aprs);
+    let weather = weather_client(config.aprs.weather.as_ref())?;
     let handle = task::spawn(
         engine,
         sessions,

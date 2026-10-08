@@ -42,22 +42,22 @@ pub(crate) struct Handle {
 }
 
 impl Handle {
-    pub(crate) async fn stations(&self) -> Result<Vec<Station>, Gone> {
+    async fn ask<T>(&self, command: impl FnOnce(oneshot::Sender<T>) -> Command) -> Result<T, Gone> {
         let (reply, rx) = oneshot::channel();
-        self.tx.send(Command::Stations { reply }).await.map_err(|_| Gone)?;
+        self.tx.send(command(reply)).await.map_err(|_| Gone)?;
         rx.await.map_err(|_| Gone)
+    }
+
+    pub(crate) async fn stations(&self) -> Result<Vec<Station>, Gone> {
+        self.ask(|reply| Command::Stations { reply }).await
     }
 
     pub(crate) async fn station(&self, call: &str) -> Result<Option<Station>, Gone> {
-        let (reply, rx) = oneshot::channel();
-        self.tx.send(Command::Station { call: call.to_owned(), reply }).await.map_err(|_| Gone)?;
-        rx.await.map_err(|_| Gone)
+        self.ask(|reply| Command::Station { call: call.to_owned(), reply }).await
     }
 
     pub(crate) async fn messages_pending(&self) -> Result<usize, Gone> {
-        let (reply, rx) = oneshot::channel();
-        self.tx.send(Command::MessagesPending { reply }).await.map_err(|_| Gone)?;
-        rx.await.map_err(|_| Gone)
+        self.ask(|reply| Command::MessagesPending { reply }).await
     }
 
     pub(crate) async fn send_message(
@@ -65,21 +65,23 @@ impl Handle {
         addressee: String,
         text: String,
     ) -> Result<String, Gone> {
-        let (reply, rx) = oneshot::channel();
-        self.tx.send(Command::SendMessage { addressee, text, reply }).await.map_err(|_| Gone)?;
-        rx.await.map_err(|_| Gone)
+        self.ask(|reply| Command::SendMessage { addressee, text, reply }).await
     }
 
     pub(crate) async fn kill_object(&self, name: String) -> Result<bool, Gone> {
-        let (reply, rx) = oneshot::channel();
-        self.tx.send(Command::KillObject { name: name.clone(), reply }).await.map_err(|_| Gone)?;
-        let killed = rx.await.map_err(|_| Gone)?;
-        if let (true, Some(path)) = (killed, &self.killed)
-            && let Err(e) = aprsd::killed::record(path, &name)
+        let killed = self.ask(|reply| Command::KillObject { name: name.clone(), reply }).await;
+        if killed == Ok(true) {
+            self.record_killed(&name);
+        }
+        killed
+    }
+
+    fn record_killed(&self, name: &str) {
+        if let Some(path) = &self.killed
+            && let Err(e) = aprsd::killed::record(path, name)
         {
             tracing::warn!("object {name} killed, but not recorded in {}: {e}", path.display());
         }
-        Ok(killed)
     }
 
     pub(crate) async fn fix(&self, fix: aprsd::gps::Fix) -> Result<(), Gone> {
