@@ -10,7 +10,6 @@
 //! the GPU dispatch overhead.
 
 use bytemuck::{Pod, Zeroable};
-use wgpu::util::DeviceExt;
 
 const NUM_STATES: u32 = 64;
 
@@ -95,45 +94,43 @@ impl GpuViterbi {
         let llr_flat: Vec<f32> = channel_llrs.iter().flat_map(|&(a, b)| [a, b]).collect();
 
         // Create buffers.
-        let params_buf = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("viterbi_params"),
-                contents: bytemuck::bytes_of(&params),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
+        let params_buf = crate::init_buffer(
+            &self.device,
+            "viterbi_params",
+            bytemuck::bytes_of(&params),
+            wgpu::BufferUsages::UNIFORM,
+        );
 
-        let llr_buf = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("viterbi_llrs"),
-                contents: bytemuck::cast_slice(&llr_flat),
-                usage: wgpu::BufferUsages::STORAGE,
-            });
+        let llr_buf = crate::init_buffer(
+            &self.device,
+            "viterbi_llrs",
+            bytemuck::cast_slice(&llr_flat),
+            wgpu::BufferUsages::STORAGE,
+        );
 
         let survivor_size = (num_steps as u64) * (NUM_STATES as u64) * 4;
-        let survivor_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("viterbi_survivors"),
-            size: survivor_size,
-            usage: wgpu::BufferUsages::STORAGE,
-            mapped_at_creation: false,
-        });
+        let survivor_buf = crate::zeroed_buffer(
+            &self.device,
+            "viterbi_survivors",
+            survivor_size,
+            wgpu::BufferUsages::STORAGE,
+        );
 
         let num_words = num_steps.div_ceil(32) as u64;
         let decoded_size = num_words * 4;
-        let decoded_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("viterbi_decoded"),
-            size: decoded_size,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
+        let decoded_buf = crate::zeroed_buffer(
+            &self.device,
+            "viterbi_decoded",
+            decoded_size,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        );
 
-        let readback_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("viterbi_readback"),
-            size: decoded_size,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let readback_buf = crate::zeroed_buffer(
+            &self.device,
+            "viterbi_readback",
+            decoded_size,
+            wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        );
 
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("viterbi_bg"),

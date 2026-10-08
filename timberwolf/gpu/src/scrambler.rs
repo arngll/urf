@@ -12,7 +12,6 @@
 //! soft decoder of a code with redundancy.
 
 use bytemuck::{Pod, Zeroable};
-use wgpu::util::DeviceExt;
 
 /// Bits in the scrambler's shift register.
 const REGISTER_LEN: u32 = 17;
@@ -153,47 +152,36 @@ impl GpuScramblerViterbi {
             state_mask: NUM_STATES - 1,
             _pad: [0; 3],
         };
-        let init = |label, contents: &[u8], usage| {
-            self.device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some(label),
-                    contents,
-                    usage,
-                })
-        };
-        let zeroed = |label, size, usage| {
-            // wgpu zeroes a buffer it creates, which is the metrics'
-            // starting value: every register value equally likely.
-            self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size,
-                usage,
-                mapped_at_creation: false,
-            })
-        };
-
-        let params_buf = init(
+        let device = &self.device;
+        let params_buf = crate::init_buffer(
+            device,
             "scrambler_params",
             bytemuck::bytes_of(&params),
             wgpu::BufferUsages::UNIFORM,
         );
-        let soft_buf = init(
+        let soft_buf = crate::init_buffer(
+            device,
             "scrambler_soft",
             bytemuck::cast_slice(soft_bits),
             wgpu::BufferUsages::STORAGE,
         );
-        let metrics_buf = zeroed(
+        // wgpu zeroes a buffer it creates, which is the metrics'
+        // starting value: every register value equally likely.
+        let metrics_buf = crate::zeroed_buffer(
+            device,
             "scrambler_metrics",
             2 * u64::from(NUM_STATES) * 4,
             wgpu::BufferUsages::STORAGE,
         );
-        let survivors_buf = zeroed(
+        let survivors_buf = crate::zeroed_buffer(
+            device,
             "scrambler_survivors",
             u64::from(num_bits) * u64::from(NUM_STATES) * 4,
             wgpu::BufferUsages::STORAGE,
         );
         let words = u64::from(num_bits.div_ceil(32));
-        let output_buf = zeroed(
+        let output_buf = crate::zeroed_buffer(
+            device,
             "scrambler_output",
             words * 4,
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
@@ -211,7 +199,12 @@ impl GpuScramblerViterbi {
             steps[at..at + size_of::<Step>()]
                 .copy_from_slice(bytemuck::bytes_of(&Step { t, _pad: [0; 3] }));
         }
-        let steps_buf = init("scrambler_steps", &steps, wgpu::BufferUsages::UNIFORM);
+        let steps_buf = crate::init_buffer(
+            device,
+            "scrambler_steps",
+            &steps,
+            wgpu::BufferUsages::UNIFORM,
+        );
 
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("scrambler_viterbi_bg"),

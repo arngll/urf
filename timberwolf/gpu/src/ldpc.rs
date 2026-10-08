@@ -6,7 +6,6 @@
 //! per frame.
 
 use bytemuck::{Pod, Zeroable};
-use wgpu::util::DeviceExt;
 
 use twmodem::fec::ldpc_bp::ParityCheckMatrix;
 
@@ -93,17 +92,19 @@ impl GpuLdpcDecoder {
         let row_ptr_u32: Vec<u32> = h.row_ptr.iter().map(|&x| x as u32).collect();
         let col_idx_u32: Vec<u32> = h.col_idx.iter().map(|&x| x as u32).collect();
 
-        let row_ptr_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("row_ptr"),
-            contents: bytemuck::cast_slice(&row_ptr_u32),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
+        let row_ptr_buf = crate::init_buffer(
+            &device,
+            "row_ptr",
+            bytemuck::cast_slice(&row_ptr_u32),
+            wgpu::BufferUsages::STORAGE,
+        );
 
-        let col_idx_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("col_idx"),
-            contents: bytemuck::cast_slice(&col_idx_u32),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
+        let col_idx_buf = crate::init_buffer(
+            &device,
+            "col_idx",
+            bytemuck::cast_slice(&col_idx_u32),
+            wgpu::BufferUsages::STORAGE,
+        );
 
         Some(Self {
             device,
@@ -169,51 +170,44 @@ impl GpuLdpcDecoder {
             _pad2: 0,
         };
 
-        let params_buf = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("ldpc_params"),
-                contents: bytemuck::bytes_of(&params),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
+        let params_buf = crate::init_buffer(
+            &self.device,
+            "ldpc_params",
+            bytemuck::bytes_of(&params),
+            wgpu::BufferUsages::UNIFORM,
+        );
 
-        let llr_buf = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("ldpc_llr"),
-                contents: bytemuck::cast_slice(channel_llr),
-                usage: wgpu::BufferUsages::STORAGE,
-            });
+        let llr_buf = crate::init_buffer(
+            &self.device,
+            "ldpc_llr",
+            bytemuck::cast_slice(channel_llr),
+            wgpu::BufferUsages::STORAGE,
+        );
 
         let edge_size = (self.num_edges as u64) * 4;
-        let c2v_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("c2v"),
-            size: edge_size,
-            usage: wgpu::BufferUsages::STORAGE,
-            mapped_at_creation: false,
-        });
-        let v2c_buf = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("v2c"),
-                contents: bytemuck::cast_slice(&self.first_v2c(channel_llr)),
-                usage: wgpu::BufferUsages::STORAGE,
-            });
+        let c2v_buf =
+            crate::zeroed_buffer(&self.device, "c2v", edge_size, wgpu::BufferUsages::STORAGE);
+        let v2c_buf = crate::init_buffer(
+            &self.device,
+            "v2c",
+            bytemuck::cast_slice(&self.first_v2c(channel_llr)),
+            wgpu::BufferUsages::STORAGE,
+        );
 
-        let beliefs = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("beliefs"),
-            size: (self.num_vars as u64) * 4,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
+        let beliefs = crate::zeroed_buffer(
+            &self.device,
+            "beliefs",
+            (self.num_vars as u64) * 4,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        );
 
         let num_words = self.num_vars.div_ceil(32) as u64;
-        let decoded = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("decoded"),
-            size: num_words * 4,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
+        let decoded = crate::zeroed_buffer(
+            &self.device,
+            "decoded",
+            num_words * 4,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        );
 
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("ldpc_bg"),
