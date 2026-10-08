@@ -24,6 +24,10 @@ impl Handle {
         Self::with_max_links(ports, node, mgmt, DEFAULT_MAX_LINKS)
     }
 
+    pub(crate) fn route_frame(&self, port_id: port::Id, raw: &[u8]) {
+        self.route_frame_at(port_id, raw, std::time::Instant::now());
+    }
+
     /// Insert a link entry into the routing table.
     pub(crate) fn insert_link(&self, key: LinkKey, entry: LinkEntry) {
         let mut table = self
@@ -2319,4 +2323,232 @@ fn routing_properties_of_user_access() {
             }
         }
     }
+}
+
+fn n_n_hops(via: &str) -> Vec<(station::Id, bool)> {
+    via.split(',')
+        .filter(|hop| !hop.is_empty())
+        .map(|hop| match hop.strip_suffix('*') {
+            Some(hop) => (test_id(hop), true),
+            None => (test_id(hop), false),
+        })
+        .collect()
+}
+
+fn aprs_ui(via: &str, info: &[u8]) -> Bytes {
+    let mut frame = Frame::ui(
+        test_id("APRS"),
+        test_id("N7LEM"),
+        &[],
+        protocol::ax25::Pid::NoLayer3,
+        info,
+    );
+    frame.along(&n_n_hops(via));
+    frame.encode()
+}
+
+fn sent_via(rx: &crossbeam_channel::Receiver<Bytes>) -> Option<String> {
+    let raw = rx.try_recv().ok()?;
+    let frame = protocol::ax25::Addressed::parse(&raw).unwrap();
+    let hops: Vec<String> = frame
+        .path()
+        .hops()
+        .map(|(id, repeated)| format!("{id}{}", if repeated { "*" } else { "" }))
+        .collect();
+    Some(hops.join(","))
+}
+
+struct AprsDigipeater {
+    handle: Handle,
+    vhf: crossbeam_channel::Receiver<Bytes>,
+    uhf: crossbeam_channel::Receiver<Bytes>,
+}
+
+fn aprs_digipeater(
+    setting: crate::config::Digipeat,
+    exact: &[&str],
+    digipeat_to: Option<port::Id>,
+) -> AprsDigipeater {
+    use protocol::ax25::n_n::{Alias, Kind};
+    let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
+    let (vhf_tx, vhf) = crossbeam_channel::unbounded();
+    let (uhf_tx, uhf) = crossbeam_channel::unbounded();
+    let vhf_mac = port::Mac::for_tests("vhf", test_id("VK3XX-1"), vhf_tx)
+        .with_digipeat(test_ids(exact), digipeat_to)
+        .with_digipeating(setting)
+        .with_n_n(vec![
+            Alias::new("WIDE", 2, Kind::Trace).unwrap(),
+            Alias::new("TEMP", 2, Kind::Flood).unwrap(),
+        ]);
+    let uhf_mac = port::Mac::for_tests("uhf", test_id("VK3XX-2"), uhf_tx);
+    let ports = BTreeMap::from([(VHF, Arc::new(vhf_mac)), (UHF, Arc::new(uhf_mac))]);
+    AprsDigipeater {
+        handle: Handle::new(Arc::new(ports), test_id("VK3XX"), mgmt_tx),
+        vhf,
+        uhf,
+    }
+}
+
+#[test]
+fn a_ui_frame_through_a_trace_alias_is_repeated_with_the_ports_callsign_before_it() {
+    let digi = aprs_digipeater(crate::config::Digipeat::On, &[], None);
+    let now = Instant::now();
+
+    digi.handle
+        .route_frame_at(VHF, &aprs_ui("WIDE2-2", b"!position"), now);
+
+    assert_eq!(
+        digi.vhf.try_recv().map(|b| b.to_vec()),
+        Ok(aprs_ui("VK3XX-1*,WIDE2-1", b"!position").to_vec())
+    );
+    assert_eq!(sent_via(&digi.uhf), None);
+
+    digi.handle
+        .route_frame_at(VHF, &aprs_ui("W1AW*,WIDE2-1", b"!other"), now);
+    assert_eq!(
+        sent_via(&digi.vhf).as_deref(),
+        Some("W1AW*,VK3XX-1*,WIDE2*")
+    );
+}
+
+#[test]
+fn a_ui_frame_through_a_flood_alias_is_repeated_counted_down() {
+    let digi = aprs_digipeater(crate::config::Digipeat::On, &[], None);
+    let now = Instant::now();
+
+    digi.handle
+        .route_frame_at(VHF, &aprs_ui("TEMP2-2", b"!position"), now);
+    digi.handle
+        .route_frame_at(VHF, &aprs_ui("TEMP2-1", b"!other"), now);
+
+    assert_eq!(sent_via(&digi.vhf).as_deref(), Some("TEMP2-1"));
+    assert_eq!(sent_via(&digi.vhf).as_deref(), Some("TEMP2*"));
+    assert_eq!(sent_via(&digi.vhf), None);
+}
+
+#[test]
+fn only_a_ui_frame_on_a_port_repeating_ui_frames_passes_an_n_n_alias() {
+    use crate::config::Digipeat;
+    let sabm = Frame::command_u(
+        test_id("APRS"),
+        test_id("N7LEM"),
+        UnnumberedKind::Sabm,
+        protocol::ax25::Poll::Poll,
+    )
+    .with_digipeaters(&[test_id("WIDE2-2")])
+    .encode();
+    let ui = aprs_ui("WIDE2-2", b"!position");
+    for (setting, raw, kind, want) in [
+        (Digipeat::On, &sabm, "SABM", None),
+        (Digipeat::Off, &ui, "UI", None),
+        (Digipeat::UiOnly, &ui, "UI", Some("VK3XX-1*,WIDE2-1")),
+    ] {
+        let digi = aprs_digipeater(setting, &[], None);
+        digi.handle.route_frame_at(VHF, raw, Instant::now());
+        assert_eq!(
+            sent_via(&digi.vhf).as_deref(),
+            want,
+            "{kind} on a port set to {setting}"
+        );
+    }
+}
+
+#[test]
+fn an_exact_alias_is_repeated_before_an_n_n_alias_is_tried() {
+    let digi = aprs_digipeater(crate::config::Digipeat::On, &["WIDE1-1"], None);
+
+    digi.handle.route_frame_at(
+        VHF,
+        &aprs_ui("WIDE1-1,WIDE2-2", b"!position"),
+        Instant::now(),
+    );
+
+    assert_eq!(sent_via(&digi.vhf).as_deref(), Some("WIDE1-1*,WIDE2-2"));
+}
+
+#[test]
+fn a_frame_passed_by_an_n_n_alias_leaves_by_the_ports_digipeat_to() {
+    let digi = aprs_digipeater(crate::config::Digipeat::On, &[], Some(UHF));
+
+    digi.handle
+        .route_frame_at(VHF, &aprs_ui("WIDE2-2", b"!position"), Instant::now());
+
+    assert_eq!(sent_via(&digi.vhf), None);
+    assert_eq!(sent_via(&digi.uhf).as_deref(), Some("VK3XX-1*,WIDE2-1"));
+}
+
+#[test]
+fn a_copy_of_a_frame_passed_by_an_n_n_alias_is_not_repeated_for_thirty_seconds() {
+    let digi = aprs_digipeater(crate::config::Digipeat::On, &[], None);
+    let heard = Instant::now();
+    let at = |secs| heard + Duration::from_secs(secs);
+
+    digi.handle
+        .route_frame_at(VHF, &aprs_ui("WIDE2-2", b"!position"), at(0));
+    assert_eq!(sent_via(&digi.vhf).as_deref(), Some("VK3XX-1*,WIDE2-1"));
+
+    digi.handle
+        .route_frame_at(VHF, &aprs_ui("W1AW*,WIDE2-1", b"!position"), at(20));
+    assert_eq!(sent_via(&digi.vhf), None, "a copy from W1AW");
+
+    digi.handle
+        .route_frame_at(VHF, &aprs_ui("W1AW*,WIDE2-1", b"!moved"), at(20));
+    assert_eq!(
+        sent_via(&digi.vhf).as_deref(),
+        Some("W1AW*,VK3XX-1*,WIDE2*"),
+        "another frame"
+    );
+
+    digi.handle
+        .route_frame_at(VHF, &aprs_ui("TEMP2-2", b"!position"), at(29));
+    assert_eq!(sent_via(&digi.vhf), None, "a copy by another alias");
+
+    digi.handle
+        .route_frame_at(VHF, &aprs_ui("WIDE2-2", b"!position"), at(30));
+    assert_eq!(
+        sent_via(&digi.vhf).as_deref(),
+        Some("VK3XX-1*,WIDE2-1"),
+        "thirty seconds after it was repeated"
+    );
+}
+
+#[test]
+fn a_frame_repeated_by_an_exact_alias_is_not_held_back_as_a_copy() {
+    let digi = aprs_digipeater(crate::config::Digipeat::On, &["RELAY"], None);
+    let now = Instant::now();
+
+    digi.handle
+        .route_frame_at(VHF, &aprs_ui("WIDE2-2", b"!position"), now);
+    digi.handle
+        .route_frame_at(VHF, &aprs_ui("RELAY", b"!position"), now);
+
+    assert_eq!(sent_via(&digi.vhf).as_deref(), Some("VK3XX-1*,WIDE2-1"));
+    assert_eq!(sent_via(&digi.vhf).as_deref(), Some("RELAY*"));
+}
+
+#[test]
+fn a_ui_frame_passed_by_an_n_n_alias_is_heard_by_the_path_it_came_with() {
+    let digi = aprs_digipeater(crate::config::Digipeat::On, &[], None);
+    let mut heard = digi.handle.datagrams().subscribe(crate::datagram::Filter {
+        protocols: std::collections::BTreeSet::new(),
+        ports: crate::listener::Ports::Every,
+    });
+
+    digi.handle
+        .route_frame_at(VHF, &aprs_ui("W1AW*,WIDE2-1", b"!position"), Instant::now());
+
+    let datagram = heard.try_recv().expect("heard");
+    assert_eq!(
+        datagram.addressing,
+        crate::datagram::Addressing::Ax25 {
+            src: test_id("N7LEM"),
+            dst: test_id("APRS"),
+            via: test_ids(&["W1AW", "WIDE2-1"]),
+            pid: protocol::ax25::Pid::NoLayer3,
+        }
+    );
+    assert_eq!(
+        sent_via(&digi.vhf).as_deref(),
+        Some("W1AW*,VK3XX-1*,WIDE2*")
+    );
 }

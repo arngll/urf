@@ -28,6 +28,7 @@ impl Mac {
             digipeat_ids: Vec::new(),
             digipeat_to: None,
             digipeat: Digipeat::On,
+            digipeat_n_n: Vec::new(),
             default_params: NegotiatedParams::v2_0_defaults(),
             baud_rate: NonZeroU32::new(1200).unwrap(),
             kill_timeout: Some(Duration::from_secs(600)),
@@ -60,6 +61,11 @@ impl Mac {
 
     pub(crate) fn with_digipeating(mut self, digipeat: Digipeat) -> Self {
         self.digipeat = digipeat;
+        self
+    }
+
+    pub(crate) fn with_n_n(mut self, aliases: Vec<protocol::ax25::n_n::Alias>) -> Self {
+        self.digipeat_n_n = aliases;
         self
     }
 
@@ -335,6 +341,21 @@ fn test_port_config(name: &str, callsign: Option<&str>) -> PortConfig {
         netrom: crate::config::PortNetrom::default(),
         arngll: crate::config::PortArngll::default(),
     }
+}
+
+#[test]
+fn a_port_from_config_passes_the_n_n_aliases_it_names() {
+    use protocol::ax25::n_n::{Alias, Kind};
+    let aliases = vec![
+        Alias::new("WIDE", 2, Kind::Trace).unwrap(),
+        Alias::new("TEMP", 2, Kind::Flood).unwrap(),
+    ];
+    let mut config = test_port_config("vhf", None);
+    config.digipeat_n_n.clone_from(&aliases);
+    let (tx, _rx) = crossbeam_channel::unbounded();
+    let mac =
+        Mac::from_config(&config, test_id("VK3XX"), ham("VK3XX"), BTreeMap::new(), tx).unwrap();
+    assert_eq!(mac.digipeat_n_n(), aliases);
 }
 
 #[test]

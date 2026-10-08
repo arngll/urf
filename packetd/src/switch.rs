@@ -862,7 +862,7 @@ impl Handle {
     ///
     /// Called by the port thread for every frame received from the modem.
     /// Handles AX.25 (digipeat + link dispatch) and ARNGLL (relay + ack).
-    pub(crate) fn route_frame(&self, port_id: port::Id, raw: &[u8]) {
+    pub(crate) fn route_frame_at(&self, port_id: port::Id, raw: &[u8], _now: Instant) {
         let Some(mac) = self.shared.ports.get(&port_id) else {
             warn!(port = %port_id, "route_frame on unknown port");
             return;

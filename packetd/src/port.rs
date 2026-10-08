@@ -185,6 +185,7 @@ pub(crate) struct Mac {
     digipeat_to: Option<Id>,
     /// Which frames the port repeats.
     digipeat: Digipeat,
+    digipeat_n_n: Vec<protocol::ax25::n_n::Alias>,
     /// Default negotiated params for new links.
     default_params: NegotiatedParams,
     /// Physical link baud rate.
@@ -236,6 +237,7 @@ impl Mac {
             digipeat_ids: config.digipeat_aliases.clone(),
             digipeat_to: config.digipeat_to,
             digipeat: config.digipeat,
+            digipeat_n_n: Vec::new(),
             default_params: NegotiatedParams::from(config.ax25.link),
             baud_rate: config.medium.rate(),
             kill_timeout: config.ax25.kill_timeout,
@@ -373,6 +375,10 @@ impl Mac {
     /// Which frames the port repeats.
     pub(crate) fn digipeat(&self) -> Digipeat {
         self.digipeat
+    }
+
+    pub(crate) fn digipeat_n_n(&self) -> &[protocol::ax25::n_n::Alias] {
+        &self.digipeat_n_n
     }
 
     /// Default negotiated params for new links.
@@ -591,7 +597,7 @@ impl Port {
                 recv(self.handle.rx) -> result => {
                     if let Ok(frame) = result {
                         self.note_heard(&frame);
-                        self.switch.route_frame(self.port_id, &frame.payload);
+                        self.switch.route_frame_at(self.port_id, &frame.payload, Instant::now());
                     } else {
                         info!(port = %self.mac.name(), "modem channel disconnected");
                         break;
