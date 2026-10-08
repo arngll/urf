@@ -577,14 +577,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let ether = Ether::new(channels, args.seed);
-    let bound = listen::bind(&args.listen).await?;
-    tracing::info!("ether is listening on {}", bound.at()?);
-    listen::serve(
-        bound.incoming(),
-        tonic::transport::Server::builder().add_service(ModemServer::new(ether)),
-    )
-    .await?;
-    Ok(())
+    modems::serve("ether", &args.listen, ModemServer::new(ether)).await
 }
 
 #[cfg(test)]

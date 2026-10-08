@@ -646,14 +646,7 @@ async fn main() -> anyhow::Result<()> {
     if let Some(receiving_on) = axudp.receiving_on().transpose()? {
         tracing::info!("axudp is receiving on {receiving_on}");
     }
-    let bound = listen::bind(&args.listen).await?;
-    tracing::info!("axudp is listening on {}", bound.at()?);
-    listen::serve(
-        bound.incoming(),
-        tonic::transport::Server::builder().add_service(ModemServer::from_arc(axudp)),
-    )
-    .await?;
-    Ok(())
+    modems::serve("axudp", &args.listen, ModemServer::from_arc(axudp)).await
 }
 
 #[cfg(test)]

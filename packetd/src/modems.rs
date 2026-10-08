@@ -73,6 +73,21 @@ pub fn carrier_event(channel: &str, up: bool) -> modem::DcdEvent {
     }
 }
 
+pub async fn serve<M: modem::modem_server::Modem>(
+    name: &str,
+    listen: &packetd::listen::Listen,
+    modem: modem::modem_server::ModemServer<M>,
+) -> anyhow::Result<()> {
+    let bound = packetd::listen::bind(listen).await?;
+    tracing::info!("{name} is listening on {}", bound.at()?);
+    packetd::listen::serve(
+        bound.incoming(),
+        tonic::transport::Server::builder().add_service(modem),
+    )
+    .await?;
+    Ok(())
+}
+
 /// A `name=value` argument: the name, and the value read as a `T`.
 /// `form` is what the whole argument looks like and `what` what the
 /// value is, for the errors.

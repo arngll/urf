@@ -1267,6 +1267,31 @@ fn parse_ports(doc: &kdl::KdlDocument) -> Result<BTreeMap<port::Name, PortConfig
     Ok(ports)
 }
 
+fn parse_medium(children: &kdl::KdlDocument, port_label: &str) -> Result<Medium, ConfigError> {
+    match opt_int(children, "rate") {
+        Some(_) if children.get("modulation").is_some() || children.get("framing").is_some() => {
+            Err(ConfigError::InvalidValue {
+                node: port_label.to_owned(),
+                field: "rate",
+                value: "with modulation or framing".into(),
+                reason: "a port on a wire has a rate, and a radio a modulation and framing".into(),
+            })
+        }
+        Some(rate) => Ok(Medium::Wire {
+            rate: u32::try_from(rate)
+                .ok()
+                .and_then(NonZeroU32::new)
+                .ok_or_else(|| ConfigError::OutOfRange {
+                    node: port_label.to_owned(),
+                    field: "rate",
+                    value: rate,
+                    range: "1..=4294967295 (bits per second)",
+                })?,
+        }),
+        None => radio(children, port_label),
+    }
+}
+
 fn parse_port(node: &kdl::KdlNode, number: port::Id) -> Result<PortConfig, ConfigError> {
     let name = port::Name::from(first_str(node, "port", "name (first argument)")?);
 
@@ -1301,28 +1326,7 @@ fn parse_port(node: &kdl::KdlNode, number: port::Id) -> Result<PortConfig, Confi
         None => None,
     };
 
-    let medium = match opt_int(children, "rate") {
-        Some(_) if children.get("modulation").is_some() || children.get("framing").is_some() => {
-            return Err(ConfigError::InvalidValue {
-                node: port_label.clone(),
-                field: "rate",
-                value: "with modulation or framing".into(),
-                reason: "a port on a wire has a rate, and a radio a modulation and framing".into(),
-            });
-        }
-        Some(rate) => Medium::Wire {
-            rate: u32::try_from(rate)
-                .ok()
-                .and_then(NonZeroU32::new)
-                .ok_or_else(|| ConfigError::OutOfRange {
-                    node: port_label.clone(),
-                    field: "rate",
-                    value: rate,
-                    range: "1..=4294967295 (bits per second)",
-                })?,
-        },
-        None => radio(children, &port_label)?,
-    };
+    let medium = parse_medium(children, &port_label)?;
     let ax25 = parse_ax25_params(children, &port_label)?;
 
     let digipeat_aliases = parse_digipeat_aliases(children, &port_label)?;

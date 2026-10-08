@@ -134,6 +134,13 @@ fn joined(what: &str, thread: std::thread::JoinHandle<()>) -> bool {
     }
 }
 
+fn shutdown_on_signal() -> std::io::Result<Arc<AtomicBool>> {
+    let shutdown = Arc::new(AtomicBool::new(false));
+    signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&shutdown))?;
+    signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&shutdown))?;
+    Ok(shutdown)
+}
+
 fn main() -> anyhow::Result<()> {
     let args = Args::parse();
 
@@ -158,9 +165,7 @@ fn main() -> anyhow::Result<()> {
     };
 
     // Register signal handlers for graceful shutdown.
-    let shutdown = Arc::new(AtomicBool::new(false));
-    signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&shutdown))?;
-    signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&shutdown))?;
+    let shutdown = shutdown_on_signal()?;
 
     let modem_specs = modem_adapter::specs(&config);
     let mut modem = modem_adapter::start(runtime.handle(), &modem_specs)?;
