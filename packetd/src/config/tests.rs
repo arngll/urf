@@ -433,11 +433,12 @@ mqtt {{
     );
 }
 
-#[test]
-fn an_address_names_its_kind() {
-    let config = |sessions: &str, modem: &str| {
-        format!(
-            r#"
+const SESSIONS_TCP: &str = "address tcp \"127.0.0.1\" 50052";
+const MODEM_URL: &str = "address url \"http://127.0.0.1:50051\"";
+
+fn with_addresses(sessions: &str, modem: &str) -> String {
+    format!(
+        r#"
 node {{
     callsign "VK3XX"
     hamaddr "VK3XX"
@@ -450,12 +451,22 @@ modem "tw" {{
 }}
 {VHF_ON_TW}
 "#
-        )
-    };
-    let tcp = "address tcp \"127.0.0.1\" 50052";
-    let url = "address url \"http://127.0.0.1:50051\"";
+    )
+}
 
-    let cfg = Config::parse(&config("address tcp \"::1\" 60052", url)).unwrap();
+fn addressed(sessions: &str, modem: &str) -> Config {
+    Config::parse(&with_addresses(sessions, modem)).unwrap()
+}
+
+fn address_error(sessions: &str, modem: &str) -> String {
+    Config::parse(&with_addresses(sessions, modem))
+        .unwrap_err()
+        .to_string()
+}
+
+#[test]
+fn an_address_names_its_kind() {
+    let cfg = addressed("address tcp \"::1\" 60052", MODEM_URL);
     assert_eq!(
         cfg.sessions,
         packetd::listen::Listen::Tcp("[::1]:60052".parse().unwrap())
@@ -464,11 +475,10 @@ modem "tw" {{
         cfg.modems["tw"].address,
         ModemAddress::Tcp("http://127.0.0.1:50051".parse().unwrap())
     );
-    let cfg = Config::parse(&config(
+    let cfg = addressed(
         "address unix \"/run/ukza/sessions.sock\"",
         "address unix \"/run/timberwolf/modem.sock\"",
-    ))
-    .unwrap();
+    );
     assert_eq!(
         cfg.sessions,
         packetd::listen::Listen::Unix("/run/ukza/sessions.sock".into())
@@ -478,43 +488,38 @@ modem "tw" {{
         ModemAddress::Unix("/run/timberwolf/modem.sock".into())
     );
 
-    let error = |sessions: &str, modem: &str| {
-        Config::parse(&config(sessions, modem))
-            .unwrap_err()
-            .to_string()
-    };
     assert_eq!(
-        error("", url),
+        address_error("", MODEM_URL),
         "missing required field 'address' in node 'sessions'"
     );
     assert_eq!(
-        error("tcp \"127.0.0.1\" 50052", url),
+        address_error("tcp \"127.0.0.1\" 50052", MODEM_URL),
         "missing required field 'address' in node 'sessions'"
     );
     assert_eq!(
-        error(tcp, ""),
+        address_error(SESSIONS_TCP, ""),
         "missing required field 'address' in node 'modem \"tw\"'"
     );
     assert_eq!(
-        error("address tpc \"::1\" 60052", url),
+        address_error("address tpc \"::1\" 60052", MODEM_URL),
         "invalid value \"tpc\" for 'address' in node 'sessions': expected tcp or unix"
     );
     assert_eq!(
-        error(tcp, "address \"unix:/run/timberwolf/modem.sock\""),
+        address_error(SESSIONS_TCP, "address \"unix:/run/timberwolf/modem.sock\""),
         "invalid value \"unix:/run/timberwolf/modem.sock\" for 'address' in node 'modem \"tw\"': expected unix or url"
     );
     assert_eq!(
-        error(tcp, "address url \"127.0.0.1:50051\""),
+        address_error(SESSIONS_TCP, "address url \"127.0.0.1:50051\""),
         "invalid value \"127.0.0.1:50051\" for 'address url' in node 'modem \"tw\"': expected http://host:port or https://host:port"
     );
     assert_eq!(
-        error("address tcp \"engine\" 60052", url),
+        address_error("address tcp \"engine\" 60052", MODEM_URL),
         "invalid value \"engine\" for 'address tcp' in node 'sessions': expected an IP address"
     );
     assert_eq!(
-        error(
+        address_error(
             "address tcp \"127.0.0.1\" 50052\n    address unix \"/run/ukza/sessions.sock\"",
-            url
+            MODEM_URL
         ),
         "invalid value \"unix\" for 'address' in node 'sessions': the session interface is served in one place"
     );
@@ -648,21 +653,7 @@ fn a_rose_neighbor_is_out_of_order_for_one_to_ten_minutes() {
     );
 }
 
-#[test]
-fn parse_full_config() {
-    let cfg = Config::parse(FULL_CONFIG).unwrap();
-
-    // Node identity.
-    assert_eq!(cfg.node.callsign, Callsign::try_from("VK3XX").unwrap());
-    assert_eq!(
-        cfg.node.hamaddr,
-        HamAddr::try_from_callsign("VK3XX").unwrap()
-    );
-
-    // Ports.
-    assert_eq!(cfg.ports.len(), 2);
-
-    let vhf = &cfg.ports["vhf"];
+fn assert_full_vhf(vhf: &PortConfig) {
     assert_eq!(vhf.name, "vhf");
     assert_eq!(vhf.channel, "2m");
     assert_eq!(
@@ -683,8 +674,9 @@ fn parse_full_config() {
             station::Id::try_from("WIDE1-1").unwrap(),
         ]
     );
+}
 
-    let uhf = &cfg.ports["uhf"];
+fn assert_full_uhf(uhf: &PortConfig) {
     assert_eq!(uhf.name, "uhf");
     assert_eq!(uhf.channel, "70cm");
     assert_eq!(
@@ -695,9 +687,9 @@ fn parse_full_config() {
     // UHF port uses defaults for AX.25 params.
     assert_eq!(uhf.ax25, Ax25Params::default());
     assert!(uhf.digipeat_aliases.is_empty());
+}
 
-    // NET/ROM.
-    let netrom = cfg.netrom.as_ref().unwrap();
+fn assert_full_netrom(netrom: &NetromConfig) {
     assert_eq!(netrom.callsign, None, "the node's own, unless said");
     assert_eq!(netrom.quality, Quality::new(200).unwrap());
     assert_eq!(netrom.broadcast_interval, Duration::from_secs(3600));
@@ -734,6 +726,9 @@ fn parse_full_config() {
             ..Inp3Config::default()
         })
     );
+}
+
+fn assert_full_port_policies(vhf: &PortConfig, uhf: &PortConfig) {
     assert_eq!(
         vhf.netrom,
         PortNetrom {
@@ -763,107 +758,9 @@ fn parse_full_config() {
         uhf.hamaddr,
         Some(HamAddr::try_from_callsign("VK3XX-2").unwrap())
     );
+}
 
-    // ROSE.
-    let rose = cfg.rose.as_ref().unwrap();
-    assert_eq!(rose.address, RoseAddress::parse_str("2080931214").unwrap());
-    assert_eq!(defaults(vhf), (Modulation::Afsk1200, Framing::Hdlc));
-    assert_eq!(vhf.ax25.link.t1, Duration::from_millis(3000));
-    assert_eq!(vhf.ax25.link.t2, Duration::from_millis(1000));
-    assert_eq!(vhf.ax25.link.t3, Duration::from_millis(30000));
-    assert_eq!(vhf.ax25.link.n2.get(), 10);
-    assert_eq!(vhf.ax25.link.max_info_len.get(), 256);
-    assert_eq!(vhf.ax25.link.window_size.get(), 7);
-    assert_eq!(
-        vhf.digipeat_aliases,
-        vec![
-            station::Id::try_from("RELAY").unwrap(),
-            station::Id::try_from("WIDE1-1").unwrap(),
-        ]
-    );
-
-    let uhf = &cfg.ports["uhf"];
-    assert_eq!(uhf.name, "uhf");
-    assert_eq!(uhf.channel, "70cm");
-    assert_eq!(
-        uhf.callsign,
-        Some(station::Id::try_from("VK3XX-2").unwrap())
-    );
-    assert_eq!(defaults(uhf), (Modulation::G3ruh9600, Framing::Hdlc));
-    // UHF port uses defaults for AX.25 params.
-    assert_eq!(uhf.ax25, Ax25Params::default());
-    assert!(uhf.digipeat_aliases.is_empty());
-
-    // NET/ROM.
-    let netrom = cfg.netrom.as_ref().unwrap();
-    assert_eq!(netrom.callsign, None, "the node's own, unless said");
-    assert_eq!(netrom.quality, Quality::new(200).unwrap());
-    assert_eq!(netrom.broadcast_interval, Duration::from_secs(3600));
-    assert_eq!(netrom.ttl, 7);
-    assert_eq!(netrom.min_quality, 10);
-    assert_eq!(netrom.max_destinations.get(), 200);
-    assert_eq!(netrom.obsolescence_init, 6);
-    assert_eq!(netrom.window, Window::new(4).unwrap());
-    assert_eq!(netrom.paclen.get(), 236);
-    assert_eq!(netrom.n2, 5);
-    assert_eq!(netrom.ack_delay, Duration::from_millis(1000));
-    assert_eq!(
-        netrom.routes,
-        vec![
-            StaticRoute {
-                neighbor: station::Id::try_from("VK2RZA").unwrap(),
-                port: port::Id::num(1),
-                quality: Quality::new(200).unwrap(),
-                inp3: false,
-            },
-            StaticRoute {
-                neighbor: station::Id::try_from("VK3ABC").unwrap(),
-                port: port::Id::num(2),
-                quality: Quality::new(150).unwrap(),
-                inp3: true,
-            },
-        ]
-    );
-    assert_eq!(
-        netrom.inp3,
-        Some(Inp3Config {
-            max_hops: 3,
-            rtt_interval: Duration::from_secs(30),
-            ..Inp3Config::default()
-        })
-    );
-    assert_eq!(
-        vhf.netrom,
-        PortNetrom {
-            enabled: true,
-            quality: Quality::new(192),
-            normalize: true,
-        }
-    );
-    assert_eq!(uhf.netrom, PortNetrom::default());
-    assert_eq!(
-        vhf.arngll,
-        PortArngll {
-            retry: protocol::arngll::retry::Policy {
-                ack_timeout: Duration::from_millis(500),
-                retries: 1,
-            },
-            beacon_interval: Some(Duration::from_secs(600)),
-            protocol: 90,
-            network_name: Some("9AM-TALK".into()),
-            netid: Some(0x1337),
-            security: None,
-        }
-    );
-    assert_eq!(uhf.arngll, PortArngll::default());
-    assert_eq!(vhf.hamaddr, None);
-    assert_eq!(
-        uhf.hamaddr,
-        Some(HamAddr::try_from_callsign("VK3XX-2").unwrap())
-    );
-
-    // ROSE.
-    let rose = cfg.rose.as_ref().unwrap();
+fn assert_full_rose(rose: &RoseConfig) {
     assert_eq!(rose.address, RoseAddress::parse_str("2080931214").unwrap());
     assert_eq!(
         rose.routes,
@@ -891,6 +788,34 @@ fn parse_full_config() {
             ..protocol::rose::state::Params::default()
         }
     );
+}
+
+#[test]
+fn parse_full_config() {
+    let cfg = Config::parse(FULL_CONFIG).unwrap();
+
+    // Node identity.
+    assert_eq!(cfg.node.callsign, Callsign::try_from("VK3XX").unwrap());
+    assert_eq!(
+        cfg.node.hamaddr,
+        HamAddr::try_from_callsign("VK3XX").unwrap()
+    );
+
+    // Ports.
+    assert_eq!(cfg.ports.len(), 2);
+
+    let vhf = &cfg.ports["vhf"];
+    assert_full_vhf(vhf);
+
+    let uhf = &cfg.ports["uhf"];
+    assert_full_uhf(uhf);
+
+    // NET/ROM.
+    assert_full_netrom(cfg.netrom.as_ref().unwrap());
+    assert_full_port_policies(vhf, uhf);
+
+    // ROSE.
+    assert_full_rose(cfg.rose.as_ref().unwrap());
 }
 
 // --- Error: missing node callsign ---
