@@ -171,6 +171,21 @@ mod tests {
     }
 
     #[test]
+    fn a_loop_aligned_to_an_instant_already_passed_decides_the_latest_sample() {
+        let mut ted = GardnerTed::new(30.0, 0.0);
+        let decide = |samples: std::ops::Range<usize>, ted: &mut GardnerTed| {
+            samples
+                .filter_map(|n| ted.push(iq(n as f32, 0.0)))
+                .map(|symbol| symbol.re)
+                .collect::<Vec<f32>>()
+        };
+        assert_eq!(decide(0..29, &mut ted), []);
+        assert_eq!(ted.shift_to(15.5), -14.5);
+        ted.align(15.5);
+        assert_eq!(decide(29..80, &mut ted), [28.0, 44.5, 74.5]);
+    }
+
+    #[test]
     fn recovers_symbol_timing() {
         let sps = 8.0;
         let s = std::f32::consts::FRAC_1_SQRT_2;

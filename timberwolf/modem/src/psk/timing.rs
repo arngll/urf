@@ -98,6 +98,21 @@ mod tests {
     }
 
     #[test]
+    fn a_loop_aligned_to_an_instant_already_passed_decides_the_latest_sample() {
+        let mut recovery = Recovery::new(30.0, 0.0);
+        let decide = |samples: std::ops::Range<usize>, recovery: &mut Recovery| {
+            samples
+                .filter_map(|n| recovery.push(iq(n as f32, 0.0)))
+                .map(|symbol| symbol.re)
+                .collect::<Vec<f32>>()
+        };
+        assert_eq!(decide(0..29, &mut recovery), []);
+        assert_eq!(recovery.shift_to(15.5), -14.5);
+        recovery.align(15.5);
+        assert_eq!(decide(29..80, &mut recovery), [28.0, 44.5, 74.5]);
+    }
+
+    #[test]
     fn exact_decision_directed_errors() {
         assert_eq!(error(iq(1.0, 1.0), iq(-1.0, 1.0)), 0.0);
         assert_eq!(error(iq(1.0, 0.5), iq(-0.25, 1.0)), 1.25);
