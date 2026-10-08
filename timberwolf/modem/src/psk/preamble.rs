@@ -245,8 +245,18 @@ mod tests {
             coding: Code::None,
         };
         let bits = framing::preamble(framing, modulation, None);
+        measure_bits(&bits, symbol_rate, offset_hz, phase, delay)
+    }
+
+    fn measure_bits(
+        bits: &[bool],
+        symbol_rate: f32,
+        offset_hz: f32,
+        phase: f32,
+        delay: usize,
+    ) -> (usize, Acquisition) {
         let mut tx = Tx::new(symbol_rate, SAMPLE_RATE, 0.25, 65, Code::None);
-        let mut sent = tx.modulate(&bits).to_vec();
+        let mut sent = tx.modulate(bits).to_vec();
         sent.extend_from_slice(tx.finish());
         let turn = TAU * offset_hz / SAMPLE_RATE;
         let mut rrc_i = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
@@ -264,18 +274,17 @@ mod tests {
             .expect("the preamble is measured")
     }
 
-    #[test]
-    fn hdlc_flags_give_the_carrier_and_the_decision_instants() {
+    fn assert_the_carrier_and_the_decision_instants(framing: Framing) {
         for (offset_hz, phase, delay) in [
             (0.0, 0.0, 0),
             (0.0, 1.0, 15),
             (25.0, 0.5, 7),
             (-40.0, 2.0, 22),
         ] {
-            let (n, burst) = measure(Framing::Hdlc, 1600.0, offset_hz, phase, delay);
+            let (n, burst) = measure(framing, 1600.0, offset_hz, phase, delay);
             let turn = TAU * offset_hz / SAMPLE_RATE;
             let carrier = phase + turn * (n - delay - FILTER_DELAY) as f32;
-            let error = burst.phase.expect("flags have a phase") - carrier;
+            let error = burst.phase.expect("the fill has a phase") - carrier;
             let error = error - FRAC_PI_2 * (error / FRAC_PI_2).round();
             let instant = (delay + 2 * FILTER_DELAY) as f32 - n as f32;
             assert!(
@@ -285,7 +294,8 @@ mod tests {
             );
             assert!(error.abs() < 1e-3, "{offset_hz} Hz: phase off by {error}");
             assert!(
-                (burst.instant.expect("flags have timing") - instant.rem_euclid(30.0)).abs() < 1e-3,
+                (burst.instant.expect("the fill has timing") - instant.rem_euclid(30.0)).abs()
+                    < 1e-3,
                 "{offset_hz} Hz: instant {:?}",
                 burst.instant
             );
@@ -293,14 +303,23 @@ mod tests {
     }
 
     #[test]
-    fn il2p_fill_gives_the_carrier_and_no_timing() {
-        let (n, burst) = measure(
-            Framing::Il2p(twl2::il2p::TrailingCrc::Absent),
-            1600.0,
-            25.0,
-            0.5,
-            0,
-        );
+    fn hdlc_flags_give_the_carrier_and_the_decision_instants() {
+        assert_the_carrier_and_the_decision_instants(Framing::Hdlc);
+    }
+
+    #[test]
+    fn il2p_fill_gives_the_carrier_and_the_decision_instants() {
+        assert_the_carrier_and_the_decision_instants(Framing::Il2p(
+            twl2::il2p::TrailingCrc::Absent,
+        ));
+    }
+
+    #[test]
+    fn one_repeated_point_gives_the_carrier_and_no_timing() {
+        let bits: Vec<bool> = std::iter::repeat_n(0x55u8, 32)
+            .flat_map(|octet| (0..8).rev().map(move |bit| (octet >> bit) & 1 != 0))
+            .collect();
+        let (n, burst) = measure_bits(&bits, 1600.0, 25.0, 0.5, 0);
         let turn = TAU * 25.0 / SAMPLE_RATE;
         let carrier = 0.5 + turn * (n - FILTER_DELAY) as f32;
         let error = burst.phase.expect("one repeated point has a phase") - carrier;

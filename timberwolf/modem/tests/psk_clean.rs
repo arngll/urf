@@ -119,23 +119,41 @@ fn an_oqpsk_viterbi_il2p_channel_decodes_every_frame_from_every_start_sample_at_
     );
 }
 
-#[test]
-#[ignore = "timberwolf-z1r.54.6: Gardner hangs half a symbol off after IL2P's 0x55 preamble"]
-fn a_clean_1600_symbol_a_second_il2p_channel_decodes_every_frame_from_every_start_sample() {
+fn il2p_short_leads(mode: Mode, coding: Code) -> Vec<usize> {
     let framing = Framing::Il2p(TrailingCrc::Absent);
-    let short: Vec<(Mode, &str, usize)> = [Mode::Qpsk, Mode::Oqpsk]
-        .into_iter()
-        .flat_map(|mode| {
-            [(Code::None, "none"), (Code::LdpcTc512, "ldpc")]
-                .into_iter()
-                .flat_map(move |(coding, name)| {
-                    (0..30)
-                        .filter(move |&lead| {
-                            decoded(mode, 1600.0, coding, framing, lead) != frames()
-                        })
-                        .map(move |lead| (mode, name, lead))
-                })
-        })
-        .collect();
-    assert_eq!(short, Vec::new());
+    (0..30)
+        .filter(|&lead| decoded(mode, 1600.0, coding, framing, lead) != frames())
+        .collect()
+}
+
+#[test]
+fn a_clean_qpsk_1600_il2p_channel_decodes_every_frame_from_every_start_sample() {
+    assert_eq!(
+        il2p_short_leads(Mode::Qpsk, Code::None),
+        Vec::<usize>::new()
+    );
+}
+
+#[test]
+fn a_clean_qpsk_1600_ldpc_il2p_channel_decodes_every_frame_from_every_start_sample() {
+    assert_eq!(
+        il2p_short_leads(Mode::Qpsk, Code::LdpcTc512),
+        Vec::<usize>::new()
+    );
+}
+
+#[test]
+fn a_clean_oqpsk_1600_il2p_channel_decodes_every_frame_from_every_start_sample() {
+    assert_eq!(
+        il2p_short_leads(Mode::Oqpsk, Code::None),
+        Vec::<usize>::new()
+    );
+}
+
+#[test]
+fn a_clean_oqpsk_1600_ldpc_il2p_channel_decodes_every_frame_from_every_start_sample() {
+    assert_eq!(
+        il2p_short_leads(Mode::Oqpsk, Code::LdpcTc512),
+        Vec::<usize>::new()
+    );
 }

@@ -270,25 +270,40 @@ mod tests {
     }
 
     #[test]
-    fn il2p_keys_up_with_0xdd_under_the_k7_code_and_0x55_otherwise() {
+    fn il2p_keys_up_coherent_qpsk_with_0x1b_or_0xdd_under_the_k7_code_and_0x55_otherwise() {
         let il2p = Framing::Il2p(TrailingCrc::Absent);
-        let psk = |coding| Modulation::Psk {
-            mode: crate::psk::Mode::Oqpsk,
+        let psk = |mode, coding| Modulation::Psk {
+            mode,
             symbol_rate: 1600.0,
             rrc_alpha: 0.25,
             coding,
         };
-        assert_eq!(
-            preamble(il2p, psk(Code::ViterbiK7), None),
-            msb_first(&[0xdd; 32])
-        );
-        assert_eq!(
-            tail(il2p, psk(Code::ViterbiK7), None),
-            msb_first(&[0xdd; 4])
-        );
+        for mode in [crate::psk::Mode::Qpsk, crate::psk::Mode::Oqpsk] {
+            for coding in [Code::None, Code::LdpcTc512] {
+                assert_eq!(
+                    preamble(il2p, psk(mode, coding), None),
+                    msb_first(&[0x1b; 32])
+                );
+                assert_eq!(tail(il2p, psk(mode, coding), None), msb_first(&[0x1b; 4]));
+            }
+        }
+        for mode in [
+            crate::psk::Mode::Bpsk,
+            crate::psk::Mode::Qpsk,
+            crate::psk::Mode::Oqpsk,
+        ] {
+            assert_eq!(
+                preamble(il2p, psk(mode, Code::ViterbiK7), None),
+                msb_first(&[0xdd; 32])
+            );
+            assert_eq!(
+                tail(il2p, psk(mode, Code::ViterbiK7), None),
+                msb_first(&[0xdd; 4])
+            );
+        }
         for modulation in [
-            psk(Code::None),
-            psk(Code::LdpcTc512),
+            psk(crate::psk::Mode::Bpsk, Code::None),
+            psk(crate::psk::Mode::Bpsk, Code::LdpcTc512),
             Modulation::Afsk1200,
             Modulation::G3ruh9600,
         ] {
