@@ -360,92 +360,84 @@ impl AbtpSession {
     /// [`Action::DeliverPayload`], and buffers out-of-order frames.
     pub(crate) fn receive_frame(&mut self, data: &[u8]) -> Result<(), Error> {
         let decoded = Frame::decode(data, &self.session_key)?;
-
-        let is_eot = match decoded.header.kind {
-            Kind::Retransmit => return self.handle_retransmit_request(&decoded.payload),
-            Kind::Ack => {
-                let crc32 = <[u8; 4]>::try_from(decoded.payload.as_slice()).map_err(|_| {
-                    Error::Malformed(format!(
-                        "ACK holds {} bytes, not a CRC-32",
-                        decoded.payload.len()
-                    ))
-                })?;
-                if self.answers(decoded.header.seq) {
-                    self.actions.push(Action::Acknowledged { crc32: u32::from_le_bytes(crc32) });
-                }
-                return Ok(());
-            }
+        let seq = decoded.header.seq;
+        match decoded.header.kind {
+            Kind::Retransmit => self.handle_retransmit_request(&decoded.payload),
+            Kind::Ack => self.on_ack(seq, &decoded.payload),
             Kind::Nak => {
-                if self.answers(decoded.header.seq) {
-                    let reason = String::from_utf8_lossy(&decoded.payload).into_owned();
-                    self.actions.push(Action::Refused(reason));
-                }
-                return Ok(());
+                self.on_nak(seq, &decoded.payload);
+                Ok(())
             }
-            // INIT frame in Ready state: decode transfer metadata and
-            // notify the caller.  The caller decides whether to accept
-            // (by calling `begin_receive`).
-            Kind::Init => {
-                let transfer = Transfer::decode_init(&decoded.payload);
-                if let Some(transfer) = &transfer
-                    && self.state() != State::Sending
-                    && self
-                        .answering
-                        .as_ref()
-                        .is_some_and(|a| a.number == decoded.header.seq && a.transfer == *transfer)
-                {
-                    if let Some((exchange, frame)) = &self.answered
-                        && Some(exchange) == self.answering.as_ref()
-                    {
-                        self.actions.push(Action::SendFrame(frame.clone()));
-                    }
-                    return Ok(());
-                }
-                self.expect(State::Ready)?;
-                if let Some(transfer) = transfer {
-                    self.heard_init = decoded.header.seq;
-                    self.answering =
-                        Some(Exchange { number: decoded.header.seq, transfer: transfer.clone() });
-                    self.answered = None;
-                    self.actions.push(Action::TransferRequested(transfer));
-                }
-                return Ok(());
-            }
-            Kind::Data { eot, .. } => eot,
-        };
+            Kind::Init => self.on_init(seq, &decoded.payload),
+            Kind::Data { eot, .. } => self.on_data(seq, decoded.payload, eot),
+        }
+    }
 
+    fn on_ack(&mut self, seq: u16, payload: &[u8]) -> Result<(), Error> {
+        let crc32 = <[u8; 4]>::try_from(payload).map_err(|_| {
+            Error::Malformed(format!("ACK holds {} bytes, not a CRC-32", payload.len()))
+        })?;
+        if self.answers(seq) {
+            self.actions.push(Action::Acknowledged { crc32: u32::from_le_bytes(crc32) });
+        }
+        Ok(())
+    }
+
+    fn on_nak(&mut self, seq: u16, payload: &[u8]) {
+        if self.answers(seq) {
+            let reason = String::from_utf8_lossy(payload).into_owned();
+            self.actions.push(Action::Refused(reason));
+        }
+    }
+
+    // INIT frame in Ready state: decode transfer metadata and
+    // notify the caller.  The caller decides whether to accept
+    // (by calling `begin_receive`).
+    fn on_init(&mut self, seq: u16, payload: &[u8]) -> Result<(), Error> {
+        let transfer = Transfer::decode_init(payload);
+        if let Some(transfer) = &transfer
+            && self.repeats_answering(seq, transfer)
+        {
+            self.answer_again();
+            return Ok(());
+        }
+        self.expect(State::Ready)?;
+        if let Some(transfer) = transfer {
+            self.heard_init = seq;
+            self.answering = Some(Exchange { number: seq, transfer: transfer.clone() });
+            self.answered = None;
+            self.actions.push(Action::TransferRequested(transfer));
+        }
+        Ok(())
+    }
+
+    fn repeats_answering(&self, seq: u16, transfer: &Transfer) -> bool {
+        self.state() != State::Sending
+            && self.answering.as_ref().is_some_and(|a| a.number == seq && a.transfer == *transfer)
+    }
+
+    fn answer_again(&mut self) {
+        if let Some((exchange, frame)) = &self.answered
+            && Some(exchange) == self.answering.as_ref()
+        {
+            self.actions.push(Action::SendFrame(frame.clone()));
+        }
+    }
+
+    fn on_data(&mut self, seq: u16, payload: Vec<u8>, is_eot: bool) -> Result<(), Error> {
         // Only process data frames in Receiving state.
         if self.state() != State::Receiving {
             return Ok(());
         }
 
-        let seq = decoded.header.seq;
         let ahead = seq.wrapping_sub(self.next_expected_seq);
 
         if ahead == 0 {
             // In-order delivery.
-            self.deliver_payload(&decoded.payload);
-            self.next_expected_seq = self.next_expected_seq.wrapping_add(1);
-
-            let mut saw_eot = is_eot;
-
-            // Deliver any buffered subsequent frames.
-            while let Some(buffered) = self.received_frames.remove(&self.next_expected_seq) {
-                self.deliver_payload(&buffered.payload);
-                if buffered.is_eot {
-                    saw_eot = true;
-                }
-                self.next_expected_seq = self.next_expected_seq.wrapping_add(1);
-            }
-
-            if saw_eot {
-                let crc = self.rx_crc.clone().finalize();
-                self.actions.push(Action::TransferComplete { crc32: crc });
-                self.stage = Stage::Ready;
-            }
+            self.deliver_in_order(&payload, is_eot);
         } else if ahead <= WINDOW {
             // Out-of-order: buffer for later.
-            self.received_frames.insert(seq, BufferedFrame { payload: decoded.payload, is_eot });
+            self.received_frames.insert(seq, BufferedFrame { payload, is_eot });
             if is_eot {
                 self.request_retransmit(seq)?;
             }
@@ -455,6 +447,26 @@ impl AbtpSession {
         // Duplicate (seq < next_expected_seq) — silently ignore.
 
         Ok(())
+    }
+
+    fn deliver_in_order(&mut self, payload: &[u8], is_eot: bool) {
+        self.deliver_payload(payload);
+        self.next_expected_seq = self.next_expected_seq.wrapping_add(1);
+
+        let mut saw_eot = is_eot;
+
+        // Deliver any buffered subsequent frames.
+        while let Some(buffered) = self.received_frames.remove(&self.next_expected_seq) {
+            self.deliver_payload(&buffered.payload);
+            saw_eot |= buffered.is_eot;
+            self.next_expected_seq = self.next_expected_seq.wrapping_add(1);
+        }
+
+        if saw_eot {
+            let crc = self.rx_crc.clone().finalize();
+            self.actions.push(Action::TransferComplete { crc32: crc });
+            self.stage = Stage::Ready;
+        }
     }
 
     /// Build a retransmit request for missing frames.
