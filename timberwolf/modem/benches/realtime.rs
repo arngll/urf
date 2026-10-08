@@ -29,6 +29,7 @@ use twmodem::channel::{Modulation, Signal, Tx, receive};
 use twmodem::framing::{self, Framing};
 use twmodem::psk::Mode;
 use twmodem::psk::coding::Code;
+use twmodem::psk::differential::Map;
 
 const SAMPLE_RATE: f32 = 48000.0;
 
@@ -43,6 +44,8 @@ const AX25: [Framing; 3] = [
 ];
 
 const IEEE802154: [Framing; 1] = [Framing::Ieee802154];
+
+const IL2PC: [Framing; 1] = [Framing::Il2p(TrailingCrc::Present)];
 
 /// An AX.25 UI frame from N0CALL to APRS, numbered `index`, with a
 /// 32-octet text: the frames every transmission carries.
@@ -162,8 +165,9 @@ fn samples(signal: &Signal) -> usize {
 
 /// Every receiver the daemon builds, by the name tools/bench.sh reports
 /// it under: AFSK 1200, G3RUH 9600, QPSK and O-QPSK at the channel
-/// gate's 1600 and 16000 symbols a second under each code, and
-/// 802.15.4's O-QPSK spreading.
+/// gate's 1600 and 16000 symbols a second under each code,
+/// 802.15.4's O-QPSK spreading, and NinoTNC's differential BPSK 1200
+/// and QPSK 3600.
 fn receivers() -> Vec<(String, Modulation, &'static [Framing])> {
     let mut all: Vec<(String, Modulation, &'static [Framing])> = vec![
         ("afsk1200".into(), Modulation::Afsk1200, &AX25),
@@ -193,6 +197,17 @@ fn receivers() -> Vec<(String, Modulation, &'static [Framing])> {
         coding: Code::None,
     };
     all.push(("ieee802154".into(), dsss, &IEEE802154));
+    for (map, name, symbol_rate, rrc_alpha) in [
+        (Map::Bpsk, "bpsk1200", 1200.0, 0.9),
+        (Map::Qpsk, "qpsk3600", 1800.0, 0.3),
+    ] {
+        let modulation = Modulation::Differential {
+            map,
+            symbol_rate,
+            rrc_alpha,
+        };
+        all.push((format!("{name}-differential"), modulation, &IL2PC));
+    }
     all
 }
 
