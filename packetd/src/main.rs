@@ -25,6 +25,7 @@ mod beacon;
 mod config;
 mod datagram;
 mod deadlines;
+mod dupe;
 mod link_thread;
 mod listener;
 mod loopback;

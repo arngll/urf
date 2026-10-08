@@ -862,7 +862,7 @@ impl Handle {
     ///
     /// Called by the port thread for every frame received from the modem.
     /// Handles AX.25 (digipeat + link dispatch) and ARNGLL (relay + ack).
-    pub(crate) fn route_frame_at(&self, port_id: port::Id, raw: &[u8], _now: Instant) {
+    pub(crate) fn route_frame_at(&self, port_id: port::Id, raw: &[u8], now: Instant) {
         let Some(mac) = self.shared.ports.get(&port_id) else {
             warn!(port = %port_id, "route_frame on unknown port");
             return;
@@ -891,7 +891,7 @@ impl Handle {
                         .monitor
                         .publish(&crate::monitor::Event::Heard(heard), "monitor_behind");
                 }
-                self.route_ax25(port_id, frame);
+                self.route_ax25(port_id, frame, now);
             }
             Ok(protocol::LinkFrame::Arngll(info, payload)) => {
                 if self.shared.monitor.any() {
@@ -916,9 +916,14 @@ impl Handle {
     ///
     /// Which hops of ours it repeats is [`Handle::repeat`], across
     /// ports, and where the frame goes next [`Handle::repeats_to`].
-    fn route_ax25(&self, port_id: port::Id, mut frame: protocol::ax25::Addressed) {
+    fn route_ax25(&self, port_id: port::Id, mut frame: protocol::ax25::Addressed, now: Instant) {
         let ui = matches!(frame.unnumbered(), Some(UnnumberedKind::Ui));
-        let last_hop = self.repeat(port_id, &mut frame, ui);
+        // A UI frame is a datagram, whoever it is for: what is heard
+        // on the air goes to whoever asked to hear it.
+        if ui {
+            self.publish_ui(port_id, &frame);
+        }
+        let leaving = self.leaves_by(port_id, &mut frame, ui, now);
         if let Some(at) = self.user_access(&frame) {
             self.answer_user(port_id, frame, at, ui);
             return;
@@ -942,17 +947,11 @@ impl Handle {
         };
         let for_us = dst_port.is_some() && path_done;
 
-        // A UI frame is a datagram, whoever it is for: what is heard
-        // on the air goes to whoever asked to hear it.
-        if ui {
-            self.publish_ui(port_id, &frame);
-        }
-
         // Retransmit if we digipeated but the frame isn't for us here.
-        if let Some(hop) = last_hop
+        if let Some(leaving) = leaving
             && !for_us
         {
-            self.transmit_on_port(self.repeats_to(port_id, hop), frame.encode());
+            self.transmit_on_port(leaving, frame.encode());
         }
 
         // Deliver if addressed to us and the path is fully traversed.
@@ -963,6 +962,24 @@ impl Handle {
             let link = link.or_else(|| self.lookup_link(&key));
             self.dispatch_to_link(dp, mac, key, link, frame);
         }
+    }
+
+    fn leaves_by(
+        &self,
+        hearing: port::Id,
+        frame: &mut protocol::ax25::Addressed,
+        ui: bool,
+        now: Instant,
+    ) -> Option<port::Id> {
+        if let Some(hop) = self.repeat(hearing, frame, ui) {
+            return Some(self.repeats_to(hearing, hop));
+        }
+        let mac = &self.shared.ports[&hearing];
+        let passed = ui
+            && mac.digipeat().repeats(ui)
+            && self.user_access(frame).is_none()
+            && mac.passes(frame, now);
+        passed.then(|| mac.digipeat_to().unwrap_or(hearing))
     }
 
     /// Mark repeated every hop of ours next in line in a frame heard on
@@ -1023,7 +1040,6 @@ impl Handle {
         ui: bool,
     ) {
         if ui {
-            self.publish_ui(port_id, &frame);
             return;
         }
         let key = (*frame.src_id(), *frame.dst_id());

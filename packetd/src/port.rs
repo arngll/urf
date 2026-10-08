@@ -186,6 +186,7 @@ pub(crate) struct Mac {
     /// Which frames the port repeats.
     digipeat: Digipeat,
     digipeat_n_n: Vec<protocol::ax25::n_n::Alias>,
+    repeated: crate::dupe::Repeated,
     /// Default negotiated params for new links.
     default_params: NegotiatedParams,
     /// Physical link baud rate.
@@ -237,7 +238,8 @@ impl Mac {
             digipeat_ids: config.digipeat_aliases.clone(),
             digipeat_to: config.digipeat_to,
             digipeat: config.digipeat,
-            digipeat_n_n: Vec::new(),
+            digipeat_n_n: config.digipeat_n_n.clone(),
+            repeated: crate::dupe::Repeated::new(),
             default_params: NegotiatedParams::from(config.ax25.link),
             baud_rate: config.medium.rate(),
             kill_timeout: config.ax25.kill_timeout,
@@ -379,6 +381,26 @@ impl Mac {
 
     pub(crate) fn digipeat_n_n(&self) -> &[protocol::ax25::n_n::Alias] {
         &self.digipeat_n_n
+    }
+
+    pub(crate) fn passes(&self, frame: &mut protocol::ax25::Addressed, now: Instant) -> bool {
+        let mut passed = frame.clone();
+        if !passed.digipeat_n_n(&self.digipeat_n_n, self.local_id) {
+            return false;
+        }
+        let Ok(heard) = frame.clone().into_frame(protocol::ax25::Modulus::Mod8) else {
+            return false;
+        };
+        let key = crate::dupe::Key {
+            src: *heard.src_id(),
+            dst: *heard.dst_id(),
+            info: heard.info().clone(),
+        };
+        if !self.repeated.first(key, now) {
+            return false;
+        }
+        *frame = passed;
+        true
     }
 
     /// Default negotiated params for new links.

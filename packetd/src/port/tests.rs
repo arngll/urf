@@ -29,6 +29,7 @@ impl Mac {
             digipeat_to: None,
             digipeat: Digipeat::On,
             digipeat_n_n: Vec::new(),
+            repeated: crate::dupe::Repeated::new(),
             default_params: NegotiatedParams::v2_0_defaults(),
             baud_rate: NonZeroU32::new(1200).unwrap(),
             kill_timeout: Some(Duration::from_secs(600)),

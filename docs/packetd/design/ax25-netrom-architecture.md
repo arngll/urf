@@ -2406,14 +2406,14 @@ and handles two channels:
 
 ```
 crossbeam::select! {
-    recv(modem_rx) -> frame => { note_heard(&frame); switch.route_frame(port_id, &frame.payload) },
+    recv(modem_rx) -> frame => { note_heard(&frame); switch.route_frame_at(port_id, &frame.payload, now) },
     recv(port_rx)  -> bytes => transmit_to_modem(bytes),   // the way its station was heard
     default(1s) => check_shutdown(),
 }
 ```
 
 All frame classification, digipeating, relay, and link dispatch
-happen in the switch via `route_frame`.  The port's only job is
+happen in the switch via `route_frame_at`.  The port's only job is
 modem I/O and shutdown, and one memory that is the port's own: how
 each AX.25 station was last heard on it (the modem's modulation and
 framing, up to 256 stations, the oldest forgotten), so that
@@ -3524,11 +3524,12 @@ multicast, bridge forwarding, and future features.
 
 **Port thread** is a thin I/O wrapper with no protocol knowledge.
 It receives raw bytes from the modem and calls
-`switch.route_frame(port_id, raw)`.  It also receives encoded
+`switch.route_frame_at(port_id, raw, now)`, with the time it heard
+the frame.  It also receives encoded
 frames from the switch (via the Mac's transmit channel) and
 forwards them to the modem.
 
-**Frame routing** (`handle.route_frame(port_id, raw)`):
+**Frame routing** (`handle.route_frame_at(port_id, raw, now)`):
 1. `classify(raw)` → AX.25, parsed to its addresses, or ARNGLL.
 2. AX.25 path:
    a. **Digipeat**: `route_ax25` has `Handle::repeat` call
@@ -3543,7 +3544,10 @@ forwards them to the modem.
       frame through us is not repeated (a ROSE user's call through
       our hop is still answered; see User access).
    b. If digipeated and the frame is not for us: retransmit on the
-      port `repeats_to` names.
+      port `repeats_to` names.  A UI frame in which no hop of ours
+      was marked may instead pass the hearing port's n-N aliases (n-N
+      aliases, above), and leaves by that port's `digipeat-to`, else
+      that port.
    c. If `dst_id` is one of our identities, or `(src, dst)` is a link
       this station holds, and the path is fully traversed
       (`path_complete`): `dispatch_to_link` on the destination's port,
