@@ -15,6 +15,12 @@ report=$(jq -nc -L tools '
                          generated: 5, distinct: 4, depth: 2, seconds: 1};
   def disk: {"a.cfg": {tla: "t1", cfg: "c1"}};
   [
+    {name: "configurations run quickest first by their last run, those never run last",
+     got: ["d/long.cfg", "d/new.cfg", "e/quick.cfg", "d/mid.cfg", "d/quick.cfg"]
+          | quickest_first({"d/long.cfg": 5840, "d/mid.cfg": 268, "e/quick.cfg": 9,
+                            "d/quick.cfg": 9}),
+     want: ["d/quick.cfg", "e/quick.cfg", "d/mid.cfg", "d/long.cfg", "d/new.cfg"]},
+
     {name: "a completed search holds",
      got: ["TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)",
            "Model checking completed. No error has been found.",
