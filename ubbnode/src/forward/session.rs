@@ -288,30 +288,10 @@ async fn run_phases<L: Link>(
     let mut buf: Vec<u8> = Vec::new();
 
     loop {
-        let received = match idle {
-            Some(idle) => {
-                if let Ok(received) = tokio::time::timeout(idle, l4.recv()).await {
-                    received
-                } else {
-                    log::warn!("Forward[{remote}]: nothing heard for {idle:?}; hanging up");
-                    return Ok(End::Disconnect);
-                }
-            }
-            None => l4.recv().await,
+        let Some(data) = next_data(l4, remote, idle).await else {
+            return Ok(End::Disconnect);
         };
-        match received {
-            Ok(Received::Data(data)) => buf.extend_from_slice(&data),
-            Ok(Received::Reset(reset)) => {
-                log::warn!("Forward[{remote}]: link reset {reset}; the transfer cannot go on");
-                return Ok(End::Disconnect);
-            }
-            Ok(Received::Lost(loss)) => {
-                log::warn!("Forward[{remote}]: data lost ({loss}); the transfer cannot go on");
-                return Ok(End::Disconnect);
-            }
-            Ok(Received::Terminal(_)) => continue,
-            Ok(Received::Closed(_)) | Err(_) => return Ok(End::Disconnect),
-        }
+        buf.extend_from_slice(&data);
 
         loop {
             let binary = matches!(phase, Phase::Binary(_));
@@ -347,6 +327,39 @@ async fn run_phases<L: Link>(
             if binary && matches!(phase, Phase::Binary(_)) {
                 break;
             }
+        }
+    }
+}
+
+async fn next_data<L: Link>(
+    l4: &mut L,
+    remote: &station::Id,
+    idle: Option<Duration>,
+) -> Option<Bytes> {
+    loop {
+        let received = match idle {
+            Some(idle) => {
+                if let Ok(received) = tokio::time::timeout(idle, l4.recv()).await {
+                    received
+                } else {
+                    log::warn!("Forward[{remote}]: nothing heard for {idle:?}; hanging up");
+                    return None;
+                }
+            }
+            None => l4.recv().await,
+        };
+        match received {
+            Ok(Received::Data(data)) => return Some(data),
+            Ok(Received::Reset(reset)) => {
+                log::warn!("Forward[{remote}]: link reset {reset}; the transfer cannot go on");
+                return None;
+            }
+            Ok(Received::Lost(loss)) => {
+                log::warn!("Forward[{remote}]: data lost ({loss}); the transfer cannot go on");
+                return None;
+            }
+            Ok(Received::Terminal(_)) => {}
+            Ok(Received::Closed(_)) | Err(_) => return None,
         }
     }
 }
