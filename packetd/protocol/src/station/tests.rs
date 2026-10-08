@@ -296,6 +296,18 @@ fn a_subfield_is_read_where_it_lies_and_names_a_bad_byte_by_its_place_in_the_sub
 }
 
 #[test]
+fn a_subfield_with_a_character_after_its_padding_names_that_character() {
+    let inner_space = [0x82, 0x84, 0x40, 0x86, 0x40, 0x40, 0x60];
+    assert_eq!(
+        WireId::decode(inner_space),
+        Err(DecodeError::InvalidChar {
+            byte_index: 3,
+            raw: 0x86
+        })
+    );
+}
+
+#[test]
 fn a_subfield_short_of_seven_bytes_is_too_short_and_a_blank_one_has_no_callsign() {
     assert_eq!(
         WireId::parser::<DecodeError>(&mut Input::new(&DST_BYTES[..5])),
