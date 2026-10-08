@@ -79,8 +79,18 @@ with `FRAMING_IL2PC`; `il2p` and `FRAMING_IL2P` leave it out, and a
 channel may not list both. As in il2p-test (`il2p.c:553`), the CRC
 decides only packets whose RS decoding corrected at least one symbol: a
 packet RS decoded without correction is emitted even if its CRC bytes
-arrived damaged. A corrected packet whose CRC disagrees is rejected as a
-miscorrection.
+arrived damaged. A corrected packet is accepted when its CRC's codewords
+decode, each corrected by its own Hamming code, to the CRC of the packet,
+or when the 28 codeword bits on the wire lie within 2 bits of that CRC's
+encoding; otherwise it is rejected as a miscorrection. Differential PSK
+turns one symbol error into two adjacent bit errors, which one codeword
+cannot correct: on the modem-test-snr IL2P+CRC tracks 46 packets RS
+decoded to the right frame were rejected for a CRC so damaged, 38 of them
+by a single pair. The 2-bit allowance accepts those 38 (BPSK 1200 780 ->
+801, QPSK 3600 1356 -> 1372 frames). A miscorrected packet's CRC is a
+random 16-bit value; with one bit error on the wire, about 4 values lie
+within 2 bits of it rather than 1, so the chance that a miscorrection
+passes rises from 1/65536 to about 6e-5 (timberwolf-z1r.92).
 
 ## Differential test against il2p-test
 
@@ -113,7 +123,7 @@ il2p-test alone decodes any trial. With seed 0, 1000 trials per rate and
 | 3.162e-4 | 1000 | 1000 | 0 |
 | 1.000e-3 | 992 | 992 | 0 |
 | 3.162e-3 | 952 | 952 | 0 |
-| 1.000e-2 | 585 | 585 | 0 |
+| 1.000e-2 | 585 | 588 | 0 |
 | 3.162e-2 | 2 | 2 | 0 |
 | 1.000e-1 | 0 | 0 | 0 |
 

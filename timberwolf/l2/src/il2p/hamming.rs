@@ -34,6 +34,13 @@ pub(super) fn decode(wire: &[u8]) -> u16 {
     })
 }
 
+pub(super) fn distance(wire: &[u8], crc: u16) -> u32 {
+    wire.iter()
+        .zip(encode(crc))
+        .map(|(byte, codeword)| ((byte ^ codeword) & 0x7f).count_ones())
+        .sum()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

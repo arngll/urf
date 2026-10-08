@@ -31,6 +31,8 @@ use crate::rs::RsCodec;
 /// IL2P sync word: 0xF15E48, transmitted MSB first (24 bits).
 pub(crate) const SYNC_WORD: u32 = 0xF15E48;
 
+const MAX_CRC_DISTANCE: u32 = 2;
+
 /// RS parity symbols per header block.
 pub(crate) const HEADER_NROOTS: usize = 2;
 
@@ -347,7 +349,11 @@ fn reassemble(
 /// The frame, if its trailing CRC confirms it.  Frames RS decoded without
 /// correction need no confirmation, as in il2p-test.
 fn confirm(frame: Il2pFrame, wire: &[u8]) -> Result<Option<Il2pFrame>, Il2pError> {
-    if frame.rs_corrections == 0 || hamming::decode(wire) == crc16_hdlc(&frame.data) {
+    let crc = crc16_hdlc(&frame.data);
+    if frame.rs_corrections == 0
+        || hamming::decode(wire) == crc
+        || hamming::distance(wire, crc) <= MAX_CRC_DISTANCE
+    {
         Ok(Some(frame))
     } else {
         Err(Il2pError::CrcMismatch)
