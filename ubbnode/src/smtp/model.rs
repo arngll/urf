@@ -216,7 +216,10 @@ impl Model {
             return vec![Response::StoreMessage { from, to, subject, body, attachments }];
         }
         let text = line(op);
-        lines.push(if text.starts_with("..") { text[1..].to_owned() } else { text });
+        lines.push(match text.strip_prefix('.') {
+            Some(rest) if !rest.is_empty() => rest.to_owned(),
+            _ => text,
+        });
         self.mode = Mode::Data(lines);
         Vec::new()
     }
