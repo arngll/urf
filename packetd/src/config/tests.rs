@@ -1955,6 +1955,19 @@ fn a_port_repeats_every_frame_ui_frames_only_or_none() {
 }
 
 #[test]
+fn a_port_preempts_as_it_says_and_not_unless_it_says() {
+    use protocol::ax25::preempt::Preempt;
+    for (line, want) in [
+        ("digipeat-preempt \"mark\"", Some(Preempt::Mark)),
+        ("digipeat-preempt \"drop\"", Some(Preempt::Drop)),
+        ("", None),
+    ] {
+        let cfg = Config::parse(&config_with_ax25(line)).unwrap();
+        assert_eq!(cfg.ports["vhf"].digipeat_preempt, want, "{line}");
+    }
+}
+
+#[test]
 fn a_port_names_its_n_n_aliases_and_the_hops_it_honours() {
     use protocol::ax25::n_n::{Alias, Kind};
     let cfg = Config::parse(&config_with_ax25(

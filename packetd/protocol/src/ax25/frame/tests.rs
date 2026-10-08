@@ -1919,3 +1919,53 @@ mod properties {
         }
     }
 }
+
+fn preempted(via: &str, ours: &[&str], how: Preempt) -> Option<String> {
+    let mut path = heard(via);
+    let ours: Vec<station::Id> = ours.iter().map(|hop| id(hop)).collect();
+    path.preempt(&ours, id("VK3XX-1"), how)
+        .then(|| shown(&path))
+}
+
+#[test]
+fn a_preempted_hop_takes_our_callsign_and_marks_the_hops_before_it() {
+    assert_eq!(
+        preempted("WIDE1-1,VK3XX-1", &["VK3XX-1"], Preempt::Mark).as_deref(),
+        Some("WIDE1-1*,VK3XX-1*")
+    );
+    assert_eq!(
+        preempted(
+            "W1AW*,WIDE1-1,RELAY,WIDE2-1",
+            &["VK3XX-1", "RELAY"],
+            Preempt::Mark
+        )
+        .as_deref(),
+        Some("W1AW*,WIDE1-1*,VK3XX-1*,WIDE2-1")
+    );
+}
+
+#[test]
+fn a_preempted_hop_takes_our_callsign_and_drops_the_hops_before_it() {
+    assert_eq!(
+        preempted("WIDE1-1,VK3XX-1", &["VK3XX-1"], Preempt::Drop).as_deref(),
+        Some("VK3XX-1*")
+    );
+    assert_eq!(
+        preempted(
+            "W1AW*,WIDE1-1,RELAY,WIDE2-1",
+            &["VK3XX-1", "RELAY"],
+            Preempt::Drop
+        )
+        .as_deref(),
+        Some("VK3XX-1*,WIDE2-1")
+    );
+}
+
+#[test]
+fn a_path_naming_none_of_ours_unrepeated_is_not_preempted() {
+    for via in ["", "WIDE1-1,WIDE2-2", "VK3XX-1*,WIDE2-2", "W1AW,WIDE2-1"] {
+        for how in [Preempt::Mark, Preempt::Drop] {
+            assert_eq!(preempted(via, &["VK3XX-1"], how), None, "{via} {how:?}");
+        }
+    }
+}

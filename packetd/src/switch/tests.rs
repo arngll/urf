@@ -2465,6 +2465,59 @@ fn an_exact_alias_is_repeated_before_an_n_n_alias_is_tried() {
 }
 
 #[test]
+fn a_hop_of_ours_after_an_n_n_hop_is_left_unrepeated_unless_the_port_preempts() {
+    use protocol::ax25::preempt::Preempt;
+    for (preempt, want) in [
+        (None, "VK3XX-1*,WIDE1*,VK3XX-1"),
+        (Some(Preempt::Mark), "WIDE1-1*,VK3XX-1*"),
+        (Some(Preempt::Drop), "VK3XX-1*"),
+    ] {
+        let digi = aprs_digipeater_preempting(preempt);
+        digi.handle.route_frame_at(
+            VHF,
+            &aprs_ui("WIDE1-1,VK3XX-1", b"!position"),
+            Instant::now(),
+        );
+        assert_eq!(sent_via(&digi.vhf).as_deref(), Some(want), "{preempt:?}");
+    }
+}
+
+#[test]
+fn a_preempting_port_passes_an_n_n_hop_with_none_of_ours_after_it() {
+    use protocol::ax25::preempt::Preempt;
+    for preempt in [Preempt::Mark, Preempt::Drop] {
+        let digi = aprs_digipeater_preempting(Some(preempt));
+        digi.handle.route_frame_at(
+            VHF,
+            &aprs_ui("WIDE1-1,WIDE2-2", b"!position"),
+            Instant::now(),
+        );
+        assert_eq!(
+            sent_via(&digi.vhf).as_deref(),
+            Some("VK3XX-1*,WIDE1*,WIDE2-2"),
+            "{preempt:?}"
+        );
+    }
+}
+
+fn aprs_digipeater_preempting(preempt: Option<protocol::ax25::preempt::Preempt>) -> AprsDigipeater {
+    use protocol::ax25::n_n::{Alias, Kind};
+    let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
+    let (vhf_tx, vhf) = crossbeam_channel::unbounded();
+    let (uhf_tx, uhf) = crossbeam_channel::unbounded();
+    let vhf_mac = port::Mac::for_tests("vhf", test_id("VK3XX-1"), vhf_tx)
+        .with_n_n(vec![Alias::new("WIDE", 2, Kind::Trace).unwrap()])
+        .with_preempt(preempt);
+    let uhf_mac = port::Mac::for_tests("uhf", test_id("VK3XX-2"), uhf_tx);
+    let ports = BTreeMap::from([(VHF, Arc::new(vhf_mac)), (UHF, Arc::new(uhf_mac))]);
+    AprsDigipeater {
+        handle: Handle::new(Arc::new(ports), test_id("VK3XX"), mgmt_tx),
+        vhf,
+        uhf,
+    }
+}
+
+#[test]
 fn a_frame_passed_by_an_n_n_alias_leaves_by_the_ports_digipeat_to() {
     let digi = aprs_digipeater(crate::config::Digipeat::On, &[], Some(UHF));
 
