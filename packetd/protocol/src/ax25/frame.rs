@@ -618,6 +618,8 @@ pub struct Path {
     pub(crate) digipeaters: Vec<WireId>,
 }
 
+const MAX_DIGIPEATERS: usize = 8;
+
 impl Path {
     /// A command's path: dst C=1, src C=0, no digipeaters.
     pub(crate) fn command(dst: station::Id, src: station::Id) -> Self {
@@ -741,8 +743,25 @@ impl Path {
     }
 
     pub fn repeat_n_n(&mut self, aliases: &[n_n::Alias], ours: station::Id) -> bool {
-        let _ = (aliases, ours);
-        false
+        let Some(at) = self.digipeaters.iter().position(|d| !d.c_or_h) else {
+            return false;
+        };
+        let hop = self.digipeaters[at];
+        let Some((alias, passed)) = aliases
+            .iter()
+            .find_map(|alias| Some((alias, alias.passed(hop.id)?)))
+        else {
+            return false;
+        };
+        self.digipeaters[at] = WireId {
+            id: passed,
+            c_or_h: passed.ssid() == station::Ssid::S0,
+            ..hop
+        };
+        if alias.kind() == n_n::Kind::Trace && self.digipeaters.len() < MAX_DIGIPEATERS {
+            self.digipeaters.insert(at, WireId::new(ours, true));
+        }
+        true
     }
 
     /// The command/response bit, read from the C bits of the addresses.

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: ISC
 
 use crate::callsign::Callsign;
-use crate::station;
+use crate::station::{self, Ssid};
 
 pub const MAX_HOPS: u8 = 7;
+
+const MAX_NAME: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -30,17 +32,29 @@ pub enum Error {
 
 impl Alias {
     pub fn new(name: &str, hops: u8, kind: Kind) -> Result<Self, Error> {
-        let _ = (name, hops, kind);
-        todo!()
+        let name = Callsign::new(name)?;
+        if name.len() > MAX_NAME {
+            return Err(Error::TooLong(name.to_string()));
+        }
+        if !(1..=MAX_HOPS).contains(&hops) {
+            return Err(Error::Hops(hops));
+        }
+        Ok(Self { name, hops, kind })
     }
 
-    pub fn kind(&self) -> Kind {
+    pub(crate) fn kind(&self) -> Kind {
         self.kind
     }
 
-    pub fn passed(&self, hop: station::Id) -> Option<station::Id> {
-        let _ = (hop, self.name, self.hops);
-        todo!()
+    pub(crate) fn passed(&self, hop: station::Id) -> Option<station::Id> {
+        let call = hop.callsign();
+        let (&digit, name) = call.as_bytes().split_last()?;
+        let n = digit.checked_sub(b'0')?;
+        let left = hop.ssid().get();
+        if name != self.name.as_bytes() || !(1..=n).contains(&left) || n > self.hops {
+            return None;
+        }
+        Some(hop.with_ssid(Ssid::from_repr(left - 1)?))
     }
 }
 
