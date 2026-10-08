@@ -105,9 +105,10 @@ trap 'rm -rf "$fixture"' EXIT HUP INT TERM
 # cargo-fuzz's, one under target/ and one whose `fuzz list` fails.
 f=$fixture
 mkdir -p "$f/tools" "$f/bin" "$f/a/fuzz/corpus/one" "$f/b/c/fuzz" "$f/plain/fuzz" \
-  "$f/target/stale/fuzz" "$f/broken/fuzz" || exit 1
+  "$f/target/stale/fuzz" "$f/broken/fuzz" "$f/ignored/fuzz" || exit 1
 cp tools/fuzz.sh tools/fuzz.jq "$f/tools/" || exit 1
-for crate in a b/c target/stale broken; do
+printf '/target/\n/ignored/\n' >"$f/.gitignore"
+for crate in a b/c target/stale broken ignored; do
   printf '[package]\nname = "fuzz"\n\n[package.metadata]\ncargo-fuzz = true\n' \
     >"$f/$crate/fuzz/Cargo.toml"
 done
