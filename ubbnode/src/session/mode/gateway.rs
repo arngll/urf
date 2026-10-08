@@ -215,20 +215,22 @@ mod tests {
 
     fn scripted() -> (GatewayMode, CancellationToken, Script, mpsc::Receiver<Bytes>) {
         let (script, received) = mpsc::channel(16);
-        let (sent, mut put) = mpsc::channel(16);
+        let (sent, put) = mpsc::channel(16);
         let (data, collected) = mpsc::channel(16);
-        tokio::spawn(async move {
-            while let Some(sent) = put.recv().await {
-                if let urf::circuit::Sent::Data(bytes) = sent
-                    && data.send(bytes).await.is_err()
-                {
-                    break;
-                }
-            }
-        });
+        tokio::spawn(collect_data(put, data));
         let hung_up = CancellationToken::new();
         let far = Circuit::new(Sender::new(sent, hung_up.clone()), Box::new(Scripted(received)));
         (GatewayMode::new(far, None), hung_up, script, collected)
+    }
+
+    async fn collect_data(mut put: mpsc::Receiver<urf::circuit::Sent>, data: mpsc::Sender<Bytes>) {
+        while let Some(sent) = put.recv().await {
+            if let urf::circuit::Sent::Data(bytes) = sent
+                && data.send(bytes).await.is_err()
+            {
+                break;
+            }
+        }
     }
 
     async fn after(millis: u64) {
