@@ -108,3 +108,17 @@ mod properties {
         }
     }
 }
+
+#[test]
+fn ascii_bytes_make_the_uppercase_callsign() {
+    assert_eq!(Callsign::from_ascii(b"n0call"), Callsign::new("N0CALL"));
+    assert_eq!(Callsign::from_ascii(b"N0CALL").unwrap().as_bytes(), b"N0CALL");
+}
+
+#[test]
+fn ascii_bytes_that_are_no_callsign_are_refused() {
+    assert_eq!(Callsign::from_ascii(b""), Err(Error::Empty));
+    assert_eq!(Callsign::from_ascii(b"N0CALLS"), Err(Error::TooLong("N0CALLS".into())));
+    assert_eq!(Callsign::from_ascii(b"N0-AL"), Err(Error::InvalidChar('-')));
+    assert_eq!(Callsign::from_ascii(b"N0 AL"), Err(Error::InvalidChar(' ')));
+}
