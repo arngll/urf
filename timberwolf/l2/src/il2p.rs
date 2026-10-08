@@ -592,6 +592,46 @@ mod tests {
         );
     }
 
+    fn hunting(crc: TrailingCrc, word: u32) -> bool {
+        let mut decoder = Il2pDecoder::new(crc);
+        for i in (0..24).rev() {
+            let _ = decoder.push_bit((word >> i) & 1 == 1);
+        }
+        decoder.candidates.is_empty()
+    }
+
+    #[test]
+    fn with_the_trailing_crc_a_sync_word_two_bits_off_starts_a_packet() {
+        let missed: Vec<(u32, u32)> = (0..24)
+            .flat_map(|a| (a + 1..24).map(move |b| (a, b)))
+            .filter(|&(a, b)| hunting(TrailingCrc::Present, SYNC_WORD ^ (1 << a) ^ (1 << b)))
+            .collect();
+        assert_eq!(missed, []);
+    }
+
+    #[test]
+    fn with_the_trailing_crc_a_sync_word_three_bits_off_starts_nothing() {
+        let found: Vec<(u32, u32, u32)> = (0..24)
+            .flat_map(|a| (a + 1..24).flat_map(move |b| (b + 1..24).map(move |c| (a, b, c))))
+            .filter(|&(a, b, c)| {
+                !hunting(
+                    TrailingCrc::Present,
+                    SYNC_WORD ^ (1 << a) ^ (1 << b) ^ (1 << c),
+                )
+            })
+            .collect();
+        assert_eq!(found, []);
+    }
+
+    #[test]
+    fn without_the_trailing_crc_a_sync_word_two_bits_off_starts_nothing() {
+        let found: Vec<(u32, u32)> = (0..24)
+            .flat_map(|a| (a + 1..24).map(move |b| (a, b)))
+            .filter(|&(a, b)| !hunting(TrailingCrc::Absent, SYNC_WORD ^ (1 << a) ^ (1 << b)))
+            .collect();
+        assert_eq!(found, []);
+    }
+
     // -- Scrambler --
 
     #[test]
