@@ -13,21 +13,33 @@ pub enum Signal {
 enum Encoder {
     Afsk(crate::afsk::tx::Afsk1200Tx),
     G3ruh(crate::g3ruh::tx::G3ruh9600Tx),
-    Psk(crate::psk::tx::Tx),
-    Differential(Differential),
+    Psk(Psk),
+}
+
+struct Psk {
+    tx: crate::psk::tx::Tx,
+    differential: Option<Differential>,
+}
+
+impl Psk {
+    fn modulate(&mut self, bits: &[bool]) -> Vec<Iq> {
+        match &mut self.differential {
+            Some(differential) => differential.modulate(&mut self.tx, bits),
+            None => self.tx.modulate(bits).to_vec(),
+        }
+    }
 }
 
 /// A differential map's symbols, sent as its coherent mode's.
 struct Differential {
     map: differential::Map,
     encoder: differential::Encoder,
-    tx: crate::psk::tx::Tx,
 }
 
 impl Differential {
     /// The samples of `bits`, turned into the symbols that carry their
     /// changes of phase.
-    fn modulate(&mut self, bits: &[bool]) -> Vec<Iq> {
+    fn modulate(&mut self, tx: &mut crate::psk::tx::Tx, bits: &[bool]) -> Vec<Iq> {
         let width = self.map.bits_per_symbol();
         let symbol_bits: Vec<bool> = self
             .encoder
@@ -35,7 +47,7 @@ impl Differential {
             .into_iter()
             .flat_map(|symbol| (0..width).rev().map(move |at| symbol >> at & 1 != 0))
             .collect();
-        self.tx.modulate(&symbol_bits).to_vec()
+        tx.modulate(&symbol_bits).to_vec()
     }
 }
 
@@ -55,18 +67,22 @@ impl Tx {
                 symbol_rate,
                 rrc_alpha,
                 coding,
-            } => Encoder::Psk(
-                crate::psk::tx::Tx::new(symbol_rate, sample_rate, rrc_alpha, 65, coding).mode(mode),
-            ),
+            } => Encoder::Psk(Psk {
+                tx: crate::psk::tx::Tx::new(symbol_rate, sample_rate, rrc_alpha, 65, coding)
+                    .mode(mode),
+                differential: None,
+            }),
             Modulation::Differential {
                 map,
                 symbol_rate,
                 rrc_alpha,
-            } => Encoder::Differential(Differential {
-                map,
-                encoder: differential::Encoder::new(map),
+            } => Encoder::Psk(Psk {
                 tx: crate::psk::tx::Tx::new(symbol_rate, sample_rate, rrc_alpha, 65, Code::None)
                     .mode(map.mode()),
+                differential: Some(Differential {
+                    map,
+                    encoder: differential::Encoder::new(map),
+                }),
             }),
         };
         Self { encoder }
@@ -74,14 +90,9 @@ impl Tx {
 
     pub fn burst(&mut self, bits: &[bool], framing: Framing) -> Signal {
         match &mut self.encoder {
-            Encoder::Psk(tx) => {
-                let mut samples = tx.modulate(bits).to_vec();
-                samples.extend_from_slice(tx.finish());
-                Signal::Iq(samples)
-            }
-            Encoder::Differential(differential) => {
-                let mut samples = differential.modulate(bits);
-                samples.extend_from_slice(differential.tx.finish());
+            Encoder::Psk(psk) => {
+                let mut samples = psk.modulate(bits);
+                samples.extend_from_slice(psk.tx.finish());
                 Signal::Iq(samples)
             }
             _ => self.modulate(bits, framing),
@@ -93,8 +104,7 @@ impl Tx {
             (Encoder::Afsk(tx), _) => Signal::Real(tx.encode_bits(bits)),
             (Encoder::G3ruh(tx), Framing::Il2p(_)) => Signal::Real(tx.encode_symbols(bits)),
             (Encoder::G3ruh(tx), _) => Signal::Real(tx.encode_bits(bits)),
-            (Encoder::Psk(tx), _) => Signal::Iq(tx.modulate(bits).to_vec()),
-            (Encoder::Differential(differential), _) => Signal::Iq(differential.modulate(bits)),
+            (Encoder::Psk(psk), _) => Signal::Iq(psk.modulate(bits)),
         }
     }
 }

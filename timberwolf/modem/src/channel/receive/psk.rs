@@ -24,23 +24,16 @@ impl Psk {
     ) -> Self {
         let demod = Quadrants::new(mode, symbol_rate, sample_rate, rrc_alpha);
         let paths = (0..demod.hypotheses())
-            .map(|_| {
-                coding
-                    .decoders(mode.constellation())
-                    .into_iter()
-                    .map(|fec| Path::new(fec, framings))
-                    .collect()
-            })
+            .map(|_| Path::each(&coding, mode, framings))
             .collect();
         Self { demod, paths }
     }
 
     pub fn process(&mut self, samples: &[Iq]) -> Vec<Event> {
         let mut events = Vec::new();
+        let paths = &mut self.paths;
         self.demod.process(samples, |hypothesis, soft| {
-            for path in &mut self.paths[hypothesis] {
-                path.process(soft, &mut events);
-            }
+            Path::process_each(&mut paths[hypothesis], soft, &mut events);
         });
         events
     }
@@ -53,6 +46,20 @@ struct Path {
 }
 
 impl Path {
+    fn each(coding: &coding::Code, mode: Mode, framings: &[Framing]) -> Vec<Self> {
+        coding
+            .decoders(mode.constellation())
+            .into_iter()
+            .map(|fec| Self::new(fec, framings))
+            .collect()
+    }
+
+    fn process_each(paths: &mut [Self], soft: &[SoftSymbol], events: &mut Vec<Event>) {
+        for path in paths {
+            path.process(soft, events);
+        }
+    }
+
     fn new(fec: coding::Decoder, framings: &[Framing]) -> Self {
         Self {
             fec,

@@ -217,9 +217,7 @@ impl OqpskDemodBuilder {
     /// Build the demodulator.
     pub fn build(self) -> OqpskDemod {
         let sps = self.sample_rate / self.symbol_rate;
-        let detector = self
-            .detector
-            .unwrap_or_else(|| Detector::timing(self.mode, sps));
+        let detector = self.detector.unwrap_or(Detector::timing(self.mode, sps));
 
         OqpskDemod {
             rrc_i: RrcFilter::new(
