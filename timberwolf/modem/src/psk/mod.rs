@@ -417,7 +417,7 @@ mod tests {
     }
 
     #[test]
-    fn gardner_times_qpsk_at_1600_symbols_a_second_and_decisions_time_the_rest() {
+    fn gardner_times_1600_symbols_a_second_and_decisions_time_16000() {
         let detector =
             |mode, rate| match OqpskDemodBuilder::new(rate, 48000.0).mode(mode).build().ted {
                 Timing::Gardner(_) => Detector::Gardner,
@@ -432,7 +432,7 @@ mod tests {
             ],
             [
                 Detector::Gardner,
-                Detector::DecisionDirected,
+                Detector::Gardner,
                 Detector::DecisionDirected,
                 Detector::DecisionDirected,
             ]
@@ -617,6 +617,7 @@ mod acquisition {
     use crate::channel::{Modulation, Signal, Tx};
     use crate::framing::{self, Framing};
     use crate::strategy::locked;
+    use twl2::il2p::TrailingCrc;
 
     /// The symbols of HDLC's 32-flag preamble at two bits a symbol: the
     /// demodulator must be decoding right by the time it ends.
@@ -625,6 +626,13 @@ mod acquisition {
     /// Uncoded QPSK at 1600 symbols a second.
     const QPSK: Modulation = Modulation::Psk {
         mode: Mode::Qpsk,
+        symbol_rate: 1600.0,
+        rrc_alpha: 0.25,
+        coding: coding::Code::None,
+    };
+
+    const OQPSK: Modulation = Modulation::Psk {
+        mode: Mode::Oqpsk,
         symbol_rate: 1600.0,
         rrc_alpha: 0.25,
         coding: coding::Code::None,
@@ -647,16 +655,20 @@ mod acquisition {
     }
 
     /// The decisions of the demodulator timed by `detector` on `bits` sent
-    /// QPSK at 1600 symbols a second, `offset_hz` off carrier from a
+    /// `modulation` at 1600 symbols a second, `offset_hz` off carrier from a
     /// carrier phase of `phase` degrees, after `delay` samples of silence.
     fn recover(
         detector: Detector,
+        modulation: Modulation,
         bits: &[bool],
         offset_hz: f32,
         phase: f32,
         delay: usize,
     ) -> Vec<u8> {
-        let Signal::Iq(sent) = Tx::new(QPSK, 48000.0).burst(bits, Framing::Hdlc) else {
+        let Modulation::Psk { mode, .. } = modulation else {
+            unreachable!("the demodulator receives PSK")
+        };
+        let Signal::Iq(sent) = Tx::new(modulation, 48000.0).burst(bits, Framing::Hdlc) else {
             unreachable!("PSK transmits IQ")
         };
         let turn = 2.0 * std::f32::consts::PI * offset_hz / 48000.0;
@@ -666,6 +678,7 @@ mod acquisition {
             }))
             .collect();
         OqpskDemodBuilder::new(1600.0, 48000.0)
+            .mode(mode)
             .detector(detector)
             .build()
             .process(&received)
@@ -701,7 +714,7 @@ mod acquisition {
                 let delays = (0..30)
                     .filter(|&delay| {
                         let recovered =
-                            recover(detector, &bits, offset_hz, f32::from(phase), delay);
+                            recover(detector, QPSK, &bits, offset_hz, f32::from(phase), delay);
                         (0..4).all(|turns| locked(&recovered, &turned(&sent, turns), LOCK).is_err())
                     })
                     .collect();
@@ -773,6 +786,55 @@ mod acquisition {
                 unlocked(Detector::Gardner, 40.0)
             ),
             (Vec::new(), Vec::new())
+        );
+    }
+
+    fn il2p_bits() -> Vec<bool> {
+        let mut bits = framing::preamble(Framing::Il2p(TrailingCrc::Absent), OQPSK, None);
+        bits.extend((0..600).map(|i| (i * 7 + 3) % 11 < 5));
+        bits
+    }
+
+    fn repaired(symbols: &[u8]) -> Vec<u8> {
+        symbols
+            .windows(2)
+            .map(|pair| (!pair[0] & 1) << 1 | pair[1] >> 1)
+            .collect()
+    }
+
+    fn oqpsk_unlocked(detector: Detector, offset_hz: f32) -> Vec<(u8, Vec<usize>)> {
+        let bits = il2p_bits();
+        let sent = symbols(&bits);
+        let pairings = [repaired(&sent), sent];
+        (0..90)
+            .step_by(15)
+            .map(|phase| {
+                let delays = (0..30)
+                    .filter(|&delay| {
+                        let recovered =
+                            recover(detector, OQPSK, &bits, offset_hz, f32::from(phase), delay);
+                        pairings.iter().all(|pairing| {
+                            (0..4).all(|turns| {
+                                locked(&recovered, &turned(pairing, turns), LOCK).is_err()
+                            })
+                        })
+                    })
+                    .collect();
+                (phase, delays)
+            })
+            .filter(|(_, delays): &(u8, Vec<usize>)| !delays.is_empty())
+            .collect()
+    }
+
+    #[test]
+    fn gardner_times_an_o_qpsk_il2p_burst_from_every_phase_and_start_sample() {
+        assert_eq!(
+            (
+                oqpsk_unlocked(Detector::Gardner, -25.0),
+                oqpsk_unlocked(Detector::Gardner, 0.0),
+                oqpsk_unlocked(Detector::Gardner, 25.0)
+            ),
+            (Vec::new(), Vec::new(), Vec::new())
         );
     }
 }

@@ -215,12 +215,13 @@ impl Preamble {
 
 #[cfg(test)]
 mod tests {
-    use std::f32::consts::FRAC_PI_2;
+    use std::f32::consts::{FRAC_PI_2, PI};
 
     use super::*;
     use crate::framing::{self, Framing};
     use crate::g3ruh::rrc_filter::RrcFilter;
     use crate::iq::iq;
+    use crate::psk::Mode;
     use crate::psk::coding::Code;
     use crate::psk::tx::Tx;
 
@@ -233,35 +234,37 @@ mod tests {
     /// samples of silence, is measured, and the measurement.
     fn measure(
         framing: Framing,
+        mode: Mode,
         symbol_rate: f32,
         offset_hz: f32,
         phase: f32,
         delay: usize,
     ) -> (usize, Acquisition) {
         let modulation = crate::channel::Modulation::Psk {
-            mode: super::super::Mode::Qpsk,
+            mode,
             symbol_rate,
             rrc_alpha: 0.25,
             coding: Code::None,
         };
         let bits = framing::preamble(framing, modulation, None);
-        measure_bits(&bits, symbol_rate, offset_hz, phase, delay)
+        measure_bits(&bits, mode, symbol_rate, offset_hz, phase, delay)
     }
 
     fn measure_bits(
         bits: &[bool],
+        mode: Mode,
         symbol_rate: f32,
         offset_hz: f32,
         phase: f32,
         delay: usize,
     ) -> (usize, Acquisition) {
-        let mut tx = Tx::new(symbol_rate, SAMPLE_RATE, 0.25, 65, Code::None);
+        let mut tx = Tx::new(symbol_rate, SAMPLE_RATE, 0.25, 65, Code::None).mode(mode);
         let mut sent = tx.modulate(bits).to_vec();
         sent.extend_from_slice(tx.finish());
         let turn = TAU * offset_hz / SAMPLE_RATE;
         let mut rrc_i = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
         let mut rrc_q = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
-        let mut preamble = Preamble::new(SAMPLE_RATE / symbol_rate, Constellation::Qpsk);
+        let mut preamble = Preamble::new(SAMPLE_RATE / symbol_rate, mode);
         std::iter::repeat_n(Iq::default(), delay)
             .chain(
                 sent.into_iter()
@@ -281,7 +284,7 @@ mod tests {
             (25.0, 0.5, 7),
             (-40.0, 2.0, 22),
         ] {
-            let (n, burst) = measure(framing, 1600.0, offset_hz, phase, delay);
+            let (n, burst) = measure(framing, Mode::Qpsk, 1600.0, offset_hz, phase, delay);
             let turn = TAU * offset_hz / SAMPLE_RATE;
             let carrier = phase + turn * (n - delay - FILTER_DELAY) as f32;
             let error = burst.phase.expect("the fill has a phase") - carrier;
@@ -319,7 +322,7 @@ mod tests {
         let bits: Vec<bool> = std::iter::repeat_n(0x55u8, 32)
             .flat_map(|octet| (0..8).rev().map(move |bit| (octet >> bit) & 1 != 0))
             .collect();
-        let (n, burst) = measure_bits(&bits, 1600.0, 25.0, 0.5, 0);
+        let (n, burst) = measure_bits(&bits, Mode::Qpsk, 1600.0, 25.0, 0.5, 0);
         let turn = TAU * 25.0 / SAMPLE_RATE;
         let carrier = 0.5 + turn * (n - FILTER_DELAY) as f32;
         let error = burst.phase.expect("one repeated point has a phase") - carrier;
@@ -331,9 +334,48 @@ mod tests {
 
     #[test]
     fn three_samples_a_symbol_give_the_frequency_alone() {
-        let (_, burst) = measure(Framing::Hdlc, 16000.0, 250.0, 0.5, 0);
+        let (_, burst) = measure(Framing::Hdlc, Mode::Qpsk, 16000.0, 250.0, 0.5, 0);
         assert!(
             (burst.frequency - TAU * 250.0 / SAMPLE_RATE).abs() < 2e-4,
+            "{}",
+            burst.frequency
+        );
+        assert_eq!((burst.phase, burst.instant), (None, None));
+    }
+
+    #[test]
+    fn il2p_fill_under_o_qpsk_gives_the_carrier_and_the_decision_instants_of_one_pairing() {
+        let il2p = Framing::Il2p(twl2::il2p::TrailingCrc::Absent);
+        for (offset_hz, phase, delay) in [
+            (0.0, 0.0, 0),
+            (0.0, 1.0, 15),
+            (25.0, 0.5, 7),
+            (-40.0, 2.0, 22),
+        ] {
+            let (n, burst) = measure(il2p, Mode::Oqpsk, 1600.0, offset_hz, phase, delay);
+            let turn = TAU * offset_hz / SAMPLE_RATE;
+            let carrier = phase + turn * (n - delay - FILTER_DELAY) as f32;
+            let q_instant = (delay + 2 * FILTER_DELAY + 15) as f32 - n as f32;
+            let shift = (burst.instant.expect("the fill has timing") - q_instant).rem_euclid(30.0);
+            let pairing = (shift / 15.0).round();
+            let late = shift - 15.0 * pairing;
+            let error = burst.phase.expect("the fill has a phase") - carrier - FRAC_PI_2 * pairing;
+            let error = error - PI * (error / PI).round();
+            assert!(
+                (burst.frequency - turn).abs() < 1e-6,
+                "{offset_hz} Hz: {}",
+                burst.frequency
+            );
+            assert!(error.abs() < 1e-3, "{offset_hz} Hz: phase off by {error}");
+            assert!(late.abs() < 1e-3, "{offset_hz} Hz: instant {late} late");
+        }
+    }
+
+    #[test]
+    fn hdlc_flags_under_o_qpsk_give_the_frequency_alone() {
+        let (_, burst) = measure(Framing::Hdlc, Mode::Oqpsk, 1600.0, 25.0, 0.5, 7);
+        assert!(
+            (burst.frequency - TAU * 25.0 / SAMPLE_RATE).abs() < 1e-6,
             "{}",
             burst.frequency
         );
