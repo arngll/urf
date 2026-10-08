@@ -136,6 +136,15 @@ pub enum Sent {
     Terminal(Terminal),
 }
 
+impl From<Sent> for Received {
+    fn from(sent: Sent) -> Self {
+        match sent {
+            Sent::Data(data) => Self::Data(data),
+            Sent::Terminal(terminal) => Self::Terminal(terminal),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Sender {
     tx: mpsc::Sender<Sent>,
@@ -229,43 +238,51 @@ pub fn pump<IO>(circuit: Circuit, io: IO)
 where
     IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + 'static,
 {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let (mut from_io, mut to_io) = tokio::io::split(io);
-    let (sender, mut reader) = circuit.split();
-    let inbound = sender.clone();
-    tokio::spawn(async move {
-        let mut chunk = vec![0u8; 16 * 1024];
-        loop {
-            match from_io.read(&mut chunk).await {
-                Ok(0) => break,
-                Err(e) => {
-                    inbound.close(Close { reason: Reason::LinkFailure, detail: e.to_string() });
+    let (from_io, to_io) = tokio::io::split(io);
+    let (sender, reader) = circuit.split();
+    tokio::spawn(pump_inbound(from_io, sender.clone()));
+    tokio::spawn(pump_outbound(reader, to_io, sender));
+}
+
+async fn pump_inbound(mut from_io: impl tokio::io::AsyncRead + Unpin, inbound: Sender) {
+    use tokio::io::AsyncReadExt;
+    let mut chunk = vec![0u8; 16 * 1024];
+    loop {
+        match from_io.read(&mut chunk).await {
+            Ok(0) => break,
+            Err(e) => {
+                inbound.close(Close { reason: Reason::LinkFailure, detail: e.to_string() });
+                return;
+            }
+            Ok(n) => {
+                if inbound.send(Bytes::copy_from_slice(&chunk[..n])).await.is_err() {
                     return;
                 }
-                Ok(n) => {
-                    if inbound.send(Bytes::copy_from_slice(&chunk[..n])).await.is_err() {
-                        return;
-                    }
-                }
             }
         }
-        inbound.disconnect();
-    });
-    tokio::spawn(async move {
-        loop {
-            match reader.recv().await {
-                Ok(Received::Data(data)) => {
-                    if to_io.write_all(&data).await.is_err() {
-                        sender.disconnect();
-                        break;
-                    }
+    }
+    inbound.disconnect();
+}
+
+async fn pump_outbound(
+    mut reader: Box<dyn Reader>,
+    mut to_io: impl tokio::io::AsyncWrite + Unpin,
+    sender: Sender,
+) {
+    use tokio::io::AsyncWriteExt;
+    loop {
+        match reader.recv().await {
+            Ok(Received::Data(data)) => {
+                if to_io.write_all(&data).await.is_err() {
+                    sender.disconnect();
+                    break;
                 }
-                Ok(Received::Reset(_) | Received::Lost(_) | Received::Terminal(_)) => {}
-                Ok(Received::Closed(_)) | Err(_) => break,
             }
+            Ok(Received::Reset(_) | Received::Lost(_) | Received::Terminal(_)) => {}
+            Ok(Received::Closed(_)) | Err(_) => break,
         }
-        let _ = to_io.shutdown().await;
-    });
+    }
+    let _ = to_io.shutdown().await;
 }
 
 /// Create a connected pair of in-memory circuits.
@@ -304,11 +321,10 @@ impl Reader for ChannelReader {
             sent = self.rx.recv() => sent,
             () = self.closed.cancelled() => self.rx.try_recv().ok(),
         };
-        Ok(match sent {
-            Some(Sent::Data(data)) => Received::Data(data),
-            Some(Sent::Terminal(terminal)) => Received::Terminal(terminal),
-            None => Received::Closed(self.ended.get().cloned().unwrap_or_else(Close::normal)),
-        })
+        Ok(sent.map_or_else(
+            || Received::Closed(self.ended.get().cloned().unwrap_or_else(Close::normal)),
+            Received::from,
+        ))
     }
 }
 
