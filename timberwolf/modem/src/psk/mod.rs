@@ -329,6 +329,7 @@ impl OqpskDemod {
 
     /// Whether either loop is further from `burst` than tracking puts it.
     fn is_off(&self, burst: &preamble::Acquisition) -> bool {
+        let burst = self.measured(burst);
         self.is_detuned(burst.frequency)
             || burst
                 .phase
@@ -338,8 +339,27 @@ impl OqpskDemod {
             })
     }
 
+    fn measured(&self, burst: &preamble::Acquisition) -> preamble::Acquisition {
+        let turned = burst
+            .phase
+            .is_some_and(|phase| self.costas.turn_to(phase).abs() > TURN_ABOVE);
+        if self.mode == Mode::Oqpsk
+            || self.samples_per_symbol >= preamble::TIMED_SAMPLES_PER_SYMBOL
+            || turned
+        {
+            *burst
+        } else {
+            preamble::Acquisition {
+                phase: None,
+                instant: None,
+                ..*burst
+            }
+        }
+    }
+
     /// Set the loops to `burst`.
     fn take(&mut self, burst: &preamble::Acquisition) {
+        let burst = self.measured(burst);
         self.costas.retune(burst.frequency);
         if let Some(phase) = burst.phase {
             self.costas.turn(phase);

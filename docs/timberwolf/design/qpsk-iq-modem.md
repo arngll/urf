@@ -225,12 +225,20 @@ and the demodulator sets the loops to the measurement:
   equal components at half the symbol rate, so the pattern does not bias
   it.  One repeated point, as 0x55 octets on QPSK, has none, and a line
   under 0.01 of the window's energy (the flags give 0.034) gives no
-  timing.  It needs four samples a symbol, so at 16000 symbols a
-  second (three) BPSK's and QPSK's frequency is all that is measured:
-  taking |r(n)|²'s timing there as well cost QPSK 16000 32 frames over
-  the channel gate at 20 seeds (8994 -> 8962), most of them FX.25 and
-  LDPC frames whose stretches of flags were measured again inside the
-  frame.
+  timing.  Oerder and Meyr's estimator is classically sampled at four
+  samples a symbol, but at the RRC's roll-off of 0.25 |r(n)|² occupies
+  ±1.25/T, so at 16000 symbols a second (three samples a symbol) its
+  line at 1/T takes in no alias: over clean flags and 0x1b fill the
+  measurement gives the instants within 10⁻³ samples and the phase
+  within 0.003 rad.  There the measured phase and instant are taken
+  only together, when the Costas loop's phase is off by more than
+  π/8 (the false lock, above); otherwise the frequency alone.  Taking
+  the instant whenever the timing loop was off cost QPSK 16000 28
+  frames over the channel gate at 20 seeds (8994 -> 8966), most of
+  them FX.25 and LDPC frames at 6 dB whose stretches of flags were
+  measured again inside the frame (timberwolf-z1r.107); taking the
+  phase alone, or the phase within π/8 when only the frequency was
+  off, cost LDPC FX.25 at 6 dB one frame.
 - **Phase.**  The window's decision samples raised to the fourth power,
   turned by the measured frequency to the present sample, have phase
   four times the carrier's plus π, within QPSK's 90° ambiguity, taken
@@ -309,6 +317,27 @@ gate at 20 seeds O-QPSK 16000 recovers 8988 frames as before, uncoded
 IL2P 1031 -> 1034 (at 6 dB with every impairment 76 -> 79) and LDPC
 IL2P 960 -> 957; over seeds 1-200 90047 -> 90056, uncoded IL2P
 10282 -> 10292 and LDPC IL2P 9661 -> 9660.
+
+At 16000 symbols a second QPSK was measured for its frequency alone
+until timberwolf-z1r.107.  The channel gate's phase condition, which
+turns each keying by its own carrier phase (modem-composition.md),
+then lost frames on the clean channel: over seeds 1-20 K=7 HDLC
+decoded 77 of 80 and uncoded IL2P 79.  Each lost frame opened a
+keying whose carrier was 30-50° from the loop's phase: seeds 12 and 14
+started the first keying at 35.8° and 35.5°, seed 2 at 34.7°, where
+through the K=7 flags the Costas loop's phase cycled between −0.10 and
+−0.25 rad against a carrier of 0.61 (45° off) and the decision instants
+alternated 0.87 and 0.05 samples from the symbols', decisions of ±1.16
+on one rail and ±0.4 on the other, until data drew the loops out some
+70 symbols into the frame; seed 5's third uncoded IL2P keying turned
+the carrier 30° from the second's and started a third of a symbol
+later.  Noiseless, K=7 HDLC failed to lock within its preamble from 35°
+and 45° and uncoded IL2P from 30-50°, at some of the three start
+samples.  Measuring the phase and instants and taking them out of the
+false lock, every coding locks from every phase every 5° and every
+start sample, and over seeds 1-20 QPSK 16000's phase cases recover
+2799 frames against 2789, every clean control 80 of 80; no case
+without the phase condition changes (8994).
 
 With it the burst locks within the preamble from every carrier phase
 and start sample at 0, ±10, ±25 and ±40 Hz.  Over the channel gate's

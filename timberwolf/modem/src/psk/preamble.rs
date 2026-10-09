@@ -72,11 +72,10 @@ const SPARSELY_SAMPLED_STAGGERED_TIMED_ABOVE: f32 = 0.06;
 /// carrier's phase.
 const AGREEING_ABOVE: f32 = 0.5;
 
-/// The fewest samples a symbol at which the symbol rate's line in
-/// |r(n)|² is measured: Oerder and Meyr's estimator needs four.
-const TIMED_SAMPLES_PER_SYMBOL: f32 = 4.0;
+pub(super) const TIMED_SAMPLES_PER_SYMBOL: f32 = 4.0;
 
 /// A burst as measured over its preamble.
+#[derive(Clone, Copy)]
 pub(super) struct Acquisition {
     /// The carrier's frequency, in radians a sample.
     pub(super) frequency: f32,
@@ -161,13 +160,6 @@ impl Preamble {
     fn measure(&self) -> Acquisition {
         let frequency = self.sum.arg() / self.period() as f32;
         match self.mode {
-            Mode::Bpsk | Mode::Qpsk if self.samples_per_symbol < TIMED_SAMPLES_PER_SYMBOL => {
-                Acquisition {
-                    frequency,
-                    phase: None,
-                    instant: None,
-                }
-            }
             Mode::Bpsk | Mode::Qpsk => {
                 let instant = self.instant();
                 Acquisition {
@@ -328,6 +320,7 @@ mod tests {
         framing: Framing,
         symbol_rate: f32,
         frequency_within: f32,
+        phase_within: f32,
     ) {
         let sps = SAMPLE_RATE / symbol_rate;
         for (offset_hz, phase, delay) in [
@@ -347,7 +340,10 @@ mod tests {
                 "{offset_hz} Hz: {}",
                 burst.frequency
             );
-            assert!(error.abs() < 1e-3, "{offset_hz} Hz: phase off by {error}");
+            assert!(
+                error.abs() < phase_within,
+                "{offset_hz} Hz: phase off by {error}"
+            );
             assert!(
                 (burst.instant.expect("the fill has timing") - instant.rem_euclid(sps)).abs()
                     < 1e-3,
@@ -359,7 +355,7 @@ mod tests {
 
     #[test]
     fn hdlc_flags_give_the_carrier_and_the_decision_instants() {
-        assert_the_carrier_and_the_decision_instants(Framing::Hdlc, 1600.0, 1e-6);
+        assert_the_carrier_and_the_decision_instants(Framing::Hdlc, 1600.0, 1e-6, 1e-3);
     }
 
     #[test]
@@ -368,6 +364,7 @@ mod tests {
             Framing::Il2p(twl2::il2p::TrailingCrc::Absent),
             1600.0,
             1e-6,
+            1e-3,
         );
     }
 
@@ -407,7 +404,7 @@ mod tests {
 
     #[test]
     fn at_three_samples_a_symbol_hdlc_flags_give_the_carrier_and_the_decision_instants() {
-        assert_the_carrier_and_the_decision_instants(Framing::Hdlc, 16000.0, 1e-4);
+        assert_the_carrier_and_the_decision_instants(Framing::Hdlc, 16000.0, 1e-4, 3e-3);
     }
 
     #[test]
@@ -416,6 +413,7 @@ mod tests {
             Framing::Il2p(twl2::il2p::TrailingCrc::Absent),
             16000.0,
             1e-4,
+            3e-3,
         );
     }
 
