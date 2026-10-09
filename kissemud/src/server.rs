@@ -83,7 +83,7 @@ struct Answering {
 async fn answer_as(
     client: &mut PacketClient<Channel>,
     engine: &str,
-    port: Option<&str>,
+    port: &str,
     id: &station::Id,
     arrivals: mpsc::Sender<Circuit>,
 ) -> Result<Answering, engine::Error> {
@@ -119,15 +119,14 @@ async fn tnc_emu_loop(
     let (arriving, mut arrivals) = mpsc::channel(4);
     let (hearing, mut heard) = mpsc::channel(QUEUE);
     let (placing, mut placed) = mpsc::channel(4);
-    let port = config.port.as_deref();
-    let answering = match answer_as(&mut client, &engine, port, &config.id, arriving.clone()).await
-    {
-        Ok(answering) => Some(answering),
-        Err(e) => {
-            error!("TNC emulator cannot answer calls to {}: {e}", config.id);
-            None
-        }
-    };
+    let answering =
+        match answer_as(&mut client, &engine, &config.port, &config.id, arriving.clone()).await {
+            Ok(answering) => Some(answering),
+            Err(e) => {
+                error!("TNC emulator cannot answer calls to {}: {e}", config.id);
+                None
+            }
+        };
     let mut emulator = Emulator {
         pty,
         session: match config.mode {
@@ -250,7 +249,7 @@ struct Emulator {
     pty: AsyncFd<nix::pty::PtyMaster>,
     session: Box<dyn FrontEnd>,
     engine: String,
-    port: Option<String>,
+    port: String,
     client: PacketClient<Channel>,
     arriving: mpsc::Sender<Circuit>,
     answering: Option<Answering>,
@@ -269,29 +268,23 @@ impl Emulator {
             engine::close_listener(&mut self.client, listener).await;
         }
         self.my_id = *id;
-        let port = self.port.as_deref();
-        self.answering = match answer_as(
-            &mut self.client,
-            &self.engine,
-            port,
-            id,
-            self.arriving.clone(),
-        )
-        .await
-        {
-            Ok(answering) => Some(answering),
-            Err(e) => {
-                error!("TNC emulator cannot answer calls to {id}: {e}");
-                None
-            }
-        };
+        self.answering =
+            match answer_as(&mut self.client, &self.engine, &self.port, id, self.arriving.clone())
+                .await
+            {
+                Ok(answering) => Some(answering),
+                Err(e) => {
+                    error!("TNC emulator cannot answer calls to {id}: {e}");
+                    None
+                }
+            };
     }
 
     async fn monitor(&mut self) -> Result<(), Error> {
         if self.monitoring.as_ref().is_some_and(|monitoring| !monitoring.is_finished()) {
             return Ok(());
         }
-        let mut frames = match engine::monitor(&mut self.client, self.port.as_deref()).await {
+        let mut frames = match engine::monitor(&mut self.client, &self.port).await {
             Ok(frames) => frames,
             Err(e) => {
                 warn!("TNC emulator cannot monitor: {e}");
@@ -336,7 +329,7 @@ impl Emulator {
                     let port = self.port.clone();
                     let placing = self.placing.clone();
                     tokio::spawn(async move {
-                        let call = engine::call(&mut client, port.as_deref(), &user, &path).await;
+                        let call = engine::call(&mut client, &port, &user, &path).await;
                         let _ = placing.send((stream, call)).await;
                     });
                 }
@@ -359,9 +352,8 @@ impl Emulator {
                     }
                 }
                 Action::Unproto { src, path, data } => {
-                    let port = self.port.as_deref();
                     if let Err(e) =
-                        engine::send_ui(&mut self.client, port, &src, &path, &data).await
+                        engine::send_ui(&mut self.client, &self.port, &src, &path, &data).await
                     {
                         warn!("TNC emulator cannot send UNPROTO: {e}");
                         let actions = self.session.on_unproto_failed(&e.to_string());

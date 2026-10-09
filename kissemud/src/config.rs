@@ -10,6 +10,7 @@
 //! tnc_emu_port {
 //!     id "N7LEM-7"
 //!     pty_path "/run/utncemud/tnc0"
+//!     port "vhf"
 //!     streams 4
 //! }
 //! ```
@@ -36,7 +37,7 @@ pub(crate) struct Port {
     /// The station the TNC identifies as and answers calls to;
     /// `MYCALL` at the TNC changes it.
     pub(crate) id: station::Id,
-    pub(crate) port: Option<String>,
+    pub(crate) port: String,
     pub(crate) mode: Mode,
 }
 
@@ -157,9 +158,9 @@ impl Port {
                 .map_err(|e| invalid("tnc_emu_port id", id, &e.to_string()))?,
         };
         let port = match text(block, "port") {
-            None => None,
+            None => return Err(Error::Missing("tnc_emu_port port".into())),
             Some("") => return Err(invalid("tnc_emu_port port", "", "expected a port's name")),
-            Some(name) => Some(name.to_owned()),
+            Some(name) => name.to_owned(),
         };
         let mode = match text(block, "mode") {
             None | Some("tnc2") => Mode::Tnc2,

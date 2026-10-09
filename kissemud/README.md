@@ -22,6 +22,7 @@ daemon {
 tnc_emu_port {
     id "N7LEM-7"
     pty_path "/run/utncemud/tnc0"
+    port "vhf"
     streams 4
 }
 ```
@@ -29,11 +30,11 @@ tnc_emu_port {
 `daemon.address` is ukza's `sessions.address`: `unix "/path"`, or
 `url "http://host:port"`.  One `tnc_emu_port` per TNC: `id` is the
 station it identifies as and answers calls to, `pty_path` where the
-PTY is presented (a symlink to the slave device), `streams` how many
-channels it offers (1 to 26, default 1), `port` the engine's port it
-is on, and `enabled #false` keeps a block without starting it.  A TNC
-with no `port` calls on whichever port the engine chooses, and
-answers and sends UNPROTO frames on every port.
+PTY is presented (a symlink to the slave device), `port` the
+engine's port it is on, `streams` how many channels it offers (1 to
+26, default 1), and `enabled #false` keeps a block without starting
+it.  `id`, `pty_path` and `port` are required.  The TNC places its
+calls, answers, sends UNPROTO frames and monitors on that one port.
 
 `mode` chooses the TNC's front end: `tnc2` (the default), TNC2
 command mode, or `wa8ded`, WA8DED host mode as LinBPQ's emulator and
