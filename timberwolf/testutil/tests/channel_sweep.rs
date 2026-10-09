@@ -106,7 +106,7 @@ fn clean_measurements_are_repeatable_and_recover_all_sent_frames() {
             .iter()
             .map(|v| v.as_str().unwrap())
             .collect();
-        assert_eq!(sent.len(), 4, "{name}");
+        assert_eq!(sent.len(), 6, "{name}");
         assert_eq!(decoded, sent, "{name}");
     }
 }
@@ -133,6 +133,8 @@ fn full_impairment_measurements_cover_the_matrix_and_repeat_exactly() {
         "82a0a4a64040609c60868298986103f001b042b6bcd849e1499e825da45bb463261413875001bfdb4e8428122a0d9bca",
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db",
+        "82a0a4a64040e09c60868298986121",
+        "82a0a4a64040e09c60868298986141",
     ];
     for (name, case) in cases {
         assert_eq!(case["parameters"], matrix["cases"][name], "{name}");
