@@ -118,7 +118,7 @@ ClearTxBusy(f) == CASE f = "TxBusy"   -> "Ready"
 
 VARIABLES
     \* Send side: V(A), V(S) + outbox
-    tx_low, tx_high,
+    tx_low, tx_high, requeued,
     outbox_i, outbox_rr, outbox_other,
     \* Receive window: what the session has read, V(R), and one past
     \* the highest frame held
@@ -137,7 +137,7 @@ VARIABLES
     \* Counters
     delivered_count, total_events
 
-vars == <<tx_low, tx_high,
+vars == <<tx_low, tx_high, requeued,
           outbox_i, outbox_rr, outbox_other,
           read, vr, recv_buf, recv_head, recv_high,
           window_size,
@@ -147,7 +147,7 @@ vars == <<tx_low, tx_high,
           rt_active, rt_path, rt_dst, rt_ns, rt_consumed, rt_repeated,
           delivered_count, total_events>>
 
-send_vars == <<tx_low, tx_high>>
+send_vars == <<tx_low, tx_high, requeued>>
 outbox_vars == <<outbox_i, outbox_rr, outbox_other>>
 recv_vars == <<read, vr, recv_buf, recv_head, recv_high>>
 routing_vars == <<rt_active, rt_path, rt_dst, rt_ns, rt_consumed, rt_repeated>>
@@ -210,7 +210,7 @@ ArrivingPaths ==
 
 \* No link: nothing outstanding, nothing held, nothing queued.
 NoLink(ws) ==
-    /\ tx_low' = 0 /\ tx_high' = 0
+    /\ tx_low' = 0 /\ tx_high' = 0 /\ requeued' = FALSE
     /\ outbox_i' = 0 /\ outbox_rr' = 0 /\ outbox_other' = 0
     /\ read' = 0 /\ vr' = 0
     /\ recv_buf' = [i \in 0..(ws - 1) |-> FALSE]
@@ -222,7 +222,7 @@ NoLink(ws) ==
 
 Init ==
     /\ window_size = 1
-    /\ tx_low = 0 /\ tx_high = 0
+    /\ tx_low = 0 /\ tx_high = 0 /\ requeued = FALSE
     /\ outbox_i = 0 /\ outbox_rr = 0 /\ outbox_other = 0
     /\ read = 0 /\ vr = 0
     /\ recv_buf = [i \in 0..0 |-> FALSE]
@@ -273,7 +273,7 @@ SendData ==
     /\ outbox_i' = outbox_i + 1
     /\ outbox_rr' = 0
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_low, outbox_other, recv_vars,
+    /\ UNCHANGED <<tx_low, requeued, outbox_other, recv_vars,
                     window_size, flow_state, reject_exception,
                     link_state, retry_count,
                     peer_vs, our_ids, routing_vars, delivered_count>>
@@ -287,9 +287,14 @@ PeerAcks ==
     /\ \E nr \in 0..(Modulus - 1) :
         /\ NrInWindow(nr, tx_low, tx_high)
         /\ tx_low' = nr
+        /\ IF requeued /\ nr # tx_high
+           THEN /\ outbox_i' = outbox_i + ModSub(tx_high, nr)
+                /\ outbox_rr' = 0
+           ELSE UNCHANGED <<outbox_i, outbox_rr>>
+    /\ requeued' = FALSE
     /\ flow_state' = ClearTxBusy(flow_state)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_high, outbox_vars, recv_vars,
+    /\ UNCHANGED <<tx_high, outbox_other, recv_vars,
                     window_size, reject_exception,
                     link_state, retry_count,
                     peer_vs, our_ids, routing_vars, delivered_count>>
@@ -304,7 +309,7 @@ PeerSendsRnr ==
         /\ tx_low' = nr
     /\ flow_state' = SetTxBusy(flow_state)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_high, outbox_vars, recv_vars,
+    /\ UNCHANGED <<tx_high, requeued, outbox_vars, recv_vars,
                     window_size, reject_exception,
                     link_state, retry_count,
                     peer_vs, our_ids, routing_vars, delivered_count>>
@@ -454,7 +459,7 @@ T1Expired ==
     /\ UNCHANGED <<window_size, our_ids, routing_vars, delivered_count>>
 
 \* The answer to the enquiry: recovery ends only with nothing left
-\* unacknowledged, and otherwise the rest goes again from V(A) (SDL
+\* unacknowledged, and otherwise, unless it is RNR, the rest goes again from V(A) (SDL
 \* C4.5b; state.rs, on_final_response; ukza-831.96.19).  An N(R)
 \* outside the window is error J and changes nothing.
 FinalResponse ==
@@ -465,15 +470,18 @@ FinalResponse ==
         /\ NrInWindow(nr, tx_low, tx_high)
         /\ tx_low' = nr
         /\ \E is_rnr \in BOOLEAN :
-            flow_state' = IF is_rnr THEN SetTxBusy(flow_state)
-                          ELSE ClearTxBusy(flow_state)
-        /\ IF nr = tx_high
-           THEN /\ link_state' = "Connected"
-                /\ retry_count' = 0
-                /\ UNCHANGED <<outbox_i, outbox_rr>>
-           ELSE /\ outbox_i' = outbox_i + ModSub(tx_high, nr)
-                /\ outbox_rr' = 0
-                /\ UNCHANGED <<link_state, retry_count>>
+            /\ flow_state' = IF is_rnr THEN SetTxBusy(flow_state)
+                             ELSE ClearTxBusy(flow_state)
+            /\ requeued' = (is_rnr /\ nr # tx_high)
+            /\ IF nr = tx_high
+               THEN /\ link_state' = "Connected"
+                    /\ retry_count' = 0
+                    /\ UNCHANGED <<outbox_i, outbox_rr>>
+               ELSE /\ IF is_rnr
+                       THEN UNCHANGED <<outbox_i, outbox_rr>>
+                       ELSE /\ outbox_i' = outbox_i + ModSub(tx_high, nr)
+                            /\ outbox_rr' = 0
+                    /\ UNCHANGED <<link_state, retry_count>>
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_high, outbox_other, recv_vars,
                     window_size, reject_exception,

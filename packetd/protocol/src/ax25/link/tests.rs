@@ -785,7 +785,10 @@ fn a_busy_peer_is_asked_again_when_nothing_is_outstanding() {
         Final::NotFinal,
     );
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(rnr));
-    assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()));
+    assert_eq!(
+        effects.timers,
+        Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3)
+    );
 
     let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
     assert!(matches!(link, Link::TimerRecovery(_)));

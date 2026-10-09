@@ -218,6 +218,7 @@ VARIABLES
     reestablishes,          \* FRMR re-establishments since the peer last acknowledged ours
     acknowledged,           \* The peer has acknowledged an I frame of ours since the link came up
     recall,                 \* AwaitingRelease asks for the link again once released, after an FRMR
+    requeued,
     peer_vs, peer_va,       \* Peer environment
     peer_sent,              \* The PIDs of the peer's last frames, oldest first, which it may send again
     \* Compression state
@@ -238,7 +239,7 @@ vars == <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
           window_size,
           flow_state, reject_exception, rejected_at,
           link_state, retry_count, rejects, disconnect_requested, disc_owed, reestablishes,
-          acknowledged, recall,
+          acknowledged, recall, requeued,
           peer_vs, peer_va, peer_sent,
           decompress_buf, compression_losses, peer_in_batch,
           delivered, total_events, up, last_consumed>>
@@ -399,6 +400,7 @@ Init ==
     /\ reestablishes = 0
     /\ acknowledged = FALSE
     /\ recall = FALSE
+    /\ requeued = FALSE
     /\ peer_vs = 0  /\ peer_va = 0  /\ peer_sent = <<>>
     /\ decompress_buf = 0
     /\ compression_losses = 0
@@ -414,6 +416,7 @@ Init ==
 \* on_data_request(pid, data): rejected when TxBusy or in TimerRecovery.
 \* PID is chosen non-deterministically — the state machine passes it through.
 SendData ==
+    /\ UNCHANGED requeued
     /\ link_state = "Connected"
     /\ total_events < MaxFrames
     /\ ~IsTxBusy(flow_state)
@@ -446,7 +449,12 @@ PeerAcks ==
            ELSE UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, rejects, reestablishes, acknowledged>>
         /\ flow_state' = ClearTxBusy(flow_state)
         /\ total_events' = total_events + 1
-        /\ UNCHANGED <<tx_high, outbox_i, outbox_rr, outbox_other, outbox_polls,
+        /\ IF requeued /\ nr # tx_high
+           THEN /\ outbox_i' = outbox_i + ModSub(tx_high, nr)
+                /\ outbox_rr' = 0
+           ELSE UNCHANGED <<outbox_i, outbox_rr>>
+        /\ requeued' = FALSE
+        /\ UNCHANGED <<tx_high, outbox_other, outbox_polls,
                         recv_read, recv_buf, recv_pid, recv_head, recv_high,
                         window_size, reject_vars,
                         link_state, retry_count,
@@ -465,6 +473,7 @@ PeerAcks ==
 \* acknowledgment and does not count (rejected).  The frames sent again
 \* take the place of a plain RR.
 PeerRej ==
+    /\ requeued' = FALSE
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ \E nr \in 0..(Modulus - 1) :
@@ -493,6 +502,7 @@ PeerRej ==
 \* (on_s_frame; SDL C4.4b: RNR, V(A) <- N(R)), then enter_tx_busy.
 \* The model took none, which trace validation found (ukza-831.10).
 PeerSendsRnr ==
+    /\ UNCHANGED requeued
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ \E nr \in 0..(Modulus - 1) :
@@ -519,6 +529,7 @@ PeerSendsRnr ==
 \* enquiry is answered in TimerRecovery too, without ending our own
 \* recovery: only a *response* with F=1 does that (FinalResponse).
 PeerPolls ==
+    /\ UNCHANGED requeued
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ outbox_polls' = outbox_polls + 1
@@ -569,6 +580,7 @@ PiggybackedNr ==
 \* Peer sends I-frame with piggybacked N(R).
 \* peer_in_batch tracks the peer's batches for PeerPids.
 PeerSendsIFrame(wb) ==
+    /\ UNCHANGED requeued
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ \E pid \in PeerPids(wb) :
@@ -589,6 +601,7 @@ PeerSendsIFrame(wb) ==
 \* Peer loses a frame (skips a sequence number), which may have been
 \* any the peer may send.  The peer may send it again (PeerResendsIFrame).
 PeerLosesFrame(wb) ==
+    /\ UNCHANGED requeued
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ ~IsRxBusy(flow_state)
@@ -632,7 +645,8 @@ PeerResendsIFrameNs(wb, ns) ==
 
 \* Any of the peer's last frames, sent again.
 PeerResendsIFrame(wb) ==
-    \E back \in 1..Len(peer_sent) : PeerResendsIFrameNs(wb, ModSub(peer_vs, back))
+    /\ UNCHANGED requeued
+    /\ \E back \in 1..Len(peer_sent) : PeerResendsIFrameNs(wb, ModSub(peer_vs, back))
 
 \* take_data: the link thread's drain takes from the read cursor into
 \* the session channel (link_thread.rs, take_one), in recovery too.
@@ -656,6 +670,7 @@ PeerResendsIFrame(wb) ==
 Handed(n) == up' = up + n
 
 SessionConsumes(wb) ==
+    /\ UNCHANGED requeued
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ recv_buf[recv_head] = TRUE
     /\ up <= UpCapacity
@@ -739,6 +754,7 @@ SessionConsumes(wb) ==
 
 \* The session reads a message from its channel, whatever the link does.
 SessionReads ==
+    /\ UNCHANGED requeued
     /\ up > 0
     /\ up' = up - 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
@@ -759,6 +775,7 @@ SessionReads ==
 \* sends on its own account that the model does not tie to its cause,
 \* T2's above all.
 PushRR ==
+    /\ UNCHANGED requeued
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ outbox_rr' = 1
@@ -775,6 +792,7 @@ PushRR ==
 
 \* Drain outbox: link thread takes output frames.
 DrainOutbox ==
+    /\ UNCHANGED requeued
     /\ outbox_i + outbox_rr + outbox_polls + outbox_other > 0
     /\ outbox_i' = 0
     /\ outbox_rr' = 0
@@ -798,6 +816,7 @@ DrainOutbox ==
 \* outbox, and the link is in TimerRecovery with one enquiry out (SDL
 \* C4.4b: RC <- 1).
 Enquire ==
+    /\ requeued' = FALSE
     /\ link_state' = "TimerRecovery"
     /\ retry_count' = 1
     /\ outbox_rr' = 1
@@ -833,6 +852,7 @@ T1ExpiredConnected ==
 
 \* T1 expires in TimerRecovery: retry (send enquiry) or give up.
 T1Expired ==
+    /\ UNCHANGED requeued
     /\ link_state = "TimerRecovery"
     /\ total_events < MaxFrames
     /\ IF retry_count >= MaxRetries
@@ -881,6 +901,7 @@ FinalResponse ==
         /\ \E is_rnr \in BOOLEAN :
             /\ flow_state' = IF is_rnr THEN SetTxBusy(flow_state)
                              ELSE ClearTxBusy(flow_state)
+            /\ requeued' = (is_rnr /\ nr # tx_high)
             /\ IF nr = tx_high
                THEN /\ link_state' = "Connected"
                     /\ retry_count' = 0
@@ -912,6 +933,7 @@ FinalResponse ==
 \* windows stay as they are, which changes nothing here
 \* (ukza-831.96.25).
 XidNegotiate ==
+    /\ UNCHANGED requeued
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ tx_high = 0  /\ recv_read = 0  /\ tx_low = 0
@@ -949,6 +971,7 @@ XidNegotiate ==
 
 \* Helper: reset connected-mode variables to initial state.
 ResetConnectedState(ws) ==
+    /\ requeued' = FALSE
     /\ tx_pending' = [i \in 0..(ws - 1) |-> FALSE]
     /\ tx_pid' = [i \in 0..(ws - 1) |-> "Normal"]
     /\ tx_head' = 0  /\ tx_low' = 0  /\ tx_high' = 0
@@ -969,6 +992,7 @@ ResetConnectedState(ws) ==
 
 \* Disconnected: user requests connection -> AwaitingConnection.
 ConnectRequest ==
+    /\ UNCHANGED requeued
     /\ link_state = "Disconnected"
     /\ total_events < MaxFrames
     /\ link_state' = "AwaitingConnection"
@@ -1017,6 +1041,7 @@ PeerUaWhileAwaiting ==
 
 \* AwaitingConnection: peer responds DM -> back to Disconnected.
 PeerDmWhileAwaiting ==
+    /\ UNCHANGED requeued
     /\ link_state = "AwaitingConnection"
     /\ total_events < MaxFrames
     /\ link_state' = "Disconnected"
@@ -1034,6 +1059,7 @@ PeerDmWhileAwaiting ==
 
 \* AwaitingConnection: T1 expires -> retry or give up.
 AwaitingT1Expired ==
+    /\ UNCHANGED requeued
     /\ link_state = "AwaitingConnection"
     /\ total_events < MaxFrames
     /\ IF retry_count >= MaxRetries
@@ -1056,6 +1082,7 @@ AwaitingT1Expired ==
 \* the answer to ours (C4.2's requeue): a UA brings the link up only
 \* to release it, and a DM or N2 expiries end it as they would have.
 HangUpWhileAwaiting ==
+    /\ UNCHANGED requeued
     /\ link_state = "AwaitingConnection"
     /\ ~disconnect_requested
     /\ total_events < MaxFrames
@@ -1074,6 +1101,7 @@ HangUpWhileAwaiting ==
 \* AwaitingConnection: the UA to a request the session hung up on is
 \* answered with DISC -> AwaitingRelease.
 PeerUaWhileHungUp ==
+    /\ UNCHANGED requeued
     /\ link_state = "AwaitingConnection"
     /\ disconnect_requested
     /\ total_events < MaxFrames
@@ -1094,6 +1122,7 @@ PeerUaWhileHungUp ==
 \* own request while the session is hung up is answered UA; either
 \* way the link asks on (C4.2, C4.6).
 PeerCommandWhileAwaiting ==
+    /\ UNCHANGED requeued
     /\ link_state = "AwaitingConnection"
     /\ total_events < MaxFrames
     /\ total_events' = total_events + 1
@@ -1110,6 +1139,7 @@ PeerCommandWhileAwaiting ==
 \* Connected: user requests disconnect -> AwaitingRelease.
 \* Clears decompress_buf — any partial batch is lost.
 DisconnectRequest ==
+    /\ UNCHANGED requeued
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ link_state' = "AwaitingRelease"
@@ -1129,6 +1159,7 @@ DisconnectRequest ==
 \* answers it in recovery as in Connected).
 \* Clears decompress_buf — any partial batch is lost.
 PeerDiscWhileConnected ==
+    /\ UNCHANGED requeued
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ link_state' = "Disconnected"
@@ -1147,6 +1178,7 @@ PeerDiscWhileConnected ==
 \* Connected or TimerRecovery: the peer's DM says it has no link with
 \* us, so ours is down (error E), with nothing sent back.
 PeerDmWhileConnected ==
+    /\ UNCHANGED requeued
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ link_state' = "Disconnected"
@@ -1166,6 +1198,7 @@ PeerDmWhileConnected ==
 \* speak -> DM, link down (Indication::ConnectRefused).  What the link
 \* held goes with it, as for DISC.
 PeerSabmeRefused ==
+    /\ UNCHANGED requeued
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ link_state' = "Disconnected"
@@ -1191,6 +1224,7 @@ PeerSabmeRefused ==
 \* given up instead under BoundReestablish: DISC, and nothing asks for
 \* it again (ukza-831.96.78).
 PeerFrmrWhileConnected ==
+    /\ UNCHANGED requeued
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ IF BoundReestablish /\ reestablishes > 0
@@ -1239,6 +1273,7 @@ PeerSabmWhileConnected ==
 \* link released after an FRMR, AwaitingConnection: the link is asked
 \* for again (ukza-831.96.78).
 PeerResponseWhileRelease ==
+    /\ UNCHANGED requeued
     /\ link_state = "AwaitingRelease"
     /\ total_events < MaxFrames
     /\ link_state' = IF recall THEN "AwaitingConnection" ELSE "Disconnected"
@@ -1258,6 +1293,7 @@ PeerResponseWhileRelease ==
 \* be asked for again.  It is not asked for again, and the answer to
 \* the DISC confirms the release.
 HangUpWhileRecalling ==
+    /\ UNCHANGED requeued
     /\ link_state = "AwaitingRelease"
     /\ recall
     /\ total_events < MaxFrames
@@ -1277,6 +1313,7 @@ HangUpWhileRecalling ==
 \* supervisory command that polls DM F=1, and the link waits on for the
 \* answer to its own DISC (C4.3).  Its DISC is PeerDiscWhileRelease's.
 PeerCommandWhileRelease ==
+    /\ UNCHANGED requeued
     /\ link_state = "AwaitingRelease"
     /\ total_events < MaxFrames
     /\ total_events' = total_events + 1
@@ -1295,6 +1332,7 @@ PeerCommandWhileRelease ==
 \* (ukza-831.97).  Without the answer the peer's DISC is owed one, and
 \* the peer waits out N2 T1 expiries for a disconnect that succeeded.
 PeerDiscWhileRelease ==
+    /\ UNCHANGED requeued
     /\ link_state = "AwaitingRelease"
     /\ total_events < MaxFrames
     /\ disc_owed' = ~AnswersCrossingDisc
@@ -1311,6 +1349,7 @@ PeerDiscWhileRelease ==
 
 \* AwaitingRelease: T1 expires -> DISC again, or give up at N2 (error H).
 ReleaseT1Expired ==
+    /\ UNCHANGED requeued
     /\ link_state = "AwaitingRelease"
     /\ total_events < MaxFrames
     /\ IF retry_count >= MaxRetries
@@ -1411,6 +1450,7 @@ TypeOK ==
     /\ reestablishes \in 0..MaxFrames
     /\ acknowledged \in BOOLEAN
     /\ recall \in BOOLEAN
+    /\ requeued \in BOOLEAN
     /\ peer_vs \in 0..(Modulus - 1)
     /\ peer_va \in 0..(Modulus - 1)
     /\ peer_sent \in Seq(PidTypes)

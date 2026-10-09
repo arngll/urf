@@ -36,7 +36,7 @@
 \* transmit side (on_s_frame, on_s_kind, on_final_response,
 \* TimerRecovery::on_t1_expired): a REJ sends again from its N(R) at
 \* most N2 times in a row with nothing acknowledged (ukza-1nl.25), a
-\* final response that leaves frames unacknowledged sends them again
+\* final RR that leaves frames unacknowledged sends them again
 \* from V(A) (SDL C4.5b), and T1 asks with RR P=1 up to N2 times.
 \*
 \* What it leaves out: sequence numbers are counted, not taken modulo
@@ -80,6 +80,7 @@ VARIABLES
     s_rejects,  \* sender: REJ bursts in a row with nothing acknowledged
     s_rc,       \* sender: enquiries out; 0 is Connected, more TimerRecovery
     s_gaveup,   \* sender: N2 enquiries went unanswered, and the link is down
+    s_requeued,
     r_read,     \* receiver: the next frame the session takes
     r_vr,       \* receiver: V(R)
     r_buf,      \* receiver: what it holds that the session has not taken
@@ -91,10 +92,10 @@ VARIABLES
     faults,     \* fades and copies so far
     rejected    \* REJs the receiver has sent
 
-vars == <<s_va, s_vs, s_busy, s_rejects, s_rc, s_gaveup,
+vars == <<s_va, s_vs, s_busy, s_rejects, s_rc, s_gaveup, s_requeued,
           r_read, r_vr, r_buf, r_rej, r_ack, r_busy,
           to_r, to_s, faults, rejected>>
-sender == <<s_va, s_vs, s_busy, s_rejects, s_rc, s_gaveup>>
+sender == <<s_va, s_vs, s_busy, s_rejects, s_rc, s_gaveup, s_requeued>>
 receiver == <<r_read, r_vr, r_buf, r_rej, r_ack, r_busy>>
 
 IFrame(n) == [k |-> "I", n |-> n]
@@ -111,7 +112,7 @@ From(from) == [i \in 1..(s_vs - from) |-> IFrame(from + i - 1)]
 
 Init ==
     /\ s_va = 0 /\ s_vs = 0 /\ s_busy = FALSE /\ s_rejects = 0
-    /\ s_rc = 0 /\ s_gaveup = FALSE
+    /\ s_rc = 0 /\ s_gaveup = FALSE /\ s_requeued = FALSE
     /\ r_read = 0 /\ r_vr = 0 /\ r_buf = {} /\ r_rej = FALSE
     /\ r_ack = FALSE /\ r_busy = FALSE
     /\ to_r = <<>> /\ to_s = <<>>
@@ -128,13 +129,13 @@ Send ==
     /\ s_vs < Total /\ s_vs - s_va < Window
     /\ to_r' = Append(to_r, IFrame(s_vs))
     /\ s_vs' = s_vs + 1
-    /\ UNCHANGED <<s_va, s_busy, s_rejects, s_rc, s_gaveup, receiver,
+    /\ UNCHANGED <<s_va, s_busy, s_rejects, s_rc, s_gaveup, s_requeued, receiver,
                    to_s, faults, rejected>>
 
 \* An S frame arrives.  An N(R) outside [V(A), V(S)] is error J and
 \* changes nothing.  One that moves V(A) ends a run of REJs.  The final
 \* response to an enquiry ends recovery if it leaves nothing
-\* unacknowledged, and otherwise has the rest sent again from V(A).
+\* unacknowledged, and otherwise, unless it is RNR, has the rest sent again from V(A).
 \* A REJ has the rest sent again from its N(R), unless N2 have in a row.
 SenderHears ==
     /\ to_s # <<>>
@@ -150,13 +151,19 @@ SenderHears ==
            /\ IF fr.f /\ s_rc > 0
               THEN /\ s_busy' = (fr.k = "RNR")
                    /\ s_rejects' = rejects
+                   /\ s_requeued' = (fr.k = "RNR" /\ nr # s_vs)
                    /\ IF nr = s_vs
                       THEN s_rc' = 0 /\ UNCHANGED to_r
+                      ELSE IF fr.k = "RNR"
+                      THEN UNCHANGED <<to_r, s_rc>>
                       ELSE to_r' = to_r \o From(nr) /\ UNCHANGED s_rc
               ELSE /\ s_busy' = (fr.k = "RNR")
                    /\ UNCHANGED s_rc
+                   /\ s_requeued' = (s_requeued /\ fr.k = "RNR")
                    /\ IF fr.k = "REJ" /\ rejects < N2
                       THEN s_rejects' = rejects + 1 /\ to_r' = to_r \o From(nr)
+                      ELSE IF fr.k = "RR" /\ s_requeued /\ s_busy
+                      THEN s_rejects' = rejects /\ to_r' = to_r \o From(nr)
                       ELSE s_rejects' = rejects /\ UNCHANGED to_r
            /\ UNCHANGED <<s_vs, s_gaveup>>
     /\ UNCHANGED <<receiver, faults, rejected>>
@@ -172,7 +179,7 @@ T1 ==
     /\ IF s_rc >= N2
        THEN s_gaveup' = TRUE /\ UNCHANGED <<s_rc, to_r>>
        ELSE s_rc' = s_rc + 1 /\ to_r' = Append(to_r, Enquiry) /\ UNCHANGED s_gaveup
-    /\ UNCHANGED <<s_va, s_vs, s_busy, s_rejects, receiver, to_s, faults, rejected>>
+    /\ UNCHANGED <<s_va, s_vs, s_busy, s_rejects, s_requeued, receiver, to_s, faults, rejected>>
 
 \* ================================================================
 \* The receiver
@@ -318,7 +325,7 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 TypeOK ==
     /\ s_va \in 0..Total /\ s_vs \in 0..Total
     /\ s_busy \in BOOLEAN /\ s_rejects \in 0..N2
-    /\ s_rc \in 0..N2 /\ s_gaveup \in BOOLEAN
+    /\ s_rc \in 0..N2 /\ s_gaveup \in BOOLEAN /\ s_requeued \in BOOLEAN
     /\ r_read \in 0..Total /\ r_vr \in 0..Total
     /\ r_buf \subseteq 0..(Total - 1)
     /\ r_rej \in BOOLEAN /\ r_ack \in BOOLEAN /\ r_busy \in BOOLEAN

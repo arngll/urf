@@ -2987,11 +2987,107 @@ fn timer_recovery_rnr_final_sets_tx_busy() {
         connected.flow.contains(Busy::TX),
         "tx_busy must be set after RNR"
     );
-    // Fully acked, so T1 stopped + T3 started.
+    assert_eq!(connected.conditions.retry_count, 0);
     assert_eq!(
         effects.timers,
-        Timers::stop(TimerId::T1).and_start(TimerId::T3, ctx.params.idle_timeout)
+        Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3)
     );
+}
+
+#[test]
+fn t1_polls_a_peer_whose_final_rnr_acknowledged_everything() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let _ = conn
+        .on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"x"))
+        .expect("room");
+    conn.windows.tx.take_frames();
+    let (connected, _) = TimerRecovery { inner: conn }
+        .on_final_response(&ctx, SupervisoryKind::Rnr, mod8(1))
+        .recovered();
+
+    let (mut recovering, effects) = connected.on_t1_expired(&ctx);
+    assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()));
+    assert_eq!(
+        recovering.inner.take_frames(),
+        vec![Frame::command_s(
+            ctx.remote_id,
+            ctx.local_id,
+            SupervisoryKind::Rr,
+            mod8(0),
+            Poll::Poll,
+        )]
+    );
+}
+
+fn peers_s(ctx: &LinkContext, kind: SupervisoryKind, nr: u8) -> Frame {
+    Frame::response_s(ctx.local_id, ctx.remote_id, kind, mod8(nr), Final::NotFinal)
+}
+
+fn sent_again(frames: &[Frame]) -> Vec<(u8, &[u8])> {
+    frames
+        .iter()
+        .filter_map(|f| match f.control {
+            ControlField::I { ns, .. } => Some((ns.value(), &f.info[..])),
+            _ => None,
+        })
+        .collect()
+}
+
+fn busy_after_final_rnr(ctx: &LinkContext) -> TimerRecovery {
+    let (tr, _) = recovering_with_three_out(ctx, 1)
+        .on_final_response(ctx, SupervisoryKind::Rnr, mod8(1))
+        .recovering();
+    tr
+}
+
+#[test]
+fn an_rr_that_clears_a_final_rnr_in_recovery_sends_the_rest_again_from_va() {
+    let ctx = test_ctx();
+    let mut tr = busy_after_final_rnr(&ctx);
+    assert_eq!(tr.inner.take_frames(), vec![]);
+
+    let effects = tr.on_s_frame(&ctx, &peers_s(&ctx, SupervisoryKind::Rr, 1));
+    assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()));
+    assert_eq!(
+        sent_again(&tr.inner.take_frames()),
+        vec![(1, &b"two"[..]), (2, &b"three"[..])]
+    );
+
+    let _ = tr.on_s_frame(&ctx, &peers_s(&ctx, SupervisoryKind::Rr, 1));
+    assert_eq!(tr.inner.take_frames(), vec![]);
+}
+
+#[test]
+fn a_poll_that_clears_a_final_rnr_in_recovery_is_answered_before_the_rest_goes_again() {
+    let ctx = test_ctx();
+    let mut tr = busy_after_final_rnr(&ctx);
+    let _ = tr.on_s_frame(&ctx, &poll(&ctx, 1));
+    let frames = tr.inner.take_frames();
+    assert_eq!(frames[0], final_response(&ctx, SupervisoryKind::Rr, 0));
+    assert_eq!(
+        sent_again(&frames[1..]),
+        vec![(1, &b"two"[..]), (2, &b"three"[..])]
+    );
+    assert_eq!(frames.len(), 3);
+}
+
+#[test]
+fn an_rr_that_clears_an_rnr_without_f_in_recovery_sends_nothing_again() {
+    let ctx = test_ctx();
+    let mut tr = recovering_with_three_out(&ctx, 1);
+    let _ = tr.on_s_frame(&ctx, &peers_s(&ctx, SupervisoryKind::Rnr, 1));
+    let _ = tr.on_s_frame(&ctx, &peers_s(&ctx, SupervisoryKind::Rr, 1));
+    assert_eq!(tr.inner.take_frames(), vec![]);
+}
+
+#[test]
+fn an_rr_that_clears_a_busy_peer_in_connected_sends_nothing_again() {
+    let ctx = test_ctx();
+    let TimerRecovery { mut inner } = recovering_with_three_out(&ctx, 0);
+    let _ = inner.on_s_frame(&ctx, &peers_s(&ctx, SupervisoryKind::Rnr, 1));
+    let _ = inner.on_s_frame(&ctx, &peers_s(&ctx, SupervisoryKind::Rr, 1));
+    assert_eq!(inner.take_frames(), vec![]);
 }
 
 /// A final RNR that leaves frames unacknowledged sends nothing to the
