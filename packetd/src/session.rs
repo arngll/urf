@@ -131,6 +131,13 @@ pub(crate) enum Closed {
     Busy,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Outstanding {
+    pub(crate) unsent: usize,
+    pub(crate) unacked: u8,
+    pub(crate) tries: u8,
+}
+
 /// The link thread's end of a session.
 pub(crate) struct Attachment {
     /// Toward the session.  Bounded, and never blocked on: the link
@@ -147,16 +154,21 @@ pub(crate) struct Attachment {
     /// From the session.  Crossbeam, because the link thread's
     /// `select!` must wake on it alongside frames and timers.
     down: crossbeam_channel::Receiver<Request>,
+    outstanding: tokio::sync::watch::Sender<Outstanding>,
 }
 
 /// The session's end of a link.
 pub(crate) struct Session {
     up: tokio::sync::mpsc::Receiver<Received>,
     down: crossbeam_channel::Sender<Request>,
+    outstanding: tokio::sync::watch::Receiver<Outstanding>,
 }
 
 /// The reading half of a session.
-pub(crate) struct Reader(tokio::sync::mpsc::Receiver<Received>);
+pub(crate) struct Reader {
+    up: tokio::sync::mpsc::Receiver<Received>,
+    outstanding: tokio::sync::watch::Receiver<Outstanding>,
+}
 
 /// The writing half of a session.
 ///
@@ -173,6 +185,7 @@ pub(crate) struct Writer {
 pub(crate) fn attach() -> (Attachment, Session) {
     let (up_tx, up_rx) = tokio::sync::mpsc::channel(UP_CAPACITY + 2);
     let (down_tx, down_rx) = crossbeam_channel::bounded(DOWN_CAPACITY);
+    let (outstanding_tx, outstanding_rx) = tokio::sync::watch::channel(Outstanding::default());
     let reset = reserved(&up_tx);
     let closed = reserved(&up_tx);
     (
@@ -181,10 +194,12 @@ pub(crate) fn attach() -> (Attachment, Session) {
             reset,
             closed,
             down: down_rx,
+            outstanding: outstanding_tx,
         },
         Session {
             up: up_rx,
             down: down_tx,
+            outstanding: outstanding_rx,
         },
     )
 }
@@ -257,13 +272,24 @@ impl Attachment {
     pub(crate) fn requests(&self) -> &crossbeam_channel::Receiver<Request> {
         &self.down
     }
+
+    pub(crate) fn report(&self, outstanding: Outstanding) {
+        self.outstanding.send_if_modified(|reported| {
+            let changed = *reported != outstanding;
+            *reported = outstanding;
+            changed
+        });
+    }
 }
 
 impl Session {
     /// Split into the halves that read and write.
     pub(crate) fn split(self) -> (Reader, Writer) {
         (
-            Reader(self.up),
+            Reader {
+                up: self.up,
+                outstanding: self.outstanding,
+            },
             Writer {
                 down: self.down,
                 paclen: None,
@@ -277,7 +303,11 @@ impl Reader {
     ///
     /// `None` once the link is gone.
     pub(crate) async fn recv(&mut self) -> Option<Received> {
-        self.0.recv().await
+        self.up.recv().await
+    }
+
+    pub(crate) fn outstanding(&self) -> tokio::sync::watch::Receiver<Outstanding> {
+        self.outstanding.clone()
     }
 
     /// Whatever the link has already said, without waiting: `Ok(None)`
@@ -285,7 +315,7 @@ impl Reader {
     /// polls between the things it waits on.
     pub(crate) fn try_recv(&mut self) -> Result<Option<Received>, Gone> {
         use tokio::sync::mpsc::error::TryRecvError;
-        match self.0.try_recv() {
+        match self.up.try_recv() {
             Ok(received) => Ok(Some(received)),
             Err(TryRecvError::Empty) => Ok(None),
             Err(TryRecvError::Disconnected) => Err(Gone),

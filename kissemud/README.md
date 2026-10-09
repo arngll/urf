@@ -51,6 +51,10 @@ the engine as it was typed; the TNC cuts only UNPROTO frames to
 the one set when the TNC began waiting for it.  Host mode names
 none, and its calls' I frames are as long as the engine's `N1`.
 
+Host mode's `L` reports, for a channel with a call on it, the frames
+the engine has not sent, those the far end has not acknowledged,
+and the link's tries, as the engine counts them.
+
 A monitor or an UNPROTO frame the engine refuses is told to the
 program: in TNC2 command mode as `*** MONITOR FAILED: ` or
 `*** UNPROTO FAILED: ` and the engine's reason, in host mode as the

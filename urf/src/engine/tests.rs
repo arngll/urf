@@ -817,6 +817,7 @@ async fn a_call_that_is_answered_moves_bytes_both_ways() {
                 via: Vec::new(),
                 port: Some("port1".to_owned()),
                 paclen: None,
+                report_outstanding: false,
             })),
         })),
     )

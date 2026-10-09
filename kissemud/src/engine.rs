@@ -41,10 +41,18 @@ pub(crate) async fn dial(address: &str) -> Result<PacketClient<Channel>, tonic::
     Ok(PacketClient::new(channel))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Outstanding {
+    pub(crate) unsent: u32,
+    pub(crate) unacked: u32,
+    pub(crate) tries: u32,
+}
+
 /// What a circuit says, once it is up.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Event {
     Data(Vec<u8>),
+    Outstanding(Outstanding),
     Reset(String),
     Lost(String),
     Closed(String),
@@ -231,26 +239,34 @@ async fn established(
 }
 
 fn event_of(message: Result<Option<FromEngine>, tonic::Status>) -> Option<Event> {
+    match message {
+        Ok(Some(FromEngine { message: Some(message) })) => event_said(message),
+        Ok(Some(_)) => None,
+        Ok(None) => Some(Event::Closed("the engine ended the stream".into())),
+        Err(e) => Some(Event::Closed(format!("the stream broke: {e}"))),
+    }
+}
+
+fn event_said(message: from_engine::Message) -> Option<Event> {
     Some(match message {
-        Ok(Some(FromEngine { message: Some(from_engine::Message::Data(data)) })) => {
-            Event::Data(data)
+        from_engine::Message::Data(data) => Event::Data(data),
+        from_engine::Message::Reset(r) => Event::Reset(r.detail),
+        from_engine::Message::Outstanding(o) => {
+            Event::Outstanding(Outstanding { unsent: o.unsent, unacked: o.unacked, tries: o.tries })
         }
-        Ok(Some(FromEngine { message: Some(from_engine::Message::Reset(r)) })) => {
-            Event::Reset(r.detail)
-        }
-        Ok(Some(FromEngine { message: Some(from_engine::Message::Close(c)) })) => {
+        from_engine::Message::Close(c) => {
             let reason = packet_api::CloseReason::try_from(c.reason)
                 .map_or_else(|_| format!("reason {}", c.reason), |r| r.as_str_name().to_owned());
             Event::Closed(format!("{reason} {}", c.detail).trim().to_owned())
         }
-        Ok(Some(FromEngine { message: Some(from_engine::Message::Loss(l)) })) => {
+        from_engine::Message::Loss(l) => {
             let reason = packet_api::LossReason::try_from(l.reason)
                 .map_or_else(|_| format!("reason {}", l.reason), |r| r.as_str_name().to_owned());
             Event::Lost(format!("{reason} {}", l.detail).trim().to_owned())
         }
-        Ok(Some(_)) => return None,
-        Ok(None) => Event::Closed("the engine ended the stream".into()),
-        Err(e) => Event::Closed(format!("the stream broke: {e}")),
+        from_engine::Message::Established(_)
+        | from_engine::Message::Failed(_)
+        | from_engine::Message::LocalEcho(_) => return None,
     })
 }
 
@@ -266,6 +282,7 @@ fn ax25_endpoint(port: &str, from: &station::Id, path: &Path, paclen: Option<Pac
             via: path.via.iter().map(wire).collect(),
             port: Some(port.to_owned()),
             paclen: paclen.map(u32::from),
+            report_outstanding: true,
         })),
     }
 }
@@ -275,6 +292,7 @@ fn take(listener: u64, paclen: Option<Paclen>) -> Inbound {
         message: Some(inbound::Message::Take(packet_api::Take {
             listener,
             paclen: paclen.map(u32::from),
+            report_outstanding: true,
         })),
     }
 }

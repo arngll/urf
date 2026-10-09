@@ -80,6 +80,7 @@ fn an_ax25_call_names_its_port_its_digipeaters_and_where_it_is_placed_from() {
                 via: vec![station("N1CALL", 0), station("N2CALL", 2)],
                 port: Some("udp0".to_owned()),
                 paclen: None,
+                report_outstanding: false,
             })),
         }
     );
@@ -697,7 +698,7 @@ proptest::proptest! {
         proptest::prop_assert_eq!(Endpoint::from(&endpoint), Endpoint {
             endpoint: Some(endpoint::Endpoint::Ax25(Ax25Endpoint {
                 src: Some(station("N7LEM", 0)), dst: Some(station("VK2DOT", 0)),
-                via: Vec::new(), port: Some(name), paclen: None,
+                via: Vec::new(), port: Some(name), paclen: None, report_outstanding: false,
             })),
         });
     }

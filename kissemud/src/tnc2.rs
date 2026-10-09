@@ -487,6 +487,10 @@ impl FrontEnd for Session {
         vec![Action::Output(data.to_vec())]
     }
 
+    fn on_outstanding(&mut self, _stream: u8, _outstanding: engine::Outstanding) -> Vec<Action> {
+        Vec::new()
+    }
+
     fn on_reset(&mut self, _stream: u8) -> Vec<Action> {
         Vec::new()
     }

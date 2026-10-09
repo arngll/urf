@@ -3,6 +3,10 @@
 use super::*;
 
 impl Session {
+    pub(crate) fn outstanding(&self) -> tokio::sync::watch::Receiver<Outstanding> {
+        self.outstanding.clone()
+    }
+
     /// Take whatever the link has already said, without waiting.
     pub(crate) fn try_recv(&mut self) -> Option<Received> {
         self.up.try_recv().ok()

@@ -401,6 +401,7 @@ impl From<&transport::Endpoint> for Endpoint {
                     via: via.iter().map(Station::from).collect(),
                     port: port.as_ref().map(ToString::to_string),
                     paclen: None,
+                    report_outstanding: false,
                 })
             }
             transport::Endpoint::Netrom { dst, user } => {

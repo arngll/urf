@@ -170,6 +170,11 @@ impl Link {
         self.windows().map_or(0, Windows::outstanding)
     }
 
+    pub fn tries(&self) -> u8 {
+        self.connected()
+            .map_or(0, |connected| connected.conditions.retry_count)
+    }
+
     /// The windows of a link that has them, which is one that is up.
     ///
     /// Every other state is one where nothing has been sent that could

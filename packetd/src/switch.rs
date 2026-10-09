@@ -1497,7 +1497,7 @@ impl Handle {
                 attach: attach_rx,
                 control: control_rx,
             },
-            link_params: Self::link_params_for(mac, &key),
+            link_params: Box::new(Self::link_params_for(mac, &key)),
             origin,
             served,
         });
@@ -1655,7 +1655,7 @@ impl Handle {
                 attach: attach_rx,
                 control: control_rx,
             },
-            link_params: Self::link_params_for(mac, &key),
+            link_params: Box::new(Self::link_params_for(mac, &key)),
             origin: Origin::Outbound { route },
             served: serve(attachment),
         });
@@ -1883,7 +1883,7 @@ pub(crate) struct Born {
     pub(crate) key: LinkKey,
     pub(crate) port: port::Id,
     pub(crate) inbox: Inbox,
-    pub(crate) link_params: LinkParams,
+    pub(crate) link_params: Box<LinkParams>,
     /// Whether the link answers a call or places one.
     pub(crate) origin: Origin,
     /// Who it is made for.

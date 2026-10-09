@@ -106,7 +106,11 @@ fn accept(client: &Client, listener: u64) -> (mpsc::Sender<Inbound>, Accepting) 
     let (to_usrv, requests) = mpsc::channel(8);
     to_usrv
         .try_send(Inbound {
-            message: Some(inbound::Message::Take(Take { listener, paclen: None })),
+            message: Some(inbound::Message::Take(Take {
+                listener,
+                paclen: None,
+                report_outstanding: false,
+            })),
         })
         .unwrap();
     let mut client = client.clone();
@@ -758,7 +762,11 @@ async fn a_client_disconnecting_ends_its_circuit_after_what_it_sent() {
     let (ours, mut theirs) = urf::circuit::pair(8);
     let (sender, _reader) = ours.split();
     let mut requests = tokio_stream::iter([
-        inbound(inbound::Message::Take(Take { listener: 1, paclen: None })),
+        inbound(inbound::Message::Take(Take {
+            listener: 1,
+            paclen: None,
+            report_outstanding: false,
+        })),
         inbound(inbound::Message::Data(b"one".to_vec())),
         Ok(Inbound { message: None }),
         inbound(inbound::Message::Binary(true)),

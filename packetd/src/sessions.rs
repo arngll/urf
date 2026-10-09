@@ -515,8 +515,14 @@ fn wire_event(switch: &switch::Handle, event: crate::monitor::Event) -> packet_a
     packet_api::Event { event: Some(event) }
 }
 
-fn paclen_of(paclen: Option<u32>) -> Result<Option<NonZeroU16>, Status> {
-    paclen
+#[derive(Debug, Clone, Copy, Default)]
+struct Asked {
+    paclen: Option<NonZeroU16>,
+    outstanding: bool,
+}
+
+fn asked_of(paclen: Option<u32>, outstanding: bool) -> Result<Asked, Status> {
+    let paclen = paclen
         .map(|n| {
             u16::try_from(n)
                 .ok()
@@ -527,12 +533,26 @@ fn paclen_of(paclen: Option<u32>) -> Result<Option<NonZeroU16>, Status> {
                     ))
                 })
         })
-        .transpose()
+        .transpose()?;
+    Ok(Asked {
+        paclen,
+        outstanding,
+    })
 }
 
-fn ax25_call(
-    ax25: &packet_api::Ax25Endpoint,
-) -> Result<(station::Id, station::Id, Option<NonZeroU16>), Status> {
+fn wire_outstanding(outstanding: session::Outstanding) -> FromEngine {
+    FromEngine {
+        message: Some(packet_api::from_engine::Message::Outstanding(
+            packet_api::Outstanding {
+                unsent: u32::try_from(outstanding.unsent).unwrap_or(u32::MAX),
+                unacked: u32::from(outstanding.unacked),
+                tries: u32::from(outstanding.tries),
+            },
+        )),
+    }
+}
+
+fn ax25_call(ax25: &packet_api::Ax25Endpoint) -> Result<(station::Id, station::Id, Asked), Status> {
     let dst = station_of(
         ax25.dst
             .as_ref()
@@ -545,7 +565,7 @@ fn ax25_call(
             .ok_or_else(|| Status::invalid_argument("no source address"))?,
         "src",
     )?;
-    Ok((dst, src, paclen_of(ax25.paclen)?))
+    Ok((dst, src, asked_of(ax25.paclen, ax25.report_outstanding)?))
 }
 
 /// Parse an X.121 address from the wire, saying which field was wrong.
@@ -674,7 +694,7 @@ impl Service {
         ax25: packet_api::Ax25Endpoint,
         requests: Streaming<Outbound>,
     ) -> Result<Response<CircuitStream>, Status> {
-        let (dst, src, paclen) = ax25_call(&ax25)?;
+        let (dst, src, asked) = ax25_call(&ax25)?;
         let named = match ax25.port.as_deref() {
             None => None,
             Some(name) => match self.switch.port_named(name) {
@@ -718,7 +738,7 @@ impl Service {
                     port: Some(port_id),
                 },
                 session,
-                paclen,
+                asked,
             },
             requests,
         )
@@ -912,12 +932,13 @@ fn circuit_stream(
     established: FromEngine,
     mut reader: session::Reader,
     circuit: Circuit,
+    counted: bool,
 ) -> CircuitStream {
     Box::pin(async_stream::stream! {
         let _circuit = circuit;
         yield Ok(established);
-        while let Some(message) = reader.recv().await {
-            let out = from_engine(message);
+        let mut counts = counted.then(|| reader.outstanding());
+        while let Some(out) = said(&mut reader, counts.as_mut()).await {
             let ends = matches!(
                 out.message,
                 Some(packet_api::from_engine::Message::Close(_))
@@ -930,6 +951,31 @@ fn circuit_stream(
             }
         }
     })
+}
+
+async fn said(
+    reader: &mut session::Reader,
+    counts: Option<&mut tokio::sync::watch::Receiver<session::Outstanding>>,
+) -> Option<FromEngine> {
+    let Some(counts) = counts else {
+        return reader.recv().await.map(from_engine);
+    };
+    tokio::select! {
+        received = reader.recv() => received.map(from_engine),
+        Ok(()) = counts.changed() => Some(wire_outstanding(*counts.borrow_and_update())),
+    }
+}
+
+fn refusal_off_ax25(kind: Kind, asked: Asked) -> Option<&'static str> {
+    if kind == Kind::Ax25 {
+        return None;
+    }
+    if asked.paclen.is_some() {
+        return Some("a paclen cuts the I frames of an AX.25 link");
+    }
+    asked
+        .outstanding
+        .then_some("the frames outstanding are counted on an AX.25 link")
 }
 
 /// The status of a send the port refused, and why.
@@ -1167,18 +1213,15 @@ impl Packet for Service {
         // The first message names the listener to take a call from.
         let take = packetd::listen::take(&mut requests).await?;
 
-        let paclen = paclen_of(take.paclen)?;
+        let asked = asked_of(take.paclen, take.report_outstanding)?;
         let Some((calls, kind)) = self.calls(connection, take.listener) else {
             return Ok(refused(
                 FailureReason::NoSuchListener,
                 format!("no such listener: {}", take.listener),
             ));
         };
-        if paclen.is_some() && kind != Kind::Ax25 {
-            return Ok(refused(
-                FailureReason::NotSupported,
-                "a paclen cuts the I frames of an AX.25 link",
-            ));
+        if let Some(refusal) = refusal_off_ax25(kind, asked) {
+            return Ok(refused(FailureReason::NotSupported, refusal));
         }
 
         debug!(listener = take.listener, "waiting for a caller");
@@ -1203,13 +1246,7 @@ impl Packet for Service {
         let (ends, session) = answered(call);
         let (mut reader, writer) = session.split();
         already_up(&mut reader).await?;
-        Ok(self.establish(
-            ends,
-            true,
-            reader,
-            writer.cut_to(paclen),
-            inbound_data(requests),
-        ))
+        Ok(self.establish(ends, true, reader, writer, inbound_data(requests), asked))
     }
 
     type DialStream = CircuitStream;
@@ -1539,7 +1576,7 @@ impl Service {
                     port: None,
                 },
                 session,
-                paclen: None,
+                asked: Asked::default(),
             },
             requests,
         )
@@ -1559,7 +1596,7 @@ impl Service {
         let Placed {
             ends,
             session,
-            paclen,
+            asked,
         } = placed;
         let (mut reader, writer) = session.split();
         // Whoever placed it has already sent what opens it; wait for
@@ -1583,13 +1620,7 @@ impl Service {
                 ));
             }
         }
-        Ok(self.establish(
-            ends,
-            false,
-            reader,
-            writer.cut_to(paclen),
-            outbound_data(requests),
-        ))
+        Ok(self.establish(ends, false, reader, writer, outbound_data(requests), asked))
     }
 
     /// A circuit that has come up, whichever end started it: the
@@ -1602,6 +1633,7 @@ impl Service {
         reader: session::Reader,
         writer: session::Writer,
         data: impl Stream<Item = Result<FromClient, Status>> + Send + Unpin + 'static,
+        asked: Asked,
     ) -> Response<CircuitStream> {
         let Ends {
             protocol,
@@ -1643,9 +1675,14 @@ impl Service {
             ?user,
             "{what}"
         );
-        pump_into_link(data, writer);
+        pump_into_link(data, writer.cut_to(asked.paclen));
         let circuit = Circuit::open(Arc::clone(&self.inner), circuit_id, live);
-        Response::new(circuit_stream(established, reader, circuit))
+        Response::new(circuit_stream(
+            established,
+            reader,
+            circuit,
+            asked.outstanding,
+        ))
     }
 
     /// A ROSE virtual call to an X.121 address for an operator, through
@@ -1694,7 +1731,7 @@ impl Service {
                     port: None,
                 },
                 session,
-                paclen: None,
+                asked: Asked::default(),
             },
             requests,
         )
@@ -1712,7 +1749,7 @@ struct Placed {
     ends: Ends,
     /// This end of it, before it has come up.
     session: session::Session,
-    paclen: Option<NonZeroU16>,
+    asked: Asked,
 }
 
 /// What a call of this protocol is called, for the one message that

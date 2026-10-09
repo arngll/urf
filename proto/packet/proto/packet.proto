@@ -221,6 +221,7 @@ message Ax25Endpoint {
   // the engine choose.
   optional string port = 4;
   optional uint32 paclen = 5;
+  bool report_outstanding = 6;
 }
 
 // A NET/ROM circuit.
@@ -263,6 +264,7 @@ message Endpoint {
 message Take {
   uint64 listener = 1;
   optional uint32 paclen = 2;
+  bool report_outstanding = 3;
 }
 
 // Why a circuit ended.
@@ -424,6 +426,12 @@ message Failed {
   string detail = 2;
 }
 
+message Outstanding {
+  uint32 unsent = 1;
+  uint32 unacked = 2;
+  uint32 tries = 3;
+}
+
 // What the engine sends on a circuit stream.  The first message is
 // Established or Failed; the rest are data, a reset, a loss, or a close.
 message FromEngine {
@@ -435,6 +443,7 @@ message FromEngine {
     Reset reset = 5;
     Loss loss = 6;
     bool local_echo = 7;
+    Outstanding outstanding = 8;
   }
 }
 

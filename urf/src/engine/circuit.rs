@@ -289,7 +289,11 @@ mod tests {
         let (tx, rx) = mpsc::channel(QUEUE);
         let closed = CancellationToken::new();
         let first = Inbound {
-            message: Some(inbound::Message::Take(packet_api::Take { listener: 1, paclen: None })),
+            message: Some(inbound::Message::Take(packet_api::Take {
+                listener: 1,
+                paclen: None,
+                report_outstanding: false,
+            })),
         };
         let stream = requests(first, rx, closed.clone());
 

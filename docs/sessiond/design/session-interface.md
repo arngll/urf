@@ -275,16 +275,19 @@ does.
   listener is bound to one answers to; unset calls the operator's
   own.
 
+A client may also ask, with `report_outstanding`, to be told what
+the link has outstanding: see Data.
+
 A paclen is the longest piece the engine sends of what the client
 writes on an AX.25 link: it cuts each write into pieces no longer
 than the paclen, and each piece goes as the link sends any write,
 in I frames no longer than the link's N1 and segmented at v2.2 where
-a piece is longer than that.  A `Take` may name one for the call it
-takes.  It holds for the life of the circuit; unnamed, the link's N1
-alone bounds its I frames.  A paclen that is not 1 to 65535 is
-refused as an invalid argument, and a `Take` that names one on a
-listener of another protocol is answered `Failed` with
-`NOT_SUPPORTED`.  A circuit over the loopback has no frames to cut.
+a piece is longer than that.  A `Take` may name one, and ask for
+the counts, for the call it takes.  Both hold for the life of the
+circuit; unnamed, the link's N1 alone bounds its I frames.  A paclen
+that is not 1 to 65535 is refused as an invalid argument, and a
+`Take` that names one, or asks for the counts, on a listener of
+another protocol is answered `Failed` with `NOT_SUPPORTED`.  A circuit over the loopback has no frames to cut.
 
 Where a port may be named and is not, ukza chooses the best way to
 reach the distant end.  A digipeater path is not a route: it is part
@@ -342,6 +345,17 @@ error Z) — is discarded, and the stream says so with
 says how many bytes were lost.  Each reader decides what it means,
 as for a reset: a gateway relay prints `Data lost` and continues, a radio
 user is asked to send it again, and a forwarding session ends.
+
+A circuit whose client asked for them carries `Outstanding` as the
+counts change: the pieces of what the client wrote that the link
+holds and has not sent (`unsent`), the I frames it has sent that the
+far end has not acknowledged (`unacked`), and how many times it has
+asked the far end since it last heard an acknowledgment (`tries`,
+the AX.25 retry count).  These are what a WA8DED TNC's `L` command
+reports.  Each is the latest; a client that reads slowly is told
+the counts as they are when it reads, not every one between, so
+they do not hold up the circuit's data or take room on its stream.
+A circuit over the loopback has no link and reports none.
 
 A terminal's discipline changes during a circuit, and the
 interface carries the change in the stream, in order with the data
@@ -485,8 +499,8 @@ Left out, as not bearing on what is checked: AX.25, NET/ROM and
 ROSE themselves (sequence numbers, timers and windows are an
 acknowledgment that may come, a timeout that may fire, and a bounded
 window); more than one circuit on a link; ROSE, whose clear does not
-wait for what is owed; listener backlogs; datagrams, the monitor and
-the read-only calls.
+wait for what is owed; listener backlogs; datagrams, the monitor,
+the counts a client may ask a circuit for, and the read-only calls.
 
 ## Alternatives considered
 

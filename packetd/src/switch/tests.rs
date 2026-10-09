@@ -288,7 +288,7 @@ fn inbound_born(
             attach: crossbeam_channel::never(),
             control: crossbeam_channel::never(),
         },
-        link_params: test_link_params(),
+        link_params: Box::new(test_link_params()),
         origin: Origin::Inbound {
             via: vec![],
             admitted: Admitted::TextService,

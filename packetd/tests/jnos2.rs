@@ -228,6 +228,7 @@ impl Dialed {
                                 via: vec![],
                                 port: Some("kiss".into()),
                                 paclen: None,
+                                report_outstanding: false,
                             },
                         )),
                     },

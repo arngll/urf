@@ -50,6 +50,7 @@ struct Channel {
     link: Link,
     status: VecDeque<String>,
     data: VecDeque<Vec<u8>>,
+    outstanding: engine::Outstanding,
 }
 
 struct Heard {
@@ -87,6 +88,7 @@ impl Session {
                     link: Link::Down,
                     status: VecDeque::new(),
                     data: VecDeque::new(),
+                    outstanding: engine::Outstanding::default(),
                 })
                 .collect(),
             answering: count,
@@ -284,7 +286,9 @@ impl Session {
             Link::Calling(_) => 1,
             Link::Up(_) => 4,
         };
-        let text = format!("{} {} 0 0 0 {state}", c.status.len(), c.data.len());
+        let engine::Outstanding { unsent, unacked, tries } = c.outstanding;
+        let text =
+            format!("{} {} {unsent} {unacked} {tries} {state}", c.status.len(), c.data.len());
         reply(channel, Code::Message, &text)
     }
 
@@ -348,6 +352,7 @@ impl Session {
             return reply(channel, Code::Error, "CHANNEL NOT CONNECTED");
         };
         c.link = Link::Down;
+        c.outstanding = engine::Outstanding::default();
         c.status.push_back(format!("({channel}) DISCONNECTED fm {remote}"));
         let mut actions = reply(channel, Code::Ok, "");
         actions.push(Action::Disconnect { stream: channel - 1 });
@@ -530,6 +535,13 @@ impl FrontEnd for Session {
         Vec::new()
     }
 
+    fn on_outstanding(&mut self, stream: u8, outstanding: engine::Outstanding) -> Vec<Action> {
+        if let Some(c) = self.channel(stream + 1) {
+            c.outstanding = outstanding;
+        }
+        Vec::new()
+    }
+
     fn on_reset(&mut self, stream: u8) -> Vec<Action> {
         self.tell(stream, |channel, remote| format!("({channel}) LINK RESET fm {remote}"));
         Vec::new()
@@ -544,6 +556,7 @@ impl FrontEnd for Session {
         self.tell(stream, |channel, remote| format!("({channel}) DISCONNECTED fm {remote}"));
         if let Some(c) = self.channel(stream + 1) {
             c.link = Link::Down;
+            c.outstanding = engine::Outstanding::default();
         }
         Vec::new()
     }

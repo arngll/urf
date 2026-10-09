@@ -208,7 +208,7 @@ fn born(
             attach: crossbeam_channel::never(),
             control: crossbeam_channel::never(),
         },
-        link_params,
+        link_params: Box::new(link_params),
         origin,
         served,
     }
@@ -297,7 +297,7 @@ fn link_thread_construction() {
                 attach: crossbeam_channel::never(),
                 control: crossbeam_channel::never(),
             },
-            link_params: test_link_params(),
+            link_params: Box::new(test_link_params()),
             origin: switch::Origin::Inbound {
                 via: std::vec::Vec::new(),
                 admitted: switch::Admitted::TextService,

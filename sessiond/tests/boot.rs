@@ -317,6 +317,7 @@ sessions {{
                 message: Some(packet_api::inbound::Message::Take(packet_api::Take {
                     listener,
                     paclen: None,
+                    report_outstanding: false,
                 })),
             })
             .await

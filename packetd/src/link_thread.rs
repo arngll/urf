@@ -410,6 +410,7 @@ impl LinkThread {
         self.drain_to_session();
         self.offer_held();
         self.disconnect_if_sent();
+        self.report_outstanding();
         if self.finished() {
             debug!(
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
@@ -653,6 +654,16 @@ impl LinkThread {
             self.queued.disconnect_when_sent = true;
         } else {
             self.handle_event(Event::DisconnectRequest);
+        }
+    }
+
+    fn report_outstanding(&self) {
+        if let Some(session) = &self.session {
+            session.report(session::Outstanding {
+                unsent: self.queued.held.len(),
+                unacked: self.link.outstanding(),
+                tries: self.link.tries(),
+            });
         }
     }
 

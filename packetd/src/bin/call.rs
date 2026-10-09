@@ -314,6 +314,7 @@ impl Args {
                 via: digipeaters(&self.digipeaters)?,
                 port: self.port,
                 paclen: None,
+                report_outstanding: false,
             }),
             Protocol::Netrom => endpoint::Endpoint::Netrom(NetromEndpoint {
                 dst: Some(station(&station_name)?),

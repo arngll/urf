@@ -218,6 +218,9 @@ async fn tnc_emu_loop(
             Some((stream, event)) = emulator.events.next(), if !emulator.events.is_empty() => {
                 let actions = match event {
                     Event::Data(data) => emulator.session.on_data_received(stream, &data),
+                    Event::Outstanding(outstanding) => {
+                        emulator.session.on_outstanding(stream, outstanding)
+                    }
                     Event::Reset(reset) => {
                         info!("TNC stream {stream}: link reset {reset}");
                         emulator.session.on_reset(stream)
