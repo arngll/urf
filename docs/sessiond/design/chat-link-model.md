@@ -70,7 +70,9 @@ it knows with the circuit it learned each on and the topic it
 believes the user is in (`users`), and its duplicate list (`dups`). A
 node is known when some circuit refers to it, or, for the node
 itself, when it has local users. Whether a circuit has users, and
-users in a topic, is computed from `users`.
+users in a topic, is computed from `users`. With `BreakLoops`, each
+end of a link also holds what it has told that link (`told`, see
+What each link was told, below).
 
 LinBPQ also counts references to a node from its users and keeps a
 node that a user still points to (`node_inc`, `node_dec`, 1624-1706).
@@ -107,16 +109,16 @@ expiries, dials, and user moves (joins, leaves and topic changes).
   at once, one link comes up (see below).
 - `ReadOk(n, c)`, `ReadDisc(n, c)`: the caller reads `OK`, and drops
   the link if the node became known meanwhile, or links and sends its
-  state; or it reads the refusal.
+  state; or it reads the refusal. With `BreakLoops`, the caller
+  applies the callee's state before it sends its own, so what it
+  sends is the difference after it.
 - `ReadFrame(n, c)`: the gossip rules above, and with `BreakLoops`,
   usrv's loop rules (see Breaking loops, below): a node link for a
   node already known on another circuit closes, in the same step,
   whichever of those circuits is the later link in callsign order,
-  and one for the reader itself closes the circuit it came on; a
-  leave for a user
-  known on another circuit, or here, is answered with the user; an
-  unlink for a node known on another circuit is answered with the
-  node.
+  and one for the reader itself closes the circuit it came on. With
+  `BreakLoops` a frame is recorded and not relayed; the comparison
+  that ends the step tells the other links what follows.
 - `UserJoin`, `UserLeave`, `ChangeTopic`, `Say`: a local user.
 - `LoseLink(e)`: without `Race`, the link fails at both ends at once
   (bounded). Frames in flight are lost.
@@ -128,11 +130,9 @@ expiries, dials, and user moves (joins, leaves and topic changes).
   linked.
 - `Discard(n, c, k)`: an end drops a frame that arrives on a circuit it
   is not on.
-- `LinkDrop(n, c)`: one end runs `link_drop`. With `BreakLoops`, a
-  user learned on the lost circuit whose node is still known on
-  another is kept, on that circuit, rather than forgotten and told
-  gone, and a node still known on another circuit is not told
-  unlinked.
+- `LinkDrop(n, c)`: one end runs `link_drop`. With `BreakLoops`, it
+  forgets everything heard on the lost circuit and what it told that
+  circuit, and the comparison tells the other links what follows.
 - `ExpireDup(n)`: a duplicate-list entry goes, as the 5 seconds run
   out or a newer entry evicts it (bounded).
 
@@ -165,6 +165,12 @@ The network is *quiet* when nothing is in flight and no end is
   last one the network becomes quiet, and this says it is then right.
 - **EventuallyQuiet**: the network is eventually quiet for good. This
   is "no frame circulates forever".
+- **ToldIsHeard**: when the network is quiet, what each end of a
+  linked link has told it is what the far end heard on it: the nodes
+  the far end counts on that circuit, and the users it learned there,
+  each in the topic told. `PresenceAgreesWhenQuiet` rests on this (see
+  What each link was told), and checking it on its own says which
+  half failed.
 
 Two assumptions stand behind the configurations that hold, and a
 variant shows each:
@@ -190,9 +196,10 @@ property it checks. `chat_links_tree.cfg` is a chain of three nodes
 with users at the ends who join as moves, three moves, four dials and
 up to two lost links, and holds every property. `chat_links_cycle.cfg`
 and `chat_links_cycle_reach.cfg` are the cycle with a user at each node,
-one message, one move and four dials, checked for presence and for
-delivery; they hold with usrv's loop breaking, and without it they
-do not (see LinBPQ's limitations and Breaking loops, below). These
+one message, one move and four dials, checked for presence (with
+`ToldIsHeard`) and for delivery; they hold with usrv's loop breaking
+and told sets, and without them they do not (see LinBPQ's limitations
+and Breaking loops, below). These
 configurations run with `BreakLoops`; the variants below keep it off
 unless they say otherwise.
 
@@ -213,7 +220,8 @@ Each other configuration must violate what the manifest names.
 `chat_links_race.cfg` is the chain with `Race`: both ends of a link
 may dial, and a lost circuit is lost at one end first, with users at
 the ends in chat from the start, one message, one move, three dials
-and one lost circuit. It holds every property. `race_keeps_state`
+and one lost circuit. It holds every property, `ToldIsHeard` among
+them, as `tree` does. `race_keeps_state`
 shows what the `link_drop` in `Replace` is for: the end whose circuit
 failed forgets the other end and redials; the other end, still linked
 on the dead circuit, hears the call, and if it keeps what it learned
@@ -274,35 +282,27 @@ the one thing it names.
   all three, while the later link is the same link seen from both of
   its ends, so at most two close, and the node they cut off calls
   one of the others again. A node that closes the circuit the node was
-  known on learns nothing from the one it was heard on: counting it
-  there, where the far end may be about to forget it, leaves two
-  nodes each believing the other reaches it. A node link naming the
-  reader closes the
+  known on forgets, in the same step, everything it heard on that
+  circuit, as `link_drop` would, and counts the node on the circuit
+  it was heard on. The far end recorded that it told that link of the
+  node, so not counting it leaves what the reader heard short of what
+  it was told, and with told sets nothing tells it again; forgetting
+  the closed circuit at once lets a join that follows on the kept
+  circuit be read, where it would otherwise be ignored as known and
+  then lost when the closed circuit drops (usrv-6so.189.52). A node
+  link naming the reader closes the
   circuit it came on, as the reader cannot tell which of its other
   links the name went out on.
 - Closing says why in a line that does not start with `OK`, hangs
-  up, and reads nothing more from that circuit. The far end sees the
+  up, reads nothing more from that circuit, and tells it nothing
+  more. The far end sees the
   circuit close and runs `link_drop`, as for any lost link, and so
   does a LinBPQ far end.
 - Closing one link of a cycle leaves every node connected, so
-  nothing ought to be forgotten. But the gossip passes on only what
-  is new, so what a node learned on the closed circuit it may have
-  heard nowhere else, and `link_drop` would forget it and tell its
-  other links to forget it too. Three rules make up for that:
-  - `link_drop` keeps a user whose node is still known on another
-    circuit, and moves the user to that circuit, and does not tell
-    its other links that such a node is unlinked;
-  - a node told that a user left, when it knows that user on another
-    circuit or has the user here, answers with the user's node, join
-    and topic, and passes nothing on;
-  - a node told that a node is unlinked, when it knows that node on
-    another circuit, answers with a node link.
-
-  The answers go back on the circuit the stale frame came on, so a
-  node that forgot what it can still reach hears it again from the
-  neighbor that told it to forget. LinBPQ sends such frames and does
-  not answer them; it takes the answers as news, as it takes any
-  join or node link.
+  nothing ought to be forgotten. What a node learned only on the
+  closed circuit it forgets, and its other links are told so; the
+  told sets (below) then put right what each link should know, and
+  nothing is kept or answered as a special case.
 - A closed link is not dialed again while its node is known, which
   it is while the other way round the cycle stands. An end that
   closed a link as a loop, or dropped it on `OK` because its node
@@ -314,6 +314,63 @@ the one thing it names.
   links came up at once, until the node cut off calls back.
 
 `cycle` and `cycle_reach` hold with `BreakLoops`.
+
+## What each link was told
+
+LinBPQ, and usrv before usrv-6so.189.52, pass a frame on only when it
+is news, so a node does not know what it has told each link. When
+what it can reach changes, it cannot tell a link what that link must
+now forget. Three repair rules (keeping a user whose node was known
+on another circuit, answering a leave, answering an unlink) each fixed
+one case of that, and each patch moved the failure in `cycle` rather
+than removing it ([chat-link-told](/docs/sessiond/design/chat-link-told.md)).
+With `BreakLoops`, usrv records it instead.
+
+- Each end of a link holds `told[n][c]`: the nodes it sent a node
+  link for, and the users it sent a join for, each with the topic it
+  last sent.
+- What a link should be told follows from the rest of the node's
+  state: every node heard on a circuit other than that link, and
+  every user here or heard on a circuit other than that link, in the
+  topic the node believes it is in, except the far end of the link
+  and its users. This is LinBPQ's split horizon (`echo`, `user_xmit`,
+  `node_xmit`) applied to the whole state rather than to each frame,
+  on the circuit a fact was heard on rather than on where its node is
+  known. Like LinBPQ, which sends nothing about a node known on the
+  circuit (`cn_find`, 2153, 2191), a node never tells a neighbor
+  about itself.
+- Every step that changes a node's state (`Answer`, `ReadOk`,
+  `ReadFrame`, `LinkDrop`, `UserJoin`, `UserLeave`, `ChangeTopic`)
+  ends with a comparison: for each linked circuit, the end sends what
+  is due and was not told, then records what is due as told. It sends
+  node links first, then joins (each followed by a topic frame, the
+  default topic included), then topic frames for users
+  whose topic changed, then leaves, then unlinks, so that a frame
+  never names a node the far end does not know.
+- A new link starts with an empty told set at both ends, so the state
+  a new link sends is the comparison's difference for it, and the
+  other links are told of the new node by the same comparison.
+  `link_drop` clears the lost circuit's told set.
+
+Frames on a circuit arrive in order and are applied in order, and the
+far end recorded what it sent, so once the network is quiet what an
+end heard on a link is what the far end told it (`ToldIsHeard`), and
+what it told is what it should tell. On a tree that is the nodes and
+users on the far side of each link, and by induction from the leaves
+each node knows exactly what is connected to it. A stale fact needs
+some node to tell a link of something it heard only on that link,
+which the comparison never does: a node that loses its link to a node
+now heard only on another link sends that link the unlink, which is
+the first of the counterexamples above.
+
+The receiving rules are LinBPQ's. Against a LinBPQ far end a told set
+can hold what LinBPQ did not record (a node link for a node it knows
+on another circuit, a join for a user it has, an unlink within 3
+seconds of the link), which happens only while LinBPQ knows a node on
+two circuits; that is LinBPQ's window, as before. The frames are
+LinBPQ's own `J`, `L`, `T`, `N` and `Q`, in LinBPQ's form: a node link
+names the sending node (`node_xmit`, 2155), and a join or a leave
+carries the user's name and QTH (`user_xmit`).
 
 ## Where usrv does not follow LinBPQ
 
@@ -355,12 +412,12 @@ corrupt-frame check; CONVERS.
 |---|---|
 | `Dial` | `LinkTask::dial` asks `Engine::may_dial` (`Command::MayDial`), which refuses while the link's node is known, then `connect_link`, and `Engine::link_connected` sends `*RTL` |
 | `Answer`, `Replace`, `Decline` | `ServiceRouter::answer_chat_link` and `Handle::answer` hand a circuit from a configured link's node to its link task; while the task's own call waits for `OK`, `Engine::may_replace` (`Command::MayReplace`) says whether it yields, and the task declines the new circuit if not; otherwise it replaces its circuit, and `Engine::link_answered` runs `link_disconnected` (`link_drop`) on a link that was not idle, then `handle_rtl` refuses a known node (`close_link`) or answers `OK`, `linked` and a keepalive |
-| `ReadOk` | `handle_ok`: `hang_up` if the node became known, else `linked` and `state_tell` |
-| `ReadFrame` | `process_control_frame` (the drop of a frame from our own node or one not known), `handle_data_frame`, `handle_join_frame`, `handle_leave_frame`, `handle_topic_frame`, `handle_node_link_frame` (with `heard_again`, which picks the later link by `edge`, and `break_loop` for a node heard of on a second link), `handle_node_unlink_frame` (answering an unlink for a node known on another link with `node_link_frame`), `answer_leave` (a leave for a user known on another link or here), `relay` (to every other linked link on which the frame's node is not known); `cn` is `Node::refs` and a user's circuit is `User::via` |
-| `UserJoin`, `UserLeave` | `user_login`, `user_logout`, `publish_message` |
-| `ChangeTopic` | `cmd_topic` |
+| `ReadOk` | `handle_ok`: `hang_up` if the node became known, else `linked`, which clears the link's `told` (`Link::told`, a `Told` of nodes and `Joined` users) and calls `tell_links` |
+| `ReadFrame` | `process_control_frame` (the drop of a frame from our own node or one not known), `handle_data_frame`, `handle_join_frame`, `handle_leave_frame`, `handle_topic_frame`, `handle_node_link_frame` (with `heard_again`, which picks the later link by `edge`, `break_loop` for a node heard of on a second link, and, when the later link is not the one the node link came on, `forget` of that link and `hear` of the node on the one it came on), `handle_node_unlink_frame`, then `tell_links` after every frame, which compares, for every linked link, `due` with the link's `told` and sends the `difference` (`node_link_frame`, `join_frames`, topics, leaves, unlinks); `cn` is `Node::refs`, a user's circuit is `User::via`, and `told[n][c]` is `Link::told` |
+| `UserJoin`, `UserLeave` | `user_login`, `user_logout`, each `show` and `tell_links` |
+| `ChangeTopic` | `cmd_topic` and `tell_links` |
 | `Say` | `user_input`, `show`, `text_tell_topic`, `send_to_links_where` with `interested` |
-| `LoseLink`, `LoseEnd`, `ReadClose`, `LinkDrop` | `LinkTask::bridge`, `Command::LinkDisconnected`, `link_disconnected`, `link_drop` (which keeps a user whose node is known on another link, by `Node::other_link`, and tells no unlink for such a node), `tell_link_drop`; a frame from a link that is not linked is not read (`link_message_received`) |
+| `LoseLink`, `LoseEnd`, `ReadClose`, `LinkDrop` | `LinkTask::bridge`, `Command::LinkDisconnected`, `link_disconnected`, `link_drop` (which forgets every user and node reference heard on the lost link, clears its `told`, and calls `tell_links`); a frame from a link that is not linked is not read (`link_message_received`) |
 | `ExpireDup` | `dup_cache` and `DUP_TTL_SECS`, read for a message from a link |
 
 usrv-6so.189.39 through usrv-6so.189.51, which were the code's
