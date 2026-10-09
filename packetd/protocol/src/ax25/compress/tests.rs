@@ -102,7 +102,7 @@ fn a_compressed_batch_longer_than_the_info_field_is_sent_plain() {
     assert_eq!(compress(&plaintext).map(|c| c.len()), Some(23));
     let session = CompressSession::new(true, 22);
     assert_eq!(
-        session.compress_outbound(&data),
+        session.compress_outbound(Pid::NoLayer3, Bytes::copy_from_slice(&data)),
         (Pid::NoLayer3, Bytes::from_static(&[b'A'; 100]))
     );
 }
@@ -152,7 +152,7 @@ fn a_batch_of_exactly_the_accumulate_limit_is_decompressed() {
     let mut session = CompressSession::new(true, 256);
     assert_eq!(
         session.decompress_inbound(Pid::CompressedFinal, Bytes::from(stream)),
-        DecompressResult::Decompressed(Bytes::from(std::vec![b'A'; 65524]))
+        DecompressResult::Decompressed(Pid::NoLayer3, Bytes::from(std::vec![b'A'; 65524]))
     );
 }
 
@@ -173,4 +173,34 @@ fn a_frame_outside_a_batch_cuts_it_off_and_is_delivered() {
         }
     );
     assert!(!session.is_accumulating());
+}
+
+#[test]
+fn a_write_under_another_pid_goes_out_as_it_came() {
+    let data = Bytes::from(std::vec![b'A'; 300]);
+    assert_eq!(
+        CompressSession::new(true, 256).compress_outbound(Pid::NetRom, data.clone()),
+        (Pid::NetRom, data)
+    );
+}
+
+#[test]
+fn a_write_on_a_link_that_did_not_agree_keeps_its_pid() {
+    let data = Bytes::from(std::vec![b'A'; 300]);
+    assert_eq!(
+        CompressSession::new(false, 256).compress_outbound(Pid::X25Plp, data.clone()),
+        (Pid::X25Plp, data)
+    );
+}
+
+#[test]
+fn a_batch_is_read_under_the_pid_its_first_byte_names() {
+    let mut plaintext = std::vec![Pid::NetRom.to_byte()];
+    plaintext.extend_from_slice(&[b'A'; 300]);
+    let compressed = compress(&plaintext).expect("300 of one byte compress");
+    assert_eq!(
+        CompressSession::new(true, 256)
+            .decompress_inbound(Pid::CompressedFinal, Bytes::from(compressed)),
+        DecompressResult::Decompressed(Pid::NetRom, Bytes::from(std::vec![b'A'; 300]))
+    );
 }

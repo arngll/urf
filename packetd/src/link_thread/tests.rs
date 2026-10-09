@@ -1465,8 +1465,8 @@ fn a_write_on_a_compressing_link_goes_out_compressed() {
     let data = Bytes::from(vec![b'a'; 300]);
     session.send(Pid::NoLayer3, data.clone()).unwrap();
     lt.process_requests();
-    let (pid, payload) =
-        protocol::ax25::compress::CompressSession::new(true, 256).compress_outbound(&data);
+    let (pid, payload) = protocol::ax25::compress::CompressSession::new(true, 256)
+        .compress_outbound(Pid::NoLayer3, data.clone());
     assert_ne!(pid, Pid::NoLayer3, "300 of one byte compress");
     let expected = protocol::ax25::segment::SegmentSession::new()
         .segment_outbound(pid, &payload, 256)
@@ -1478,8 +1478,8 @@ fn a_write_on_a_compressing_link_goes_out_compressed() {
 fn compressed_frames_off_the_wire_reach_the_session_decompressed() {
     let (mut lt, frame_tx, _port_rx, mut session) = connected_at(Modulus::Mod128, true);
     let data = Bytes::from(vec![b'b'; 300]);
-    let (pid, payload) =
-        protocol::ax25::compress::CompressSession::new(true, 256).compress_outbound(&data);
+    let (pid, payload) = protocol::ax25::compress::CompressSession::new(true, 256)
+        .compress_outbound(Pid::NoLayer3, data.clone());
     let pieces = protocol::ax25::segment::SegmentSession::new()
         .segment_outbound(pid, &payload, 256)
         .unwrap();
@@ -1507,7 +1507,11 @@ fn counted_lines(len: usize) -> Bytes {
 /// `data` as a peer sends one compressed batch: its PID and `data`
 /// deflated, in I-fields of 256 with PID 0xF2 on all but the last.
 fn compressed_batch(data: &[u8]) -> Vec<(Pid, Bytes)> {
-    let mut plaintext = vec![Pid::NoLayer3.to_byte()];
+    compressed_batch_under(Pid::NoLayer3, data)
+}
+
+fn compressed_batch_under(pid: Pid, data: &[u8]) -> Vec<(Pid, Bytes)> {
+    let mut plaintext = vec![pid.to_byte()];
     plaintext.extend_from_slice(data);
     let deflated = protocol::ax25::compress::compress(&plaintext).expect("counted lines compress");
     let last = deflated.len().div_ceil(256) - 1;
@@ -1804,6 +1808,34 @@ fn the_rest_of_a_write_the_old_link_took_the_start_of_is_gone_with_it() {
         vec![(Pid::NoLayer3, Bytes::from_static(b"after"))]
     );
 }
+#[test]
+fn a_netrom_write_on_a_compressing_link_goes_out_uncompressed_under_its_pid() {
+    let (mut lt, _frame_tx, port_rx, session) = connected_at(Modulus::Mod8, true);
+    let data = Bytes::from(vec![b'a'; 300]);
+    session.send(Pid::NetRom, data.clone()).unwrap();
+    lt.process_requests();
+    assert_eq!(
+        i_frames(&port_rx, Modulus::Mod8),
+        vec![
+            (Pid::NetRom, data.slice(..256)),
+            (Pid::NetRom, data.slice(256..)),
+        ]
+    );
+}
+
+#[test]
+fn a_compressed_batch_carrying_netrom_reaches_the_netrom_tap() {
+    let mut peer = Peer::connected(true);
+    let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
+    peer.lt.taps.netrom = Some(netrom_tx);
+    let data = counted_lines(600);
+    assert_eq!(
+        peer.sends(&compressed_batch_under(Pid::NetRom, &data)),
+        vec![]
+    );
+    assert_eq!(netrom_rx.try_recv().expect("tapped").data, data);
+}
+
 /// 257 bytes of `byte` as the peer's two segments at 256.
 fn segments_of(byte: u8) -> (Bytes, Vec<(Pid, Bytes)>) {
     let data = Bytes::from(vec![byte; 257]);

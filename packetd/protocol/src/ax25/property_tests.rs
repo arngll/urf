@@ -60,13 +60,14 @@ proptest! {
         data in data(),
         max_info_len in 16u16..=512,
     ) {
-        let (pid, sent) = CompressSession::new(true, max_info_len).compress_outbound(&data);
-        let received = CompressSession::new(true, max_info_len).decompress_inbound(pid, sent);
         let whole = Bytes::from(data);
+        let (pid, sent) =
+            CompressSession::new(true, max_info_len).compress_outbound(Pid::NoLayer3, whole.clone());
+        let received = CompressSession::new(true, max_info_len).decompress_inbound(pid, sent);
         prop_assert_eq!(
             received,
             if pid == Pid::CompressedFinal {
-                DecompressResult::Decompressed(whole)
+                DecompressResult::Decompressed(Pid::NoLayer3, whole)
             } else {
                 DecompressResult::Data(whole)
             }

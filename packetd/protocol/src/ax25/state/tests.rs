@@ -3576,7 +3576,7 @@ fn tla_trace1_compressed_batch_delivery() {
     let result = cs.decompress_inbound(pid1, data1);
     assert_eq!(
         result,
-        DecompressResult::Decompressed(Bytes::from(original_data.as_slice()))
+        DecompressResult::Decompressed(Pid::NoLayer3, Bytes::from(original_data.as_slice()))
     );
 
     // No more data.
@@ -3609,7 +3609,7 @@ fn tla_trace1b_single_frame_compressed() {
     let result = cs.decompress_inbound(pid, data);
     assert_eq!(
         result,
-        DecompressResult::Decompressed(Bytes::from(original_data.as_slice()))
+        DecompressResult::Decompressed(Pid::NoLayer3, Bytes::from(original_data.as_slice()))
     );
 }
 
@@ -3798,7 +3798,7 @@ fn tla_trace5_gap_mid_batch_srej_recovery() {
     let (pid1, data1) = conn.take_rx_data(&ctx).expect("slot 1 after gap fill");
     assert_eq!(
         cs.decompress_inbound(pid1, data1),
-        DecompressResult::Decompressed(Bytes::from(original_data.as_slice())),
+        DecompressResult::Decompressed(Pid::NoLayer3, Bytes::from(original_data.as_slice())),
     );
 
     // Slot 2: Normal frame.
@@ -3823,7 +3823,7 @@ fn tx_rx_compression_roundtrip() {
 
     // TX side: compress with CompressSession, send via on_data_request.
     let tx_cs = CompressSession::new(true, 256);
-    let (pid, payload) = tx_cs.compress_outbound(&original);
+    let (pid, payload) = tx_cs.compress_outbound(Pid::NoLayer3, original.clone());
     assert_eq!(pid, Pid::CompressedFinal);
 
     let tx_ctx = test_ctx();
@@ -3851,7 +3851,10 @@ fn tx_rx_compression_roundtrip() {
     let _ = rx_conn.on_i_frame(&rx_ctx, &rx_frame);
     let (rx_pid, rx_data) = rx_conn.take_rx_data(&rx_ctx).expect("slot 0 occupied");
     let result = rx_cs.decompress_inbound(rx_pid, rx_data);
-    assert_eq!(result, DecompressResult::Decompressed(original));
+    assert_eq!(
+        result,
+        DecompressResult::Decompressed(Pid::NoLayer3, original)
+    );
 }
 
 #[test]
