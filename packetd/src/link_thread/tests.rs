@@ -1615,6 +1615,58 @@ fn a_frame_outside_a_batch_is_read_after_the_lost_batch() {
     assert!(matches!(peer.lt.link, Link::Connected(_)));
 }
 
+/// TLA+ Trace 4: Disconnect clears compress session state.
+///
+/// The session state must be cleared — no stale data.
+#[test]
+fn tla_trace4_disconnect_clears_compress_session() {
+    let mut peer = Peer::connected(true);
+    let _ = peer.sends(&[(Pid::CompressedMore, Bytes::from_static(b"frag"))]);
+    assert!(peer.lt.compression.is_accumulating());
+    deliver(&mut peer.lt, &peer.frame_tx, &disc_frame());
+    assert!(!peer.lt.compression.is_accumulating());
+}
+
+#[test]
+fn a_bare_sabm_after_a_compressing_link_came_down_is_sent_nothing_compressed() {
+    let mut params = test_link_params();
+    params.params = NegotiatedParams::from(protocol::ax25::state::Configured {
+        compression: true,
+        ..Default::default()
+    });
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
+    let (attachment, session) = session::attach();
+    lt.attach(attachment);
+    let mut xid = Frame::command_u(
+        test_id("NJ7P"),
+        test_id("N7LEM"),
+        UnnumberedKind::Xid,
+        Poll::Poll,
+    )
+    .encode()
+    .to_vec();
+    xid.extend_from_slice(&[0x82, 0x80, 0x00, 0x02, 0x10, 0x00]);
+    deliver(&mut lt, &frame_tx, &Frame::parse(&xid).expect("an XID"));
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    let _ = controls(&port_rx);
+    assert!(lt.ctx.compression(), "the XID agreed compression");
+
+    for ns in 0..8u8 {
+        deliver(&mut lt, &frame_tx, &i_frame(ns, b"x"));
+    }
+    deliver(&mut lt, &frame_tx, &disc_frame());
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    let _ = controls(&port_rx);
+
+    let data = Bytes::from(vec![b'a'; 50]);
+    session.send(Pid::NoLayer3, data.clone()).unwrap();
+    lt.process_requests();
+    assert_eq!(
+        i_frames(&port_rx, Modulus::Mod8),
+        vec![(Pid::NoLayer3, data)]
+    );
+}
+
 /// 257 bytes of `byte` as the peer's two segments at 256.
 fn segments_of(byte: u8) -> (Bytes, Vec<(Pid, Bytes)>) {
     let data = Bytes::from(vec![byte; 257]);

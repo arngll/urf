@@ -739,6 +739,26 @@ fn disconnected_on_sabme() {
 }
 
 #[test]
+fn a_bare_sabm_or_sabme_starts_the_parameters_over() {
+    for (kind, modulus) in [
+        (UnnumberedKind::Sabm, Modulus::Mod8),
+        (UnnumberedKind::Sabme, Modulus::Mod128),
+    ] {
+        let mut ctx = test_ctx();
+        ctx.params = ctx.params.with_compression(true);
+        ctx.params.max_info_len = 64;
+        let sabm = inbound_u_frame(kind, true);
+        let _ = match kind {
+            UnnumberedKind::Sabm => Disconnected.on_sabm(&mut ctx, &sabm),
+            _ => Disconnected.on_sabme(&mut ctx, &sabm),
+        };
+        assert!(!ctx.compression(), "{kind:?}");
+        assert_eq!(ctx.params.max_info_len, 256, "{kind:?}");
+        assert_eq!(ctx.params.modulus(), modulus);
+    }
+}
+
+#[test]
 fn disconnected_on_disc() {
     let ctx = test_ctx();
     let (state, effects) =
@@ -3708,51 +3728,6 @@ fn tla_trace3_accumulation_overflow_loses_the_batch() {
     }
     assert!(saw_error, "should have detected overflow");
     assert!(!cs.is_accumulating());
-}
-
-/// TLA+ Trace 4: Disconnect clears compress session state.
-///
-/// Accumulate compressed fragments, then reset the session.
-/// The session state must be cleared — no stale data.
-#[test]
-// Derived from TLA+ model trace.
-fn tla_trace4_disconnect_clears_compress_session() {
-    use super::super::Pid;
-    use super::super::compress::{CompressSession, DecompressResult};
-
-    let ctx = test_ctx();
-    let mut conn = default_connected();
-    let mut cs = CompressSession::new(true, 256);
-
-    // Accumulate a CompressedMore frame.
-    let _ = conn.on_i_frame(
-        &ctx,
-        &inbound_i_frame_with_pid(0, 0, Pid::CompressedMore, b"frag"),
-    );
-    let (pid, data) = conn.take_rx_data(&ctx).expect("slot 0 occupied");
-    assert_eq!(
-        cs.decompress_inbound(pid, data),
-        DecompressResult::Accumulating
-    );
-    assert!(cs.is_accumulating());
-
-    // Disconnect — caller resets CompressSession.
-    cs.reset();
-    assert!(!cs.is_accumulating());
-
-    // Re-connect: fresh Connected, normal frame delivers cleanly.
-    let mut conn2 = default_connected();
-    let _ = conn2.on_i_frame(
-        &ctx,
-        &inbound_i_frame_with_pid(0, 0, Pid::NoLayer3, b"clean"),
-    );
-    let (pid2, data2) = conn2
-        .take_rx_data(&ctx)
-        .expect("normal delivery after reconnect");
-    assert_eq!(
-        cs.decompress_inbound(pid2, data2),
-        DecompressResult::Data(Bytes::from_static(b"clean"))
-    );
 }
 
 /// Gap mid-batch recovered by retransmission.
