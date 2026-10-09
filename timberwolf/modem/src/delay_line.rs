@@ -26,7 +26,10 @@ impl DelayLine {
     /// Take `sample` in place of the oldest.
     pub(crate) fn push(&mut self, sample: f32) {
         self.samples[self.next] = sample;
-        self.next = (self.next + 1) % self.samples.len();
+        self.next += 1;
+        if self.next == self.samples.len() {
+            self.next = 0;
+        }
     }
 
     /// The line oldest first, as the two runs of the buffer it lies in.

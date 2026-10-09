@@ -11,7 +11,6 @@ use std::f32::consts::PI;
 use std::num::NonZeroUsize;
 
 use crate::delay_line::DelayLine;
-use crate::simd::dot_product;
 
 use super::{BAUD_RATE, MARK_FREQ, SPACE_FREQ};
 
@@ -89,22 +88,26 @@ impl Correlator {
     pub fn process(&mut self, sample: f32) -> f32 {
         self.window.push(sample);
         let (head, tail) = self.window.oldest_first();
-        let h = head.len();
-
-        // 4 dot products via pulp SIMD, each split across head + tail.
-        let mark_i =
-            dot_product(head, &self.mark_cos[..h]) + dot_product(tail, &self.mark_cos[h..]);
-        let mark_q =
-            dot_product(head, &self.mark_sin[..h]) + dot_product(tail, &self.mark_sin[h..]);
-        let space_i =
-            dot_product(head, &self.space_cos[..h]) + dot_product(tail, &self.space_cos[h..]);
-        let space_q =
-            dot_product(head, &self.space_sin[..h]) + dot_product(tail, &self.space_sin[h..]);
+        let sums = self.accumulate([0.0; 4], head, 0);
+        let [mark_i, mark_q, space_i, space_q] = self.accumulate(sums, tail, head.len());
 
         let mark_mag = mark_i * mark_i + mark_q * mark_q;
         let space_mag = space_i * space_i + space_q * space_q;
 
         mark_mag - space_mag
+    }
+
+    fn accumulate(&self, sums: [f32; 4], samples: &[f32], from: usize) -> [f32; 4] {
+        let to = from + samples.len();
+        samples
+            .iter()
+            .zip(&self.mark_cos[from..to])
+            .zip(&self.mark_sin[from..to])
+            .zip(&self.space_cos[from..to])
+            .zip(&self.space_sin[from..to])
+            .fold(sums, |[mi, mq, si, sq], ((((&x, mc), ms), sc), ss)| {
+                [mi + x * mc, mq + x * ms, si + x * sc, sq + x * ss]
+            })
     }
 }
 
