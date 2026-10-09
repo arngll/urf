@@ -104,7 +104,13 @@ fn acquired_header(mode: Mode, rate: f32) -> usize {
         .iter()
         .map(|v| iq(v[0], v[1]))
         .collect();
-    let mut demod = Quadrants::new(mode, rate, 48000.0, 0.25);
+    let mut demod = Quadrants::new(
+        mode,
+        rate,
+        48000.0,
+        0.25,
+        twmodem::psk::coding::Code::ViterbiK7,
+    );
     let mut matches = 0;
     demod.process(&iq, |_, symbols| {
         let pairs: Vec<_> = symbols.iter().map(|s| (s.llr[0], s.llr[1])).collect();

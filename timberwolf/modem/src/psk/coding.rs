@@ -30,6 +30,14 @@ impl Code {
         }
     }
 
+    /// The symbols a preamble's pattern repeats over.
+    pub(super) fn qpsk_symbols_per_octet(self) -> f32 {
+        match self {
+            Self::None | Self::LdpcTc512 => 4.0,
+            Self::ViterbiK7 => 8.0,
+        }
+    }
+
     /// How many channel bits `encode` makes of `bits` data bits.
     pub(crate) fn coded_len(self, bits: usize) -> usize {
         match self {

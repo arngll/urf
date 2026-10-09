@@ -22,7 +22,7 @@ impl Psk {
         coding: coding::Code,
         framings: &[Framing],
     ) -> Self {
-        let demod = Quadrants::new(mode, symbol_rate, sample_rate, rrc_alpha);
+        let demod = Quadrants::new(mode, symbol_rate, sample_rate, rrc_alpha, coding);
         let paths = (0..demod.hypotheses())
             .map(|_| Path::each(&coding, mode, framings))
             .collect();

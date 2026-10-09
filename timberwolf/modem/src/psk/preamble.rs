@@ -46,10 +46,8 @@ use std::f32::consts::{PI, TAU};
 use crate::iq::Iq;
 
 use super::Mode;
+use super::coding::Code;
 use super::delay::Line;
-
-/// The symbols a preamble's pattern repeats over.
-const PERIOD_SYMBOLS: f32 = 4.0;
 
 /// The symbols the measurement sums over.
 const WINDOW_SYMBOLS: f32 = 16.0;
@@ -108,12 +106,12 @@ pub(super) struct Preamble {
 }
 
 impl Preamble {
-    pub(super) fn new(samples_per_symbol: f32, mode: Mode) -> Self {
+    pub(super) fn new(samples_per_symbol: f32, mode: Mode, code: Code) -> Self {
         let samples = |symbols: f32| (symbols * samples_per_symbol).round() as usize;
         Self {
             samples_per_symbol,
             mode,
-            samples: Line::new(samples(WINDOW_SYMBOLS + PERIOD_SYMBOLS)),
+            samples: Line::new(samples(WINDOW_SYMBOLS + code.qpsk_symbols_per_octet())),
             products: Line::new(samples(WINDOW_SYMBOLS)),
             sum: Iq::default(),
             magnitude: 0.0,
@@ -287,24 +285,33 @@ mod tests {
             coding: Code::None,
         };
         let bits = framing::preamble(framing, modulation, None);
-        measure_bits(&bits, mode, symbol_rate, offset_hz, phase, delay)
+        measure_bits(
+            &bits,
+            Code::None,
+            mode,
+            symbol_rate,
+            offset_hz,
+            phase,
+            delay,
+        )
     }
 
     fn measure_bits(
         bits: &[bool],
+        code: Code,
         mode: Mode,
         symbol_rate: f32,
         offset_hz: f32,
         phase: f32,
         delay: usize,
     ) -> (usize, Acquisition) {
-        let mut tx = Tx::new(symbol_rate, SAMPLE_RATE, 0.25, 65, Code::None).mode(mode);
+        let mut tx = Tx::new(symbol_rate, SAMPLE_RATE, 0.25, 65, code).mode(mode);
         let mut sent = tx.modulate(bits).to_vec();
         sent.extend_from_slice(tx.finish());
         let turn = TAU * offset_hz / SAMPLE_RATE;
         let mut rrc_i = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
         let mut rrc_q = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
-        let mut preamble = Preamble::new(SAMPLE_RATE / symbol_rate, mode);
+        let mut preamble = Preamble::new(SAMPLE_RATE / symbol_rate, mode, code);
         std::iter::repeat_n(Iq::default(), delay)
             .chain(
                 sent.into_iter()
@@ -362,7 +369,7 @@ mod tests {
         let bits: Vec<bool> = std::iter::repeat_n(0x55u8, 32)
             .flat_map(|octet| (0..8).rev().map(move |bit| (octet >> bit) & 1 != 0))
             .collect();
-        let (n, burst) = measure_bits(&bits, Mode::Qpsk, 1600.0, 25.0, 0.5, 0);
+        let (n, burst) = measure_bits(&bits, Code::None, Mode::Qpsk, 1600.0, 25.0, 0.5, 0);
         let turn = TAU * 25.0 / SAMPLE_RATE;
         let carrier = 0.5 + turn * (n - FILTER_DELAY) as f32;
         let error = burst.phase.expect("one repeated point has a phase") - carrier;
@@ -380,9 +387,9 @@ mod tests {
             rrc_alpha: 0.25,
             coding: Code::ViterbiK7,
         };
-        let bits = Code::ViterbiK7.encode(&framing::preamble(Framing::Hdlc, qpsk, None));
+        let bits = framing::preamble(Framing::Hdlc, qpsk, None);
         for mode in [Mode::Qpsk, Mode::Oqpsk] {
-            let (_, burst) = measure_bits(&bits, mode, 1600.0, 25.0, 0.5, 7);
+            let (_, burst) = measure_bits(&bits, Code::ViterbiK7, mode, 1600.0, 25.0, 0.5, 7);
             assert!(
                 (burst.frequency - TAU * 25.0 / SAMPLE_RATE).abs() < 1e-6,
                 "{mode:?}: {}",

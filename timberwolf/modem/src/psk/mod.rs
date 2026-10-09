@@ -166,6 +166,7 @@ pub struct OqpskDemodBuilder {
     ted_bw: Option<f32>,
     /// The timing detector, else the one the mode and rate choose.
     detector: Option<Detector>,
+    code: coding::Code,
 }
 
 impl OqpskDemodBuilder {
@@ -180,6 +181,7 @@ impl OqpskDemodBuilder {
             costas_bw: 0.04,
             ted_bw: None,
             detector: None,
+            code: coding::Code::None,
         }
     }
 
@@ -217,6 +219,11 @@ impl OqpskDemodBuilder {
         self
     }
 
+    pub fn code(mut self, code: coding::Code) -> Self {
+        self.code = code;
+        self
+    }
+
     /// Build the demodulator.
     pub fn build(self) -> OqpskDemod {
         let sps = self.sample_rate / self.symbol_rate;
@@ -236,7 +243,7 @@ impl OqpskDemodBuilder {
                 self.rrc_taps,
             ),
             costas: CostasLoop::new(self.mode.constellation(), self.costas_bw),
-            preamble: preamble::Preamble::new(sps, self.mode),
+            preamble: preamble::Preamble::new(sps, self.mode, self.code),
             ted: Timing::new(detector, sps, self.ted_bw),
             mode: self.mode,
             i_delay: delay::Delay::new(self.mode.delay(sps)),
@@ -767,7 +774,8 @@ mod acquisition {
                 sample * Iq::from_polar(1.0, phase.to_radians() + turn * n as f32)
             }))
             .collect();
-        let mut quadrants = quadrants::Quadrants::new(Mode::Oqpsk, symbol_rate, 48000.0, 0.25);
+        let mut quadrants =
+            quadrants::Quadrants::new(Mode::Oqpsk, symbol_rate, 48000.0, 0.25, coding::Code::None);
         let mut decoded = vec![Vec::new(); quadrants.hypotheses()];
         quadrants.process(&received, |hypothesis, soft| {
             decoded[hypothesis].extend(soft.iter().map(|symbol| symbol.bits));
@@ -856,7 +864,10 @@ mod acquisition {
             .enumerate()
             .map(|(n, sample)| sample * Iq::from_polar(1.0, 0.5 + turn * n as f32))
             .collect();
-        let mut demod = OqpskDemodBuilder::new(1600.0, 48000.0).mode(mode).build();
+        let mut demod = OqpskDemodBuilder::new(1600.0, 48000.0)
+            .mode(mode)
+            .code(coding::Code::ViterbiK7)
+            .build();
         demod.process(&received);
         demod.carrier_freq_offset() * 48000.0 / (2.0 * std::f32::consts::PI)
     }

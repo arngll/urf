@@ -208,7 +208,17 @@ and the demodulator sets the loops to the measurement:
   symbols a second.  The sum's magnitude against the sum of the
   products' magnitudes is near 1 only over such a stretch; once it has
   stayed above 0.9 for a whole window the burst is measured, once until
-  it falls below 0.5 again.
+  it falls below 0.5 again.  The K=7 code turns each data bit into a
+  symbol, so its flags repeat every eight symbols and the measurement
+  never fired on them; under it P is 8 symbols, the length of a coded
+  octet (`Code::qpsk_symbols_per_octet`), unambiguous within 100 Hz at
+  1600 symbols a second, and the receiver tells the demodulator its
+  code (timberwolf-z1r.54.9).  The coded 0xdd fill, repeating every
+  four, repeats every eight as well.  Uncoded and LDPC-coded patterns
+  keep P = 4: with P = 8 for every code, over seeds 1-200, uncoded
+  FX.25 lost 17 frames on O-QPSK 1600 (all at −6 dB) and 16 on QPSK
+  1600, and the channel gate counted three wrongly decoded uncoded IL2P
+  frames at −6 dB.
 - **Timing.**  Oerder and Meyr's estimator: the phase of |r(n)|²'s line
   at the symbol rate is the decision instants', whatever the carrier.
   On a four-symbol pattern that line is the product of the pattern's two
@@ -389,10 +399,18 @@ recovers 12794 frames against the decision-directed loop's 12156
 | IL2P LDPC | 1344 | 1350 |
 
 Forty cases are better and twenty worse, none below its bound.  The
-largest losses are K=7 HDLC 25 Hz off, at 0 dB 60 -> 43 frames (bound
+largest losses were K=7 HDLC 25 Hz off, at 0 dB 60 -> 43 frames (bound
 14), as with Gardner alone: K=7-coded flags repeat every eight symbols,
-so that preamble is not measured.  O-QPSK at 16000 symbols a second
-keeps the decision-directed loop.
+so that preamble was not measured, the Costas loop started the first
+keying at 0 Hz, and the first frame was lost at every SNR 25 Hz off (58 of 80
+at 18 dB timed by Gardner, 60 by decisions).  Measured over eight symbols
+(Preamble acquisition), the K=7 code's preamble tunes the carrier loop
+within it: over the channel gate at 20 seeds K=7 HDLC on O-QPSK 1600
+goes 1391 -> 1641 and K=7 FX.25 1462 -> 1647, every case 25 Hz off
+either side from 0 to 18 dB decoding 80 of 80; on QPSK 1600 K=7 HDLC
+1650 -> 1672 and K=7 FX.25 1655 -> 1671.  The total goes 52154 -> 52629, no case below
+its bound, the largest fall one frame (K=7 FX.25 at −6 dB on carrier).
+O-QPSK at 16000 symbols a second keeps the decision-directed loop.
 
 The previous Gardner detector did not acquire the configured coded-flag
 preamble at 16000 symbols/s. On the fixed waveform, its mean timing error

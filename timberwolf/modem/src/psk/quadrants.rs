@@ -2,6 +2,7 @@
 
 use super::{
     Mode, OqpskDemod, OqpskDemodBuilder,
+    coding::Code,
     constellation::{Constellation, SoftSymbol, demap},
 };
 use crate::iq::{Iq, iq};
@@ -17,13 +18,14 @@ pub struct Quadrants {
 }
 
 impl Quadrants {
-    pub fn new(mode: Mode, symbol_rate: f32, sample_rate: f32, rrc_alpha: f32) -> Self {
+    pub fn new(mode: Mode, symbol_rate: f32, sample_rate: f32, rrc_alpha: f32, code: Code) -> Self {
         Self {
             demods: (0..mode.constellation().order())
                 .map(|_| {
                     OqpskDemodBuilder::new(symbol_rate, sample_rate)
                         .mode(mode)
                         .rrc_alpha(rrc_alpha)
+                        .code(code)
                         .build()
                 })
                 .collect(),
@@ -136,11 +138,11 @@ mod tests {
     #[test]
     fn o_qpsk_adds_a_re_paired_hypothesis_to_each_quadrant() {
         assert_eq!(
-            Quadrants::new(Mode::Qpsk, 1600.0, 48000.0, 0.25).hypotheses(),
+            Quadrants::new(Mode::Qpsk, 1600.0, 48000.0, 0.25, Code::None).hypotheses(),
             4
         );
         assert_eq!(
-            Quadrants::new(Mode::Oqpsk, 1600.0, 48000.0, 0.25).hypotheses(),
+            Quadrants::new(Mode::Oqpsk, 1600.0, 48000.0, 0.25, Code::None).hypotheses(),
             8
         );
     }
