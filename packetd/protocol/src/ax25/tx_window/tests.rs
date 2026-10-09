@@ -515,6 +515,26 @@ fn an_iframe_leaves_a_poll_answer_queued() {
     );
 }
 
+fn make_enquiry(nr: u8) -> Frame {
+    Frame::command_s(
+        test_id("NJ7P"),
+        test_id("N7LEM"),
+        SupervisoryKind::Rr,
+        seq(nr),
+        Poll::Poll,
+    )
+}
+
+#[test]
+fn an_enquiry_stays_queued_behind_an_rr_a_rej_or_an_iframe() {
+    for later in [make_rr(1), make_rej(1), make_iframe(0, 1)] {
+        let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
+        tw.push(make_enquiry(1));
+        tw.push(later.clone());
+        assert_eq!(tw.take_frames(), std::vec![make_enquiry(1), later]);
+    }
+}
+
 /// A window holds only what waits to go out.
 #[test]
 fn a_window_holds_only_what_waits() {

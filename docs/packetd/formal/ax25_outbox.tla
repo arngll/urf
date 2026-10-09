@@ -88,10 +88,11 @@ vars == <<vs, va, vr, pending_count, window_size,
 \* An outbox entry.  Only an I-frame has an N(S); the others carry
 \* NoNs so that the record shape is uniform without adding states.
 NoNs == -1
-Entry(t, nr) == [type |-> t, nr |-> nr, ns |-> NoNs, fin |-> FALSE]
-IEntry(ns_val, nr) == [type |-> "I", nr |-> nr, ns |-> ns_val, fin |-> FALSE]
+Entry(t, nr) == [type |-> t, nr |-> nr, ns |-> NoNs, fin |-> FALSE, poll |-> FALSE]
+IEntry(ns_val, nr) == [type |-> "I", nr |-> nr, ns |-> ns_val, fin |-> FALSE, poll |-> FALSE]
 \* An RR response with F set answers a poll.
-FinalRR(nr) == [type |-> "RR", nr |-> nr, ns |-> NoNs, fin |-> TRUE]
+FinalRR(nr) == [type |-> "RR", nr |-> nr, ns |-> NoNs, fin |-> TRUE, poll |-> FALSE]
+Enquiry(nr) == [type |-> "RR", nr |-> nr, ns |-> NoNs, fin |-> FALSE, poll |-> TRUE]
 
 \* Filter: keep entries NOT matching a predicate.
 FilterOut(seq, pred(_)) == SelectSeq(seq, LAMBDA e : ~pred(e))
@@ -99,7 +100,7 @@ FilterOut(seq, pred(_)) == SelectSeq(seq, LAMBDA e : ~pred(e))
 \* Predicate: entry is an RR that answers no poll.  An RR with F set
 \* answers one, and no later RR, REJ or I-frame supersedes it
 \* (is_plain_rr, tx_window.rs; ukza-831.96.40).
-IsPlainRR(e) == e.type = "RR" /\ ~e.fin
+IsPlainRR(e) == e.type = "RR" /\ ~e.fin /\ ~e.poll
 
 \* How far an N(R) lags the receive state.  Every N(R) in the outbox
 \* was V(R) when it was pushed, so this orders them without the
@@ -134,6 +135,10 @@ PushRR(ob, nr) ==
 PushFinalRR(ob, nr) ==
     LET filtered == FilterOut(ob, LAMBDA e : IsPlainRR(e))
     IN Append(filtered, FinalRR(nr))
+
+PushEnquiry(ob, nr) ==
+    LET filtered == FilterOut(ob, LAMBDA e : IsPlainRR(e))
+    IN Append(filtered, Enquiry(nr))
 
 PushREJ(ob, nr) ==
     \* REJ supersedes any queued RR but a poll answer.
@@ -266,6 +271,17 @@ AnswerPoll ==
     /\ answer_owed' = TRUE
     /\ Quiet
 
+Enquire ==
+    /\ ~mastered
+    /\ total_events < MaxFrames
+    /\ Len(outbox) < MaxOutbox
+    /\ \A i \in 1..Len(outbox) : ~outbox[i].poll
+    /\ outbox' = PushEnquiry(outbox, vr)
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<vs, va, vr, pending_count, window_size, told, mastered, transmitted, peer_busy,
+                   answer_owed>>
+    /\ Quiet
+
 \* A DAMA master's first frame on the link: from then on it holds what
 \* it would send until a turn (mastered, link.rs).
 MasterSpeaks ==
@@ -337,6 +353,7 @@ Next ==
     \/ ProduceRNR
     \/ ProduceRR
     \/ AnswerPoll
+    \/ Enquire
     \/ MasterSpeaks
     \/ Turn
     \/ DrainOutbox
@@ -363,6 +380,7 @@ TypeOK ==
         /\ outbox[i].ns \in {NoNs} \cup 0..(Modulus - 1)
         /\ (outbox[i].type = "I") <=> (outbox[i].ns # NoNs)
         /\ outbox[i].fin => outbox[i].type = "RR"
+        /\ outbox[i].poll => outbox[i].type = "RR" /\ ~outbox[i].fin
 
 \* Send window bounded.
 SendWindowBounded ==
@@ -391,8 +409,7 @@ AtMostOneRR ==
 \* the suppression: it answers a poll, which no I-frame does.
 NoStaleRR ==
     \A i, j \in 1..Len(outbox) :
-        /\ outbox[i].type = "RR"
-        /\ ~outbox[i].fin
+        /\ IsPlainRR(outbox[i])
         /\ outbox[j].type = "I"
         => LagsVr(outbox[i].nr) <= LagsVr(outbox[j].nr)
 
@@ -430,6 +447,11 @@ RnrCount(ob) == Cardinality({i \in 1..Len(ob) : ob[i].type = "RNR"})
 \* one out of the outbox (ukza-831.96).
 RnrSurvives ==
     [][RnrCount(outbox') < RnrCount(outbox) => transmitted' > transmitted]_vars
+
+PollCount(ob) == Cardinality({i \in 1..Len(ob) : ob[i].poll})
+
+EnquirySurvives ==
+    [][PollCount(outbox') < PollCount(outbox) => transmitted' > transmitted]_vars
 
 SafetyInvariant ==
     /\ TypeOK
