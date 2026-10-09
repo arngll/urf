@@ -70,6 +70,12 @@ mod tests {
     }
 
     #[test]
+    fn an_address_is_its_local_part_at_its_domain() {
+        let address = address("John.Doe@Example.COM");
+        assert_eq!((address.local(), address.domain()), ("John.Doe", "Example.COM"));
+    }
+
+    #[test]
     fn the_domain_answers_to_any_case_and_the_local_part_does_not() {
         assert_eq!(address("a@EXAMPLE.com"), address("a@example.COM"));
         assert_ne!(address("A@x"), address("a@x"));

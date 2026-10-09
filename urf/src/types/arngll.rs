@@ -111,6 +111,20 @@ mod tests {
     }
 
     #[test]
+    fn debug_names_the_type_round_the_address() {
+        assert_eq!(format!("{:?}", Address::parse("n7lem/1").unwrap()), "Address(\"N7LEM/1\")");
+    }
+
+    #[test]
+    fn addresses_order_as_their_text_does() {
+        let n7lem = Address::parse("N7LEM").unwrap();
+        let vk2dot = Address::parse("VK2DOT-7").unwrap();
+        assert_eq!(n7lem.partial_cmp(&vk2dot), Some(std::cmp::Ordering::Less));
+        assert_eq!(vk2dot.partial_cmp(&n7lem), Some(std::cmp::Ordering::Greater));
+        assert_eq!(n7lem.partial_cmp(&n7lem), Some(std::cmp::Ordering::Equal));
+    }
+
+    #[test]
     fn an_empty_address_is_refused() {
         assert_eq!(Address::parse(""), Err(Error::Empty));
     }

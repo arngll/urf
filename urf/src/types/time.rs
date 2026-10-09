@@ -59,4 +59,9 @@ mod tests {
         let clock = Clock::fixed(at);
         assert_eq!((clock.now(), clock.clone().now()), (at, at));
     }
+
+    #[test]
+    fn a_clock_debugs_as_its_name() {
+        assert_eq!(format!("{:?}", Clock::fixed(Timestamp::UNIX_EPOCH)), "Clock");
+    }
 }

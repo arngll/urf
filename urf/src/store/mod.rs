@@ -23,3 +23,30 @@ pub fn db_path(config: &station::Config, name: &str) -> Result<std::path::PathBu
     std::fs::create_dir_all(dir)?;
     Ok(dir.join(name))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::config::StationConfig;
+
+    fn keeping(storage: &std::path::Path) -> station::Config {
+        let mut config =
+            station::Config::new(StationConfig::new(station::Id::parse("N7LEM").unwrap()));
+        config.storage.sqlite_data_dir = storage.to_owned();
+        config
+    }
+
+    #[test]
+    fn a_store_lives_in_the_storage_directory_which_is_made_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = dir.path().join("data");
+        assert_eq!(db_path(&keeping(&storage), "mail.db").unwrap(), storage.join("mail.db"));
+        assert!(storage.is_dir());
+    }
+
+    #[test]
+    fn a_station_that_keeps_nothing_keeps_its_stores_in_memory() {
+        let path = db_path(&keeping(std::path::Path::new(":memory:")), "mail.db").unwrap();
+        assert_eq!(path, std::path::PathBuf::from(":memory:"));
+    }
+}

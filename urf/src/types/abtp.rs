@@ -89,6 +89,12 @@ mod tests {
     }
 
     #[test]
+    fn a_key_is_its_bytes() {
+        let bytes: [u8; 32] = std::array::from_fn(|i| i as u8);
+        assert_eq!(Key::from(bytes).as_bytes(), &bytes);
+    }
+
+    #[test]
     fn a_password_is_not_empty() {
         assert_eq!(Password::new(""), Err(EmptyPassword));
         assert_eq!(Password::new("s3cret").unwrap().as_str(), "s3cret");

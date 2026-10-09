@@ -198,6 +198,11 @@ mod tests {
     }
 
     #[test]
+    fn port_names_join_as_their_text() {
+        assert_eq!([Name::from("vhf"), Name::from("hf")].join(", "), "vhf, hf");
+    }
+
+    #[test]
     fn new_zero_is_none() {
         assert!(Num::new(0).is_none());
     }
