@@ -184,3 +184,63 @@ fn a_seed_argument_is_reported_and_leaves_clean_cases_alone() {
     assert_eq!(unturned(&seeded), unturned(&unseeded));
     assert_eq!(unturned(&seeded).as_object().unwrap().len(), 43);
 }
+
+fn channel(args: &[&str]) -> Result<Value, String> {
+    let output = Command::new(env!("CARGO_BIN_EXE_channel"))
+        .args(args)
+        .output()
+        .unwrap();
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+    }
+    Ok(serde_json::from_slice(&output.stdout).unwrap())
+}
+
+#[test]
+fn every_phase_turns_every_iq_case_and_only_those() {
+    let plain = channel(&["--matrix"]).unwrap();
+    let turned = channel(&["--every-phase", "--matrix"]).unwrap();
+    let plain = plain["cases"].as_object().unwrap();
+    let turned = turned["cases"].as_object().unwrap();
+    assert_eq!(
+        plain.keys().collect::<Vec<_>>(),
+        turned.keys().collect::<Vec<_>>()
+    );
+    for (name, case) in turned {
+        let iq = !["afsk1200", "g3ruh9600"].contains(&case["modem"].as_str().unwrap());
+        assert_eq!(case["phase"], iq, "{name}");
+        let mut unturned = case.clone();
+        unturned["phase"] = plain[name]["phase"].clone();
+        assert_eq!(unturned, plain[name], "{name}");
+    }
+}
+
+#[test]
+fn a_replayed_recording_measures_as_the_channel_it_recorded() {
+    let dir = std::env::temp_dir().join(format!("channel-record-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let dir_arg = dir.to_str().unwrap();
+    let args = ["--every-phase", "--seed", "7", "--measure-clean"];
+    let direct = channel(&args).unwrap();
+    let recorded = channel(&[&args[..], &["--record", dir_arg]].concat()).unwrap();
+    let replayed = channel(&[&args[..], &["--replay", dir_arg]].concat()).unwrap();
+    assert_eq!(replayed, direct);
+    let mut undecoded = direct.clone();
+    for case in undecoded["cases"].as_object_mut().unwrap().values_mut() {
+        case.as_object_mut().unwrap().remove("decoded");
+    }
+    assert_eq!(recorded, undecoded);
+    let iq = std::fs::metadata(dir.join("qpsk1600/none/il2p/phase/clean.iq")).unwrap();
+    let real = std::fs::metadata(dir.join("afsk1200/none/hdlc/clean.f32")).unwrap();
+    assert_eq!(iq.len() % 8, 0);
+    assert_eq!(real.len() % 4, 0);
+    assert!(iq.len() > 0 && real.len() > 0);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_replay_without_its_recording_fails() {
+    let dir = std::env::temp_dir().join(format!("channel-none-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(channel(&["--measure-clean", "--replay", dir.to_str().unwrap()]).is_err());
+}
