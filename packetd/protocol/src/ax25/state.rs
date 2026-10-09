@@ -1190,14 +1190,22 @@ impl Connected {
     // Flow control transitions.
     // ---------------------------------------------------------------
 
-    /// Transition to RxBusy: our receiver is full, send RNR.  RNR
-    /// names N(R), so nothing is owed after it.
-    fn enter_rx_busy(&mut self, ctx: &LinkContext) {
+    /// Transition to RxBusy: our receiver is full, and the RNR that
+    /// says so is owed, which T2 sends.
+    fn enter_rx_busy(&mut self, ctx: &LinkContext) -> WindowEffects {
         self.flow.insert(Busy::RX);
-        self.windows
-            .tx
-            .push(response_s(ctx, SupervisoryKind::Rnr, self.windows.rx.vr()));
-        self.conditions.ack_pending = false;
+        self.conditions.ack_pending = true;
+        WindowEffects {
+            timers: Timers::start(TimerId::T2, ctx.params.resp_delay),
+            ..WindowEffects::NONE
+        }
+    }
+
+    fn refuse(&mut self, ctx: &LinkContext) -> WindowEffects {
+        if self.flow.contains(Busy::RX) {
+            return WindowEffects::NONE;
+        }
+        self.enter_rx_busy(ctx)
     }
 
     /// Transition: peer sent RNR — we cannot transmit.
@@ -1326,7 +1334,7 @@ impl Connected {
             self.windows.tx.push(Frame::response_s(
                 ctx.remote_id,
                 ctx.local_id,
-                SupervisoryKind::Rr,
+                self.receiver(),
                 self.windows.rx.vr(),
                 Final::NotFinal,
             ));
@@ -1472,19 +1480,22 @@ impl Connected {
     /// response with F set at V(R).  It says what any owed
     /// acknowledgment would have, so none is owed.
     fn answer_poll(&mut self, ctx: &LinkContext) {
-        let kind = if self.flow.contains(Busy::RX) {
-            SupervisoryKind::Rnr
-        } else {
-            SupervisoryKind::Rr
-        };
         self.conditions.ack_pending = false;
         self.windows.tx.push(Frame::response_s(
             ctx.remote_id,
             ctx.local_id,
-            kind,
+            self.receiver(),
             self.windows.rx.vr(),
             Final::Final,
         ));
+    }
+
+    fn receiver(&self) -> SupervisoryKind {
+        if self.flow.contains(Busy::RX) {
+            SupervisoryKind::Rnr
+        } else {
+            SupervisoryKind::Rr
+        }
     }
 
     /// The peer is busy: nothing more goes until it says otherwise, and
@@ -1634,8 +1645,7 @@ impl Connected {
         // past the window edge is ambiguous (the modulus-distance
         // boundary overlaps the window boundary).
         if self.windows.rx.is_full() {
-            self.enter_rx_busy(ctx);
-            return WindowEffects::NONE;
+            return self.refuse(ctx);
         }
 
         // A frame ahead by a is told from one behind by b only while
@@ -1718,8 +1728,7 @@ impl Connected {
         // Nowhere to put another: that is what RNR says, and it is
         // how a session that has stopped reading stops the peer.
         if self.windows.rx.is_full() {
-            self.enter_rx_busy(ctx);
-            return WindowEffects::NONE;
+            self.flow.insert(Busy::RX);
         }
 
         WindowEffects {

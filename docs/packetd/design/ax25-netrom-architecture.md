@@ -3200,7 +3200,20 @@ After processing N(R) to acknowledge outgoing frames:
    exception it set held back the REJ for the next real loss
    (ukza-831.96.79).  A copy of a frame buffered past V(R) is out of
    sequence, and is rejected as such.
-2. **N(S) above window or window full** — cannot accept.  Send RNR.
+2. **Window full** — cannot accept.  One RNR per busy episode, as
+   LinBPQ and Linux send it and AX.25 2.2 §6.4.2.2 has a busy TNC
+   ignore I frames "without reporting this condition, other than
+   repeating the indication of the busy condition": the frame that
+   fills the window, or the first refused while the receiver is not
+   yet marked busy, sets `Busy::RX` and owes the peer its
+   acknowledgment, which T2 sends as RNR rather than RR; a frame with
+   P set has it at once, as the RNR with F set that answers the poll.
+   Frames refused while busy are dropped without a word, and each
+   P=1 among them draws one RNR F=1 (SDL C4.4c, C4.5d).  An RNR for
+   every refused frame, which the link sent before, cost up to k
+   frames of airtime per burst and two RNRs for a frame with P set
+   (ukza-831.96.82).  If the one RNR is lost, the peer sends on until
+   its own T1 asks.
 2a. **N(S) in the ambiguous band** — a legitimate frame is at most
    k − 1 ahead of V(R) and a stale copy at most k behind, so once k
    passes half the modulus the distances `[M − k, k)` ahead of V(R)
@@ -3418,7 +3431,8 @@ which hears a reset after what the old link gave it.
 
 #### Flow control
 
-- **Window full** → `own_busy = true`, send RNR to peer.
+- **Window full** → `own_busy = true`, and T2 sends one RNR to the
+  peer (or the answer to its poll is RNR F=1).
 - **Session drains, space opens** → `own_busy = false`, send RR to
   resume flow.
 
