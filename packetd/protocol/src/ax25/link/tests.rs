@@ -291,6 +291,33 @@ fn a_copy_of_the_xids_dm_does_not_bring_the_link_up_at_mod_8() {
     assert_eq!(ctx.params.modulus(), Modulus::Mod128);
 }
 
+#[test]
+fn a_call_hung_up_while_its_refused_sabme_waits_out_t1_ends_confirmed() {
+    let mut ctx = test_ctx();
+    let link = trying_sabme(&mut ctx);
+    let (link, _) = link.handle(
+        &mut ctx,
+        Event::FrameReceived(inbound_response(UnnumberedKind::Dm, Final::Final)),
+    );
+    let (link, effects) = link.handle(&mut ctx, Event::DisconnectRequest);
+    assert_eq!(
+        (link.to_string(), effects),
+        ("SabmeRefused".to_string(), Effects::EMPTY)
+    );
+    let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
+    assert_eq!(
+        (link.to_string(), effects),
+        (
+            "Disconnected".to_string(),
+            Effects {
+                timers: Timers::stop(TimerId::T1),
+                indications: vec![Indication::DisconnectConfirm],
+                ..Effects::EMPTY
+            }
+        )
+    );
+}
+
 /// A SABME the XID response settled is refused by a DM, as before: the
 /// peer said it takes one, so the DM refuses the call.
 #[test]
@@ -4180,6 +4207,22 @@ fn a_link_settling_takes_nothing_the_air_brings_and_then_has_no_link() {
         );
         link = next;
     }
+    let (link, effects) = link.handle(&mut ctx, Event::LifetimeExpired);
+    assert_eq!(
+        (link.to_string(), effects),
+        ("Disconnected".to_string(), Effects::EMPTY)
+    );
+}
+
+#[test]
+fn a_call_held_while_settling_and_then_hung_up_is_never_placed() {
+    let (link, mut ctx, _) = refused_with_a_lifetime(Duration::from_millis(450));
+    let (link, _) = link.handle(&mut ctx, Event::ConnectRequest);
+    let (link, effects) = link.handle(&mut ctx, Event::DisconnectRequest);
+    assert_eq!(
+        (link.to_string(), effects),
+        ("Settling".to_string(), Effects::EMPTY)
+    );
     let (link, effects) = link.handle(&mut ctx, Event::LifetimeExpired);
     assert_eq!(
         (link.to_string(), effects),

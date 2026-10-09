@@ -3162,6 +3162,27 @@ fn a_poll_that_clears_a_final_rnr_in_recovery_is_answered_before_the_rest_goes_a
 }
 
 #[test]
+fn an_rr_that_clears_a_final_rnr_and_acknowledges_everything_sends_nothing_again() {
+    let ctx = test_ctx();
+    let mut tr = busy_after_final_rnr(&ctx);
+    let effects = tr.on_s_frame(&ctx, &peers_s(&ctx, SupervisoryKind::Rr, 3));
+    assert_eq!(effects.timers, Timers::NONE);
+    assert_eq!(tr.inner.take_frames(), vec![]);
+    assert_eq!((tr.inner.va().value(), tr.inner.vs().value()), (3, 3));
+}
+
+#[test]
+fn a_rej_that_clears_a_final_rnr_in_recovery_sends_the_rest_once() {
+    let ctx = test_ctx();
+    let mut tr = busy_after_final_rnr(&ctx);
+    let _ = tr.on_s_frame(&ctx, &peers_s(&ctx, SupervisoryKind::Rej, 1));
+    assert_eq!(
+        sent_again(&tr.inner.take_frames()),
+        vec![(1, &b"two"[..]), (2, &b"three"[..])]
+    );
+}
+
+#[test]
 fn an_rr_that_clears_an_rnr_without_f_in_recovery_sends_nothing_again() {
     let ctx = test_ctx();
     let mut tr = recovering_with_three_out(&ctx, 1);
