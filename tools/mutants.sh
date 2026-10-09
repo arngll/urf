@@ -83,10 +83,12 @@ for crate in $crates; do
   cargo mutants -p "$crate" --jobs "${MUTANTS_JOBS:-8}" --output "$out" --gitignore true \
     --exclude '**/proofs.rs' "$@" >"$out/log" 2>&1
   status=$?
+  for outcome in caught missed timeout; do names "$out" "$outcome" >"$out/$outcome.json"; done
   jq -nc --arg crate "$crate" --argjson status "$status" \
-    --argjson caught "$(names "$out" caught)" --argjson missed "$(names "$out" missed)" \
-    --argjson timeout "$(names "$out" timeout)" \
-    '{crate: $crate, status: $status, caught: $caught, missed: $missed, timeout: $timeout}'
+    --slurpfile caught "$out/caught.json" --slurpfile missed "$out/missed.json" \
+    --slurpfile timeout "$out/timeout.json" \
+    '{crate: $crate, status: $status, caught: $caught[0], missed: $missed[0],
+      timeout: $timeout[0]}'
 done >"$scratch/runs"
 
 if [ "$mode" = --rebaseline ]; then
