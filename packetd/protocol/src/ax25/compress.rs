@@ -117,7 +117,7 @@ pub enum DecompressResult {
     /// Normal frame — deliver the data as-is.
     Data(Bytes),
     /// Compressed batch complete — deliver the decompressed data.
-    Decompressed(Bytes),
+    Decompressed(Pid, Bytes),
     /// Intermediate compressed fragment accumulated — no data to deliver yet.
     Accumulating,
     /// What the peer sent could not be read and is lost; the link
@@ -162,19 +162,23 @@ impl CompressSession {
     ///
     /// Returns `(pid, payload)` — the caller passes these to
     /// `on_data_request` or `tx_window.send`.
-    pub fn compress_outbound(&self, data: &[u8]) -> (Pid, Bytes) {
-        if !self.enabled {
-            return (Pid::NoLayer3, Bytes::copy_from_slice(data));
+    pub fn compress_outbound(&self, pid: Pid, data: Bytes) -> (Pid, Bytes) {
+        if !self.compresses(pid) {
+            return (pid, data);
         }
         // Prepend original PID byte before compressing.
-        let mut plaintext = vec![Pid::NoLayer3.to_byte()];
-        plaintext.extend_from_slice(data);
+        let mut plaintext = vec![pid.to_byte()];
+        plaintext.extend_from_slice(&data);
         match compress(&plaintext) {
             Some(compressed) if compressed.len() <= self.max_info_len as usize => {
                 (Pid::CompressedFinal, Bytes::from(compressed))
             }
-            _ => (Pid::NoLayer3, Bytes::copy_from_slice(data)),
+            _ => (pid, data),
         }
+    }
+
+    fn compresses(&self, pid: Pid) -> bool {
+        self.enabled && pid == Pid::NoLayer3
     }
 
     /// RX: process a frame delivered by `take_rx_data`.
@@ -206,7 +210,8 @@ impl CompressSession {
                     }
                     Ok(decompressed) => {
                         // First byte is original PID — strip it.
-                        DecompressResult::Decompressed(Bytes::from(decompressed).slice(1..))
+                        let pid = Pid::from_byte(decompressed[0]);
+                        DecompressResult::Decompressed(pid, Bytes::from(decompressed).slice(1..))
                     }
                     Err(e) => DecompressResult::Error(e),
                 }

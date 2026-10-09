@@ -675,7 +675,7 @@ impl LinkThread {
         // Compressed if agreed, then cut to the I-field: segments at
         // v2.2, plain pieces at v2.0, which has no segmenter.
         let (pid, data) = if self.ctx.compression() {
-            self.compression.compress_outbound(&data)
+            self.compression.compress_outbound(pid, data)
         } else {
             (pid, data)
         };
@@ -1019,7 +1019,7 @@ impl LinkThread {
     ) -> Option<(Pid, Bytes)> {
         match self.compression.decompress_inbound(pid, data) {
             DecompressResult::Data(data) => Some((pid, data)),
-            DecompressResult::Decompressed(data) => Some((Pid::NoLayer3, data)),
+            DecompressResult::Decompressed(pid, data) => Some((pid, data)),
             DecompressResult::Accumulating => None,
             DecompressResult::Error(e) => {
                 self.lose(loss_of(&e), &e, slot);

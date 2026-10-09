@@ -1229,7 +1229,11 @@ MUST NOT exceed the negotiated window size in frame count — the
 receiver cannot peek ahead without deadlocking V(R).
 
 If the compressed output is not smaller: send uncompressed with
-the original PID (0xF0).
+the original PID (0xF0).  A write under any other PID goes out as
+it came, under that PID, on a link that agreed compression or not
+(`CompressSession::compress_outbound`, ukza-831.96.95), as LinBPQ
+compresses only `PID == 240` (L2Code.c, the `AllowCompress` test
+before `L2Compressit`).
 
 Each compressed batch is independent — no persistent zlib dictionary
 across batches.
@@ -1245,7 +1249,9 @@ frames in order:
    advances), continue pulling.
 2. PID 0xF1: append to `decompress_buf`, decompress.  First byte
    of decompressed output is the original PID.  Deliver decompressed
-   data.  Clear `decompress_buf`.
+   data under that PID, so a batch carrying NET/ROM reaches the
+   router's tap as LinBPQ's `RX_Q` would hand it on.  Clear
+   `decompress_buf`.
 3. Any other PID with empty `decompress_buf`: deliver normally
    (current behavior).
 
