@@ -27,7 +27,7 @@ impl LinkThread {
     /// How much the session has handed us that the transmit window has
     /// not taken yet.
     pub(crate) fn held_for_transmit(&self) -> usize {
-        self.queued.held.len()
+        self.queued.unsent()
     }
 
     /// The port this link is associated with.
@@ -85,7 +85,7 @@ impl LinkThread {
             self.drain_to_session();
             self.offer_held();
             self.disconnect_if_sent();
-            if !self.queued.held.is_empty() || self.queued.disconnect_when_sent {
+            if !self.queued.is_empty() || self.queued.disconnect_when_sent {
                 return;
             }
             match rx.try_recv() {
@@ -1326,7 +1326,7 @@ fn a_write_during_recovery_goes_out_while_the_window_is_open() {
         .unwrap();
     lt.process_requests();
     assert_eq!(i_frame_info(&port_rx), b"x");
-    assert!(lt.queued.held.is_empty());
+    assert!(lt.queued.is_empty());
 }
 
 // --- Segmentation and compression, above the window ---

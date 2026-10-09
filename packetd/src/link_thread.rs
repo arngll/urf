@@ -5,6 +5,7 @@
 //! drives the link state machine, timer store, and transmit path.
 
 use std::collections::VecDeque;
+use std::num::NonZeroU16;
 use std::time::{Duration, Instant};
 
 use tracing::{debug, info, trace, warn};
@@ -12,7 +13,7 @@ use tracing::{debug, info, trace, warn};
 use bytes::Bytes;
 use protocol::ax25::compress::{self, CompressSession, DecompressResult};
 use protocol::ax25::link::{Event, Link};
-use protocol::ax25::segment::{ReassembleResult, SegmentSession};
+use protocol::ax25::segment::{self, ReassembleResult, SegmentSession};
 use protocol::ax25::state::{
     Disconnected, Effects, ErrorCode, Fatal, Indication, LinkContext, RoundTrip, TimerId,
 };
@@ -113,11 +114,10 @@ struct Timing {
 
 /// What the session wrote, waiting for the transmit window.
 struct Queued {
-    /// What the session wrote, compressed and segmented as the link
-    /// agreed, waiting for the transmit window: the window takes one
-    /// piece at a time and refuses the rest until the peer
-    /// acknowledges.  The session was told we have it.
-    held: VecDeque<(Pid, Bytes)>,
+    /// What the session wrote, waiting for the transmit window: the
+    /// window takes one piece at a time and refuses the rest until the
+    /// peer acknowledges.  The session was told we have it.
+    held: Option<Held>,
     /// The piece the state machine handed back, because the transmit
     /// window is full or the peer is busy.  `offer_held` puts it at
     /// the front of `held` and stops offering.
@@ -126,6 +126,63 @@ struct Queued {
     /// yet taken everything the session wrote.  DISC waits for it:
     /// see `owed_to_the_peer`.
     disconnect_when_sent: bool,
+}
+
+struct Held {
+    written: Option<Written>,
+    pieces: VecDeque<(Pid, Bytes)>,
+}
+
+struct Written {
+    pid: Pid,
+    data: Bytes,
+    paclen: Option<NonZeroU16>,
+}
+
+impl Held {
+    fn whole(written: Written) -> Self {
+        Self {
+            written: Some(written),
+            pieces: VecDeque::new(),
+        }
+    }
+}
+
+impl Queued {
+    fn is_empty(&self) -> bool {
+        self.held.is_none()
+    }
+
+    fn unsent(&self) -> usize {
+        self.held.as_ref().map_or(0, |held| {
+            held.pieces.len().max(usize::from(held.written.is_some()))
+        })
+    }
+
+    fn took_one(&mut self) {
+        self.held = self
+            .held
+            .take()
+            .filter(|held| !held.pieces.is_empty())
+            .map(|held| Held {
+                written: None,
+                ..held
+            });
+    }
+
+    fn put_back(&mut self, piece: (Pid, Bytes)) {
+        if let Some(held) = &mut self.held {
+            held.pieces.push_front(piece);
+        }
+    }
+
+    fn for_a_new_link(&mut self) {
+        self.held = self
+            .held
+            .take()
+            .and_then(|held| held.written)
+            .map(Held::whole);
+    }
 }
 
 /// What was heard but could not be delivered yet.  The drain stops
@@ -193,7 +250,7 @@ impl LinkThread {
             session: None,
             owners: [None, None],
             queued: Queued {
-                held: VecDeque::new(),
+                held: None,
                 refused: None,
                 disconnect_when_sent: false,
             },
@@ -379,7 +436,7 @@ impl LinkThread {
         // thing it had to say.
         let never = crossbeam_channel::never();
         let session_rx = match &self.session {
-            Some(attached) if self.queued.held.is_empty() && !self.queued.disconnect_when_sent => {
+            Some(attached) if self.queued.is_empty() && !self.queued.disconnect_when_sent => {
                 attached.requests()
             }
             _ => &never,
@@ -589,29 +646,34 @@ impl LinkThread {
     /// Do what the session asked.
     fn handle_request(&mut self, request: session::Request) {
         match request {
-            session::Request::Data {
-                pid,
-                data,
-                paclen: None,
-            } => self.hold(pid, data),
-            session::Request::Data {
-                pid,
-                data,
-                paclen: Some(paclen),
-            } => {
-                for piece in data.chunks(usize::from(paclen.get())) {
-                    self.hold(pid, data.slice_ref(piece));
-                }
+            session::Request::Data { pid, data, paclen } => {
+                // Accepted here and answered for later: the session is
+                // entitled to assume we keep what we take.
+                self.queued.held = Some(Held::whole(Written { pid, data, paclen }));
             }
             session::Request::Disconnect => self.hang_up(),
         }
     }
 
-    fn hold(&mut self, pid: Pid, data: Bytes) {
-        // Accepted here and answered for later: the session is
-        // entitled to assume we keep what we take.  Compressed
-        // if agreed, then cut to the I-field: segments at v2.2,
-        // plain pieces at v2.0, which has no segmenter.
+    fn cut(&self, written: &Written) -> Result<VecDeque<(Pid, Bytes)>, segment::Error> {
+        let units = match written.paclen {
+            Some(paclen) => written
+                .data
+                .chunks(usize::from(paclen.get()))
+                .map(|unit| written.data.slice_ref(unit))
+                .collect(),
+            None => vec![written.data.clone()],
+        };
+        let mut pieces = VecDeque::new();
+        for unit in units {
+            pieces.extend(self.cut_unit(written.pid, unit)?);
+        }
+        Ok(pieces)
+    }
+
+    fn cut_unit(&self, pid: Pid, data: Bytes) -> Result<Vec<(Pid, Bytes)>, segment::Error> {
+        // Compressed if agreed, then cut to the I-field: segments at
+        // v2.2, plain pieces at v2.0, which has no segmenter.
         let (pid, data) = if self.ctx.compression() {
             self.compression.compress_outbound(&data)
         } else {
@@ -619,18 +681,32 @@ impl LinkThread {
         };
         let max = self.ctx.max_info_len();
         match self.ctx.modulus() {
-            Modulus::Mod128 => match self.segments.segment_outbound(pid, &data, max) {
-                Ok(pieces) => self.queued.held.extend(pieces),
-                Err(e) => warn!(
-                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                    error = %e, len = data.len(), "a write the segmenter cannot cut is dropped"
-                ),
-            },
-            Modulus::Mod8 => self.queued.held.extend(
-                data.chunks(usize::from(max))
-                    .map(|piece| (pid, Bytes::copy_from_slice(piece))),
-            ),
+            Modulus::Mod128 => self.segments.segment_outbound(pid, &data, max),
+            Modulus::Mod8 => Ok(data
+                .chunks(usize::from(max))
+                .map(|piece| (pid, data.slice_ref(piece)))
+                .collect()),
         }
+    }
+
+    fn next_piece(&mut self) -> Option<(Pid, Bytes)> {
+        let mut held = self.queued.held.take()?;
+        if held.pieces.is_empty() {
+            let written = held.written.as_ref()?;
+            match self.cut(written) {
+                Ok(pieces) => held.pieces = pieces,
+                Err(e) => {
+                    warn!(
+                        port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                        error = %e, len = written.data.len(), "a write the segmenter cannot cut is dropped"
+                    );
+                    return None;
+                }
+            }
+        }
+        let piece = held.pieces.pop_front();
+        self.queued.held = piece.is_some().then_some(held);
+        piece
     }
 
     /// The session asked for the link to come down.  A session that
@@ -660,7 +736,7 @@ impl LinkThread {
     fn report_outstanding(&self) {
         if let Some(session) = &self.session {
             session.report(session::Outstanding {
-                unsent: self.queued.held.len(),
+                unsent: self.queued.unsent(),
                 unacked: self.link.outstanding(),
                 tries: self.link.tries(),
             });
@@ -679,7 +755,7 @@ impl LinkThread {
         if !self.is_up() {
             return 0;
         }
-        self.queued.held.len() + usize::from(self.link.outstanding())
+        self.queued.unsent() + usize::from(self.link.outstanding())
     }
 
     /// Take the link down if that is all the session was waiting for.
@@ -705,12 +781,13 @@ impl LinkThread {
         if !matches!(self.link, Link::Connected(_) | Link::TimerRecovery(_)) {
             return;
         }
-        while let Some((pid, data)) = self.queued.held.pop_front() {
+        while let Some((pid, data)) = self.next_piece() {
             self.handle_event(Event::DataRequest(pid, data));
             if let Some(refused) = self.queued.refused.take() {
-                self.queued.held.push_front(refused);
+                self.queued.put_back(refused);
                 return;
             }
+            self.queued.took_one();
             self.timing.last_data = Some(self.timing.now);
         }
     }
@@ -1001,6 +1078,7 @@ impl LinkThread {
     fn link_came_up(&mut self) {
         self.segments = SegmentSession::new();
         self.compression = CompressSession::new(self.ctx.compression(), self.ctx.max_info_len());
+        self.queued.for_a_new_link();
     }
 
     /// Offer the connection to whoever listens for the address the
@@ -1085,7 +1163,7 @@ impl LinkThread {
         owner: Owner,
     ) -> Option<&crossbeam_channel::Receiver<session::Request>> {
         self.owner(owner)
-            .filter(|_| self.queued.held.is_empty())
+            .filter(|_| self.queued.is_empty())
             .map(super::session::Attachment::requests)
     }
 
@@ -1489,7 +1567,7 @@ impl LinkThread {
         }
         self.close_owners(why);
         // Nothing left to send it to.
-        self.queued.held.clear();
+        self.queued.held = None;
     }
 
     /// The peer took the link down.  The router is told now, and the

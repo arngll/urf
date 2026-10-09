@@ -348,7 +348,8 @@ user is asked to send it again, and a forwarding session ends.
 
 A circuit whose client asked for them carries `Outstanding` as the
 counts change: the pieces of what the client wrote that the link
-holds and has not sent (`unsent`), the I frames it has sent that the
+holds and has not sent (`unsent`; a write not yet cut into pieces
+for the link counts as one), the I frames it has sent that the
 far end has not acknowledged (`unacked`), and how many times it has
 asked the far end since it last heard an acknowledgment (`tries`,
 the AX.25 retry count).  These are what a WA8DED TNC's `L` command

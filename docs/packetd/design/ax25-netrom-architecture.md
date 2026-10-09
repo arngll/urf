@@ -1078,7 +1078,14 @@ first connect.  The session stays on the link; what the old receive
 window held that the session had not taken is handed to it first,
 ahead of the reset, the peer having been told it arrived; what the
 session wrote that the peer had not acknowledged is gone with the old
-transmit window.  A session that has not read
+transmit window, and so is the rest of a write the old window took
+the start of.  A write the link holds and has offered none of is cut
+again for the new link: the link thread keeps what the session wrote
+as it wrote it (`Written`), and compresses, segments and cuts it to
+the paclen and N1 only when its first piece goes to the transmit
+window, so a reset or a new connection, which may agree another N1
+or no compression, never sends what was cut for the old one
+(ukza-831.96.94).  A session that has not read
 what the old link gave it has no room to be told, so the Reset
 waits (`pending_reset`), delivered after that data and before the
 new link's, rather than being dropped.  The router and ROSE are not
@@ -1379,7 +1386,10 @@ Layering order (RX): `take_rx_data` → `SegmentSession` →
 A write from a session whose client named a paclen
 (`session::Writer::cut_to`) is first cut by the link thread into
 plain pieces no longer than the paclen, and each piece is compressed
-and segmented as a write of its own.
+and segmented as a write of its own.  The cutting is done when the
+write's first piece is offered to the transmit window, under the
+parameters of the link that is up then, not when the session hands
+the write over.
 
 **RX (reassembly):**
 
@@ -3528,21 +3538,21 @@ the busy condition would never arise.
 - The peer's T1 timer provides retransmission as a backstop; SREJ
   accelerates gap recovery but is not required for correctness.
 
-The transmit direction is the same chain run the other way, and it
-has the same rule: nothing between the application and the radio
-queues on the link's behalf.  The link thread holds at most one
-frame, the one the transmit window refused, and it takes the next
+The transmit direction is the same chain run the other way, and it has
+the same rule: nothing between the application and the radio queues on
+the link's behalf.  The link thread holds at most one write, and of it
+the pieces the transmit window has not taken, and it takes the next
 request from the session only when it holds nothing; a full window
 therefore fills the session's request channel, the task pumping the
 request stream waits on that channel, the stream window the daemon
-offers (`sessions::WINDOW`, 16 KiB per circuit) fills, and gRPC's
-flow control stops the client.  The peer's acknowledgment opens the
-window, the held frame goes out, and the chain moves again.  A
-client can have at most the stream window, one message in the pump,
-the request channel, the held frame, and the transmit window ahead
-of the radio.  The connection window stays at hyper's default: it is
-shared by every circuit on the connection, and sizing it to one
-circuit's window would let one stalled circuit stop the rest.
+offers (`sessions::WINDOW`, 16 KiB per circuit) fills, and gRPC's flow
+control stops the client.  The peer's acknowledgment opens the window,
+the held pieces go out, and the chain moves again.  A client can have
+at most the stream window, one message in the pump, the request
+channel, the held write, and the transmit window ahead of the
+radio.  The connection window stays at hyper's default: it is shared by
+every circuit on the connection, and sizing it to one circuit's window
+would let one stalled circuit stop the rest.
 
 The receive window belongs in the protocol crate.  It is pure data —
 no blocking, no I/O.  Blocking/waking semantics live in the daemon's
