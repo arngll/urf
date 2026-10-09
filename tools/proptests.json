@@ -189,6 +189,9 @@
   "timberwolf/l2/src/il2p.rs::correct": {
     "covered_by": "timberwolf/l2/src/il2p.rs::Il2pDecoder"
   },
+  "timberwolf/l2/src/il2p.rs::correct_header": {
+    "covered_by": "timberwolf/l2/src/il2p.rs::Il2pDecoder"
+  },
   "timberwolf/l2/src/il2p.rs::descramble_block": {
     "round_trip": "twl2 il2p::tests::a_block_descrambles_to_itself",
     "never_panics": "twl2 il2p::tests::any_bytes_descramble_to_the_block_that_scrambles_to_them"
