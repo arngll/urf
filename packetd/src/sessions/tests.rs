@@ -641,6 +641,7 @@ fn take(listener: u64) -> Inbound {
     Inbound {
         message: Some(packet_api::inbound::Message::Take(packet_api::Take {
             listener,
+            paclen: None,
         })),
     }
 }
@@ -1029,6 +1030,7 @@ async fn raw_circuit_owing_73(
         .send_data(
             inbound(packet_api::inbound::Message::Take(packet_api::Take {
                 listener,
+                paclen: None,
             })),
             false,
         )
@@ -1512,6 +1514,7 @@ async fn connect_ax25(
                             src: Some(wire_station(id(src))),
                             via: vec![],
                             port,
+                            paclen: None,
                         },
                     )),
                 },
@@ -1528,6 +1531,152 @@ async fn connect_ax25(
     .unwrap()
     .into_inner();
     (to_engine, circuit)
+}
+
+fn information_sent(wire: &crossbeam_channel::Receiver<Bytes>, count: usize) -> Vec<Vec<u8>> {
+    (0..count)
+        .map(|_| wait_for(wire, information).info().to_vec())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_accepted_circuit_has_its_i_frames_cut_to_the_paclen_its_take_names() {
+    let engine = engine().await;
+    let mut client = client(&engine).await;
+    let listener = listening(&mut client, ax25_listen("NJ7P")).await;
+    engine.switch.route_frame(VHF, &sabm());
+    wait_for(&engine.wire, unnumbered(UnnumberedKind::Ua));
+    engine
+        .switch
+        .route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
+
+    let (to_engine, from_client) = tokio::sync::mpsc::channel(4);
+    to_engine
+        .send(Inbound {
+            message: Some(packet_api::inbound::Message::Take(packet_api::Take {
+                listener,
+                paclen: Some(4),
+            })),
+        })
+        .await
+        .unwrap();
+    let mut circuit = client
+        .accept(tokio_stream::wrappers::ReceiverStream::new(from_client))
+        .await
+        .unwrap()
+        .into_inner();
+    established(&mut circuit).await;
+    read_hello(&mut circuit).await;
+
+    to_engine
+        .send(data_in(b"0123456789".to_vec()))
+        .await
+        .unwrap();
+    assert_eq!(
+        information_sent(&engine.wire, 3),
+        [b"0123".to_vec(), b"4567".to_vec(), b"89".to_vec()]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_placed_call_has_its_i_frames_cut_to_the_paclen_its_endpoint_names() {
+    let engine = engine().await;
+    let mut client = client(&engine).await;
+    let peer = {
+        let wire = engine.wire.clone();
+        let switch = engine.switch.clone();
+        std::thread::spawn(move || {
+            wait_for(&wire, unnumbered(UnnumberedKind::Sabm));
+            switch.route_frame(
+                VHF,
+                &protocol::ax25::Frame::response_u(
+                    id("NJ7P"),
+                    id("N7LEM"),
+                    UnnumberedKind::Ua,
+                    protocol::ax25::frame::Final::Final,
+                )
+                .encode(),
+            );
+        })
+    };
+    let (to_engine, mut circuit) = dialing(
+        &mut client,
+        packet_api::endpoint::Endpoint::Ax25(packet_api::Ax25Endpoint {
+            dst: Some(wire_station(id("N7LEM"))),
+            src: Some(wire_station(id("NJ7P"))),
+            via: vec![],
+            port: Some("vhf".to_owned()),
+            paclen: Some(3),
+        }),
+        4,
+    )
+    .await;
+    peer.join().unwrap();
+    established(&mut circuit).await;
+
+    to_engine
+        .send(packet_api::Outbound {
+            message: Some(packet_api::outbound::Message::Data(b"abcdefg".to_vec())),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        information_sent(&engine.wire, 3),
+        [b"abc".to_vec(), b"def".to_vec(), b"g".to_vec()]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paclen_is_1_to_65535_and_only_for_an_ax25_link() {
+    let engine = engine().await;
+    let mut client = client(&engine).await;
+    let listener = listening(&mut client, ax25_listen("NJ7P")).await;
+    for paclen in [0, 65_536] {
+        let (to_engine, from_client) = tokio::sync::mpsc::channel(1);
+        to_engine
+            .send(Inbound {
+                message: Some(packet_api::inbound::Message::Take(packet_api::Take {
+                    listener,
+                    paclen: Some(paclen),
+                })),
+            })
+            .await
+            .unwrap();
+        let status = client
+            .accept(tokio_stream::wrappers::ReceiverStream::new(from_client))
+            .await
+            .unwrap_err();
+        assert_eq!(status.code(), tonic::Code::InvalidArgument);
+        assert_eq!(
+            status.message(),
+            format!("paclen {paclen} is not a packet length: 1 to 65535")
+        );
+    }
+
+    let netrom = netrom_engine("NJ7P").await;
+    let mut node = client(&netrom).await;
+    let listener = listening(&mut node, netrom_listen("NJ7P", vec![])).await;
+    let (to_engine, from_client) = tokio::sync::mpsc::channel(1);
+    to_engine
+        .send(Inbound {
+            message: Some(packet_api::inbound::Message::Take(packet_api::Take {
+                listener,
+                paclen: Some(128),
+            })),
+        })
+        .await
+        .unwrap();
+    let mut circuit = node
+        .accept(tokio_stream::wrappers::ReceiverStream::new(from_client))
+        .await
+        .unwrap()
+        .into_inner();
+    let first = arriving(&mut circuit, "Failed should arrive at once", "Failed").await;
+    let Some(packet_api::from_engine::Message::Failed(failed)) = first.message else {
+        panic!("expected Failed, got {:?}", first.message);
+    };
+    assert_eq!(failed.reason, FailureReason::NotSupported as i32);
+    assert_eq!(failed.detail, "a paclen cuts the I frames of an AX.25 link");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1631,6 +1780,7 @@ async fn a_call_on_a_port_this_engine_does_not_offer_is_refused() {
             src: Some(wire_station(id("NJ7P"))),
             via: vec![],
             port: Some(String::new()),
+            paclen: None,
         }),
         1,
     )

@@ -290,6 +290,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_call_names_its_port_and_the_paclen_the_engine_cuts_its_i_frames_to() {
+        let id = |s| station::Id::try_from(s).unwrap();
+        let path = Path { dst: id("W1AW"), via: vec![id("RELAY")] };
+        let paclen = Paclen::try_from("128").unwrap();
+        assert_eq!(
+            ax25_endpoint("vhf", &id("N7LEM-7"), &path, Some(paclen)),
+            Endpoint {
+                endpoint: Some(endpoint::Endpoint::Ax25(Ax25Endpoint {
+                    dst: Some(wire(&id("W1AW"))),
+                    src: Some(wire(&id("N7LEM-7"))),
+                    via: vec![wire(&id("RELAY"))],
+                    port: Some("vhf".into()),
+                    paclen: Some(128),
+                })),
+            }
+        );
+        assert_eq!(
+            take(7, Some(paclen)),
+            Inbound {
+                message: Some(inbound::Message::Take(packet_api::Take {
+                    listener: 7,
+                    paclen: Some(128)
+                }))
+            }
+        );
+        assert_eq!(
+            take(7, None),
+            Inbound {
+                message: Some(inbound::Message::Take(packet_api::Take {
+                    listener: 7,
+                    paclen: None
+                }))
+            }
+        );
+    }
+
+    #[test]
     fn data_the_engine_lost_is_an_event() {
         let loss = packet_api::Loss {
             reason: packet_api::LossReason::Reassembly.into(),

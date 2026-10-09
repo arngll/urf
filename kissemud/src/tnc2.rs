@@ -781,19 +781,26 @@ mod tests {
     }
 
     #[test]
-    fn paclen_is_the_longest_packet_the_tnc_sends() {
+    fn paclen_is_the_engines_and_the_tnc_sends_a_connected_stream_what_was_typed_whole() {
         let mut s = make_session();
+        assert_eq!(
+            s.greeting(),
+            [Action::Paclen(Paclen::try_from("236").unwrap()), Action::Output(b"cmd: ".to_vec())]
+        );
         s.process_input(b"ECHO OFF\r");
         s.on_incoming(id("VK2DOT")).unwrap();
-        s.process_input(b"PACLEN 4\r");
+        assert_eq!(
+            s.process_input(b"PACLEN 4\r"),
+            [Action::Paclen(Paclen::try_from("4").unwrap()), Action::Output(b"cmd: ".to_vec())]
+        );
         s.process_input(b"CONV\r");
         let sent = |data: &[u8]| Action::SendData { stream: 0, data: data.to_vec() };
-        assert_eq!(s.process_input(b"hello\r"), [sent(b"hell"), sent(b"o\r")]);
-        assert_eq!(s.process_input(b"abcd"), [sent(b"abcd")]);
-        assert_eq!(s.process_input(b"\r"), [sent(b"\r")]);
+        assert_eq!(s.process_input(b"hello\r"), [sent(b"hello\r")]);
+        assert_eq!(s.process_input(b"abcd"), []);
+        assert_eq!(s.process_input(b"\r"), [sent(b"abcd\r")]);
         assert_eq!(s.process_input(b"\r"), []);
         s.process_input(b"\x03TRANS\r");
-        assert_eq!(s.process_input(b"0123456789"), [sent(b"0123"), sent(b"4567"), sent(b"89")]);
+        assert_eq!(s.process_input(b"0123456789"), [sent(b"0123456789")]);
     }
 
     #[test]
@@ -804,17 +811,16 @@ mod tests {
         assert_eq!(collect_output(&s.process_input(b"PACLEN 256\r")), b"?Bad PACLEN: 256\r\ncmd: ");
         assert_eq!(collect_output(&s.process_input(b"PACLEN x\r")), b"?Bad PACLEN: x\r\ncmd: ");
         assert_eq!(collect_output(&s.process_input(b"PACLEN\r")), b"PACLEN 236\r\ncmd: ");
-        s.process_input(b"PACLEN 0\r");
+        assert_eq!(
+            s.process_input(b"PACLEN 0\r"),
+            [Action::Paclen(Paclen::try_from("0").unwrap()), Action::Output(b"cmd: ".to_vec())]
+        );
         assert_eq!(collect_output(&s.process_input(b"PACLEN\r")), b"PACLEN 0\r\ncmd: ");
+        assert_eq!(Paclen::try_from("0").unwrap().get(), 256);
+        assert_eq!(Paclen::try_from("255").unwrap().get(), 255);
         s.process_input(b"TRANS\r");
         let data = [b'x'; 300];
-        assert_eq!(
-            s.process_input(&data),
-            [
-                Action::SendData { stream: 0, data: data[..256].to_vec() },
-                Action::SendData { stream: 0, data: data[256..].to_vec() },
-            ]
-        );
+        assert_eq!(s.process_input(&data), [Action::SendData { stream: 0, data: data.to_vec() }]);
     }
 
     #[test]
