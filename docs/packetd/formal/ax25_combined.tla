@@ -17,13 +17,9 @@
 \* only the first.  How it comes up is one step here; the SABM(E) and
 \* UA are ax25_negotiation's and ax25_collision's subject.
 \*
-\* The send side is V(A), V(S) and an outbox with S-frame suppression
-\* (modeled as counts).  The code keeps what is outstanding in
-\* seq::Unacknowledged, a deque from V(A) that numbers what it holds and
-\* so cannot alias.  An RR with F set answers a poll and nothing
-\* suppresses it (ukza-831.96.40), so it is counted with the frames
-\* that are never suppressed; outbox_rr is a plain RR, which an I
-\* frame, a REJ or a later RR removes.
+\* The send side is V(A), V(S) and an outbox.  The code keeps what is
+\* outstanding in seq::Unacknowledged, a deque from V(A) that numbers
+\* what it holds and so cannot alias.
 \*
 \* The receive side is the code's ReceiveWindow (seq.rs): a ring from
 \* read, what the session has taken, with V(R) and high beside it.
@@ -34,11 +30,7 @@
 \* acknowledges; read moves when the session takes one.  AckOnRead is
 \* the old model's rule, V(R) moving when the session reads, and
 \* ax25_combined_ack_on_read.cfg shows AcknowledgesWhatArrived catching
-\* it.  The reject exception is set by a frame ahead of V(R) and
-\* cleared by the frame at V(R), as 4.3.2.3 and SDL C4.4c have it and
-\* the code does (ukza-831.96.17); the rule's other cases, a copy of a
-\* frame held and one above the window, and what the exception sends,
-\* are ax25_connected's.
+\* it.  The reject exception and what it sends are ax25_connected's.
 \*
 \* A frame on the air has its H bits set on a leading run of its path:
 \* digipeaters repeat in order.  RepeatByPath is a routing rule that
@@ -119,12 +111,12 @@ ClearTxBusy(f) == CASE f = "TxBusy"   -> "Ready"
 VARIABLES
     \* Send side: V(A), V(S) + outbox
     tx_low, tx_high, requeued,
-    outbox_i, outbox_rr, outbox_other,
+    queued,
     \* Receive window: what the session has read, V(R), and one past
     \* the highest frame held
     read, vr, recv_buf, recv_head, recv_high,
     window_size,
-    flow_state, reject_exception,
+    flow_state,
     link_state, retry_count,
     \* Peer environment
     peer_vs,
@@ -138,17 +130,16 @@ VARIABLES
     delivered_count, total_events
 
 vars == <<tx_low, tx_high, requeued,
-          outbox_i, outbox_rr, outbox_other,
+          queued,
           read, vr, recv_buf, recv_head, recv_high,
           window_size,
-          flow_state, reject_exception,
+          flow_state,
           link_state, retry_count,
           peer_vs, our_ids,
           rt_active, rt_path, rt_dst, rt_ns, rt_consumed, rt_repeated,
           delivered_count, total_events>>
 
 send_vars == <<tx_low, tx_high, requeued>>
-outbox_vars == <<outbox_i, outbox_rr, outbox_other>>
 recv_vars == <<read, vr, recv_buf, recv_head, recv_high>>
 routing_vars == <<rt_active, rt_path, rt_dst, rt_ns, rt_consumed, rt_repeated>>
 
@@ -211,24 +202,22 @@ ArrivingPaths ==
 \* No link: nothing outstanding, nothing held, nothing queued.
 NoLink(ws) ==
     /\ tx_low' = 0 /\ tx_high' = 0 /\ requeued' = FALSE
-    /\ outbox_i' = 0 /\ outbox_rr' = 0 /\ outbox_other' = 0
+    /\ queued' = 0
     /\ read' = 0 /\ vr' = 0
     /\ recv_buf' = [i \in 0..(ws - 1) |-> FALSE]
     /\ recv_head' = 0 /\ recv_high' = 0
     /\ flow_state' = "Ready"
-    /\ reject_exception' = FALSE
     /\ retry_count' = 0
     /\ peer_vs' = 0
 
 Init ==
     /\ window_size = 1
     /\ tx_low = 0 /\ tx_high = 0 /\ requeued = FALSE
-    /\ outbox_i = 0 /\ outbox_rr = 0 /\ outbox_other = 0
+    /\ queued = 0
     /\ read = 0 /\ vr = 0
     /\ recv_buf = [i \in 0..0 |-> FALSE]
     /\ recv_head = 0 /\ recv_high = 0
     /\ flow_state = "Ready"
-    /\ reject_exception = FALSE
     /\ link_state = "Disconnected"
     /\ retry_count = 0
     /\ peer_vs = 0
@@ -270,11 +259,10 @@ SendData ==
     /\ ~IsTxBusy(flow_state)
     /\ ~TxWindowFull
     /\ tx_high' = ModNext(tx_high)
-    /\ outbox_i' = outbox_i + 1
-    /\ outbox_rr' = 0
+    /\ queued' = queued + 1
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_low, requeued, outbox_other, recv_vars,
-                    window_size, flow_state, reject_exception,
+    /\ UNCHANGED <<tx_low, requeued, recv_vars,
+                    window_size, flow_state,
                     link_state, retry_count,
                     peer_vs, our_ids, routing_vars, delivered_count>>
 
@@ -288,14 +276,13 @@ PeerAcks ==
         /\ NrInWindow(nr, tx_low, tx_high)
         /\ tx_low' = nr
         /\ IF requeued /\ nr # tx_high
-           THEN /\ outbox_i' = outbox_i + ModSub(tx_high, nr)
-                /\ outbox_rr' = 0
-           ELSE UNCHANGED <<outbox_i, outbox_rr>>
+           THEN queued' = queued + ModSub(tx_high, nr)
+           ELSE UNCHANGED queued
     /\ requeued' = FALSE
     /\ flow_state' = ClearTxBusy(flow_state)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_high, outbox_other, recv_vars,
-                    window_size, reject_exception,
+    /\ UNCHANGED <<tx_high, recv_vars,
+                    window_size,
                     link_state, retry_count,
                     peer_vs, our_ids, routing_vars, delivered_count>>
 
@@ -309,8 +296,8 @@ PeerSendsRnr ==
         /\ tx_low' = nr
     /\ flow_state' = SetTxBusy(flow_state)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_high, requeued, outbox_vars, recv_vars,
-                    window_size, reject_exception,
+    /\ UNCHANGED <<tx_high, requeued, queued, recv_vars,
+                    window_size,
                     link_state, retry_count,
                     peer_vs, our_ids, routing_vars, delivered_count>>
 
@@ -328,38 +315,21 @@ SessionConsumes ==
     /\ delivered_count' = delivered_count + 1
     /\ flow_state' = ClearRxBusy(flow_state)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<send_vars, outbox_vars, recv_high, window_size,
-                    reject_exception, link_state, retry_count,
+    /\ UNCHANGED <<send_vars, queued, recv_high, window_size, link_state, retry_count,
                     peer_vs, our_ids, routing_vars>>
 
 \* ================================================================
 \* Outbox actions
 \* ================================================================
 
-\* push_rr: an RR, F clear or, answering a poll, set, replaces any
-\* plain RR.
-PushRR ==
+PushS ==
     /\ ~rt_active
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
-    /\ \/ outbox_rr' = 1 /\ UNCHANGED outbox_other
-       \/ outbox_rr' = 0 /\ outbox_other' = outbox_other + 1
+    /\ queued' = queued + 1
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<send_vars, outbox_i, recv_vars,
-                    window_size, flow_state, reject_exception,
-                    link_state, retry_count,
-                    peer_vs, our_ids, routing_vars, delivered_count>>
-
-\* push_rej: a REJ removes a plain RR.
-PushREJ ==
-    /\ ~rt_active
-    /\ link_state \in {"Connected", "TimerRecovery"}
-    /\ total_events < MaxFrames
-    /\ outbox_rr' = 0
-    /\ outbox_other' = outbox_other + 1
-    /\ total_events' = total_events + 1
-    /\ UNCHANGED <<send_vars, outbox_i, recv_vars,
-                    window_size, flow_state, reject_exception,
+    /\ UNCHANGED <<send_vars, recv_vars,
+                    window_size, flow_state,
                     link_state, retry_count,
                     peer_vs, our_ids, routing_vars, delivered_count>>
 
@@ -367,13 +337,11 @@ PushREJ ==
 DrainOutbox ==
     /\ ~rt_active
     /\ total_events < MaxFrames
-    /\ outbox_i + outbox_rr + outbox_other > 0
-    /\ outbox_i' = 0
-    /\ outbox_rr' = 0
-    /\ outbox_other' = 0
+    /\ queued > 0
+    /\ queued' = 0
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<send_vars, recv_vars,
-                    window_size, flow_state, reject_exception,
+                    window_size, flow_state,
                     link_state, retry_count,
                     peer_vs, our_ids, routing_vars, delivered_count>>
 
@@ -390,8 +358,8 @@ PeerSendsFrameWhileFull ==
     /\ flow_state' = SetRxBusy(flow_state)
     /\ peer_vs' = ModNext(peer_vs)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<send_vars, outbox_vars, recv_vars,
-                    window_size, reject_exception,
+    /\ UNCHANGED <<send_vars, queued, recv_vars,
+                    window_size,
                     link_state, retry_count,
                     our_ids, routing_vars, delivered_count>>
 
@@ -405,10 +373,9 @@ PeerSendsFrameAboveWindow ==
        IN
        /\ distance >= window_size
        /\ distance < Modulus \div 2
-    /\ reject_exception' = TRUE
     /\ peer_vs' = ModNext(peer_vs)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<send_vars, outbox_vars, recv_vars,
+    /\ UNCHANGED <<send_vars, queued, recv_vars,
                     window_size, flow_state,
                     link_state, retry_count,
                     our_ids, routing_vars, delivered_count>>
@@ -421,8 +388,8 @@ PeerLosesFrame ==
     /\ ModSub(ModNext(peer_vs), vr) < Modulus \div 2
     /\ peer_vs' = ModNext(peer_vs)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<send_vars, outbox_vars, recv_vars,
-                    window_size, flow_state, reject_exception,
+    /\ UNCHANGED <<send_vars, queued, recv_vars,
+                    window_size, flow_state,
                     link_state, retry_count,
                     our_ids, routing_vars, delivered_count>>
 
@@ -439,8 +406,8 @@ T3Expired ==
     /\ link_state' = "TimerRecovery"
     /\ retry_count' = 1
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<send_vars, outbox_vars, recv_vars,
-                    window_size, flow_state, reject_exception,
+    /\ UNCHANGED <<send_vars, queued, recv_vars,
+                    window_size, flow_state,
                     peer_vs, our_ids, routing_vars, delivered_count>>
 
 \* T1 in timer recovery: poll again, or give up at N2, and the link,
@@ -453,8 +420,8 @@ T1Expired ==
        THEN /\ link_state' = "Disconnected"
             /\ NoLink(window_size)
        ELSE /\ retry_count' = retry_count + 1
-            /\ UNCHANGED <<link_state, send_vars, outbox_vars, recv_vars,
-                           flow_state, reject_exception, peer_vs>>
+            /\ UNCHANGED <<link_state, send_vars, queued, recv_vars,
+                           flow_state, peer_vs>>
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<window_size, our_ids, routing_vars, delivered_count>>
 
@@ -476,15 +443,14 @@ FinalResponse ==
             /\ IF nr = tx_high
                THEN /\ link_state' = "Connected"
                     /\ retry_count' = 0
-                    /\ UNCHANGED <<outbox_i, outbox_rr>>
+                    /\ UNCHANGED queued
                ELSE /\ IF is_rnr
-                       THEN UNCHANGED <<outbox_i, outbox_rr>>
-                       ELSE /\ outbox_i' = outbox_i + ModSub(tx_high, nr)
-                            /\ outbox_rr' = 0
+                       THEN UNCHANGED queued
+                       ELSE queued' = queued + ModSub(tx_high, nr)
                     /\ UNCHANGED <<link_state, retry_count>>
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_high, outbox_other, recv_vars,
-                    window_size, reject_exception,
+    /\ UNCHANGED <<tx_high, recv_vars,
+                    window_size,
                     peer_vs, our_ids, routing_vars, delivered_count>>
 
 \* ================================================================
@@ -500,7 +466,7 @@ XidNegotiate ==
     /\ total_events < MaxFrames
     /\ tx_high = 0 /\ tx_low = 0 /\ read = 0 /\ vr = 0
     /\ RecvWindowEmpty
-    /\ outbox_i = 0 /\ outbox_rr = 0 /\ outbox_other = 0
+    /\ queued = 0
     /\ \E new_ws \in 1..MaxWindowSize :
         /\ new_ws # window_size
         /\ window_size' = new_ws
@@ -508,7 +474,7 @@ XidNegotiate ==
     /\ recv_head' = 0
     /\ recv_high' = 0
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<send_vars, outbox_vars, read, vr, flow_state, reject_exception,
+    /\ UNCHANGED <<send_vars, queued, read, vr, flow_state,
                     link_state, retry_count,
                     peer_vs, our_ids, routing_vars, delivered_count>>
 
@@ -529,8 +495,8 @@ FrameArrives ==
     /\ rt_consumed' = FALSE
     /\ rt_repeated' = FALSE
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<send_vars, outbox_vars, recv_vars,
-                    window_size, flow_state, reject_exception,
+    /\ UNCHANGED <<send_vars, queued, recv_vars,
+                    window_size, flow_state,
                     link_state, retry_count,
                     our_ids, delivered_count>>
 
@@ -540,8 +506,8 @@ ConsumeHop ==
     /\ LET i == FirstUnrepeated(rt_path)
        IN rt_path' = [rt_path EXCEPT ![i].h = TRUE]
     /\ rt_consumed' = TRUE
-    /\ UNCHANGED <<send_vars, outbox_vars, recv_vars,
-                    window_size, flow_state, reject_exception,
+    /\ UNCHANGED <<send_vars, queued, recv_vars,
+                    window_size, flow_state,
                     link_state, retry_count,
                     peer_vs, our_ids,
                     rt_active, rt_dst, rt_ns, rt_repeated,
@@ -558,7 +524,6 @@ Receive ==
     /\ recv_buf' = buf
     /\ recv_high' = high
     /\ vr' = IF AckOnRead THEN vr ELSE RunEnd(buf, vr, high)
-    /\ reject_exception' = (rt_ns # vr)
 
 FinalizeRouting ==
     /\ rt_active
@@ -573,7 +538,7 @@ FinalizeRouting ==
        /\ IF for_us /\ ~IsRxBusy(flow_state) /\ RecvWindowFull
           THEN
              /\ flow_state' = SetRxBusy(flow_state)
-             /\ UNCHANGED <<recv_buf, recv_high, vr, reject_exception>>
+             /\ UNCHANGED <<recv_buf, recv_high, vr>>
           ELSE IF for_us /\ ~IsRxBusy(flow_state)
                   /\ ModSub(rt_ns, read) < window_size
                   /\ ~recv_buf[RxSlotIndex(rt_ns)]
@@ -581,10 +546,9 @@ FinalizeRouting ==
              /\ Receive
              /\ UNCHANGED flow_state
           ELSE
-             /\ UNCHANGED <<recv_buf, recv_high, vr, flow_state,
-                             reject_exception>>
+             /\ UNCHANGED <<recv_buf, recv_high, vr, flow_state>>
        /\ rt_repeated' = (repeated_here /\ ~for_us)
-    /\ UNCHANGED <<send_vars, outbox_vars, read, recv_head, window_size,
+    /\ UNCHANGED <<send_vars, queued, read, recv_head, window_size,
                     link_state, retry_count,
                     peer_vs, our_ids,
                     rt_path, rt_dst, rt_ns, rt_consumed,
@@ -603,8 +567,7 @@ Next ==
     \/ PeerSendsFrameWhileFull
     \/ PeerSendsFrameAboveWindow
     \/ PeerLosesFrame
-    \/ PushRR
-    \/ PushREJ
+    \/ PushS
     \/ DrainOutbox
     \/ T3Expired
     \/ T1Expired
