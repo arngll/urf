@@ -85,12 +85,6 @@ impl TryFrom<Vec<TcpBinding>> for Bindings {
     }
 }
 
-impl From<Bindings> for Vec<TcpBinding> {
-    fn from(bindings: Bindings) -> Self {
-        bindings.0
-    }
-}
-
 /// A service with nothing to listen on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("a service needs at least one tcp binding")]

@@ -15,10 +15,6 @@ pub fn friendly(d: std::time::Duration) -> String {
         .map_or_else(|_| format!("{dur:#}"), |s| format!("{s:#}"))
 }
 
-pub fn parse(text: &str) -> Option<std::time::Duration> {
-    crate::kdl::duration_text(text)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
