@@ -2695,10 +2695,10 @@ fn a_users_link_is_answered_as_though_from_its_destination() {
 }
 
 /// A call refused on a port with a frame lifetime, and the next call
-/// placed on the same link: it goes when the lifetime runs out, not
-/// before, and the link lasts until it does (ukza-831.96.71).
+/// placed on the same link: it goes when two lifetimes run out, not
+/// before, and the link lasts until it does (ukza-831.96.71, ukza-831.96.87).
 #[test]
-fn a_call_placed_after_one_refused_goes_when_the_frame_lifetime_runs_out() {
+fn a_call_placed_after_one_refused_goes_when_two_frame_lifetimes_run_out() {
     let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
     let (attachment, mut session) = session::attach();
     let lifetime = Duration::from_millis(450);
@@ -2744,6 +2744,8 @@ fn a_call_placed_after_one_refused_goes_when_the_frame_lifetime_runs_out() {
     lt.fire_expired_timers_at(refused_at + lifetime / 2);
     assert_eq!(port_rx.try_recv().ok(), None, "nothing goes yet");
     lt.fire_expired_timers_at(refused_at + lifetime);
+    assert_eq!(port_rx.try_recv().ok(), None, "nothing goes yet");
+    lt.fire_expired_timers_at(refused_at + lifetime * 2);
     let sabm = sent(&port_rx, "the second SABM");
     assert!(matches!(
         sabm.control(),

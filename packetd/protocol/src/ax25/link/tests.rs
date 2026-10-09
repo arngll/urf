@@ -4073,7 +4073,7 @@ fn after_an_frmr_a_peer_that_heard_only_our_unnumbered_frames_is_heard_once() {
     assert_eq!(data, vec![heard(b"one"), heard(b"two")]);
 }
 
-// --- A call given up waits a frame lifetime before the next (ukza-831.96.71) ---
+// --- A call given up waits two frame lifetimes before the next (ukza-831.96.71, ukza-831.96.87) ---
 
 /// Our SABM, P set.
 fn sabm_out() -> Frame {
@@ -4091,7 +4091,7 @@ fn refused_with_a_lifetime(lifetime: Duration) -> (Link, LinkContext, Effects) {
 }
 
 #[test]
-fn a_call_after_one_given_up_waits_out_the_frame_lifetime() {
+fn a_call_after_one_given_up_waits_out_two_frame_lifetimes() {
     let lifetime = Duration::from_millis(450);
     let (link, mut ctx, effects) = refused_with_a_lifetime(lifetime);
     assert_eq!(
@@ -4099,7 +4099,7 @@ fn a_call_after_one_given_up_waits_out_the_frame_lifetime() {
         (
             "Settling".to_string(),
             Effects {
-                timers: Timers::stop(TimerId::T1).and_start(TimerId::Lifetime, lifetime),
+                timers: Timers::stop(TimerId::T1).and_start(TimerId::Lifetime, lifetime * 2),
                 indications: vec![Indication::Disconnect {
                     remote: remote_id()
                 }],

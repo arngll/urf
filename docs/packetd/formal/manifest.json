@@ -9,6 +9,7 @@
   "ax25_collision_misread_unheld.cfg": {"spec":"ax25_collision","expect":"violates","invariant":"NoFrameIsReadAtTheWrongWidth"},
   "ax25_collision_sdl.cfg": {"spec":"ax25_collision","expect":"holds"},
   "ax25_collision_stale.cfg": {"spec":"ax25_collision","expect":"holds"},
+  "ax25_collision_stale_one_lifetime.cfg": {"spec":"ax25_collision","expect":"violates","invariant":"AgreeOnModulus"},
   "ax25_collision_stale_unheld.cfg": {"spec":"ax25_collision","expect":"violates","invariant":"AgreeOnModulus"},
   "ax25_collision_v20.cfg": {"spec":"ax25_collision","expect":"holds"},
   "ax25_combined.cfg": {"spec":"ax25_combined","expect":"holds"},

@@ -203,11 +203,12 @@ CONSTANTS
     Repeats,            \* whether a SABM(E) of the link's own kind before
                         \* the peer's first I frame is answered, not a reset
     Hold,               \* whether a station that gives up a request without
-                        \* a link waits a frame lifetime before it calls
+                        \* a link waits Lifetimes frame lifetimes before it calls
                         \* again, as a port with one does (ukza-831.96.71)
     Copies,             \* whether the channel copies a frame, as AXIP and a
                         \* ring of digipeaters do (ukza-831.107)
-    Policy
+    Policy,
+    Lifetimes
 
 Versions == {"Auto", "V20", "V20Plus", "V22"}
 Policies == {"Sdl", "Adopt", "AdoptOnT1"}
@@ -223,12 +224,13 @@ ASSUME Repeats \in BOOLEAN
 ASSUME Hold \in BOOLEAN
 ASSUME Copies \in BOOLEAN
 ASSUME Policy \in Policies
+ASSUME Lifetimes \in {1, 2}
 
 Stations == {"A", "B"}
 Moduli == {8, 128}
-States == {"Disconnected", "Settling", "XidAnswered", "XidSent", "Asking", "Connected"}
+States == {"Disconnected", "Settling", "SettlingLast", "XidAnswered", "XidSent", "Asking", "Connected"}
 Kinds == {"Sabm", "Ua", "Dm", "DmUnpolled", "XidCmd", "XidRsp", "Data"}
-Frames == [kind: Kinds, m: {0} \cup Moduli, age: 0..MaxDelay]
+Frames == [kind: Kinds, m: {0} \cup Moduli, age: 0..MaxDelay, pre: SUBSET Stations]
 
 VARIABLES
     state,          \* per station: link state
@@ -271,15 +273,15 @@ Capability(x) == IF SpeaksV22(x) THEN 128 ELSE 8
 \* (6.3.2).
 Lesser(y, m) == IF m = 128 /\ Capability(y) = 128 THEN 128 ELSE 8
 
-Sabm(m) == [kind |-> "Sabm", m |-> m, age |-> 0]
-Ua == [kind |-> "Ua", m |-> 0, age |-> 0]
-Dm == [kind |-> "Dm", m |-> 0, age |-> 0]
+Sabm(m) == [kind |-> "Sabm", m |-> m, age |-> 0, pre |-> {}]
+Ua == [kind |-> "Ua", m |-> 0, age |-> 0, pre |-> {}]
+Dm == [kind |-> "Dm", m |-> 0, age |-> 0, pre |-> {}]
 \* The DM that answers an I frame: F copies P, which ukza never sets on
 \* one (answer_dm, tx_window.rs), so it ends no wait.
-DmUnpolled == [kind |-> "DmUnpolled", m |-> 0, age |-> 0]
-XidCmd(m) == [kind |-> "XidCmd", m |-> m, age |-> 0]
-XidRsp(m) == [kind |-> "XidRsp", m |-> m, age |-> 0]
-Data(m) == [kind |-> "Data", m |-> m, age |-> 0]
+DmUnpolled == [kind |-> "DmUnpolled", m |-> 0, age |-> 0, pre |-> {}]
+XidCmd(m) == [kind |-> "XidCmd", m |-> m, age |-> 0, pre |-> {}]
+XidRsp(m) == [kind |-> "XidRsp", m |-> m, age |-> 0, pre |-> {}]
+Data(m) == [kind |-> "Data", m |-> m, age |-> 0, pre |-> {}]
 
 \* A T1 expiry ages everything in flight.  A frame at MaxDelay has
 \* outlived what the channel may hold it for and can only be lost.
@@ -378,12 +380,14 @@ Up(y, m) ==
     /\ heard' = [heard EXCEPT ![y] = FALSE]
 
 \* y gives up a request with no link.  Under Hold it settles, and calls
-\* no more until nothing either end sent is in flight: whatever
-\* answered the request it gave up, and the request itself, has been
-\* taken or has died, which is what waiting out the port's frame
+\* no more until nothing either end sent before it gave up is in flight,
+\* which is what waiting out the port's frame
 \* lifetime buys.
-GiveUp(y) ==
-    state' = [state EXCEPT ![y] = IF Hold THEN "Settling" ELSE "Disconnected"]
+Marked(y, a) == [z \in Stations |-> [i \in 1..Len(a[z]) |-> [a[z][i] EXCEPT !.pre = @ \cup {y}]]]
+
+GiveUp(y, a) ==
+    /\ state' = [state EXCEPT ![y] = IF Hold THEN "Settling" ELSE "Disconnected"]
+    /\ air' = IF Hold THEN Marked(y, a) ELSE a
 
 \* y asks with SABM(E) at m, a fresh request.
 Ask(y, m) ==
@@ -474,8 +478,7 @@ AtXidSent(y, x, f) ==
        \* the call fails.
        /\ f.kind = "Dm"
        /\ IF Version(y) = "V22"
-          THEN /\ GiveUp(y)
-               /\ air' = Taken(x)
+          THEN /\ GiveUp(y, Taken(x))
                /\ UNCHANGED <<request, retries>>
           ELSE /\ Room(y)
                /\ Try(y)
@@ -518,8 +521,7 @@ AtAsking(y, x, f) ==
        \* ends enter the disconnected state and send DM.
        /\ f.kind = "Sabm" /\ f.m # attempt[y]
        /\ Room(y)
-       /\ air' = Answered(x, y, Dm)
-       /\ GiveUp(y)
+       /\ GiveUp(y, Answered(x, y, Dm))
        /\ UNCHANGED <<request, modulus, retries, heard, answered, counters>>
     \/ \* on_dm: the peer refuses the call, and nothing falls back,
        \* unless what it refused is the tentative SABME: then it may be
@@ -527,11 +529,11 @@ AtAsking(y, x, f) ==
        \* XID, and the request is marked refused for T1 to decide.
        /\ f.kind = "Dm"
        /\ IF trial[y] = "None"
-          THEN /\ GiveUp(y)
+          THEN /\ GiveUp(y, Taken(x))
                /\ UNCHANGED trial
           ELSE /\ trial' = [trial EXCEPT ![y] = "Refused"]
                /\ UNCHANGED state
-       /\ air' = Taken(x)
+               /\ air' = Taken(x)
        /\ UNCHANGED <<attempt, modulus, retries, heard, answered, counters>>
     \/ /\ f.kind \in {"XidCmd", "XidRsp", "DmUnpolled", "Data"}
        /\ air' = Taken(x)
@@ -591,7 +593,7 @@ Deliver(x) ==
     /\ Timely(f)
     /\ Tick
     /\ CASE state[y] = "Disconnected" -> AtDisconnected(y, x, f)
-         [] state[y] = "Settling"     -> AtSettling(y, x, f)
+         [] state[y] \in {"Settling", "SettlingLast"} -> AtSettling(y, x, f)
          [] state[y] = "XidAnswered"  -> AtXidAnswered(y, x, f)
          [] state[y] = "XidSent"      -> AtXidSent(y, x, f)
          [] state[y] = "Asking"       -> AtAsking(y, x, f)
@@ -612,8 +614,7 @@ T1(x) ==
                   /\ air' = [Aged(air) EXCEPT ![x] = Append(@, XidCmd(Capability(x)))]
                   /\ UNCHANGED <<state, request>>
              ELSE IF Version(x) = "V22"
-             THEN /\ GiveUp(x)
-                  /\ air' = Aged(air)
+             THEN /\ GiveUp(x, Aged(air))
                   /\ UNCHANGED <<request, retries>>
              ELSE /\ Room(x)
                   /\ Ask(x, 8)
@@ -633,8 +634,7 @@ T1(x) ==
                   /\ air' = [Aged(air) EXCEPT ![x] = Append(@, Sabm(8))]
                   /\ UNCHANGED <<modulus, heard>>
              ELSE IF retries[x] >= MaxRetries
-             THEN /\ GiveUp(x)
-                  /\ air' = Aged(air)
+             THEN /\ GiveUp(x, Aged(air))
                   /\ UNCHANGED <<request, retries, modulus, heard>>
              ELSE /\ Room(x)
                   /\ retries' = [retries EXCEPT ![x] = @ + 1]
@@ -644,10 +644,18 @@ T1(x) ==
     /\ UNCHANGED <<misread, resets, stale_resets, lost_requests>>
 
 \* The frame lifetime runs out on a station that gave up a request:
-\* nothing it or the far end sent is in flight, and it may call again.
+\* nothing it or the far end sent before it gave up is in flight.
 Settle(x) ==
     /\ state[x] = "Settling"
-    /\ air = [y \in Stations |-> << >>]
+    /\ \A z \in Stations : \A i \in 1..Len(air[z]) : x \notin air[z][i].pre
+    /\ Tick
+    /\ state' = [state EXCEPT ![x] = IF Lifetimes = 2 THEN "SettlingLast" ELSE "Disconnected"]
+    /\ air' = IF Lifetimes = 2 THEN Marked(x, air) ELSE air
+    /\ UNCHANGED <<request, modulus, retries, heard, answered, counters>>
+
+SettleLast(x) ==
+    /\ state[x] = "SettlingLast"
+    /\ \A z \in Stations : \A i \in 1..Len(air[z]) : x \notin air[z][i].pre
     /\ Tick
     /\ state' = [state EXCEPT ![x] = "Disconnected"]
     /\ UNCHANGED <<request, modulus, retries, heard, answered, air, counters>>
@@ -670,6 +678,7 @@ Next ==
         \/ T1(x)
         \/ Abandon(x)
         \/ Settle(x)
+        \/ SettleLast(x)
 
 Spec == Init /\ [][Next]_vars
 
