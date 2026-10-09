@@ -209,13 +209,11 @@ ReceiveI(ns) ==
                THEN ~exc /\ \E m \in buf : m > vr
                ELSE ~inseq /\ ~r_rej
         rejs == IF rej THEN <<S("REJ", vr, FALSE)>> ELSE <<>>
-        rnr == IF full THEN <<S("RNR", vr, FALSE)>> ELSE <<>>
     IN
     CASE Cardinality(r_buf) = Window ->
-            \* No room: RNR, which says all an acknowledgment would.
-            /\ r_busy' = TRUE /\ r_ack' = FALSE
-            /\ to_s' = Append(to_s, S("RNR", r_vr, FALSE))
-            /\ UNCHANGED <<r_read, r_vr, r_buf, r_rej, rejected>>
+            /\ r_busy' = TRUE
+            /\ r_ack' = (r_ack \/ ~r_busy)
+            /\ UNCHANGED <<r_read, r_vr, r_buf, r_rej, to_s, rejected>>
       [] ns < r_read ->
             \* Below the window: taken already.  V(R) is reaffirmed.
             /\ to_s' = Append(to_s, S("RR", r_vr, FALSE))
@@ -241,10 +239,10 @@ ReceiveI(ns) ==
             /\ r_read' = read
             /\ r_vr' = vr
             /\ r_rej' = (exc \/ rej)
-            /\ to_s' = to_s \o rejs \o rnr
+            /\ to_s' = to_s \o rejs
             /\ rejected' = rejected + Len(rejs)
             /\ r_busy' = (r_busy \/ full)
-            /\ r_ack' = ~full
+            /\ r_ack' = TRUE
 
 \* An enquiry arrives: answered at once, RR or RNR with F set at V(R),
 \* which says all an owed acknowledgment would (answer_poll).
@@ -277,7 +275,7 @@ Take ==
 T2 ==
     /\ r_ack
     /\ r_ack' = FALSE
-    /\ to_s' = Append(to_s, S("RR", r_vr, FALSE))
+    /\ to_s' = Append(to_s, S(IF r_busy THEN "RNR" ELSE "RR", r_vr, FALSE))
     /\ UNCHANGED <<sender, r_read, r_vr, r_buf, r_rej, r_busy, to_r, faults, rejected>>
 
 \* ================================================================

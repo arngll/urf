@@ -27,8 +27,8 @@
 \* PushRR stands for every plain RR the code sends on its own account
 \* that the model does not tie to its cause, T2's acknowledgment of
 \* what arrived above all; T2 itself is not modeled, since an RR may
-\* be pushed at any time.  The REJ a frame out of sequence calls for,
-\* the RNR of the frame that fills the window and the RR of the take
+\* be pushed at any time.  The REJ a frame out of sequence calls for
+\* and the RR of the take
 \* that empties a slot of it are pushed by what causes them.
 \*
 \* Version negotiation is outside this model: Modulus is a constant.
@@ -322,12 +322,11 @@ InsertIFrame(ns, pid) ==
         rej == ns # Vr /\ ~reject_exception
         fills == \A i \in 0..(window_size - 1) : buf[i]
     IN
-    \* Full window: RNR, whatever came, busy or not (enter_rx_busy).
+    \* Full window (enter_rx_busy).
     IF RecvWindowFull
     THEN
         /\ flow_state' = SetRxBusy(flow_state)
-        /\ outbox_other' = outbox_other + 1
-        /\ UNCHANGED <<recv_buf, recv_pid, recv_high, reject_vars, peer_va, outbox_rr>>
+        /\ UNCHANGED <<recv_buf, recv_pid, recv_high, reject_vars, peer_va, outbox_rr, outbox_other>>
     \* In-window, slot empty.
     ELSE IF distance < window_size /\ recv_buf[RxSlotIndex(ns)] = FALSE
     THEN
@@ -347,10 +346,9 @@ InsertIFrame(ns, pid) ==
            ELSE IF reject_exception
            THEN UNCHANGED reject_vars
            ELSE reject_exception' = TRUE /\ rejected_at' = Vr
-        \* The frame that fills the window makes the link busy, and RNR
-        \* says so after any REJ (file, enter_rx_busy).
+        \* The frame that fills the window makes the link busy (file, enter_rx_busy).
         /\ outbox_rr' = IF rej THEN 0 ELSE outbox_rr
-        /\ outbox_other' = outbox_other + (IF rej THEN 1 ELSE 0) + (IF fills THEN 1 ELSE 0)
+        /\ outbox_other' = outbox_other + (IF rej THEN 1 ELSE 0)
         /\ flow_state' = IF fills THEN SetRxBusy(flow_state) ELSE flow_state
     ELSE IF distance < ModSub(Vr, recv_read)
     THEN
@@ -778,10 +776,12 @@ PushRR ==
     /\ UNCHANGED requeued
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
-    /\ outbox_rr' = 1
+    /\ IF IsRxBusy(flow_state)
+       THEN outbox_other' = outbox_other + 1 /\ UNCHANGED outbox_rr
+       ELSE outbox_rr' = 1 /\ UNCHANGED outbox_other
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
-                    outbox_i, outbox_other, outbox_polls,
+                    outbox_i, outbox_polls,
                     recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_vars,
                     link_state, retry_count,

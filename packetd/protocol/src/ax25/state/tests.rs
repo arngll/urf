@@ -210,21 +210,16 @@ fn the_rr_that_clears_busy_acknowledges_only_what_it_names() {
     let ctx = test_ctx();
     let mut conn = default_connected();
     // The window (4) fills, and the next frame is refused.  All
-    // four are acknowledged -- they arrived -- and RNR says there
-    // is no room for a fifth.  RNR names N(R), so nothing is
-    // pending after it.
+    // four are acknowledged -- they arrived -- and RNR, which T2
+    // sends, says there is no room for a fifth.  RNR names N(R), so
+    // nothing is pending after it.
     for n in 0..4u8 {
         let _ = conn.on_i_frame(&ctx, &inbound_i_frame(n, 0, b"x"));
     }
     let _ = conn.on_i_frame(&ctx, &inbound_i_frame(4, 0, b"x"));
-    let rnr = Frame::response_s(
-        ctx.remote_id,
-        ctx.local_id,
-        SupervisoryKind::Rnr,
-        Seq::new(4, Modulus::Mod8).unwrap(),
-        Final::NotFinal,
-    );
-    assert_eq!(conn.take_frames(), vec![rnr.clone(), rnr]);
+    assert_eq!(conn.take_frames(), vec![]);
+    conn.on_t2_expired(&ctx);
+    assert_eq!(conn.take_frames(), vec![rnr_response(&ctx, 4)]);
     assert!(!conn.conditions.ack_pending);
 
     // The first take makes room and withdraws the RNR at once,
@@ -1851,39 +1846,77 @@ fn recv_window_below_low_sends_rr() {
     );
 }
 
+fn rnr_response(ctx: &LinkContext, nr: u8) -> Frame {
+    Frame::response_s(
+        ctx.remote_id,
+        ctx.local_id,
+        SupervisoryKind::Rnr,
+        Seq::new(nr, Modulus::Mod8).unwrap(),
+        Final::NotFinal,
+    )
+}
+
 #[test]
 fn recv_window_full_sends_rnr() {
-    // Window full → RNR.
     let ctx = test_ctx();
     let mut conn = Connected::initial(RejectMode::Rej, WindowSize::new(3, Modulus::Mod8).unwrap());
-
-    // Fill 3-slot window.
     let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
     let _ = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
-    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
-
-    // Next frame can't fit.
-    let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"d"));
-
-    // Two RNRs: the one the third frame's arrival prompted, since
-    // it filled the window, and the one that refuses the fourth.
-    // Both name three received.
-    let frames = conn.take_frames();
+    let effects = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
     assert_eq!(
-        frames
-            .iter()
-            .map(|f| f.control)
-            .collect::<std::vec::Vec<_>>(),
-        std::vec![
-            ControlField::S {
-                kind: SupervisoryKind::Rnr,
-                nr: Seq::new(3, Modulus::Mod8).unwrap(),
-                poll_final: PollFinal::Final(Final::NotFinal),
-            };
-            2
-        ]
+        effects.timers,
+        all_acknowledged(&ctx).then(t2_restart(&ctx))
     );
     assert!(conn.flow.contains(Busy::RX));
+    assert_eq!(conn.take_frames(), vec![]);
+
+    let effects = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"d"));
+    assert_eq!(effects.timers, all_acknowledged(&ctx));
+    assert_eq!(conn.take_frames(), vec![]);
+
+    conn.on_t2_expired(&ctx);
+    assert_eq!(conn.take_frames(), vec![rnr_response(&ctx, 3)]);
+
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"d"));
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(4, 0, b"e"));
+    conn.on_t2_expired(&ctx);
+    assert_eq!(conn.take_frames(), vec![]);
+    assert!(conn.flow.contains(Busy::RX));
+}
+
+#[test]
+fn a_poll_while_busy_draws_exactly_one_rnr_final() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    for ns in 0u8..4 {
+        let _ = conn.on_i_frame(&ctx, &inbound_i_frame(ns, 0, b"x"));
+    }
+    conn.on_t2_expired(&ctx);
+    let _ = conn.take_frames();
+
+    let _ = conn.on_i_frame(&ctx, &poll_i_frame(4, 0, b"y"));
+    assert_eq!(
+        conn.take_frames(),
+        vec![final_response(&ctx, SupervisoryKind::Rnr, 4)]
+    );
+}
+
+#[test]
+fn a_polled_frame_that_fills_the_window_draws_exactly_one_rnr_final() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    for ns in 0u8..3 {
+        let _ = conn.on_i_frame(&ctx, &inbound_i_frame(ns, 0, b"x"));
+    }
+    let _ = conn.take_frames();
+
+    let _ = conn.on_i_frame(&ctx, &poll_i_frame(3, 0, b"y"));
+    assert_eq!(
+        conn.take_frames(),
+        vec![final_response(&ctx, SupervisoryKind::Rnr, 4)]
+    );
+    conn.on_t2_expired(&ctx);
+    assert_eq!(conn.take_frames(), vec![]);
 }
 
 #[test]
@@ -1929,6 +1962,7 @@ fn a_window_the_session_has_not_emptied_says_so_with_rnr() {
     for ns in 0u8..4 {
         let _ = conn.on_i_frame(&ctx, &inbound_i_frame(ns, 0, b"x"));
     }
+    conn.on_t2_expired(&ctx);
     let frames = conn.take_frames();
     assert_eq!(
         frames.last().map(|f| f.control),
@@ -1965,6 +1999,7 @@ fn recv_window_full_at_modulus_half_sends_rnr() {
     // ns=4: distance=4=modulus/2.  Without is_full() guard, this
     // would hit "below low" and produce RR instead of RNR.
     let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(4, 0, b"y"));
+    conn.on_t2_expired(&ctx);
 
     let frames = conn.take_frames();
     assert!(

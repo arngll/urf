@@ -2476,14 +2476,6 @@ fn a_frame_the_session_takes_under_a_master_waits_for_the_turn() {
         vec![
             (
                 ControlField::S {
-                    kind: SupervisoryKind::Rnr,
-                    nr: Seq::new(4, Modulus::Mod8).unwrap(),
-                    poll_final: PollFinal::Final(Final::NotFinal),
-                },
-                vec![]
-            ),
-            (
-                ControlField::S {
                     kind: SupervisoryKind::Rr,
                     nr: Seq::new(4, Modulus::Mod8).unwrap(),
                     poll_final: PollFinal::Final(Final::Final),
@@ -2499,7 +2491,47 @@ fn a_frame_the_session_takes_under_a_master_waits_for_the_turn() {
                 b"one".to_vec()
             ),
         ],
-        "the poll's turn has the RNR held, its answer, then the data, whose N(R) is V(R) when the turn sends it"
+        "the poll's turn has its answer, then the data, whose N(R) is V(R) when the turn sends it"
+    );
+}
+
+#[test]
+fn a_turn_while_busy_carries_one_rnr_however_many_frames_were_refused() {
+    let (link, mut ctx) = under_master();
+    let (mut link, _) = link.handle(&mut ctx, data(b"one"));
+    for (ns, text) in [
+        (0, b"a"),
+        (1, b"b"),
+        (2, b"c"),
+        (3, b"d"),
+        (4, b"e"),
+        (5, b"f"),
+    ] {
+        let (next, _) = link.handle(&mut ctx, Event::FrameReceived(masters_text(ns, text)));
+        link = next;
+    }
+    let (link, _) = link.handle(&mut ctx, Event::T2Expired);
+
+    let (_link, effects) = link.handle(&mut ctx, Event::FrameReceived(poll(0)));
+    let rnr = |poll_final| ControlField::S {
+        kind: SupervisoryKind::Rnr,
+        nr: Seq::new(4, Modulus::Mod8).unwrap(),
+        poll_final,
+    };
+    assert_eq!(
+        said(&effects.transmit),
+        vec![
+            (rnr(PollFinal::Final(Final::NotFinal)), vec![]),
+            (rnr(PollFinal::Final(Final::Final)), vec![]),
+            (
+                ControlField::I {
+                    ns: Seq::zero(Modulus::Mod8),
+                    nr: Seq::new(4, Modulus::Mod8).unwrap(),
+                    poll: Poll::NoPoll,
+                },
+                b"one".to_vec()
+            ),
+        ]
     );
 }
 

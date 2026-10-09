@@ -987,17 +987,18 @@ fn a_session_that_stops_reading_tells_the_peer_to_wait() {
         );
     }
 
-    // The one that fills the window says so, and says it before a
-    // frame has to be refused.  N(R) counts everything received,
-    // read or not: what the peer must not do is send more.
+    // The one that fills the window says so.  N(R) counts everything
+    // received, read or not: what the peer must not do is send more.
     for n in fills..(fills + 3) {
         deliver(&mut lt, &frame_tx, &i_frame((n % 8) as u8, b"x"));
         assert_eq!(
             controls(&port_rx),
-            vec![rnr(((fills + 1) % 8) as u8)],
-            "frame {n} draws RNR"
+            vec![],
+            "frame {n} draws nothing at once"
         );
     }
+    lt.fire_expired_timers_at(Instant::now() + Duration::from_secs(1));
+    assert_eq!(controls(&port_rx), vec![rnr(((fills + 1) % 8) as u8)]);
     assert_eq!(
         session.try_recv(),
         Some(data_x()),
@@ -1028,6 +1029,7 @@ fn a_session_that_starts_reading_again_lets_the_peer_continue() {
     for n in 0..=fills {
         deliver(&mut lt, &frame_tx, &i_frame((n % 8) as u8, b"x"));
     }
+    lt.fire_expired_timers_at(Instant::now() + Duration::from_secs(1));
     assert_eq!(controls(&port_rx), vec![rnr(((fills + 1) % 8) as u8)]);
 
     // The session reads what its channel holds: UP_CAPACITY
@@ -1709,14 +1711,13 @@ fn a_netrom_frame_reaches_its_tap_while_text_waits_for_the_session() {
 
     // Text follows: what the session's channel has room for goes
     // to it, the rest fills the window, and the one that fills it
-    // draws RNR -- as does the one after, which there is no room
-    // for.  N(R) counts every frame received, the NET/ROM one at
-    // sequence zero included.
+    // draws RNR.  N(R) counts every frame received, the NET/ROM one
+    // at sequence zero included.
     for n in 1..=(3 + WINDOW) as u8 {
         deliver(&mut lt, &frame_tx, &i_frame(n, b"x"));
     }
-    let rnrs = vec![rnr((4 + WINDOW as u8 - 1) % 8); 2];
-    assert_eq!(controls(&port_rx), rnrs);
+    lt.fire_expired_timers_at(Instant::now() + Duration::from_secs(1));
+    assert_eq!(controls(&port_rx), vec![rnr((4 + WINDOW as u8 - 1) % 8)]);
     assert!(netrom_rx.try_recv().is_err(), "text is not the tap's");
     for _ in 0..UP_CAPACITY {
         assert_eq!(session.try_recv(), Some(data_x()));
@@ -1737,7 +1738,7 @@ fn a_full_tap_holds_rose_frames_in_the_window_and_the_peer_is_told_rnr() {
     port_rx.try_recv().expect("UA for the SABM");
 
     // One fills the tap, WINDOW fill the window, and one more is
-    // refused: the last two draw RNR.
+    // refused.
     for n in 0..=(WINDOW + 1) as u8 {
         let info = format!("rose {n}");
         deliver(
@@ -1747,7 +1748,8 @@ fn a_full_tap_holds_rose_frames_in_the_window_and_the_peer_is_told_rnr() {
         );
     }
     let refused = (WINDOW + 1) as u8;
-    assert_eq!(controls(&port_rx), vec![rnr(refused), rnr(refused)]);
+    lt.fire_expired_timers_at(Instant::now() + Duration::from_secs(1));
+    assert_eq!(controls(&port_rx), vec![rnr(refused)]);
     let first = rose_rx.try_recv().expect("the first is tapped");
     assert_eq!(&first.data[..], b"rose 0");
     assert!(rose_rx.try_recv().is_err(), "the rest wait in the window");
