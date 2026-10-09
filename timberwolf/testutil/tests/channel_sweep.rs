@@ -25,7 +25,7 @@ fn matrix_contains_every_modem_framing_and_coding_profile() {
     let report: Value = serde_json::from_slice(&run("--matrix")).unwrap();
     let cases = report["cases"].as_object().unwrap();
     assert_eq!(report["seed"], 42);
-    assert_eq!(cases.len(), 918);
+    assert_eq!(cases.len(), 1140);
     let profiles: BTreeSet<_> = cases
         .values()
         .map(|case| {
@@ -56,7 +56,11 @@ fn matrix_contains_every_modem_framing_and_coding_profile() {
             .values()
             .filter(|case| case["snr_db"].is_null())
             .count(),
-        43
+        80
+    );
+    assert_eq!(
+        cases.values().filter(|case| case["phase"] == true).count(),
+        222
     );
     for case in cases.values() {
         assert!(
@@ -68,6 +72,16 @@ fn matrix_contains_every_modem_framing_and_coding_profile() {
         if case["deemphasis"] == true {
             assert_eq!(case["modem"], "afsk1200");
         }
+        if case["phase"] == true {
+            assert!(
+                !["afsk1200", "g3ruh9600"].contains(&case["modem"].as_str().unwrap()),
+                "{case}"
+            );
+            assert_eq!(case["frequency_hz"], 0, "{case}");
+            assert_eq!(case["drift_ppm"], 0, "{case}");
+        } else {
+            assert_eq!(case["phase"], false, "{case}");
+        }
     }
 }
 
@@ -78,7 +92,7 @@ fn clean_measurements_are_repeatable_and_recover_all_sent_frames() {
     assert_eq!(first, second);
     let report: Value = serde_json::from_slice(&first).unwrap();
     let cases = report["cases"].as_object().unwrap();
-    assert_eq!(cases.len(), 43);
+    assert_eq!(cases.len(), 80);
     for (name, case) in cases {
         let sent: BTreeSet<_> = case["sent"]
             .as_array()
@@ -105,7 +119,7 @@ fn full_impairment_measurements_cover_the_matrix_and_repeat_exactly() {
     let report: Value = serde_json::from_slice(&first).unwrap();
     assert_eq!(report["seed"], 42);
     let cases = report["cases"].as_object().unwrap();
-    assert_eq!(cases.len(), 918);
+    assert_eq!(cases.len(), 1140);
     assert_eq!(
         cases.keys().collect::<Vec<_>>(),
         matrix["cases"]
@@ -157,5 +171,16 @@ fn a_seed_argument_is_reported_and_leaves_clean_cases_alone() {
     let unseeded = channel(&["--measure-clean"]);
     assert_eq!(seeded["seed"], 7);
     assert_eq!(unseeded["seed"], 42);
-    assert_eq!(seeded["cases"], unseeded["cases"]);
+    let unturned = |report: &Value| -> Value {
+        report["cases"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(_, case)| case["parameters"]["phase"] == false)
+            .map(|(name, case)| (name.clone(), case.clone()))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    };
+    assert_eq!(unturned(&seeded), unturned(&unseeded));
+    assert_eq!(unturned(&seeded).as_object().unwrap().len(), 43);
 }

@@ -140,3 +140,31 @@ fn awgn_draws_from_the_seed_it_is_given() {
         );
     }
 }
+
+#[test]
+fn each_keying_turns_by_a_phase_drawn_from_its_own_stream_of_the_seed() {
+    use rand_chacha::{
+        ChaCha8Rng,
+        rand_core::{RngCore, SeedableRng},
+    };
+    for seed in [7, 42] {
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        rng.set_stream(1);
+        let expected: Vec<f64> = (0..4)
+            .map(|_| (rng.next_u64() >> 11) as f64 / (1u64 << 53) as f64 * std::f64::consts::TAU)
+            .collect();
+        assert_eq!(impairment::phases(seed, 4), expected, "seed {seed}");
+    }
+    assert_ne!(impairment::phases(7, 4), impairment::phases(42, 4));
+}
+
+#[test]
+fn a_turn_rotates_every_sample_by_its_phase() {
+    exact(
+        &impairment::turn(
+            &[Iq::new(1.0, 0.0), Iq::new(0.0, 2.0)],
+            std::f64::consts::FRAC_PI_2,
+        ),
+        &[(0.0, 1.0), (-2.0, 0.0)],
+    );
+}
