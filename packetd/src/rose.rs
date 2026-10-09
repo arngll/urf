@@ -267,6 +267,14 @@ impl Serving<CallKey> for Rose {
         self.calls.remove(&key).map(|s| s.session)
     }
 
+    fn closings(&mut self) -> &mut served::Closings {
+        &mut self.closings
+    }
+
+    fn now(&self) -> Instant {
+        self.now
+    }
+
     fn room(&mut self, key: CallKey, has_room: bool) {
         self.drive(key, |c| c.room(has_room));
     }
@@ -327,6 +335,7 @@ pub(crate) struct Rose {
     /// The time of the step in progress, which every deadline is
     /// reckoned from.
     now: Instant,
+    closings: served::Closings,
 }
 
 impl Rose {
@@ -354,6 +363,7 @@ impl Rose {
             random: setup.random,
             timers: Timers::default(),
             now,
+            closings: served::Closings::default(),
         }
     }
 
@@ -1492,6 +1502,7 @@ impl Rose {
     }
 
     fn shutdown(&mut self) {
+        self.closings.close_all();
         for (key, served) in std::mem::take(&mut self.calls) {
             served.session.send_closed(session::Closed::EngineShutdown);
             self.send_on(key.0, clear(key.1, Cause::DteOriginated));

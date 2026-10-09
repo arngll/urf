@@ -299,6 +299,14 @@ impl Serving<CircuitId> for Router {
         self.served.remove(&id)
     }
 
+    fn closings(&mut self) -> &mut served::Closings {
+        &mut self.closings
+    }
+
+    fn now(&self) -> Instant {
+        self.now
+    }
+
     fn room(&mut self, id: CircuitId, has_room: bool) {
         self.drive(id, |c| c.room(has_room));
     }
@@ -354,6 +362,7 @@ pub(crate) struct Router {
     /// The time of the step in hand, from which every deadline and
     /// timestamp the step's handlers make is reckoned.
     now: Instant,
+    closings: served::Closings,
 }
 
 impl Router {
@@ -422,6 +431,7 @@ impl Router {
             nodes_call: station::Id::try_from("NODES").expect("a callsign"),
             told_switch: BTreeSet::new(),
             now,
+            closings: served::Closings::default(),
         }
     }
 
@@ -1256,6 +1266,7 @@ impl Router {
 
     /// Every circuit told the engine is going, every link let go.
     fn shutdown(&mut self) {
+        self.closings.close_all();
         for (_, served) in std::mem::take(&mut self.served) {
             served.send_closed(session::Closed::EngineShutdown);
         }

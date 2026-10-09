@@ -1939,7 +1939,17 @@ indications), and the router owns the timers.  Model:
   it, or T1 expires and stops waiting on it.  Ours is set by `room`
   when the consumer cannot take more, goes out at once on an
   acknowledgment, rides on every frame, and is withdrawn the same
-  way.
+  way.  What the circuit delivered while the session had no room is
+  kept for it (`served::Served`, shared with ROSE's calls); it was
+  acknowledged when it arrived, so a circuit or call that closes
+  meanwhile hands it out before the session is told `Closed`, as the
+  AX.25 link thread does (`close_after_reading`) and Linux's ROSE
+  receive queue stays readable after a clear (ukza-831.96.91).  The
+  wait is bounded by `served::DRAIN_DEADLINE`, 180 s, AX.25's default
+  T3: a session that has read nothing for as long as an idle link
+  waits before asking whether its peer is there is taken for one that
+  will not, and what was kept for it is dropped as it is told.  A
+  session that lets go meanwhile drops it at once.
 - **T1.**  From a Jacobson/Karels estimate of the round trip
   (`ax25::timer::JacobsonKarels`), never under `min_rto` (a measured
   round trip of nothing must not make T1 a millisecond), doubled on

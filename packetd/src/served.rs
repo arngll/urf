@@ -10,7 +10,7 @@
 //! order, here.
 
 use std::collections::VecDeque;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use crossbeam_channel::Receiver;
@@ -140,6 +140,39 @@ impl Served {
     }
 }
 
+pub(crate) const DRAIN_DEADLINE: Duration = Duration::from_secs(180);
+
+struct Closing {
+    served: Served,
+    why: session::Closed,
+    until: Instant,
+}
+
+#[derive(Default)]
+pub(crate) struct Closings(Vec<Closing>);
+
+impl Closings {
+    fn park(&mut self, served: Served, why: session::Closed, until: Instant) {
+        self.0.push(Closing { served, why, until });
+    }
+
+    fn drain(&mut self, now: Instant) {
+        for mut closing in std::mem::take(&mut self.0) {
+            match closing.served.drain() {
+                Handed::NoRoom if now < closing.until => self.0.push(closing),
+                Handed::Gone => {}
+                Handed::Sent | Handed::NoRoom => closing.served.send_closed(closing.why),
+            }
+        }
+    }
+
+    pub(crate) fn close_all(&mut self) {
+        for closing in std::mem::take(&mut self.0) {
+            closing.served.send_closed(closing.why);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -160,6 +193,10 @@ pub(crate) trait Serving<K: Copy> {
 
     /// Stop serving `key`: what was served, for the caller to close.
     fn served_remove(&mut self, key: K) -> Option<Served>;
+
+    fn closings(&mut self) -> &mut Closings;
+
+    fn now(&self) -> Instant;
 
     /// The keys with something kept for their session.
     fn waiting(&self) -> Vec<K> {
@@ -196,7 +233,10 @@ pub(crate) trait Serving<K: Copy> {
     /// served no more.  Its timers are the thread's own to cancel.
     fn session_closed(&mut self, key: K, why: session::Closed) {
         if let Some(served) = self.served_remove(key) {
-            served.send_closed(why);
+            let now = self.now();
+            let closings = self.closings();
+            closings.park(served, why, now + DRAIN_DEADLINE);
+            closings.drain(now);
         }
     }
 
@@ -244,6 +284,8 @@ pub(crate) trait Serving<K: Copy> {
                 Handed::Gone => self.session_gone(key),
             }
         }
+        let now = self.now();
+        self.closings().drain(now);
     }
 }
 
