@@ -15,7 +15,11 @@ impl Session {
     /// runtime.
     pub(crate) fn send(&self, pid: Pid, data: Bytes) -> Result<(), Gone> {
         self.down
-            .send(Request::Data { pid, data })
+            .send(Request::Data {
+                pid,
+                data,
+                paclen: None,
+            })
             .map_err(|_| Gone)
     }
 
@@ -31,7 +35,7 @@ impl Writer {
     /// must never wait on a link.
     pub(crate) fn try_disconnect(&self) -> bool {
         !matches!(
-            self.0.try_send(Request::Disconnect),
+            self.down.try_send(Request::Disconnect),
             Err(crossbeam_channel::TrySendError::Full(_))
         )
     }

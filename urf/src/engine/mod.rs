@@ -852,7 +852,7 @@ async fn take(
 ) -> Result<(u64, Established, Circuit), EngineError> {
     let (tx, rx) = mpsc::channel(circuit::QUEUE);
     let closed = CancellationToken::new();
-    let first = Inbound { message: Some(inbound::Message::Take(Take { listener })) };
+    let first = Inbound { message: Some(inbound::Message::Take(Take { listener, paclen: None })) };
     let mut stream = sessions
         .accept(circuit::requests(first, rx, closed.clone()))
         .await

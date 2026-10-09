@@ -1337,6 +1337,11 @@ Layering order (RX): `take_rx_data` → `SegmentSession` →
   reserved for segment header).  First chunk gets F=1 + original PID
   prepended.  All chunks get PID 0x08.
 
+A write from a session whose client named a paclen
+(`session::Writer::cut_to`) is first cut by the link thread into
+plain pieces no longer than the paclen, and each piece is compressed
+and segmented as a write of its own.
+
 **RX (reassembly):**
 
 `reassemble_inbound(pid, data)` returns `ReassembleResult`:

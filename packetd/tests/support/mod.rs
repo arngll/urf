@@ -130,6 +130,7 @@ pub async fn listening_backlog(
         .send(packet_api::Inbound {
             message: Some(packet_api::inbound::Message::Take(packet_api::Take {
                 listener,
+                paclen: None,
             })),
         })
         .await

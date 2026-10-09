@@ -264,7 +264,8 @@ how to reach the address, and its choice changes as the network
 does.
 
 * **AX.25** — the station called, the source address its frames
-  name, optionally a digipeater path, and optionally a port.
+  name, optionally a digipeater path, optionally a port, and
+  optionally a paclen.
 * **NET/ROM** — the node called, and the operator the circuit is
   opened for, which the protocol delivers to the far end so the
   answering node knows who is calling.
@@ -273,6 +274,17 @@ does.
   optionally the callsign called at that address, which a node whose
   listener is bound to one answers to; unset calls the operator's
   own.
+
+A paclen is the longest piece the engine sends of what the client
+writes on an AX.25 link: it cuts each write into pieces no longer
+than the paclen, and each piece goes as the link sends any write,
+in I frames no longer than the link's N1 and segmented at v2.2 where
+a piece is longer than that.  A `Take` may name one for the call it
+takes.  It holds for the life of the circuit; unnamed, the link's N1
+alone bounds its I frames.  A paclen that is not 1 to 65535 is
+refused as an invalid argument, and a `Take` that names one on a
+listener of another protocol is answered `Failed` with
+`NOT_SUPPORTED`.  A circuit over the loopback has no frames to cut.
 
 Where a port may be named and is not, ukza chooses the best way to
 reach the distant end.  A digipeater path is not a route: it is part

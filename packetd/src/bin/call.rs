@@ -313,6 +313,7 @@ impl Args {
                 src: Some(station(&from)?),
                 via: digipeaters(&self.digipeaters)?,
                 port: self.port,
+                paclen: None,
             }),
             Protocol::Netrom => endpoint::Endpoint::Netrom(NetromEndpoint {
                 dst: Some(station(&station_name)?),

@@ -14,7 +14,7 @@ use packet_api::packet_client::PacketClient;
 use protocol::station;
 use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::{StreamExt, StreamMap};
 use tonic::transport::Channel;
@@ -24,7 +24,7 @@ use crate::config::{Mode, Port};
 use crate::engine::{self, Circuit, Event, Uplink};
 use crate::monitor;
 use crate::pty::{PtyConfig, open_pty};
-use crate::tnc::{Action, FrontEnd};
+use crate::tnc::{Action, FrontEnd, Paclen};
 use crate::{hostmode, tnc2};
 
 const NO_PROGRAM_POLL: Duration = Duration::from_millis(200);
@@ -86,13 +86,15 @@ async fn answer_as(
     port: &str,
     id: &station::Id,
     arrivals: mpsc::Sender<Circuit>,
+    paclen: watch::Receiver<Option<Paclen>>,
 ) -> Result<Answering, engine::Error> {
     let listener = engine::listen(client, port, id).await?;
     info!("TNC emulator answers calls to {id} through {engine}");
     let mut taker = client.clone();
     let taking = tokio::spawn(async move {
         loop {
-            match engine::accept(&mut taker, listener).await {
+            let paclen = *paclen.borrow();
+            match engine::accept(&mut taker, listener, paclen).await {
                 Ok(circuit) => {
                     if arrivals.send(circuit).await.is_err() {
                         break;
@@ -115,18 +117,10 @@ async fn tnc_emu_loop(
     engine: String,
 ) -> Result<(), Error> {
     let pty = AsyncFd::with_interest(master, Interest::READABLE | Interest::WRITABLE)?;
-    let mut client = engine::dial(&engine).await?;
+    let client = engine::dial(&engine).await?;
     let (arriving, mut arrivals) = mpsc::channel(4);
     let (hearing, mut heard) = mpsc::channel(QUEUE);
     let (placing, mut placed) = mpsc::channel(4);
-    let answering =
-        match answer_as(&mut client, &engine, &config.port, &config.id, arriving.clone()).await {
-            Ok(answering) => Some(answering),
-            Err(e) => {
-                error!("TNC emulator cannot answer calls to {}: {e}", config.id);
-                None
-            }
-        };
     let mut emulator = Emulator {
         pty,
         session: match config.mode {
@@ -137,7 +131,8 @@ async fn tnc_emu_loop(
         port: config.port.clone(),
         client,
         arriving,
-        answering,
+        answering: None,
+        paclen: watch::channel(None).0,
         hearing,
         monitoring: None,
         placing,
@@ -148,6 +143,7 @@ async fn tnc_emu_loop(
 
     let greeting = emulator.session.greeting();
     emulator.dispatch(greeting).await?;
+    emulator.answer_as(&config.id).await;
 
     let mut read_buf = [0u8; 512];
 
@@ -253,6 +249,7 @@ struct Emulator {
     client: PacketClient<Channel>,
     arriving: mpsc::Sender<Circuit>,
     answering: Option<Answering>,
+    paclen: watch::Sender<Option<Paclen>>,
     hearing: mpsc::Sender<packet_api::MonitoredFrame>,
     placing: mpsc::Sender<(u8, Result<Circuit, engine::Error>)>,
     monitoring: Option<tokio::task::JoinHandle<()>>,
@@ -268,16 +265,22 @@ impl Emulator {
             engine::close_listener(&mut self.client, listener).await;
         }
         self.my_id = *id;
-        self.answering =
-            match answer_as(&mut self.client, &self.engine, &self.port, id, self.arriving.clone())
-                .await
-            {
-                Ok(answering) => Some(answering),
-                Err(e) => {
-                    error!("TNC emulator cannot answer calls to {id}: {e}");
-                    None
-                }
-            };
+        self.answering = match answer_as(
+            &mut self.client,
+            &self.engine,
+            &self.port,
+            id,
+            self.arriving.clone(),
+            self.paclen.subscribe(),
+        )
+        .await
+        {
+            Ok(answering) => Some(answering),
+            Err(e) => {
+                error!("TNC emulator cannot answer calls to {id}: {e}");
+                None
+            }
+        };
     }
 
     async fn monitor(&mut self) -> Result<(), Error> {
@@ -330,8 +333,9 @@ impl Emulator {
                     let mut client = self.client.clone();
                     let port = self.port.clone();
                     let placing = self.placing.clone();
+                    let paclen = *self.paclen.borrow();
                     tokio::spawn(async move {
-                        let call = engine::call(&mut client, &port, &user, &path).await;
+                        let call = engine::call(&mut client, &port, &user, &path, paclen).await;
                         let _ = placing.send((stream, call)).await;
                     });
                 }
@@ -347,6 +351,9 @@ impl Emulator {
                     }
                 }
                 Action::AnswerAs(id) => self.answer_as(&id).await,
+                Action::Paclen(paclen) => {
+                    self.paclen.send_replace(Some(paclen));
+                }
                 Action::Monitor(true) => self.monitor().await?,
                 Action::Monitor(false) => {
                     if let Some(monitoring) = self.monitoring.take() {

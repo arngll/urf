@@ -1795,6 +1795,7 @@ fn the_first_netrom_frame_brings_the_router_an_end_that_writes_down_the_link() {
     lt.handle_request(session::Request::Data {
         pid: Pid::NetRom,
         data: Bytes::from_static(b"reply"),
+        paclen: None,
     });
     lt.offer_held();
     assert_eq!(

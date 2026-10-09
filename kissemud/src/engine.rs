@@ -17,6 +17,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::Channel;
 
 use crate::path::Path;
+use crate::tnc::Paclen;
 
 /// How much a circuit holds in either direction before it waits.
 const QUEUE: usize = 8;
@@ -101,18 +102,12 @@ pub(crate) async fn call(
     port: &str,
     from: &station::Id,
     path: &Path,
+    paclen: Option<Paclen>,
 ) -> Result<Circuit, Error> {
     let (to_engine, from_us) = mpsc::channel(QUEUE);
-    let endpoint = endpoint::Endpoint::Ax25(Ax25Endpoint {
-        dst: Some(wire(&path.dst)),
-        src: Some(wire(from)),
-        via: path.via.iter().map(wire).collect(),
-        port: Some(port.to_owned()),
-    });
+    let endpoint = ax25_endpoint(port, from, path, paclen);
     to_engine
-        .send(Outbound {
-            message: Some(outbound::Message::Endpoint(Endpoint { endpoint: Some(endpoint) })),
-        })
+        .send(Outbound { message: Some(outbound::Message::Endpoint(endpoint)) })
         .await
         .map_err(|_| Error::Unanswered)?;
     let stream = client.dial(ReceiverStream::new(from_us)).await?.into_inner();
@@ -145,12 +140,10 @@ pub(crate) async fn close_listener(client: &mut PacketClient<Channel>, listener:
 pub(crate) async fn accept(
     client: &mut PacketClient<Channel>,
     listener: u64,
+    paclen: Option<Paclen>,
 ) -> Result<Circuit, Error> {
     let (to_engine, from_us) = mpsc::channel(QUEUE);
-    to_engine
-        .send(Inbound { message: Some(inbound::Message::Take(packet_api::Take { listener })) })
-        .await
-        .map_err(|_| Error::Unanswered)?;
+    to_engine.send(take(listener, paclen)).await.map_err(|_| Error::Unanswered)?;
     let stream = client.accept(ReceiverStream::new(from_us)).await?.into_inner();
     established(stream, Uplink::Taken(to_engine)).await
 }
@@ -263,6 +256,27 @@ fn event_of(message: Result<Option<FromEngine>, tonic::Status>) -> Option<Event>
 
 fn wire(id: &station::Id) -> Station {
     Station::from(id)
+}
+
+fn ax25_endpoint(port: &str, from: &station::Id, path: &Path, paclen: Option<Paclen>) -> Endpoint {
+    Endpoint {
+        endpoint: Some(endpoint::Endpoint::Ax25(Ax25Endpoint {
+            dst: Some(wire(&path.dst)),
+            src: Some(wire(from)),
+            via: path.via.iter().map(wire).collect(),
+            port: Some(port.to_owned()),
+            paclen: paclen.map(u32::from),
+        })),
+    }
+}
+
+fn take(listener: u64, paclen: Option<Paclen>) -> Inbound {
+    Inbound {
+        message: Some(inbound::Message::Take(packet_api::Take {
+            listener,
+            paclen: paclen.map(u32::from),
+        })),
+    }
 }
 
 impl From<tonic::Status> for Error {

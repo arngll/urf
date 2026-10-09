@@ -288,8 +288,9 @@ mod tests {
     async fn a_switch_to_binary_goes_out_between_the_data_around_it() {
         let (tx, rx) = mpsc::channel(QUEUE);
         let closed = CancellationToken::new();
-        let first =
-            Inbound { message: Some(inbound::Message::Take(packet_api::Take { listener: 1 })) };
+        let first = Inbound {
+            message: Some(inbound::Message::Take(packet_api::Take { listener: 1, paclen: None })),
+        };
         let stream = requests(first, rx, closed.clone());
 
         tx.send(Sent::Data(Bytes::from_static(b"BIN\r"))).await.unwrap();

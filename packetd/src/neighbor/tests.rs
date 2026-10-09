@@ -22,7 +22,7 @@ async fn what_is_queued_goes_down_the_link_once_it_is_up() {
     assert_eq!(links.queued(via()), 0, "adopted links are up already");
     assert!(matches!(
         attachment.requests().try_recv(),
-        Ok(Request::Data { pid: protocol::ax25::Pid::NetRom, data }) if &data[..] == b"one"
+        Ok(Request::Data { pid: protocol::ax25::Pid::NetRom, data, .. }) if &data[..] == b"one"
     ));
 
     // A link gone is found gone by the flush.

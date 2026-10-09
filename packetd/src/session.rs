@@ -37,6 +37,8 @@
 // The link thread is the only user until the session server lands
 // (ukza-7fy); the Session half is exercised by tests meanwhile.
 
+use std::num::NonZeroU16;
+
 use bytes::Bytes;
 
 use protocol::ax25::Pid;
@@ -58,7 +60,11 @@ pub(crate) const DOWN_CAPACITY: usize = 8;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Request {
     /// Put this on the wire.
-    Data { pid: Pid, data: Bytes },
+    Data {
+        pid: Pid,
+        data: Bytes,
+        paclen: Option<NonZeroU16>,
+    },
     /// Take the link down.
     Disconnect,
 }
@@ -158,7 +164,10 @@ pub(crate) struct Reader(tokio::sync::mpsc::Receiver<Received>);
 /// places: the reader is the response stream, the writer is the task
 /// draining the request stream.
 #[derive(Clone)]
-pub(crate) struct Writer(crossbeam_channel::Sender<Request>);
+pub(crate) struct Writer {
+    down: crossbeam_channel::Sender<Request>,
+    paclen: Option<NonZeroU16>,
+}
 
 /// Connect a session to a link, returning an end for each.
 pub(crate) fn attach() -> (Attachment, Session) {
@@ -253,7 +262,13 @@ impl Attachment {
 impl Session {
     /// Split into the halves that read and write.
     pub(crate) fn split(self) -> (Reader, Writer) {
-        (Reader(self.up), Writer(self.down))
+        (
+            Reader(self.up),
+            Writer {
+                down: self.down,
+                paclen: None,
+            },
+        )
     }
 }
 
@@ -286,7 +301,17 @@ impl Writer {
     /// accepting data the radio cannot send.  Call it off the async
     /// runtime.
     pub(crate) fn send(&self, pid: Pid, data: Bytes) -> Result<(), Gone> {
-        self.0.send(Request::Data { pid, data }).map_err(|_| Gone)
+        self.down
+            .send(Request::Data {
+                pid,
+                data,
+                paclen: self.paclen,
+            })
+            .map_err(|_| Gone)
+    }
+
+    pub(crate) fn cut_to(self, paclen: Option<NonZeroU16>) -> Self {
+        Self { paclen, ..self }
     }
 
     /// Ask the link to put `data` on the wire, or have it back at
@@ -294,7 +319,11 @@ impl Writer {
     /// must never wait on a link: a router with other links to serve.
     pub(crate) fn try_send(&self, pid: Pid, data: Bytes) -> Result<(), NotTaken> {
         use crossbeam_channel::TrySendError;
-        match self.0.try_send(Request::Data { pid, data }) {
+        match self.down.try_send(Request::Data {
+            pid,
+            data,
+            paclen: self.paclen,
+        }) {
             Ok(()) => Ok(()),
             Err(TrySendError::Full(Request::Data { data, .. })) => Err(NotTaken::Full(data)),
             Err(TrySendError::Full(Request::Disconnect)) => unreachable!("data was offered"),
@@ -304,7 +333,7 @@ impl Writer {
 
     /// Ask the link to come down.
     pub(crate) fn disconnect(&self) -> Result<(), Gone> {
-        self.0.send(Request::Disconnect).map_err(|_| Gone)
+        self.down.send(Request::Disconnect).map_err(|_| Gone)
     }
 }
 

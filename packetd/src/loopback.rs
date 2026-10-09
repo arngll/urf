@@ -105,7 +105,7 @@ enum Carried {
 /// Pass one request to the far end.
 fn carry(request: Result<Request, crossbeam_channel::RecvError>, to: &Attachment) -> Carried {
     match request {
-        Ok(Request::Data { pid, data }) => {
+        Ok(Request::Data { pid, data, .. }) => {
             if tell(to, Received::Data { pid, data }) {
                 Carried::On
             } else {

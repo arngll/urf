@@ -1129,6 +1129,7 @@ async fn the_pump_reads_one_request_past_a_full_link() {
         Ok(session::Request::Data {
             pid: Pid::NoLayer3,
             data: Bytes::from_static(&[0]),
+            paclen: None,
         })
     );
     assert_eq!(
@@ -1578,6 +1579,89 @@ async fn an_accepted_circuit_has_its_i_frames_cut_to_the_paclen_its_take_names()
     );
 }
 
+async fn accepting_with(
+    client: &mut PacketClient<tonic::transport::Channel>,
+    take: packet_api::Take,
+) -> (
+    tokio::sync::mpsc::Sender<Inbound>,
+    tonic::Streaming<packet_api::FromEngine>,
+) {
+    let (to_engine, from_client) = tokio::sync::mpsc::channel(4);
+    to_engine
+        .send(Inbound {
+            message: Some(packet_api::inbound::Message::Take(take)),
+        })
+        .await
+        .unwrap();
+    let circuit = client
+        .accept(tokio_stream::wrappers::ReceiverStream::new(from_client))
+        .await
+        .unwrap()
+        .into_inner();
+    (to_engine, circuit)
+}
+
+fn mod128_information(wire: &crossbeam_channel::Receiver<Bytes>) -> (Option<Pid>, Vec<u8>) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the I frame never came"
+        );
+        let Ok(raw) = wire.recv_timeout(Duration::from_millis(200)) else {
+            continue;
+        };
+        let frame =
+            protocol::ax25::Frame::parse_with_modulus(&raw, Modulus::Mod128).expect("valid AX.25");
+        if information(&frame) {
+            return (frame.pid(), frame.info().to_vec());
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_v22_link_cut_to_a_paclen_sends_plain_pieces_rather_than_segments() {
+    let engine = engine().await;
+    let mut client = client(&engine).await;
+    let listener = listening(&mut client, ax25_listen("NJ7P")).await;
+    let sabme = protocol::ax25::Frame::command_u(
+        id("NJ7P"),
+        id("N7LEM"),
+        UnnumberedKind::Sabme,
+        Poll::Poll,
+    );
+    engine.switch.route_frame(VHF, &sabme.encode());
+    wait_for(&engine.wire, unnumbered(UnnumberedKind::Ua));
+    engine
+        .switch
+        .route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod128));
+
+    let (to_engine, mut circuit) = accepting_with(
+        &mut client,
+        packet_api::Take {
+            listener,
+            paclen: Some(4),
+        },
+    )
+    .await;
+    established(&mut circuit).await;
+    read_hello(&mut circuit).await;
+
+    to_engine
+        .send(data_in(b"0123456789".to_vec()))
+        .await
+        .unwrap();
+    let sent: Vec<_> = (0..3).map(|_| mod128_information(&engine.wire)).collect();
+    assert_eq!(
+        sent,
+        [
+            (Some(Pid::NoLayer3), b"0123".to_vec()),
+            (Some(Pid::NoLayer3), b"4567".to_vec()),
+            (Some(Pid::NoLayer3), b"89".to_vec()),
+        ]
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_placed_call_has_its_i_frames_cut_to_the_paclen_its_endpoint_names() {
     let engine = engine().await;
@@ -1654,7 +1738,7 @@ async fn a_paclen_is_1_to_65535_and_only_for_an_ax25_link() {
     }
 
     let netrom = netrom_engine("NJ7P").await;
-    let mut node = client(&netrom).await;
+    let mut node = self::client(&netrom).await;
     let listener = listening(&mut node, netrom_listen("NJ7P", vec![])).await;
     let (to_engine, from_client) = tokio::sync::mpsc::channel(1);
     to_engine

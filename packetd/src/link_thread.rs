@@ -588,32 +588,47 @@ impl LinkThread {
     /// Do what the session asked.
     fn handle_request(&mut self, request: session::Request) {
         match request {
-            session::Request::Data { pid, data } => {
-                // Accepted here and answered for later: the session is
-                // entitled to assume we keep what we take.  Compressed
-                // if agreed, then cut to the I-field: segments at v2.2,
-                // plain pieces at v2.0, which has no segmenter.
-                let (pid, data) = if self.ctx.compression() {
-                    self.compression.compress_outbound(&data)
-                } else {
-                    (pid, data)
-                };
-                let max = self.ctx.max_info_len();
-                match self.ctx.modulus() {
-                    Modulus::Mod128 => match self.segments.segment_outbound(pid, &data, max) {
-                        Ok(pieces) => self.queued.held.extend(pieces),
-                        Err(e) => warn!(
-                            port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                            error = %e, len = data.len(), "a write the segmenter cannot cut is dropped"
-                        ),
-                    },
-                    Modulus::Mod8 => self.queued.held.extend(
-                        data.chunks(usize::from(max))
-                            .map(|piece| (pid, Bytes::copy_from_slice(piece))),
-                    ),
+            session::Request::Data {
+                pid,
+                data,
+                paclen: None,
+            } => self.hold(pid, data),
+            session::Request::Data {
+                pid,
+                data,
+                paclen: Some(paclen),
+            } => {
+                for piece in data.chunks(usize::from(paclen.get())) {
+                    self.hold(pid, data.slice_ref(piece));
                 }
             }
             session::Request::Disconnect => self.hang_up(),
+        }
+    }
+
+    fn hold(&mut self, pid: Pid, data: Bytes) {
+        // Accepted here and answered for later: the session is
+        // entitled to assume we keep what we take.  Compressed
+        // if agreed, then cut to the I-field: segments at v2.2,
+        // plain pieces at v2.0, which has no segmenter.
+        let (pid, data) = if self.ctx.compression() {
+            self.compression.compress_outbound(&data)
+        } else {
+            (pid, data)
+        };
+        let max = self.ctx.max_info_len();
+        match self.ctx.modulus() {
+            Modulus::Mod128 => match self.segments.segment_outbound(pid, &data, max) {
+                Ok(pieces) => self.queued.held.extend(pieces),
+                Err(e) => warn!(
+                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    error = %e, len = data.len(), "a write the segmenter cannot cut is dropped"
+                ),
+            },
+            Modulus::Mod8 => self.queued.held.extend(
+                data.chunks(usize::from(max))
+                    .map(|piece| (pid, Bytes::copy_from_slice(piece))),
+            ),
         }
     }
 

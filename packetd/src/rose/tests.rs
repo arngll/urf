@@ -384,6 +384,7 @@ fn shutdown_clears_a_call_and_tells_its_session() {
                 }
                 .encode()
             ),
+            paclen: None,
         })
     );
     let (mut reader, _writer) = session.split();
@@ -1164,6 +1165,7 @@ fn text(data: &str) -> crate::session::Request {
     crate::session::Request::Data {
         pid: protocol::ax25::Pid::NoLayer3,
         data: bytes::Bytes::copy_from_slice(data.as_bytes()),
+        paclen: None,
     }
 }
 

@@ -104,7 +104,11 @@ type Accepting = tokio::task::JoinHandle<Result<tonic::Streaming<FromEngine>, to
 
 fn accept(client: &Client, listener: u64) -> (mpsc::Sender<Inbound>, Accepting) {
     let (to_usrv, requests) = mpsc::channel(8);
-    to_usrv.try_send(Inbound { message: Some(inbound::Message::Take(Take { listener })) }).unwrap();
+    to_usrv
+        .try_send(Inbound {
+            message: Some(inbound::Message::Take(Take { listener, paclen: None })),
+        })
+        .unwrap();
     let mut client = client.clone();
     let accepting = tokio::spawn(async move {
         client.accept(ReceiverStream::new(requests)).await.map(tonic::Response::into_inner)
@@ -754,7 +758,7 @@ async fn a_client_disconnecting_ends_its_circuit_after_what_it_sent() {
     let (ours, mut theirs) = urf::circuit::pair(8);
     let (sender, _reader) = ours.split();
     let mut requests = tokio_stream::iter([
-        inbound(inbound::Message::Take(Take { listener: 1 })),
+        inbound(inbound::Message::Take(Take { listener: 1, paclen: None })),
         inbound(inbound::Message::Data(b"one".to_vec())),
         Ok(Inbound { message: None }),
         inbound(inbound::Message::Binary(true)),

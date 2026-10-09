@@ -5,50 +5,12 @@
 //! Implements the TNC2 command set for external software compatibility.
 //! Pure state machine with no I/O.
 
-use std::fmt;
-use std::num::NonZeroU16;
-
 use crate::config::Streams;
 use crate::engine;
 use crate::monitor;
 use crate::path::Path;
-use crate::tnc::{Action, FrontEnd};
+use crate::tnc::{Action, FrontEnd, Paclen};
 use protocol::station;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Paclen(NonZeroU16);
-
-impl Paclen {
-    const MAX: u16 = 256;
-
-    fn get(self) -> usize {
-        usize::from(self.0.get())
-    }
-}
-
-impl Default for Paclen {
-    fn default() -> Self {
-        Self(NonZeroU16::new(236).unwrap())
-    }
-}
-
-impl TryFrom<&str> for Paclen {
-    type Error = ();
-
-    fn try_from(text: &str) -> Result<Self, ()> {
-        match text.parse::<u16>() {
-            Ok(0) => Ok(Self(NonZeroU16::new(Self::MAX).unwrap())),
-            Ok(n) if n < Self::MAX => Ok(Self(NonZeroU16::new(n).unwrap())),
-            _ => Err(()),
-        }
-    }
-}
-
-impl fmt::Display for Paclen {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.0.get() == Self::MAX { f.write_str("0") } else { self.0.fmt(f) }
-    }
-}
 
 /// TNC operating mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,17 +88,25 @@ impl Session {
         self.current_stream
     }
 
-    fn packets<'a>(&'a self, data: &'a [u8]) -> impl Iterator<Item = Action> + 'a {
-        data.chunks(self.paclen.get()).map(|piece| self.packet(piece.to_vec()))
+    fn connected(&self) -> bool {
+        self.links[self.current_stream as usize] == Link::Up
     }
 
-    fn packet(&self, data: Vec<u8>) -> Action {
-        let stream = self.current_stream;
-        if self.links[stream as usize] == Link::Up {
-            Action::SendData { stream, data }
-        } else {
-            Action::Unproto { src: self.my_id, path: self.unproto_dest.clone(), data }
+    fn unproto_full(&self) -> bool {
+        self.mode == Mode::Converse && !self.connected() && self.line_buf.len() == self.paclen.get()
+    }
+
+    fn sent(&self, data: &[u8]) -> Vec<Action> {
+        if self.connected() {
+            return vec![Action::SendData { stream: self.current_stream, data: data.to_vec() }];
         }
+        data.chunks(self.paclen.get())
+            .map(|piece| Action::Unproto {
+                src: self.my_id,
+                path: self.unproto_dest.clone(),
+                data: piece.to_vec(),
+            })
+            .collect()
     }
 
     /// Process a TNC2 command line.
@@ -157,6 +127,7 @@ impl Session {
             "DISCONNECT" | "D" => return self.cmd_disconnect(),
             "MONITOR" | "MON" => return self.cmd_monitor(args),
             "RESET" => return self.cmd_reset(),
+            "PACLEN" => return self.cmd_paclen(args),
             "CONVERS" | "CONV" | "K" => {
                 self.mode = Mode::Converse;
                 return Vec::new();
@@ -171,7 +142,6 @@ impl Session {
         // Commands that return a response string followed by the prompt
         let response = match cmd.as_str() {
             "ECHO" => self.cmd_echo(args),
-            "PACLEN" => self.cmd_paclen(args),
             "UNPROTO" => self.cmd_unproto(args),
             "USERS" => format!("USERS {}\r\n", self.num_streams),
             "STREAMCALL" | "SC" => self.cmd_streamcall(args),
@@ -275,16 +245,20 @@ impl Session {
         }
     }
 
-    fn cmd_paclen(&mut self, args: &str) -> String {
+    fn cmd_paclen(&mut self, args: &str) -> Vec<Action> {
+        let prompt = Action::Output(b"cmd: ".to_vec());
         if args.is_empty() {
-            format!("PACLEN {}\r\n", self.paclen)
-        } else {
-            match Paclen::try_from(args) {
-                Ok(paclen) => {
-                    self.paclen = paclen;
-                    String::new()
-                }
-                Err(()) => format!("?Bad PACLEN: {args}\r\n"),
+            let said = format!("PACLEN {}\r\n", self.paclen);
+            return vec![Action::Output(said.into_bytes()), prompt];
+        }
+        match Paclen::try_from(args) {
+            Ok(paclen) => {
+                self.paclen = paclen;
+                vec![Action::Paclen(paclen), prompt]
+            }
+            Err(()) => {
+                let said = format!("?Bad PACLEN: {args}\r\n");
+                vec![Action::Output(said.into_bytes()), prompt]
             }
         }
     }
@@ -364,7 +338,7 @@ impl Session {
 
 impl FrontEnd for Session {
     fn greeting(&self) -> Vec<Action> {
-        vec![Action::Output(b"cmd: ".to_vec())]
+        vec![Action::Paclen(self.paclen), Action::Output(b"cmd: ".to_vec())]
     }
 
     /// Process raw input bytes from the PTY.
@@ -372,7 +346,7 @@ impl FrontEnd for Session {
         let mut actions = Vec::new();
 
         if self.mode == Mode::Transparent {
-            return self.packets(data).collect();
+            return self.sent(data);
         }
 
         for &byte in data {
@@ -395,7 +369,7 @@ impl FrontEnd for Session {
                     if !line.is_empty() || self.line_sent {
                         let mut data = line.into_bytes();
                         data.push(b'\r');
-                        actions.push(self.packet(data));
+                        actions.extend(self.sent(&data));
                     }
                     self.line_sent = false;
                 }
@@ -415,9 +389,9 @@ impl FrontEnd for Session {
                 if self.echo {
                     actions.push(Action::Output(vec![byte]));
                 }
-                if self.mode == Mode::Converse && self.line_buf.len() == self.paclen.get() {
+                if self.unproto_full() {
                     let data = std::mem::take(&mut self.line_buf);
-                    actions.push(self.packet(data));
+                    actions.extend(self.sent(&data));
                     self.line_sent = true;
                 }
             }

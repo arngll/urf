@@ -48,7 +48,7 @@
 #![allow(clippy::result_large_err)]
 
 use std::collections::BTreeMap;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU16, NonZeroUsize};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -331,10 +331,13 @@ impl Inner {
             .collect()
     }
 
-    fn calls(&self, connection: Connection, listener: u64) -> Option<listener::Calls> {
-        self.lock_listeners()
+    fn calls(&self, connection: Connection, listener: u64) -> Option<(listener::Calls, Kind)> {
+        let (id, calls) = self
+            .lock_listeners()
             .get(&(connection, listener))
-            .map(|entry| entry.calls.clone())
+            .map(|entry| (entry.id, entry.calls.clone()))?;
+        let kind = self.switch.listeners().describe(id)?.kind;
+        Some((calls, kind))
     }
 
     fn lock_listeners(
@@ -512,6 +515,39 @@ fn wire_event(switch: &switch::Handle, event: crate::monitor::Event) -> packet_a
     packet_api::Event { event: Some(event) }
 }
 
+fn paclen_of(paclen: Option<u32>) -> Result<Option<NonZeroU16>, Status> {
+    paclen
+        .map(|n| {
+            u16::try_from(n)
+                .ok()
+                .and_then(NonZeroU16::new)
+                .ok_or_else(|| {
+                    Status::invalid_argument(format!(
+                        "paclen {n} is not a packet length: 1 to 65535"
+                    ))
+                })
+        })
+        .transpose()
+}
+
+fn ax25_call(
+    ax25: &packet_api::Ax25Endpoint,
+) -> Result<(station::Id, station::Id, Option<NonZeroU16>), Status> {
+    let dst = station_of(
+        ax25.dst
+            .as_ref()
+            .ok_or_else(|| Status::invalid_argument("no station called"))?,
+        "dst",
+    )?;
+    let src = station_of(
+        ax25.src
+            .as_ref()
+            .ok_or_else(|| Status::invalid_argument("no source address"))?,
+        "src",
+    )?;
+    Ok((dst, src, paclen_of(ax25.paclen)?))
+}
+
 /// Parse an X.121 address from the wire, saying which field was wrong.
 fn x121_of(x: &packet_api::X121, field: &str) -> Result<RoseAddress, Status> {
     RoseAddress::parse_str(&x.address)
@@ -638,18 +674,7 @@ impl Service {
         ax25: packet_api::Ax25Endpoint,
         requests: Streaming<Outbound>,
     ) -> Result<Response<CircuitStream>, Status> {
-        let dst = station_of(
-            ax25.dst
-                .as_ref()
-                .ok_or_else(|| Status::invalid_argument("no station called"))?,
-            "dst",
-        )?;
-        let src = station_of(
-            ax25.src
-                .as_ref()
-                .ok_or_else(|| Status::invalid_argument("no source address"))?,
-            "src",
-        )?;
+        let (dst, src, paclen) = ax25_call(&ax25)?;
         let named = match ax25.port.as_deref() {
             None => None,
             Some(name) => match self.switch.port_named(name) {
@@ -693,6 +718,7 @@ impl Service {
                     port: Some(port_id),
                 },
                 session,
+                paclen,
             },
             requests,
         )
@@ -1141,12 +1167,19 @@ impl Packet for Service {
         // The first message names the listener to take a call from.
         let take = packetd::listen::take(&mut requests).await?;
 
-        let Some(calls) = self.calls(connection, take.listener) else {
+        let paclen = paclen_of(take.paclen)?;
+        let Some((calls, kind)) = self.calls(connection, take.listener) else {
             return Ok(refused(
                 FailureReason::NoSuchListener,
                 format!("no such listener: {}", take.listener),
             ));
         };
+        if paclen.is_some() && kind != Kind::Ax25 {
+            return Ok(refused(
+                FailureReason::NotSupported,
+                "a paclen cuts the I frames of an AX.25 link",
+            ));
+        }
 
         debug!(listener = take.listener, "waiting for a caller");
         // Wait for a caller, or for the client to stop waiting.  A
@@ -1170,7 +1203,13 @@ impl Packet for Service {
         let (ends, session) = answered(call);
         let (mut reader, writer) = session.split();
         already_up(&mut reader).await?;
-        Ok(self.establish(ends, true, reader, writer, inbound_data(requests)))
+        Ok(self.establish(
+            ends,
+            true,
+            reader,
+            writer.cut_to(paclen),
+            inbound_data(requests),
+        ))
     }
 
     type DialStream = CircuitStream;
@@ -1500,6 +1539,7 @@ impl Service {
                     port: None,
                 },
                 session,
+                paclen: None,
             },
             requests,
         )
@@ -1516,7 +1556,11 @@ impl Service {
         placed: Placed,
         requests: Streaming<Outbound>,
     ) -> Result<Response<CircuitStream>, Status> {
-        let Placed { ends, session } = placed;
+        let Placed {
+            ends,
+            session,
+            paclen,
+        } = placed;
         let (mut reader, writer) = session.split();
         // Whoever placed it has already sent what opens it; wait for
         // the answer.
@@ -1539,7 +1583,13 @@ impl Service {
                 ));
             }
         }
-        Ok(self.establish(ends, false, reader, writer, outbound_data(requests)))
+        Ok(self.establish(
+            ends,
+            false,
+            reader,
+            writer.cut_to(paclen),
+            outbound_data(requests),
+        ))
     }
 
     /// A circuit that has come up, whichever end started it: the
@@ -1644,6 +1694,7 @@ impl Service {
                     port: None,
                 },
                 session,
+                paclen: None,
             },
             requests,
         )
@@ -1661,6 +1712,7 @@ struct Placed {
     ends: Ends,
     /// This end of it, before it has come up.
     session: session::Session,
+    paclen: Option<NonZeroU16>,
 }
 
 /// What a call of this protocol is called, for the one message that

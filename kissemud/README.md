@@ -43,6 +43,14 @@ starts in terminal mode and enters host mode on `ESC JHOST1`.  The
 radio parameters (`@ E F K N O P Q R T U W X Z`) are the engine's,
 not the TNC's: host mode answers them with `INVALID COMMAND`.
 
+`PACLEN` is the engine's: a TNC2 gives the engine its `PACLEN` with
+each call it places or answers, and the engine cuts that call's I
+frames to it.  What the program sends on a connected stream goes to
+the engine as it was typed; the TNC cuts only UNPROTO frames to
+`PACLEN` itself.  A call keeps the `PACLEN` it was placed with, or
+the one set when the TNC began waiting for it.  Host mode names
+none, and its calls' I frames are as long as the engine's `N1`.
+
 A monitor or an UNPROTO frame the engine refuses is told to the
 program: in TNC2 command mode as `*** MONITOR FAILED: ` or
 `*** UNPROTO FAILED: ` and the engine's reason, in host mode as the

@@ -6,6 +6,7 @@ fn request() -> Request {
     Request::Data {
         pid: Pid::NoLayer3,
         data: Bytes::from_static(b"x"),
+        paclen: None,
     }
 }
 

@@ -220,6 +220,7 @@ message Ax25Endpoint {
   // The port to transmit on, by the name Ports reports.  Unset lets
   // the engine choose.
   optional string port = 4;
+  optional uint32 paclen = 5;
 }
 
 // A NET/ROM circuit.
@@ -261,6 +262,7 @@ message Endpoint {
 // Take a connection from this listener.
 message Take {
   uint64 listener = 1;
+  optional uint32 paclen = 2;
 }
 
 // Why a circuit ended.

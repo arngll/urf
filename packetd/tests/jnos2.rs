@@ -227,6 +227,7 @@ impl Dialed {
                                 src: Some(station(src)),
                                 via: vec![],
                                 port: Some("kiss".into()),
+                                paclen: None,
                             },
                         )),
                     },

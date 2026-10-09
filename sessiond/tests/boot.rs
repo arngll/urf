@@ -314,7 +314,10 @@ sessions {{
         let (to_usrv, requests) = tokio::sync::mpsc::channel(4);
         to_usrv
             .send(packet_api::Inbound {
-                message: Some(packet_api::inbound::Message::Take(packet_api::Take { listener })),
+                message: Some(packet_api::inbound::Message::Take(packet_api::Take {
+                    listener,
+                    paclen: None,
+                })),
             })
             .await
             .unwrap();
