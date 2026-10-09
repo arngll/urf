@@ -740,7 +740,10 @@ fn apply_recovery_lifecycle(
         | LifecycleEvent::PeerLosesFrame => {
             let mut conn = tr.inner;
             apply_connected_event(&mut conn, ctx, peer, event);
-            LinkTestState::TimerRecovery(TimerRecovery { inner: conn })
+            LinkTestState::TimerRecovery(TimerRecovery {
+                inner: conn,
+                requeued: false,
+            })
         }
         // SendData rejected in TimerRecovery, T3 ignored, XID ignored, reset works.
         LifecycleEvent::PeerSabmReset => reset_by_sabm(&tr.inner, ctx, peer),

@@ -744,8 +744,26 @@ retransmission", with T1 running on them, and recovery goes on
 (`TimerRecovery::on_final_response`).  An RNR that answers sends
 nothing: the SDL's "I frame pops off queue" holds what retransmission
 queued while the peer is busy, and Linux's `ax25_kick` sends nothing
-to a busy peer, so the frames go again when T1's next enquiry is
-answered RR.  A peer that answers every
+to a busy peer.  The frames go again from V(A), with T1 started
+over, as soon as an RR, final or not, command or response, says the
+peer is busy no more (`TimerRecovery::busy_cleared`), as SDL C4.5b
+clears the peer busy condition on any RR and C4.5a then sends what
+is queued, and as Linux's requeued frames and LinBPQ's reset LINKNS
+go when their RNR condition clears (ukza-831.96.81).  Waiting for
+T1's next enquiry instead cost each busy episode up to one T1 and one
+of the N2 tries.  This holds only in timer recovery: in Connected an
+RR after an unsolicited RNR sends nothing again, as neither Linux nor
+LinBPQ does, since the RNR may have crossed frames the peer took.  A
+REJ that clears the condition sends again as any REJ does.  A final
+RNR that acknowledges everything ends recovery with T1 running and T3
+stopped, so the busy peer is polled every T1 until it says otherwise,
+as LinBPQ does on purpose ("Dont Clear timer on receipt of RNR(F),
+spec says should poll for clearing of busy, and loss of subsequent RR
+will cause hang"), as AX.25 2.0 §2.4.4.7 and SDL C4.7a have it.  This
+departs from 2.2 §6.4.9 and SDL C4.5b, and from Linux, which stop T1
+and start T3 there: a Linux peer clears its busy condition with one
+unpolled RR, and with that RR lost the link would wait up to T3
+(ukza-831.96.81).  A peer that answers every
 enquiry and acknowledges nothing is given up on at N2; one whose
 N(R) names a frame never sent is error J, and recovery goes on.
 Giving up at N2 is error I with frames unacknowledged, U with the
@@ -1433,8 +1451,9 @@ short of everything, starts T1 over for what is left; one that
 acknowledges nothing new leaves both.  Without this an I frame
 acknowledging everything left T1 to expire into recovery for nothing.
 A busy peer's T1 runs on, and with nothing outstanding an RNR starts
-it (ukza-831.51), so the link asks again if the peer never says
-otherwise.  A REJ that sends frames again starts T1 over and stops
+it and stops T3 (ukza-831.51, SDL C4.7a), so the link asks again if
+the peer never says otherwise; a final RNR that ends recovery does the
+same (ukza-831.96.81).  A REJ that sends frames again starts T1 over and stops
 T3, as C4.4's REJ stops both and the frame that pops off the queue
 starts T1.  The first frame out starts T1 and stops T3 (C4.4, "I frame
 pops off queue"), and a link that comes up on our call starts T3 (the

@@ -1353,7 +1353,10 @@ impl Connected {
         self.windows.tx.push(rr);
         self.conditions.retry_count = 1;
         self.conditions.timed = Some(Timed::Poll);
-        TimerRecovery { inner: self }
+        TimerRecovery {
+            inner: self,
+            requeued: false,
+        }
     }
 
     /// T1 expired with something unanswered: recovery.
@@ -1493,7 +1496,7 @@ impl Connected {
     fn peer_busy(&mut self, ctx: &LinkContext) -> WindowEffects {
         self.enter_tx_busy();
         let timers = if self.va() == self.vs() {
-            Timers::start(TimerId::T1, ctx.timing.t1())
+            Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3)
         } else {
             Timers::NONE
         };
@@ -2061,6 +2064,7 @@ impl Connected {
 pub struct TimerRecovery {
     /// The underlying connected state.
     pub(crate) inner: Connected,
+    pub(crate) requeued: bool,
 }
 
 impl TimerRecovery {
@@ -2150,39 +2154,63 @@ impl TimerRecovery {
         }
 
         // Everything sent is acknowledged: T1 stops, T3 watches the
-        // idle link and the retry count starts over, which nothing
-        // short of this does.  Something is not: it goes again from
-        // V(A), as the SDL's "invoke retransmission", T1 runs on it,
-        // and recovery goes on, so a peer that answers every enquiry
-        // and acknowledges nothing is given up on at N2.  To a peer
-        // that answered RNR nothing goes: the SDL's "I frame pops off
-        // queue" holds what that queued while the peer is busy, as
-        // Linux's ax25_kick does, and T1's next enquiry, answered RR,
-        // is what sends it again.
+        // idle link, unless the peer is busy, and the retry count
+        // starts over, which nothing short of this does.  Something is
+        // not: it goes again from V(A), as the SDL's "invoke
+        // retransmission", T1 runs on it, and recovery goes on, so a
+        // peer that answers every enquiry and acknowledges nothing is
+        // given up on at N2.  To a peer that answered RNR nothing goes:
+        // the SDL's "I frame pops off queue" holds what that queued
+        // while the peer is busy, as Linux's ax25_kick does, and the RR
+        // that says it is busy no more is what sends it again.
         if self.inner.va() == self.inner.vs() {
-            self.inner.conditions.retry_count = 0;
-            let effects = WindowEffects {
-                timers: Timers::stop(TimerId::T1).and_start(TimerId::T3, ctx.params.idle_timeout),
-                round_trip,
-                ..WindowEffects::NONE
-            };
-            return Answered::Recovered(self.inner, effects);
+            return self.recovered(ctx, kind, round_trip);
         }
-        if kind != SupervisoryKind::Rnr {
-            let from = self.inner.va();
-            self.inner.windows.tx.retransmit_from(
-                ctx.local_id,
-                ctx.remote_id,
-                self.inner.windows.rx.vr(),
-                from,
-            );
-        }
+        self.resend_unless_busy(ctx, kind);
         let effects = WindowEffects {
             timers: Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3),
             round_trip,
             ..WindowEffects::NONE
         };
         Answered::Recovering(self, effects)
+    }
+
+    fn recovered(
+        mut self,
+        ctx: &LinkContext,
+        kind: SupervisoryKind,
+        round_trip: RoundTrip,
+    ) -> Answered {
+        self.inner.conditions.retry_count = 0;
+        let timers = match kind {
+            SupervisoryKind::Rnr => {
+                Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3)
+            }
+            _ => Timers::stop(TimerId::T1).and_start(TimerId::T3, ctx.params.idle_timeout),
+        };
+        let effects = WindowEffects {
+            timers,
+            round_trip,
+            ..WindowEffects::NONE
+        };
+        Answered::Recovered(self.inner, effects)
+    }
+
+    fn resend_unless_busy(&mut self, ctx: &LinkContext, kind: SupervisoryKind) {
+        self.requeued = kind == SupervisoryKind::Rnr;
+        if !self.requeued {
+            self.resend_from_va(ctx);
+        }
+    }
+
+    fn resend_from_va(&mut self, ctx: &LinkContext) {
+        let from = self.inner.va();
+        self.inner.windows.tx.retransmit_from(
+            ctx.local_id,
+            ctx.remote_id,
+            self.inner.windows.rx.vr(),
+            from,
+        );
     }
 
     /// An S-frame that does not end recovery: its N(R) and kind are
@@ -2192,10 +2220,30 @@ impl TimerRecovery {
     /// here, the link would wait in recovery with nothing to wake it.
     pub(crate) fn on_s_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> WindowEffects {
         let out = self.inner.on_s_frame(ctx, frame);
+        let resent = self.busy_cleared(ctx, frame);
         WindowEffects {
-            timers: out.timers.sparing_t1_and_t3(),
+            timers: out.timers.sparing_t1_and_t3().then(resent),
             ..out
         }
+    }
+
+    fn busy_cleared(&mut self, ctx: &LinkContext, frame: &Frame) -> Timers {
+        if !self.requeued || self.inner.flow.contains(Busy::TX) {
+            return Timers::NONE;
+        }
+        self.requeued = false;
+        let rr = matches!(
+            frame.control,
+            ControlField::S {
+                kind: SupervisoryKind::Rr,
+                ..
+            }
+        );
+        if !rr || self.inner.va() == self.inner.vs() {
+            return Timers::NONE;
+        }
+        self.resend_from_va(ctx);
+        Timers::start(TimerId::T1, ctx.timing.t1())
     }
 
     /// An I-frame during timer recovery: taken as in Connected, but,

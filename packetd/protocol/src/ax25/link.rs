@@ -876,7 +876,11 @@ impl TimerRecovery {
                 let out = self.on_s_frame(ctx, frame);
                 (Link::TimerRecovery(self), out.into())
             }
-            ControlField::U { kind, .. } => unnumbered_on(self.inner, ctx, frame, kind, recovering),
+            ControlField::U { kind, .. } => {
+                let requeued = self.requeued;
+                let stay = move |inner| Link::TimerRecovery(TimerRecovery { inner, requeued });
+                unnumbered_on(self.inner, ctx, frame, kind, stay)
+            }
         }
     }
 }
@@ -890,11 +894,6 @@ fn answered(answer: Answered) -> (Link, Effects) {
     }
 }
 
-/// A link in timer recovery, as it was.
-fn recovering(inner: Connected) -> Link {
-    Link::TimerRecovery(TimerRecovery { inner })
-}
-
 /// An unnumbered frame on a link that is up, Connected or recovering,
 /// which both answer alike: where the link stays up, it stays as `stay`
 /// has it.
@@ -903,7 +902,7 @@ fn unnumbered_on(
     ctx: &mut LinkContext,
     frame: &Frame,
     kind: UnnumberedKind,
-    stay: fn(Connected) -> Link,
+    stay: impl FnOnce(Connected) -> Link,
 ) -> (Link, Effects) {
     match kind {
         UnnumberedKind::Disc => {
@@ -954,7 +953,7 @@ fn sabm_on(
     ctx: &mut LinkContext,
     frame: &Frame,
     kind: UnnumberedKind,
-    stay: fn(Connected) -> Link,
+    stay: impl FnOnce(Connected) -> Link,
 ) -> (Link, Effects) {
     if connected.repeats(kind) {
         connected.answer_again(ctx, frame);
