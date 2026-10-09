@@ -215,6 +215,11 @@ Work:
   - Make the same change in `ax25_connected.tla`'s copy branch.
 - **Doc.** `arch:3092-3110`, stated as a departure from 2.2 §4.3.2.
 
+### Ruling
+
+Dan, 2026-10-09: B, as recommended: answer any copy below V(R) with
+RR, whether or not the session has taken it. Bead ukza-831.96.79.
+
 ## 2. `is_plain_rr` counts RR P=1
 
 ### What happens now
@@ -286,6 +291,11 @@ Work:
 - **Model.** Either state the omission in `ax25_outbox.tla`'s header
   or add an entry type for a poll command.
 - **Size.** Trivial.
+
+### Ruling
+
+Dan, 2026-10-09: B, as recommended: `is_plain_rr` counts only RR
+responses with neither P nor F set. Bead ukza-831.96.80.
 
 ## 3. Frames held after a final RNR are resent only via T1
 
@@ -408,6 +418,13 @@ Work:
 - **Size.** Small to medium.
 - **Coordination.** Land it together with item 7.
 
+### Ruling
+
+Dan, 2026-10-09: B, as recommended: in TimerRecovery only, when
+an RR clears a TX busy condition set by a final RNR while frames
+are outstanding, retransmit from V(A) and restart T1. Connected is
+unchanged. Lands with item 7. Bead ukza-831.96.81.
+
 ## 4. An RNR for every I frame while busy
 
 ### What happens now
@@ -511,6 +528,13 @@ Work:
 - **Doc.** `arch:3094`, `arch:3312`, and rule 5 in
   `transmit-window.md`.
 
+### Ruling
+
+Dan, 2026-10-09: B, not the recommended C: one RNR per busy episode,
+as LinBPQ and Linux send. The RNR goes on entering busy, through T2, or
+with F=1 if the frame that filled the window polled. Later I frames are
+dropped silently, and each P=1 is answered RNR F=1. Bead ukza-831.96.82.
+
 ## 5. Compression state not cleared at teardown in `link_thread.rs`
 
 ### What happens now
@@ -610,6 +634,12 @@ Work:
 - **Model.** No change; it is already right.
 - **Follow-up.** Open a separate bead for option C.
 
+### Ruling
+
+Dan, 2026-10-09: B, as recommended: reset the compression state
+at teardown, and start the parameters over on a bare SABM(E). Bead
+ukza-831.96.83.
+
 ## 6. Data refused in TimerRecovery
 
 ### What happens now
@@ -678,6 +708,13 @@ Work:
   its sources.
 - **Code.** Correct the wording at `state.rs:224`.
 - **Model.** No change.
+
+### Ruling
+
+Dan, 2026-10-09: B, against the recommendation: follow the SDL.
+As C4.5a has it, a DL-DATA request in Timer Recovery is queued, and
+the new I frame goes while the window is open and the peer is not
+busy. Bead ukza-831.96.84.
 
 ## 7. A final RNR acknowledging all stops T1 (versus ukza-831.51)
 
@@ -788,6 +825,11 @@ Work:
   from 2.2 §6.4.9 and Linux.
 - **Coordination.** Land it together with item 3.
 
+### Ruling
+
+Dan, 2026-10-09: B, as recommended: keep T1 running on a busy peer,
+as LinBPQ does. Lands with item 3. Bead ukza-831.96.81.
+
 ## 8. No config wraps the sequence space
 
 ### What happens now
@@ -877,6 +919,11 @@ Work:
   code never runs. Add one paragraph to the formal-methods section.
 - **Run.** One TLC batch in the daily run to size the configs.
 
+### Ruling
+
+Dan, 2026-10-09: A, as recommended: add modulus-4 configs. Bead
+ukza-831.96.85.
+
 ## 9. `ax25_combined`'s `reject_exception` and unread outbox variables
 
 ### What happens now
@@ -948,6 +995,11 @@ Work:
   the header, and `PushRR` and `PushREJ`.
 - **Run.** Re-run the four `ax25_combined*.cfg` configs.
 - **Code and tests.** None.
+
+### Ruling
+
+Dan, 2026-10-09: A, as recommended: remove `reject_exception` and
+the outbox counters from `ax25_combined`. Bead ukza-831.96.86.
 
 ## 10. Settle waits for empty air versus the code's one lifetime L
 
@@ -1041,6 +1093,12 @@ Work:
   - Code: two lifetime turns in `settle()` and `Settling`.
   - Tests: one link test and one `link_thread` test.
   - Doc: `arch:3183-3200`, including the "both directions" sentence.
+
+### Ruling
+
+Dan, 2026-10-09: As recommended: bound Settle by time in the model
+first, and change the code to 2L only if TLC finds a trace. Bead
+ukza-831.96.87.
 
 ## 11. Adopt versus AX.25 2.2 §6.3.6.2: a three-way disagreement
 
@@ -1143,6 +1201,11 @@ Work:
 - **Run.** Only the hash refresh in `results.json` that a header edit
   implies.
 
+### Ruling
+
+Dan, 2026-10-09: A, as recommended: keep Adopt, and correct the design
+doc and the model header. Bead ukza-831.96.88.
+
 ## 12. No V22 or V20Plus configs
 
 ### What happens now
@@ -1214,6 +1277,11 @@ Work:
   - About 5 lines of invariant in `ax25_negotiation`.
   - The list in `ax25_collision`'s header (153-198).
 - **Code.** None, unless a run fails.
+
+### Ruling
+
+Dan, 2026-10-09: A, as recommended: add V22 and V20Plus collision
+configs and the `V20PlusAsksNothing` invariant. Bead ukza-831.96.89.
 
 ## 13. NET/ROM NAK per out-of-sequence arrival
 
@@ -1303,6 +1371,11 @@ Work:
 - **Model.** A `naksent` variable and a property that no NAK goes out
   while it is set.
 - **Doc.** `arch:1803` and the module header.
+
+### Ruling
+
+Dan, 2026-10-09: B, as recommended: one NAK per gap, as JNOS2
+sends. Bead ukza-831.96.90.
 
 ## 14. ROSE `send_closed` drops acknowledged data
 
@@ -1397,6 +1470,11 @@ Work:
   config that breaks it.
 - **Doc.** One sentence at `arch:2606`.
 
+### Ruling
+
+Dan, 2026-10-09: C, not the recommended B: hand out the kept data,
+then close, with a deadline. Bead ukza-831.96.91.
+
 ## 15. A loop-refusal confirmation is forwarded
 
 ### What happens now
@@ -1483,6 +1561,12 @@ Work:
 - **Doc.** `arch:2087-2089`.
 - **Optional.** Offer the fix to mod-orphan.
 
+### Ruling
+
+Dan, 2026-10-09: B, as recommended: do not forward the confirmation
+of our own refusal; treat the partner as a dead leg, with the handling
+shared with `transit_lost`. Bead ukza-831.96.92.
+
 ## 16. `CallOnPaired` orphans the partner
 
 ### What happens now
@@ -1558,6 +1642,11 @@ Work:
 - **Doc.** `arch:2089-2090`.
 - **Run.** `rose_transit.cfg` takes 347 s, so it belongs in the daily
   batch.
+
+### Ruling
+
+Dan, 2026-10-09: B, as recommended: treat the reused channel as a lost
+leg, with the handling shared with `transit_lost`. Bead ukza-831.96.92.
 
 ## 17. Exhausted alternatives carry the original cause, not Out of Order
 
@@ -1666,3 +1755,9 @@ Work:
   - Derive `marked` only from `LinkDown` and from a failure to place a
     call.
 - **Doc.** `arch:2055` and `arch:2075`.
+
+### Ruling
+
+Dan, 2026-10-09: B, as recommended: clear with Out of Order when the
+alternatives run out, and mark a neighbour out of order only on a
+link failure. Both changes land together. Bead ukza-831.96.93.
