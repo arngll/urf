@@ -2222,8 +2222,20 @@ neighbor's restart machine, so it waits as any packet does until the
 link is restarted.  A CLEAR CONFIRMATION crossing ends the pairing;
 a CALL REQUEST on a paired channel that is the very call switched
 there is a loop, refused not obtainable with the pairing kept, as
-Linux checks `rose_same_call` first, and any other drops the old
-pairing first, as F6FBB's kernel patch does; a neighbor's link going
+Linux checks `rose_same_call` first, so that a later copy is caught
+too.  The neighbor's CLEAR CONFIRMATION of that refusal is not
+forwarded, the partner having asked for no clear; the leg it
+confirms is dead, and the partner is handled as for a lost link
+(`Rose::dead_leg`): a call not yet accepted on that leg goes to the
+next alternative, as W2VY has the preceding switch try one after a
+loop is cleared, and otherwise the partner is cleared not obtainable
+and its channel held (ukza-831.96.92).  Linux forwards that
+confirmation and orphans the caller.  Any other CALL REQUEST on a
+paired channel ends the old pairing first, as F6FBB's kernel patch
+does, but the old pairing's leg on that channel is dead as if its
+link were lost: the partner is told with a clear, or its call moved
+to an alternative, rather than left believing the call live
+(ukza-831.96.92); a neighbor's link going
 down, or the neighbor restarting its interface, clears the other side
 of every pairing on it as out of order, saying the call failed here,
 but for a call not yet accepted with an alternative left.

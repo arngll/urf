@@ -214,7 +214,7 @@ struct Transit {
     /// A CLEAR REQUEST has gone to this side's neighbor, forwarded
     /// from the other side or this node's refusal of the call come
     /// back, and is not yet confirmed.
-    clearing: bool,
+    clearing: Clearing,
     /// On the side toward the neighbor a call was sent on to, until
     /// it accepts: what to ask the next alternative should it refuse.
     attempt: Option<Attempt>,
@@ -222,6 +222,26 @@ struct Transit {
     calling_call: station::Id,
     called_call: station::Id,
     rand: Option<u16>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Clearing {
+    No,
+    Forwarded,
+    Refused,
+}
+
+impl Clearing {
+    fn out(self) -> bool {
+        self != Self::No
+    }
+
+    fn forwarded(self, clear: bool) -> Self {
+        match self {
+            Self::No if clear => Self::Forwarded,
+            other => other,
+        }
+    }
 }
 
 /// A switched call not yet accepted: where it is for, the facilities
@@ -531,7 +551,7 @@ impl Rose {
         let Some(transit) = self.transits.get(&key) else {
             return Some(packet);
         };
-        let (other, clearing) = (transit.other, transit.clearing);
+        let (other, clearing) = (transit.other, transit.clearing.out());
         if let PacketBody::CallRequest { .. } = packet.body {
             return self.call_on_switched(key, clearing, packet);
         }
@@ -545,20 +565,31 @@ impl Rose {
     /// clear ends the trying of alternatives, and all but a refusal
     /// taken here crosses the pairing.
     fn onward(&mut self, key: CallKey, other: CallKey, body: PacketBody) {
-        match body {
-            PacketBody::ClearRequest { cause, .. }
-                if tries_next(cause) && self.switch_to_next(key, cause) =>
-            {
-                return;
-            }
-            PacketBody::CallAccepted | PacketBody::ClearRequest { .. } => {
-                self.transits
-                    .entry(key)
-                    .and_modify(|transit| transit.attempt = None);
-            }
-            _ => {}
+        if self.taken_here(key, &body) {
+            return;
+        }
+        if matches!(
+            body,
+            PacketBody::CallAccepted | PacketBody::ClearRequest { .. }
+        ) {
+            self.transits
+                .entry(key)
+                .and_modify(|transit| transit.attempt = None);
         }
         self.forward(key, other, body);
+    }
+
+    fn taken_here(&mut self, key: CallKey, body: &PacketBody) -> bool {
+        match body {
+            PacketBody::ClearRequest { cause, .. } if tries_next(*cause) => {
+                self.switch_to_next(key, *cause)
+            }
+            PacketBody::ClearConfirmation if self.refused_here(key) => {
+                self.refusal_confirmed(key);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The neighbor a switched call was sent on to, `key`, refused it
@@ -593,9 +624,9 @@ impl Rose {
         let caller_clearing = self
             .transits
             .get(&transit.other)
-            .is_some_and(|caller| caller.clearing);
+            .is_some_and(|caller| caller.clearing.out());
         let asked = match &mut transit.attempt {
-            Some(attempt) if !transit.clearing && !caller_clearing => {
+            Some(attempt) if !transit.clearing.out() && !caller_clearing => {
                 self.next_leg(&mut attempt.alternatives).ok().map(|next| {
                     let request = PacketBody::CallRequest {
                         dest: attempt.dest,
@@ -643,11 +674,11 @@ impl Rose {
             self.send_on(key.0, self.refusal(key.1, Cause::NotObtainable));
             self.transits
                 .entry(key)
-                .and_modify(|transit| transit.clearing = true);
+                .and_modify(|transit| transit.clearing = Clearing::Refused);
             return None;
         }
         info!(neighbor = %key.0.id, lci = %key.1, "ROSE: a call on a switched channel");
-        self.end_transit(key);
+        self.transit_lost(key);
         Some(packet)
     }
 
@@ -678,12 +709,12 @@ impl Rose {
         let Some(there) = self.transits.get_mut(&other) else {
             return;
         };
-        if clear && there.clearing {
+        if clear && there.clearing.out() {
             debug!(neighbor = %key.0.id, lci = %key.1,
                 "ROSE: a clear for a switched call already being cleared; dropped");
             return;
         }
-        there.clearing |= clear;
+        there.clearing = there.clearing.forwarded(clear);
         self.send_on(other.0, Packet { lci: other.1, body });
         if over {
             info!(neighbor = %key.0.id, lci = %key.1, "ROSE: switched call over");
@@ -969,7 +1000,7 @@ impl Rose {
             next = %there.0.id, next_lci = %there.1, "ROSE: call switched");
         let transit = Transit {
             other: there,
-            clearing: false,
+            clearing: Clearing::No,
             attempt: None,
             calling_address: src,
             calling_call: facilities.calling.call,
@@ -1085,7 +1116,7 @@ impl Rose {
     /// One side of a pairing forgotten, and held while a clear is out
     /// on it; whether it is held.
     fn forget_side(&mut self, key: CallKey) -> bool {
-        let clearing = self.transits.remove(&key).is_some_and(|t| t.clearing);
+        let clearing = self.transits.remove(&key).is_some_and(|t| t.clearing.out());
         if clearing {
             self.held.insert(key);
         }
@@ -1099,9 +1130,26 @@ impl Rose {
     /// other side is held, and refused unless a clear is out on it
     /// already.
     fn transit_lost(&mut self, key: CallKey) {
+        self.dead_leg(key, Cause::OutOfOrder);
+    }
+
+    fn refused_here(&self, key: CallKey) -> bool {
+        self.transits
+            .get(&key)
+            .is_some_and(|transit| transit.clearing == Clearing::Refused)
+    }
+
+    fn refusal_confirmed(&mut self, key: CallKey) {
+        if let Some(transit) = self.transits.get_mut(&key) {
+            transit.clearing = Clearing::No;
+        }
+        self.dead_leg(key, Cause::NotObtainable);
+    }
+
+    fn dead_leg(&mut self, key: CallKey, cause: Cause) {
         if let Some(next) = self.move_to_next(key) {
             info!(neighbor = %key.0.id, lci = %key.1, next = %next.0.id, next_lci = %next.1,
-                "ROSE: switched call's link lost; trying the next alternative");
+                "ROSE: switched call's leg gone; trying the next alternative");
             return;
         }
         let Some(transit) = self.transits.remove(&key) else {
@@ -1109,8 +1157,8 @@ impl Rose {
         };
         if !self.forget_side(transit.other) {
             info!(neighbor = %transit.other.0.id, lci = %transit.other.1,
-                "ROSE: switched call cleared; its other link is gone");
-            self.refuse(transit.other, Cause::OutOfOrder);
+                "ROSE: switched call cleared; its other leg is gone");
+            self.refuse(transit.other, cause);
         }
     }
 

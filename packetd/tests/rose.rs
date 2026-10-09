@@ -493,7 +493,7 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
     drop(c);
     wait_for_log(
         "b.log",
-        "ROSE: switched call cleared; its other link is gone",
+        "ROSE: switched call cleared; its other leg is gone",
         "B did not clear the switched call when its link to C went",
     );
     wait_for_log(
