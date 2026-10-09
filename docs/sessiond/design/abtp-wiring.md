@@ -155,9 +155,11 @@ waits in the session, and goes as the receiver reports progress.
   receiver's progress on, and forgets a frame once the progress passes
   it, so a request can always be met.
 - **A full window.** When the window is full and the partner falls
-  silent for `RETRANSMIT_WAIT`, the sender sends its last frame on the
-  air again (`AbtpSession::on_timeout`); the receiver reports its
-  progress or asks for what it is missing.
+  silent for `RETRANSMIT_WAIT`, the sender sends the INIT and its last
+  frame on the air again (`AbtpSession::on_timeout`).  A receiver that
+  never heard the INIT takes the transfer now; one that has delivered
+  the frame reports its progress; one that holds it past a gap asks for
+  the frames before it.
 
 A transfer over a link that carries every frame never waits for the
 timer: a report comes back every half window, before the window

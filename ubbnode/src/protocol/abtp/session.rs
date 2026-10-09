@@ -134,8 +134,6 @@ struct BufferedFrame {
 
 pub(crate) const WINDOW: u16 = 64;
 
-pub(crate) const RETX_CACHE: usize = 2 * WINDOW as usize;
-
 const MAX_REQUESTED: usize = frame::MAX_PAYLOAD_LEN / 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -197,6 +195,8 @@ pub(crate) struct AbtpSession {
     next_seq: u16,
     /// Sent frames keyed by sequence number (for retransmission).
     sent_frames: VecDeque<(u16, Vec<u8>)>,
+    progress: u16,
+    held: VecDeque<(u16, Vec<u8>)>,
     /// Received out-of-order frames keyed by sequence number.
     received_frames: BTreeMap<u16, BufferedFrame>,
     /// Next expected receive sequence number.
@@ -226,6 +226,8 @@ impl AbtpSession {
             unanswered: None,
             next_seq: 0,
             sent_frames: VecDeque::new(),
+            progress: 0,
+            held: VecDeque::new(),
             received_frames: BTreeMap::new(),
             next_expected_seq: 0,
             rx_crc: crc32fast::Hasher::new(),
@@ -281,6 +283,8 @@ impl AbtpSession {
         self.stage = Stage::Sending(transfer);
         self.next_seq = 0;
         self.sent_frames.clear();
+        self.progress = 0;
+        self.held.clear();
         self.tx_crc = crc32fast::Hasher::new();
         Ok(())
     }
@@ -324,11 +328,12 @@ impl AbtpSession {
             payload: payload.to_vec(),
         };
         let encoded = frame.encode(&self.session_key);
-        self.sent_frames.push_back((seq, encoded.clone()));
-        if self.sent_frames.len() > RETX_CACHE {
-            self.sent_frames.pop_front();
+        if seq.wrapping_sub(self.progress) < WINDOW {
+            self.sent_frames.push_back((seq, encoded.clone()));
+            self.actions.push(Action::SendFrame(encoded.clone()));
+        } else {
+            self.held.push_back((seq, encoded.clone()));
         }
-        self.actions.push(Action::SendFrame(encoded.clone()));
         encoded
     }
 
@@ -364,7 +369,9 @@ impl AbtpSession {
         let decoded = Frame::decode(data, &self.session_key)?;
         let seq = decoded.header.seq;
         match decoded.header.kind {
-            Kind::Retransmit => self.handle_retransmit_request(&decoded.payload),
+            Kind::Retransmit => {
+                self.handle_retransmit_request(&decoded.payload, decoded.header.retx_index)
+            }
             Kind::Ack => self.on_ack(seq, &decoded.payload),
             Kind::Nak => {
                 self.on_nak(seq, &decoded.payload);
@@ -439,10 +446,13 @@ impl AbtpSession {
             self.deliver_in_order(&payload, is_eot);
         } else if ahead <= WINDOW {
             // Out-of-order: buffer for later.
-            self.received_frames.insert(seq, BufferedFrame { payload, is_eot });
-            if is_eot {
+            let repeated =
+                self.received_frames.insert(seq, BufferedFrame { payload, is_eot }).is_some();
+            if is_eot || repeated {
                 self.request_retransmit(seq)?;
             }
+        } else if self.next_expected_seq.wrapping_sub(seq) <= WINDOW {
+            self.send_request(&[]);
         } else if usize::from(ahead) < MAX_REQUESTED {
             self.request_retransmit(seq.wrapping_add(1))?;
         }
@@ -453,7 +463,7 @@ impl AbtpSession {
 
     fn deliver_in_order(&mut self, payload: &[u8], is_eot: bool) {
         self.deliver_payload(payload);
-        self.next_expected_seq = self.next_expected_seq.wrapping_add(1);
+        self.advance();
 
         let mut saw_eot = is_eot;
 
@@ -461,7 +471,7 @@ impl AbtpSession {
         while let Some(buffered) = self.received_frames.remove(&self.next_expected_seq) {
             self.deliver_payload(&buffered.payload);
             saw_eot |= buffered.is_eot;
-            self.next_expected_seq = self.next_expected_seq.wrapping_add(1);
+            self.advance();
         }
 
         if saw_eot {
@@ -477,10 +487,15 @@ impl AbtpSession {
     /// missing sequence numbers.  If there are gaps, a retransmit request
     /// frame is queued as an [`Action::SendFrame`].
     pub(crate) fn request_retransmit(&mut self, up_to_seq: u16) -> Result<Vec<u16>, Error> {
-        let Stage::Receiving(transfer) = &self.stage else {
-            return Err(Error::WrongState { expected: State::Receiving, actual: self.state() });
-        };
-        let transfer_type = transfer.transfer_type;
+        self.expect(State::Receiving)?;
+        let missing = self.missing_before(up_to_seq);
+        if !missing.is_empty() {
+            self.send_request(&missing);
+        }
+        Ok(missing)
+    }
+
+    fn missing_before(&self, up_to_seq: u16) -> Vec<u16> {
         let mut missing = Vec::new();
         let mut seq = self.next_expected_seq;
         while seq != up_to_seq {
@@ -489,28 +504,42 @@ impl AbtpSession {
             }
             seq = seq.wrapping_add(1);
         }
+        missing
+    }
 
-        if !missing.is_empty() {
-            let payload = frame::encode_retransmit_request(&missing);
-            let frame = Frame {
-                header: FrameHeader {
-                    kind: Kind::Retransmit,
-                    direction: Direction::Pull,
-                    transfer_type,
-                    seq: 0,
-                    retx_index: self.next_expected_seq,
-                },
-                payload,
-            };
-            let encoded = frame.encode(&self.session_key);
-            self.actions.push(Action::SendFrame(encoded));
+    fn advance(&mut self) {
+        self.next_expected_seq = self.next_expected_seq.wrapping_add(1);
+        if self.next_expected_seq.is_multiple_of(WINDOW / 2) {
+            self.send_request(&[]);
         }
+    }
 
-        Ok(missing)
+    fn send_request(&mut self, missing: &[u16]) {
+        let Stage::Receiving(transfer) = &self.stage else {
+            return;
+        };
+        let frame = Frame {
+            header: FrameHeader {
+                kind: Kind::Retransmit,
+                direction: Direction::Pull,
+                transfer_type: transfer.transfer_type,
+                seq: 0,
+                retx_index: self.next_expected_seq,
+            },
+            payload: frame::encode_retransmit_request(missing),
+        };
+        let encoded = frame.encode(&self.session_key);
+        self.actions.push(Action::SendFrame(encoded));
     }
 
     pub(crate) fn on_timeout(&mut self) {
-        if let Some(unanswered) = &self.unanswered {
+        if !self.held.is_empty() {
+            let init = self.init.as_ref().map(|(_, frame)| frame);
+            let init = init.or(self.unanswered.as_ref().and_then(|u| u.init.as_ref()));
+            self.actions.extend(init.cloned().map(Action::SendFrame));
+            self.actions
+                .extend(self.sent_frames.back().map(|(_, last)| Action::SendFrame(last.clone())));
+        } else if let Some(unanswered) = &self.unanswered {
             self.actions.extend(unanswered.init.iter().cloned().map(Action::SendFrame));
             self.actions.push(Action::SendFrame(unanswered.last.clone()));
         }
@@ -584,13 +613,34 @@ impl AbtpSession {
         }
     }
 
-    fn handle_retransmit_request(&mut self, payload: &[u8]) -> Result<(), Error> {
-        for seq in frame::decode_retransmit_request(payload)? {
+    fn handle_retransmit_request(&mut self, payload: &[u8], progress: u16) -> Result<(), Error> {
+        let missing = frame::decode_retransmit_request(payload)?;
+        self.take_progress(progress);
+        for seq in missing {
             if let Some((_, frame_data)) = self.sent_frames.iter().find(|(sent, _)| *sent == seq) {
                 self.actions.push(Action::SendFrame(frame_data.clone()));
             }
         }
+        self.release_held();
         Ok(())
+    }
+
+    fn take_progress(&mut self, progress: u16) {
+        if progress.wrapping_sub(self.progress) <= self.next_seq.wrapping_sub(self.progress) {
+            self.progress = progress;
+        }
+        let progress = self.progress;
+        self.sent_frames.retain(|(seq, _)| seq.wrapping_sub(progress) < WINDOW);
+    }
+
+    fn release_held(&mut self) {
+        while let Some(&(seq, _)) = self.held.front()
+            && seq.wrapping_sub(self.progress) < WINDOW
+        {
+            let Some(released) = self.held.pop_front() else { break };
+            self.actions.push(Action::SendFrame(released.1.clone()));
+            self.sent_frames.push_back(released);
+        }
     }
 }
 

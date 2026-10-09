@@ -529,6 +529,19 @@ fn a_frame_heard_again_draws_a_progress_report() {
 }
 
 #[test]
+fn a_frame_past_a_gap_heard_again_asks_for_what_is_missing() {
+    let key = test_key();
+    let mut receiver = AbtpSession::new(&key);
+    receiver.begin_receive(make_transfer()).unwrap();
+    receiver.receive_frame(&data_frame(3, &key)).unwrap();
+    assert_eq!(sent_frames(&receiver.drain_actions()), vec![]);
+    receiver.receive_frame(&data_frame(3, &key)).unwrap();
+    let asked = frames_of(&receiver.drain_actions(), &key);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(frame::decode_retransmit_request(&asked[0].payload), Ok(vec![0, 1, 2]));
+}
+
+#[test]
 fn a_sender_with_a_full_window_sends_its_last_frame_on_the_air_again_when_the_timer_fires() {
     let key = test_key();
     let mut sender = AbtpSession::new(&key);
@@ -573,6 +586,7 @@ fn a_frame_too_far_ahead_is_dropped_and_the_gap_requested() {
     for i in 0..=WINDOW + 1 {
         sender.send_data(&[i as u8], i == WINDOW + 1).unwrap();
     }
+    sender.receive_frame(&report(&[], 2, &key)).unwrap();
     let sent = sender.drain_actions();
 
     let mut receiver = AbtpSession::new(&key);
