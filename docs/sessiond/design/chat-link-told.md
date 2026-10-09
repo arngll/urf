@@ -1,6 +1,6 @@
 # Chat links: what each link was told
 
-Bead `usrv-6so.189.52`. Status: proposed, for review.
+Bead `usrv-6so.189.52`. Status: approved (Dan, 2026-10-09), with loop closing as below.
 
 ## Problem
 
@@ -46,15 +46,19 @@ topic it last sent. Call this the link's *told* set. What a link
 should be told follows from the rest of the node's state:
 
 > told to link L = this node's own users, and every node and user
-> heard on a link other than L.
+> heard on a link other than L, except L's far end and its users.
 
 This is the split horizon LinBPQ already applies to relaying (`echo`,
 `user_xmit`, `node_xmit`), applied to the whole state rather than to
-each frame. Whenever a node's state changes (a frame is read, a local
-user moves, a link comes up or is lost), it compares, for every linked
-link, what the link should be told with what it was told. It then
-sends:
-- a node link or a join for what is missing;
+each frame. A node never tells a neighbour about itself: LinBPQ's
+`node_xmit` and `user_xmit` send nothing about a node known on the
+circuit, or about that node's users (`cn_find`, `HanksRT.c` 2153,
+2191), and the far end is always known on its own circuit.
+
+Whenever a node's state changes (a frame is read, a local user moves,
+a link comes up or is lost), it compares, for every linked link, what
+the link should be told with what it was told. It then sends:
+- a node link, or a join and the user's topic, for what is missing;
 - an unlink or a leave for what is no longer due;
 - a topic frame for a user whose topic differs.
 
@@ -67,9 +71,33 @@ other links tells them what follows. Nothing is kept or answered as a
 special case.
 
 The three `BreakLoops` repair rules go. Finding a loop (a node link
-naming a node already heard on another link, or naming the reader) and
-closing the later link stay as they are. So do the redial delays, and
-the relay of what users say.
+naming a node already heard on another link, or naming the reader)
+stays, and so does closing the later link of the two in callsign
+order, which keeps a triangle whose links came up at once from closing
+all three. What changes is what the reader keeps:
+- When the later link is the one the node link came on, the reader
+  closes it and reads nothing more from it, as before.
+- Either way, the comparison that ends the step does not tell the
+  circuit it closes anything more.
+- When the later link is another one, the reader records the node
+  link on the circuit it came on, and forgets everything it heard on
+  the circuit it closes in the same step, as `link_drop` would.
+
+The old rule, that a node closing the circuit a node was known on
+learns nothing from the one it was heard on, is wrong with told sets.
+The far end recorded that it told the node link, so not recording it
+leaves what the reader heard on that link short of what it was told,
+and nothing tells it again. TLC found this on `cycle` with the told
+sets in place (2026-10-09): n1 closes its link to n3 on hearing `N(n2, n3)`
+from n2, keeps nothing of n3 on n2's link, and forgets n3 and its
+user when the closed link drops. Later n1 hears n3's user again from
+n3, and n2's stale leave for that user, sent when n2 lost n3, removes
+it. Forgetting the closed circuit at once matters as well: a node
+holds each user on one circuit, so a join that follows the node link
+on the surviving circuit would otherwise be ignored as already known,
+and then lost when the closed circuit drops.
+
+The redial delays, and the relay of what users say, stay as they are.
 
 ## Why it converges
 
@@ -107,11 +135,19 @@ That happens only while LinBPQ knows a node on two circuits, and
 LinBPQ's own refusal of known nodes keeps that rare; it is LinBPQ's
 window, as now. What LinBPQ tells us is recorded as heard exactly as
 it arrives. The frames sent are LinBPQ's own `J`, `L`, `T`, `N` and
-`Q`, so nothing changes on the wire.
+`Q`, in LinBPQ's form:
+- A node link names the sending node, then the node and its alias
+  (`id_link OurNode node alias`, as `node_xmit`, `HanksRT.c` 2155).
+- What a user says keeps the node the user is on and the user.
+- A join is always followed by the user's topic, the default topic
+  included.
+- A join and a leave both carry the user's name and QTH, as
+  `user_xmit` sends them.
 
 ## The model
 
-`BreakLoops` keeps loop detection and closing. A new variable, `told`,
+`BreakLoops` keeps loop detection and closing the later link, with
+the change above to what the reader keeps. A new variable, `told`,
 replaces the three repair rules:
 - `told[n][c]` holds the nodes and the users with their topics.
 - Every action that changes a node's state ends with a comparison
@@ -119,6 +155,10 @@ replaces the three repair rules:
   is part of the same step, as `state_tell` is now.
 - `Answer`, `ReadOk` and `LinkDrop` reset or clear the circuit's told
   set.
+- What a circuit is due leaves out its far end and the far end's
+  users, and a join in the difference is followed by its topic frame.
+- A circuit the step closes for a loop is left out of the
+  comparison, as the engine has hung it up before `tell_links` runs.
 
 The LinBPQ nodes of the variants with `BreakLoops` off are unchanged.
 
@@ -147,6 +187,10 @@ What should hold:
   stays.
 - **Local user moves** (`user_login`, `user_logout`, `cmd_topic`) call
   `tell_links`.
+- **Loop closing** (`heard_again`): when the later link is not the
+  one the node link came on, the engine closes it, forgets what it
+  heard there at once, and records the node on the link it came on;
+  `tell_links` then runs once, after the frame.
 
 `chat-link-model.md` will describe the told sets in place of the three
 rules. The engine tests for the three rules become tests of
@@ -200,8 +244,9 @@ origin's facts in the addendum above.
 Each step is a bead under `usrv-6so.189.52`.
 
 1. Model: `told`, the comparison, `ToldIsHeard`; remove the three
-   rules. TLC runs it in the daily run; `cycle` and `cycle_reach` must
-   hold.
+   rules. Every `chat_links` configuration, `liveness` included, runs
+   to completion in this step; `cycle`, `cycle_reach`, `tree`, `race`
+   and `liveness` must hold.
 2. Spec: engine tests for the two counterexamples and for the
    differences `tell_links` sends.
 3. Engine: `Told`, `tell_links`, and the removals above.

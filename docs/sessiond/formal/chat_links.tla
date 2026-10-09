@@ -89,10 +89,11 @@ VARIABLES
     dials,
     losses,
     expiries,
-    moves
+    moves,
+    told
 
 link == <<side, on, chan>>
-know == <<cn, users, dups>>
+know == <<cn, users, dups, told>>
 ghost == <<said, shown, shownTwice, audience, disturbed>>
 counters == <<dials, losses, expiries, moves>>
 vars == <<link, know, ghost, counters>>
@@ -102,7 +103,7 @@ None == [d \in Dir |-> <<>>]
 KnownIn(st, n, x) ==
     \/ \E c \in Node : st.cn[n][x][c] > 0
     \/ x = n /\ \E u \in User : st.users[n][u].via = "local"
-Here == [cn |-> cn, users |-> users, loops |-> {}, out |-> None]
+Here == [cn |-> cn, users |-> users, loops |-> {}, out |-> None, told |-> told]
 Known(n, x) == KnownIn(Here, n, x)
 Linked(n, c) == side[<<n, c>>] = "Linked"
 Interested(n, c, t) == \E v \in User : users[n][v].via = c /\ users[n][v].topic = t
@@ -129,20 +130,13 @@ ToEach(n, S, f) == [d \in Dir |-> IF d[1] = n /\ d[2] \in S THEN <<f>> ELSE <<>>
 LinkedFrom(n) == {c \in Nbrs(n) : Linked(n, c)}
 
 Relay(st, n, from, f, relay) ==
-    IF relay \/ Flood
+    IF ~BreakLoops /\ (relay \/ Flood)
     THEN [st EXCEPT !.out =
               Plus(@, ToEach(n, {c \in LinkedFrom(n) :
                                      c # from /\ (Flood \/ st.cn[n][f.x][c] = 0)}, f))]
     ELSE st
 
-Tell(st, n, c, fs) == [st EXCEPT !.out = Plus(@, [d \in Dir |-> IF d = <<n, c>> THEN fs ELSE <<>>])]
-
-Retold(st, n, u) ==
-    LET h == Home[u]
-        node == IF h = n THEN <<>> ELSE <<NodeLink(n, h)>>
-    IN node \o <<Join(h, u), TopicF(h, u, st.users[n][u].topic)>>
-
-HeardElsewhere(st, n, c, u) == st.users[n][u].via \notin {"none", c}
+Bind(v, F(_)) == CHOOSE r \in {F(x) : x \in {v}} : TRUE
 
 Order == <<n1, n2, n3, n4>>
 Rank(x) == CHOOSE i \in 1..Len(Order) : Order[i] = x
@@ -154,12 +148,17 @@ Broken(st, n, c, x) ==
     LET ends == {c} \cup {d \in Node : st.cn[n][x][d] > 0}
     IN CHOOSE d \in ends : \A e \in ends : ~Later(EdgeKey(n, e), EdgeKey(n, d))
 
-Looped(st, n, c, x) == [st EXCEPT !.loops = @ \cup {Broken(st, n, c, x)}]
+Forget(st, n, d) ==
+    [st EXCEPT !.users[n] = [u \in User |-> IF @[u].via = d THEN Absent ELSE @[u]],
+               !.cn[n] = [x \in Node |-> [e \in Node |-> IF e = d THEN 0 ELSE @[x][e]]]]
+
+Looped(st, n, c, x) ==
+    LET d == Broken(st, n, c, x)
+    IN IF d = c THEN [st EXCEPT !.loops = @ \cup {c}]
+       ELSE [Forget(st, n, d) EXCEPT !.loops = @ \cup {d}, !.cn[n][x][c] = @ + 1]
 
 Gossip(st, n, c, f) ==
     IF c \in st.loops THEN st
-    ELSE IF BreakLoops /\ f.k = "L" /\ HeardElsewhere(st, n, c, f.y)
-    THEN Tell(st, n, c, Retold(st, n, f.y))
     ELSE IF f.x = n \/ ~KnownIn(st, n, f.x) THEN st
     ELSE CASE f.k = "J" ->
                 LET new == st.users[n][f.y].via = "none"
@@ -192,34 +191,37 @@ Gossip(st, n, c, f) ==
            [] f.k = "Q" ->
                 LET here == KnownIn(st, n, f.y) /\ st.cn[n][f.y][c] > 0
                     s == Relay(st, n, c, f, here)
-                IN IF here THEN [s EXCEPT !.cn[n][f.y][c] = @ - 1]
-                   ELSE IF BreakLoops /\ KnownIn(st, n, f.y) /\ f.y # n
-                   THEN Tell(s, n, c, <<NodeLink(n, f.y)>>)
-                   ELSE s
+                IN IF here THEN [s EXCEPT !.cn[n][f.y][c] = @ - 1] ELSE s
 
 RECURSIVE Apply(_, _, _, _)
-Apply(st, n, c, fs) == IF fs = <<>> THEN st ELSE Apply(Gossip(st, n, c, Head(fs)), n, c, Tail(fs))
+Apply(st, n, c, fs) ==
+    IF fs = <<>> THEN st
+    ELSE Bind(Gossip(st, n, c, Head(fs)), LAMBDA s : Apply(s, n, c, Tail(fs)))
 
 Receive(from, o, out) ==
     chan' = Put(o, [chan EXCEPT ![from] = Tail(@)], out)
 
-Commit(st, from, o) ==
-    /\ cn' = st.cn
-    /\ users' = st.users
-    /\ Receive(from, o, st.out)
+Commit(next, from, o) ==
+    \E st \in {next} :
+        /\ cn' = st.cn
+        /\ users' = st.users
+        /\ told' = st.told
+        /\ Receive(from, o, st.out)
 
-Settle(st, n, c) ==
-    LET shut == {d \in st.loops : d = c \/ side[<<n, d>>] = "Linked"}
-        o == [e \in Dir |-> IF e[1] = n /\ e[2] \in shut THEN "none" ELSE on[e]]
-        ch == Put(o, [chan EXCEPT ![In(n, c)] = Tail(@)], st.out)
-    IN /\ cn' = st.cn
-       /\ users' = st.users
-       /\ on' = o
-       /\ side' = [e \in Dir |-> CASE e[1] = n /\ e[2] \in shut -> "Lost"
-                                   [] e = <<n, c>> -> "Linked"
-                                   [] OTHER -> side[e]]
-       /\ chan' = [x \in Ckt |-> IF x[1][1] = n /\ x[1][2] \in shut /\ x[2] = on[x[1]]
-                                 THEN ch[x] \o <<Close>> ELSE ch[x]]
+Settle(next, n, c) ==
+    \E st \in {next} :
+        LET shut == {d \in st.loops : d = c \/ side[<<n, d>>] = "Linked"}
+            o == [e \in Dir |-> IF e[1] = n /\ e[2] \in shut THEN "none" ELSE on[e]]
+            ch == Put(o, [chan EXCEPT ![In(n, c)] = Tail(@)], st.out)
+        IN /\ cn' = st.cn
+           /\ users' = st.users
+           /\ told' = st.told
+           /\ on' = o
+           /\ side' = [e \in Dir |-> CASE e[1] = n /\ e[2] \in shut -> "Lost"
+                                       [] e = <<n, c>> -> "Linked"
+                                       [] OTHER -> side[e]]
+           /\ chan' = [x \in Ckt |-> IF x[1][1] = n /\ x[1][2] \in shut /\ x[2] = on[x[1]]
+                                     THEN ch[x] \o <<Close>> ELSE ch[x]]
 
 Disturb == disturbed' = [m \in Msg |-> disturbed[m] \/ (m \in said /\ ~Quiet)]
 
@@ -231,18 +233,58 @@ Show(n, m, t) ==
 StateTell(st, n, c) ==
     LET ns == SeqOf({x \in Node \ {n} : KnownIn(st, n, x) /\ st.cn[n][x][c] = 0})
         us == SeqOf({u \in User : st.users[n][u].via # "none"})
-        told(u) == IF TellTopicAsSender THEN n ELSE Home[u]
+        named(u) == IF TellTopicAsSender THEN n ELSE Home[u]
         one(u) == (IF st.cn[n][Home[u]][c] = 0 THEN <<Join(Home[u], u)>> ELSE <<>>)
-                  \o <<TopicF(told(u), u, st.users[n][u].topic)>>
+                  \o <<TopicF(named(u), u, st.users[n][u].topic)>>
     IN [i \in 1..Len(ns) |-> NodeLink(n, ns[i])] \o Flatten([i \in 1..Len(us) |-> one(us[i])])
 
+NoTold == [nodes |-> {}, users |-> [u \in User |-> "none"]]
+
+DueTopic(st, n, c, u) ==
+    IF st.users[n][u].via \in {"none", c} \/ Home[u] = c THEN "none" ELSE st.users[n][u].topic
+
+Due(st, n, c) ==
+    [nodes |-> {x \in Node \ {n, c} : \E d \in Node \ {c} : st.cn[n][x][d] > 0},
+     users |-> [u \in User |-> DueTopic(st, n, c, u)]]
+
+Difference(was, now, n) ==
+    LET links == SeqOf(now.nodes \ was.nodes)
+        unlinks == SeqOf(was.nodes \ now.nodes)
+        joined == SeqOf({u \in User : was.users[u] = "none" /\ now.users[u] # "none"})
+        left == SeqOf({u \in User : was.users[u] # "none" /\ now.users[u] = "none"})
+        moved == SeqOf({u \in User : "none" \notin {was.users[u], now.users[u]}
+                                      /\ was.users[u] # now.users[u]})
+        topic(u) == TopicF(Home[u], u, now.users[u])
+        join(u) == <<Join(Home[u], u), topic(u)>>
+    IN [i \in 1..Len(links) |-> NodeLink(n, links[i])]
+       \o Flatten([i \in 1..Len(joined) |-> join(joined[i])])
+       \o [i \in 1..Len(moved) |-> topic(moved[i])]
+       \o [i \in 1..Len(left) |-> Leave(Home[left[i]], left[i])]
+       \o [i \in 1..Len(unlinks) |-> NodeUnlink(n, unlinks[i])]
+
+Tells(next, n, live) ==
+    Bind(next, LAMBDA st :
+        [st EXCEPT !.out = Plus(@, [d \in Dir |->
+                                      IF d[1] = n /\ d[2] \in live \ st.loops
+                                      THEN Difference(st.told[n][d[2]], Due(st, n, d[2]), n)
+                                      ELSE <<>>]),
+                   !.told[n] = [c \in Node |-> IF c \in live \ st.loops THEN Due(st, n, c)
+                                                ELSE st.told[n][c]]])
+
+TellLinks(st, n) == IF BreakLoops THEN Tells(st, n, LinkedFrom(n)) ELSE st
+
+Wrap(st, n, c, kind) == [st EXCEPT !.out[<<n, c>>] = <<Fr(kind, "-", @, "-")>>]
+
+Fresh(n, c) == [Here EXCEPT !.cn[n][c][c] = @ + 1, !.told[n][c] = NoTold]
+
 LinkUp(n, c, kind) ==
-    LET k == [cn EXCEPT ![n][c][c] = @ + 1]
-        st == [Here EXCEPT !.cn = k]
+    LET st == Fresh(n, c)
         others == {d \in LinkedFrom(n) : d # c /\ cn[n][c][d] = 0}
-        told == Fr(kind, "-", StateTell(st, n, c), "-")
-    IN [st EXCEPT !.out = Plus([d \in Dir |-> IF d = <<n, c>> THEN <<told>> ELSE <<>>],
-                               ToEach(n, others, NodeLink(n, c)))]
+        state == Fr(kind, "-", StateTell(st, n, c), "-")
+    IN IF BreakLoops
+       THEN Wrap(Tells(st, n, LinkedFrom(n) \cup {c}), n, c, kind)
+       ELSE [st EXCEPT !.out = Plus([d \in Dir |-> IF d = <<n, c>> THEN <<state>> ELSE <<>>],
+                                    ToEach(n, others, NodeLink(n, c)))]
 
 Init ==
     /\ side = [d \in Dir |-> "Idle"]
@@ -262,6 +304,7 @@ Init ==
     /\ losses = 0
     /\ expiries = 0
     /\ moves = 0
+    /\ told = [n \in Node |-> [c \in Node |-> NoTold]]
 
 Silent(a, b) == \A k \in {a, b} : chan[Out(a, b, k)] = <<>> /\ chan[Out(b, a, k)] = <<>>
 
@@ -289,7 +332,7 @@ Answer(n, c) ==
     /\ side[<<n, c>>] = "Idle"
     /\ IF Known(n, c)
        THEN /\ chan' = [chan EXCEPT ![Called(n, c)] = <<>>, ![Out(n, c, c)] = <<Disc>>]
-            /\ UNCHANGED <<side, on, cn>>
+            /\ UNCHANGED <<side, on, cn, told>>
        ELSE LET o == [on EXCEPT ![<<n, c>>] = c]
             IN /\ side' = [side EXCEPT ![<<n, c>>] = "Linked"]
                /\ on' = o
@@ -355,8 +398,12 @@ ReadOk(n, c) ==
                                                      THEN "Lost" ELSE @]
                /\ on' = [on EXCEPT ![<<n, c>>] = "none",
                                    ![<<c, n>>] = IF @ = k THEN "none" ELSE @]
+               /\ told' = [told EXCEPT ![n][c] = NoTold]
                /\ UNCHANGED <<cn, users>>
-          ELSE Settle(Apply(LinkUp(n, c, "S"), n, c, Head(chan[In(n, c)]).y), n, c)
+          ELSE LET heard == Head(chan[In(n, c)]).y
+                   linked == Tells(Apply(Fresh(n, c), n, c, heard), n, LinkedFrom(n) \cup {c})
+               IN Settle(IF BreakLoops THEN Wrap(linked, n, c, "S")
+                         ELSE Apply(LinkUp(n, c, "S"), n, c, heard), n, c)
        /\ UNCHANGED <<dups, ghost, counters>>
 
 ReadData(n, c, f) ==
@@ -374,7 +421,7 @@ ReadData(n, c, f) ==
                /\ Receive(In(n, c), on, ToEach(n, to, f))
           ELSE /\ Receive(In(n, c), on, None)
                /\ UNCHANGED <<shown, shownTwice>>
-       /\ UNCHANGED <<side, on, cn, users, said, audience, disturbed>>
+       /\ UNCHANGED <<side, on, cn, users, told, said, audience, disturbed>>
 
 ReadFrame(n, c) ==
     /\ side[<<n, c>>] = "Linked"
@@ -388,56 +435,55 @@ ReadFrame(n, c) ==
                       /\ UNCHANGED <<side, on, know, shown, shownTwice>>
                  ELSE ReadData(n, c, f)
             [] f.k = "S" ->
-                 /\ Settle(Apply(Here, n, c, f.y), n, c)
+                 /\ Settle(TellLinks(Apply(Here, n, c, f.y), n), n, c)
                  /\ UNCHANGED <<dups, shown, shownTwice>>
             [] f.k \in {"J", "L", "T", "N", "Q"} ->
-                 /\ Settle(Gossip(Here, n, c, f), n, c)
+                 /\ Settle(TellLinks(Gossip(Here, n, c, f), n), n, c)
                  /\ UNCHANGED <<dups, shown, shownTwice>>
     /\ UNCHANGED <<said, audience, disturbed, counters>>
 
-Rehomed(n, c, u) ==
-    LET others == {d \in Node \ {c} : cn[n][Home[u]][d] > 0}
-    IN IF BreakLoops /\ others # {}
-       THEN CHOOSE d \in others : \A e \in others : Rank(d) <= Rank(e)
-       ELSE "none"
-
 LinkDrop(n, c) ==
-    LET heardOn == {u \in User : users[n][u].via = c}
-        kept == {u \in heardOn : Rehomed(n, c, u) # "none"}
-        gone == IF ForgetNeighborOnly
+    LET gone == IF ForgetNeighborOnly
                 THEN {u \in User : Home[u] = c /\ users[n][u].via # "none"}
-                ELSE heardOn \ kept
+                ELSE {u \in User : users[n][u].via = c}
         heard == {x \in Node : cn[n][x][c] > 0}
-        StillKnown(x) == BreakLoops /\ \E d \in Node \ {c} : cn[n][x][d] > 0
         leaves(d) == LET s == SeqOf({u \in gone : cn[n][Home[u]][d] = 0})
                      IN [i \in 1..Len(s) |-> Leave(Home[s[i]], s[i])]
-        unlinks(d) == LET s == SeqOf({x \in heard : cn[n][x][d] = 0 /\ ~StillKnown(x)})
+        unlinks(d) == LET s == SeqOf({x \in heard : cn[n][x][d] = 0})
                       IN [i \in 1..Len(s) |-> NodeUnlink(n, s[i])]
         out == [d \in Dir |->
                     IF d[1] = n /\ Linked(n, d[2])
                     THEN IF ForgetNeighborOnly THEN <<NodeUnlink(n, c)>>
                          ELSE leaves(d[2]) \o unlinks(d[2])
                     ELSE <<>>]
-        moved(x, d) == Cardinality({u \in kept : Home[u] = x /\ Rehomed(n, c, u) = d})
+        u2 == [users EXCEPT ![n] = [u \in User |-> IF u \in gone THEN Absent ELSE @[u]]]
+        k2 == IF ForgetNeighborOnly
+              THEN [cn EXCEPT ![n][c] = [x \in Node |-> 0]]
+              ELSE [cn EXCEPT ![n] = [x \in Node |-> [d \in Node |->
+                       IF d = c THEN 0 ELSE @[x][d]]]]
+        next == [Here EXCEPT !.cn = k2, !.users = u2, !.told[n][c] = NoTold]
     IN /\ side[<<n, c>>] = "Lost"
        /\ side' = [side EXCEPT ![<<n, c>>] = "Idle"]
-       /\ chan' = Put(on, chan, out)
-       /\ users' = [users EXCEPT ![n] = [u \in User |->
-                         CASE u \in gone -> Absent
-                           [] u \in kept -> [@[u] EXCEPT !.via = Rehomed(n, c, u)]
-                           [] OTHER -> @[u]]]
-       /\ cn' = IF ForgetNeighborOnly
-                THEN [cn EXCEPT ![n][c] = [x \in Node |-> 0]]
-                ELSE [cn EXCEPT ![n] = [x \in Node |-> [d \in Node |->
-                         IF d = c THEN 0 ELSE @[x][d] + moved(x, d)]]]
+       /\ \E st \in {IF BreakLoops THEN Tells(next, n, LinkedFrom(n)) ELSE next} :
+              /\ chan' = Put(on, chan, IF BreakLoops THEN st.out ELSE out)
+              /\ told' = st.told
+       /\ users' = u2
+       /\ cn' = k2
        /\ UNCHANGED <<on, dups, ghost, counters>>
+
+Moved(h, u2, out) ==
+    LET next == [Here EXCEPT !.users = u2]
+    IN /\ users' = u2
+       /\ \E st \in {IF BreakLoops THEN Tells(next, h, LinkedFrom(h)) ELSE next} :
+              /\ chan' = Put(on, chan, IF BreakLoops THEN st.out ELSE out)
+              /\ told' = st.told
 
 UserJoin(u) ==
     LET h == Home[u]
     IN /\ moves < MaxMoves
        /\ users[h][u].via = "none"
-       /\ users' = [users EXCEPT ![h][u] = [via |-> "local", topic |-> DefTopic]]
-       /\ chan' = Put(on, chan, ToEach(h, {d \in LinkedFrom(h) : cn[h][h][d] = 0}, Join(h, u)))
+       /\ Moved(h, [users EXCEPT ![h][u] = [via |-> "local", topic |-> DefTopic]],
+                ToEach(h, {d \in LinkedFrom(h) : cn[h][h][d] = 0}, Join(h, u)))
        /\ moves' = moves + 1
        /\ Disturb
        /\ UNCHANGED <<side, on, cn, dups, said, shown, shownTwice, audience, dials, losses, expiries>>
@@ -446,8 +492,8 @@ UserLeave(u) ==
     LET h == Home[u]
     IN /\ moves < MaxMoves
        /\ InChat(u)
-       /\ users' = [users EXCEPT ![h][u] = Absent]
-       /\ chan' = Put(on, chan, ToEach(h, {d \in LinkedFrom(h) : cn[h][h][d] = 0}, Leave(h, u)))
+       /\ Moved(h, [users EXCEPT ![h][u] = Absent],
+                ToEach(h, {d \in LinkedFrom(h) : cn[h][h][d] = 0}, Leave(h, u)))
        /\ moves' = moves + 1
        /\ Disturb
        /\ UNCHANGED <<side, on, cn, dups, said, shown, shownTwice, audience, dials, losses, expiries>>
@@ -457,8 +503,7 @@ ChangeTopic(u, t) ==
     IN /\ moves < MaxMoves
        /\ InChat(u)
        /\ TrueTopic(u) # t
-       /\ users' = [users EXCEPT ![h][u].topic = t]
-       /\ chan' = Put(on, chan, ToEach(h, LinkedFrom(h), TopicF(h, u, t)))
+       /\ Moved(h, [users EXCEPT ![h][u].topic = t], ToEach(h, LinkedFrom(h), TopicF(h, u, t)))
        /\ moves' = moves + 1
        /\ Disturb
        /\ UNCHANGED <<side, on, cn, dups, said, shown, shownTwice, audience, dials, losses, expiries>>
@@ -518,7 +563,7 @@ ExpireDup(n) ==
     /\ expiries < MaxExpiries
     /\ \E k \in dups[n] : dups' = [dups EXCEPT ![n] = @ \ {k}]
     /\ expiries' = expiries + 1
-    /\ UNCHANGED <<link, cn, users, ghost, dials, losses, moves>>
+    /\ UNCHANGED <<link, cn, users, told, ghost, dials, losses, moves>>
 
 Protocol(d) ==
     LET n == d[2]
@@ -568,6 +613,7 @@ TypeOK ==
     /\ disturbed \in [Msg -> BOOLEAN]
     /\ dials \in 0..MaxDials /\ losses \in 0..MaxLosses
     /\ expiries \in 0..MaxExpiries /\ moves \in 0..MaxMoves
+    /\ told \in [Node -> [Node -> [nodes : SUBSET Node, users : [User -> Topic \cup {"none"}]]]]
 
 NoMessageShownTwice == ~shownTwice
 
@@ -575,6 +621,12 @@ ReachesItsTopic ==
     Quiet => \A m \in said : ~disturbed[m] => audience[m] \subseteq shown[m]
 
 PresenceAgreesWhenQuiet == Quiet => PresenceAgrees
+
+HeardOn(n, c) ==
+    [nodes |-> {x \in Node \ {c} : cn[n][x][c] > 0},
+     users |-> [u \in User |-> IF users[n][u].via = c THEN users[n][u].topic ELSE "none"]]
+
+ToldIsHeard == Quiet => \A d \in UpDirs : told[d[1]][d[2]] = HeardOn(d[2], d[1])
 
 EventuallyQuiet == <>[]Quiet
 
