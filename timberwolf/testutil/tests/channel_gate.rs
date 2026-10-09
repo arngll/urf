@@ -260,3 +260,75 @@ fn recovered_frames_above_baseline_pass() {
     data["baseline"]["cases"][CASE]["minimum"] = json!(2);
     compare(data, 0, json!([]));
 }
+
+const IL2P_CASE: &str = "qpsk/il2p/12";
+
+const HEADER_ONLY: &str = "82a466a64040e490628682989061a5";
+
+fn il2p(wrong: Option<u64>, decoded: Value) -> Value {
+    let mut data = input();
+    for side in ["baseline", "current"] {
+        let mut case = data[side]["cases"][CASE].take();
+        case["parameters"]["framing"] = json!("il2p");
+        data[side]["cases"] = json!({(IL2P_CASE): case});
+    }
+    if let Some(wrong) = wrong {
+        data["baseline"]["cases"][IL2P_CASE]["wrong"] = json!(wrong);
+    }
+    data["current"]["cases"][IL2P_CASE]["decoded"] = decoded;
+    data
+}
+
+#[test]
+fn a_wrong_header_only_il2p_frame_within_its_baseline_count_passes() {
+    let data = il2p(Some(1), json!([["01", "02", HEADER_ONLY], ["02"]]));
+    let (code, report) = report(data);
+    assert_eq!(code, Some(0));
+    assert_eq!(report["violations"], json!([]));
+    assert_eq!(report["wrong"], json!({(IL2P_CASE):1}));
+}
+
+#[test]
+fn more_wrong_header_only_il2p_frames_than_the_baseline_block() {
+    let data = il2p(
+        Some(1),
+        json!([["01", "02", HEADER_ONLY], ["02", HEADER_ONLY]]),
+    );
+    compare(
+        data,
+        2,
+        json!(["qpsk/il2p/12: wrong header-only frames 2 above 1"]),
+    );
+}
+
+#[test]
+fn a_baseline_without_a_wrong_count_allows_no_wrong_header_only_frame() {
+    let data = il2p(None, json!([["01", "02", HEADER_ONLY], ["02"]]));
+    compare(
+        data,
+        2,
+        json!(["qpsk/il2p/12: wrong header-only frames 1 above 0"]),
+    );
+}
+
+#[test]
+fn a_wrong_il2p_frame_longer_than_a_header_blocks_as_unexpected() {
+    let frame = "82a466a64040e490628682989061a503f0";
+    let data = il2p(Some(1), json!([["01", "02", frame], ["02"]]));
+    compare(
+        data,
+        2,
+        json!([format!("qpsk/il2p/12: unexpected frame {frame}")]),
+    );
+}
+
+#[test]
+fn a_wrong_header_sized_frame_outside_il2p_blocks_as_unexpected() {
+    let mut data = input();
+    data["current"]["cases"][CASE]["decoded"] = json!([["01", "02", HEADER_ONLY], ["02"]]);
+    compare(
+        data,
+        2,
+        json!([format!("qpsk/hdlc/12: unexpected frame {HEADER_ONLY}")]),
+    );
+}
