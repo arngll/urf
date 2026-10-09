@@ -460,6 +460,29 @@ mod tests {
     }
 
     #[test]
+    fn at_three_samples_a_symbol_a_qpsk_instant_moves_the_timing_loop_only_with_the_carrier() {
+        let off = |mode, symbol_rate: f32, phase: f32| {
+            let demod = OqpskDemodBuilder::new(symbol_rate, 48000.0)
+                .mode(mode)
+                .build();
+            demod.is_off(&preamble::Acquisition {
+                frequency: 0.0,
+                phase: Some(phase),
+                instant: Some(24000.0 / symbol_rate - 1.0),
+            })
+        };
+        assert_eq!(
+            [
+                off(Mode::Qpsk, 1600.0, 0.0),
+                off(Mode::Qpsk, 16000.0, 0.0),
+                off(Mode::Qpsk, 16000.0, std::f32::consts::FRAC_PI_4),
+                off(Mode::Oqpsk, 16000.0, 0.0),
+            ],
+            [true, false, true, true]
+        );
+    }
+
+    #[test]
     fn demod_clean_qpsk() {
         let sym_rate = 1600.0;
         let samp_rate = 48000.0;
@@ -685,7 +708,13 @@ mod acquisition {
         phase: f32,
         delay: usize,
     ) -> Vec<u8> {
-        let Modulation::Psk { mode, .. } = modulation else {
+        let Modulation::Psk {
+            mode,
+            symbol_rate,
+            coding,
+            ..
+        } = modulation
+        else {
             unreachable!("the demodulator receives PSK")
         };
         let Signal::Iq(sent) = Tx::new(modulation, 48000.0).burst(bits, Framing::Hdlc) else {
@@ -697,9 +726,10 @@ mod acquisition {
                 sample * Iq::from_polar(1.0, phase.to_radians() + turn * n as f32)
             }))
             .collect();
-        OqpskDemodBuilder::new(1600.0, 48000.0)
+        OqpskDemodBuilder::new(symbol_rate, 48000.0)
             .mode(mode)
             .detector(detector)
+            .code(coding)
             .build()
             .process(&received)
             .iter()
@@ -883,6 +913,58 @@ mod acquisition {
                 );
             }
         }
+    }
+
+    fn qpsk_16000_unlocked(coding: coding::Code, framing: Framing) -> Vec<(u8, Vec<usize>)> {
+        let modulation = Modulation::Psk {
+            mode: Mode::Qpsk,
+            symbol_rate: 16000.0,
+            rrc_alpha: 0.25,
+            coding,
+        };
+        let mut bits = framing::preamble(framing, modulation, None);
+        let preamble_symbols = coding.coded_len(bits.len()) / 2;
+        bits.extend((0..600).map(|i| (i * 7 + 3) % 11 < 5));
+        let sent = symbols(&coding.encode(&bits));
+        (0..90)
+            .step_by(5)
+            .map(|phase| {
+                let delays = (0..3)
+                    .filter(|&delay| {
+                        let recovered = recover(
+                            Detector::DecisionDirected,
+                            modulation,
+                            &bits,
+                            0.0,
+                            f32::from(phase),
+                            delay,
+                        );
+                        let recovered = recovered
+                            .get((RRC_PAIR_DELAY + delay) / 3..)
+                            .unwrap_or_default();
+                        (0..4).all(|turns| {
+                            locked(recovered, &turned(&sent, turns), preamble_symbols).is_err()
+                        })
+                    })
+                    .collect();
+                (phase, delays)
+            })
+            .filter(|(_, delays): &(u8, Vec<usize>)| !delays.is_empty())
+            .collect()
+    }
+
+    #[test]
+    fn a_qpsk_burst_at_16000_symbols_a_second_locks_within_the_preamble_from_every_phase() {
+        assert_eq!(
+            (
+                qpsk_16000_unlocked(coding::Code::None, Framing::Hdlc),
+                qpsk_16000_unlocked(coding::Code::ViterbiK7, Framing::Hdlc),
+                qpsk_16000_unlocked(coding::Code::None, IL2P),
+                qpsk_16000_unlocked(coding::Code::ViterbiK7, IL2P),
+                qpsk_16000_unlocked(coding::Code::LdpcTc512, Framing::Hdlc)
+            ),
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
+        );
     }
 
     #[test]

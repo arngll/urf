@@ -324,27 +324,32 @@ mod tests {
             .expect("the preamble is measured")
     }
 
-    fn assert_the_carrier_and_the_decision_instants(framing: Framing) {
+    fn assert_the_carrier_and_the_decision_instants(
+        framing: Framing,
+        symbol_rate: f32,
+        frequency_within: f32,
+    ) {
+        let sps = SAMPLE_RATE / symbol_rate;
         for (offset_hz, phase, delay) in [
             (0.0, 0.0, 0),
             (0.0, 1.0, 15),
             (25.0, 0.5, 7),
             (-40.0, 2.0, 22),
         ] {
-            let (n, burst) = measure(framing, Mode::Qpsk, 1600.0, offset_hz, phase, delay);
+            let (n, burst) = measure(framing, Mode::Qpsk, symbol_rate, offset_hz, phase, delay);
             let turn = TAU * offset_hz / SAMPLE_RATE;
             let carrier = phase + turn * (n - delay - FILTER_DELAY) as f32;
             let error = burst.phase.expect("the fill has a phase") - carrier;
             let error = error - FRAC_PI_2 * (error / FRAC_PI_2).round();
             let instant = (delay + 2 * FILTER_DELAY) as f32 - n as f32;
             assert!(
-                (burst.frequency - turn).abs() < 1e-6,
+                (burst.frequency - turn).abs() < frequency_within,
                 "{offset_hz} Hz: {}",
                 burst.frequency
             );
             assert!(error.abs() < 1e-3, "{offset_hz} Hz: phase off by {error}");
             assert!(
-                (burst.instant.expect("the fill has timing") - instant.rem_euclid(30.0)).abs()
+                (burst.instant.expect("the fill has timing") - instant.rem_euclid(sps)).abs()
                     < 1e-3,
                 "{offset_hz} Hz: instant {:?}",
                 burst.instant
@@ -354,14 +359,16 @@ mod tests {
 
     #[test]
     fn hdlc_flags_give_the_carrier_and_the_decision_instants() {
-        assert_the_carrier_and_the_decision_instants(Framing::Hdlc);
+        assert_the_carrier_and_the_decision_instants(Framing::Hdlc, 1600.0, 1e-6);
     }
 
     #[test]
     fn il2p_fill_gives_the_carrier_and_the_decision_instants() {
-        assert_the_carrier_and_the_decision_instants(Framing::Il2p(
-            twl2::il2p::TrailingCrc::Absent,
-        ));
+        assert_the_carrier_and_the_decision_instants(
+            Framing::Il2p(twl2::il2p::TrailingCrc::Absent),
+            1600.0,
+            1e-6,
+        );
     }
 
     #[test]
@@ -399,14 +406,17 @@ mod tests {
     }
 
     #[test]
-    fn three_samples_a_symbol_give_the_frequency_alone() {
-        let (_, burst) = measure(Framing::Hdlc, Mode::Qpsk, 16000.0, 250.0, 0.5, 0);
-        assert!(
-            (burst.frequency - TAU * 250.0 / SAMPLE_RATE).abs() < 2e-4,
-            "{}",
-            burst.frequency
+    fn at_three_samples_a_symbol_hdlc_flags_give_the_carrier_and_the_decision_instants() {
+        assert_the_carrier_and_the_decision_instants(Framing::Hdlc, 16000.0, 1e-4);
+    }
+
+    #[test]
+    fn at_three_samples_a_symbol_il2p_fill_gives_the_carrier_and_the_decision_instants() {
+        assert_the_carrier_and_the_decision_instants(
+            Framing::Il2p(twl2::il2p::TrailingCrc::Absent),
+            16000.0,
+            1e-4,
         );
-        assert_eq!((burst.phase, burst.instant), (None, None));
     }
 
     fn assert_one_pairing(symbol_rate: f32, frequency_within: f32) {
