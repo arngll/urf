@@ -3171,8 +3171,16 @@ protocol responses only.  The session pulls data via `take_next()`.
 
 After processing N(R) to acknowledge outgoing frames:
 
-1. **N(S) below `low`** — already received and consumed.  Send
-   RR(`low`) to reaffirm our position.
+1. **N(S) below V(R)** — a copy of a frame already received, whether
+   or not the session has taken it.  Send RR(V(R)) to reaffirm our
+   position; no REJ goes and the reject exception is left as it was.
+   This departs from AX.25 2.2 §4.3.2 ("REJ ... Out of Sequence or
+   Duplicate") and from Linux, which reject any N(S) other than V(R):
+   a REJ for a copy the session has not yet taken made the answer to
+   the same frame depend on how far the session lagged, and the
+   exception it set held back the REJ for the next real loss
+   (ukza-831.96.79).  A copy of a frame buffered past V(R) is out of
+   sequence, and is rejected as such.
 2. **N(S) above window or window full** — cannot accept.  Send RNR.
 2a. **N(S) in the ambiguous band** — a legitimate frame is at most
    k − 1 ahead of V(R) and a stale copy at most k behind, so once k

@@ -1662,9 +1662,7 @@ impl Connected {
             if distance >= modulus / 2 {
                 // Below the read cursor — already taken.  Reaffirm
                 // where we are.
-                self.windows
-                    .tx
-                    .push(response_s(ctx, SupervisoryKind::Rr, self.windows.rx.vr()));
+                self.reaffirm(ctx);
                 return WindowEffects::NONE;
             }
             // Above window — peer skipped sequence numbers (Error P).
@@ -1694,7 +1692,7 @@ impl Connected {
         // I-frames always have a PID; default to NoLayer3 defensively.
         let pid = frame.pid.unwrap_or(super::Pid::NoLayer3);
         if !self.windows.rx.insert(ns, (pid, frame.info.clone())) {
-            self.reject_copy(ctx);
+            self.answer_copy(ctx, ns);
             return WindowEffects::NONE;
         }
 
@@ -1724,6 +1722,21 @@ impl Connected {
         WindowEffects {
             timers: Timers::start(TimerId::T2, ctx.params.resp_delay),
             ..WindowEffects::NONE
+        }
+    }
+
+    fn reaffirm(&mut self, ctx: &LinkContext) {
+        self.windows
+            .tx
+            .push(response_s(ctx, SupervisoryKind::Rr, self.windows.rx.vr()));
+    }
+
+    fn answer_copy(&mut self, ctx: &LinkContext, ns: Seq) {
+        let read = self.windows.rx.read();
+        if ns.distance_from(read) < self.windows.rx.vr().distance_from(read) {
+            self.reaffirm(ctx);
+        } else {
+            self.reject_copy(ctx);
         }
     }
 
