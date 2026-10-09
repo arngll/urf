@@ -652,9 +652,11 @@ mod tests {
             said(&mut s, 0, "V"),
             reply(0, 1, concat!("kissemud ", env!("CARGO_PKG_VERSION"), " WA8DED hostmode"))
         );
-        for parameter in ["T 30", "F 3", "O 4", "P 64", "W 10", "N 10", "R 0", "X 1", "K 0", "U 0"]
-        {
-            assert_eq!(said(&mut s, 0, parameter), [0, 0], "{parameter}");
+        for parameter in [
+            "@B", "E 1", "F 3", "K 0", "N 10", "O 4", "P 64", "Q", "R 0", "T 30", "U 0", "W 10",
+            "X 1", "Z 0", "T",
+        ] {
+            assert_eq!(said(&mut s, 0, parameter), reply(0, 2, "INVALID COMMAND"), "{parameter}");
         }
         assert_eq!(said(&mut s, 0, "!"), reply(0, 2, "INVALID COMMAND"));
         assert_eq!(said(&mut s, 9, "G"), reply(9, 2, "INVALID CHANNEL NUMBER"));
