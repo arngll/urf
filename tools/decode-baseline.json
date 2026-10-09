@@ -386,7 +386,7 @@
   "bpsk_1200_IL2Pc_00dB": {
     "sha256": "49af4cf26f21e7cbb3fef3757c1e50d1cf6b0eb3d2f1c28cb6c32cfb3e9c1e5a",
     "counts": {
-      "differential": 40
+      "differential": 52
     }
   },
   "bpsk_1200_IL2Pc_-01dB": {
@@ -398,7 +398,7 @@
   "bpsk_1200_IL2Pc_01dB": {
     "sha256": "543350b2bb9d27eb6e932297f37c6a90fd20a89dbd78f360a3325451ae6d8ae3",
     "counts": {
-      "differential": 86
+      "differential": 95
     }
   },
   "bpsk_1200_IL2Pc_-02dB": {
@@ -410,7 +410,7 @@
   "bpsk_1200_IL2Pc_02dB": {
     "sha256": "7a937882032247208c2de7a7df6c282ec5aeb1b2c6aa91acb6aff834472724d7",
     "counts": {
-      "differential": 95
+      "differential": 99
     }
   },
   "bpsk_1200_IL2Pc_-03dB": {
@@ -476,13 +476,13 @@
   "qpsk_3600_IL2Pc_05dB": {
     "sha256": "6b6177e6e6a11d9df61915978d2df469376faedebf1ce8638fe9d07649646b50",
     "counts": {
-      "differential": 37
+      "differential": 44
     }
   },
   "qpsk_3600_IL2Pc_06dB": {
     "sha256": "bd2cecca6506020e11e4c6fef4f92e4236b061a6ec88afb456c60f9e56b0c4de",
     "counts": {
-      "differential": 83
+      "differential": 87
     }
   },
   "qpsk_3600_IL2Pc_07dB": {
@@ -494,7 +494,7 @@
   "qpsk_3600_IL2Pc_08dB": {
     "sha256": "7a5254d1585038ecb3735d1f2519d4b3d0539f1b0ddaf55cf043bdcf9eeda04e",
     "counts": {
-      "differential": 98
+      "differential": 100
     }
   },
   "qpsk_3600_IL2Pc_09dB": {
