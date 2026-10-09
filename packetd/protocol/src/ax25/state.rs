@@ -1190,24 +1190,6 @@ impl Connected {
     // Flow control transitions.
     // ---------------------------------------------------------------
 
-    /// Transition to RxBusy: our receiver is full, and the RNR that
-    /// says so is owed, which T2 sends.
-    fn enter_rx_busy(&mut self, ctx: &LinkContext) -> WindowEffects {
-        self.flow.insert(Busy::RX);
-        self.conditions.ack_pending = true;
-        WindowEffects {
-            timers: Timers::start(TimerId::T2, ctx.params.resp_delay),
-            ..WindowEffects::NONE
-        }
-    }
-
-    fn refuse(&mut self, ctx: &LinkContext) -> WindowEffects {
-        if self.flow.contains(Busy::RX) {
-            return WindowEffects::NONE;
-        }
-        self.enter_rx_busy(ctx)
-    }
-
     /// Transition: peer sent RNR — we cannot transmit.
     fn enter_tx_busy(&mut self) {
         self.flow.insert(Busy::TX);
@@ -1645,7 +1627,7 @@ impl Connected {
         // past the window edge is ambiguous (the modulus-distance
         // boundary overlaps the window boundary).
         if self.windows.rx.is_full() {
-            return self.refuse(ctx);
+            return WindowEffects::NONE;
         }
 
         // A frame ahead by a is told from one behind by b only while
