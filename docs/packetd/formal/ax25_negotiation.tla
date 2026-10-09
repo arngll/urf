@@ -527,6 +527,9 @@ V22IsV22 ==
     version = "V22" =>
         (state \in {"SabmSent", "SabmeSent", "SabmeTried", "SabmeRefused"} => heard)
 
+V20PlusAsksNothing ==
+    version = "V20Plus" => state # "XidSent"
+
 SafetyInvariant ==
     /\ TypeOK
     /\ ConnectedAtTheAgreedModulus
@@ -536,5 +539,6 @@ SafetyInvariant ==
     /\ SecondXidFollowsAnFrmr
     /\ AnsweringAsksNothing
     /\ V22IsV22
+    /\ V20PlusAsksNothing
 
 ====

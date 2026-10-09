@@ -3360,7 +3360,13 @@ model's channel copies frames as well as losing and delaying them
 (ukza-831.107): a copy is as old as its frame and dies with it, and
 with the hold `AgreeOnModulus` holds (`ax25_collision_copies.cfg`);
 without it a copy of an answer to the call given up completes the
-next (`ax25_collision_copies_unheld.cfg`).
+next (`ax25_collision_copies_unheld.cfg`).  The operator's version
+settings meet in `ax25_collision_auto_v22.cfg`, `_v22.cfg`,
+`_v20plus.cfg` and `_v20plus_v20.cfg`, and `_v22_stale.cfg` lets a
+frame outlive one T1 expiry between two V22 stations, whose DM to an
+XID and XID give-ups are new ways into the settle; all hold
+(ukza-831.96.89).  `ax25_negotiation` states that a V20Plus station
+never sends an XID (`V20PlusAsksNothing`).
 
 A copy of the SABM(E) that
 brought a link up is answered again and does not start it over, for
