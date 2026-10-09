@@ -183,6 +183,25 @@ mod tests {
     }
 
     #[test]
+    fn an_alias_is_six_bytes_space_padded_on_the_wire() {
+        assert_eq!(Alias::parse("cip").unwrap().bytes(), *b"CIP   ");
+        assert_eq!(Alias::BLANK.bytes(), *b"      ");
+    }
+
+    #[test]
+    fn only_six_spaces_are_blank() {
+        assert!(Alias::BLANK.is_blank());
+        assert!(!Alias::parse("CIP").unwrap().is_blank());
+    }
+
+    #[test]
+    fn an_alias_serializes_and_debugs_as_its_text() {
+        let alias = Alias::parse("lemhub").unwrap();
+        assert_eq!(serde_json::to_string(&alias).unwrap(), "\"LEMHUB\"");
+        assert_eq!(format!("{alias:?}"), "Alias(\"LEMHUB\")");
+    }
+
+    #[test]
     fn case_does_not_distinguish_two_aliases() {
         assert_eq!(Alias::parse("lem").unwrap(), Alias::parse("LEM").unwrap());
     }

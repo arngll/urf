@@ -541,6 +541,35 @@ mod tests {
     }
 
     #[test]
+    fn a_callsign_serializes_and_debugs_as_its_text() {
+        let call = Callsign::new("vk2dot").unwrap();
+        assert_eq!(serde_json::to_string(&call).unwrap(), "\"VK2DOT\"");
+        assert_eq!(format!("{call:?}"), "Callsign(\"VK2DOT\")");
+    }
+
+    #[test]
+    fn a_callsign_equals_its_text_and_no_other() {
+        let call = Callsign::new("vk2dot").unwrap();
+        assert!(call == *"VK2DOT");
+        assert!(call != *"W1AW");
+        assert!(call == "VK2DOT");
+        assert!(call != "W1AW");
+    }
+
+    #[test]
+    fn an_ssid_is_zero_to_fifteen() {
+        assert_eq!(Ssid::try_from(5), Ok(Ssid::S5));
+        assert_eq!(Ssid::try_from(16), Err(Error::SsidOutOfRange(16)));
+        assert_eq!(Ssid::S5.as_u8(), 5);
+    }
+
+    #[test]
+    fn a_flipped_ssid_counts_down_from_fifteen() {
+        assert_eq!(Ssid::S5.flipped(), Ssid::S10);
+        assert_eq!(Ssid::S15.flipped(), Ssid::S0);
+    }
+
+    #[test]
     fn id_serde_no_ssid() {
         let id = Id::parse("W1AW").unwrap();
         let json = serde_json::to_string(&id).unwrap();

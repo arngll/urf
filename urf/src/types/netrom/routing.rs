@@ -115,6 +115,21 @@ mod tests {
     }
 
     #[test]
+    fn a_route_through_a_neighbor_is_worth_the_product_of_their_qualities() {
+        let q = |n| Quality::new(n).unwrap();
+        assert_eq!(q(192).through(q(255)), Some(q(191)));
+        assert_eq!(q(255).through(q(255)), Some(q(254)));
+        assert_eq!(q(1).through(q(1)), None);
+    }
+
+    #[test]
+    fn a_derated_route_is_worth_two_thirds_and_never_less_than_one() {
+        let q = |n| Quality::new(n).unwrap();
+        assert_eq!(q(255).derated(), q(170));
+        assert_eq!(q(1).derated(), q(1));
+    }
+
+    #[test]
     fn quality_max_is_255() {
         assert_eq!(Quality::MAX.get(), 255);
     }

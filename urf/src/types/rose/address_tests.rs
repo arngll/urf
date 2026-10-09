@@ -98,6 +98,20 @@ fn the_ten_digits_pack_into_five_bytes_and_back() {
     assert_eq!(RoseAddress::from_bytes([0x20, 0x8A, 0, 0, 0]), Err(ParseError::BadNibble(0xA)));
 }
 
+#[test]
+fn an_ascii_digit_is_a_digit_and_nothing_else_is() {
+    assert_eq!(Digit::of_ascii(b'0'), Some(Digit(0)));
+    assert_eq!(Digit::of_ascii(b'7'), Some(Digit(7)));
+    assert_eq!(Digit::of_ascii(b'x'), None);
+}
+
+#[test]
+fn an_address_is_five_bcd_bytes_and_serializes_as_its_digits() {
+    let addr = Address::parse("2080931214").unwrap();
+    assert_eq!(addr.as_bytes(), &[0x20, 0x80, 0x93, 0x12, 0x14]);
+    assert_eq!(serde_json::to_string(&addr).unwrap(), "\"2080931214\"");
+}
+
 /// A digit is zero to nine, and a nibble above nine is none.
 #[test]
 fn a_digit_is_zero_to_nine() {

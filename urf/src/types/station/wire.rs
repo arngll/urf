@@ -42,3 +42,14 @@ impl TryFrom<&packet_api::Station> for Id {
             .map_err(|source| WireError::NotAStation { callsign: station.callsign.clone(), source })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_station_goes_to_the_engine_as_its_callsign_and_ssid() {
+        let station = packet_api::Station::from(Id::parse("vk2dot-5").unwrap());
+        assert_eq!(station, packet_api::Station { callsign: "VK2DOT".to_owned(), ssid: 5 });
+    }
+}
