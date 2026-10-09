@@ -1,4 +1,13 @@
 {
+  "packetd": [
+    "packetd/src/**"
+  ],
+  "twl2": [
+    "timberwolf/l2/src/**"
+  ],
+  "twmodem": [
+    "timberwolf/modem/src/**"
+  ],
   "ubbnode": [
     "ubbnode/src/mail/**",
     "ubbnode/src/protocol/**",
