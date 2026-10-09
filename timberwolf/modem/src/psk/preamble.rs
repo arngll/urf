@@ -373,6 +373,25 @@ mod tests {
     }
 
     #[test]
+    fn k7_coded_flags_give_the_frequency() {
+        let qpsk = crate::channel::Modulation::Psk {
+            mode: Mode::Qpsk,
+            symbol_rate: 1600.0,
+            rrc_alpha: 0.25,
+            coding: Code::ViterbiK7,
+        };
+        let bits = Code::ViterbiK7.encode(&framing::preamble(Framing::Hdlc, qpsk, None));
+        for mode in [Mode::Qpsk, Mode::Oqpsk] {
+            let (_, burst) = measure_bits(&bits, mode, 1600.0, 25.0, 0.5, 7);
+            assert!(
+                (burst.frequency - TAU * 25.0 / SAMPLE_RATE).abs() < 1e-6,
+                "{mode:?}: {}",
+                burst.frequency
+            );
+        }
+    }
+
+    #[test]
     fn three_samples_a_symbol_give_the_frequency_alone() {
         let (_, burst) = measure(Framing::Hdlc, Mode::Qpsk, 16000.0, 250.0, 0.5, 0);
         assert!(

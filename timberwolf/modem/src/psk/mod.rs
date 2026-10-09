@@ -839,6 +839,41 @@ mod acquisition {
         );
     }
 
+    fn frequency_after_k7_coded_flags(mode: Mode, offset_hz: f32) -> f32 {
+        let modulation = Modulation::Psk {
+            mode,
+            symbol_rate: 1600.0,
+            rrc_alpha: 0.25,
+            coding: coding::Code::ViterbiK7,
+        };
+        let bits = framing::preamble(Framing::Hdlc, modulation, None);
+        let Signal::Iq(sent) = Tx::new(modulation, 48000.0).burst(&bits, Framing::Hdlc) else {
+            unreachable!("PSK transmits IQ")
+        };
+        let turn = 2.0 * std::f32::consts::PI * offset_hz / 48000.0;
+        let received: Vec<Iq> = sent
+            .into_iter()
+            .enumerate()
+            .map(|(n, sample)| sample * Iq::from_polar(1.0, 0.5 + turn * n as f32))
+            .collect();
+        let mut demod = OqpskDemodBuilder::new(1600.0, 48000.0).mode(mode).build();
+        demod.process(&received);
+        demod.carrier_freq_offset() * 48000.0 / (2.0 * std::f32::consts::PI)
+    }
+
+    #[test]
+    fn k7_coded_flags_25_hz_off_carrier_tune_the_carrier_loop_within_the_preamble() {
+        for mode in [Mode::Qpsk, Mode::Oqpsk] {
+            for offset_hz in [-25.0, 25.0] {
+                let tuned = frequency_after_k7_coded_flags(mode, offset_hz);
+                assert!(
+                    (tuned - offset_hz).abs() < 2.0,
+                    "{mode:?} {offset_hz} Hz: {tuned} Hz"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_burst_on_carrier_locks_within_the_preamble_from_every_phase_and_start_sample() {
         assert_eq!(unlocked(Detector::DecisionDirected, 0.0), Vec::new());
