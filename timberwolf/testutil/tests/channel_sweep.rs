@@ -220,11 +220,21 @@ fn a_replayed_recording_measures_as_the_channel_it_recorded() {
     let dir = std::env::temp_dir().join(format!("channel-record-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let dir_arg = dir.to_str().unwrap();
-    let args = ["--every-phase", "--seed", "7", "--measure-clean"];
+    let args = [
+        "--every-phase",
+        "--seed",
+        "7",
+        "--case",
+        "qpsk1600/none/il2p/phase/clean",
+        "--case",
+        "afsk1200/none/hdlc/clean",
+        "--measure-clean",
+    ];
     let direct = channel(&args).unwrap();
     let recorded = channel(&[&args[..], &["--record", dir_arg]].concat()).unwrap();
     let replayed = channel(&[&args[..], &["--replay", dir_arg]].concat()).unwrap();
     assert_eq!(replayed, direct);
+    assert_eq!(direct["cases"].as_object().unwrap().len(), 2);
     let mut undecoded = direct.clone();
     for case in undecoded["cases"].as_object_mut().unwrap().values_mut() {
         case.as_object_mut().unwrap().remove("decoded");

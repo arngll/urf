@@ -13,6 +13,10 @@ pub enum Modem {
 }
 
 impl Modem {
+    pub fn iq(self) -> bool {
+        matches!(self, Self::Psk { .. } | Self::Dsss)
+    }
+
     pub fn name(self) -> String {
         match self {
             Self::Afsk => "afsk1200".into(),
@@ -77,6 +81,13 @@ pub struct Case {
 }
 
 impl Case {
+    pub fn turned(self) -> Self {
+        Self {
+            phase: self.phase || self.profile.modem.iq(),
+            ..self
+        }
+    }
+
     pub fn parameters(self) -> Value {
         json!({
             "modem":self.profile.modem.name(), "coding":self.profile.coding_name(),
@@ -136,16 +147,7 @@ pub fn cases() -> BTreeMap<String, Case> {
             phase: false,
         };
         result.insert(format!("{prefix}/clean"), clean);
-        let iq = matches!(profile.modem, Modem::Psk { .. } | Modem::Dsss);
-        if iq {
-            result.insert(
-                format!("{prefix}/phase/clean"),
-                Case {
-                    phase: true,
-                    ..clean
-                },
-            );
-        }
+        insert_phase(&mut result, &prefix, clean);
         for snr in [-6, 0, 6, 12, 18] {
             for (name, frequency_hz, drift_ppm) in [
                 ("noise", 0, 0),
@@ -163,16 +165,6 @@ pub fn cases() -> BTreeMap<String, Case> {
                     },
                 );
             }
-            if iq {
-                result.insert(
-                    format!("{prefix}/phase/{snr}"),
-                    Case {
-                        snr_db: Some(snr),
-                        phase: true,
-                        ..clean
-                    },
-                );
-            }
             if matches!(profile.modem, Modem::Afsk) {
                 result.insert(
                     format!("{prefix}/deemphasis/{snr}"),
@@ -186,4 +178,24 @@ pub fn cases() -> BTreeMap<String, Case> {
         }
     }
     result
+}
+
+fn insert_phase(result: &mut BTreeMap<String, Case>, prefix: &str, clean: Case) {
+    if !clean.profile.modem.iq() {
+        return;
+    }
+    let turned = Case {
+        phase: true,
+        ..clean
+    };
+    result.insert(format!("{prefix}/phase/clean"), turned);
+    for snr in [-6, 0, 6, 12, 18] {
+        result.insert(
+            format!("{prefix}/phase/{snr}"),
+            Case {
+                snr_db: Some(snr),
+                ..turned
+            },
+        );
+    }
 }

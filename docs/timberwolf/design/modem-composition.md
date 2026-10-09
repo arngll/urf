@@ -169,3 +169,25 @@ the evidence, as timberwolf-z1r.42 did for drift/6.
 
 Baseline updates require an explicit tools/channel.sh --rebaseline in a
 separate commit.
+
+## Every-phase run
+
+`tools/channel.sh --every-phase` (`tools/channel-every-phase.sh`) runs the
+whole matrix with every keying of every I/Q case turned by its own seeded
+phase, as the phase condition turns its own cases, and compares it with
+`tools/channel-every-phase-baseline.json` under the channel gate's rules,
+with its own list of allowed frames, `tools/channel-every-phase-allowed.json`:
+an allowed frame belongs to one realization of noise and phase, and the
+turned keyings are another.
+It is not a commit-time check: `tools/daily.sh` runs it after the channel
+gate, and it runs on demand (timberwolf-z1r.109).
+
+It runs in two steps. `channel --every-phase --seed N --record DIR` writes
+each case's received samples, after every impairment, to
+`DIR/CASE.iq` (I/Q, interleaved little-endian f32) or `DIR/CASE.f32`
+(real samples), and reports what was sent; `channel --every-phase --seed
+N --replay DIR` then measures the receivers on those recordings, giving the
+report a direct `--every-phase` measurement gives. The recordings, about
+one set a seed under `target/channel-every-phase/`, stay until the next
+run replaces them, so a case that fails can be replayed alone (`--case
+NAME`, repeatable) or its samples handed to another decoder.

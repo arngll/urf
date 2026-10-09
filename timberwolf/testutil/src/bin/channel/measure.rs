@@ -124,21 +124,23 @@ fn burst(tx: &mut Tx, frame: &[u8], profile: Profile) -> Result<Signal, String> 
     Ok(tx.burst(&bits, framing))
 }
 
+fn turned(burst: Result<Signal, String>, phase: Option<&f64>) -> Result<Signal, String> {
+    Ok(match (burst?, phase) {
+        (Signal::Iq(samples), Some(&phase)) => Signal::Iq(super::impairment::turn(&samples, phase)),
+        (burst, _) => burst,
+    })
+}
+
 fn waveform(
     tx: &mut Tx,
     frames: &[Vec<u8>],
     profile: Profile,
     phases: &[f64],
 ) -> Result<Signal, String> {
-    let mut bursts = frames.iter().enumerate().map(|(index, frame)| {
-        let burst = burst(tx, frame, profile)?;
-        Ok::<_, String>(match (burst, phases.get(index)) {
-            (Signal::Iq(samples), Some(&phase)) => {
-                Signal::Iq(super::impairment::turn(&samples, phase))
-            }
-            (burst, _) => burst,
-        })
-    });
+    let mut bursts = frames
+        .iter()
+        .enumerate()
+        .map(|(index, frame)| turned(burst(tx, frame, profile), phases.get(index)));
     let mut signal = bursts.next().ok_or("no transmitted frames")??;
     for burst in bursts {
         match (&mut signal, burst?) {
@@ -150,28 +152,41 @@ fn waveform(
     Ok(signal)
 }
 
-pub(super) fn run(case: Case, seed: u64) -> Result<Value, String> {
+pub(super) fn received(case: Case, seed: u64) -> Result<Signal, String> {
     let frames = frames();
-    let sent: Vec<_> = frames.iter().map(|frame| hex(frame)).collect();
     let mut tx = Tx::new(modulation(case.profile), 48000.0);
-    let mut rx = Receiver::new(case.profile);
     let phases = if case.phase {
         super::impairment::phases(seed, frames.len())
     } else {
         Vec::new()
     };
-    let signal = super::medium::apply(
+    Ok(super::medium::apply(
         waveform(&mut tx, &frames, case.profile, &phases)?,
         case,
         seed,
-    );
+    ))
+}
+
+pub(super) fn sent(case: Case) -> Value {
+    let sent: Vec<_> = frames().iter().map(|frame| hex(frame)).collect();
+    json!({"parameters":case.parameters(), "sent":sent})
+}
+
+pub(super) fn measured(case: Case, signal: &Signal) -> Result<Value, String> {
+    let mut rx = Receiver::new(case.profile);
     let decoded: BTreeSet<_> = rx
-        .process(&signal)?
+        .process(signal)?
         .into_iter()
         .filter_map(|event| match event {
             receive::Event::Decoded { payload, .. } => Some(hex(&payload)),
             receive::Event::Rejected(_) => None,
         })
         .collect();
-    Ok(json!({"parameters":case.parameters(), "sent":sent, "decoded":decoded}))
+    let mut report = sent(case);
+    report["decoded"] = json!(decoded);
+    Ok(report)
+}
+
+pub(super) fn run(case: Case, seed: u64) -> Result<Value, String> {
+    measured(case, &received(case, seed)?)
 }

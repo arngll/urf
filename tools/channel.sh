@@ -8,6 +8,16 @@ blocked() {
 }
 
 seeds=$(seq 1 20)
+baseline=tools/channel-baseline.json
+allowed=tools/channel-allowed.json
+every_phase=
+if [ "${1:-}" = --every-phase ]; then
+    shift
+    baseline=tools/channel-every-phase-baseline.json
+    allowed=tools/channel-every-phase-allowed.json
+    every_phase=--every-phase
+    recordings=target/channel-every-phase
+fi
 
 channel_tmp=$(mktemp -d)
 trap 'rm -rf "$channel_tmp"' EXIT HUP INT TERM
@@ -25,7 +35,7 @@ case "$mode" in
     --compare) [ "$#" -eq 1 ] || blocked 'unexpected arguments'; compare; exit 0 ;;
     --matrix|--measure-clean|--measure) [ "$#" -eq 1 ] || blocked 'unexpected arguments' ;;
     check|--rebaseline) [ "$#" -le 1 ] || blocked 'unexpected arguments' ;;
-    *) blocked 'usage: channel.sh [--compare | --rebaseline]' ;;
+    *) blocked 'usage: channel.sh [--every-phase] [--compare | --rebaseline]' ;;
 esac
 . tools/helper-target.sh
 if ! cargo build --release -q -p testutil --bin channel --message-format=json-render-diagnostics \
@@ -36,13 +46,29 @@ channel=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "chan
     "$channel_tmp/build.json")
 [ -n "$channel" ] || blocked 'channel build reported no executable'
 if [ "$mode" = --matrix ] || [ "$mode" = --measure-clean ] || [ "$mode" = --measure ]; then
-    "$channel" "$mode" || blocked 'channel measurement failed'
+    "$channel" $every_phase "$mode" || blocked 'channel measurement failed'
     exit 0
 fi
 pids=
 failed=
+if [ -n "$every_phase" ]; then
+    rm -rf "$recordings"
+    for seed in $seeds; do
+        "$channel" --every-phase --seed "$seed" --record "$recordings/$seed" > /dev/null &
+        pids="$pids $!"
+    done
+    for pid in $pids; do
+        wait "$pid" || failed=1
+    done
+    [ -z "$failed" ] || blocked 'channel recording failed'
+    pids=
+fi
 for seed in $seeds; do
-    "$channel" --seed "$seed" > "$channel_tmp/$seed.json" &
+    if [ -n "$every_phase" ]; then
+        "$channel" --every-phase --seed "$seed" --replay "$recordings/$seed" > "$channel_tmp/$seed.json" &
+    else
+        "$channel" --seed "$seed" > "$channel_tmp/$seed.json" &
+    fi
     pids="$pids $!"
 done
 for pid in $pids; do
@@ -53,20 +79,20 @@ for seed in $seeds; do cat "$channel_tmp/$seed.json"; done | jq -s '. as $report
     {seeds:map(.seed),cases:(.[0].cases | with_entries(.key as $case |
         .value |= {parameters,sent,decoded:[$reports[].cases[$case].decoded]}))}' \
     > "$channel_tmp/current.json"
-if [ -f tools/channel-baseline.json ]; then
-    cp -f tools/channel-baseline.json "$channel_tmp/baseline.json"
+if [ -f "$baseline" ]; then
+    cp -f "$baseline" "$channel_tmp/baseline.json"
 elif [ "$mode" = --rebaseline ]; then
     jq '{seeds,cases:(.cases | map_values({parameters,sent,minimum:0,sigma:0}))}' "$channel_tmp/current.json" > "$channel_tmp/baseline.json"
 else
-    blocked 'missing tools/channel-baseline.json; initialize explicitly with --rebaseline'
+    blocked "missing $baseline; initialize explicitly with --rebaseline"
 fi
-[ -f tools/channel-allowed.json ] || blocked 'missing tools/channel-allowed.json'
+[ -f "$allowed" ] || blocked "missing $allowed"
 jq -n --slurpfile baseline "$channel_tmp/baseline.json" --slurpfile current "$channel_tmp/current.json" \
-    --slurpfile allowed tools/channel-allowed.json \
+    --slurpfile allowed "$allowed" \
     '{baseline:$baseline[0],current:$current[0],allowed:$allowed[0]}' > "$channel_tmp/input.json"
 compare < "$channel_tmp/input.json"
 if [ "$mode" = --rebaseline ]; then
     jq --slurpfile report "$channel_tmp/report.json" '{seeds,cases:(.cases | with_entries(.key as $case |
         .value |= {parameters,sent,minimum:$report[0].counts[$case],sigma:$report[0].sigma[$case]}))}' \
-        "$channel_tmp/current.json" > tools/channel-baseline.json
+        "$channel_tmp/current.json" > "$baseline"
 fi
