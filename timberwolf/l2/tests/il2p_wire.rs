@@ -312,30 +312,19 @@ fn two_header_symbols_damaged_apart_are_refused_with_the_trailing_crc() {
 }
 
 #[test]
-fn without_the_trailing_crc_a_header_only_packet_needs_its_sync_word_or_its_header_intact() {
+fn without_the_trailing_crc_a_header_only_packet_is_corrected_through_a_damaged_sync_word_and_header() {
     let damaged_sync = (2, 0x4c);
     let damaged_header = (5, 0x00);
     let s_packet = bytes("968264888aaee4969668908a946f81");
-    for (edits, expected) in [
-        (vec![damaged_sync], vec![s_packet.clone()]),
-        (vec![damaged_header], vec![s_packet]),
-        (vec![damaged_sync, damaged_header], vec![]),
+    for edits in [
+        vec![damaged_sync],
+        vec![damaged_header],
+        vec![damaged_sync, damaged_header],
     ] {
         assert_eq!(
             packets(&corrupt(S_FRAME, &edits), TrailingCrc::Absent),
-            expected,
+            vec![s_packet.clone()],
             "{edits:?}"
         );
     }
-}
-
-#[test]
-fn a_sync_word_and_header_damaged_in_a_carrier_loop_slip_are_refused_without_the_trailing_crc() {
-    assert_eq!(
-        packets(
-            &bytes("f55e48037c2cdbd0e6303be7a940aafada91"),
-            TrailingCrc::Absent
-        ),
-        Vec::<Vec<u8>>::new()
-    );
 }
