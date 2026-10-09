@@ -2816,6 +2816,7 @@ fn collided_alike(
 /// A connection accepted at `modulus` from the peer's SABM(E), which
 /// the link remembers for a frame lifetime.
 fn accepted(ctx: &mut LinkContext, frame: &Frame, modulus: Modulus) -> (Connected, WindowEffects) {
+    ctx.start_over(modulus);
     let link = accept_connection(ctx, frame, modulus, RejectMode::Rej);
     answering(link, ctx, modulus)
 }

@@ -1181,7 +1181,14 @@ compression is enabled for the link.  `NegotiatedParams::compression`
 is `Off`, `Offered` or `Agreed`, set by `XidParams::negotiate`: a link
 compresses only once it is `Agreed`, so a port that offers it never
 compresses to a station that took a SABM(E) without negotiating
-(ukza-831.96.51).  Before this nothing in the configuration set it,
+(ukza-831.96.51).  A bare SABM(E) with no link up starts the
+parameters over from the port's (`Disconnected::on_sabm`, as
+`on_sabm_while_connected` already did, and as SDL C4.1 sets the
+version's defaults), so what an XID agreed for an earlier link,
+compression above all, is not carried into one the peer opened
+without negotiating; a link thread kept alive by a session still
+reading would otherwise have compressed to it (ukza-831.96.83).
+Before this nothing in the configuration set it,
 and the compression path could not run outside the tests.
 
 Compressed data uses two PID values:
@@ -1252,7 +1259,9 @@ Cases that are NOT errors:
   across the gap.  When the retransmission fills the gap,
   `take_rx_data` resumes.  This is normal recovery.
 
-Link reset and disconnect clear `decompress_buf`.
+Link reset and disconnect clear `decompress_buf`: every teardown
+resets the link thread's `CompressSession` (ukza-831.96.83), and a
+link that comes up builds a new one.
 
 **Why peek-ahead is unsound:**
 

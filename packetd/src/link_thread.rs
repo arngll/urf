@@ -1371,6 +1371,7 @@ impl LinkThread {
                 self.timing.timers.clear();
                 self.timing.round_trip_began = None;
                 self.timing.last_data = None;
+                self.compression.reset();
             }
         }
     }
