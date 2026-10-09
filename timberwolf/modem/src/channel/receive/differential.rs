@@ -67,8 +67,8 @@ impl Path {
 
     fn process(&mut self, samples: &[Iq], events: &mut Vec<Event>) {
         for symbol in self.demod.process(samples) {
-            for bit in self.decoder.decode(symbol.bits) {
-                self.frames.push(bit, bit, events);
+            for bit in self.decoder.decode(symbol) {
+                self.frames.push(bit.value, bit.value, events);
             }
         }
     }

@@ -311,6 +311,65 @@ fn two_header_symbols_damaged_apart_are_refused_with_the_trailing_crc() {
     assert_eq!(packets(&wire, TrailingCrc::Present), Vec::<Vec<u8>>::new());
 }
 
+fn weighed_packets(wire: &[u8], weak: &[usize]) -> Vec<Vec<u8>> {
+    let mut decoder = Il2pDecoder::new(TrailingCrc::Present);
+    (0..wire.len() * 8)
+        .filter_map(|position| {
+            let bit = wire[position / 8] & (0x80 >> (position % 8)) != 0;
+            let reliability = if weak.contains(&position) { 0.1 } else { 1.0 };
+            decoder.push_soft(bit, reliability).ok().flatten()
+        })
+        .map(|frame| frame.data.to_vec())
+        .collect()
+}
+
+fn header_damaged_apart() -> (Vec<u8>, [usize; 5]) {
+    let mut wire = bytes(I_FRAME_CRC);
+    wire[5] ^= 0x10;
+    wire[12] ^= 0x5a;
+    (wire, [43, 97, 99, 100, 102])
+}
+
+#[test]
+fn two_header_symbols_damaged_apart_at_their_least_reliable_bits_are_corrected_with_the_trailing_crc()
+ {
+    let (wire, damaged) = header_damaged_apart();
+    assert_eq!(weighed_packets(&wire, &damaged), vec![bytes(I_PACKET)]);
+}
+
+#[test]
+fn two_header_symbols_damaged_apart_where_other_bits_are_least_reliable_are_refused() {
+    let (wire, _) = header_damaged_apart();
+    assert_eq!(
+        weighed_packets(&wire, &[24, 25, 26, 27, 28, 29, 30, 31, 32]),
+        Vec::<Vec<u8>>::new()
+    );
+}
+
+fn crc_damaged_in_two_codewords() -> (Vec<u8>, [usize; 4]) {
+    let mut wire = bytes(I_FRAME_CRC);
+    wire[20] ^= 0xff;
+    wire[43] ^= 0x30;
+    wire[45] ^= 0x06;
+    (wire, [346, 347, 365, 366])
+}
+
+#[test]
+fn a_crc_damaged_at_its_least_reliable_bits_confirms_a_corrected_packet() {
+    let (wire, damaged) = crc_damaged_in_two_codewords();
+    assert_eq!(weighed_packets(&wire, &damaged), vec![bytes(I_PACKET)]);
+}
+
+#[test]
+fn a_crc_damaged_where_other_bits_are_least_reliable_refuses_a_corrected_packet() {
+    let (wire, _) = crc_damaged_in_two_codewords();
+    assert_eq!(
+        weighed_packets(&wire, &[345, 348, 361, 362]),
+        Vec::<Vec<u8>>::new()
+    );
+    assert_eq!(packets(&wire, TrailingCrc::Present), Vec::<Vec<u8>>::new());
+}
+
 #[test]
 fn without_the_trailing_crc_a_header_only_packet_is_corrected_through_a_damaged_sync_word_and_header()
  {

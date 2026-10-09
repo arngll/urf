@@ -16,6 +16,7 @@
 //! Design: [QPSK/I/Q Modem](../../../docs/design/qpsk-iq-modem.md)
 
 use super::Mode;
+use super::constellation::SoftSymbol;
 
 /// A differential symbol map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -131,7 +132,13 @@ impl Encoder {
 #[derive(Debug, Clone)]
 pub struct Decoder {
     map: Map,
-    previous: Option<u8>,
+    previous: Option<SoftSymbol>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bit {
+    pub value: bool,
+    pub reliability: f32,
 }
 
 impl Decoder {
@@ -144,24 +151,99 @@ impl Decoder {
 
     /// The bits the change from the previous symbol to `symbol` carries,
     /// the first the most significant; none for the first symbol.
-    pub fn decode(&mut self, symbol: u8) -> impl Iterator<Item = bool> + use<> {
-        let steps = self.map.steps_to(symbol);
-        let bits = self.previous.replace(steps).map(|previous| {
-            let turn = (steps + self.map.steps() - previous) % self.map.steps();
-            self.map.bits(turn)
+    pub fn decode(&mut self, symbol: &SoftSymbol) -> impl Iterator<Item = Bit> + use<> {
+        let bits = self.previous.replace(*symbol).map(|previous| {
+            let bits = self.turn(previous.bits, symbol.bits);
+            (bits, self.reliabilities(&previous, symbol, bits))
         });
         let width = self.map.bits_per_symbol();
-        bits.into_iter()
-            .flat_map(move |bits| (0..width).rev().map(move |at| bits >> at & 1 != 0))
+        bits.into_iter().flat_map(move |(bits, reliabilities)| {
+            (0..width).map(move |at| Bit {
+                value: bits >> (width - 1 - at) & 1 != 0,
+                reliability: reliabilities[at],
+            })
+        })
+    }
+
+    fn turn(&self, previous: u8, symbol: u8) -> u8 {
+        let steps = self.map.steps();
+        self.map
+            .bits((self.map.steps_to(symbol) + steps - self.map.steps_to(previous)) % steps)
+    }
+
+    fn reliabilities(&self, previous: &SoftSymbol, symbol: &SoftSymbol, bits: u8) -> [f32; 2] {
+        let _ = (previous, symbol, bits);
+        [f32::INFINITY; 2]
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::iq::iq;
+    use crate::psk::constellation::{Constellation, demap};
 
     fn bits(text: &str) -> Vec<bool> {
         text.chars().map(|c| c == '1').collect()
+    }
+
+    fn decided(map: Map, symbol: u8) -> SoftSymbol {
+        let constellation = map.mode().constellation();
+        demap(constellation, constellation.map(symbol))
+    }
+
+    fn values(decoder: &mut Decoder, symbol: u8) -> impl Iterator<Item = bool> + use<> {
+        decoder
+            .decode(&decided(decoder.map, symbol))
+            .map(|bit| bit.value)
+    }
+
+    #[test]
+    fn a_bpsk_bit_is_as_reliable_as_the_weaker_of_its_two_symbols() {
+        let mut decoder = Decoder::new(Map::Bpsk);
+        let received: Vec<Bit> = [0.9, -0.2, -0.7, 0.5]
+            .into_iter()
+            .flat_map(|re| decoder.decode(&demap(Constellation::Bpsk, iq(re, 0.0))))
+            .collect();
+        assert_eq!(
+            received,
+            [
+                Bit {
+                    value: false,
+                    reliability: 0.2
+                },
+                Bit {
+                    value: true,
+                    reliability: 0.2
+                },
+                Bit {
+                    value: false,
+                    reliability: 0.5
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_qpsk_bit_is_as_reliable_as_the_weakest_rail_whose_sign_would_flip_it() {
+        let mut decoder = Decoder::new(Map::Qpsk);
+        let received: Vec<Bit> = [iq(0.7, 0.8), iq(-0.6, 0.1)]
+            .into_iter()
+            .flat_map(|point| decoder.decode(&demap(Constellation::Qpsk, point)))
+            .collect();
+        assert_eq!(
+            received,
+            [
+                Bit {
+                    value: true,
+                    reliability: 0.1
+                },
+                Bit {
+                    value: false,
+                    reliability: 0.6
+                },
+            ]
+        );
     }
 
     #[test]
@@ -204,7 +286,7 @@ mod tests {
             let mut decoder = Decoder::new(Map::Bpsk);
             let received: Vec<bool> = symbols
                 .iter()
-                .flat_map(|&symbol| decoder.decode(symbol ^ turns))
+                .flat_map(|&symbol| values(&mut decoder, symbol ^ turns))
                 .collect();
             assert_eq!(received, sent, "turned {turns}");
         }
@@ -221,7 +303,9 @@ mod tests {
             let mut decoder = Decoder::new(Map::Qpsk);
             let received: Vec<bool> = symbols
                 .iter()
-                .flat_map(|&symbol| decoder.decode((0..turns).fold(symbol, |s, _| quarter(s))))
+                .flat_map(|&symbol| {
+                    values(&mut decoder, (0..turns).fold(symbol, |s, _| quarter(s)))
+                })
                 .collect();
             assert_eq!(received, sent, "turned {turns} quarters");
         }
@@ -241,7 +325,7 @@ mod tests {
             let symbols = std::iter::once(map.symbol(0)).chain(Encoder::new(map).encode(&sent));
             let mut decoder = Decoder::new(map);
             let received: Vec<bool> =
-                symbols.flat_map(|symbol| decoder.decode(turned(symbol))).collect();
+                symbols.flat_map(|symbol| values(&mut decoder, turned(symbol))).collect();
             let mut padded = sent.clone();
             padded.resize(sent.len().next_multiple_of(map.bits_per_symbol()), true);
             proptest::prop_assert_eq!(received, padded);
@@ -254,7 +338,7 @@ mod tests {
         ) {
             let map = if qpsk { Map::Qpsk } else { Map::Bpsk };
             let mut decoder = Decoder::new(map);
-            let received = symbols.iter().flat_map(|&symbol| decoder.decode(symbol)).count();
+            let received = symbols.iter().flat_map(|&symbol| values(&mut decoder, symbol)).count();
             proptest::prop_assert_eq!(
                 received,
                 symbols.len().saturating_sub(1) * map.bits_per_symbol()

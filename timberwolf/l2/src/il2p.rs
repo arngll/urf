@@ -404,6 +404,15 @@ impl Il2pDecoder {
         outcome
     }
 
+    pub fn push_soft(
+        &mut self,
+        bit: bool,
+        reliability: f32,
+    ) -> Result<Option<Il2pFrame>, Il2pError> {
+        let _ = (bit, reliability);
+        unimplemented!()
+    }
+
     /// Watch for the sync word, in either polarity (some FM radios invert
     /// the audio signal).
     fn hunt(&mut self, bit: bool) {
