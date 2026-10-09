@@ -503,6 +503,31 @@ mod tests {
     }
 
     #[test]
+    fn an_oqpsk_burst_on_the_way_to_the_saddle_moves_the_loops_each_within_its_own_bound() {
+        let off = |mode, symbol_rate: f32, degrees: f32, samples: f32| {
+            let demod = OqpskDemodBuilder::new(symbol_rate, 48000.0)
+                .mode(mode)
+                .build();
+            demod.is_off(&preamble::Acquisition {
+                frequency: 0.0,
+                phase: Some(degrees.to_radians()),
+                instant: Some(48000.0 / symbol_rate - 1.0 + samples),
+            })
+        };
+        assert_eq!(
+            [
+                off(Mode::Oqpsk, 1600.0, 20.0, 3.15),
+                off(Mode::Oqpsk, 1600.0, -20.0, -3.15),
+                off(Mode::Oqpsk, 1600.0, 10.0, 1.5),
+                off(Mode::Oqpsk, 1600.0, 20.0, 0.0),
+                off(Mode::Qpsk, 1600.0, 20.0, 3.15),
+                off(Mode::Oqpsk, 16000.0, 20.0, 0.315),
+            ],
+            [true, true, false, false, false, false]
+        );
+    }
+
+    #[test]
     fn demod_clean_qpsk() {
         let sym_rate = 1600.0;
         let samp_rate = 48000.0;
