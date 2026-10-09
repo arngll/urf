@@ -96,7 +96,9 @@ called:
 6. An RR with F set answers a poll and is never suppressed: a later
    RR, a REJ or an I-frame acknowledges as much but answers nothing,
    and under a DAMA master the outbox is held across events
-   (ukza-831.96.40)
+   (ukza-831.96.40).  Nor is an RR command with P set, our own
+   enquiry: suppressed, it would leave the link waiting another T1 in
+   recovery and cost one of its N2 tries (ukza-831.96.80)
 
 ## API
 

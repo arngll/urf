@@ -3837,8 +3837,9 @@ fn an_enquirys_answer_that_leaves_a_frame_outstanding_still_measures_the_channel
         .on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"x"))
         .expect("room to send");
     let _ = conn.take_frames();
-    let (recovering, effects) = conn.on_t1_expired(&ctx);
+    let (mut recovering, effects) = conn.on_t1_expired(&ctx);
     assert_eq!(effects.round_trip, RoundTrip::Begin);
+    let _ = recovering.inner.take_frames();
 
     let (mut recovering, effects) = recovering
         .on_final_response(&ctx, SupervisoryKind::Rr, mod8(0))

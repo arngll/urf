@@ -400,19 +400,19 @@ impl TransmitWindow {
 // Frame classification helpers
 // ---------------------------------------------------------------
 
-/// An RR that answers no poll.  An RR response with F set answers
-/// one: a later RR, a REJ or an I-frame acknowledges as much, but says
-/// nothing of the poll, so the answer stands (ukza-aqi.23,
-/// ukza-831.96.40).
+/// An RR that neither asks nor answers a poll.  An RR response with F
+/// set answers one: a later RR, a REJ or an I-frame acknowledges as
+/// much, but says nothing of the poll, so the answer stands
+/// (ukza-aqi.23, ukza-831.96.40).
 fn is_plain_rr(frame: &Frame) -> bool {
     use super::frame::{ControlField, PollFinal};
     matches!(
         frame.control,
         ControlField::S {
             kind: SupervisoryKind::Rr,
-            poll_final,
+            poll_final: PollFinal::Final(Final::NotFinal),
             ..
-        } if poll_final != PollFinal::Final(Final::Final)
+        }
     )
 }
 
