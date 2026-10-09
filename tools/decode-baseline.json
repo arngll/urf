@@ -2,25 +2,33 @@
   "wa8lmf01": {
     "sha256": "c87aa5423e75c3f8b69b64abe4bb727124efd460b5a98da6e2f06de2f50844ae",
     "counts": {
-      "multi": 847,
-      "path-0": 835,
+      "multi": 849,
+      "path-0": 837,
       "path-1": 832,
       "path-2": 837,
-      "path-3": 836,
-      "path-4": 836,
-      "path-5": 785
+      "path-3": 838,
+      "path-4": 843,
+      "path-5": 785,
+      "path-6": 372,
+      "path-7": 614,
+      "path-8": 410,
+      "path-9": 833
     }
   },
   "wa8lmf02": {
     "sha256": "7a57698a65c70344b91dc5e510e5c24f9e469e300f07f1963fa892d2dc1c1e61",
     "counts": {
-      "multi": 827,
-      "path-0": 777,
+      "multi": 844,
+      "path-0": 788,
       "path-1": 696,
       "path-2": 692,
-      "path-3": 667,
-      "path-4": 791,
-      "path-5": 825
+      "path-3": 774,
+      "path-4": 792,
+      "path-5": 825,
+      "path-6": 838,
+      "path-7": 813,
+      "path-8": 827,
+      "path-9": 751
     }
   },
   "wa8lmf03": {
@@ -32,19 +40,27 @@
       "path-2": 1,
       "path-3": 1,
       "path-4": 1,
-      "path-5": 1
+      "path-5": 1,
+      "path-6": 1,
+      "path-7": 1,
+      "path-8": 1,
+      "path-9": 1
     }
   },
   "wa8lmf04": {
     "sha256": "f9a319123c03abcb736dc6daa0dd5b48612d3e1dfa1965604eaa44a240a190fb",
     "counts": {
-      "multi": 103,
-      "path-0": 95,
+      "multi": 106,
+      "path-0": 96,
       "path-1": 99,
       "path-2": 98,
       "path-3": 99,
-      "path-4": 96,
-      "path-5": 95
+      "path-4": 101,
+      "path-5": 95,
+      "path-6": 85,
+      "path-7": 90,
+      "path-8": 78,
+      "path-9": 98
     }
   },
   "wa8lmf05": {
@@ -56,7 +72,11 @@
       "path-2": 0,
       "path-3": 0,
       "path-4": 0,
-      "path-5": 0
+      "path-5": 0,
+      "path-6": 0,
+      "path-7": 0,
+      "path-8": 0,
+      "path-9": 0
     }
   },
   "wa8lmf06": {
@@ -68,7 +88,11 @@
       "path-2": 0,
       "path-3": 0,
       "path-4": 0,
-      "path-5": 0
+      "path-5": 0,
+      "path-6": 0,
+      "path-7": 0,
+      "path-8": 0,
+      "path-9": 0
     }
   },
   "wa8lmf07": {
@@ -80,7 +104,11 @@
       "path-2": 0,
       "path-3": 0,
       "path-4": 0,
-      "path-5": 0
+      "path-5": 0,
+      "path-6": 0,
+      "path-7": 0,
+      "path-8": 0,
+      "path-9": 0
     }
   },
   "afsk_1200_ax25_00dB": {
@@ -92,7 +120,11 @@
       "path-2": 0,
       "path-3": 0,
       "path-4": 0,
-      "path-5": 0
+      "path-5": 0,
+      "path-6": 0,
+      "path-7": 0,
+      "path-8": 0,
+      "path-9": 0
     }
   },
   "afsk_1200_ax25_01dB": {
@@ -104,7 +136,11 @@
       "path-2": 0,
       "path-3": 0,
       "path-4": 0,
-      "path-5": 0
+      "path-5": 0,
+      "path-6": 0,
+      "path-7": 0,
+      "path-8": 0,
+      "path-9": 0
     }
   },
   "afsk_1200_ax25_02dB": {
@@ -116,7 +152,11 @@
       "path-2": 0,
       "path-3": 0,
       "path-4": 0,
-      "path-5": 0
+      "path-5": 0,
+      "path-6": 0,
+      "path-7": 0,
+      "path-8": 0,
+      "path-9": 0
     }
   },
   "afsk_1200_ax25_03dB": {
@@ -128,79 +168,107 @@
       "path-2": 0,
       "path-3": 0,
       "path-4": 0,
-      "path-5": 0
+      "path-5": 0,
+      "path-6": 0,
+      "path-7": 0,
+      "path-8": 0,
+      "path-9": 0
     }
   },
   "afsk_1200_ax25_04dB": {
     "sha256": "0436e94ddf863dc614f28b43d72ae3f4383ca1707a5aaa2ef823c029b32e71d0",
     "counts": {
-      "multi": 15,
-      "path-0": 1,
+      "multi": 17,
+      "path-0": 2,
       "path-1": 7,
       "path-2": 8,
-      "path-3": 6,
-      "path-4": 1,
-      "path-5": 0
+      "path-3": 7,
+      "path-4": 9,
+      "path-5": 0,
+      "path-6": 0,
+      "path-7": 0,
+      "path-8": 0,
+      "path-9": 2
     }
   },
   "afsk_1200_ax25_05dB": {
     "sha256": "18c991c7a2f5b5bf083556a1705e8782e2326b2a565661bbe639c33041b18cbf",
     "counts": {
-      "multi": 59,
-      "path-0": 18,
+      "multi": 62,
+      "path-0": 25,
       "path-1": 42,
       "path-2": 41,
-      "path-3": 25,
-      "path-4": 18,
-      "path-5": 1
+      "path-3": 41,
+      "path-4": 35,
+      "path-5": 1,
+      "path-6": 0,
+      "path-7": 0,
+      "path-8": 0,
+      "path-9": 23
     }
   },
   "afsk_1200_ax25_06dB": {
     "sha256": "e934ce677b5da01f3f907fc007aca31f4dfa92e6e2784f83af75f923500ffab0",
     "counts": {
-      "multi": 86,
-      "path-0": 44,
+      "multi": 87,
+      "path-0": 64,
       "path-1": 76,
       "path-2": 77,
-      "path-3": 67,
-      "path-4": 52,
-      "path-5": 6
+      "path-3": 76,
+      "path-4": 69,
+      "path-5": 6,
+      "path-6": 0,
+      "path-7": 8,
+      "path-8": 0,
+      "path-9": 65
     }
   },
   "afsk_1200_ax25_07dB": {
     "sha256": "f2c691aa7544e5b54396e579bc83ebe9188fac7f99a6a3c073f87b3b1be7831f",
     "counts": {
-      "multi": 98,
-      "path-0": 79,
+      "multi": 99,
+      "path-0": 89,
       "path-1": 98,
       "path-2": 98,
-      "path-3": 93,
-      "path-4": 83,
-      "path-5": 36
+      "path-3": 96,
+      "path-4": 95,
+      "path-5": 36,
+      "path-6": 0,
+      "path-7": 42,
+      "path-8": 0,
+      "path-9": 87
     }
   },
   "afsk_1200_ax25_08dB": {
     "sha256": "bd1a0a0bbf7b07f36aea3611f6250f12a510fc83c6e8e1d524a8c683ccf4c5c2",
     "counts": {
       "multi": 100,
-      "path-0": 95,
+      "path-0": 98,
       "path-1": 99,
       "path-2": 99,
       "path-3": 99,
-      "path-4": 98,
-      "path-5": 69
+      "path-4": 99,
+      "path-5": 69,
+      "path-6": 0,
+      "path-7": 78,
+      "path-8": 0,
+      "path-9": 96
     }
   },
   "afsk_1200_ax25_09dB": {
     "sha256": "ccd9aea7d3f7a52824569317d7c69d48384dd2eebbe434f9aeee003b05921ef7",
     "counts": {
       "multi": 100,
-      "path-0": 99,
+      "path-0": 100,
       "path-1": 100,
       "path-2": 100,
-      "path-3": 99,
+      "path-3": 100,
       "path-4": 100,
-      "path-5": 94
+      "path-5": 94,
+      "path-6": 1,
+      "path-7": 94,
+      "path-8": 0,
+      "path-9": 97
     }
   },
   "afsk_1200_ax25_10dB": {
@@ -212,7 +280,11 @@
       "path-2": 100,
       "path-3": 100,
       "path-4": 100,
-      "path-5": 99
+      "path-5": 99,
+      "path-6": 0,
+      "path-7": 99,
+      "path-8": 2,
+      "path-9": 98
     }
   },
   "afsk_1200_ax25_11dB": {
@@ -224,7 +296,11 @@
       "path-2": 100,
       "path-3": 100,
       "path-4": 100,
-      "path-5": 100
+      "path-5": 100,
+      "path-6": 4,
+      "path-7": 99,
+      "path-8": 16,
+      "path-9": 99
     }
   },
   "afsk_1200_ax25_12dB": {
@@ -236,7 +312,11 @@
       "path-2": 100,
       "path-3": 100,
       "path-4": 100,
-      "path-5": 100
+      "path-5": 100,
+      "path-6": 20,
+      "path-7": 98,
+      "path-8": 42,
+      "path-9": 99
     }
   },
   "afsk_1200_ax25_13dB": {
@@ -248,7 +328,11 @@
       "path-2": 100,
       "path-3": 100,
       "path-4": 100,
-      "path-5": 100
+      "path-5": 100,
+      "path-6": 43,
+      "path-7": 98,
+      "path-8": 62,
+      "path-9": 100
     }
   },
   "afsk_1200_ax25_14dB": {
@@ -260,7 +344,11 @@
       "path-2": 100,
       "path-3": 100,
       "path-4": 100,
-      "path-5": 100
+      "path-5": 100,
+      "path-6": 67,
+      "path-7": 100,
+      "path-8": 81,
+      "path-9": 100
     }
   },
   "afsk_1200_ax25_15dB": {
@@ -272,7 +360,11 @@
       "path-2": 100,
       "path-3": 100,
       "path-4": 100,
-      "path-5": 100
+      "path-5": 100,
+      "path-6": 83,
+      "path-7": 99,
+      "path-8": 92,
+      "path-9": 98
     }
   },
   "afsk_1200_ax25": {
@@ -284,7 +376,11 @@
       "path-2": 100,
       "path-3": 100,
       "path-4": 100,
-      "path-5": 100
+      "path-5": 100,
+      "path-6": 100,
+      "path-7": 100,
+      "path-8": 100,
+      "path-9": 100
     }
   },
   "bpsk_1200_IL2Pc_00dB": {
