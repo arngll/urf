@@ -7,8 +7,7 @@
 \* Sequence numbers are naturals here and go on the wire mod SeqMod,
 \* so what the code decides from wire values is checked against what
 \* was really sent: a frame taken as V(R) is V(R), a frame kept ahead
-\* is ahead.  A gap is answered at once with a NAK, and nothing is
-\* remembered of it.  A frame from the far end may arrive in any order, more
+\* is ahead.  A gap is answered at once with a NAK, once.  A frame from the far end may arrive in any order, more
 \* than once, or never, but not later than SeqMod - Window frames
 \* behind the newest, which is the sequence space's promise.
 \*
@@ -101,6 +100,7 @@ VARIABLES
     choked,         \* we said stop
     retries,        \* T1 expiries in a row
     naks,           \* NAK-driven resends in a row, bounded as retries are
+    naked,
     t1,             \* T1 is running
     t2,             \* T2 is running: an acknowledgment waits for a frame to ride on
     vr,             \* V(R): the next expected from the far end
@@ -111,7 +111,7 @@ VARIABLES
     goodbye,        \* the session has said it is done
     events
 
-vars == <<state, vs, va, outbox, peer_choked, choked, retries, naks, t1, t2,
+vars == <<state, vs, va, outbox, peer_choked, choked, retries, naks, naked, t1, t2,
           vr, last_acked, reseq, peer_vs, misdelivered, goodbye, events>>
 
 Hold == vs - va
@@ -137,6 +137,7 @@ Init ==
     /\ choked = FALSE
     /\ retries = 0
     /\ naks = 0
+    /\ naked = 0
     /\ t1 = (state = "AwaitingAck")
     /\ t2 = FALSE
     /\ vr = 0
@@ -181,7 +182,7 @@ PeerConnectAck ==
           /\ outbox' = outbox - k
           /\ t1' = (k > 0)
           /\ IF k > 0 THEN Piggyback ELSE UNCHANGED <<last_acked, t2>>
-    /\ UNCHANGED <<va, peer_choked, choked, naks,
+    /\ UNCHANGED <<va, peer_choked, choked, naks, naked,
                    vr, reseq, peer_vs, misdelivered, goodbye>>
 
 \* on_frame ConnectAck with choke in AwaitingAck: refused.
@@ -189,7 +190,7 @@ PeerRefuse ==
     /\ state = "AwaitingAck"
     /\ Tick
     /\ Close
-    /\ UNCHANGED <<vs, va, peer_choked, choked, retries, naks,
+    /\ UNCHANGED <<vs, va, peer_choked, choked, retries, naks, naked,
                    vr, last_acked, peer_vs, misdelivered, goodbye>>
 
 \* accept() in AwaitingAccept.
@@ -197,7 +198,7 @@ Accept ==
     /\ state = "AwaitingAccept"
     /\ Tick
     /\ state' = "Connected"
-    /\ UNCHANGED <<vs, va, outbox, peer_choked, choked, retries, naks, t1, t2,
+    /\ UNCHANGED <<vs, va, outbox, peer_choked, choked, retries, naks, naked, t1, t2,
                    vr, last_acked, reseq, peer_vs, misdelivered, goodbye>>
 
 \* refuse() in AwaitingAccept, and disconnect() there, which is the same.
@@ -205,7 +206,7 @@ Refuse ==
     /\ state = "AwaitingAccept"
     /\ Tick
     /\ Close
-    /\ UNCHANGED <<vs, va, peer_choked, choked, retries, naks,
+    /\ UNCHANGED <<vs, va, peer_choked, choked, retries, naks, naked,
                    vr, last_acked, peer_vs, misdelivered, goodbye>>
 
 \* disconnect() in AwaitingAck with nothing held: given up on.  With
@@ -216,7 +217,7 @@ GiveUp ==
     /\ Tick
     /\ Close
     /\ goodbye' = TRUE
-    /\ UNCHANGED <<vs, va, peer_choked, choked, retries, naks,
+    /\ UNCHANGED <<vs, va, peer_choked, choked, retries, naks, naked,
                    vr, last_acked, peer_vs, misdelivered>>
 
 \* ================================================================
@@ -229,7 +230,7 @@ SessionSendConnecting ==
     /\ ~goodbye
     /\ Tick
     /\ outbox' = outbox + 1
-    /\ UNCHANGED <<state, vs, va, peer_choked, choked, retries, naks, t1, t2,
+    /\ UNCHANGED <<state, vs, va, peer_choked, choked, retries, naks, naked, t1, t2,
                    vr, last_acked, reseq, peer_vs, misdelivered, goodbye>>
 
 \* send(): one more piece, and pump().
@@ -242,7 +243,7 @@ SessionSend ==
           /\ outbox' = outbox + 1 - k
           /\ t1' = (Hold + k > 0 \/ (peer_choked /\ outbox + 1 - k > 0))
           /\ IF k > 0 THEN Piggyback ELSE UNCHANGED <<last_acked, t2>>
-    /\ UNCHANGED <<state, va, peer_choked, choked, retries, naks, vr, reseq, peer_vs, misdelivered, goodbye>>
+    /\ UNCHANGED <<state, va, peer_choked, choked, retries, naks, naked, vr, reseq, peer_vs, misdelivered, goodbye>>
 
 \* on_ack: the far end's V(R) is anything from V(A) to V(S) (the rest
 \* is ignored), with or without NAK and choke; then pump().  A NAK
@@ -277,7 +278,7 @@ PeerAck ==
                    /\ IF k > 0 \/ resends
                       THEN Piggyback
                       ELSE UNCHANGED <<last_acked, t2>>
-    /\ UNCHANGED <<choked, vr, reseq, peer_vs, misdelivered, goodbye>>
+    /\ UNCHANGED <<choked, vr, reseq, peer_vs, misdelivered, goodbye, naked>>
 
 \* t1_expired in Connected: the far end's choke no longer waited on
 \* either way; give up at N2 with a disconnect request; otherwise
@@ -287,6 +288,7 @@ T1Connected ==
     /\ Tick
     /\ retries' = retries + 1
     /\ naks' = naks
+    /\ UNCHANGED naked
     /\ peer_choked' = FALSE
     /\ IF retries + 1 > MaxRetries
        THEN /\ Close
@@ -309,7 +311,7 @@ PeerSends ==
     /\ Tick
     /\ peer_vs - last_acked < Window
     /\ peer_vs' = peer_vs + 1
-    /\ UNCHANGED <<state, vs, va, outbox, peer_choked, choked, retries, naks, t1, t2,
+    /\ UNCHANGED <<state, vs, va, outbox, peer_choked, choked, retries, naks, naked, t1, t2,
                    vr, last_acked, reseq, misdelivered, goodbye>>
 
 \* on_data: a frame the far end sent arrives.  Taken as V(R) when its
@@ -327,6 +329,7 @@ PeerData ==
                     kept == {m \in reseq : m >= v}
                 IN /\ vr' = v
                    /\ reseq' = kept
+                   /\ naked' = 0
                    /\ misdelivered' = misdelivered \/ (n # vr)
                    /\ IF v - last_acked >= Window
                       THEN /\ last_acked' = v
@@ -335,12 +338,15 @@ PeerData ==
                            /\ UNCHANGED last_acked
            ELSE IF ahead < Window
            THEN /\ reseq' = reseq \cup {n}
-                /\ last_acked' = vr
-                /\ t2' = FALSE
+                /\ IF naked = 0
+                   THEN /\ last_acked' = vr
+                        /\ t2' = FALSE
+                        /\ naked' = 1
+                   ELSE UNCHANGED <<last_acked, t2, naked>>
                 /\ UNCHANGED <<vr, misdelivered>>
            ELSE /\ last_acked' = vr
                 /\ t2' = FALSE
-                /\ UNCHANGED <<vr, reseq, misdelivered>>
+                /\ UNCHANGED <<vr, reseq, misdelivered, naked>>
     /\ UNCHANGED <<state, vs, va, outbox, peer_choked, choked, retries, naks, t1, peer_vs, goodbye>>
 
 \* t2_expired: the acknowledgment goes on its own.
@@ -349,7 +355,7 @@ T2Expired ==
     /\ Tick
     /\ last_acked' = vr
     /\ t2' = FALSE
-    /\ UNCHANGED <<state, vs, va, outbox, peer_choked, choked, retries, naks, t1,
+    /\ UNCHANGED <<state, vs, va, outbox, peer_choked, choked, retries, naks, naked, t1,
                    vr, reseq, peer_vs, misdelivered, goodbye>>
 
 \* room(): a change of our choke goes out at once on an acknowledgment.
@@ -359,7 +365,7 @@ Room ==
     /\ choked' = ~choked
     /\ last_acked' = vr
     /\ t2' = FALSE
-    /\ UNCHANGED <<state, vs, va, outbox, peer_choked, retries, naks, t1,
+    /\ UNCHANGED <<state, vs, va, outbox, peer_choked, retries, naks, naked, t1,
                    vr, reseq, peer_vs, misdelivered, goodbye>>
 
 \* ================================================================
@@ -375,7 +381,7 @@ SessionGoodbye ==
     /\ ~goodbye
     /\ Tick
     /\ goodbye' = TRUE
-    /\ UNCHANGED <<state, vs, va, outbox, peer_choked, choked, retries, naks, t1, t2,
+    /\ UNCHANGED <<state, vs, va, outbox, peer_choked, choked, retries, naks, naked, t1, t2,
                    vr, last_acked, reseq, peer_vs, misdelivered>>
 
 \* disconnect() in Connected with nothing owed: the request is out on
@@ -388,6 +394,7 @@ Disconnect ==
     /\ goodbye' = TRUE
     /\ retries' = 0
     /\ naks' = naks
+    /\ UNCHANGED naked
     /\ t1' = TRUE
     /\ t2' = FALSE
     /\ UNCHANGED <<vs, va, outbox, peer_choked, choked,
@@ -399,7 +406,7 @@ PeerDisconnectRequest ==
     /\ state \in {"Connected", "AwaitingAccept", "AwaitingDisconnectAck"}
     /\ Tick
     /\ Close
-    /\ UNCHANGED <<vs, va, peer_choked, choked, retries, naks,
+    /\ UNCHANGED <<vs, va, peer_choked, choked, retries, naks, naked,
                    vr, last_acked, peer_vs, misdelivered, goodbye>>
 
 \* A reset, the far end having no such circuit: closed wherever the
@@ -408,7 +415,7 @@ PeerReset ==
     /\ state \in {"AwaitingAck", "Connected", "AwaitingAccept", "AwaitingDisconnectAck"}
     /\ Tick
     /\ Close
-    /\ UNCHANGED <<vs, va, peer_choked, choked, retries, naks,
+    /\ UNCHANGED <<vs, va, peer_choked, choked, retries, naks, naked,
                    vr, last_acked, peer_vs, misdelivered, goodbye>>
 
 \* on_frame DisconnectAck, or ConnectAck with choke, once the circuit
@@ -417,7 +424,7 @@ PeerDisconnectAck ==
     /\ state \in {"Connected", "AwaitingDisconnectAck"}
     /\ Tick
     /\ Close
-    /\ UNCHANGED <<vs, va, peer_choked, choked, retries, naks,
+    /\ UNCHANGED <<vs, va, peer_choked, choked, retries, naks, naked,
                    vr, last_acked, peer_vs, misdelivered, goodbye>>
 
 \* t1_expired while a connect or disconnect request is out: again,
@@ -427,6 +434,7 @@ T1Request ==
     /\ Tick
     /\ retries' = retries + 1
     /\ naks' = naks
+    /\ UNCHANGED naked
     /\ IF retries + 1 > MaxRetries
        THEN Close
        ELSE UNCHANGED <<state, t1, t2, outbox, reseq>>
@@ -468,6 +476,7 @@ TypeOK ==
     /\ choked \in BOOLEAN
     /\ retries \in Nat
     /\ naks \in Nat
+    /\ naked \in Nat
     /\ t1 \in BOOLEAN
     /\ t2 \in BOOLEAN
     /\ vr \in Nat
@@ -515,6 +524,8 @@ RetriesBounded ==
 \* A NAK is answered at once only N2 times in a row.
 NaksBounded == naks <= MaxRetries
 
+OneNakPerGap == naked <= 1
+
 \* The disconnect request goes only once the far end has taken
 \* everything the session wrote, since it would never see the rest.
 NothingOwedAtDisconnect ==
@@ -540,6 +551,7 @@ SafetyInvariant ==
     /\ PeerWithinWindow
     /\ RetriesBounded
     /\ NaksBounded
+    /\ OneNakPerGap
     /\ NothingOwedAtDisconnect
     /\ GoodbyeWaitsOnlyWhileOwed
     /\ ClosedIsFinal

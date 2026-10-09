@@ -790,7 +790,7 @@ fn a_frame_ahead_is_kept_and_answered_with_a_nak_and_delivered_in_order_later() 
     for (seq, d) in [(3u8, b"3"), (2, b"2"), (1, b"1")] {
         let (h, d) = info(seq, 0, d);
         let effects = c.on_frame(t0(), &h, d);
-        assert!(effects.transmit[0].header.nak(), "still missing 0");
+        assert_eq!(effects.transmit.len(), 0, "one NAK for the gap");
     }
     let (h, d) = info(0, 0, b"0");
     let effects = c.on_frame(t0(), &h, d);
@@ -806,6 +806,20 @@ fn a_frame_ahead_is_kept_and_answered_with_a_nak_and_delivered_in_order_later() 
 }
 
 #[test]
+fn a_new_gap_after_progress_is_naked_again() {
+    let mut c = connected(params());
+    let (h, d) = info(1, 0, b"1");
+    assert!(c.on_frame(t0(), &h, d).transmit[0].header.nak());
+    let (h, d) = info(0, 0, b"0");
+    assert_eq!(data(&c.on_frame(t0(), &h, d)), vec![&b"0"[..], b"1"]);
+    let (h, d) = info(3, 0, b"3");
+    let effects = c.on_frame(t0(), &h, d);
+    assert_eq!(effects.transmit.len(), 1);
+    assert_eq!(effects.transmit[0].header.rx_seq(), 2);
+    assert!(effects.transmit[0].header.nak());
+}
+
+#[test]
 fn a_frame_that_arrives_twice_is_delivered_once_wherever_its_copies_land() {
     let mut c = connected(params());
     let (h, d) = info(1, 0, b"1");
@@ -814,7 +828,7 @@ fn a_frame_that_arrives_twice_is_delivered_once_wherever_its_copies_land() {
     let (h, d) = info(1, 0, b"1");
     let effects = c.on_frame(t0(), &h, d);
     assert_eq!(data(&effects), Vec::<&[u8]>::new());
-    assert!(effects.transmit[0].header.nak());
+    assert_eq!(effects.transmit.len(), 0, "the gap is NAKed once");
     let (h, d) = info(0, 0, b"0");
     assert_eq!(data(&c.on_frame(t0(), &h, d)), vec![&b"0"[..], b"1"]);
     // Both again, behind now: acknowledged, delivered no more.
