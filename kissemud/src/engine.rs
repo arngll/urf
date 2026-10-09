@@ -317,6 +317,7 @@ mod tests {
                     via: vec![wire(&id("RELAY"))],
                     port: Some("vhf".into()),
                     paclen: Some(128),
+                    report_outstanding: true,
                 })),
             }
         );
@@ -325,7 +326,8 @@ mod tests {
             Inbound {
                 message: Some(inbound::Message::Take(packet_api::Take {
                     listener: 7,
-                    paclen: Some(128)
+                    paclen: Some(128),
+                    report_outstanding: true,
                 }))
             }
         );
@@ -334,9 +336,21 @@ mod tests {
             Inbound {
                 message: Some(inbound::Message::Take(packet_api::Take {
                     listener: 7,
-                    paclen: None
+                    paclen: None,
+                    report_outstanding: true,
                 }))
             }
+        );
+    }
+
+    #[test]
+    fn the_frames_a_circuit_has_outstanding_are_an_event() {
+        let counts = packet_api::Outstanding { unsent: 2, unacked: 3, tries: 1 };
+        assert_eq!(
+            event_of(Ok(Some(FromEngine {
+                message: Some(from_engine::Message::Outstanding(counts))
+            }))),
+            Some(Event::Outstanding(Outstanding { unsent: 2, unacked: 3, tries: 1 }))
         );
     }
 

@@ -760,6 +760,19 @@ mod tests {
     }
 
     #[test]
+    fn l_reports_the_frames_the_engine_has_unsent_and_unacknowledged_and_its_tries() {
+        let mut s = host_session();
+        s.on_incoming(id("KZ2X")).unwrap();
+        assert_eq!(said(&mut s, 1, "L"), reply(1, 1, "1 0 0 0 0 4"));
+        let counts = engine::Outstanding { unsent: 2, unacked: 3, tries: 1 };
+        assert_eq!(s.on_outstanding(0, counts), []);
+        assert_eq!(said(&mut s, 1, "L"), reply(1, 1, "1 0 2 3 1 4"));
+        assert_eq!(said(&mut s, 2, "L"), reply(2, 1, "0 0 0 0 0 0"));
+        s.on_disconnected(0);
+        assert_eq!(said(&mut s, 1, "L"), reply(1, 1, "2 0 0 0 0 0"));
+    }
+
+    #[test]
     fn y_limits_the_channels_that_take_calls_and_255_polls_every_channel() {
         let mut s = host_session();
         assert_eq!(said(&mut s, 0, "Y"), reply(0, 1, "4"));

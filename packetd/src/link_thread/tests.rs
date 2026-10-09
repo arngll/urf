@@ -2683,3 +2683,51 @@ fn a_call_placed_after_one_refused_goes_when_the_frame_lifetime_runs_out() {
         }
     ));
 }
+
+fn stepped(lt: &mut LinkThread, now: Instant) {
+    while let Some(woke) = lt.poll() {
+        assert!(lt.step(woke, now));
+    }
+}
+
+#[test]
+fn a_session_is_told_what_it_wrote_that_is_unsent_and_unacknowledged_and_the_tries() {
+    let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+    assert_eq!(session.try_recv(), Some(Received::Connected));
+    let outstanding = session.outstanding();
+    let counted = |unsent, unacked, tries| session::Outstanding {
+        unsent,
+        unacked,
+        tries,
+    };
+    let now = Instant::now();
+
+    frame_tx.send(&peer_says(SupervisoryKind::Rnr, 0)).unwrap();
+    stepped(&mut lt, now);
+    session
+        .send(Pid::NoLayer3, Bytes::from_static(b"x"))
+        .unwrap();
+    stepped(&mut lt, now);
+    assert_eq!(*outstanding.borrow(), counted(1, 0, 0));
+
+    frame_tx.send(&peer_says(SupervisoryKind::Rr, 0)).unwrap();
+    stepped(&mut lt, now);
+    assert_eq!(i_frame_info(&port_rx), b"x");
+    assert_eq!(*outstanding.borrow(), counted(0, 1, 0));
+
+    let late = now + lt.ctx.t1() + Duration::from_millis(1);
+    assert!(lt.step(Woke::Timeout, late));
+    assert_eq!(*outstanding.borrow(), counted(0, 1, 1));
+
+    frame_tx
+        .send(&Frame::response_s(
+            test_id("NJ7P"),
+            test_id("N7LEM"),
+            SupervisoryKind::Rr,
+            Seq::new(1, Modulus::Mod8).unwrap(),
+            Final::Final,
+        ))
+        .unwrap();
+    stepped(&mut lt, late);
+    assert_eq!(*outstanding.borrow(), counted(0, 0, 0));
+}

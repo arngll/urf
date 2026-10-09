@@ -642,6 +642,7 @@ fn take(listener: u64) -> Inbound {
         message: Some(packet_api::inbound::Message::Take(packet_api::Take {
             listener,
             paclen: None,
+            report_outstanding: false,
         })),
     }
 }
@@ -1031,6 +1032,7 @@ async fn raw_circuit_owing_73(
             inbound(packet_api::inbound::Message::Take(packet_api::Take {
                 listener,
                 paclen: None,
+                report_outstanding: false,
             })),
             false,
         )
@@ -1516,6 +1518,7 @@ async fn connect_ax25(
                             via: vec![],
                             port,
                             paclen: None,
+                            report_outstanding: false,
                         },
                     )),
                 },
@@ -1557,6 +1560,7 @@ async fn an_accepted_circuit_has_its_i_frames_cut_to_the_paclen_its_take_names()
             message: Some(packet_api::inbound::Message::Take(packet_api::Take {
                 listener,
                 paclen: Some(4),
+                report_outstanding: false,
             })),
         })
         .await
@@ -1641,6 +1645,7 @@ async fn a_v22_link_cut_to_a_paclen_sends_plain_pieces_rather_than_segments() {
         packet_api::Take {
             listener,
             paclen: Some(4),
+            report_outstanding: false,
         },
     )
     .await;
@@ -1691,6 +1696,7 @@ async fn a_placed_call_has_its_i_frames_cut_to_the_paclen_its_endpoint_names() {
             via: vec![],
             port: Some("vhf".to_owned()),
             paclen: Some(3),
+            report_outstanding: false,
         }),
         4,
     )
@@ -1722,6 +1728,7 @@ async fn a_paclen_is_1_to_65535_and_only_for_an_ax25_link() {
                 message: Some(packet_api::inbound::Message::Take(packet_api::Take {
                     listener,
                     paclen: Some(paclen),
+                    report_outstanding: false,
                 })),
             })
             .await
@@ -1746,6 +1753,7 @@ async fn a_paclen_is_1_to_65535_and_only_for_an_ax25_link() {
             message: Some(packet_api::inbound::Message::Take(packet_api::Take {
                 listener,
                 paclen: Some(128),
+                report_outstanding: false,
             })),
         })
         .await
@@ -1761,6 +1769,137 @@ async fn a_paclen_is_1_to_65535_and_only_for_an_ax25_link() {
     };
     assert_eq!(failed.reason, FailureReason::NotSupported as i32);
     assert_eq!(failed.detail, "a paclen cuts the I frames of an AX.25 link");
+}
+
+async fn outstanding_until(
+    circuit: &mut tonic::Streaming<packet_api::FromEngine>,
+    wanted: packet_api::Outstanding,
+) {
+    loop {
+        let next = arriving(circuit, "the counts should arrive", "a message").await;
+        if next.message == Some(packet_api::from_engine::Message::Outstanding(wanted)) {
+            return;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_circuit_that_asks_is_told_its_unsent_and_unacknowledged_frames_and_its_tries() {
+    let engine = engine().await;
+    let mut client = client(&engine).await;
+    let listener = listening(&mut client, ax25_listen("NJ7P")).await;
+    engine.switch.route_frame(VHF, &sabm());
+    wait_for(&engine.wire, unnumbered(UnnumberedKind::Ua));
+    engine
+        .switch
+        .route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
+    let (to_engine, from_client) = tokio::sync::mpsc::channel(4);
+    to_engine
+        .send(Inbound {
+            message: Some(packet_api::inbound::Message::Take(packet_api::Take {
+                listener,
+                paclen: None,
+                report_outstanding: true,
+            })),
+        })
+        .await
+        .unwrap();
+    let mut circuit = client
+        .accept(tokio_stream::wrappers::ReceiverStream::new(from_client))
+        .await
+        .unwrap()
+        .into_inner();
+    established(&mut circuit).await;
+
+    to_engine.send(data_in(b"73".to_vec())).await.unwrap();
+    wait_for(&engine.wire, information);
+    outstanding_until(
+        &mut circuit,
+        packet_api::Outstanding {
+            unsent: 0,
+            unacked: 1,
+            tries: 0,
+        },
+    )
+    .await;
+
+    engine.switch.route_frame(
+        VHF,
+        &protocol::ax25::Frame::response_s(
+            id("NJ7P"),
+            id("N7LEM"),
+            SupervisoryKind::Rr,
+            Seq::new(1, Modulus::Mod8).unwrap(),
+            Final::NotFinal,
+        )
+        .encode(),
+    );
+    outstanding_until(
+        &mut circuit,
+        packet_api::Outstanding {
+            unsent: 0,
+            unacked: 0,
+            tries: 0,
+        },
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_circuit_that_does_not_ask_is_told_no_counts() {
+    let engine = engine().await;
+    let mut client = client(&engine).await;
+    let (to_engine, mut circuit) = accepted_circuit(&engine, &mut client).await;
+
+    to_engine.send(data_in(b"73".to_vec())).await.unwrap();
+    wait_for(&engine.wire, information);
+    let back = protocol::ax25::Frame::command_i(
+        id("NJ7P"),
+        id("N7LEM"),
+        Seq::new(1, Modulus::Mod8).unwrap(),
+        Seq::new(1, Modulus::Mod8).unwrap(),
+        Poll::NoPoll,
+        Pid::NoLayer3,
+        Bytes::from_static(b"back"),
+    );
+    engine.switch.route_frame(VHF, &back.encode());
+    let next = arriving(&mut circuit, "the data should arrive", "data").await;
+    assert_eq!(
+        next.message,
+        Some(packet_api::from_engine::Message::Data(b"back".to_vec()))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_take_asking_for_counts_on_a_listener_not_for_ax25_is_refused() {
+    let netrom = netrom_engine("NJ7P").await;
+    let mut node = client(&netrom).await;
+    let listener = listening(&mut node, netrom_listen("NJ7P", vec![])).await;
+    let (to_engine, from_client) = tokio::sync::mpsc::channel(1);
+    to_engine
+        .send(Inbound {
+            message: Some(packet_api::inbound::Message::Take(packet_api::Take {
+                listener,
+                paclen: None,
+                report_outstanding: true,
+            })),
+        })
+        .await
+        .unwrap();
+    let mut circuit = node
+        .accept(tokio_stream::wrappers::ReceiverStream::new(from_client))
+        .await
+        .unwrap()
+        .into_inner();
+    let first = arriving(&mut circuit, "Failed should arrive at once", "Failed").await;
+    let Some(packet_api::from_engine::Message::Failed(failed)) = first.message else {
+        panic!("expected Failed, got {:?}", first.message);
+    };
+    assert_eq!(failed.reason, FailureReason::NotSupported as i32);
+    assert_eq!(
+        failed.detail,
+        "the frames outstanding are counted on an AX.25 link"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1865,6 +2004,7 @@ async fn a_call_on_a_port_this_engine_does_not_offer_is_refused() {
             via: vec![],
             port: Some(String::new()),
             paclen: None,
+            report_outstanding: false,
         }),
         1,
     )

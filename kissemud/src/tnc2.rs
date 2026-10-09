@@ -948,6 +948,14 @@ mod tests {
     }
 
     #[test]
+    fn the_frames_outstanding_are_not_shown() {
+        let mut s = make_session();
+        s.on_incoming(id("W1AW")).unwrap();
+        let counts = engine::Outstanding { unsent: 2, unacked: 3, tries: 1 };
+        assert_eq!(s.on_outstanding(0, counts), []);
+    }
+
+    #[test]
     fn data_the_engine_lost_is_shown_with_who_sent_it() {
         let mut s = make_session();
         s.process_input(b"ECHO OFF\r");
