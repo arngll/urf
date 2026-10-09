@@ -351,10 +351,14 @@ InsertIFrame(ns, pid) ==
         /\ outbox_rr' = IF rej THEN 0 ELSE outbox_rr
         /\ outbox_other' = outbox_other + (IF rej THEN 1 ELSE 0) + (IF fills THEN 1 ELSE 0)
         /\ flow_state' = IF fills THEN SetRxBusy(flow_state) ELSE flow_state
-    \* A copy of a frame held, past V(R) or below it and not yet taken:
-    \* a duplicate, out of sequence, rejected unless a REJ stands (2.2
-    \* 4.3.2, "REJ ... Out of Sequence or Duplicate"; SDL C4.4c;
-    \* state.rs, file).
+    ELSE IF distance < ModSub(Vr, recv_read)
+    THEN
+        /\ outbox_rr' = 1
+        /\ UNCHANGED <<recv_buf, recv_pid, recv_high, flow_state, reject_vars,
+                       peer_va, outbox_other>>
+    \* A copy of a frame held past V(R): a duplicate, out of sequence,
+    \* rejected unless a REJ stands (2.2 4.3.2, "REJ ... Out of Sequence
+    \* or Duplicate"; SDL C4.4c; state.rs, file).
     ELSE IF distance < window_size
     THEN
         /\ RejectOutOfSequence

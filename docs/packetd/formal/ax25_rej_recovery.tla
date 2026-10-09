@@ -23,21 +23,15 @@
 \* Recovers, under fairness, with the channel's faults bounded.
 \*
 \* RejectsPerFault holds for a session that takes each frame as it
-\* arrives (SessionKeepsUp), and not for one that lags: a copy of a
-\* frame held below V(R) that the session has not taken is answered
-\* with REJ, as AX.25 2.2 asks of a duplicate (4.3.2: "REJ ... Out of
-\* Sequence or Duplicate"; SDL C4.4c; Linux), while a copy of one it
-\* has taken is answered with RR.  A go-back-N burst whose originals
-\* arrived is then such copies, and draws a REJ of its own, which with
-\* the sender's frames in flight sends it back again
+\* arrives (SessionKeepsUp), and not for one that lags
 \* (ax25_rej_recovery_session_lags.cfg checks the rest).
 \*
 \* Our receiver is state.rs's (Connected::on_i_ns, file,
 \* reject_response, take_rx_data, on_t2_expired, answer_poll): the
 \* receive buffer is measured from what the session has read, a full
-\* one is RNR, a frame below it, taken already, is answered RR at
-\* V(R), one above it or out of sequence or a copy of one buffered is
-\* REJ unless one stands, and the frame V(R) waits for ends the exception and is never
+\* one is RNR, a frame below V(R), taken already or not, is answered
+\* RR at V(R), one above it or out of sequence or a copy of one
+\* buffered past V(R) is REJ unless one stands, and the frame V(R) waits for ends the exception and is never
 \* rejected (4.3.2.3, SDL C4.4c).  The sender is the same file's
 \* transmit side (on_s_frame, on_s_kind, on_final_response,
 \* TimerRecovery::on_t1_expired): a REJ sends again from its N(R) at
@@ -223,10 +217,12 @@ ReceiveI(ns) ==
             \* Above it: a sequence error, rejected as out of sequence.
             /\ RejectOutOfSequence
             /\ UNCHANGED <<r_read, r_vr, r_buf, r_ack, r_busy>>
+      [] ns \in r_buf /\ ns < r_vr /\ ~RejectsAGapLeft ->
+            /\ to_s' = Append(to_s, S("RR", r_vr, FALSE))
+            /\ UNCHANGED <<receiver, rejected>>
       [] ns \in r_buf ->
-            \* A copy of one held, past V(R) or below it and not yet
-            \* taken: a duplicate, rejected under the rule since urf-vrs
-            \* and dropped under the rule of before.
+            \* A copy of one held past V(R): a duplicate, rejected under
+            \* the rule since urf-vrs and dropped under the rule of before.
             /\ IF RejectsAGapLeft
                THEN UNCHANGED <<r_rej, to_s, rejected>>
                ELSE RejectOutOfSequence

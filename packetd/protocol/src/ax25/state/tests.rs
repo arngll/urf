@@ -1756,6 +1756,56 @@ fn a_copy_of_a_buffered_frame_out_of_sequence_is_rejected_when_no_rej_stands() {
 }
 
 #[test]
+fn a_copy_below_vr_the_session_has_not_taken_is_answered_rr() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
+    let _ = conn.take_frames();
+
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+    assert_eq!(conn.take_frames(), vec![rr_response(&ctx, 2)]);
+    assert!(!conn.conditions.reject_exception);
+}
+
+#[test]
+fn a_polled_copy_below_vr_the_session_has_not_taken_draws_one_rr_final() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+    let _ = conn.take_frames();
+
+    let mut copy = inbound_i_frame(0, 0, b"a");
+    copy.control = ControlField::I {
+        ns: Seq::zero(Modulus::Mod8),
+        nr: Seq::zero(Modulus::Mod8),
+        poll: Poll::Poll,
+    };
+    let _ = conn.on_i_frame(&ctx, &copy);
+    assert_eq!(
+        conn.take_frames(),
+        vec![final_response(&ctx, SupervisoryKind::Rr, 1)]
+    );
+    assert!(!conn.conditions.reject_exception);
+}
+
+#[test]
+fn the_copies_a_go_back_n_burst_resends_below_vr_draw_rr_not_rej() {
+    let ctx = test_ctx();
+    let mut conn = default_connected();
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+    let _ = conn.take_frames();
+    assert!(!conn.conditions.reject_exception);
+
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
+    let _ = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
+    assert_eq!(conn.take_frames(), vec![rr_response(&ctx, 3)]);
+    assert!(!conn.conditions.reject_exception);
+}
+
+#[test]
 fn the_peers_rej_leaves_our_reject_exception_standing() {
     let ctx = test_ctx();
     let mut conn = default_connected();
