@@ -668,8 +668,12 @@ impl Engine {
         let Some(life) = self.find_link(link_id).map(|link| link.life) else { return };
         if life.is_answering() {
             self.answering(link_id, &msg);
-            return;
+        } else {
+            self.heard(link_id, life, msg);
         }
+    }
+
+    fn heard(&mut self, link_id: LinkId, life: Life, msg: LinkMessage) {
         match msg {
             LinkMessage::Handshake(ref text) if text == "OK" => {
                 self.handle_ok(link_id);
