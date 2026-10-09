@@ -210,7 +210,7 @@ async fn tnc_emu_loop(
             }
 
             Some(raw) = heard.recv() => {
-                match monitor::Frame::decode(&raw) {
+                match monitor::Frame::heard(&raw) {
                     Ok(frame) => {
                         let actions = emulator.session.on_monitored(&frame);
                         emulator.dispatch(actions).await?;
@@ -253,7 +253,7 @@ struct Emulator {
     client: PacketClient<Channel>,
     arriving: mpsc::Sender<Circuit>,
     answering: Option<Answering>,
-    hearing: mpsc::Sender<Vec<u8>>,
+    hearing: mpsc::Sender<packet_api::MonitoredFrame>,
     placing: mpsc::Sender<(u8, Result<Circuit, engine::Error>)>,
     monitoring: Option<tokio::task::JoinHandle<()>>,
     my_id: station::Id,
@@ -300,7 +300,7 @@ impl Emulator {
                     Ok(Some(packet_api::Event {
                         event: Some(packet_api::event::Event::Frame(f)),
                     })) => {
-                        if hearing.send(f.frame).await.is_err() {
+                        if hearing.send(f).await.is_err() {
                             break;
                         }
                     }

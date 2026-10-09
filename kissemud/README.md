@@ -46,7 +46,9 @@ not the TNC's: host mode answers them with `INVALID COMMAND`.
 A monitor or an UNPROTO frame the engine refuses is told to the
 program: in TNC2 command mode as `*** MONITOR FAILED: ` or
 `*** UNPROTO FAILED: ` and the engine's reason, in host mode as the
-error reply to the `M` command or to the data on channel 0.
+error reply to the `M` command or to the data on channel 0.  A
+monitored frame is read under the modulus the engine says its link
+numbers by, and as modulo 8 where it says none.
 
 ## Building and testing
 

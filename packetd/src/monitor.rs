@@ -13,7 +13,7 @@
 use std::collections::BTreeSet;
 
 use bytes::Bytes;
-use protocol::ax25::{Addressed, Pid};
+use protocol::ax25::{Addressed, Modulus, Pid};
 use protocol::station;
 
 use crate::listener::Ports;
@@ -40,6 +40,7 @@ pub(crate) struct Frame {
     pub(crate) raw: Bytes,
     pub(crate) at_unix_ms: i64,
     pub(crate) transmitted: bool,
+    pub(crate) modulus: Option<Modulus>,
 }
 
 /// A station heard.
@@ -60,8 +61,14 @@ pub(crate) enum Event {
 impl Frame {
     /// An AX.25 frame as it passed on `port`, read for its addresses
     /// and the protocol its PID names.
-    pub(crate) fn ax25(port: port::Id, frame: &Addressed, raw: Bytes, transmitted: bool) -> Self {
-        let protocol = match frame.clone().into_frame(protocol::ax25::Modulus::Mod8) {
+    pub(crate) fn ax25(
+        port: port::Id,
+        frame: &Addressed,
+        raw: Bytes,
+        transmitted: bool,
+        modulus: Option<Modulus>,
+    ) -> Self {
+        let protocol = match frame.clone().into_frame(modulus.unwrap_or(Modulus::Mod8)) {
             Ok(parsed) => match parsed.pid() {
                 Some(Pid::NetRom) => Protocol::Netrom,
                 Some(Pid::X25Plp) => Protocol::Rose,
@@ -78,6 +85,7 @@ impl Frame {
             raw,
             at_unix_ms: crate::now_unix_ms(),
             transmitted,
+            modulus,
         }
     }
 
@@ -92,6 +100,7 @@ impl Frame {
             raw,
             at_unix_ms: crate::now_unix_ms(),
             transmitted,
+            modulus: None,
         }
     }
 }

@@ -537,6 +537,12 @@ enum FrameProtocol {
   FRAME_PROTOCOL_ARNGLL = 4;
 }
 
+enum Modulus {
+  MODULUS_UNSPECIFIED = 0;
+  MODULUS_MOD8 = 1;
+  MODULUS_MOD128 = 2;
+}
+
 message MonitorRequest {
   bool heard = 1;   // report stations heard
   bool frames = 2;  // report frames passing
@@ -567,6 +573,7 @@ message MonitoredFrame {
   int64 at_unix_ms = 6;
   bool transmitted = 7;  // true if we sent it
   FrameProtocol protocol = 8;
+  Modulus modulus = 9;
 }
 
 message Event {

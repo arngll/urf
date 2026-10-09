@@ -629,6 +629,7 @@ fn a_monitored_frame_is_the_bytes_the_port_the_direction_and_the_time() {
         at_unix_ms: 1_800_000_000_500,
         transmitted: false,
         protocol: packet_api::FrameProtocol::Ax25 as i32,
+        modulus: packet_api::Modulus::Unspecified as i32,
     };
     assert_eq!(
         MonitorFrame::try_from(&heard).unwrap(),

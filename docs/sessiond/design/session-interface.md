@@ -132,7 +132,12 @@ type until a wire, storage or display boundary needs text.
 **`Monitor`** reports what the station hears rather than what it
 converses with — stations heard and frames passing — filtered by
 port, by protocol, and by station, so a monitor of one frequency
-does not report every frame the station sees.
+does not report every frame the station sees.  A frame on one of the
+engine's own AX.25 links says the modulus that link numbers its
+frames by, `MODULUS_MOD8` or `MODULUS_MOD128`: an I or S frame's
+control field is one octet or two by it, and nothing in the frame
+says which.  A frame between other stations, or one that comes before
+its link does, says neither, and a reader takes it as modulo 8.
 
 **`Routes`** reads ukza's routing tables for the node's NODES and
 ROUTES commands.  A route says whose word it is: a NET/ROM route

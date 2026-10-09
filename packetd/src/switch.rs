@@ -197,6 +197,7 @@ pub(crate) struct LinkEntry {
     pub(crate) tx: Sender<protocol::ax25::Addressed>,
     attach: Sender<Served>,
     control: Sender<Control>,
+    modulus: Modulus,
 }
 
 /// What the switch tells a link thread besides frames and attachments.
@@ -252,6 +253,7 @@ impl LinkEntry {
                 tx,
                 attach,
                 control,
+                modulus: Modulus::Mod8,
             },
             attach_rx,
             control_rx,
@@ -671,6 +673,26 @@ impl Handle {
         table.get(key).map(|entry| entry.tx.clone())
     }
 
+    fn modulus_of(&self, key: &LinkKey) -> Option<Modulus> {
+        let table = self
+            .shared
+            .links
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        table.get(key).map(|entry| entry.modulus)
+    }
+
+    pub(crate) fn numbered(&self, key: &LinkKey, modulus: Modulus) {
+        let mut table = self
+            .shared
+            .links
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(entry) = table.get_mut(key) {
+            entry.modulus = modulus;
+        }
+    }
+
     /// Atomically look up or insert a link entry, respecting the link limit.
     ///
     /// Holds a single write lock across lookup, capacity check, and insert
@@ -716,7 +738,10 @@ impl Handle {
             Some(mac) => {
                 if self.shared.monitor.any() {
                     let event = match protocol::ax25::Addressed::parse(&bytes) {
-                        Ok(frame) => crate::monitor::Frame::ax25(id, &frame, bytes.clone(), true),
+                        Ok(frame) => {
+                            let modulus = self.modulus_of(&(*frame.dst_id(), *frame.src_id()));
+                            crate::monitor::Frame::ax25(id, &frame, bytes.clone(), true, modulus)
+                        }
                         Err(_) => crate::monitor::Frame::arngll(id, bytes.clone(), true),
                     };
                     self.shared
@@ -884,6 +909,7 @@ impl Handle {
                             &frame,
                             Bytes::copy_from_slice(raw),
                             false,
+                            self.modulus_of(&(*frame.src_id(), *frame.dst_id())),
                         )),
                         "monitor_behind",
                     );

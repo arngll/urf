@@ -14,8 +14,14 @@ pub(crate) struct Frame {
 }
 
 impl Frame {
-    pub(crate) fn decode(raw: &[u8]) -> Result<Self, ax25::Error> {
-        let frame = ax25::Frame::parse(raw)?;
+    pub(crate) fn heard(heard: &packet_api::MonitoredFrame) -> Result<Self, ax25::Error> {
+        let modulus = match packet_api::Modulus::try_from(heard.modulus) {
+            Ok(packet_api::Modulus::Mod128) => ax25::Modulus::Mod128,
+            Ok(packet_api::Modulus::Mod8 | packet_api::Modulus::Unspecified) | Err(_) => {
+                ax25::Modulus::Mod8
+            }
+        };
+        let frame = ax25::Frame::parse_with_modulus(&heard.frame, modulus)?;
         Ok(Self {
             src: *frame.src_id(),
             dst: *frame.dst_id(),

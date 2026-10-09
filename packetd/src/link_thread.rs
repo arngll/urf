@@ -204,6 +204,7 @@ impl LinkThread {
             route: born.origin.route(),
             admitted_by_a_text_service: born.origin.admitted_by_a_text_service(),
         };
+        lt.switch.numbered(&lt.key, lt.ctx.modulus());
         // A link not yet up owes nobody an offer: it makes its own when
         // it comes up.
         lt.serve(born.served);
@@ -553,7 +554,9 @@ impl LinkThread {
             state = %link, event = %event, "dispatching link event"
         );
 
+        let modulus = self.ctx.modulus();
         let (new_link, effects) = link.handle(&mut self.ctx, event);
+        self.renumbered(modulus);
 
         if effects == Effects::EMPTY {
             trace!(
@@ -574,6 +577,12 @@ impl LinkThread {
 
         self.link = new_link;
         self.process_effects(effects);
+    }
+
+    fn renumbered(&self, before: Modulus) {
+        if self.ctx.modulus() != before {
+            self.switch.numbered(&self.key, self.ctx.modulus());
+        }
     }
 
     /// Do what the session asked.

@@ -3934,7 +3934,12 @@ its addresses, the bytes as they appeared and the time; a received
 AX.25 frame is also its source station heard, digipeated or not.
 Each frame says what it belongs to (`FrameProtocol`: AX.25 with no
 network layer, NET/ROM, ROSE, or ARNGLL, which has frames but no
-circuits), and a watcher's filter names ports, those protocols and
+circuits), and a frame on one of the station's links says the
+modulus the link numbers its frames by.  The switch reads only
+addresses, so the link thread records its modulus in its entry in
+the link table when the link is built and whenever it changes, and
+the monitor reads it from there, and reads the frame's PID under it;
+a frame no link of ours sends or receives has none.  A watcher's filter names ports, those protocols and
 stations; both tables
 publish through `subscribers`, without waiting, and describe a frame
 only when someone is watching.

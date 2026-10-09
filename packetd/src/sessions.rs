@@ -499,6 +499,7 @@ fn wire_event(switch: &switch::Handle, event: crate::monitor::Event) -> packet_a
                 at_unix_ms: f.at_unix_ms,
                 transmitted: f.transmitted,
                 protocol: wire_frame_protocol(f.protocol) as i32,
+                modulus: wire_modulus(f.modulus) as i32,
             })
         }
         crate::monitor::Event::Heard(h) => packet_api::event::Event::Heard(packet_api::Heard {
@@ -524,6 +525,14 @@ fn wire_frame_protocol(protocol: crate::monitor::Protocol) -> packet_api::FrameP
         crate::monitor::Protocol::Netrom => packet_api::FrameProtocol::Netrom,
         crate::monitor::Protocol::Rose => packet_api::FrameProtocol::Rose,
         crate::monitor::Protocol::Arngll => packet_api::FrameProtocol::Arngll,
+    }
+}
+
+fn wire_modulus(modulus: Option<protocol::ax25::Modulus>) -> packet_api::Modulus {
+    match modulus {
+        None => packet_api::Modulus::Unspecified,
+        Some(protocol::ax25::Modulus::Mod8) => packet_api::Modulus::Mod8,
+        Some(protocol::ax25::Modulus::Mod128) => packet_api::Modulus::Mod128,
     }
 }
 
