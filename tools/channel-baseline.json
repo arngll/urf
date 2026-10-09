@@ -59,8 +59,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 4,
-      "sigma": 0.523148363780597
+      "minimum": 43,
+      "sigma": 1.1821033884786185
     },
     "afsk1200/none/fx25/combined/0": {
       "parameters": {
@@ -159,8 +159,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 1,
+      "sigma": 0.22360679774997885
     },
     "afsk1200/none/fx25/deemphasis/0": {
       "parameters": {
@@ -259,8 +259,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 3,
-      "sigma": 0.36634754853252316
+      "minimum": 49,
+      "sigma": 1.3168942730211068
     },
     "afsk1200/none/fx25/drift/0": {
       "parameters": {
@@ -359,8 +359,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 1,
-      "sigma": 0.22360679774997888
+      "minimum": 41,
+      "sigma": 0.9986833437344549
     },
     "afsk1200/none/fx25/frequency/0": {
       "parameters": {
@@ -459,8 +459,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 55,
+      "sigma": 0.8506963092234007
     },
     "afsk1200/none/fx25/noise/0": {
       "parameters": {
@@ -579,8 +579,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 1,
+      "sigma": 0.22360679774997894
     },
     "afsk1200/none/hdlc/combined/0": {
       "parameters": {
@@ -699,8 +699,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 70,
-      "sigma": 0.8271701918685112
+      "minimum": 80,
+      "sigma": 0
     },
     "afsk1200/none/hdlc/deemphasis/12": {
       "parameters": {
@@ -779,8 +779,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 1,
+      "sigma": 0.22360679774997888
     },
     "afsk1200/none/hdlc/drift/0": {
       "parameters": {
@@ -1099,8 +1099,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 5,
-      "sigma": 0.4442616583193193
+      "minimum": 38,
+      "sigma": 1.4473205733717958
     },
     "afsk1200/none/il2p/combined/0": {
       "parameters": {
@@ -1199,8 +1199,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 1,
+      "sigma": 0.22360679774997888
     },
     "afsk1200/none/il2p/deemphasis/0": {
       "parameters": {
@@ -1299,8 +1299,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 6,
-      "sigma": 0.47016234598162715
+      "minimum": 46,
+      "sigma": 0.8645047258706176
     },
     "afsk1200/none/il2p/drift/0": {
       "parameters": {
@@ -1399,8 +1399,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 3,
-      "sigma": 0.36634754853252316
+      "minimum": 48,
+      "sigma": 0.8207826816681233
     },
     "afsk1200/none/il2p/frequency/0": {
       "parameters": {
@@ -1499,8 +1499,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 5,
-      "sigma": 0.5501196042201808
+      "minimum": 53,
+      "sigma": 0.6708203932499369
     },
     "afsk1200/none/il2p/noise/0": {
       "parameters": {
@@ -1759,8 +1759,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.22360679774997894
+      "minimum": 80,
+      "sigma": 0
     },
     "g3ruh9600/none/fx25/drift/18": {
       "parameters": {
@@ -1799,8 +1799,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 49,
-      "sigma": 0.998683343734455
+      "minimum": 76,
+      "sigma": 0.4103913408340616
     },
     "g3ruh9600/none/fx25/frequency/-6": {
       "parameters": {
@@ -1999,8 +1999,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 59,
-      "sigma": 1.145931016569864
+      "minimum": 76,
+      "sigma": 0.41039134083406165
     },
     "g3ruh9600/none/hdlc/clean": {
       "parameters": {
@@ -2179,8 +2179,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.22360679774997894
+      "minimum": 80,
+      "sigma": 0
     },
     "g3ruh9600/none/hdlc/drift/18": {
       "parameters": {
@@ -2219,8 +2219,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 23,
-      "sigma": 0.8750939799154207
+      "minimum": 55,
+      "sigma": 1.164157703189193
     },
     "g3ruh9600/none/hdlc/frequency/-6": {
       "parameters": {
@@ -2419,8 +2419,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 28,
-      "sigma": 0.8825799501580878
+      "minimum": 57,
+      "sigma": 0.9333020044867297
     },
     "g3ruh9600/none/il2p/clean": {
       "parameters": {
@@ -2919,8 +2919,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 76,
-      "sigma": 0.8944271909999162
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk-dsss16000/none/ieee802154/combined/18": {
       "parameters": {
@@ -2959,8 +2959,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 69,
-      "sigma": 0.9986833437344547
+      "minimum": 76,
+      "sigma": 0.5231483637805969
     },
     "oqpsk-dsss16000/none/ieee802154/drift/-6": {
       "parameters": {
@@ -3059,8 +3059,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 56,
-      "sigma": 1.3611140947574412
+      "minimum": 76,
+      "sigma": 0.4103913408340616
     },
     "oqpsk-dsss16000/none/ieee802154/frequency/-6": {
       "parameters": {
@@ -3159,8 +3159,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 68,
-      "sigma": 1.1876558069531227
+      "minimum": 75,
+      "sigma": 0.5501196042201808
     },
     "oqpsk-dsss16000/none/ieee802154/noise/-6": {
       "parameters": {
@@ -3259,8 +3259,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 76,
-      "sigma": 0.4103913408340616
+      "minimum": 78,
+      "sigma": 0.3077935056255462
     },
     "oqpsk1600/ldpc-tc512/fx25/clean": {
       "parameters": {
@@ -3299,8 +3299,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 1,
+      "sigma": 0.22360679774997894
     },
     "oqpsk1600/ldpc-tc512/fx25/combined/0": {
       "parameters": {
@@ -3319,8 +3319,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 12,
-      "sigma": 1.4653901941300926
+      "minimum": 74,
+      "sigma": 0.5712405705774793
     },
     "oqpsk1600/ldpc-tc512/fx25/combined/12": {
       "parameters": {
@@ -3339,8 +3339,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 20,
-      "sigma": 1.7770466332772772
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/ldpc-tc512/fx25/combined/18": {
       "parameters": {
@@ -3359,8 +3359,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 52,
-      "sigma": 1.9574419397183715
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/ldpc-tc512/fx25/combined/6": {
       "parameters": {
@@ -3379,8 +3379,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 19,
-      "sigma": 1.700619082322051
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/ldpc-tc512/fx25/drift/-6": {
       "parameters": {
@@ -3419,8 +3419,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 64,
-      "sigma": 1.1964860832322377
+      "minimum": 78,
+      "sigma": 0.3077935056255462
     },
     "oqpsk1600/ldpc-tc512/fx25/drift/12": {
       "parameters": {
@@ -3519,8 +3519,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 37,
-      "sigma": 1.7554426642213128
+      "minimum": 77,
+      "sigma": 0.36634754853252327
     },
     "oqpsk1600/ldpc-tc512/fx25/frequency/12": {
       "parameters": {
@@ -3539,8 +3539,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 11,
-      "sigma": 1.3562719801759995
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/ldpc-tc512/fx25/frequency/18": {
       "parameters": {
@@ -3559,8 +3559,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 25,
-      "sigma": 1.7733405882980469
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/ldpc-tc512/fx25/frequency/6": {
       "parameters": {
@@ -3579,8 +3579,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 18,
-      "sigma": 1.6189665319514628
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/ldpc-tc512/fx25/noise/-6": {
       "parameters": {
@@ -3619,8 +3619,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 67,
-      "sigma": 1.1367080817685316
+      "minimum": 76,
+      "sigma": 0.5231483637805969
     },
     "oqpsk1600/ldpc-tc512/fx25/noise/12": {
       "parameters": {
@@ -3719,8 +3719,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 8,
+      "sigma": 0.5982430416161189
     },
     "oqpsk1600/ldpc-tc512/hdlc/combined/0": {
       "parameters": {
@@ -3739,8 +3739,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 17,
-      "sigma": 1.5312533566021207
+      "minimum": 76,
+      "sigma": 0.4103913408340616
     },
     "oqpsk1600/ldpc-tc512/hdlc/combined/12": {
       "parameters": {
@@ -3759,8 +3759,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 20,
-      "sigma": 1.7770466332772772
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/ldpc-tc512/hdlc/combined/18": {
       "parameters": {
@@ -3779,8 +3779,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 52,
-      "sigma": 1.9574419397183715
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/ldpc-tc512/hdlc/combined/6": {
       "parameters": {
@@ -3799,8 +3799,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 16,
-      "sigma": 1.6415653633362468
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/ldpc-tc512/hdlc/drift/-6": {
       "parameters": {
@@ -3819,8 +3819,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 1,
-      "sigma": 0.22360679774997894
+      "minimum": 4,
+      "sigma": 0.41039134083406165
     },
     "oqpsk1600/ldpc-tc512/hdlc/drift/0": {
       "parameters": {
@@ -3839,8 +3839,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 75,
-      "sigma": 0.7163503994113789
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/ldpc-tc512/hdlc/drift/12": {
       "parameters": {
@@ -3899,8 +3899,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.22360679774997888
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/ldpc-tc512/hdlc/frequency/-6": {
       "parameters": {
@@ -3919,8 +3919,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 4,
+      "sigma": 0.41039134083406165
     },
     "oqpsk1600/ldpc-tc512/hdlc/frequency/0": {
       "parameters": {
@@ -3939,8 +3939,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 37,
-      "sigma": 1.7554426642213126
+      "minimum": 79,
+      "sigma": 0.22360679774997894
     },
     "oqpsk1600/ldpc-tc512/hdlc/frequency/12": {
       "parameters": {
@@ -3959,8 +3959,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 11,
-      "sigma": 1.3562719801759995
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/ldpc-tc512/hdlc/frequency/18": {
       "parameters": {
@@ -3979,8 +3979,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 25,
-      "sigma": 1.7733405882980469
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/ldpc-tc512/hdlc/frequency/6": {
       "parameters": {
@@ -3999,8 +3999,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 21,
-      "sigma": 1.6693837501494848
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/ldpc-tc512/hdlc/noise/-6": {
       "parameters": {
@@ -4019,8 +4019,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 4,
+      "sigma": 0.41039134083406165
     },
     "oqpsk1600/ldpc-tc512/hdlc/noise/0": {
       "parameters": {
@@ -4039,8 +4039,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 74,
-      "sigma": 0.7326950970650465
+      "minimum": 79,
+      "sigma": 0.22360679774997888
     },
     "oqpsk1600/ldpc-tc512/hdlc/noise/12": {
       "parameters": {
@@ -4139,8 +4139,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 1,
+      "sigma": 0.22360679774997894
     },
     "oqpsk1600/ldpc-tc512/il2p/combined/0": {
       "parameters": {
@@ -4159,8 +4159,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 65,
-      "sigma": 1.164157703189193
+      "minimum": 74,
+      "sigma": 0.47016234598162726
     },
     "oqpsk1600/ldpc-tc512/il2p/combined/12": {
       "parameters": {
@@ -4239,8 +4239,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 2,
+      "sigma": 0.30779350562554625
     },
     "oqpsk1600/ldpc-tc512/il2p/drift/0": {
       "parameters": {
@@ -4259,8 +4259,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 59,
-      "sigma": 0.8870412083230167
+      "minimum": 76,
+      "sigma": 0.4103913408340616
     },
     "oqpsk1600/ldpc-tc512/il2p/drift/12": {
       "parameters": {
@@ -4319,8 +4319,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.22360679774997888
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/ldpc-tc512/il2p/frequency/-6": {
       "parameters": {
@@ -4339,8 +4339,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 1,
+      "sigma": 0.22360679774997888
     },
     "oqpsk1600/ldpc-tc512/il2p/frequency/0": {
       "parameters": {
@@ -4359,8 +4359,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 60,
-      "sigma": 1.025978352085154
+      "minimum": 77,
+      "sigma": 0.4893604849295929
     },
     "oqpsk1600/ldpc-tc512/il2p/frequency/12": {
       "parameters": {
@@ -4379,8 +4379,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 72,
-      "sigma": 1.231174022502185
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/ldpc-tc512/il2p/frequency/18": {
       "parameters": {
@@ -4399,8 +4399,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 72,
-      "sigma": 1.231174022502185
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/ldpc-tc512/il2p/frequency/6": {
       "parameters": {
@@ -4419,8 +4419,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 76,
-      "sigma": 0.8944271909999162
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/ldpc-tc512/il2p/noise/-6": {
       "parameters": {
@@ -4439,8 +4439,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 1,
+      "sigma": 0.22360679774997896
     },
     "oqpsk1600/ldpc-tc512/il2p/noise/0": {
       "parameters": {
@@ -4459,8 +4459,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 62,
-      "sigma": 0.7880689256524123
+      "minimum": 78,
+      "sigma": 0.3077935056255462
     },
     "oqpsk1600/ldpc-tc512/il2p/noise/12": {
       "parameters": {
@@ -4559,8 +4559,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 7,
-      "sigma": 0.4893604849295928
+      "minimum": 24,
+      "sigma": 0.8944271909999157
     },
     "oqpsk1600/none/fx25/combined/0": {
       "parameters": {
@@ -4579,8 +4579,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 25,
-      "sigma": 1.5852942612451615
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/none/fx25/combined/12": {
       "parameters": {
@@ -4599,7 +4599,7 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
+      "minimum": 80,
       "sigma": 0
     },
     "oqpsk1600/none/fx25/combined/18": {
@@ -4619,7 +4619,7 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
+      "minimum": 80,
       "sigma": 0
     },
     "oqpsk1600/none/fx25/combined/6": {
@@ -4639,8 +4639,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 19,
-      "sigma": 1.700619082322051
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/none/fx25/drift/-6": {
       "parameters": {
@@ -4659,8 +4659,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 5,
-      "sigma": 0.4442616583193193
+      "minimum": 24,
+      "sigma": 0.6958523739384594
     },
     "oqpsk1600/none/fx25/drift/0": {
       "parameters": {
@@ -4759,8 +4759,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 4,
-      "sigma": 0.523148363780597
+      "minimum": 24,
+      "sigma": 0.9514531821875087
     },
     "oqpsk1600/none/fx25/frequency/0": {
       "parameters": {
@@ -4779,8 +4779,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 40,
-      "sigma": 1.5217718205053643
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/none/fx25/frequency/12": {
       "parameters": {
@@ -4799,8 +4799,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 39,
-      "sigma": 1.4680814547887784
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/none/fx25/frequency/18": {
       "parameters": {
@@ -4819,8 +4819,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 42,
-      "sigma": 1.4104870379448817
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/none/fx25/frequency/6": {
       "parameters": {
@@ -4839,8 +4839,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 45,
-      "sigma": 1.332784974957958
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/none/fx25/noise/-6": {
       "parameters": {
@@ -4859,8 +4859,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 1,
-      "sigma": 0.22360679774997894
+      "minimum": 29,
+      "sigma": 1.0990426455975697
     },
     "oqpsk1600/none/fx25/noise/0": {
       "parameters": {
@@ -4999,8 +4999,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 11,
-      "sigma": 1.145931016569864
+      "minimum": 78,
+      "sigma": 0.3077935056255462
     },
     "oqpsk1600/none/hdlc/combined/12": {
       "parameters": {
@@ -5019,7 +5019,7 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
+      "minimum": 80,
       "sigma": 0
     },
     "oqpsk1600/none/hdlc/combined/18": {
@@ -5039,7 +5039,7 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
+      "minimum": 80,
       "sigma": 0
     },
     "oqpsk1600/none/hdlc/combined/6": {
@@ -5059,8 +5059,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 12,
-      "sigma": 1.4653901941300926
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/none/hdlc/drift/-6": {
       "parameters": {
@@ -5099,8 +5099,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 72,
-      "sigma": 0.598243041616119
+      "minimum": 76,
+      "sigma": 0.4103913408340616
     },
     "oqpsk1600/none/hdlc/drift/12": {
       "parameters": {
@@ -5199,8 +5199,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 38,
-      "sigma": 1.2523661815266252
+      "minimum": 70,
+      "sigma": 0.6882472016116853
     },
     "oqpsk1600/none/hdlc/frequency/12": {
       "parameters": {
@@ -5219,8 +5219,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 40,
-      "sigma": 1.5217718205053643
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/none/hdlc/frequency/18": {
       "parameters": {
@@ -5239,7 +5239,7 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 60,
+      "minimum": 80,
       "sigma": 0
     },
     "oqpsk1600/none/hdlc/frequency/6": {
@@ -5259,8 +5259,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 41,
-      "sigma": 1.394538218230416
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/none/hdlc/noise/-6": {
       "parameters": {
@@ -5299,8 +5299,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 73,
-      "sigma": 0.48936048492959294
+      "minimum": 75,
+      "sigma": 0.4442616583193193
     },
     "oqpsk1600/none/hdlc/noise/12": {
       "parameters": {
@@ -5399,8 +5399,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 19,
+      "sigma": 0.8255779474818965
     },
     "oqpsk1600/none/il2p/combined/0": {
       "parameters": {
@@ -5420,7 +5420,7 @@
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
       "minimum": 79,
-      "sigma": 0.2236067977499789
+      "sigma": 0.22360679774997894
     },
     "oqpsk1600/none/il2p/combined/12": {
       "parameters": {
@@ -5499,8 +5499,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 20,
+      "sigma": 0.9733285267845752
     },
     "oqpsk1600/none/il2p/drift/0": {
       "parameters": {
@@ -5599,8 +5599,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 12,
+      "sigma": 0.5982430416161189
     },
     "oqpsk1600/none/il2p/frequency/0": {
       "parameters": {
@@ -5619,8 +5619,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.2236067977499789
+      "minimum": 78,
+      "sigma": 0.3077935056255462
     },
     "oqpsk1600/none/il2p/frequency/12": {
       "parameters": {
@@ -5699,8 +5699,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 20,
+      "sigma": 0.8583950752789521
     },
     "oqpsk1600/none/il2p/noise/0": {
       "parameters": {
@@ -5719,8 +5719,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.22360679774997894
+      "minimum": 78,
+      "sigma": 0.30779350562554625
     },
     "oqpsk1600/none/il2p/noise/12": {
       "parameters": {
@@ -5819,8 +5819,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 3,
-      "sigma": 0.4893604849295929
+      "minimum": 74,
+      "sigma": 0.5712405705774793
     },
     "oqpsk1600/viterbi-k7/fx25/combined/0": {
       "parameters": {
@@ -5839,8 +5839,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 39,
-      "sigma": 1.5035046776746235
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/fx25/combined/12": {
       "parameters": {
@@ -5859,8 +5859,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 55,
-      "sigma": 0.9665456669582609
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/fx25/combined/18": {
       "parameters": {
@@ -5879,8 +5879,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 61,
-      "sigma": 0.22360679774997896
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/fx25/combined/6": {
       "parameters": {
@@ -5899,8 +5899,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 42,
-      "sigma": 1.6189665319514632
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/fx25/drift/-6": {
       "parameters": {
@@ -5919,8 +5919,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 8,
-      "sigma": 0.6805570473787207
+      "minimum": 71,
+      "sigma": 0.6048053188292997
     },
     "oqpsk1600/viterbi-k7/fx25/drift/0": {
       "parameters": {
@@ -5939,8 +5939,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 78,
-      "sigma": 0.3077935056255462
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/fx25/drift/12": {
       "parameters": {
@@ -6019,8 +6019,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 3,
-      "sigma": 0.36634754853252316
+      "minimum": 70,
+      "sigma": 0.8271701918685112
     },
     "oqpsk1600/viterbi-k7/fx25/frequency/0": {
       "parameters": {
@@ -6039,8 +6039,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 33,
-      "sigma": 1.4244112357114613
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/fx25/frequency/12": {
       "parameters": {
@@ -6059,8 +6059,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 45,
-      "sigma": 1.332784974957958
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/fx25/frequency/18": {
       "parameters": {
@@ -6079,8 +6079,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 45,
-      "sigma": 1.332784974957958
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/fx25/frequency/6": {
       "parameters": {
@@ -6099,8 +6099,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 47,
-      "sigma": 1.2258187382102494
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/fx25/noise/-6": {
       "parameters": {
@@ -6119,8 +6119,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 9,
-      "sigma": 0.6863327411532598
+      "minimum": 72,
+      "sigma": 0.5982430416161189
     },
     "oqpsk1600/viterbi-k7/fx25/noise/0": {
       "parameters": {
@@ -6139,8 +6139,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.22360679774997894
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/fx25/noise/12": {
       "parameters": {
@@ -6239,8 +6239,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 7,
-      "sigma": 0.5871429486123997
+      "minimum": 70,
+      "sigma": 0.6882472016116853
     },
     "oqpsk1600/viterbi-k7/hdlc/combined/0": {
       "parameters": {
@@ -6259,8 +6259,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 55,
-      "sigma": 1.019545822516343
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/hdlc/combined/12": {
       "parameters": {
@@ -6279,8 +6279,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 40,
-      "sigma": 1.5217718205053643
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/hdlc/combined/18": {
       "parameters": {
@@ -6299,8 +6299,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 49,
-      "sigma": 1.2763022245616642
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/hdlc/combined/6": {
       "parameters": {
@@ -6319,8 +6319,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 57,
-      "sigma": 1.0399898784932577
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/hdlc/drift/-6": {
       "parameters": {
@@ -6339,8 +6339,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 18,
-      "sigma": 0.9679060415469872
+      "minimum": 72,
+      "sigma": 0.5982430416161189
     },
     "oqpsk1600/viterbi-k7/hdlc/drift/0": {
       "parameters": {
@@ -6439,8 +6439,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 11,
-      "sigma": 0.8255779474818966
+      "minimum": 66,
+      "sigma": 0.8013147091860318
     },
     "oqpsk1600/viterbi-k7/hdlc/frequency/0": {
       "parameters": {
@@ -6459,8 +6459,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 39,
-      "sigma": 1.3168942730211066
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/hdlc/frequency/12": {
       "parameters": {
@@ -6479,8 +6479,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 41,
-      "sigma": 1.394538218230416
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/hdlc/frequency/18": {
       "parameters": {
@@ -6499,8 +6499,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 54,
-      "sigma": 0.9233805168766387
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/hdlc/frequency/6": {
       "parameters": {
@@ -6519,8 +6519,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 36,
-      "sigma": 1.5078740698501039
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/hdlc/noise/-6": {
       "parameters": {
@@ -6539,8 +6539,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 23,
-      "sigma": 1.0894228312566052
+      "minimum": 73,
+      "sigma": 0.5871429486123999
     },
     "oqpsk1600/viterbi-k7/hdlc/noise/0": {
       "parameters": {
@@ -6659,8 +6659,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 4,
-      "sigma": 0.4103913408340617
+      "minimum": 71,
+      "sigma": 0.8255779474818966
     },
     "oqpsk1600/viterbi-k7/il2p/combined/0": {
       "parameters": {
@@ -6679,8 +6679,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 27,
-      "sigma": 0.9333020044867296
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/il2p/combined/12": {
       "parameters": {
@@ -6699,8 +6699,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 28,
-      "sigma": 1.142481141154959
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/il2p/combined/18": {
       "parameters": {
@@ -6719,8 +6719,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 24,
-      "sigma": 1.105012502906165
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/il2p/combined/6": {
       "parameters": {
@@ -6739,8 +6739,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 20,
-      "sigma": 0.7254762501100116
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/il2p/drift/-6": {
       "parameters": {
@@ -6759,8 +6759,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 12,
-      "sigma": 0.6805570473787205
+      "minimum": 75,
+      "sigma": 0.4442616583193193
     },
     "oqpsk1600/viterbi-k7/il2p/drift/0": {
       "parameters": {
@@ -6779,8 +6779,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 40,
-      "sigma": 1.1697953037312037
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/il2p/drift/12": {
       "parameters": {
@@ -6799,8 +6799,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 41,
-      "sigma": 1.145931016569864
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/il2p/drift/18": {
       "parameters": {
@@ -6819,8 +6819,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 44,
-      "sigma": 1.7350868323485926
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/il2p/drift/6": {
       "parameters": {
@@ -6839,8 +6839,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 26,
-      "sigma": 1.0809352675491621
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/il2p/frequency/-6": {
       "parameters": {
@@ -6859,8 +6859,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 12,
-      "sigma": 0.6805570473787206
+      "minimum": 69,
+      "sigma": 0.6048053188292996
     },
     "oqpsk1600/viterbi-k7/il2p/frequency/0": {
       "parameters": {
@@ -6879,8 +6879,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 34,
-      "sigma": 1.0809352675491624
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/il2p/frequency/12": {
       "parameters": {
@@ -6899,8 +6899,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 19,
-      "sigma": 1.0990426455975697
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/il2p/frequency/18": {
       "parameters": {
@@ -6919,8 +6919,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 28,
-      "sigma": 1.2732056517228267
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/il2p/frequency/6": {
       "parameters": {
@@ -6939,8 +6939,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 32,
-      "sigma": 1.0462967275611939
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/il2p/noise/-6": {
       "parameters": {
@@ -6959,8 +6959,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 14,
-      "sigma": 0.7326950970650465
+      "minimum": 73,
+      "sigma": 0.48936048492959283
     },
     "oqpsk1600/viterbi-k7/il2p/noise/0": {
       "parameters": {
@@ -6979,8 +6979,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 38,
-      "sigma": 0.9119095061289916
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/il2p/noise/12": {
       "parameters": {
@@ -6999,8 +6999,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 39,
-      "sigma": 1.2763022245616642
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/il2p/noise/18": {
       "parameters": {
@@ -7019,8 +7019,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 44,
-      "sigma": 1.6091841672756186
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk1600/viterbi-k7/il2p/noise/6": {
       "parameters": {
@@ -7039,8 +7039,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 41,
-      "sigma": 1.234376040972246
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk16000/ldpc-tc512/fx25/clean": {
       "parameters": {
@@ -7159,8 +7159,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 42,
-      "sigma": 1.1652874052533588
+      "minimum": 53,
+      "sigma": 0.9880869341680844
     },
     "oqpsk16000/ldpc-tc512/fx25/drift/-6": {
       "parameters": {
@@ -7259,8 +7259,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 39,
-      "sigma": 1.0990426455975697
+      "minimum": 57,
+      "sigma": 1.0894228312566052
     },
     "oqpsk16000/ldpc-tc512/fx25/frequency/-6": {
       "parameters": {
@@ -7359,8 +7359,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 49,
-      "sigma": 1.0990426455975697
+      "minimum": 63,
+      "sigma": 0.6708203932499369
     },
     "oqpsk16000/ldpc-tc512/fx25/noise/-6": {
       "parameters": {
@@ -7459,8 +7459,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 59,
-      "sigma": 1.145931016569864
+      "minimum": 69,
+      "sigma": 0.998683343734455
     },
     "oqpsk16000/ldpc-tc512/hdlc/clean": {
       "parameters": {
@@ -7579,8 +7579,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 52,
-      "sigma": 0.8825799501580878
+      "minimum": 65,
+      "sigma": 0.6386663736585051
     },
     "oqpsk16000/ldpc-tc512/hdlc/drift/-6": {
       "parameters": {
@@ -7679,8 +7679,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 54,
-      "sigma": 1.0310954828418375
+      "minimum": 66,
+      "sigma": 0.8645047258706176
     },
     "oqpsk16000/ldpc-tc512/hdlc/frequency/-6": {
       "parameters": {
@@ -7779,8 +7779,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 59,
-      "sigma": 0.9445132413883326
+      "minimum": 67,
+      "sigma": 0.7451598203705946
     },
     "oqpsk16000/ldpc-tc512/hdlc/noise/-6": {
       "parameters": {
@@ -7879,8 +7879,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 52,
-      "sigma": 1.0954451150103321
+      "minimum": 65,
+      "sigma": 0.8506963092234007
     },
     "oqpsk16000/ldpc-tc512/il2p/clean": {
       "parameters": {
@@ -7959,8 +7959,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 72,
-      "sigma": 0.6805570473787207
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk16000/ldpc-tc512/il2p/combined/18": {
       "parameters": {
@@ -7999,8 +7999,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 26,
-      "sigma": 1.0809352675491621
+      "minimum": 52,
+      "sigma": 0.9403246919632545
     },
     "oqpsk16000/ldpc-tc512/il2p/drift/-6": {
       "parameters": {
@@ -8059,8 +8059,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 78,
-      "sigma": 0.3077935056255462
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk16000/ldpc-tc512/il2p/drift/18": {
       "parameters": {
@@ -8079,8 +8079,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.2236067977499789
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk16000/ldpc-tc512/il2p/drift/6": {
       "parameters": {
@@ -8099,8 +8099,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 32,
-      "sigma": 1.1876558069531231
+      "minimum": 59,
+      "sigma": 0.9445132413883325
     },
     "oqpsk16000/ldpc-tc512/il2p/frequency/-6": {
       "parameters": {
@@ -8159,8 +8159,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 75,
-      "sigma": 0.5501196042201808
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk16000/ldpc-tc512/il2p/frequency/18": {
       "parameters": {
@@ -8199,8 +8199,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 40,
-      "sigma": 1.2139539573337679
+      "minimum": 62,
+      "sigma": 0.7181848464596078
     },
     "oqpsk16000/ldpc-tc512/il2p/noise/-6": {
       "parameters": {
@@ -8259,8 +8259,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 77,
-      "sigma": 0.36634754853252327
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk16000/ldpc-tc512/il2p/noise/18": {
       "parameters": {
@@ -8299,8 +8299,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 39,
-      "sigma": 1.1459310165698642
+      "minimum": 64,
+      "sigma": 0.8335087534664908
     },
     "oqpsk16000/none/fx25/clean": {
       "parameters": {
@@ -8419,8 +8419,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 75,
-      "sigma": 0.4442616583193193
+      "minimum": 78,
+      "sigma": 0.3077935056255462
     },
     "oqpsk16000/none/fx25/drift/-6": {
       "parameters": {
@@ -8519,8 +8519,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 75,
-      "sigma": 0.4442616583193193
+      "minimum": 77,
+      "sigma": 0.36634754853252327
     },
     "oqpsk16000/none/fx25/frequency/-6": {
       "parameters": {
@@ -8619,8 +8619,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 66,
-      "sigma": 1.0809352675491626
+      "minimum": 74,
+      "sigma": 0.47016234598162726
     },
     "oqpsk16000/none/fx25/noise/-6": {
       "parameters": {
@@ -8719,8 +8719,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 72,
-      "sigma": 0.5026246899500347
+      "minimum": 75,
+      "sigma": 0.4442616583193193
     },
     "oqpsk16000/none/hdlc/clean": {
       "parameters": {
@@ -8839,8 +8839,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 48,
-      "sigma": 1.142481141154959
+      "minimum": 60,
+      "sigma": 0.9733285267845752
     },
     "oqpsk16000/none/hdlc/drift/-6": {
       "parameters": {
@@ -8939,8 +8939,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 47,
-      "sigma": 0.8127277008872489
+      "minimum": 51,
+      "sigma": 0.998683343734455
     },
     "oqpsk16000/none/hdlc/frequency/-6": {
       "parameters": {
@@ -9039,8 +9039,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 50,
-      "sigma": 0.8271701918685112
+      "minimum": 60,
+      "sigma": 0.7254762501100116
     },
     "oqpsk16000/none/hdlc/noise/-6": {
       "parameters": {
@@ -9139,8 +9139,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 50,
-      "sigma": 0.8885233166386386
+      "minimum": 56,
+      "sigma": 0.6958523739384593
     },
     "oqpsk16000/none/il2p/clean": {
       "parameters": {
@@ -9259,8 +9259,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 72,
-      "sigma": 0.6805570473787207
+      "minimum": 79,
+      "sigma": 0.2236067977499789
     },
     "oqpsk16000/none/il2p/drift/-6": {
       "parameters": {
@@ -9359,8 +9359,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 71,
-      "sigma": 0.8255779474818967
+      "minimum": 78,
+      "sigma": 0.3077935056255462
     },
     "oqpsk16000/none/il2p/frequency/-6": {
       "parameters": {
@@ -9419,8 +9419,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.22360679774997888
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk16000/none/il2p/frequency/18": {
       "parameters": {
@@ -9459,8 +9459,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 69,
-      "sigma": 0.6863327411532599
+      "minimum": 78,
+      "sigma": 0.3077935056255462
     },
     "oqpsk16000/none/il2p/noise/-6": {
       "parameters": {
@@ -9519,8 +9519,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.2236067977499789
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk16000/none/il2p/noise/18": {
       "parameters": {
@@ -9559,8 +9559,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 74,
-      "sigma": 0.6569466853317862
+      "minimum": 79,
+      "sigma": 0.22360679774997894
     },
     "oqpsk16000/viterbi-k7/fx25/clean": {
       "parameters": {
@@ -9679,8 +9679,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 66,
-      "sigma": 0.8645047258706176
+      "minimum": 72,
+      "sigma": 0.598243041616119
     },
     "oqpsk16000/viterbi-k7/fx25/drift/-6": {
       "parameters": {
@@ -9779,8 +9779,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 65,
-      "sigma": 0.6386663736585051
+      "minimum": 69,
+      "sigma": 0.6048053188292994
     },
     "oqpsk16000/viterbi-k7/fx25/frequency/-6": {
       "parameters": {
@@ -9879,8 +9879,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 65,
-      "sigma": 1.019545822516343
+      "minimum": 74,
+      "sigma": 0.5712405705774793
     },
     "oqpsk16000/viterbi-k7/fx25/noise/-6": {
       "parameters": {
@@ -9979,8 +9979,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 67,
-      "sigma": 0.5871429486123998
+      "minimum": 70,
+      "sigma": 0.6069769786668839
     },
     "oqpsk16000/viterbi-k7/hdlc/clean": {
       "parameters": {
@@ -10039,8 +10039,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 1,
+      "sigma": 0.22360679774997888
     },
     "oqpsk16000/viterbi-k7/hdlc/combined/12": {
       "parameters": {
@@ -10099,8 +10099,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 74,
-      "sigma": 0.7326950970650465
+      "minimum": 79,
+      "sigma": 0.2236067977499789
     },
     "oqpsk16000/viterbi-k7/hdlc/drift/-6": {
       "parameters": {
@@ -10199,8 +10199,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 78,
-      "sigma": 0.3077935056255462
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk16000/viterbi-k7/hdlc/frequency/-6": {
       "parameters": {
@@ -10299,8 +10299,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 78,
-      "sigma": 0.4472135954999582
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk16000/viterbi-k7/hdlc/noise/-6": {
       "parameters": {
@@ -10399,8 +10399,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 78,
-      "sigma": 0.3077935056255462
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk16000/viterbi-k7/il2p/clean": {
       "parameters": {
@@ -10479,8 +10479,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 32,
-      "sigma": 1.2311740225021848
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk16000/viterbi-k7/il2p/combined/18": {
       "parameters": {
@@ -10499,8 +10499,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 35,
-      "sigma": 1.118033988749895
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk16000/viterbi-k7/il2p/combined/6": {
       "parameters": {
@@ -10519,8 +10519,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 22,
-      "sigma": 0.7880689256524124
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk16000/viterbi-k7/il2p/drift/-6": {
       "parameters": {
@@ -10559,8 +10559,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 1,
+      "sigma": 0.22360679774997894
     },
     "oqpsk16000/viterbi-k7/il2p/drift/12": {
       "parameters": {
@@ -10579,8 +10579,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 42,
-      "sigma": 0.9679060415469872
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk16000/viterbi-k7/il2p/drift/18": {
       "parameters": {
@@ -10599,8 +10599,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 53,
-      "sigma": 1.1821033884786185
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk16000/viterbi-k7/il2p/drift/6": {
       "parameters": {
@@ -10619,8 +10619,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 22,
-      "sigma": 0.9679060415469872
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk16000/viterbi-k7/il2p/frequency/-6": {
       "parameters": {
@@ -10679,8 +10679,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 33,
-      "sigma": 1.1367080817685316
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk16000/viterbi-k7/il2p/frequency/18": {
       "parameters": {
@@ -10699,8 +10699,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 40,
-      "sigma": 1.1697953037312037
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk16000/viterbi-k7/il2p/frequency/6": {
       "parameters": {
@@ -10719,8 +10719,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 25,
-      "sigma": 0.910465468000326
+      "minimum": 78,
+      "sigma": 0.3077935056255462
     },
     "oqpsk16000/viterbi-k7/il2p/noise/-6": {
       "parameters": {
@@ -10779,8 +10779,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 36,
-      "sigma": 1.1516578439248717
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk16000/viterbi-k7/il2p/noise/18": {
       "parameters": {
@@ -10799,8 +10799,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 45,
-      "sigma": 1.164157703189193
+      "minimum": 80,
+      "sigma": 0
     },
     "oqpsk16000/viterbi-k7/il2p/noise/6": {
       "parameters": {
@@ -10819,8 +10819,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 35,
-      "sigma": 0.9665456669582609
+      "minimum": 78,
+      "sigma": 0.3077935056255462
     },
     "qpsk1600/ldpc-tc512/fx25/clean": {
       "parameters": {
@@ -10859,8 +10859,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 1,
+      "sigma": 0.22360679774997885
     },
     "qpsk1600/ldpc-tc512/fx25/combined/0": {
       "parameters": {
@@ -10879,8 +10879,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 76,
-      "sigma": 0.5231483637805969
+      "minimum": 77,
+      "sigma": 0.36634754853252327
     },
     "qpsk1600/ldpc-tc512/fx25/combined/12": {
       "parameters": {
@@ -10959,8 +10959,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 2,
-      "sigma": 0.30779350562554625
+      "minimum": 3,
+      "sigma": 0.3663475485325232
     },
     "qpsk1600/ldpc-tc512/fx25/drift/0": {
       "parameters": {
@@ -10979,8 +10979,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 74,
-      "sigma": 0.47016234598162726
+      "minimum": 75,
+      "sigma": 0.4442616583193193
     },
     "qpsk1600/ldpc-tc512/fx25/drift/12": {
       "parameters": {
@@ -11059,8 +11059,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 1,
-      "sigma": 0.22360679774997896
+      "minimum": 0,
+      "sigma": 0
     },
     "qpsk1600/ldpc-tc512/fx25/frequency/0": {
       "parameters": {
@@ -11079,8 +11079,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 77,
-      "sigma": 0.36634754853252327
+      "minimum": 79,
+      "sigma": 0.2236067977499789
     },
     "qpsk1600/ldpc-tc512/fx25/frequency/12": {
       "parameters": {
@@ -11159,8 +11159,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 1,
+      "sigma": 0.22360679774997888
     },
     "qpsk1600/ldpc-tc512/fx25/noise/0": {
       "parameters": {
@@ -11179,8 +11179,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 74,
-      "sigma": 0.6569466853317862
+      "minimum": 76,
+      "sigma": 0.4103913408340616
     },
     "qpsk1600/ldpc-tc512/fx25/noise/12": {
       "parameters": {
@@ -11279,8 +11279,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 3,
-      "sigma": 0.3663475485325232
+      "minimum": 9,
+      "sigma": 0.6863327411532597
     },
     "qpsk1600/ldpc-tc512/hdlc/combined/0": {
       "parameters": {
@@ -11300,7 +11300,7 @@
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
       "minimum": 79,
-      "sigma": 0.2236067977499789
+      "sigma": 0.22360679774997896
     },
     "qpsk1600/ldpc-tc512/hdlc/combined/12": {
       "parameters": {
@@ -11379,8 +11379,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 3,
-      "sigma": 0.36634754853252327
+      "minimum": 8,
+      "sigma": 0.5026246899500346
     },
     "qpsk1600/ldpc-tc512/hdlc/drift/0": {
       "parameters": {
@@ -11399,8 +11399,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 76,
-      "sigma": 0.4103913408340616
+      "minimum": 77,
+      "sigma": 0.36634754853252327
     },
     "qpsk1600/ldpc-tc512/hdlc/drift/12": {
       "parameters": {
@@ -11479,8 +11479,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 3,
+      "sigma": 0.3663475485325232
     },
     "qpsk1600/ldpc-tc512/hdlc/frequency/0": {
       "parameters": {
@@ -11499,8 +11499,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 73,
-      "sigma": 0.48936048492959294
+      "minimum": 77,
+      "sigma": 0.36634754853252327
     },
     "qpsk1600/ldpc-tc512/hdlc/frequency/12": {
       "parameters": {
@@ -11579,8 +11579,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 2,
-      "sigma": 0.4472135954999578
+      "minimum": 7,
+      "sigma": 0.6708203932499369
     },
     "qpsk1600/ldpc-tc512/hdlc/noise/0": {
       "parameters": {
@@ -11599,8 +11599,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 76,
-      "sigma": 0.4103913408340616
+      "minimum": 78,
+      "sigma": 0.3077935056255462
     },
     "qpsk1600/ldpc-tc512/hdlc/noise/12": {
       "parameters": {
@@ -11699,8 +11699,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 1,
-      "sigma": 0.22360679774997885
+      "minimum": 5,
+      "sigma": 0.4442616583193193
     },
     "qpsk1600/ldpc-tc512/il2p/combined/0": {
       "parameters": {
@@ -11719,8 +11719,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 76,
-      "sigma": 0.5231483637805969
+      "minimum": 79,
+      "sigma": 0.2236067977499789
     },
     "qpsk1600/ldpc-tc512/il2p/combined/12": {
       "parameters": {
@@ -11799,8 +11799,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 3,
+      "sigma": 0.3663475485325232
     },
     "qpsk1600/ldpc-tc512/il2p/drift/0": {
       "parameters": {
@@ -11819,8 +11819,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 68,
-      "sigma": 0.6805570473787206
+      "minimum": 76,
+      "sigma": 0.4103913408340616
     },
     "qpsk1600/ldpc-tc512/il2p/drift/12": {
       "parameters": {
@@ -11899,8 +11899,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 2,
+      "sigma": 0.30779350562554625
     },
     "qpsk1600/ldpc-tc512/il2p/frequency/0": {
       "parameters": {
@@ -11919,8 +11919,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 75,
-      "sigma": 0.4442616583193193
+      "minimum": 79,
+      "sigma": 0.2236067977499789
     },
     "qpsk1600/ldpc-tc512/il2p/frequency/12": {
       "parameters": {
@@ -12019,8 +12019,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 73,
-      "sigma": 0.5871429486124
+      "minimum": 75,
+      "sigma": 0.5501196042201808
     },
     "qpsk1600/ldpc-tc512/il2p/noise/12": {
       "parameters": {
@@ -12119,8 +12119,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 4,
-      "sigma": 0.41039134083406165
+      "minimum": 35,
+      "sigma": 0.910465468000326
     },
     "qpsk1600/none/fx25/combined/0": {
       "parameters": {
@@ -12139,8 +12139,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 70,
-      "sigma": 0.512989176042577
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/none/fx25/combined/12": {
       "parameters": {
@@ -12199,8 +12199,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.2236067977499789
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/none/fx25/drift/-6": {
       "parameters": {
@@ -12219,8 +12219,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 2,
-      "sigma": 0.30779350562554625
+      "minimum": 29,
+      "sigma": 0.998683343734455
     },
     "qpsk1600/none/fx25/drift/0": {
       "parameters": {
@@ -12319,8 +12319,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 7,
-      "sigma": 0.5871429486123998
+      "minimum": 24,
+      "sigma": 0.6958523739384594
     },
     "qpsk1600/none/fx25/frequency/0": {
       "parameters": {
@@ -12339,8 +12339,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 68,
-      "sigma": 0.5026246899500347
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/none/fx25/frequency/12": {
       "parameters": {
@@ -12359,8 +12359,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.22360679774997894
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/none/fx25/frequency/18": {
       "parameters": {
@@ -12399,8 +12399,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 77,
-      "sigma": 0.36634754853252327
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/none/fx25/noise/-6": {
       "parameters": {
@@ -12419,8 +12419,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 7,
-      "sigma": 0.5871429486123997
+      "minimum": 31,
+      "sigma": 0.998683343734455
     },
     "qpsk1600/none/fx25/noise/0": {
       "parameters": {
@@ -12559,8 +12559,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 55,
-      "sigma": 0.5501196042201808
+      "minimum": 71,
+      "sigma": 0.6048053188292996
     },
     "qpsk1600/none/hdlc/combined/12": {
       "parameters": {
@@ -12579,8 +12579,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 74,
-      "sigma": 0.47016234598162726
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/none/hdlc/combined/18": {
       "parameters": {
@@ -12599,8 +12599,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 76,
-      "sigma": 0.4103913408340616
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/none/hdlc/combined/6": {
       "parameters": {
@@ -12619,8 +12619,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 69,
-      "sigma": 0.5104177855340405
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/none/hdlc/drift/-6": {
       "parameters": {
@@ -12659,8 +12659,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 73,
-      "sigma": 0.48936048492959294
+      "minimum": 75,
+      "sigma": 0.4442616583193193
     },
     "qpsk1600/none/hdlc/drift/12": {
       "parameters": {
@@ -12759,8 +12759,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 59,
-      "sigma": 0.8255779474818964
+      "minimum": 73,
+      "sigma": 0.48936048492959294
     },
     "qpsk1600/none/hdlc/frequency/12": {
       "parameters": {
@@ -12779,8 +12779,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 70,
-      "sigma": 0.512989176042577
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/none/hdlc/frequency/18": {
       "parameters": {
@@ -12799,8 +12799,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 72,
-      "sigma": 0.5026246899500347
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/none/hdlc/frequency/6": {
       "parameters": {
@@ -12819,8 +12819,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 67,
-      "sigma": 0.489360484929593
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/none/hdlc/noise/-6": {
       "parameters": {
@@ -12859,8 +12859,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 73,
-      "sigma": 0.48936048492959294
+      "minimum": 74,
+      "sigma": 0.47016234598162726
     },
     "qpsk1600/none/hdlc/noise/12": {
       "parameters": {
@@ -12959,8 +12959,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 27,
+      "sigma": 0.8750939799154206
     },
     "qpsk1600/none/il2p/combined/0": {
       "parameters": {
@@ -13059,8 +13059,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 1,
-      "sigma": 0.22360679774997888
+      "minimum": 14,
+      "sigma": 0.8645047258706176
     },
     "qpsk1600/none/il2p/drift/0": {
       "parameters": {
@@ -13079,8 +13079,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.22360679774997888
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/none/il2p/drift/12": {
       "parameters": {
@@ -13159,8 +13159,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 1,
-      "sigma": 0.22360679774997896
+      "minimum": 22,
+      "sigma": 0.6407232755171873
     },
     "qpsk1600/none/il2p/frequency/0": {
       "parameters": {
@@ -13179,8 +13179,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.22360679774997894
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/none/il2p/frequency/12": {
       "parameters": {
@@ -13259,8 +13259,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 1,
-      "sigma": 0.22360679774997888
+      "minimum": 17,
+      "sigma": 0.9333020044867295
     },
     "qpsk1600/none/il2p/noise/0": {
       "parameters": {
@@ -13279,8 +13279,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.22360679774997888
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/none/il2p/noise/12": {
       "parameters": {
@@ -13379,8 +13379,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 20,
-      "sigma": 0.8583950752789521
+      "minimum": 78,
+      "sigma": 0.3077935056255462
     },
     "qpsk1600/viterbi-k7/fx25/combined/0": {
       "parameters": {
@@ -13399,8 +13399,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 75,
-      "sigma": 0.4442616583193193
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/viterbi-k7/fx25/combined/12": {
       "parameters": {
@@ -13459,8 +13459,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.22360679774997894
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/viterbi-k7/fx25/drift/-6": {
       "parameters": {
@@ -13479,8 +13479,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 16,
-      "sigma": 0.6155870112510926
+      "minimum": 78,
+      "sigma": 0.3077935056255462
     },
     "qpsk1600/viterbi-k7/fx25/drift/0": {
       "parameters": {
@@ -13499,8 +13499,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 75,
-      "sigma": 0.4442616583193193
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/viterbi-k7/fx25/drift/12": {
       "parameters": {
@@ -13559,8 +13559,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.22360679774997894
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/viterbi-k7/fx25/frequency/-6": {
       "parameters": {
@@ -13579,8 +13579,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 16,
-      "sigma": 0.6155870112510925
+      "minimum": 76,
+      "sigma": 0.5231483637805969
     },
     "qpsk1600/viterbi-k7/fx25/frequency/0": {
       "parameters": {
@@ -13599,8 +13599,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 69,
-      "sigma": 0.7591546545162484
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/viterbi-k7/fx25/frequency/12": {
       "parameters": {
@@ -13619,8 +13619,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 76,
-      "sigma": 0.4103913408340616
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/viterbi-k7/fx25/frequency/18": {
       "parameters": {
@@ -13639,8 +13639,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 68,
-      "sigma": 0.5026246899500347
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/viterbi-k7/fx25/frequency/6": {
       "parameters": {
@@ -13659,8 +13659,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 76,
-      "sigma": 0.41039134083406165
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/viterbi-k7/fx25/noise/-6": {
       "parameters": {
@@ -13679,8 +13679,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 23,
-      "sigma": 0.8750939799154207
+      "minimum": 79,
+      "sigma": 0.22360679774997894
     },
     "qpsk1600/viterbi-k7/fx25/noise/0": {
       "parameters": {
@@ -13699,8 +13699,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 76,
-      "sigma": 0.4103913408340616
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/viterbi-k7/fx25/noise/12": {
       "parameters": {
@@ -13799,8 +13799,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 36,
-      "sigma": 1.005249379900069
+      "minimum": 79,
+      "sigma": 0.22360679774997896
     },
     "qpsk1600/viterbi-k7/hdlc/combined/0": {
       "parameters": {
@@ -13819,8 +13819,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 76,
-      "sigma": 0.4103913408340616
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/viterbi-k7/hdlc/combined/12": {
       "parameters": {
@@ -13879,8 +13879,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.22360679774997894
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/viterbi-k7/hdlc/drift/-6": {
       "parameters": {
@@ -13899,8 +13899,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 47,
-      "sigma": 1.0399898784932575
+      "minimum": 79,
+      "sigma": 0.22360679774997894
     },
     "qpsk1600/viterbi-k7/hdlc/drift/0": {
       "parameters": {
@@ -13999,8 +13999,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 26,
-      "sigma": 0.9233805168766387
+      "minimum": 75,
+      "sigma": 0.5501196042201808
     },
     "qpsk1600/viterbi-k7/hdlc/frequency/0": {
       "parameters": {
@@ -14019,8 +14019,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 74,
-      "sigma": 0.47016234598162726
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/viterbi-k7/hdlc/frequency/12": {
       "parameters": {
@@ -14039,8 +14039,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 76,
-      "sigma": 0.4103913408340616
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/viterbi-k7/hdlc/frequency/18": {
       "parameters": {
@@ -14059,8 +14059,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 68,
-      "sigma": 0.5026246899500347
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/viterbi-k7/hdlc/frequency/6": {
       "parameters": {
@@ -14079,8 +14079,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 76,
-      "sigma": 0.41039134083406165
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/viterbi-k7/hdlc/noise/-6": {
       "parameters": {
@@ -14099,8 +14099,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 42,
-      "sigma": 1.0711528467275955
+      "minimum": 79,
+      "sigma": 0.22360679774997888
     },
     "qpsk1600/viterbi-k7/hdlc/noise/0": {
       "parameters": {
@@ -14219,8 +14219,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 24,
-      "sigma": 0.8335087534664908
+      "minimum": 77,
+      "sigma": 0.36634754853252327
     },
     "qpsk1600/viterbi-k7/il2p/combined/0": {
       "parameters": {
@@ -14239,8 +14239,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 61,
-      "sigma": 0.2236067977499789
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/viterbi-k7/il2p/combined/12": {
       "parameters": {
@@ -14299,8 +14299,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 71,
-      "sigma": 0.5104177855340405
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/viterbi-k7/il2p/drift/-6": {
       "parameters": {
@@ -14319,8 +14319,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 37,
-      "sigma": 1.0894228312566052
+      "minimum": 74,
+      "sigma": 0.5712405705774793
     },
     "qpsk1600/viterbi-k7/il2p/drift/0": {
       "parameters": {
@@ -14339,8 +14339,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 78,
-      "sigma": 0.3077935056255462
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/viterbi-k7/il2p/drift/12": {
       "parameters": {
@@ -14419,8 +14419,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 21,
-      "sigma": 0.9445132413883325
+      "minimum": 77,
+      "sigma": 0.36634754853252327
     },
     "qpsk1600/viterbi-k7/il2p/frequency/0": {
       "parameters": {
@@ -14439,8 +14439,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 64,
-      "sigma": 0.6155870112510924
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/viterbi-k7/il2p/frequency/12": {
       "parameters": {
@@ -14459,8 +14459,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 64,
-      "sigma": 0.4103913408340616
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/viterbi-k7/il2p/frequency/18": {
       "parameters": {
@@ -14479,8 +14479,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 63,
-      "sigma": 0.36634754853252327
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/viterbi-k7/il2p/frequency/6": {
       "parameters": {
@@ -14499,8 +14499,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 63,
-      "sigma": 0.36634754853252327
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/viterbi-k7/il2p/noise/-6": {
       "parameters": {
@@ -14519,8 +14519,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 37,
-      "sigma": 0.9880869341680844
+      "minimum": 77,
+      "sigma": 0.36634754853252327
     },
     "qpsk1600/viterbi-k7/il2p/noise/0": {
       "parameters": {
@@ -14539,8 +14539,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.2236067977499789
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk1600/viterbi-k7/il2p/noise/12": {
       "parameters": {
@@ -15519,8 +15519,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 76,
-      "sigma": 0.4103913408340616
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk16000/ldpc-tc512/il2p/combined/18": {
       "parameters": {
@@ -15539,8 +15539,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.22360679774997894
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk16000/ldpc-tc512/il2p/combined/6": {
       "parameters": {
@@ -15559,8 +15559,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 47,
-      "sigma": 0.670820393249937
+      "minimum": 55,
+      "sigma": 0.7863975156570492
     },
     "qpsk16000/ldpc-tc512/il2p/drift/-6": {
       "parameters": {
@@ -15619,8 +15619,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 77,
-      "sigma": 0.36634754853252327
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk16000/ldpc-tc512/il2p/drift/18": {
       "parameters": {
@@ -15659,8 +15659,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 50,
-      "sigma": 0.8885233166386386
+      "minimum": 64,
+      "sigma": 0.894427190999916
     },
     "qpsk16000/ldpc-tc512/il2p/frequency/-6": {
       "parameters": {
@@ -15719,8 +15719,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 77,
-      "sigma": 0.36634754853252327
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk16000/ldpc-tc512/il2p/frequency/18": {
       "parameters": {
@@ -15739,8 +15739,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.22360679774997894
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk16000/ldpc-tc512/il2p/frequency/6": {
       "parameters": {
@@ -15759,8 +15759,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 51,
-      "sigma": 1.0500626547722611
+      "minimum": 63,
+      "sigma": 0.7451598203705947
     },
     "qpsk16000/ldpc-tc512/il2p/noise/-6": {
       "parameters": {
@@ -15819,8 +15819,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 77,
-      "sigma": 0.36634754853252327
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk16000/ldpc-tc512/il2p/noise/18": {
       "parameters": {
@@ -15839,8 +15839,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.22360679774997894
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk16000/ldpc-tc512/il2p/noise/6": {
       "parameters": {
@@ -15859,8 +15859,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 51,
-      "sigma": 0.7591546545162484
+      "minimum": 61,
+      "sigma": 0.8255779474818966
     },
     "qpsk16000/none/fx25/clean": {
       "parameters": {
@@ -16819,8 +16819,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 74,
-      "sigma": 0.47016234598162726
+      "minimum": 79,
+      "sigma": 0.22360679774997894
     },
     "qpsk16000/none/il2p/drift/-6": {
       "parameters": {
@@ -16879,8 +16879,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.2236067977499789
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk16000/none/il2p/drift/18": {
       "parameters": {
@@ -16919,8 +16919,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.2236067977499789
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk16000/none/il2p/frequency/-6": {
       "parameters": {
@@ -16979,8 +16979,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.22360679774997888
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk16000/none/il2p/frequency/18": {
       "parameters": {
@@ -17019,8 +17019,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 75,
-      "sigma": 0.4442616583193193
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk16000/none/il2p/noise/-6": {
       "parameters": {
@@ -17119,8 +17119,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 75,
-      "sigma": 0.4442616583193193
+      "minimum": 79,
+      "sigma": 0.22360679774997894
     },
     "qpsk16000/viterbi-k7/fx25/clean": {
       "parameters": {
@@ -18039,8 +18039,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 79,
-      "sigma": 0.2236067977499789
+      "minimum": 80,
+      "sigma": 0
     },
     "qpsk16000/viterbi-k7/il2p/combined/18": {
       "parameters": {
@@ -18079,8 +18079,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 78,
-      "sigma": 0.3077935056255462
+      "minimum": 79,
+      "sigma": 0.2236067977499789
     },
     "qpsk16000/viterbi-k7/il2p/drift/-6": {
       "parameters": {
@@ -18179,8 +18179,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 76,
-      "sigma": 0.4103913408340616
+      "minimum": 79,
+      "sigma": 0.22360679774997888
     },
     "qpsk16000/viterbi-k7/il2p/frequency/-6": {
       "parameters": {
@@ -18279,8 +18279,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 75,
-      "sigma": 0.4442616583193193
+      "minimum": 78,
+      "sigma": 0.3077935056255462
     },
     "qpsk16000/viterbi-k7/il2p/noise/-6": {
       "parameters": {
@@ -18379,8 +18379,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 77,
-      "sigma": 0.36634754853252327
+      "minimum": 79,
+      "sigma": 0.2236067977499789
     }
   }
 }
