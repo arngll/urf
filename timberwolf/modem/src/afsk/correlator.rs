@@ -22,6 +22,24 @@ pub struct Tones<'a> {
     pub space_sin: &'a [f32],
 }
 
+pub struct Powers {
+    pub mark: f32,
+    pub space: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Detector {
+    Power,
+    Magnitude,
+}
+
+impl Detector {
+    pub fn discriminate(self, powers: Powers, space_gain: f32) -> f32 {
+        let _ = (powers, space_gain);
+        unimplemented!()
+    }
+}
+
 /// Correlation-based mark/space discriminator.
 ///
 /// Maintains circular buffers of the input signal correlated against
@@ -95,6 +113,11 @@ impl Correlator {
         let space_mag = space_i * space_i + space_q * space_q;
 
         mark_mag - space_mag
+    }
+
+    pub fn powers(&mut self, sample: f32) -> Powers {
+        let _ = sample;
+        unimplemented!()
     }
 
     fn accumulate(&self, sums: [f32; 4], samples: &[f32], from: usize) -> [f32; 4] {
@@ -173,6 +196,24 @@ mod tests {
     }
 
     #[test]
+    fn the_power_detector_takes_the_gained_space_power_from_the_mark_power() {
+        let powers = Powers {
+            mark: 16.0,
+            space: 4.0,
+        };
+        assert_eq!(Detector::Power.discriminate(powers, 1.5), 7.0);
+    }
+
+    #[test]
+    fn the_magnitude_detector_takes_the_gained_space_magnitude_from_the_mark_magnitude() {
+        let powers = Powers {
+            mark: 16.0,
+            space: 4.0,
+        };
+        assert_eq!(Detector::Magnitude.discriminate(powers, 1.5), 1.0);
+    }
+
+    #[test]
     fn custom_window_discriminates() {
         // Half-symbol window — should still discriminate (less sharply).
         let window = (SAMPLE_RATE / 1200.0 / 2.0) as usize;
@@ -209,12 +250,19 @@ mod properties {
     /// |Σ x·e^{j2πf_mark t}|² - |Σ x·e^{j2πf_space t}|² over the last
     /// `window` samples, the oldest at t = 0, in f64; and the scale
     /// (Σ|x|)² it is measured against.
-    fn reference(
+    fn reference(sample_rate: f32, window: usize, tones: (f32, f32), x: &[f32]) -> Vec<(f64, f64)> {
+        tone_powers(sample_rate, window, tones, x)
+            .into_iter()
+            .map(|(mark, space, scale)| (mark - space, scale))
+            .collect()
+    }
+
+    fn tone_powers(
         sample_rate: f32,
         window: usize,
         (mark, space): (f32, f32),
         x: &[f32],
-    ) -> Vec<(f64, f64)> {
+    ) -> Vec<(f64, f64, f64)> {
         let power = |tone: f32, samples: &[f64]| {
             let w = 2.0 * PI * f64::from(tone) / f64::from(sample_rate);
             let (i, q) = samples
@@ -232,7 +280,7 @@ mod properties {
             .skip(1)
             .map(|last| {
                 let scale = last.iter().map(|s| s.abs()).sum::<f64>();
-                (power(mark, last) - power(space, last), scale * scale)
+                (power(mark, last), power(space, last), scale * scale)
             })
             .collect()
     }
@@ -273,6 +321,25 @@ mod properties {
             for (n, (output, (exact, scale))) in y.into_iter().zip(reference(sample_rate, window, (mark, space), &x)).enumerate() {
                 prop_assert!((f64::from(output) - exact).abs() <= RELATIVE_TOLERANCE * scale,
                     "sample {n}: {output} against {exact}");
+            }
+        }
+
+        #[test]
+        fn the_powers_are_the_windowed_powers_of_each_tone(
+            sample_rate in sample_rate(),
+            window in 6usize..=80,
+            mark in 900.0f32..=2500.0,
+            space in 900.0f32..=2500.0,
+            x in samples(0..=512),
+        ) {
+            let mut correlator = Correlator::with_tones(sample_rate, window, mark, space);
+            let exact = tone_powers(sample_rate, window, (mark, space), &x);
+            for (n, (&sample, (mark, space, scale))) in x.iter().zip(exact).enumerate() {
+                let powers = correlator.powers(sample);
+                prop_assert!((f64::from(powers.mark) - mark).abs() <= RELATIVE_TOLERANCE * scale,
+                    "sample {n}: mark {} against {mark}", powers.mark);
+                prop_assert!((f64::from(powers.space) - space).abs() <= RELATIVE_TOLERANCE * scale,
+                    "sample {n}: space {} against {space}", powers.space);
             }
         }
 

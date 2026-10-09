@@ -7,7 +7,7 @@
 // Re-exports of internal types used by the pipeline.
 // These modules need to be pub(crate) accessible.
 use crate::afsk::clock_recovery::ClockRecovery;
-use crate::afsk::correlator::Correlator;
+use crate::afsk::correlator::{Correlator, Detector};
 use crate::afsk::decimate::Decimator;
 use crate::afsk::emphasis::PreEmphasis;
 use crate::afsk::fir::{self, Fir};
@@ -28,6 +28,12 @@ pub struct CorrSpec {
     pub window_len: usize,
     pub mark_hz: u16,
     pub space_hz: u16,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiscSpec {
+    pub detector: Detector,
+    pub space_gain: f32,
     pub lowpass: bool,
 }
 
@@ -35,6 +41,7 @@ pub struct CorrSpec {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TimingSpec {
     pub phase_correction: f32,
+    pub interpolate: bool,
 }
 
 /// Full path from input to output.
@@ -42,6 +49,7 @@ pub struct TimingSpec {
 pub struct PathSpec {
     pub cond: CondSpec,
     pub corr: CorrSpec,
+    pub disc: DiscSpec,
     pub timing: TimingSpec,
 }
 
@@ -84,9 +92,16 @@ fn diversity_path(
             window_len: (symbols * rate / BAUD_RATE).round() as usize,
             mark_hz,
             space_hz,
+        },
+        disc: DiscSpec {
+            detector: Detector::Power,
+            space_gain: 1.0,
             lowpass,
         },
-        timing: TimingSpec { phase_correction },
+        timing: TimingSpec {
+            phase_correction,
+            interpolate: false,
+        },
     }
 }
 
@@ -133,15 +148,15 @@ fn grouped<K: PartialEq, V>(items: impl IntoIterator<Item = (K, V)>) -> Vec<(K, 
 impl CondGroup {
     fn new(
         cond: &CondSpec,
-        corrs: Vec<(CorrSpec, TimingSpec)>,
+        corrs: Vec<((CorrSpec, DiscSpec), TimingSpec)>,
         sample_rate: f32,
         leaf_idx: &mut usize,
     ) -> Self {
         let rate = Decimation::for_rate(sample_rate).rate();
         let corr_groups = grouped(corrs)
             .into_iter()
-            .map(|(spec, timings)| {
-                let group = CorrGroup::new(&spec, &timings, rate, *leaf_idx);
+            .map(|((spec, disc), timings)| {
+                let group = CorrGroup::new(&spec, &disc, &timings, rate, *leaf_idx);
                 *leaf_idx += timings.len();
                 group
             })
@@ -177,7 +192,13 @@ impl CondGroup {
 }
 
 impl CorrGroup {
-    fn new(spec: &CorrSpec, timings: &[TimingSpec], rate: f32, leaf_offset: usize) -> Self {
+    fn new(
+        spec: &CorrSpec,
+        disc: &DiscSpec,
+        timings: &[TimingSpec],
+        rate: f32,
+        leaf_offset: usize,
+    ) -> Self {
         CorrGroup {
             correlator: Correlator::with_tones(
                 rate,
@@ -185,7 +206,7 @@ impl CorrGroup {
                 f32::from(spec.mark_hz),
                 f32::from(spec.space_hz),
             ),
-            lowpass: spec
+            lowpass: disc
                 .lowpass
                 .then(|| Fir::new(&fir::lowpass(lowpass_taps(rate), LOWPASS_CUTOFF, rate))),
             leaves: timings
@@ -217,11 +238,12 @@ impl Pipeline {
     /// and correlator settings share those stages.
     pub fn from_specs(specs: &[PathSpec], sample_rate: f32) -> Self {
         let mut leaf_idx = 0usize;
-        let groups: Vec<CondGroup> = grouped(
-            specs
-                .iter()
-                .map(|s| (s.cond.clone(), (s.corr.clone(), s.timing.clone()))),
-        )
+        let groups: Vec<CondGroup> = grouped(specs.iter().map(|s| {
+            (
+                s.cond.clone(),
+                ((s.corr.clone(), s.disc.clone()), s.timing.clone()),
+            )
+        }))
         .into_iter()
         .map(|(cond, corrs)| CondGroup::new(&cond, corrs, sample_rate, &mut leaf_idx))
         .collect();
@@ -262,7 +284,7 @@ impl Pipeline {
 mod tests {
     use super::*;
 
-    fn path(pre_emphasis: bool, corr: CorrSpec, phase_correction: f32) -> PathSpec {
+    fn path(pre_emphasis: bool, corr: CorrSpec, disc: DiscSpec, timing: TimingSpec) -> PathSpec {
         PathSpec {
             cond: CondSpec {
                 dc_block: false,
@@ -270,32 +292,112 @@ mod tests {
                 pre_emphasis,
             },
             corr,
-            timing: TimingSpec { phase_correction },
+            disc,
+            timing,
         }
     }
 
-    fn corr(window_len: usize, (mark_hz, space_hz): (u16, u16), lowpass: bool) -> CorrSpec {
+    fn corr(window_len: usize, (mark_hz, space_hz): (u16, u16)) -> CorrSpec {
         CorrSpec {
             window_len,
             mark_hz,
             space_hz,
+        }
+    }
+
+    fn disc(detector: Detector, space_gain: f32, lowpass: bool) -> DiscSpec {
+        DiscSpec {
+            detector,
+            space_gain,
             lowpass,
         }
     }
 
+    fn sampled(phase_correction: f32) -> TimingSpec {
+        TimingSpec {
+            phase_correction,
+            interpolate: false,
+        }
+    }
+
+    fn interpolated(phase_correction: f32) -> TimingSpec {
+        TimingSpec {
+            phase_correction,
+            interpolate: true,
+        }
+    }
+
     #[test]
-    fn the_diversity_paths_are_six_correlators_after_the_decimating_bandpass() {
+    fn the_diversity_paths_are_ten_discriminators_on_seven_correlators_after_the_decimating_bandpass()
+     {
+        use Detector::{Magnitude, Power};
         assert_eq!(
             afsk_diversity_specs(48000.0),
             [
-                path(false, corr(8, (1200, 2200), false), 0.095),
-                path(false, corr(8, (1200, 2200), true), 0.10),
-                path(false, corr(8, (1600, 1800), true), 0.05),
-                path(false, corr(12, (1300, 2100), true), 0.05),
-                path(false, corr(10, (1200, 2200), false), 0.325),
-                path(true, corr(8, (1600, 1800), true), 0.17),
+                path(
+                    false,
+                    corr(8, (1600, 1800)),
+                    disc(Power, 1.0, false),
+                    interpolated(0.07)
+                ),
+                path(
+                    false,
+                    corr(8, (1200, 2200)),
+                    disc(Power, 1.0, true),
+                    sampled(0.10)
+                ),
+                path(
+                    false,
+                    corr(8, (1600, 1800)),
+                    disc(Power, 1.0, true),
+                    sampled(0.05)
+                ),
+                path(
+                    false,
+                    corr(8, (1300, 2100)),
+                    disc(Magnitude, 1.0, true),
+                    interpolated(0.17)
+                ),
+                path(
+                    false,
+                    corr(8, (1600, 1800)),
+                    disc(Magnitude, 1.0, true),
+                    sampled(0.30)
+                ),
+                path(
+                    true,
+                    corr(8, (1600, 1800)),
+                    disc(Power, 1.0, true),
+                    sampled(0.17)
+                ),
+                path(
+                    true,
+                    corr(12, (1300, 2100)),
+                    disc(Power, 1.4, false),
+                    interpolated(0.17)
+                ),
+                path(
+                    false,
+                    corr(10, (1300, 2100)),
+                    disc(Power, 1.4, true),
+                    interpolated(0.10)
+                ),
+                path(
+                    true,
+                    corr(10, (1300, 2100)),
+                    disc(Power, 1.4, true),
+                    interpolated(0.30)
+                ),
+                path(
+                    false,
+                    corr(10, (1300, 2100)),
+                    disc(Power, 1.0, false),
+                    sampled(0.05)
+                ),
             ]
         );
+        let pipeline = Pipeline::from_specs(&afsk_diversity_specs(48000.0), 48000.0);
+        assert_eq!(correlators(&pipeline), 7);
     }
 
     #[test]
@@ -306,8 +408,86 @@ mod tests {
                 .map(|spec| spec.corr.window_len)
                 .collect()
         };
-        assert_eq!(windows(44100.0), [9, 9, 9, 14, 11, 9]);
-        assert_eq!(windows(7200.0), [6, 6, 6, 9, 8, 6]);
+        assert_eq!(windows(44100.0), [9, 9, 9, 9, 9, 9, 14, 11, 11, 11]);
+        assert_eq!(windows(7200.0), [6, 6, 6, 6, 6, 6, 9, 8, 8, 8]);
+    }
+
+    fn correlators(pipeline: &Pipeline) -> usize {
+        pipeline.groups.iter().map(|g| g.corr_groups.len()).sum()
+    }
+
+    #[test]
+    fn paths_that_differ_after_the_correlator_share_it() {
+        let shared = corr(8, (1200, 2200));
+        let specs = [
+            path(
+                false,
+                shared.clone(),
+                disc(Detector::Power, 1.0, false),
+                sampled(0.1),
+            ),
+            path(
+                false,
+                shared.clone(),
+                disc(Detector::Magnitude, 1.0, true),
+                sampled(0.1),
+            ),
+            path(
+                false,
+                shared,
+                disc(Detector::Power, 1.4, true),
+                interpolated(0.2),
+            ),
+        ];
+        assert_eq!(correlators(&Pipeline::from_specs(&specs, 48000.0)), 1);
+    }
+
+    #[test]
+    fn each_path_s_symbols_are_those_it_makes_alone_in_spec_order() {
+        let specs = [
+            path(
+                false,
+                corr(8, (1200, 2200)),
+                disc(Detector::Power, 1.0, false),
+                sampled(0.1),
+            ),
+            path(
+                true,
+                corr(8, (1600, 1800)),
+                disc(Detector::Power, 1.0, true),
+                sampled(0.17),
+            ),
+            path(
+                false,
+                corr(10, (1300, 2100)),
+                disc(Detector::Magnitude, 1.4, true),
+                interpolated(0.1),
+            ),
+            path(
+                false,
+                corr(8, (1200, 2200)),
+                disc(Detector::Power, 1.0, true),
+                interpolated(0.3),
+            ),
+        ];
+        let samples: Vec<f32> = (0..9600)
+            .map(|i| {
+                let t = i as f32 / 48000.0;
+                let tone = if (i / 40) % 3 == 0 { 1200.0 } else { 2200.0 };
+                (2.0 * std::f32::consts::PI * tone * t).sin()
+            })
+            .collect();
+        let together = Pipeline::from_specs(&specs, 48000.0)
+            .process(&samples)
+            .to_vec();
+        let alone: Vec<Vec<bool>> = specs
+            .iter()
+            .map(|spec| {
+                Pipeline::from_specs(std::slice::from_ref(spec), 48000.0).process(&samples)[0]
+                    .clone()
+            })
+            .collect();
+        assert_eq!(together, alone);
     }
 
     #[test]
@@ -374,17 +554,15 @@ mod tests {
         let specs = vec![
             PathSpec {
                 cond: default_cond(),
-                corr: corr(8, (1200, 2200), false),
-                timing: TimingSpec {
-                    phase_correction: 0.07,
-                },
+                corr: corr(8, (1200, 2200)),
+                disc: disc(Detector::Power, 1.0, false),
+                timing: sampled(0.07),
             },
             PathSpec {
                 cond: default_cond(),
-                corr: corr(8, (1200, 2200), false),
-                timing: TimingSpec {
-                    phase_correction: 0.10,
-                },
+                corr: corr(8, (1200, 2200)),
+                disc: disc(Detector::Power, 1.0, false),
+                timing: sampled(0.10),
             },
         ];
 
@@ -419,10 +597,9 @@ mod tests {
                     agc: false,
                     pre_emphasis: false,
                 },
-                corr: corr(8, (1200, 2200), false),
-                timing: TimingSpec {
-                    phase_correction: 0.07,
-                },
+                corr: corr(8, (1200, 2200)),
+                disc: disc(Detector::Power, 1.0, false),
+                timing: sampled(0.07),
             },
             PathSpec {
                 cond: CondSpec {
@@ -430,10 +607,9 @@ mod tests {
                     agc: false,
                     pre_emphasis: false,
                 },
-                corr: corr(8, (1200, 2200), false),
-                timing: TimingSpec {
-                    phase_correction: 0.07,
-                },
+                corr: corr(8, (1200, 2200)),
+                disc: disc(Detector::Power, 1.0, false),
+                timing: sampled(0.07),
             },
         ];
 
@@ -455,10 +631,9 @@ mod tests {
             .iter()
             .map(|&pc| PathSpec {
                 cond: default_cond(),
-                corr: corr(8, (1200, 2200), false),
-                timing: TimingSpec {
-                    phase_correction: pc,
-                },
+                corr: corr(8, (1200, 2200)),
+                disc: disc(Detector::Power, 1.0, false),
+                timing: sampled(pc),
             })
             .collect();
 

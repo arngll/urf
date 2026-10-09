@@ -58,8 +58,9 @@ use tokio::sync::broadcast;
 use twaudio::backend::AudioInput;
 use twaudio::iq_adapter::{IqAdapter, IqMode};
 use twmodem::afsk::Decimation;
+use twmodem::afsk::correlator::Detector;
 use twmodem::iq::Iq;
-use twmodem::pipeline::{CondSpec, CorrSpec, PathSpec, TimingSpec, afsk_diversity_specs};
+use twmodem::pipeline::{CondSpec, CorrSpec, DiscSpec, PathSpec, TimingSpec, afsk_diversity_specs};
 
 use crate::config;
 use crate::sync::{AtomicBool, Mutex, channel};
@@ -82,10 +83,15 @@ fn afsk_paths_to_specs(paths: &[config::AfskPathConfig], sample_rate: f32) -> Ve
                 window_len: ((default_window as f32) * p.window).round() as usize,
                 mark_hz: 1200,
                 space_hz: 2200,
+            },
+            disc: DiscSpec {
+                detector: Detector::Power,
+                space_gain: 1.0,
                 lowpass: false,
             },
             timing: TimingSpec {
                 phase_correction: p.phase_correction,
+                interpolate: false,
             },
         })
         .collect()

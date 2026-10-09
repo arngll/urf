@@ -27,6 +27,11 @@ impl ClockRecovery {
         }
     }
 
+    pub fn interpolating(sample_rate: f32, baud_rate: f32, correction: f32) -> Self {
+        let _ = (sample_rate, baud_rate, correction);
+        unimplemented!()
+    }
+
     /// Feed one discriminator output sample.
     ///
     /// Returns `Some(bit)` when the clock fires (one bit period elapsed).
@@ -139,6 +144,28 @@ mod tests {
         );
     }
 
+    fn decisions(mut clock: ClockRecovery, samples: &[f32]) -> Vec<Option<bool>> {
+        samples.iter().map(|&s| clock.push_sample(s)).collect()
+    }
+
+    #[test]
+    fn the_interpolating_loop_decides_on_the_discriminator_at_the_instant_its_phase_wraps() {
+        let clock = ClockRecovery::interpolating(3200.0, BAUD_RATE, 0.0);
+        assert_eq!(
+            decisions(clock, &[1.0, 1.0, -0.4, -1.0, -1.0, 1.0]),
+            [None, None, Some(true), None, None, Some(false)]
+        );
+    }
+
+    #[test]
+    fn the_interpolating_loop_pulls_the_instant_of_a_crossing_to_mid_bit() {
+        let clock = ClockRecovery::interpolating(4800.0, BAUD_RATE, 1.0);
+        assert_eq!(
+            decisions(clock, &[1.0, 1.0, 1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0]),
+            [None, None, None, None, None, Some(false), None, None, None]
+        );
+    }
+
     #[test]
     fn custom_correction_recovers() {
         let mut clock = ClockRecovery::new(SAMPLE_RATE, BAUD_RATE, 0.5);
@@ -195,6 +222,22 @@ mod properties {
         phase: f64,
         rate_error: f64,
     ) -> Vec<bool> {
+        recover_with(
+            ClockRecovery::new(sample_rate, BAUD_RATE, correction),
+            sample_rate,
+            bits,
+            phase,
+            rate_error,
+        )
+    }
+
+    fn recover_with(
+        mut recovery: ClockRecovery,
+        sample_rate: f32,
+        bits: &[bool],
+        phase: f64,
+        rate_error: f64,
+    ) -> Vec<bool> {
         let clock = Clock {
             samples_per_symbol: f64::from(sample_rate / BAUD_RATE),
             phase,
@@ -204,7 +247,6 @@ mod properties {
             .iter()
             .map(|&bit| if bit { 1.0 } else { -1.0 })
             .collect();
-        let mut recovery = ClockRecovery::new(sample_rate, BAUD_RATE, correction);
         clock
             .raised_cosine(&levels, ROLLOFF)
             .into_iter()
@@ -248,6 +290,19 @@ mod properties {
             bits in clocked_bits(PREAMBLE, 6, 300),
         ) {
             let recovered = recover(sample_rate, correction, &bits, phase, rate_error);
+            prop_assert_eq!(locked(&recovered, &bits, LOCK), Ok(()));
+        }
+
+        #[test]
+        fn the_interpolating_loop_locks_to_any_phase_within_its_rate_error(
+            sample_rate in prop::sample::select(vec![7200.0f32, 9600.0, 11025.0, 12000.0, 16000.0, 22050.0, 44100.0, 48000.0]),
+            correction in 0.05f32..=0.35,
+            phase in 0.0f64..1.0,
+            rate_error in -RATE_ERROR..=RATE_ERROR,
+            bits in clocked_bits(PREAMBLE, 6, 300),
+        ) {
+            let clock = ClockRecovery::interpolating(sample_rate, BAUD_RATE, correction);
+            let recovered = recover_with(clock, sample_rate, &bits, phase, rate_error);
             prop_assert_eq!(locked(&recovered, &bits, LOCK), Ok(()));
         }
     }
