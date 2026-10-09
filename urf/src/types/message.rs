@@ -1010,4 +1010,117 @@ mod selection_tests {
         assert_eq!(parsed(""), (String::new(), None));
         assert_eq!(parsed("@BBS"), (String::new(), at("BBS")));
     }
+
+    #[test]
+    fn a_bulletin_to_a_station_is_of_the_category_it_is_addressed_to() {
+        let header = |msg_type, dst| Header {
+            msg_type,
+            dst,
+            ..crate::test_util::header(1, Type::Personal, "N7LEM", "", "", Timestamp::UNIX_EPOCH)
+        };
+        let wx = crate::test_util::station("WX", "ALLUS");
+        let email = Destination::parse("SMTP:a@b").unwrap();
+        assert_eq!(header(Type::Bulletin, wx.clone()).category(), Some(&Recipient::from("WX")));
+        assert_eq!(header(Type::Personal, wx).category(), None);
+        assert_eq!(header(Type::Bulletin, email).category(), None);
+    }
+
+    #[test]
+    fn a_message_is_read_once_its_addressee_has_read_it() {
+        let mut header =
+            crate::test_util::header(1, Type::Personal, "N7LEM", "W1AW", "", Timestamp::UNIX_EPOCH);
+        assert!(!header.read());
+        header.read_at = Some(Timestamp::UNIX_EPOCH);
+        assert!(header.read());
+    }
+
+    #[test]
+    fn an_at_is_named_by_its_bbs_in_any_case_and_by_no_other() {
+        let at = At::new("vk2rza").unwrap();
+        assert_eq!(at.as_str(), "VK2RZA");
+        assert!(at.is_named("vk2rza"));
+        assert!(!at.is_named("W1AW"));
+    }
+
+    #[test]
+    fn a_selection_kills_when_some_part_of_it_names_killed_messages() {
+        let killed = || Box::new(Selection::Status(Status::Killed));
+        let all = || Box::new(Selection::All);
+        let mut gone =
+            crate::test_util::header(1, Type::Personal, "N7LEM", "W1AW", "", Timestamp::UNIX_EPOCH);
+        gone.killed = true;
+        let kills = [
+            Selection::Status(Status::Killed),
+            Selection::And(killed(), all()),
+            Selection::Or(all(), killed()),
+            Selection::Last(5, killed()),
+            Selection::Reversed(killed()),
+            Selection::Listed(vec![gone]),
+            Selection::All,
+            Selection::Status(Status::New),
+            Selection::And(all(), all()),
+            Selection::Not(killed()),
+        ]
+        .map(|selection| selection.killed());
+        assert_eq!(kills, [true, true, true, true, true, true, false, false, false, false]);
+    }
+
+    #[test]
+    fn an_originator_is_written_as_a_station_or_as_smtp_and_an_address() {
+        let station = Originator::from(&station::Id::parse("N7LEM-1").unwrap());
+        assert_eq!(station, Originator::Station(Sender::from("N7LEM-1")));
+        assert_eq!(station.to_string(), "N7LEM-1");
+        assert_eq!(serde_json::to_string(&station).unwrap(), "\"N7LEM-1\"");
+        let email: Originator = serde_json::from_str("\"smtp:John.Doe@Example.com\"").unwrap();
+        assert_eq!(email, Originator::Email("John.Doe@Example.com".parse().unwrap()));
+        assert_eq!(email.to_string(), "SMTP:John.Doe@Example.com");
+        assert_eq!(serde_json::to_string(&email).unwrap(), "\"SMTP:John.Doe@Example.com\"");
+    }
+
+    #[test]
+    fn a_reply_goes_to_whoever_sent_the_message() {
+        assert_eq!(Recipient::from(&Sender::from("n7lem")), "N7LEM");
+        assert_eq!(
+            Destination::from(&Originator::from("n7lem")),
+            crate::test_util::station("N7LEM", "")
+        );
+        assert_eq!(
+            Destination::from(&Originator::from("SMTP:a@b")),
+            Destination::Email("a@b".parse().unwrap())
+        );
+    }
+
+    #[test]
+    fn a_destination_is_written_as_its_station_or_as_smtp_and_an_address() {
+        assert_eq!(crate::test_util::station("WX", "ALLUS").to_string(), "WX");
+        assert_eq!(Destination::parse("SMTP:a@b").unwrap().to_string(), "SMTP:a@b");
+    }
+
+    #[test]
+    fn a_destination_is_an_address_in_either_column_or_a_station_at_a_bbs() {
+        let columns =
+            |to: &str, at: &str| Destination::from(Columns { to: to.into(), at: at.into() });
+        assert_eq!(columns("WX", "ALLUS"), crate::test_util::station("WX", "ALLUS"));
+        assert_eq!(columns("", "a@b"), Destination::Email("a@b".parse().unwrap()));
+        assert_eq!(columns("a@b", ""), Destination::Email("a@b".parse().unwrap()));
+    }
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct Words {
+        #[serde(with = "blank_or")]
+        at: Option<At>,
+        #[serde(with = "blank_or")]
+        bid: Option<Bid>,
+    }
+
+    #[test]
+    fn a_word_that_may_be_absent_is_written_blank_when_it_is() {
+        let words = Words { at: At::new("VK2RZA"), bid: Bid::new("12345_N7LEM") };
+        let json = r#"{"at":"VK2RZA","bid":"12345_N7LEM"}"#;
+        assert_eq!(serde_json::to_string(&words).unwrap(), json);
+        assert_eq!(serde_json::from_str::<Words>(json).unwrap(), words);
+        let blank = r#"{"at":"","bid":""}"#;
+        assert_eq!(serde_json::to_string(&Words { at: None, bid: None }).unwrap(), blank);
+        assert_eq!(serde_json::from_str::<Words>(blank).unwrap(), Words { at: None, bid: None });
+    }
 }
