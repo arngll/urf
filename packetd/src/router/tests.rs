@@ -861,3 +861,33 @@ fn a_neighbors_own_route_comes_back_after_our_interlink_to_it_is_lost_and_measur
         "once C measures B again, it knows B over INP3 again"
     );
 }
+
+fn calls_placed(node: &Inp3Node) -> Vec<Option<std::num::NonZeroU8>> {
+    node.mgmt
+        .try_iter()
+        .filter_map(|command| match command {
+            switch::Command::NewLink(born) => Some(born.link_params.call_tries),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_configured_inp3_neighbor_is_called_with_two_tries_at_start_and_30_s_after_its_link_goes() {
+    let two = std::num::NonZeroU8::new(2);
+    let mut c = inp3_node("VK3XX", "VK2DOT");
+    let start = c.router.now;
+    c.router.begin();
+    assert_eq!(calls_placed(&c), vec![two]);
+    assert!(c.router.step(Picked::Nothing, start));
+    assert!(
+        c.router
+            .step(Picked::Nothing, start + Duration::from_secs(29))
+    );
+    assert_eq!(calls_placed(&c), vec![]);
+    assert!(
+        c.router
+            .step(Picked::Nothing, start + Duration::from_secs(30))
+    );
+    assert_eq!(calls_placed(&c), vec![two]);
+}

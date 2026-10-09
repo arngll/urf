@@ -1830,6 +1830,48 @@ fn a_silent_peer_costs_xid_commands_and_then_sabms_and_then_gives_up() {
     );
 }
 
+fn sent_kinds(effects: &Effects) -> Vec<Option<UnnumberedKind>> {
+    effects
+        .transmit
+        .iter()
+        .map(|frame| match frame.control {
+            ControlField::U { kind, .. } => Some(kind),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_call_given_two_tries_sends_its_xid_twice_and_gives_up_at_the_second_t1() {
+    let mut ctx = test_ctx().with_call_tries(std::num::NonZeroU8::new(2).unwrap());
+    let (link, first) = Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest);
+    let (link, second) = link.handle(&mut ctx, Event::T1Expired);
+    let (link, last) = link.handle(&mut ctx, Event::T1Expired);
+    assert_eq!(sent_kinds(&first), vec![Some(UnnumberedKind::Xid)]);
+    assert_eq!(sent_kinds(&second), vec![Some(UnnumberedKind::Xid)]);
+    assert!(matches!(link, Link::Disconnected(_)));
+    assert_eq!(sent_kinds(&last), vec![]);
+    assert_eq!(
+        last.indications,
+        vec![Indication::Error {
+            code: super::super::state::ErrorCode::G,
+        }]
+    );
+}
+
+#[test]
+fn a_call_given_two_tries_counts_the_t1_expiries_of_its_xid_and_its_sabm_together() {
+    let mut ctx = test_ctx().with_call_tries(std::num::NonZeroU8::new(2).unwrap());
+    let (link, _xid) = Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest);
+    let (link, _xid_again) = link.handle(&mut ctx, Event::T1Expired);
+    let answer = xid_response(&ctx);
+    let (link, asked) = link.handle(&mut ctx, Event::FrameReceived(answer));
+    assert_eq!(sent_kinds(&asked), vec![Some(UnnumberedKind::Sabme)]);
+    let (link, last) = link.handle(&mut ctx, Event::T1Expired);
+    assert!(matches!(link, Link::Disconnected(_)));
+    assert_eq!(sent_kinds(&last), vec![]);
+}
+
 // --- Arm 6: AwaitingRelease + UA received → Disconnected ---
 
 #[test]
