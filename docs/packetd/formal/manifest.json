@@ -114,6 +114,7 @@
   "rose_splice_uplink.cfg": {"spec":"rose_splice","expect":"holds"},
   "rose_transit.cfg": {"spec":"rose_transit","expect":"holds"},
   "rose_transit_alternatives.cfg": {"spec":"rose_transit","expect":"holds"},
+  "rose_transit_forwards_loop.cfg": {"spec":"rose_transit","expect":"violates","invariant":"NoConfirmationForALoop"},
   "rose_transit_lost_unretried.cfg": {"spec":"rose_transit","expect":"violates","invariant":"LossTriesAnAlternative"},
   "rose_transit_unretried.cfg": {"spec":"rose_transit","expect":"violates","invariant":"NetClearOnlyWhenNoAlternative"}
 }

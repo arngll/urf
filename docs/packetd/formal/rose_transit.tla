@@ -82,10 +82,11 @@ CONSTANTS
     N,          \* channels per neighbor
     MaxEvents,  \* bound on what the neighbors and the links start
     Retry,      \* whether a network-level refusal tries an alternative
-    RetryOnLoss \* whether a call lost before acceptance tries one
+    RetryOnLoss, \* whether a call lost before acceptance tries one
+    ForwardsLoop
 
 ASSUME Cardinality(Sides) >= 2 /\ N >= 1 /\ MaxEvents >= 1
-ASSUME Retry \in BOOLEAN /\ RetryOnLoss \in BOOLEAN
+ASSUME Retry \in BOOLEAN /\ RetryOnLoss \in BOOLEAN /\ ForwardsLoop \in BOOLEAN
 
 Chan == 1..N
 Key == [side: Sides, ch: Chan]
@@ -105,9 +106,11 @@ VARIABLES
     lost,       \* the neighbor whose calls this step lost, or "none": a ghost
     refused,    \* the channel whose network-level refusal this step sent back, or NoKey: a ghost
     marked,     \* the neighbors marked out of order
+    looped,
+    landed,
     events
 
-vars == <<pair, up, out, clearing, held, alts, lost, refused, marked, events>>
+vars == <<pair, up, out, clearing, held, alts, lost, refused, marked, looped, landed, events>>
 
 TypeOK ==
     /\ pair \in [Key -> Key \cup {NoKey}]
@@ -119,6 +122,8 @@ TypeOK ==
     /\ lost \in Sides \cup {"none"}
     /\ refused \in Key \cup {NoKey}
     /\ marked \subseteq Sides
+    /\ looped \subseteq Key
+    /\ landed \in Key \cup {NoKey}
     /\ events \in 0..MaxEvents
 
 KeyOf(s, ch) == [side |-> s, ch |-> ch]
@@ -136,6 +141,7 @@ EndPairing(k) ==
     /\ clearing' = clearing \ {k, pair[k]}
     /\ held' = IF pair[k] \in clearing THEN held \cup {pair[k]} ELSE held
     /\ alts' = [alts EXCEPT ![k] = {}, ![pair[k]] = {}]
+    /\ looped' = looped \ {k, pair[k]}
 
 \* A switched call not yet accepted with alternatives left on k.
 Pending(k) == alts[k] # {}
@@ -158,6 +164,8 @@ Init ==
     /\ lost = "none"
     /\ refused = NoKey
     /\ marked = {}
+    /\ looped = {}
+    /\ landed = NoKey
     /\ events = 0
 
 \* --- what a neighbor sends -------------------------------------
@@ -176,7 +184,7 @@ Switch(s, ch, t, ch2) ==
     /\ pair' = [pair EXCEPT ![KeyOf(s, ch)] = k2, ![k2] = KeyOf(s, ch)]
     /\ Sent(t, ch2, "CallRequest")
     /\ \E rest \in SUBSET (Sides \ {s, t}) : alts' = [alts EXCEPT ![k2] = rest]
-    /\ UNCHANGED <<up, clearing, held>>
+    /\ UNCHANGED <<up, clearing, held, looped>>
 
 \* A CALL REQUEST on a free channel, refused: no route, a call
 \* looping back, no link to be had, or no free channel.  The channel
@@ -185,7 +193,7 @@ Refuse(s, ch) ==
     /\ ch \in Free(s)
     /\ Sent(s, ch, "ClearRequest")
     /\ held' = held \cup {KeyOf(s, ch)}
-    /\ UNCHANGED <<pair, up, clearing, alts>>
+    /\ UNCHANGED <<pair, up, clearing, alts, looped>>
 
 \* The very call a pairing was made for, back on one of its channels
 \* with no clear out: a loop, refused not obtainable with the pairing
@@ -196,7 +204,29 @@ LoopOnPaired(s, ch) ==
     /\ k \notin clearing
     /\ Sent(s, ch, "ClearRequest")
     /\ clearing' = clearing \cup {k}
+    /\ looped' = looped \cup {k}
     /\ UNCHANGED <<pair, up, held, alts>>
+
+DeadLeg(k, retry, o) ==
+    LET c == pair[k] IN
+    IF retry /\ Pending(k) /\ c \notin clearing /\ Reachable(k) # {}
+      THEN \E t \in Reachable(k), ch2 \in Chan :
+             LET k2 == KeyOf(t, ch2) IN
+             /\ ch2 \in Free(t)
+             /\ pair' = [pair EXCEPT ![k] = NoKey, ![c] = k2, ![k2] = c]
+             /\ out' = [o EXCEPT ![t] = Append(@, [ch |-> ch2, kind |-> "CallRequest"])]
+             /\ \E rest \in SUBSET (alts[k] \ {t}) :
+                  alts' = [alts EXCEPT ![k] = {}, ![k2] = rest]
+             /\ clearing' = clearing \ {k}
+             /\ looped' = looped \ {k}
+             /\ UNCHANGED held
+      ELSE /\ pair' = Unpair(k)
+           /\ clearing' = clearing \ {k, c}
+           /\ looped' = looped \ {k, c}
+           /\ held' = held \cup {c}
+           /\ out' = IF c \in clearing THEN o
+                     ELSE [o EXCEPT ![c.side] = Append(@, [ch |-> c.ch, kind |-> "ClearRequest"])]
+           /\ alts' = [alts EXCEPT ![k] = {}, ![c] = {}]
 
 \* Any other CALL REQUEST on a paired channel no clear is out on: the
 \* old pairing is over (F6FBB), and the request is a new call, the
@@ -205,8 +235,8 @@ CallOnPaired(s, ch) ==
     LET k == KeyOf(s, ch) IN
     /\ Paired(k)
     /\ k \notin clearing
-    /\ EndPairing(k)
-    /\ UNCHANGED <<up, out>>
+    /\ DeadLeg(k, RetryOnLoss, out)
+    /\ UNCHANGED up
 
 \* Anything else on a paired channel goes to the partner under its
 \* channel, but a second clear for a partner with one out; a CLEAR
@@ -224,6 +254,7 @@ Forward(s, ch, kind) ==
          THEN EndPairing(k)
          ELSE /\ pair' = pair
               /\ held' = held
+              /\ looped' = looped
               /\ clearing' = IF kind = "ClearRequest"
                                THEN clearing \cup {pair[k]}
                                ELSE clearing
@@ -260,7 +291,7 @@ NetRefusal(s, ch) ==
                 /\ \E rest \in SUBSET (alts[k] \ {t}) :
                      alts' = [alts EXCEPT ![k] = {}, ![k2] = rest]
                 /\ refused' = NoKey
-                /\ UNCHANGED <<up, clearing, held>>
+                /\ UNCHANGED <<up, clearing, held, looped>>
          ELSE /\ Forward(s, ch, "ClearRequest")
               /\ refused' = k
 
@@ -270,13 +301,13 @@ NetRefusal(s, ch) ==
 ClearForNoCall(s, ch) ==
     /\ ch \in Free(s)
     /\ Sent(s, ch, "ClearConfirmation")
-    /\ UNCHANGED <<pair, up, clearing, held, alts>>
+    /\ UNCHANGED <<pair, up, clearing, held, alts, looped>>
 
 \* Anything else for a free channel is dropped.
 Dropped(s, ch, kind) ==
     /\ ch \in Free(s)
     /\ kind \in {"CallAccepted", "Data", "ClearConfirmation"}
-    /\ UNCHANGED <<pair, up, out, clearing, held, alts>>
+    /\ UNCHANGED <<pair, up, out, clearing, held, alts, looped>>
 
 \* What arrives on a held channel, or a CALL REQUEST or a second
 \* CLEAR REQUEST on a clearing one, is dropped.
@@ -285,7 +316,7 @@ Ignored(s, ch, kind) ==
     /\ \/ k \in held /\ kind # "ClearConfirmation"
        \/ k \in clearing /\ kind = "CallRequest"
        \/ Paired(k) /\ pair[k] \in clearing /\ kind = "ClearRequest"
-    /\ UNCHANGED <<pair, up, out, clearing, held, alts>>
+    /\ UNCHANGED <<pair, up, out, clearing, held, alts, looped>>
 
 \* --- the links ----------------------------------------------------
 
@@ -334,6 +365,7 @@ CallsLost(s) ==
                           [] k \in asked -> pair[Asker(k)]
                           [] OTHER -> pair[k]]
           /\ clearing' = clearing \ (gone \cup partners)
+          /\ looped' = looped \ (gone \cup partners)
           /\ held' = {k \in held : k.side # s} \cup partners
           /\ out' = [t \in Sides |->
                        IF t = s THEN <<>>
@@ -367,13 +399,13 @@ LinkUp(s) ==
     /\ ~up[s]
     /\ up' = [up EXCEPT ![s] = TRUE]
     /\ marked' = marked \ {s}
-    /\ UNCHANGED <<pair, out, clearing, held, alts>>
+    /\ UNCHANGED <<pair, out, clearing, held, alts, looped>>
 
 \* The period a neighbor is marked out of order for runs out.
 Unmark(s) ==
     /\ s \in marked
     /\ marked' = marked \ {s}
-    /\ UNCHANGED <<pair, up, out, clearing, held, alts>>
+    /\ UNCHANGED <<pair, up, out, clearing, held, alts, looped>>
 
 \* --- what a neighbor does with what it is sent -------------------
 
@@ -387,7 +419,9 @@ Answers(s) ==
     /\ Head(out[s]).kind = "ClearRequest"
     /\ LET ch == Head(out[s]).ch
            k == KeyOf(s, ch)
-       IN IF Paired(k)
+       IN IF Paired(k) /\ k \in looped /\ ~ForwardsLoop
+            THEN DeadLeg(k, Retry, [out EXCEPT ![s] = Tail(@)])
+          ELSE IF Paired(k)
             THEN /\ out' = [out EXCEPT
                               ![s] = Tail(@),
                               ![pair[k].side] = Append(@, [ch |-> pair[k].ch,
@@ -395,10 +429,11 @@ Answers(s) ==
                  /\ EndPairing(k)
             ELSE /\ out' = [out EXCEPT ![s] = Tail(@)]
                  /\ held' = held \ {k}
-                 /\ UNCHANGED <<pair, clearing, alts>>
+                 /\ UNCHANGED <<pair, clearing, alts, looped>>
     /\ UNCHANGED <<up, marked, events>>
     /\ lost' = "none"
     /\ refused' = NoKey
+    /\ landed' = NoKey
 
 \* A neighbor reads anything else it was sent.
 Reads(s) ==
@@ -406,9 +441,10 @@ Reads(s) ==
     /\ Len(out[s]) > 0
     /\ Head(out[s]).kind # "ClearRequest"
     /\ out' = [out EXCEPT ![s] = Tail(@)]
-    /\ UNCHANGED <<pair, up, clearing, held, alts, marked, events>>
+    /\ UNCHANGED <<pair, up, clearing, held, alts, marked, looped, events>>
     /\ lost' = "none"
     /\ refused' = NoKey
+    /\ landed' = NoKey
 
 \* --- the whole ------------------------------------------------------
 
@@ -418,23 +454,24 @@ Starts ==
     /\ events < MaxEvents
     /\ events' = events + 1
     /\ \/ \E s \in Sides: (LinkDown(s) \/ NeighborRestart(s)) /\ refused' = NoKey
-                                /\ UNCHANGED marked
+                                /\ UNCHANGED marked /\ landed' = NoKey
        \/ /\ lost' = "none"
           /\ \/ \E s \in Sides, ch \in Chan:
                   /\ up[s]
-                  /\ \/ NetRefusal(s, ch)
+                  /\ \/ NetRefusal(s, ch) /\ landed' = NoKey
                      \/ /\ refused' = NoKey
                         /\ UNCHANGED marked
-                        /\ \/ \E t \in Sides, ch2 \in Chan: Switch(s, ch, t, ch2)
-                           \/ Refuse(s, ch)
-                           \/ CallOnPaired(s, ch)
-                           \/ LoopOnPaired(s, ch)
-                           \/ \E kind \in Kinds: Forward(s, ch, kind)
-                           \/ ClearForNoCall(s, ch)
-                           \/ \E kind \in Kinds: Dropped(s, ch, kind)
-                           \/ \E kind \in Kinds: Ignored(s, ch, kind)
-             \/ \E s \in Sides: LinkUp(s) /\ refused' = NoKey
-             \/ \E s \in Sides: Unmark(s) /\ refused' = NoKey
+                        /\ \/ CallOnPaired(s, ch) /\ landed' = KeyOf(s, ch)
+                           \/ /\ landed' = NoKey
+                              /\ \/ \E t \in Sides, ch2 \in Chan: Switch(s, ch, t, ch2)
+                                 \/ Refuse(s, ch)
+                                 \/ LoopOnPaired(s, ch)
+                                 \/ \E kind \in Kinds: Forward(s, ch, kind)
+                                 \/ ClearForNoCall(s, ch)
+                                 \/ \E kind \in Kinds: Dropped(s, ch, kind)
+                                 \/ \E kind \in Kinds: Ignored(s, ch, kind)
+             \/ \E s \in Sides: LinkUp(s) /\ refused' = NoKey /\ landed' = NoKey
+             \/ \E s \in Sides: Unmark(s) /\ refused' = NoKey /\ landed' = NoKey
 
 Next ==
     \/ Starts
@@ -520,7 +557,11 @@ EndsOnlyOnClearOrCallOrLoss ==
                  /\ Len(out'[t]) >= Len(out[t]) + 1
                  /\ \E i \in Len(out[t]) + 1..Len(out'[t]) :
                       out'[t][i].kind = "ClearConfirmation"
-            \/ out' = out]_vars
+            \/ \E t \in Sides :
+                 /\ out[t] # <<>>
+                 /\ Head(out[t]).kind = "ClearRequest"
+                 /\ KeyOf(t, Head(out[t]).ch) \in {k, pair[k]}
+            \/ landed' # NoKey]_vars
 
 \* A network-level refusal reaches the caller only when no alternative
 \* is left that could take the call.
@@ -541,6 +582,18 @@ LossTriesAnAlternative ==
              /\ pair'[pair[k]] = NoKey)
             => \A t \in alts[k] : Open(t) =>
                  \A ch \in Free(t) : \E c \in Key \ {pair[k]} : pair'[c] = KeyOf(t, ch)]_vars
+
+NoConfirmationForALoop ==
+    [][\A t \in Sides :
+        (Len(out'[t]) > Len(out[t]) /\ out'[t][Len(out'[t])].kind = "ClearConfirmation")
+        => LET c == KeyOf(t, out'[t][Len(out'[t])].ch)
+           IN ~(Paired(c) /\ pair[c] \in looped)]_vars
+
+LandingTellsPartner ==
+    [][landed' # NoKey =>
+        LET c == pair[landed'] IN
+        \/ c \in held'
+        \/ pair'[c] # NoKey /\ pair'[c].side \notin {landed'.side, c.side}]_vars
 
 \* Once a CLEAR REQUEST is out on a paired channel, the pairing ends.
 ClearedEnds == \A k \in Key: [](k \in clearing => <>(~Paired(k)))

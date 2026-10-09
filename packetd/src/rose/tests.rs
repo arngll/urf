@@ -590,12 +590,89 @@ fn a_call_back_on_its_own_paired_channel_is_refused_and_the_pairing_kept() {
     l.sends(&mut rose, &data);
     assert_eq!(r.heard(), vec![switched(&data, lci(1))], "still paired");
 
-    let confirmed = Packet {
-        lci: lci(1),
-        body: PacketBody::ClearConfirmation,
-    };
-    r.sends(&mut rose, &confirmed);
-    assert_eq!(l.heard(), vec![switched(&confirmed, lci(7))]);
+    r.sends(&mut rose, &on(lci(1), PacketBody::ClearConfirmation));
+    assert_eq!(
+        l.heard(),
+        vec![refused_here(lci(7), Cause::NotObtainable, &here())],
+        "the caller is cleared, not sent a confirmation it never asked for"
+    );
+    assert_eq!(r.heard(), vec![]);
+
+    let again = call_request(lci(7), "2080123456", "KE7XO");
+    l.sends(&mut rose, &again);
+    assert_eq!(r.heard(), vec![], "channel 7 is held for L's confirmation");
+}
+
+#[test]
+fn a_looped_call_confirmed_goes_to_the_next_alternative() {
+    let (mut rose, l, r, m) = switching_three();
+    let call = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &call);
+    assert_eq!(r.heard(), vec![switched(&call, lci(1))]);
+
+    r.sends(&mut rose, &switched(&call, lci(1)));
+    assert_eq!(
+        r.heard(),
+        vec![refused_here(lci(1), Cause::NotObtainable, &here())]
+    );
+    r.sends(&mut rose, &on(lci(1), PacketBody::ClearConfirmation));
+    assert_eq!(m.heard(), vec![switched(&call, lci(1))]);
+    assert_eq!(l.heard(), vec![]);
+}
+
+#[test]
+fn a_call_repeated_by_the_caller_on_its_paired_channel_clears_the_called_side() {
+    let (mut rose, l, r) = switching();
+    let call = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &call);
+    assert_eq!(r.heard(), vec![switched(&call, lci(1))]);
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    let _ = l.heard();
+
+    l.sends(&mut rose, &call);
+    assert_eq!(
+        l.heard(),
+        vec![refused_here(lci(7), Cause::NotObtainable, &here())]
+    );
+    l.sends(&mut rose, &on(lci(7), PacketBody::ClearConfirmation));
+    assert_eq!(
+        r.heard(),
+        vec![refused_here(lci(1), Cause::NotObtainable, &here())]
+    );
+    assert_eq!(l.heard(), vec![]);
+}
+
+#[test]
+fn a_new_call_on_a_paired_channel_clears_the_other_side() {
+    let (mut rose, l, r) = switching();
+    let first = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &first);
+    assert_eq!(r.heard(), vec![switched(&first, lci(1))]);
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    let _ = l.heard();
+
+    let second = call_request(lci(7), "2080123456", "KE7XO");
+    l.sends(&mut rose, &second);
+    assert_eq!(
+        r.heard(),
+        vec![
+            refused_here(lci(1), Cause::OutOfOrder, &here()),
+            switched(&second, lci(2))
+        ]
+    );
+}
+
+#[test]
+fn a_new_call_on_a_called_channel_not_yet_accepted_moves_the_old_call_on() {
+    let (mut rose, l, r, m) = switching_three();
+    let first = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &first);
+    assert_eq!(r.heard(), vec![switched(&first, lci(1))]);
+
+    let other = call_request(lci(1), "3100777777", "W1AW");
+    r.sends(&mut rose, &other);
+    assert_eq!(m.heard().first(), Some(&switched(&first, lci(1))));
+    assert_eq!(l.heard(), vec![]);
 }
 
 /// Place a call from this node to VK2DOT at `THERE`, through R; the
