@@ -37,8 +37,6 @@ const BOUNDARY_BURSTS: [u8; 5] = [0b0101, 0b0110, 0b1001, 0b1010, 0b1111];
 
 const BURST_SYMBOLS: usize = 2;
 
-const HEADER_ONLY_ERRORS: usize = 1;
-
 /// RS parity symbols per header block.
 pub(crate) const HEADER_NROOTS: usize = 2;
 
@@ -68,8 +66,6 @@ pub enum Il2pError {
     PayloadRsFailed { block: usize },
     #[error("trailing CRC does not match the corrected packet")]
     CrcMismatch,
-    #[error("header-only packet with both its sync word and header damaged")]
-    DamagedHeaderOnly,
 }
 
 /// Whether IL2P packets end with the Hamming-coded CRC-16 that v0.6 makes
@@ -279,9 +275,7 @@ struct Candidate {
 
 /// A part of an IL2P packet the decoder collects whole before decoding it.
 enum Section {
-    Header {
-        sync_errors: usize,
-    },
+    Header,
     Payload {
         header: HeaderInfo,
         layout: BlockLayout,
@@ -415,15 +409,13 @@ impl Il2pDecoder {
     fn hunt(&mut self, bit: bool) {
         self.shift_reg = ((self.shift_reg << 1) | u32::from(bit)) & 0xFF_FFFF;
         let distance = self.crc.sync_distance();
-        let normal = (self.shift_reg ^ SYNC_WORD).count_ones();
-        let inverted = ((!self.shift_reg & 0xFF_FFFF) ^ SYNC_WORD).count_ones();
-        if normal.min(inverted) <= distance {
+        let normal = (self.shift_reg ^ SYNC_WORD).count_ones() <= distance;
+        let inverted = ((!self.shift_reg & 0xFF_FFFF) ^ SYNC_WORD).count_ones() <= distance;
+        if normal || inverted {
             self.candidates.push(Candidate::collecting(
-                inverted < normal,
+                inverted && !normal,
                 HEADER_WIRE_BYTES,
-                Section::Header {
-                    sync_errors: normal.min(inverted) as usize,
-                },
+                Section::Header,
             ));
         }
     }
@@ -449,9 +441,7 @@ impl Candidate {
             return Ok(None);
         };
         match self.section {
-            Section::Header { sync_errors } => {
-                process_header(self.inverted, sync_errors, &wire, crc, next)
-            }
+            Section::Header => process_header(self.inverted, &wire, crc, next),
             Section::Payload {
                 header,
                 layout,
@@ -470,7 +460,6 @@ impl Candidate {
 /// RS-decode the header, extract payload info, and collect what follows.
 fn process_header(
     inverted: bool,
-    sync_errors: usize,
     wire: &[u8],
     crc: TrailingCrc,
     next: &mut Vec<Candidate>,
@@ -490,11 +479,6 @@ fn process_header(
                     section,
                 ));
                 None
-            }
-            None if crc == TrailingCrc::Absent
-                && sync_errors + header_rs_corrections > HEADER_ONLY_ERRORS =>
-            {
-                return Err(Il2pError::DamagedHeaderOnly);
             }
             None => finish(
                 inverted,
@@ -634,7 +618,7 @@ mod tests {
             matches!(
                 decoder.candidates.as_slice(),
                 [Candidate {
-                    section: Section::Header { .. },
+                    section: Section::Header,
                     ..
                 }]
             ),
@@ -662,7 +646,7 @@ mod tests {
                 matches!(
                     decoder.candidates.as_slice(),
                     [Candidate {
-                        section: Section::Header { .. },
+                        section: Section::Header,
                         ..
                     }]
                 ),

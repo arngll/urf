@@ -312,7 +312,8 @@ fn two_header_symbols_damaged_apart_are_refused_with_the_trailing_crc() {
 }
 
 #[test]
-fn without_the_trailing_crc_a_header_only_packet_is_corrected_through_a_damaged_sync_word_and_header() {
+fn without_the_trailing_crc_a_header_only_packet_is_corrected_through_a_damaged_sync_word_and_header()
+ {
     let damaged_sync = (2, 0x4c);
     let damaged_header = (5, 0x00);
     let s_packet = bytes("968264888aaee4969668908a946f81");
