@@ -199,8 +199,6 @@ impl Session {
                 Code::Message,
                 concat!("kissemud ", env!("CARGO_PKG_VERSION"), " WA8DED hostmode"),
             ),
-            b'@' | b'E' | b'F' | b'K' | b'N' | b'O' | b'P' | b'Q' | b'R' | b'T' | b'U' | b'W'
-            | b'X' | b'Z' => reply(channel, Code::Ok, ""),
             _ => reply(channel, Code::Error, "INVALID COMMAND"),
         }
     }

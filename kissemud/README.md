@@ -39,7 +39,9 @@ calls, answers, sends UNPROTO frames and monitors on that one port.
 `mode` chooses the TNC's front end: `tnc2` (the default), TNC2
 command mode, or `wa8ded`, WA8DED host mode as LinBPQ's emulator and
 the WA8DED host-mode documentation describe it.  A `wa8ded` TNC
-starts in terminal mode and enters host mode on `ESC JHOST1`.
+starts in terminal mode and enters host mode on `ESC JHOST1`.  The
+radio parameters (`@ E F K N O P Q R T U W X Z`) are the engine's,
+not the TNC's: host mode answers them with `INVALID COMMAND`.
 
 ## Building and testing
 
