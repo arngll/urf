@@ -600,9 +600,12 @@ mod loom_models;
 
 #[cfg(test)]
 mod tests {
+    mod air;
     mod dsss;
+    mod emitter;
     mod ldpc;
     mod quadrants;
+    mod stereo;
     mod viterbi;
 
     use super::*;
