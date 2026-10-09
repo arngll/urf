@@ -420,13 +420,15 @@ pub(crate) struct LinkParams {
     pub(crate) frame_lifetime: Option<std::time::Duration>,
     pub(crate) dama_slave: bool,
     pub(crate) version: protocol::ax25::Version,
+    pub(crate) call_tries: Option<std::num::NonZeroU8>,
 }
 
 impl LinkParams {
     /// The context a link with `key` runs in.
     pub(crate) fn context(&self, key: &LinkKey) -> LinkContext {
-        let ctx =
-            LinkContext::new(key.1, key.0, self.params, self.baud_rate).with_version(self.version);
+        let ctx = LinkContext::new(key.1, key.0, self.params, self.baud_rate)
+            .with_version(self.version)
+            .with_call_tries(self.call_tries);
         let ctx = match self.frame_lifetime {
             Some(lifetime) => ctx.with_frame_lifetime(lifetime),
             None => ctx,
@@ -1515,6 +1517,7 @@ impl Handle {
             // v2.2 first, falling back to v2.0, unless the operator
             // says otherwise for this peer.
             version: mac.peer_versions().get(&key.0).copied().unwrap_or_default(),
+            call_tries: None,
         }
     }
 
@@ -1609,7 +1612,18 @@ impl Handle {
         serve: fn(session::Attachment) -> Served,
     ) -> Result<session::Session, CallRefused> {
         let key = (remote, local.id());
-        self.place_on(local.port(), key, Route::through(via), serve)
+        self.place_on(local.port(), key, Route::through(via), None, serve)
+    }
+
+    pub(crate) fn place_trying(
+        &self,
+        remote: station::Id,
+        local: Identity,
+        tries: Option<std::num::NonZeroU8>,
+        serve: fn(session::Attachment) -> Served,
+    ) -> Result<session::Session, CallRefused> {
+        let key = (remote, local.id());
+        self.place_on(local.port(), key, Route::through(Vec::new()), tries, serve)
     }
 
     /// Place a link on `port` to a user as `local`, a station that is
@@ -1623,7 +1637,7 @@ impl Handle {
         local: station::Id,
         route: Route,
     ) -> Result<session::Session, CallRefused> {
-        self.place_on(port, (remote, local), route, Served::Session)
+        self.place_on(port, (remote, local), route, None, Served::Session)
     }
 
     /// Place the link `key` on `port_id` by `route`, as
@@ -1633,6 +1647,7 @@ impl Handle {
         port_id: port::Id,
         key: LinkKey,
         route: Route,
+        call_tries: Option<std::num::NonZeroU8>,
         serve: fn(session::Attachment) -> Served,
     ) -> Result<session::Session, CallRefused> {
         let mac = &self.shared.ports[&port_id];
@@ -1655,7 +1670,10 @@ impl Handle {
                 attach: attach_rx,
                 control: control_rx,
             },
-            link_params: Box::new(Self::link_params_for(mac, &key)),
+            link_params: Box::new(LinkParams {
+                call_tries,
+                ..Self::link_params_for(mac, &key)
+            }),
             origin: Origin::Outbound { route },
             served: serve(attachment),
         });

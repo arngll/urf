@@ -102,13 +102,15 @@ CONSTANTS
     MaxEvents,          \* Bound on total events (for a finite model)
     Fallback,           \* whether a refused or unanswered SABME is followed
                         \* by a SABM, as before ukza-uug
-    Reopen              \* whether an XID on a link that is up sets its modulus
+    Reopen,             \* whether an XID on a link that is up sets its modulus
+    CallTries
 
 ASSUME MaxRetries >= 1
 ASSUME XidMaxRetries >= 0
 ASSUME MaxEvents >= 1
 ASSUME Fallback \in BOOLEAN
 ASSUME Reopen \in BOOLEAN
+ASSUME CallTries \in Nat
 
 Versions == {"Auto", "V20", "V20Plus", "V22"}
 Moduli == {8, 128}
@@ -129,9 +131,10 @@ VARIABLES
     frmrs,          \* FRMRs this call's XIDs have drawn
     heard,          \* whether the peer answered this call's XID
     heard_numbered, \* the peer's I or supervisory frame has been read on this link
+    expiries,
     events
 
-asking == <<order, frmrs, heard>>
+asking == <<order, frmrs, heard, expiries>>
 vars == <<version, state, modulus, agreed, settled, retries, asking,
           heard_numbered, events>>
 
@@ -153,6 +156,7 @@ Init ==
     /\ frmrs = 0
     /\ heard = FALSE
     /\ heard_numbered = FALSE
+    /\ expiries = 0
     /\ events = 0
 
 Tick == events' = events + 1 /\ events < MaxEvents
@@ -166,6 +170,7 @@ ConnectRequest ==
     /\ order' = "Figure"
     /\ frmrs' = 0
     /\ heard' = FALSE
+    /\ expiries' = 0
     /\ IF NegotiatesFirst(version)
        THEN /\ state' = "XidSent"
             /\ settled' = 0
@@ -183,7 +188,7 @@ XidResponded ==
         /\ settled' = m
         /\ state' = IF m = 128 THEN "SabmeSent" ELSE "SabmSent"
     /\ retries' = 0
-    /\ UNCHANGED <<version, modulus, agreed, order, frmrs, heard_numbered>>
+    /\ UNCHANGED <<version, modulus, agreed, order, frmrs, expiries, heard_numbered>>
     /\ heard' = TRUE
 
 \* XidSent::on_dm: a station with no XID in it at all, or none before a
@@ -220,15 +225,22 @@ XidFrmr ==
        ELSE /\ state' = IF version = "V22" THEN "Disconnected" ELSE "SabmSent"
             /\ settled' = IF version = "V22" THEN settled ELSE 8
             /\ UNCHANGED order
-    /\ UNCHANGED <<version, modulus, agreed, heard, heard_numbered>>
+    /\ UNCHANGED <<version, modulus, agreed, heard, expiries, heard_numbered>>
 
 \* XidSent::on_t1_expired: ask again, or take silence for v2.0.  A
 \* station the operator called V22 and that will not negotiate is a
 \* failed call, not a v2.0 link.
+CallSpent == CallTries > 0 /\ expiries + 1 >= CallTries
+
 XidT1Expired ==
     /\ state = "XidSent"
     /\ Tick
-    /\ IF retries < XidMaxRetries
+    /\ expiries' = expiries + 1
+    /\ IF CallSpent
+       THEN /\ state' = "Disconnected"
+            /\ retries' = 0
+            /\ UNCHANGED settled
+       ELSE IF retries < XidMaxRetries
        THEN /\ retries' = retries + 1
             /\ UNCHANGED <<state, settled>>
        ELSE IF version = "V22"
@@ -238,7 +250,7 @@ XidT1Expired ==
        ELSE /\ state' = "SabmSent"
             /\ settled' = 8
             /\ retries' = 0
-    /\ UNCHANGED <<version, modulus, agreed, asking, heard_numbered>>
+    /\ UNCHANGED <<version, modulus, agreed, order, frmrs, heard, heard_numbered>>
 
 \* Asking::on_ua, for SabmSent and SabmeSent.  4.3.3.2: the UA to a SABME is
 \* acceptance of modulo 128.
@@ -283,13 +295,20 @@ T1Expired ==
        THEN /\ state' = "SabmSent"
             /\ settled' = 8
             /\ retries' = 0
-       ELSE IF retries < MaxRetries
-       THEN /\ retries' = retries + 1
-            /\ UNCHANGED <<state, settled>>
-       ELSE /\ state' = IF Fallback /\ state = "SabmeSent" THEN "SabmSent" ELSE "Disconnected"
+            /\ UNCHANGED expiries
+       ELSE IF retries >= MaxRetries
+       THEN /\ state' = IF Fallback /\ state = "SabmeSent" THEN "SabmSent" ELSE "Disconnected"
             /\ retries' = 0
+            /\ UNCHANGED <<settled, expiries>>
+       ELSE IF CallSpent
+       THEN /\ state' = "Disconnected"
+            /\ retries' = 0
+            /\ expiries' = expiries + 1
             /\ UNCHANGED settled
-    /\ UNCHANGED <<version, modulus, agreed, asking, heard_numbered>>
+       ELSE /\ retries' = retries + 1
+            /\ expiries' = expiries + 1
+            /\ UNCHANGED <<state, settled>>
+    /\ UNCHANGED <<version, modulus, agreed, order, frmrs, heard, heard_numbered>>
 
 \* XidSent::on_xid_command: both asked at once.  The answer says what
 \* we would bring to a link; ours is still out, and its response is
@@ -478,6 +497,7 @@ TypeOK ==
     /\ frmrs \in 0..2
     /\ heard \in BOOLEAN
     /\ heard_numbered \in BOOLEAN
+    /\ expiries \in Nat
 
 \* A connected link runs at the modulus the SABM(E) that made it asked
 \* for, which the peer agreed to: nothing said after, an XID least of
@@ -530,8 +550,14 @@ V22IsV22 ==
 V20PlusAsksNothing ==
     version = "V20Plus" => state # "XidSent"
 
+CallGivenUpAtItsTries ==
+    CallTries > 0 =>
+        (state \in {"XidSent", "SabmSent", "SabmeSent", "SabmeTried", "SabmeRefused"}
+            => expiries < CallTries)
+
 SafetyInvariant ==
     /\ TypeOK
+    /\ CallGivenUpAtItsTries
     /\ ConnectedAtTheAgreedModulus
     /\ V20IsV20
     /\ AsksForWhatWasSettled

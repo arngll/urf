@@ -37,6 +37,7 @@
   "ax25_frame_lifetime_mod128.cfg": {"spec":"ax25_frame_lifetime","expect":"holds"},
   "ax25_frame_lifetime_unguarded.cfg": {"spec":"ax25_frame_lifetime","expect":"violates","invariant":"DeliveredInOrder"},
   "ax25_negotiation.cfg": {"spec":"ax25_negotiation","expect":"holds"},
+  "ax25_negotiation_call_tries.cfg": {"spec":"ax25_negotiation","expect":"holds"},
   "ax25_negotiation_fallback.cfg": {"spec":"ax25_negotiation","expect":"violates","invariant":"AsksForWhatWasSettled"},
   "ax25_negotiation_reopen.cfg": {"spec":"ax25_negotiation","expect":"violates","invariant":"ConnectedAtTheAgreedModulus"},
   "ax25_outbox.cfg": {"spec":"ax25_outbox","expect":"holds"},

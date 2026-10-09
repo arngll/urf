@@ -60,6 +60,16 @@ impl<T> Links<T> {
         switch: &switch::Handle,
         own: impl FnOnce() -> T,
     ) -> bool {
+        self.open_trying(via, switch, None, own)
+    }
+
+    pub(crate) fn open_trying(
+        &mut self,
+        via: Via<port::Id>,
+        switch: &switch::Handle,
+        tries: Option<std::num::NonZeroU8>,
+        own: impl FnOnce() -> T,
+    ) -> bool {
         if self.links.contains_key(&via) {
             return true;
         }
@@ -67,7 +77,7 @@ impl<T> Links<T> {
             warn!(owner = self.owner.name(), port = %via.port, "no port to reach a neighbor on");
             return false;
         };
-        match switch.place(via.id, local, Vec::new(), self.owner.served()) {
+        match switch.place_trying(via.id, local, tries, self.owner.served()) {
             Ok(session) => {
                 info!(owner = self.owner.name(), neighbor = %via.id, port = %via.port,
                     "placing a link to a neighbor");

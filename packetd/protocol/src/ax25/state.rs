@@ -2332,6 +2332,13 @@ pub struct LinkContext {
     pub(crate) dama: Dama,
     /// Per-peer version override.
     pub(crate) version: Version,
+    pub(crate) call: Option<CallTries>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CallTries {
+    tries: NonZeroU8,
+    expired: u8,
 }
 
 impl LinkContext {
@@ -2357,7 +2364,25 @@ impl LinkContext {
             frame_lifetime: None,
             dama: Dama::None,
             version: Version::Auto,
+            call: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_call_tries(mut self, tries: Option<NonZeroU8>) -> Self {
+        self.call = tries.map(|tries| CallTries { tries, expired: 0 });
+        self
+    }
+
+    pub(crate) fn call_starts(&mut self) {
+        self.call = self.call.map(|call| CallTries { expired: 0, ..call });
+    }
+
+    pub(crate) fn call_spent(&mut self) -> bool {
+        self.call.as_mut().is_some_and(|call| {
+            call.expired = call.expired.saturating_add(1);
+            call.expired >= call.tries.get()
+        })
     }
 
     /// A port whose medium may hold a copy of a frame for `lifetime`:
@@ -2564,6 +2589,7 @@ impl Disconnected {
     /// - `V20`: send SABM P=1, asking nothing.
     /// - `V20Plus`: send SABME P=1, asking nothing.
     pub(crate) fn on_connect_request(self, ctx: &mut LinkContext) -> ConnectRequestResult {
+        ctx.call_starts();
         match ctx.version {
             // Negotiate before the connection is made, which is what
             // the 2017 revision of 6.3.2 has a station do.  What comes
@@ -3063,6 +3089,14 @@ impl XidSent {
     /// least it could be asked for, and under `v22` the operator said
     /// it negotiates, so failing to is a failure to connect.
     pub(crate) fn on_t1_expired(self, ctx: &mut LinkContext) -> XidSentT1Result {
+        if ctx.call_spent() {
+            let (next, effects) = gave_up();
+            return XidSentT1Result::GiveUp(next, effects);
+        }
+        self.ask_again_or_settle(ctx)
+    }
+
+    fn ask_again_or_settle(self, ctx: &mut LinkContext) -> XidSentT1Result {
         if self.retry_count < ctx.params.xid_max_retries {
             let next = XidSent {
                 retry_count: self.retry_count + 1,
@@ -3244,8 +3278,8 @@ impl<M: Asked> Asking<M> {
     }
 
     /// T1 expired -- ask again, or give up at N2.
-    pub(crate) fn on_t1_expired(self, ctx: &LinkContext) -> Retry<Self> {
-        if self.retry_count >= ctx.params.max_retries {
+    pub(crate) fn on_t1_expired(self, ctx: &mut LinkContext) -> Retry<Self> {
+        if self.out_of_tries(ctx) {
             let (next, effects) = gave_up();
             return Retry::GiveUp(next, effects);
         }
@@ -3254,6 +3288,10 @@ impl<M: Asked> Asking<M> {
             ..self
         };
         Retry::Again(next, ask(ctx, M::KIND))
+    }
+
+    fn out_of_tries(&self, ctx: &mut LinkContext) -> bool {
+        self.retry_count >= ctx.params.max_retries || (!self.after_frmr && ctx.call_spent())
     }
 }
 

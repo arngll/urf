@@ -866,7 +866,10 @@ fn calls_placed(node: &Inp3Node) -> Vec<Option<std::num::NonZeroU8>> {
     node.mgmt
         .try_iter()
         .filter_map(|command| match command {
-            switch::Command::NewLink(born) => Some(born.link_params.call_tries),
+            switch::Command::NewLink(born) => {
+                node.router.switch.remove_link(&born.key);
+                Some(born.link_params.call_tries)
+            }
             _ => None,
         })
         .collect()

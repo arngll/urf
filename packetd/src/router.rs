@@ -40,7 +40,7 @@
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md)
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU8, NonZeroUsize};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -102,6 +102,8 @@ const SOFTWARE: [u8; 9] = *b"UKZA0001 ";
 const BELIEVABLE_RTT: Duration = Duration::from_secs(60);
 
 const RELINK: Duration = Duration::from_secs(30);
+
+const INP3_CALL_TRIES: NonZeroU8 = NonZeroU8::new(2).expect("two");
 
 // ---------------------------------------------------------------------------
 // The handle
@@ -489,7 +491,7 @@ impl Router {
     /// have their links placed now, and are measured once up.
     pub(crate) fn begin(&mut self) {
         for via in self.inp3_neighbors.clone() {
-            self.open_link(via);
+            self.activate(via);
         }
         self.tend();
     }
@@ -1145,6 +1147,11 @@ impl Router {
         self.links.open(via, &self.switch, || None)
     }
 
+    fn activate(&mut self, via: Via<port::Id>) {
+        self.links
+            .open_trying(via, &self.switch, Some(INP3_CALL_TRIES), || None);
+    }
+
     /// A frame down the link to a neighbor, placing the link if there
     /// is none and queueing while it is not ready.
     fn send_via(&mut self, via: Via<port::Id>, bytes: Bytes) {
@@ -1257,7 +1264,7 @@ impl Router {
                 refresh
             }
             Inp3Timer::Relink(via) => {
-                self.open_link(via);
+                self.activate(via);
                 return;
             }
         };

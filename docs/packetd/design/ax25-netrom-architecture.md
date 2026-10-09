@@ -2665,8 +2665,30 @@ we drop what it told us, and both start the interlink over.  Without
 that, its own RIP, which goes only in a full RIF, would not come
 again until its hourly refresh (ukza-831.111).  A link to a
 configured INP3 neighbor that goes, for any reason, is placed again
-30 s later (LinBPQ's `INP3Delay` for its first attempts), and the
-new link is measured and told everything as the first was.
+30 s later, and the new link is measured and told everything as the
+first was.
+
+LinBPQ's schedule for this, as BPQINP3.c's `SendRIPTimer` has it:
+the timer runs every 10 s (`INP3TIMER`, `RIPTimerCount`), and calls
+a neighbor with no link when `REALTIMETICKS - LastConnectAttempt`
+reaches `INP3Delay`.  `REALTIMETICKS` counts 100 ms (cMain.c), so
+`INP3Delay`'s 30, 120 and 300 are 3 s, 12 s and 30 s: while
+`ConnectionAttempts` is under 5 the neighbor is called every 10 s,
+and after that every 30 s for a locked route and every 20 s for one
+that is not, with no further backoff.  `ConnectionAttempts` goes back
+to 0 only when a UA answers our SABM (L2Code.c, the UA in state 2).
+Ours is LinBPQ's steady state for a locked route, which a configured
+neighbor is: every 30 s (`RELINK`), from the first.  Each call sends
+at most two setup frames, XID and SABM(E) counted together, as
+LinBPQ's `L2SETUPCROSSLINKEX(Route, 2)`, which starts `L2RETRIES` at
+N2 less 2: the call is given up at its second T1 expiry
+(`INP3_CALL_TRIES`, `LinkContext::with_call_tries`, ukza-831.112).
+A refused SABME's wait for T1 does not count, and a link asked for
+again after an FRMR has its full N2, as LinBPQ's FRMR recovery
+resets `L2RETRIES`.  `begin` places the first call the same way,
+since LinBPQ makes every activation of an INP3 route from
+`SendRIPTimer`.  `ax25_negotiation_call_tries.cfg` checks that a
+call is given up at its tries.
 What is new is told to every other neighbor before it is forgotten
 (`forget_new`), and a name is news: a destination whose alias arrives
 after its route, or this node's own alias or application set after a

@@ -949,10 +949,10 @@ fn a_dm_to_our_sabm_is_the_peer_refusing() {
 
 #[test]
 fn awaiting_t1_retries_when_under_n2() {
-    let ctx = test_ctx();
+    let mut ctx = test_ctx();
     let t1 = ctx.timing.t1();
     let state = SabmeSent::new();
-    let result = state.on_t1_expired(&ctx);
+    let result = state.on_t1_expired(&mut ctx);
 
     let Retry::Again(next, effects) = result else {
         panic!("expected Retry");
@@ -1228,12 +1228,12 @@ fn an_xid_response_that_asks_for_mod_8_makes_the_v2_0_connection() {
 
 #[test]
 fn awaiting_t1_gives_up_at_n2() {
-    let ctx = test_ctx();
+    let mut ctx = test_ctx();
     let state = SabmeSent {
         retry_count: ctx.params.max_retries,
         ..SabmeSent::new()
     };
-    let result = state.on_t1_expired(&ctx);
+    let result = state.on_t1_expired(&mut ctx);
 
     let Retry::GiveUp(next, effects) = result else {
         panic!("expected GiveUp");

@@ -1843,7 +1843,7 @@ fn sent_kinds(effects: &Effects) -> Vec<Option<UnnumberedKind>> {
 
 #[test]
 fn a_call_given_two_tries_sends_its_xid_twice_and_gives_up_at_the_second_t1() {
-    let mut ctx = test_ctx().with_call_tries(std::num::NonZeroU8::new(2).unwrap());
+    let mut ctx = test_ctx().with_call_tries(std::num::NonZeroU8::new(2));
     let (link, first) = Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest);
     let (link, second) = link.handle(&mut ctx, Event::T1Expired);
     let (link, last) = link.handle(&mut ctx, Event::T1Expired);
@@ -1861,7 +1861,7 @@ fn a_call_given_two_tries_sends_its_xid_twice_and_gives_up_at_the_second_t1() {
 
 #[test]
 fn a_call_given_two_tries_counts_the_t1_expiries_of_its_xid_and_its_sabm_together() {
-    let mut ctx = test_ctx().with_call_tries(std::num::NonZeroU8::new(2).unwrap());
+    let mut ctx = test_ctx().with_call_tries(std::num::NonZeroU8::new(2));
     let (link, _xid) = Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest);
     let (link, _xid_again) = link.handle(&mut ctx, Event::T1Expired);
     let answer = xid_response(&ctx);

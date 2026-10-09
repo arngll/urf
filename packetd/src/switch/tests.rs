@@ -271,6 +271,7 @@ fn test_link_params() -> LinkParams {
         frame_lifetime: None,
         dama_slave: false,
         version: Version::Auto,
+        call_tries: None,
     }
 }
 
