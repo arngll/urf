@@ -138,6 +138,10 @@ it arrives. The frames sent are LinBPQ's own `J`, `L`, `T`, `N` and
 `Q`, in LinBPQ's form:
 - A node link names the sending node, then the node and its alias
   (`id_link OurNode node alias`, as `node_xmit`, `HanksRT.c` 2155).
+- An unlink has the same form (`id_unlink OurNode node alias`,
+  `HanksRT.c` 2157): it is read as the node then its alias, and ours
+  names the alias the link was told with the node, which the told set
+  keeps.
 - What a user says keeps the node the user is on and the user.
 - A join is always followed by the user's topic, the default topic
   included.

@@ -79,7 +79,7 @@ fn a_lost_link_unlinks_a_node_on_the_link_it_is_now_heard_on_only() {
         drain(&mut rx0),
         vec![
             framed(protocol::frame_leave(&id("VK2RZA"), &id("G4ABC"), "Bob", "UK")),
-            framed(protocol::frame_node_unlink(&id("N7LEM"), &id("VK2RZA"))),
+            framed(protocol::frame_node_unlink(&id("N7LEM"), &id("VK2RZA"), None)),
         ]
     );
     assert_eq!(drain(&mut local), vec!["*** G4ABC has left (link lost)\n".to_string()]);
@@ -103,7 +103,7 @@ fn a_lost_link_forgets_every_user_heard_on_it_though_its_node_is_known_on_anothe
         drain(&mut rx0),
         vec![
             framed(protocol::frame_leave(&id("VK2RZA"), &id("G4ABC"), "Bob", "UK")),
-            framed(protocol::frame_node_unlink(&id("N7LEM"), &id("VK2RZA"))),
+            framed(protocol::frame_node_unlink(&id("N7LEM"), &id("VK2RZA"), None)),
         ]
     );
     assert_eq!(
@@ -134,7 +134,7 @@ fn a_leave_for_a_user_here_is_ignored() {
 fn an_unlink_for_a_node_not_heard_on_its_link_is_ignored() {
     let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
 
-    heard(&mut engine, 1, protocol::frame_node_unlink(&id("VK2RZA"), &id("VK2DOT")));
+    heard(&mut engine, 1, protocol::frame_node_unlink(&id("VK2RZA"), &id("VK2DOT"), None));
 
     assert_eq!(drain(&mut rx0), vec![]);
     assert_eq!(drain(&mut rx1), vec![]);
@@ -160,7 +160,7 @@ fn a_neighbor_heard_of_on_an_earlier_link_is_kept_there_with_the_users_joined_af
         drain(&mut rx0),
         vec![
             framed(protocol::frame_leave(&id("VK2RZA"), &id("G4ABC"), "Bob", "UK")),
-            framed(protocol::frame_node_unlink(&id("N7LEM"), &id("VK2RZA"))),
+            framed(protocol::frame_node_unlink(&id("N7LEM"), &id("VK2RZA"), None)),
         ]
     );
     assert_eq!(
@@ -184,7 +184,7 @@ fn a_neighbor_heard_of_on_an_earlier_link_is_kept_there_with_the_users_joined_af
     );
 
     heard(&mut engine, 0, protocol::frame_leave(&id("VK2RZA"), &id("G4ABC"), "Bob", "UK"));
-    heard(&mut engine, 0, protocol::frame_node_unlink(&id("VK2DOT"), &id("VK2RZA")));
+    heard(&mut engine, 0, protocol::frame_node_unlink(&id("VK2DOT"), &id("VK2RZA"), None));
 
     assert!(!engine.nodes.contains_key(&id("VK2RZA")));
     assert!(engine.may_dial(LinkId(1)));

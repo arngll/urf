@@ -28,7 +28,7 @@ pub(crate) enum FrameType {
     Leave = b'L',
     /// Node linked — `^AN node remote_node alias [version]`
     NodeLink = b'N',
-    /// Node unlinked — `^AQ node remote_node`
+    /// Node unlinked — `^AQ node remote_node alias`
     NodeUnlink = b'Q',
     /// Chat data — `^AD node user text`
     Data = b'D',
@@ -50,8 +50,8 @@ impl FrameType {
     fn parse_fields(self, text: &str) -> Vec<String> {
         let count = match self {
             Self::Join | Self::Leave | Self::NodeLink | Self::Send | Self::UserInfo => 3,
-            Self::Data | Self::Topic | Self::Keepalive => 2,
-            Self::NodeUnlink | Self::Poll | Self::PollResp => 1,
+            Self::Data | Self::Topic | Self::Keepalive | Self::NodeUnlink => 2,
+            Self::Poll | Self::PollResp => 1,
         };
         text.splitn(count, ' ').map(str::to_owned).collect()
     }
@@ -234,8 +234,13 @@ pub(crate) fn frame_node_link(
 }
 
 /// Build a NodeUnlink frame.
-pub(crate) fn frame_node_unlink(node: &station::Id, remote: &station::Id) -> Frame {
-    Frame { frame_type: FrameType::NodeUnlink, node: *node, fields: vec![remote.to_string()] }
+pub(crate) fn frame_node_unlink(
+    node: &station::Id,
+    remote: &station::Id,
+    alias: Option<&netrom::Alias>,
+) -> Frame {
+    let fields = vec![remote.to_string(), alias.map_or_else(String::new, ToString::to_string)];
+    Frame { frame_type: FrameType::NodeUnlink, node: *node, fields }
 }
 
 /// Build a Keepalive frame.
@@ -384,7 +389,7 @@ mod tests {
                 Some(&netrom::Alias::parse("ALIAS").unwrap()),
                 "v1.0",
             ),
-            frame_node_unlink(&id("N1"), &id("N2")),
+            frame_node_unlink(&id("N1"), &id("N2"), Some(&netrom::Alias::parse("ALIAS").unwrap())),
             frame_keepalive(&id("N1"), &id("N2"), "v1.0"),
             frame_poll_resp(&id("N1"), &id("N2")),
             frame_user_info(&id("N1"), &id("U1"), "Name", "QTH"),

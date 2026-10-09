@@ -2,7 +2,7 @@
 
 //! Core data types for the BPQ Chat system.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 use tokio::time::Instant;
@@ -270,7 +270,7 @@ pub(crate) struct Link {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Told {
-    pub nodes: BTreeSet<station::Id>,
+    pub nodes: BTreeMap<station::Id, Option<netrom::Alias>>,
     pub users: BTreeMap<(station::Id, station::Id), Joined>,
 }
 

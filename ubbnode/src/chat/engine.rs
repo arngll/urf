@@ -1133,7 +1133,7 @@ impl Engine {
             .nodes
             .values()
             .filter(|node| Some(node.id) != far && node.refs.keys().any(|on| *on != link))
-            .map(|node| node.id)
+            .map(|node| (node.id, node.alias))
             .collect();
         let users = self
             .users
@@ -1147,7 +1147,8 @@ impl Engine {
     fn difference(&self, was: &Told, now: &Told) -> Vec<Frame> {
         let links = now
             .nodes
-            .difference(&was.nodes)
+            .keys()
+            .filter(|node| !was.nodes.contains_key(node))
             .filter_map(|node| self.nodes.get(node))
             .map(|node| self.node_link_frame(node));
         let joins = now
@@ -1166,10 +1167,9 @@ impl Engine {
             was.users.iter().filter(|(key, _)| !now.users.contains_key(key)).map(
                 |((id, node), joined)| protocol::frame_leave(node, id, &joined.name, &joined.qth),
             );
-        let unlinks = was
-            .nodes
-            .difference(&now.nodes)
-            .map(|node| protocol::frame_node_unlink(&self.config.node_id, node));
+        let unlinks = was.nodes.iter().filter(|(node, _)| !now.nodes.contains_key(node)).map(
+            |(node, alias)| protocol::frame_node_unlink(&self.config.node_id, node, alias.as_ref()),
+        );
         links.chain(joins).chain(topics).chain(leaves).chain(unlinks).collect()
     }
 
@@ -1611,17 +1611,17 @@ mod tests {
     fn a_node_unlink_frame_counts_only_on_the_link_that_knows_the_node() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
 
-        heard(&mut engine, 1, protocol::frame_node_unlink(&id("VK2RZA"), &id("VK2DOT")));
+        heard(&mut engine, 1, protocol::frame_node_unlink(&id("VK2RZA"), &id("VK2DOT"), None));
         assert_eq!(drain(&mut rx0), vec![]);
         assert!(engine.nodes.contains_key(&id("VK2DOT")));
 
         heard(&mut engine, 0, protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, ""));
         drain(&mut rx1);
-        heard(&mut engine, 0, protocol::frame_node_unlink(&id("VK2DOT"), &id("KB1XYZ")));
+        heard(&mut engine, 0, protocol::frame_node_unlink(&id("VK2DOT"), &id("KB1XYZ"), None));
         assert_eq!(drain(&mut rx0), vec![]);
         assert_eq!(
             drain(&mut rx1),
-            vec![framed(protocol::frame_node_unlink(&id("N7LEM"), &id("KB1XYZ")))]
+            vec![framed(protocol::frame_node_unlink(&id("N7LEM"), &id("KB1XYZ"), None))]
         );
         assert!(!engine.nodes.contains_key(&id("KB1XYZ")));
     }
@@ -1658,8 +1658,12 @@ mod tests {
             vec![
                 framed(protocol::frame_leave(&id("KB1XYZ"), &id("K1ABC"), "Al", "IL")),
                 framed(protocol::frame_leave(&id("VK2DOT"), &id("W1AW"), "Hiram", "CT")),
-                framed(protocol::frame_node_unlink(&id("N7LEM"), &id("KB1XYZ"))),
-                framed(protocol::frame_node_unlink(&id("N7LEM"), &id("VK2DOT"))),
+                framed(protocol::frame_node_unlink(&id("N7LEM"), &id("KB1XYZ"), None)),
+                framed(protocol::frame_node_unlink(
+                    &id("N7LEM"),
+                    &id("VK2DOT"),
+                    Some(&netrom::Alias::parse("RAZOR").unwrap())
+                )),
             ]
         );
         assert_eq!(
@@ -1721,8 +1725,8 @@ mod tests {
             drain(&mut rx0),
             vec![
                 framed(protocol::frame_leave(&id("VK2RZA"), &id("G4ABC"), "Bob", "UK")),
-                framed(protocol::frame_node_unlink(&id("N7LEM"), &id("KB1XYZ"))),
-                framed(protocol::frame_node_unlink(&id("N7LEM"), &id("VK2RZA"))),
+                framed(protocol::frame_node_unlink(&id("N7LEM"), &id("KB1XYZ"), None)),
+                framed(protocol::frame_node_unlink(&id("N7LEM"), &id("VK2RZA"), None)),
             ]
         );
         assert_eq!(drain(&mut local), vec!["*** G4ABC has left (link lost)\n".to_string()]);
@@ -1770,7 +1774,11 @@ mod tests {
 
         assert_eq!(
             drain(&mut rxs[2]),
-            vec![framed(protocol::frame_node_unlink(&id("N7LEM"), &id("VK2DOT")))]
+            vec![framed(protocol::frame_node_unlink(
+                &id("N7LEM"),
+                &id("VK2DOT"),
+                Some(&netrom::Alias::parse("RAZOR").unwrap())
+            ))]
         );
         assert_eq!(
             engine.nodes.keys().cloned().collect::<Vec<_>>(),
@@ -2432,7 +2440,11 @@ mod tests {
             drain(&mut rx1),
             vec![
                 framed(protocol::frame_leave(&id("VK2DOT"), &id("W1AW"), "Hiram", "CT")),
-                framed(protocol::frame_node_unlink(&id("N7LEM"), &id("VK2DOT"))),
+                framed(protocol::frame_node_unlink(
+                    &id("N7LEM"),
+                    &id("VK2DOT"),
+                    Some(&netrom::Alias::parse("RAZOR").unwrap())
+                )),
             ]
         );
         assert!(!engine.users.contains_key(&at("W1AW", "VK2DOT")));
