@@ -35,7 +35,11 @@ const MAX_CRC_DISTANCE: u32 = 2;
 
 const BOUNDARY_BURSTS: [u8; 5] = [0b0101, 0b0110, 0b1001, 0b1010, 0b1111];
 
-const BURST_SYMBOLS: usize = 2;
+const HEADER_CHASE_BITS: usize = 8;
+
+const CRC_CHASE_BITS: usize = 4;
+
+const RECENT_BITS: usize = HEADER_WIRE_BYTES * 8;
 
 /// RS parity symbols per header block.
 pub(crate) const HEADER_NROOTS: usize = 2;
@@ -262,6 +266,7 @@ pub struct Il2pDecoder {
     crc: TrailingCrc,
     candidates: Vec<Candidate>,
     spare: Vec<Candidate>,
+    recent: Recent,
 }
 
 struct Candidate {
@@ -292,6 +297,11 @@ struct Octets {
     bits: u8,
 }
 
+struct Received {
+    wire: Vec<u8>,
+    reliabilities: Option<Vec<f32>>,
+}
+
 impl Octets {
     fn new(count: usize) -> Self {
         Self {
@@ -313,6 +323,64 @@ impl Octets {
         self.bytes.push(self.current);
         (self.bytes.len() == self.count).then(|| std::mem::take(&mut self.bytes))
     }
+}
+
+impl Received {
+    fn new(wire: Vec<u8>, recent: &Recent) -> Self {
+        Self {
+            reliabilities: recent.last(wire.len() * 8),
+            wire,
+        }
+    }
+}
+
+struct Recent {
+    reliabilities: [Option<f32>; RECENT_BITS],
+    next: usize,
+}
+
+impl Recent {
+    fn new() -> Self {
+        Self {
+            reliabilities: [None; RECENT_BITS],
+            next: 0,
+        }
+    }
+
+    fn push(&mut self, reliability: Option<f32>) {
+        self.reliabilities[self.next] = reliability;
+        self.next = (self.next + 1) % RECENT_BITS;
+    }
+
+    fn last(&self, count: usize) -> Option<Vec<f32>> {
+        (RECENT_BITS - count..RECENT_BITS)
+            .map(|age| self.reliabilities[(self.next + age) % RECENT_BITS])
+            .collect()
+    }
+}
+
+fn least_reliable(
+    reliabilities: &[f32],
+    positions: impl Iterator<Item = usize>,
+    count: usize,
+) -> Vec<usize> {
+    let mut positions: Vec<usize> = positions.collect();
+    positions.sort_by(|&a, &b| {
+        crate::chase::reliability(reliabilities[a])
+            .total_cmp(&crate::chase::reliability(reliabilities[b]))
+    });
+    positions.truncate(count);
+    positions
+}
+
+fn flipped(wire: &[u8], positions: &[usize], subset: u32) -> Vec<u8> {
+    let mut flipped = wire.to_vec();
+    for (index, &position) in positions.iter().enumerate() {
+        if subset >> index & 1 == 1 {
+            flipped[position / 8] ^= 0x80 >> (position % 8);
+        }
+    }
+    flipped
 }
 
 /// RS-correct one shortened block and descramble its data into `data`,
@@ -353,11 +421,19 @@ fn reassemble(
 
 /// The frame, if its trailing CRC confirms it.  Frames RS decoded without
 /// correction need no confirmation, as in il2p-test.
-fn confirm(frame: Il2pFrame, wire: &[u8]) -> Result<Option<Il2pFrame>, Il2pError> {
+fn confirm(frame: Il2pFrame, received: &Received) -> Result<Option<Il2pFrame>, Il2pError> {
+    let wire = &received.wire;
     let crc = crc16_hdlc(&frame.data);
     if frame.rs_corrections == 0
         || hamming::decode(wire) == crc
         || hamming::distance(wire, crc) <= MAX_CRC_DISTANCE
+        || received
+            .reliabilities
+            .as_deref()
+            .is_some_and(|reliabilities| {
+                let weak = least_reliable(reliabilities, hamming::codeword_bits(), CRC_CHASE_BITS);
+                hamming::differing(wire, crc).all(|position| weak.contains(&position))
+            })
     {
         Ok(Some(frame))
     } else {
@@ -372,6 +448,7 @@ impl Il2pDecoder {
             crc,
             candidates: Vec::new(),
             spare: Vec::new(),
+            recent: Recent::new(),
         }
     }
 
@@ -383,10 +460,27 @@ impl Il2pDecoder {
     /// Feed one bit (MSB first). Returns a decoded frame when a complete
     /// IL2P packet is received and all RS blocks decode successfully.
     pub fn push_bit(&mut self, raw_bit: bool) -> Result<Option<Il2pFrame>, Il2pError> {
+        self.push(raw_bit, None)
+    }
+
+    pub fn push_soft(
+        &mut self,
+        bit: bool,
+        reliability: f32,
+    ) -> Result<Option<Il2pFrame>, Il2pError> {
+        self.push(bit, Some(reliability))
+    }
+
+    fn push(
+        &mut self,
+        raw_bit: bool,
+        reliability: Option<f32>,
+    ) -> Result<Option<Il2pFrame>, Il2pError> {
+        self.recent.push(reliability);
         let mut outcome = Ok(None);
         let mut next = std::mem::take(&mut self.spare);
         for candidate in self.candidates.drain(..) {
-            match candidate.push(raw_bit, self.crc, &mut next) {
+            match candidate.push(raw_bit, &self.recent, self.crc, &mut next) {
                 Ok(None) => {}
                 Ok(Some(frame)) => outcome = Ok(Some(frame)),
                 Err(error) => {
@@ -402,15 +496,6 @@ impl Il2pDecoder {
         }
         self.hunt(raw_bit);
         outcome
-    }
-
-    pub fn push_soft(
-        &mut self,
-        bit: bool,
-        reliability: f32,
-    ) -> Result<Option<Il2pFrame>, Il2pError> {
-        let _ = (bit, reliability);
-        unimplemented!()
     }
 
     /// Watch for the sync word, in either polarity (some FM radios invert
@@ -442,6 +527,7 @@ impl Candidate {
     fn push(
         mut self,
         raw_bit: bool,
+        recent: &Recent,
         crc: TrailingCrc,
         next: &mut Vec<Candidate>,
     ) -> Result<Option<Il2pFrame>, Il2pError> {
@@ -450,7 +536,9 @@ impl Candidate {
             return Ok(None);
         };
         match self.section {
-            Section::Header => process_header(self.inverted, &wire, crc, next),
+            Section::Header => {
+                process_header(self.inverted, &Received::new(wire, recent), crc, next)
+            }
             Section::Payload {
                 header,
                 layout,
@@ -461,7 +549,7 @@ impl Candidate {
                 crc,
                 next,
             )),
-            Section::Crc(frame) => confirm(frame, &wire),
+            Section::Crc(frame) => confirm(frame, &Received::new(wire, recent)),
         }
     }
 }
@@ -469,12 +557,12 @@ impl Candidate {
 /// RS-decode the header, extract payload info, and collect what follows.
 fn process_header(
     inverted: bool,
-    wire: &[u8],
+    received: &Received,
     crc: TrailingCrc,
     next: &mut Vec<Candidate>,
 ) -> Result<Option<Il2pFrame>, Il2pError> {
     let mut decoded = None;
-    for (header_rs_corrections, header) in headers(wire, crc)? {
+    for (header_rs_corrections, header) in headers(received, crc)? {
         let frame = match BlockLayout::compute(header.payload_byte_count) {
             Some(layout) => {
                 let section = Section::Payload {
@@ -504,7 +592,8 @@ fn process_header(
     Ok(decoded)
 }
 
-fn headers(wire: &[u8], crc: TrailingCrc) -> Result<Vec<(usize, HeaderInfo)>, Il2pError> {
+fn headers(received: &Received, crc: TrailingCrc) -> Result<Vec<(usize, HeaderInfo)>, Il2pError> {
+    let wire = &received.wire;
     let rs = RsCodec::new(HEADER_NROOTS, 0, 1);
     let plain = correct_header(&rs, wire)
         .ok_or(Il2pError::HeaderRsFailed)
@@ -513,10 +602,21 @@ fn headers(wire: &[u8], crc: TrailingCrc) -> Result<Vec<(usize, HeaderInfo)>, Il
         (Ok(found), _) => Ok(vec![found]),
         (Err(error), TrailingCrc::Absent) => Err(error),
         (Err(error), TrailingCrc::Present) => {
-            let found: Vec<_> = bursts(wire)
-                .filter_map(|burst| match correct_header(&rs, &burst) {
-                    Some((0, data)) => Some((BURST_SYMBOLS, header::parse(&data, crc).ok()?)),
-                    _ => None,
+            let mut codewords: Vec<Vec<u8>> = bursts(wire)
+                .filter(|attempt| rs.is_codeword(attempt))
+                .chain(chase(&rs, received))
+                .collect();
+            codewords.sort_unstable();
+            codewords.dedup();
+            let found: Vec<_> = codewords
+                .iter()
+                .filter_map(|codeword| {
+                    let mut data = [0u8; HEADER_DATA_BYTES];
+                    descramble_block(&codeword[..HEADER_DATA_BYTES], &mut data);
+                    Some((
+                        symbols_changed(wire, codeword),
+                        header::parse(&data, crc).ok()?,
+                    ))
                 })
                 .collect();
             if found.is_empty() {
@@ -532,6 +632,21 @@ fn correct_header(rs: &RsCodec, wire: &[u8]) -> Option<(usize, [u8; HEADER_DATA_
     let mut data = [0u8; HEADER_DATA_BYTES];
     let corrections = correct(rs, wire, &mut data)?;
     Some((corrections, data))
+}
+
+fn chase(rs: &RsCodec, received: &Received) -> Vec<Vec<u8>> {
+    let Some(reliabilities) = &received.reliabilities else {
+        return Vec::new();
+    };
+    let weak = least_reliable(reliabilities, 0..received.wire.len() * 8, HEADER_CHASE_BITS);
+    rs.flips_to_codewords(&received.wire, &weak)
+        .into_iter()
+        .map(|subset| flipped(&received.wire, &weak, subset))
+        .collect()
+}
+
+fn symbols_changed(wire: &[u8], attempt: &[u8]) -> usize {
+    wire.iter().zip(attempt).filter(|(a, b)| a != b).count()
 }
 
 fn bursts(wire: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_ {

@@ -685,6 +685,15 @@ one path decodes: no rotation hypotheses. The preamble measurement takes
 the carrier's phase from the decision samples raised to the
 constellation's order (squared for BPSK), within its ambiguity.
 
+The decoder also says how far each bit can be trusted: the smallest
+magnitude among the rails of the two decision samples, the previous
+symbol's and this one's, whose change of sign alone would flip the bit.
+For BPSK that is the weaker of the two symbols; for QPSK a rail's sign
+change turns the symbol a quarter turn, which flips one bit of the
+dibit.  The receiver gives each bit and its reliability to IL2P's
+decoder, which with the trailing CRC flips the least reliable bits of a
+damaged header or CRC (il2p-wire.md, Soft decisions).
+
 The receiver runs two such paths over the same samples, each with its
 own demodulator, decoder and IL2P state, and reports the frames of
 both; the daemon suppresses the duplicates, as for AFSK's paths. They

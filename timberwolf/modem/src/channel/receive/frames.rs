@@ -2,7 +2,9 @@
 
 use super::Event;
 use crate::framing::Framing;
-use twl2::{fx25::Fx25Decoder, hdlc::HdlcDecoder, il2p::Il2pDecoder};
+use twl2::fx25::Fx25Decoder;
+use twl2::hdlc::HdlcDecoder;
+use twl2::il2p::{Il2pDecoder, Il2pError, Il2pFrame, TrailingCrc};
 
 pub(super) struct Frames {
     hdlc: Option<HdlcDecoder>,
@@ -26,6 +28,22 @@ impl Frames {
     }
 
     pub(super) fn push(&mut self, decoded: bool, raw: bool, events: &mut Vec<Event>) {
+        self.push_framed(decoded, events);
+        if let Some(il2p) = &mut self.il2p {
+            let outcome = il2p.push_bit(raw);
+            il2p_event(il2p.crc(), outcome, events);
+        }
+    }
+
+    pub(super) fn push_soft(&mut self, bit: bool, reliability: f32, events: &mut Vec<Event>) {
+        self.push_framed(bit, events);
+        if let Some(il2p) = &mut self.il2p {
+            let outcome = il2p.push_soft(bit, reliability);
+            il2p_event(il2p.crc(), outcome, events);
+        }
+    }
+
+    fn push_framed(&mut self, decoded: bool, events: &mut Vec<Event>) {
         if let Some(hdlc) = &mut self.hdlc {
             match hdlc.push_bit(decoded, &mut self.buffer) {
                 Ok(Some(payload)) => events.push(Event::Decoded {
@@ -51,16 +69,21 @@ impl Frames {
                 Err(_) => events.push(Event::Rejected(Framing::Fx25)),
             }
         }
-        if let Some(il2p) = &mut self.il2p {
-            match il2p.push_bit(raw) {
-                Ok(Some(frame)) => events.push(Event::Decoded {
-                    framing: Framing::Il2p(il2p.crc()),
-                    payload: frame.data,
-                    corrections: frame.rs_corrections,
-                }),
-                Ok(None) => {}
-                Err(_) => events.push(Event::Rejected(Framing::Il2p(il2p.crc()))),
-            }
-        }
+    }
+}
+
+fn il2p_event(
+    crc: TrailingCrc,
+    outcome: Result<Option<Il2pFrame>, Il2pError>,
+    events: &mut Vec<Event>,
+) {
+    match outcome {
+        Ok(Some(frame)) => events.push(Event::Decoded {
+            framing: Framing::Il2p(crc),
+            payload: frame.data,
+            corrections: frame.rs_corrections,
+        }),
+        Ok(None) => {}
+        Err(_) => events.push(Event::Rejected(Framing::Il2p(crc))),
     }
 }

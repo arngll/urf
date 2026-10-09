@@ -172,8 +172,28 @@ impl Decoder {
     }
 
     fn reliabilities(&self, previous: &SoftSymbol, symbol: &SoftSymbol, bits: u8) -> [f32; 2] {
-        let _ = (previous, symbol, bits);
-        [f32::INFINITY; 2]
+        let width = self.map.bits_per_symbol();
+        let mut reliabilities = [f32::INFINITY; 2];
+        for component in 0..width {
+            let flip = 1 << (width - 1 - component);
+            for (changed, magnitude) in [
+                (
+                    self.turn(previous.bits ^ flip, symbol.bits),
+                    previous.llr[component].abs(),
+                ),
+                (
+                    self.turn(previous.bits, symbol.bits ^ flip),
+                    symbol.llr[component].abs(),
+                ),
+            ] {
+                for (at, reliability) in reliabilities[..width].iter_mut().enumerate() {
+                    if (changed ^ bits) >> (width - 1 - at) & 1 == 1 {
+                        *reliability = reliability.min(magnitude);
+                    }
+                }
+            }
+        }
+        reliabilities
     }
 }
 

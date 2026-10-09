@@ -41,6 +41,17 @@ pub(super) fn distance(wire: &[u8], crc: u16) -> u32 {
         .sum()
 }
 
+pub(super) fn codeword_bits() -> impl Iterator<Item = usize> {
+    (0..WIRE_BYTES * 8).filter(|position| position % 8 != 0)
+}
+
+pub(super) fn differing(wire: &[u8], crc: u16) -> impl Iterator<Item = usize> + '_ {
+    let codewords = encode(crc);
+    codeword_bits().filter(move |&position| {
+        (wire[position / 8] ^ codewords[position / 8]) & (0x80 >> (position % 8)) != 0
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -16,7 +16,7 @@ const MAX_CHASE_BITS: usize = 3;
 /// How far a bit's soft magnitude says it can be trusted.  A magnitude
 /// that is not finite came from a sample that was not audio, so it is
 /// trusted least of all.
-fn reliability(magnitude: f32) -> f32 {
+pub(crate) fn reliability(magnitude: f32) -> f32 {
     if magnitude.is_finite() {
         magnitude
     } else {

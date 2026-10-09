@@ -126,6 +126,66 @@ further correction would admit some 6% of attempts. On the modem-test-snr
 IL2P+CRC tracks this decodes BPSK 1200 801 -> 810 and QPSK 3600
 1372 -> 1400 frames, every one listed (timberwolf-z1r.93).
 
+## Soft decisions
+
+A receiver that knows how far it can trust each bit hands the decoder
+that reliability with the bit (`Il2pDecoder::push_soft`); only the
+order of the reliabilities matters.  With the trailing CRC the decoder
+uses it twice.  A header that fails, plainly and with every boundary
+burst, is tried again with each nonempty subset of its 8 least reliable
+bits flipped; as with the bursts, an attempt that leaves an RS codeword
+needing no further correction and a header that parses goes on as a
+candidate packet of its own, counted as the symbols its flips changed.
+And a corrected packet is also accepted when every one of the CRC's 28
+codeword bits that differs from the encoding of the packet's CRC is
+among the 4 least reliable of them.  A caller with hard decisions
+(`push_bit`) and every packet without the CRC decode as before.
+
+The differential PSK receiver (qpsk-iq-modem.md) missed modem-test-snr
+frames that pymodem decoded (timberwolf-z1r.78, .79, .84): BPSK 1200
+frames 47 at 1 dB and 1 and 50 at 2 dB, and QPSK 3600 frame 65 at 8 dB,
+each with two header symbols damaged apart, and BPSK frame 63 at 1 dB,
+its CRC damaged in two codewords by two pairs.  In every one the
+damaged bits were the four least reliable of the header's 120 bits or
+of the CRC's 32.
+
+Each attempt leaves a codeword by chance with probability 1/65536, so
+the 255 attempts on a header damaged past correction admit a wrong
+header with probability about 0.4%, which the payload's RS code and the
+CRC must then refuse; one further correction would admit some 6%, as
+would 12 flipped bits.  The CRC rule accepts at most 2^4 = 16 of the
+65536 CRC values, so a miscorrected packet passes it with probability
+at most 2.4e-4, against 6e-5 for the 2-bit allowance.  On the
+modem-test-snr IL2P+CRC tracks the differential receiver decodes:
+
+| Header bits flipped | CRC bits | BPSK 1200 | QPSK 3600 |
+|---|---|---|---|
+| none (before) | none | 825 | 1418 |
+| none | 4 | 828 | 1419 |
+| 4 | 4 | 840 | 1424 |
+| 6 | 4 | 844 | 1426 |
+| 8 | none | 848 | 1429 |
+| 8 | 4 | 850 | 1431 |
+| 8 | 6 | 850 | 1432 |
+| 10 | 4 | 854 | 1437 |
+| 12 | 4 | 858 | 1443 |
+
+Eight keeps a damaged header's admission an order of magnitude below
+the 6% that the bursts above refuse.  With 8 and 4, BPSK 0 dB decodes
+40 -> 52 frames, 1 dB 86 -> 95, 2 dB 95 -> 99, QPSK 5 dB 37 -> 44,
+6 dB 83 -> 87 and 8 dB 98 -> 100, among them every frame those three
+issues list, with no track fewer and no frame that is not listed.  An
+hour of Gaussian noise at 7200 samples a second decodes no frame in
+either mode.
+
+The attempts are not RS decoded one by one.  The syndromes are linear,
+so the decoder computes the header's and each weak bit's once and keeps
+the subsets whose syndromes cancel; a burst attempt is a codeword when
+its syndromes are zero.  Decoding the clean BPSK and QPSK tracks takes
+5.0% and 7.8% more instructions than hard decisions did, most of it
+weighing each bit, and the -3 dB BPSK and 2 dB QPSK tracks, full of
+failed headers, 2.1% and 3.3% fewer.
+
 ## Differential test against il2p-test
 
 `tools/il2p.sh` builds il2p-test's coder from the reference tree

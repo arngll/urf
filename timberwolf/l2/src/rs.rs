@@ -240,6 +240,34 @@ impl RsCodec {
         Ok(num_errors)
     }
 
+    pub(crate) fn is_codeword(&self, block: &[u8]) -> bool {
+        self.syndromes(block).iter().all(|&s| s == gf256::new(0))
+    }
+
+    pub(crate) fn flips_to_codewords(&self, block: &[u8], positions: &[usize]) -> Vec<u32> {
+        let syndromes = self.syndromes(block);
+        let flipped: Vec<Vec<gf256>> = positions
+            .iter()
+            .map(|&position| {
+                let mut unit = vec![0; block.len()];
+                unit[position / 8] = 0x80 >> (position % 8);
+                self.syndromes(&unit)
+            })
+            .collect();
+        (1..1u32 << positions.len())
+            .filter(|subset| {
+                syndromes.iter().enumerate().all(|(root, &syndrome)| {
+                    flipped
+                        .iter()
+                        .enumerate()
+                        .filter(|(index, _)| subset >> index & 1 == 1)
+                        .fold(syndrome, |sum, (_, flip)| sum + flip[root])
+                        == gf256::new(0)
+                })
+            })
+            .collect()
+    }
+
     /// The block, read as a polynomial whose last symbol is the constant
     /// term, evaluated at each root of the generator.  Every one is zero
     /// exactly when the block is a codeword.  Zeros before a block leave
