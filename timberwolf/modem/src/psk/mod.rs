@@ -20,7 +20,7 @@ pub mod quadrants;
 pub mod tx;
 pub mod viterbi;
 
-use std::f32::consts::FRAC_PI_2;
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 
 use crate::g3ruh::rrc_filter::RrcFilter;
 use crate::iq::{Iq, iq};
@@ -67,6 +67,8 @@ const TURN_ABOVE: f32 = std::f32::consts::PI / 8.0;
 /// How far, in symbols, the decision instant measured over a preamble must
 /// be from the timing loop's before the loop is set to it.
 const SHIFT_ABOVE: f32 = 0.125;
+
+const SADDLE_ABOVE: f32 = 0.75;
 
 /// Gardner's loop bandwidth.  At the demodulator's 0.03 the loop swings
 /// the symbol period by some 0.7 samples a symbol at 30 samples a
@@ -330,13 +332,28 @@ impl OqpskDemod {
     /// Whether either loop is further from `burst` than tracking puts it.
     fn is_off(&self, burst: &preamble::Acquisition) -> bool {
         let burst = self.measured(burst);
-        self.is_detuned(burst.frequency)
-            || burst
-                .phase
-                .is_some_and(|phase| self.costas.turn_to(phase).abs() > TURN_ABOVE)
+        self.is_detuned(burst.frequency) || self.is_untracked(&burst)
+    }
+
+    fn is_untracked(&self, burst: &preamble::Acquisition) -> bool {
+        burst
+            .phase
+            .is_some_and(|phase| self.costas.turn_to(phase).abs() > TURN_ABOVE)
             || burst.instant.is_some_and(|instant| {
                 self.ted.shift_to(instant).abs() > SHIFT_ABOVE * self.samples_per_symbol
             })
+            || self.is_toward_saddle(burst)
+    }
+
+    fn is_toward_saddle(&self, burst: &preamble::Acquisition) -> bool {
+        let (Mode::Oqpsk, Timing::Gardner(_), Some(phase), Some(instant)) =
+            (self.mode, &self.ted, burst.phase, burst.instant)
+        else {
+            return false;
+        };
+        self.costas.turn_to(phase).abs() / FRAC_PI_4
+            + self.ted.shift_to(instant).abs() / (self.samples_per_symbol / 4.0)
+            > SADDLE_ABOVE
     }
 
     fn measured(&self, burst: &preamble::Acquisition) -> preamble::Acquisition {

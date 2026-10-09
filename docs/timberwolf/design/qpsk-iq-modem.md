@@ -295,6 +295,26 @@ window, the smaller line at most 0.02, set the loops wrong and LDPC HDLC
 fell from 1374 frames to 1240 over the channel gate, six cases below
 their bounds.  Flags, coded or not, give O-QPSK the frequency alone.
 
+Timed by Gardner's detector, which has no gain at the saddle, O-QPSK's
+loops are also set to the measurement when their carrier and timing
+together are on the way to a saddle: when the carrier's distance from
+the measured phase over 45 degrees and the instant's distance over a
+quarter symbol add to more than 0.75, though each lies within its own
+bound (timberwolf-z1r.105).  On seed 2 of the channel gate's O-QPSK
+1600 uncoded IL2P case at 0 dB 25 Hz off, the first burst was measured
+with the Costas loop 20 degrees and the timing 3.15 samples of 30 off
+(0.86 of the way), each inside its bound, and untouched the loops
+walked to the saddle, crossed to the other pairing inside the header,
+and lost the frame; now it decodes.  Over seeds 1-200 the O-QPSK 1600
+IL2P cases recover 18296 -> 18303 frames uncoded and 17438 -> 17439
+with LDPC, the largest fall one frame (uncoded, noise only at -6 dB);
+at 0.6 they gain as much with four cases a frame worse, at 0.9 three
+frames.  At 16000 symbols a second, timed by decisions, the same rule
+lost three frames at 6 dB, so it applies to Gardner's loop alone.
+Seed 19 of the same case still loses its second frame to a cycle slip
+of the Costas loop at 0 dB inside the sync word and header, after the
+burst was measured and taken.
+
 O-QPSK's lines are measured at three samples a symbol as well
 (timberwolf-z1r.104).  At the RRC's roll-off of 0.25 r(n)² occupies
 ±1.25/T, so sampled at 3/T neither line at ±1/T takes in an alias, and
