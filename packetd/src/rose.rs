@@ -568,6 +568,7 @@ impl Rose {
         if self.taken_here(key, &body) {
             return;
         }
+        let body = self.exhausted(key, body);
         if matches!(
             body,
             PacketBody::CallAccepted | PacketBody::ClearRequest { .. }
@@ -582,7 +583,7 @@ impl Rose {
     fn taken_here(&mut self, key: CallKey, body: &PacketBody) -> bool {
         match body {
             PacketBody::ClearRequest { cause, .. } if tries_next(*cause) => {
-                self.switch_to_next(key, *cause)
+                self.switch_to_next(key)
             }
             PacketBody::ClearConfirmation if self.refused_here(key) => {
                 self.refusal_confirmed(key);
@@ -595,16 +596,8 @@ impl Rose {
     /// The neighbor a switched call was sent on to, `key`, refused it
     /// for a network-level cause before accepting it: the refusal is
     /// confirmed there when the call goes to the next alternative that
-    /// can take it (`move_to_next`).  Whether one could.  A neighbor
-    /// that answers out of order is marked so.
-    fn switch_to_next(&mut self, key: CallKey, cause: Cause) -> bool {
-        let asking = self
-            .transits
-            .get(&key)
-            .is_some_and(|transit| transit.attempt.is_some());
-        if asking && cause == Cause::OutOfOrder {
-            self.mark_out_of_order(key.0);
-        }
+    /// can take it (`move_to_next`).  Whether one could.
+    fn switch_to_next(&mut self, key: CallKey) -> bool {
         let Some(next) = self.move_to_next(key) else {
             return false;
         };
@@ -744,26 +737,39 @@ impl Rose {
     fn on_call_packet(&mut self, key: CallKey, packet: &Packet) {
         if let PacketBody::ClearRequest { cause, .. } = packet.body
             && tries_next(cause)
-            && self.place_next(key, cause)
+            && self.place_next(key)
         {
             return;
         }
-        self.drive(key, |c| c.on_packet(packet));
+        let packet = self.call_exhausted(key, packet);
+        self.drive(key, |c| c.on_packet(&packet));
+    }
+
+    fn exhausted(&self, key: CallKey, body: PacketBody) -> PacketBody {
+        let asking = self
+            .transits
+            .get(&key)
+            .is_some_and(|transit| transit.attempt.is_some());
+        out_of_order_if(asking, body)
+    }
+
+    fn call_exhausted(&self, key: CallKey, packet: &Packet) -> Packet {
+        let asking = self
+            .calls
+            .get(&key)
+            .is_some_and(|served| served.call.state() == state::State::AwaitingCallAccepted);
+        Packet {
+            lci: packet.lci,
+            body: out_of_order_if(asking, packet.body.clone()),
+        }
     }
 
     /// The neighbor a call this node placed was sent to, `key`, refused
     /// it for a network-level cause before accepting it: the refusal
     /// is confirmed there when the call is asked again of the next
     /// alternative that can take it (`redirect_to_next`).  Whether one
-    /// could.  A neighbor that answers out of order is marked so.
-    fn place_next(&mut self, key: CallKey, cause: Cause) -> bool {
-        let asking = self
-            .calls
-            .get(&key)
-            .is_some_and(|served| served.call.state() == state::State::AwaitingCallAccepted);
-        if asking && cause == Cause::OutOfOrder {
-            self.mark_out_of_order(key.0);
-        }
+    /// could.
+    fn place_next(&mut self, key: CallKey) -> bool {
         let Some(next) = self.redirect_to_next(key) else {
             return false;
         };
@@ -1621,6 +1627,21 @@ fn failure(called: station::Id, why: impl std::fmt::Display) -> Bytes {
 /// missing route are cleared with) and "Out of Order".
 fn tries_next(cause: Cause) -> bool {
     matches!(cause, Cause::NotObtainable | Cause::OutOfOrder)
+}
+
+fn out_of_order_if(exhausted: bool, body: PacketBody) -> PacketBody {
+    match body {
+        PacketBody::ClearRequest {
+            cause,
+            diagnostic,
+            facilities,
+        } if exhausted && tries_next(cause) => PacketBody::ClearRequest {
+            cause: Cause::OutOfOrder,
+            diagnostic,
+            facilities,
+        },
+        other => other,
+    }
 }
 
 /// A CLEAR CONFIRMATION on `lci`.

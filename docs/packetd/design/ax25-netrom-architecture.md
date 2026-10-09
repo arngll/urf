@@ -2190,7 +2190,11 @@ cause a loop and a missing route are cleared with, or out of order
 -- is confirmed there, and the call is sent to the next alternative
 that can take it, the caller's pairing moved to the new channel
 (`switch_to_next`).  Only when none is left does the refusal cross
-to the caller, as it came, with where it failed.  CALL ACCEPTED, or
+to the caller, and then out of order, as W2VY has it ("If it runs
+out of alternatives the call will be cleared with a cause of 'Out of
+Order'"), with the facility that says where it failed kept; a call
+this node placed ends the same way, its session told of a link
+failure (ukza-831.96.93).  CALL ACCEPTED, or
 any other clear, ends the trying, and so does a clear out on either
 side: a refusal crossing the caller's own clear is not tried again.
 A call this node places tries its alternatives the same way, with
@@ -2208,8 +2212,12 @@ Whether the neighbor is also marked out of order follows the link, as
 below.  A neighbor is marked out of order, as W2VY's switch
 marks one it cannot establish network-level communications with and
 Linux starts a neighbor's `ftimer`, when a link to it cannot be placed
-or comes to nothing, never coming up, and when it answers a call out
-of order; routing passes over it, for a switched call as for one this
+or comes to nothing, never coming up; a CLEAR REQUEST that says out
+of order marks nothing, since W2VY marks a neighbor only when it
+"can not establish network level communications" with it, and Linux
+starts the timer only on a link failure, and a switch whose own
+alternatives ran out says out of order of a call that never reached
+it (ukza-831.96.93); routing passes over it, for a switched call as for one this
 node places (Linux passes over a failed neighbor only for a call it
 places, `rose_get_neigh`), until the `out-of-order` period has passed
 or its link comes up.  A call this node places has a call id, the calls
