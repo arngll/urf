@@ -904,8 +904,8 @@ fn a_switched_call_refused_by_the_network_goes_to_the_next_alternative() {
 }
 
 /// Once the alternatives run out, the last refusal goes back to the
-/// caller as it came, and the caller's confirmation crosses to the
-/// switch that sent it.
+/// caller out of order, saying where it failed, and the caller's
+/// confirmation crosses to the switch that sent it.
 #[test]
 fn the_last_alternatives_refusal_goes_back_to_the_caller() {
     let (mut rose, l, r, m) = switching_three();
@@ -916,16 +916,16 @@ fn the_last_alternatives_refusal_goes_back_to_the_caller() {
     assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
     assert_eq!(m.heard(), vec![switched(&call, lci(1))]);
 
-    let refusal = refused_here(
-        lci(1),
-        Cause::NotObtainable,
-        &Failed {
-            call: station::Id::try_from("N0M").expect("a station"),
-            address: address("2043651003"),
-        },
-    );
+    let at = Failed {
+        call: station::Id::try_from("N0M").expect("a station"),
+        address: address("2043651003"),
+    };
+    let refusal = refused_here(lci(1), Cause::NotObtainable, &at);
     m.sends(&mut rose, &refusal);
-    assert_eq!(l.heard(), vec![switched(&refusal, lci(7))]);
+    assert_eq!(
+        l.heard(),
+        vec![refused_here(lci(7), Cause::OutOfOrder, &at)]
+    );
     assert_eq!(m.heard(), vec![], "the caller confirms it");
     assert_eq!(r.heard(), vec![]);
 
@@ -964,7 +964,7 @@ fn a_busy_number_or_a_clear_after_acceptance_goes_back_to_the_caller() {
 
 /// A call this node places is tried on the next alternative as a
 /// switched one is, and its session hears only how it ended: up on
-/// the next, or refused as the last refused it.
+/// the next, or out of order once none is left.
 #[test]
 fn a_call_placed_here_goes_to_the_next_alternative_when_refused() {
     let (mut rose, l, r, m) = switching_three();
@@ -995,7 +995,7 @@ fn a_call_placed_here_goes_to_the_next_alternative_when_refused() {
     assert_eq!(
         told(&mut reader),
         vec![crate::session::Received::Closed(
-            crate::session::Closed::NoRoute
+            crate::session::Closed::LinkFailure
         )]
     );
 }
@@ -1093,56 +1093,17 @@ fn a_refusal_crossing_the_callers_clear_is_not_tried_elsewhere() {
 
 // --- neighbors out of order ---
 
-/// A neighbor that answers a call out of order is passed over by the
-/// calls after it until its link comes up again (W2VY, "The ROSE X.25
-/// Packet Switch", 1989, Routing).
 #[test]
-fn a_neighbor_that_answers_out_of_order_is_passed_over_until_its_link_comes_up() {
+fn a_neighbor_that_answers_out_of_order_is_not_marked() {
     let (mut rose, l, r, m) = switching_three();
     let first = call_request(lci(7), "2080123456", "N7LEM");
     l.sends(&mut rose, &first);
     assert_eq!(r.heard(), vec![switched(&first, lci(1))]);
     r.sends(&mut rose, &on(lci(1), clear_request(Cause::OutOfOrder)));
     assert_eq!(m.heard(), vec![switched(&first, lci(1))]);
+    assert!(rose.out_of_order.is_empty());
 
     let second = call_request(lci(6), "2080123456", "KE7XO");
-    l.sends(&mut rose, &second);
-    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
-    assert_eq!(m.heard(), vec![switched(&second, lci(2))]);
-
-    let r = Neighbor::linked(&mut rose, "N0R");
-    let third = call_request(lci(5), "2080123456", "W1AW");
-    l.sends(&mut rose, &third);
-    assert_eq!(r.heard(), vec![switched(&third, lci(1))]);
-}
-
-/// The mark lasts the period the operator set, and no longer; a
-/// neighbor that answers not obtainable is not marked at all.
-#[test]
-fn an_out_of_order_mark_lasts_its_period_and_not_obtainable_marks_nothing() {
-    let (mut rose, l, r, m) = switching_three();
-    rose.out_of_order_for = Duration::ZERO;
-    let first = call_request(lci(7), "2080123456", "N7LEM");
-    l.sends(&mut rose, &first);
-    let _ = r.heard();
-    r.sends(&mut rose, &on(lci(1), clear_request(Cause::OutOfOrder)));
-    assert_eq!(m.heard(), vec![switched(&first, lci(1))]);
-    let second = call_request(lci(6), "2080123456", "KE7XO");
-    l.sends(&mut rose, &second);
-    assert_eq!(
-        r.heard(),
-        vec![
-            on(lci(1), PacketBody::ClearConfirmation),
-            switched(&second, lci(1))
-        ],
-        "the period is over"
-    );
-
-    let (mut rose, l, r, m) = switching_three();
-    l.sends(&mut rose, &first);
-    let _ = r.heard();
-    r.sends(&mut rose, &on(lci(1), clear_request(Cause::NotObtainable)));
-    assert_eq!(m.heard(), vec![switched(&first, lci(1))]);
     l.sends(&mut rose, &second);
     assert_eq!(
         r.heard(),
@@ -1181,28 +1142,26 @@ fn a_neighbor_whose_link_cannot_be_placed_is_marked_out_of_order() {
 /// at the step when it has.
 #[test]
 fn an_out_of_order_mark_is_reckoned_from_the_step_time() {
-    let (mut rose, l, r, m) = switching_three();
+    let (mut rose, l, r, _m) = switching_three();
+    let unlinked = super::Via {
+        id: station::Id::try_from("N0X").expect("a station"),
+        port: crate::port::Id::num(1),
+    };
+    let all = protocol::rose::route::Mask::new(10).expect("a mask");
+    rose.routes = protocol::rose::route::Routes::default();
+    rose.routes.add(address(THERE), all, unlinked);
+    rose.routes.add(address(THERE), all, r.via);
     let marked = rose.now;
-    let first = call_request(lci(7), "2080123456", "N7LEM");
-    l.sends(&mut rose, &first);
-    let _ = r.heard();
-    r.sends(&mut rose, &on(lci(1), clear_request(Cause::OutOfOrder)));
-    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
-    assert_eq!(m.heard(), vec![switched(&first, lci(1))]);
+    l.sends(&mut rose, &call_request(lci(7), "2080123456", "N7LEM"));
+    assert!(rose.is_out_of_order(unlinked));
 
     assert!(rose.step(
         crate::served::Picked::Nothing,
         marked + super::OUT_OF_ORDER - Duration::from_millis(1)
     ));
-    let second = call_request(lci(6), "2080123456", "KE7XO");
-    l.sends(&mut rose, &second);
-    assert_eq!(r.heard(), vec![]);
-    assert_eq!(m.heard(), vec![switched(&second, lci(2))]);
-
+    assert!(rose.is_out_of_order(unlinked));
     assert!(rose.step(crate::served::Picked::Nothing, marked + super::OUT_OF_ORDER));
-    let third = call_request(lci(5), "2080123456", "W1AW");
-    l.sends(&mut rose, &third);
-    assert_eq!(r.heard(), vec![switched(&third, lci(1))]);
+    assert!(!rose.is_out_of_order(unlinked));
 }
 
 // --- users calling through this switch ---

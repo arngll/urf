@@ -15,10 +15,10 @@
 \* A switched call not yet accepted has, on the side it was sent to,
 \* the alternatives the routes name after that neighbor, of which any
 \* subset may be left: those passed over, their links not to be had,
-\* are not tried.  Nor is one marked out of order: a neighbor that
-\* refuses a call not yet accepted Out of Order is marked so (W2VY:
+\* are not tried.  Nor is one marked out of order: a neighbor whose
+\* link fails or cannot be placed is marked so (W2VY:
 \* the most preferred switch "that is not listed as Out of Order";
-\* switch_to_next, next_leg), until its link comes up or the period
+\* forget_link, next_leg), until its link comes up or the period
 \* runs out (Unmark).  One with none left is not told apart from a call
 \* accepted, since a refusal there crosses to the caller as any clear
 \* does.  A network-level refusal where some are left, "No Path" or
@@ -108,9 +108,10 @@ VARIABLES
     marked,     \* the neighbors marked out of order
     looped,
     landed,
+    crossing,
     events
 
-vars == <<pair, up, out, clearing, held, alts, lost, refused, marked, looped, landed, events>>
+vars == <<pair, up, out, clearing, held, alts, lost, refused, marked, looped, landed, crossing, events>>
 
 TypeOK ==
     /\ pair \in [Key -> Key \cup {NoKey}]
@@ -124,6 +125,7 @@ TypeOK ==
     /\ marked \subseteq Sides
     /\ looped \subseteq Key
     /\ landed \in Key \cup {NoKey}
+    /\ crossing \in {"None", "OutOfOrder"}
     /\ events \in 0..MaxEvents
 
 KeyOf(s, ch) == [side |-> s, ch |-> ch]
@@ -166,6 +168,7 @@ Init ==
     /\ marked = {}
     /\ looped = {}
     /\ landed = NoKey
+    /\ crossing = "None"
     /\ events = 0
 
 \* --- what a neighbor sends -------------------------------------
@@ -269,8 +272,7 @@ Forward(s, ch, kind) ==
 \* that channel, which is given the alternatives after it
 \* (switch_to_next); with
 \* none, or with Retry FALSE, it crosses to the caller as any clear
-\* does, and the step names the channel it came on.  A refusal Out of
-\* Order marks the neighbor so; No Path does not.
+\* does, and the step names the channel it came on.
 NetRefusal(s, ch) ==
     LET k == KeyOf(s, ch)
         c == pair[k]
@@ -278,8 +280,7 @@ NetRefusal(s, ch) ==
     /\ Pending(k)
     /\ k \notin clearing
     /\ c \notin clearing
-    /\ \E outOfOrder \in BOOLEAN :
-         marked' = IF outOfOrder THEN marked \cup {s} ELSE marked
+    /\ UNCHANGED marked
     /\ IF Retry /\ Reachable(k) # {}
          THEN \E t \in Reachable(k), ch2 \in Chan :
                 LET k2 == KeyOf(t, ch2) IN
@@ -291,9 +292,11 @@ NetRefusal(s, ch) ==
                 /\ \E rest \in SUBSET (alts[k] \ {t}) :
                      alts' = [alts EXCEPT ![k] = {}, ![k2] = rest]
                 /\ refused' = NoKey
+                /\ crossing' = "None"
                 /\ UNCHANGED <<up, clearing, held, looped>>
          ELSE /\ Forward(s, ch, "ClearRequest")
               /\ refused' = k
+              /\ crossing' = "OutOfOrder"
 
 \* A CLEAR REQUEST for a free channel is confirmed, as X.25 has a DCE
 \* confirm a clear for a channel in the ready state.  Linux drops it:
@@ -434,6 +437,7 @@ Answers(s) ==
     /\ lost' = "none"
     /\ refused' = NoKey
     /\ landed' = NoKey
+    /\ crossing' = "None"
 
 \* A neighbor reads anything else it was sent.
 Reads(s) ==
@@ -445,6 +449,7 @@ Reads(s) ==
     /\ lost' = "none"
     /\ refused' = NoKey
     /\ landed' = NoKey
+    /\ crossing' = "None"
 
 \* --- the whole ------------------------------------------------------
 
@@ -453,25 +458,32 @@ Reads(s) ==
 Starts ==
     /\ events < MaxEvents
     /\ events' = events + 1
-    /\ \/ \E s \in Sides: (LinkDown(s) \/ NeighborRestart(s)) /\ refused' = NoKey
-                                /\ UNCHANGED marked /\ landed' = NoKey
+    /\ \/ \E s \in Sides: /\ LinkDown(s) /\ refused' = NoKey /\ landed' = NoKey
+                             /\ crossing' = "None"
+                             /\ \E m \in BOOLEAN : marked' = IF m THEN marked \cup {s} ELSE marked
+       \/ \E s \in Sides: NeighborRestart(s) /\ refused' = NoKey
+                                /\ UNCHANGED marked /\ landed' = NoKey /\ crossing' = "None"
        \/ /\ lost' = "none"
           /\ \/ \E s \in Sides, ch \in Chan:
                   /\ up[s]
                   /\ \/ NetRefusal(s, ch) /\ landed' = NoKey
+                     \/ /\ refused' = NoKey /\ landed' = NoKey /\ crossing' = "None"
+                        /\ Refuse(s, ch)
+                        /\ \E t \in Sides \ {s}, m \in BOOLEAN :
+                             marked' = IF m THEN marked \cup {t} ELSE marked
                      \/ /\ refused' = NoKey
+                        /\ crossing' = "None"
                         /\ UNCHANGED marked
                         /\ \/ CallOnPaired(s, ch) /\ landed' = KeyOf(s, ch)
                            \/ /\ landed' = NoKey
                               /\ \/ \E t \in Sides, ch2 \in Chan: Switch(s, ch, t, ch2)
-                                 \/ Refuse(s, ch)
                                  \/ LoopOnPaired(s, ch)
                                  \/ \E kind \in Kinds: Forward(s, ch, kind)
                                  \/ ClearForNoCall(s, ch)
                                  \/ \E kind \in Kinds: Dropped(s, ch, kind)
                                  \/ \E kind \in Kinds: Ignored(s, ch, kind)
-             \/ \E s \in Sides: LinkUp(s) /\ refused' = NoKey /\ landed' = NoKey
-             \/ \E s \in Sides: Unmark(s) /\ refused' = NoKey /\ landed' = NoKey
+             \/ \E s \in Sides: LinkUp(s) /\ refused' = NoKey /\ landed' = NoKey /\ crossing' = "None"
+             \/ \E s \in Sides: Unmark(s) /\ refused' = NoKey /\ landed' = NoKey /\ crossing' = "None"
 
 Next ==
     \/ Starts
@@ -582,6 +594,8 @@ LossTriesAnAlternative ==
              /\ pair'[pair[k]] = NoKey)
             => \A t \in alts[k] : Open(t) =>
                  \A ch \in Free(t) : \E c \in Key \ {pair[k]} : pair'[c] = KeyOf(t, ch)]_vars
+
+ExhaustedIsOutOfOrder == refused # NoKey => crossing = "OutOfOrder"
 
 NoConfirmationForALoop ==
     [][\A t \in Sides :
