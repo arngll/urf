@@ -5,7 +5,23 @@
 # name.  Emits JSON; exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 
-report=$(jq -nc -L tools '
+stub=$(mktemp -d) || exit 1
+trap 'rm -rf "$stub"' EXIT
+cat >"$stub/cargo" <<'CARGO'
+#!/bin/sh
+while [ "$1" != --output ]; do shift; done
+mkdir -p "$2/mutants.out"
+jq -rn 'range(4000) | "packetd/protocol/src/a.rs:\(.):44: replace + with - in F::to_vec"' \
+  >"$2/mutants.out/caught.txt"
+jq -n '[range(4000) | {name: "packetd/protocol/src/a.rs:\(.):44: replace + with - in F::to_vec",
+                       diff: "---\n+++\n@@\n+        let n = \(.);"}]' \
+  >"$2/mutants.out/mutants.json"
+CARGO
+chmod +x "$stub/cargo"
+PATH=$stub:$PATH tools/mutants.sh -p stub --run >"$stub/run" 2>&1
+printf '%s' "$(cat "$stub/run")" | jq -s . >"$stub/runs" 2>/dev/null || echo '[]' >"$stub/runs"
+
+report=$(jq -nc -L tools --slurpfile run "$stub/runs" '
   include "mutants";
   def mutant($at; $line; $mutated):
     {name: "packetd/protocol/src/a.rs:\($at):44: replace + with - in F::to_vec",
@@ -39,7 +55,11 @@ report=$(jq -nc -L tools '
     {name: "cargo-mutants names are named by the mutants they name",
      got: ["packetd/protocol/src/a.rs:571:44: replace + with - in F::to_vec"]
           | named([header_max(558), length_bound(571)]),
-     want: ["packetd/protocol/src/a.rs: replace + with - in F::to_vec: let n = out.len() - /* ~ changed by cargo-mutants ~ */ 1;"]}
+     want: ["packetd/protocol/src/a.rs: replace + with - in F::to_vec: let n = out.len() - /* ~ changed by cargo-mutants ~ */ 1;"]},
+
+    {name: "a crate whose names outrun an argument list is counted",
+     got: $run[0][0].crates.stub | {caught, missed, status},
+     want: {caught: 4000, missed: 0, status: 0}}
   ]
   | map(select(.got != .want) | {name, got, want}) as $failures
   | {cases: length, failed: ($failures | length), failures: $failures,
