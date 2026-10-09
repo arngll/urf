@@ -650,3 +650,212 @@ fn a_neighbor_measured_before_the_node_answers_is_told_the_node_once_it_does() {
         }]
     );
 }
+
+struct Inp3Node {
+    router: Router,
+    mgmt: crossbeam_channel::Receiver<switch::Command>,
+    end: Option<session::Attachment>,
+    _listening: (crate::listener::Id, crate::listener::Calls),
+}
+
+fn inp3_node(node: &str, neighbor: &str) -> Inp3Node {
+    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let port = port::Id::new(2).expect("a port");
+    let (mac, _rx) = test_mac("uhf", 256);
+    let (mgmt, mgmt_rx) = crossbeam_channel::unbounded();
+    let switch = switch::Handle::new(
+        std::sync::Arc::new(BTreeMap::from([(port, mac)])),
+        call(node),
+        mgmt,
+    );
+    let (_commands, commands_rx) = crossbeam_channel::unbounded();
+    let (_nodes, nodes_rx) = tokio::sync::mpsc::channel(1);
+    let setup = Setup {
+        switch,
+        node: call(node),
+        alias: Alias::BLANK,
+        config: NetromConfig {
+            callsign: None,
+            quality: Quality::new(200).expect("a quality"),
+            broadcast_interval: Duration::from_secs(3600),
+            ttl: 7,
+            min_quality: 10,
+            max_destinations: std::num::NonZeroU16::new(200).expect("room"),
+            obsolescence_init: 6,
+            window: protocol::netrom::transport::Window::new(4).expect("a window"),
+            paclen: std::num::NonZeroU16::new(236).unwrap(),
+            n2: 5,
+            ack_delay: Duration::from_millis(1000),
+            routes: vec![crate::config::StaticRoute {
+                neighbor: call(neighbor),
+                port,
+                quality: Quality::new(200).expect("a quality"),
+                inp3: true,
+            }],
+            inp3: Some(Inp3Config::default()),
+        },
+        ports: BTreeMap::from([(port, PortNetrom::default())]),
+        tap: crossbeam_channel::never(),
+    };
+    let router = Router::new(setup, commands_rx, nodes_rx, Instant::now());
+    let listening = router.switch.listeners().register(
+        crate::listener::Kind::Netrom,
+        crate::listener::Address::Station(call(node)),
+        crate::listener::Ports::Every,
+        std::num::NonZeroUsize::new(4).unwrap(),
+    );
+    Inp3Node {
+        router,
+        mgmt: mgmt_rx,
+        end: None,
+        _listening: listening,
+    }
+}
+
+impl Inp3Node {
+    fn call(&self) -> station::Id {
+        self.router.node
+    }
+
+    fn placed(&mut self) {
+        while let Ok(command) = self.mgmt.try_recv() {
+            if let switch::Command::NewLink(born) = command
+                && let switch::Served::Router(end) = born.served
+            {
+                end.deliver(Received::Connected).expect("the router reads");
+                self.end = Some(end);
+            }
+        }
+    }
+
+    fn written(&mut self) -> Vec<Request> {
+        self.end
+            .as_ref()
+            .map(|end| end.requests().try_iter().collect())
+            .unwrap_or_default()
+    }
+
+    fn hears(&mut self, from: station::Id, data: Bytes, now: Instant) {
+        let session = if self.end.is_none() {
+            let (end, session) = session::attach();
+            self.end = Some(end);
+            Some(session)
+        } else {
+            None
+        };
+        let tapped = Tapped {
+            key: (from, self.call()),
+            port: port::Id::new(2).expect("a port"),
+            data,
+            session,
+        };
+        assert!(self.router.step(Picked::Tap(tapped), now));
+    }
+
+    fn closed(&mut self) {
+        if let Some(end) = self.end.take() {
+            end.send_closed(session::Closed::LinkFailure);
+        }
+    }
+
+    fn inp3_hop(&self, node: &str) -> bool {
+        matches!(
+            self.router
+                .table
+                .hop(station::Id::try_from(node).expect("a station")),
+            Some(Hop::Inp3(_))
+        )
+    }
+}
+
+fn reflection_of_its_own_rtt(to: station::Id, data: &Bytes) -> bool {
+    Frame::parse(data).is_ok_and(|frame| {
+        frame.network.destination().id() == inp3::l3rtt() && frame.network.origin().id() == to
+    })
+}
+
+fn carry(
+    from: &mut Inp3Node,
+    to: &mut Inp3Node,
+    now: Instant,
+    lose: impl Fn(station::Id, &Bytes) -> bool,
+) -> bool {
+    let mut moved = false;
+    for request in from.written() {
+        moved = true;
+        match request {
+            Request::Data { data, .. } if lose(to.call(), &data) => {}
+            Request::Data { data, .. } => to.hears(from.call(), data, now),
+            Request::Disconnect => {
+                from.end = None;
+                to.closed();
+            }
+        }
+    }
+    moved
+}
+
+fn run(
+    b: &mut Inp3Node,
+    c: &mut Inp3Node,
+    from: Instant,
+    seconds: u64,
+    lose: impl Fn(station::Id, &Bytes) -> bool + Copy,
+) {
+    for second in 0..=seconds {
+        let now = from + Duration::from_secs(second);
+        for node in [&mut *b, &mut *c] {
+            assert!(node.router.step(Picked::Nothing, now));
+            node.placed();
+        }
+        while carry(b, c, now, lose) | carry(c, b, now, lose) {}
+    }
+}
+
+#[test]
+fn a_neighbors_own_route_comes_back_after_our_interlink_to_it_is_lost_and_measured_again() {
+    let start = Instant::now();
+    let mut b = inp3_node("VK2DOT", "VK3XX");
+    let mut c = inp3_node("VK3XX", "VK2DOT");
+    b.router.begin();
+    c.router.begin();
+    let delivered = |_: station::Id, _: &Bytes| false;
+    run(&mut b, &mut c, start, 5, delivered);
+    assert!(c.inp3_hop("VK2DOT"), "C learns B over INP3");
+
+    let c_call = c.call();
+    let cs_reflections_lost = move |to: station::Id, data: &Bytes| {
+        to == c_call && reflection_of_its_own_rtt(c_call, data)
+    };
+    let lost_from = start + Duration::from_secs(6);
+    let found_gone = (0..600).find(|second| {
+        run(
+            &mut b,
+            &mut c,
+            lost_from + Duration::from_secs(*second),
+            0,
+            cs_reflections_lost,
+        );
+        !c.inp3_hop("VK2DOT")
+    });
+    assert!(found_gone.is_some(), "C's probe finds B gone");
+
+    run(
+        &mut b,
+        &mut c,
+        lost_from + Duration::from_secs(601),
+        900,
+        delivered,
+    );
+    assert!(
+        c.router
+            .table
+            .neighbors()
+            .any(|n| n.via.id == b.call() && n.inp3.is_some()),
+        "C has B as an INP3 neighbor again"
+    );
+    assert!(
+        c.inp3_hop("VK2DOT"),
+        "once C measures B again, it knows B over INP3 again"
+    );
+}
