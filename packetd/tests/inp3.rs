@@ -10,6 +10,7 @@
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md), router.
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use tokio_stream::StreamExt;
@@ -17,7 +18,7 @@ use tokio_stream::StreamExt;
 mod support;
 use support::{
     Address, Ether, Station, Ukza, bins, client_at, listening, log_dir, netrom_listen,
-    node_answering, station, tail, until_async,
+    node_answering, plain, station, tail, until_async,
 };
 
 /// A station on the ether that does INP3, with timers a test can wait
@@ -70,6 +71,14 @@ fn node_station(callsign: &str, modem: &Address, routes: &str) -> Station {
 }}
 "#
     ))
+}
+
+fn inp3_lines(log: &Path) -> String {
+    plain(&std::fs::read_to_string(log).unwrap_or_default())
+        .lines()
+        .filter(|line| line.contains("INP3") || line.contains("RIF"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[test]
@@ -136,12 +145,18 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
     // node would, or it tells no RIFs (ukza-4y8).
     let _b_node = runtime.block_on(node_answering(&b.sessions.url(), "VK2DOT"));
     let logs = || {
-        format!(
-            "A:\n{}\nB:\n{}\nC:\n{}",
-            tail(&dir.join("a.log")),
-            tail(&dir.join("b.log")),
-            tail(&dir.join("c.log"))
-        )
+        ["A", "B", "C"]
+            .iter()
+            .map(|node| {
+                let log = dir.join(format!("{}.log", node.to_lowercase()));
+                format!(
+                    "{node}'s INP3 and RIF lines:\n{}\n{node}'s last lines:\n{}",
+                    inp3_lines(&log),
+                    tail(&log)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     };
 
     // C learns N7LEM from B's RIFs: through VK2DOT, and worth what two
