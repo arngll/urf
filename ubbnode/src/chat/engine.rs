@@ -1419,6 +1419,7 @@ mod tests {
     use super::*;
 
     mod cycle;
+    mod told;
 
     fn at(call: &str, node: &str) -> (station::Id, station::Id) {
         (station::Id::parse(call).unwrap(), station::Id::parse(node).unwrap())
@@ -1568,19 +1569,22 @@ mod tests {
     }
 
     #[test]
-    fn a_node_link_frame_is_relayed_only_for_a_node_not_known() {
+    fn a_node_heard_of_is_told_once_to_the_other_links_as_linked_to_this_node() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
         let heard_of = protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, "");
 
         heard(&mut engine, 0, heard_of.clone());
-        heard(&mut engine, 0, heard_of.clone());
+        heard(&mut engine, 0, heard_of);
 
         assert_eq!(drain(&mut rx0), vec![]);
-        assert_eq!(drain(&mut rx1), vec![framed(heard_of)]);
+        assert_eq!(
+            drain(&mut rx1),
+            vec![framed(protocol::frame_node_link(&id("N7LEM"), &id("KB1XYZ"), None, ""))]
+        );
     }
 
     #[test]
-    fn a_frame_is_not_relayed_toward_a_link_on_which_its_node_is_known() {
+    fn a_link_is_never_told_of_its_own_node_or_its_users() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, .. } = linked_to_two();
 
         heard(&mut engine, 1, protocol::frame_join(&id("VK2DOT"), &id("K2BBB"), "Bea", "NY"));
@@ -1600,10 +1604,12 @@ mod tests {
 
         heard(&mut engine, 0, protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, ""));
         drain(&mut rx1);
-        let gone = protocol::frame_node_unlink(&id("VK2DOT"), &id("KB1XYZ"));
-        heard(&mut engine, 0, gone.clone());
+        heard(&mut engine, 0, protocol::frame_node_unlink(&id("VK2DOT"), &id("KB1XYZ")));
         assert_eq!(drain(&mut rx0), vec![]);
-        assert_eq!(drain(&mut rx1), vec![framed(gone)]);
+        assert_eq!(
+            drain(&mut rx1),
+            vec![framed(protocol::frame_node_unlink(&id("N7LEM"), &id("KB1XYZ")))]
+        );
         assert!(!engine.nodes.contains_key(&id("KB1XYZ")));
     }
 
@@ -1683,10 +1689,11 @@ mod tests {
     }
 
     #[test]
-    fn a_node_heard_of_on_an_earlier_link_closes_the_later_link_it_was_known_on() {
-        let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
+    fn a_node_heard_of_on_an_earlier_link_closes_and_forgets_the_later_link_and_is_kept() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, .. } = linked_to_two();
         heard(&mut engine, 1, protocol::frame_node_link(&id("VK2RZA"), &id("KB1XYZ"), None, ""));
         drain(&mut rx0);
+        drain(&mut local);
 
         heard(&mut engine, 0, protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, ""));
 
@@ -1697,14 +1704,6 @@ mod tests {
                 Outbound::Close(Ending::Looped)
             ]
         );
-        assert_eq!(drain(&mut rx0), vec![]);
-        assert_eq!(
-            engine.nodes[&id("KB1XYZ")].refs.keys().copied().collect::<Vec<_>>(),
-            vec![LinkId(1)]
-        );
-
-        engine.link_disconnected(LinkId(1));
-
         assert_eq!(
             drain(&mut rx0),
             vec![
@@ -1713,7 +1712,24 @@ mod tests {
                 framed(protocol::frame_node_unlink(&id("N7LEM"), &id("VK2RZA"))),
             ]
         );
-        assert!(!engine.nodes.contains_key(&id("KB1XYZ")));
+        assert_eq!(drain(&mut local), vec!["*** G4ABC has left (link lost)\n".to_string()]);
+        assert_eq!(
+            engine
+                .nodes
+                .iter()
+                .map(|(id, node)| (*id, node.refs.keys().copied().collect()))
+                .collect::<Vec<(station::Id, Vec<LinkId>)>>(),
+            vec![(id("KB1XYZ"), vec![LinkId(0)]), (id("VK2DOT"), vec![LinkId(0)])]
+        );
+
+        engine.link_disconnected(LinkId(1));
+
+        assert_eq!(drain(&mut rx0), vec![]);
+        assert_eq!(drain(&mut local), Vec::<String>::new());
+        assert_eq!(
+            engine.nodes[&id("KB1XYZ")].refs.keys().copied().collect::<Vec<_>>(),
+            vec![LinkId(0)]
+        );
     }
 
     #[test]
@@ -1763,91 +1779,6 @@ mod tests {
             ]
         );
         assert_eq!(drain(&mut rx0), vec![]);
-    }
-
-    #[test]
-    fn a_leave_for_a_user_heard_on_another_link_is_answered_with_that_user() {
-        let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, .. } = linked_to_two();
-
-        heard(&mut engine, 1, protocol::frame_leave(&id("VK2DOT"), &id("W1AW"), "Hiram", "CT"));
-
-        assert_eq!(
-            drain(&mut rx1),
-            vec![
-                framed(protocol::frame_node_link(
-                    &id("N7LEM"),
-                    &id("VK2DOT"),
-                    Some(&netrom::Alias::parse("RAZOR").unwrap()),
-                    ""
-                )),
-                framed(protocol::frame_join(&id("VK2DOT"), &id("W1AW"), "Hiram", "CT")),
-                framed(protocol::frame_topic(&id("VK2DOT"), &id("W1AW"), "General")),
-            ]
-        );
-        assert_eq!(drain(&mut rx0), vec![]);
-        assert_eq!(drain(&mut local), Vec::<String>::new());
-        assert_eq!(engine.users[&at("W1AW", "VK2DOT")].via, Via::Link(LinkId(0)));
-    }
-
-    #[test]
-    fn a_leave_for_a_user_here_is_answered_with_that_user() {
-        let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
-
-        heard(&mut engine, 1, protocol::frame_leave(&id("N7LEM"), &id("K1LOC"), "Loc", ""));
-
-        assert_eq!(
-            drain(&mut rx1),
-            vec![
-                framed(protocol::frame_join(&id("N7LEM"), &id("K1LOC"), "Loc", "")),
-                framed(protocol::frame_topic(&id("N7LEM"), &id("K1LOC"), "General")),
-            ]
-        );
-        assert_eq!(drain(&mut rx0), vec![]);
-        assert!(engine.users.contains_key(&at("K1LOC", "N7LEM")));
-    }
-
-    #[test]
-    fn an_unlink_for_a_node_known_on_another_link_is_answered_with_that_node() {
-        let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
-
-        heard(&mut engine, 1, protocol::frame_node_unlink(&id("VK2RZA"), &id("VK2DOT")));
-
-        assert_eq!(
-            drain(&mut rx1),
-            vec![framed(protocol::frame_node_link(
-                &id("N7LEM"),
-                &id("VK2DOT"),
-                Some(&netrom::Alias::parse("RAZOR").unwrap()),
-                ""
-            ))]
-        );
-        assert_eq!(drain(&mut rx0), vec![]);
-        assert!(engine.nodes.contains_key(&id("VK2DOT")));
-    }
-
-    #[test]
-    fn a_lost_link_keeps_a_user_whose_node_is_known_on_another_link() {
-        let Linked2 { mut engine, links: [mut rx0, _], mut local, .. } = linked_to_two();
-        heard(&mut engine, 1, protocol::frame_join(&id("VK2DOT"), &id("K2BBB"), "Bea", "NY"));
-        drain(&mut rx0);
-        drain(&mut local);
-
-        engine.link_disconnected(LinkId(1));
-
-        assert_eq!(
-            drain(&mut rx0),
-            vec![
-                framed(protocol::frame_leave(&id("VK2RZA"), &id("G4ABC"), "Bob", "UK")),
-                framed(protocol::frame_node_unlink(&id("N7LEM"), &id("VK2RZA"))),
-            ]
-        );
-        assert_eq!(drain(&mut local), vec!["*** G4ABC has left (link lost)\n".to_string()]);
-        assert_eq!(
-            engine.users.keys().cloned().collect::<Vec<_>>(),
-            vec![at("K1LOC", "N7LEM"), at("K2BBB", "VK2DOT"), at("W1AW", "VK2DOT")]
-        );
-        assert_eq!(engine.users[&at("K2BBB", "VK2DOT")].via, Via::Link(LinkId(0)));
-        assert_eq!(engine.nodes[&id("VK2DOT")].refs.get(&LinkId(0)).map(|n| n.get()), Some(3));
     }
 
     #[test]
@@ -2180,29 +2111,6 @@ mod tests {
     }
 
     #[test]
-    fn state_tell_sends_users() {
-        let mut engine = Engine::new(test_config_with_link());
-        let (user_tx, _user_rx) = mpsc::channel(16);
-        let _ =
-            engine.user_login(&station::Id::parse("W1AW").unwrap(), "Hiram", "", user_tx).unwrap();
-
-        let (link_tx, mut link_rx) = mpsc::channel(16);
-        engine.set_link_tx(LinkId(0), link_tx);
-
-        engine.state_tell(LinkId(0));
-
-        assert_eq!(
-            link_rx.try_recv(),
-            Ok(framed(protocol::frame_join(&id("N7LEM"), &id("W1AW"), "Hiram", "")))
-        );
-        assert_eq!(
-            link_rx.try_recv(),
-            Ok(framed(protocol::frame_topic(&id("N7LEM"), &id("W1AW"), "General")))
-        );
-        assert_eq!(link_rx.try_recv(), Err(mpsc::error::TryRecvError::Empty));
-    }
-
-    #[test]
     fn ports_command() {
         let mut engine = Engine::new(test_config_with_link());
         let (tx, _rx) = mpsc::channel(16);
@@ -2432,6 +2340,7 @@ mod tests {
             vec![
                 framed(protocol::frame_leave(&id("N7LEM"), &id("K1LOC"), "Loc", "")),
                 framed(protocol::frame_join(&id("N7LEM"), &id("K1LOC"), "Loc", "")),
+                framed(protocol::frame_topic(&id("N7LEM"), &id("K1LOC"), "General")),
             ]
         );
         assert_eq!(drain(&mut local), Vec::<String>::new());

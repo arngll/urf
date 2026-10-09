@@ -244,3 +244,20 @@ fn a_message_reaches_every_user_in_its_topic_once_the_loop_is_broken() {
     everyone_hears_everyone(at_once());
     everyone_hears_everyone(in_the_window());
 }
+
+fn lose(network: &mut Network, at: usize, to: usize) {
+    network.hang_up(at, to);
+    network.settle();
+}
+
+#[test]
+fn presence_agrees_once_a_link_of_the_tree_is_lost_and_dialed_again() {
+    for (at, to) in [(0, 1), (0, 2), (1, 0), (2, 0)] {
+        let mut network = at_once();
+        lose(&mut network, at, to);
+        presence_agrees(&network);
+        let mut network = in_the_window();
+        lose(&mut network, at, to);
+        presence_agrees(&network);
+    }
+}
