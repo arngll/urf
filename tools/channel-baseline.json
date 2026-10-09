@@ -61,8 +61,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 43,
-      "sigma": 1.1821033884786185
+      "minimum": 47,
+      "sigma": 1.1821033884786183
     },
     "afsk1200/none/fx25/combined/0": {
       "parameters": {
@@ -271,8 +271,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 49,
-      "sigma": 1.3168942730211068
+      "minimum": 53,
+      "sigma": 1.1367080817685318
     },
     "afsk1200/none/fx25/drift/0": {
       "parameters": {
@@ -376,8 +376,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 41,
-      "sigma": 0.9986833437344549
+      "minimum": 46,
+      "sigma": 0.8013147091860318
     },
     "afsk1200/none/fx25/frequency/0": {
       "parameters": {
@@ -481,8 +481,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 55,
-      "sigma": 0.8506963092234007
+      "minimum": 57,
+      "sigma": 0.6708203932499369
     },
     "afsk1200/none/fx25/noise/0": {
       "parameters": {
@@ -1027,8 +1027,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 0,
-      "sigma": 0
+      "minimum": 1,
+      "sigma": 0.22360679774997894
     },
     "afsk1200/none/hdlc/noise/0": {
       "parameters": {
@@ -1153,8 +1153,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 38,
-      "sigma": 1.4473205733717958
+      "minimum": 40,
+      "sigma": 1.3377121081198773
     },
     "afsk1200/none/il2p/combined/0": {
       "parameters": {
@@ -1363,8 +1363,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 46,
-      "sigma": 0.8645047258706176
+      "minimum": 51,
+      "sigma": 0.8255779474818966
     },
     "afsk1200/none/il2p/drift/0": {
       "parameters": {
@@ -1468,8 +1468,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 48,
-      "sigma": 0.8207826816681233
+      "minimum": 49,
+      "sigma": 0.8255779474818966
     },
     "afsk1200/none/il2p/frequency/0": {
       "parameters": {
@@ -1573,8 +1573,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 53,
-      "sigma": 0.6708203932499369
+      "minimum": 58,
+      "sigma": 0.7880689256524123
     },
     "afsk1200/none/il2p/noise/0": {
       "parameters": {
@@ -6655,8 +6655,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 78,
-      "sigma": 0.3077935056255462
+      "minimum": 79,
+      "sigma": 0.22360679774997896
     },
     "oqpsk1600/none/il2p/frequency/12": {
       "parameters": {
@@ -6739,8 +6739,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 20,
-      "sigma": 0.8583950752789521
+      "minimum": 21,
+      "sigma": 0.9445132413883325
     },
     "oqpsk1600/none/il2p/noise/0": {
       "parameters": {
@@ -6760,8 +6760,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 78,
-      "sigma": 0.30779350562554625
+      "minimum": 79,
+      "sigma": 0.22360679774997894
     },
     "oqpsk1600/none/il2p/noise/12": {
       "parameters": {
@@ -12031,8 +12031,8 @@
         "82a0a4a64040609c60868298986103f002000ccea0628f70c598314bd383ec133d28065689f706c281a35be8609b92dc",
         "82a0a4a64040609c60868298986103f0032d40c7957350fdf44d0398c58e71cd97aa1727e5a08992baa4b7e74e3be2db"
       ],
-      "minimum": 75,
-      "sigma": 0.6386663736585051
+      "minimum": 76,
+      "sigma": 0.6958523739384594
     },
     "oqpsk16000/none/il2p/phase/clean": {
       "parameters": {
