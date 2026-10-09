@@ -237,6 +237,7 @@ impl Engine {
                 config_index: i,
                 life: Life::idle().connecting(),
                 last_heard: Instant::now(),
+                told: Told::default(),
             })
             .collect();
 
@@ -303,14 +304,14 @@ impl Engine {
         self.users.insert((*id, node_id), user);
         self.local_users.insert(user_id, (*id, tx));
 
-        // Broadcast join
         let msg = Message {
             origin: *id,
             node: node_id,
             topic: Topic::default(),
             body: MessageBody::Join { name: name.to_string(), qth: qth.to_string() },
         };
-        self.publish_message(&msg);
+        self.show(&msg);
+        self.tell_links();
 
         Ok((user_id, self.welcome(id, replaced)))
     }
@@ -376,7 +377,8 @@ impl Engine {
                 topic: user.topic,
                 body: MessageBody::Leave { name: user.name, qth: String::new() },
             };
-            self.publish_message(&msg);
+            self.show(&msg);
+            self.tell_links();
         }
     }
 
@@ -479,8 +481,7 @@ impl Engine {
             // Notify new topic users
             self.text_tell_topic(&new_topic, &id, &display);
 
-            // Relay to links
-            self.send_to_all_links(&Frame::from(&msg));
+            self.tell_links();
         }
 
         // Show users in new topic
@@ -751,50 +752,30 @@ impl Engine {
     }
 
     fn link_drop(&mut self, lost: LinkId) {
-        let (from_lost, kept): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut self.users)
+        let gone = self.forget(lost);
+        self.tell_links();
+        self.show_gone(&gone);
+    }
+
+    fn forget(&mut self, lost: LinkId) -> Vec<User> {
+        let (gone, kept): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut self.users)
             .into_iter()
             .partition(|(_, user)| user.via == Via::Link(lost));
         self.users = kept;
-        let mut moved = Vec::new();
-        let mut gone = BTreeMap::new();
-        for (key, user) in from_lost {
-            match self.nodes.get(&user.node).and_then(|node| node.other_link(lost)) {
-                Some(link) => moved.push((key, link, user)),
-                None => {
-                    gone.insert(key, user);
-                }
-            }
-        }
-        let heard: Vec<station::Id> = self
-            .nodes
-            .values()
-            .filter(|node| node.known_on(lost) && node.other_link(lost).is_none())
-            .map(|node| node.id)
-            .collect();
-        self.tell_link_drop(gone.values(), &heard);
         self.nodes.retain(|_, node| {
             node.refs.remove(&lost);
             !node.refs.is_empty()
         });
-        for (key, link, user) in moved {
-            self.refer(&user.node, link);
-            self.users.insert(key, User { via: Via::Link(link), ..user });
+        if let Some(link) = self.find_link_mut(lost) {
+            link.told = Told::default();
         }
-        for user in gone.values() {
-            let msg = format!("*** {} has left (link lost)\n", user.id);
-            self.text_tell_topic(&user.topic, &user.id, &msg);
-        }
+        gone.into_values().collect()
     }
 
-    fn tell_link_drop<'a>(&self, gone: impl Iterator<Item = &'a User>, heard: &[station::Id]) {
+    fn show_gone(&self, gone: &[User]) {
         for user in gone {
-            let frame = protocol::frame_leave(&user.node, &user.id, &user.name, &user.qth);
-            self.send_to_links_where(&frame, |link| !self.known_on(&user.node, link));
-        }
-        // Broadcast unlink to other links
-        for node in heard {
-            let frame = protocol::frame_node_unlink(&self.config.node_id, node);
-            self.send_to_links_where(&frame, |link| !self.known_on(node, link));
+            let msg = format!("*** {} has left (link lost)\n", user.id);
+            self.text_tell_topic(&user.topic, &user.id, &msg);
         }
     }
 
@@ -841,6 +822,7 @@ impl Engine {
         };
         link.life = link.life.answered();
         link.last_heard = Instant::now();
+        link.told = Told::default();
         let config_index = link.config_index;
         let LinkCfg { id: cfg_id, alias: cfg_alias } = self.config.links[config_index].clone();
 
@@ -850,14 +832,7 @@ impl Engine {
             .or_insert_with(|| Node::heard(cfg_id, cfg_alias, None))
             .refer(link_id);
         self.heard_of.insert(cfg_id);
-
-        // Exchange state
-        self.state_tell(link_id);
-
-        // Broadcast link notification to other links
-        let frame =
-            protocol::frame_node_link(&self.config.node_id, &cfg_id, cfg_alias.as_ref(), VERSION);
-        self.send_to_links_where(&frame, |link| link != link_id && !self.known_on(&cfg_id, link));
+        self.tell_links();
 
         self.command_link(link_id, Outbound::Linked);
         log::info!("Chat: linked to {cfg_id}");
@@ -868,9 +843,6 @@ impl Engine {
     // ========================================================================
 
     fn process_control_frame(&mut self, origin_link: LinkId, frame: &Frame) {
-        if frame.frame_type == FrameType::Leave && self.answer_leave(origin_link, frame) {
-            return;
-        }
         // Loop prevention: ignore frames where node == our_node
         if frame.node == self.config.node_id || !self.nodes.contains_key(&frame.node) {
             return;
@@ -880,7 +852,7 @@ impl Engine {
             FrameType::Data => self.handle_data_frame(frame),
             FrameType::Join => self.handle_join_frame(origin_link, frame),
             FrameType::Leave => self.handle_leave_frame(origin_link, frame),
-            FrameType::Topic => self.handle_topic_frame(origin_link, frame),
+            FrameType::Topic => self.handle_topic_frame(frame),
             FrameType::Send => self.handle_send_frame(origin_link, frame),
             FrameType::NodeLink => self.handle_node_link_frame(origin_link, frame),
             FrameType::NodeUnlink => self.handle_node_unlink_frame(origin_link, frame),
@@ -889,6 +861,7 @@ impl Engine {
             FrameType::PollResp => self.handle_poll_resp_frame(origin_link, frame),
             FrameType::UserInfo => self.handle_user_info_frame(origin_link, frame),
         }
+        self.tell_links();
     }
 
     fn handle_data_frame(&mut self, frame: &Frame) {
@@ -915,7 +888,6 @@ impl Engine {
             return;
         }
 
-        self.relay(origin_link, frame);
         self.users.insert(
             user_key,
             User {
@@ -938,13 +910,12 @@ impl Engine {
         let user_key = (msg.origin, msg.node);
         let Some(user) = self.users.remove(&user_key) else { return };
 
-        self.relay(origin_link, frame);
         self.unrefer(&msg.node, origin_link);
         // Use the user's current topic for delivery.
         self.show(&Message { topic: user.topic, ..msg });
     }
 
-    fn handle_topic_frame(&mut self, origin_link: LinkId, frame: &Frame) {
+    fn handle_topic_frame(&mut self, frame: &Frame) {
         let Some(msg) = Message::parse(frame) else { return };
         let MessageBody::TopicChange { ref new_topic } = msg.body else { return };
         let new_topic = self.topic_named(new_topic.clone());
@@ -956,8 +927,6 @@ impl Engine {
         }
 
         let old_topic = std::mem::replace(&mut user.topic, new_topic.clone());
-        // Relay frame to other links.
-        self.relay(origin_link, frame);
         let display = msg.format_display();
         // Notify both old and new topics.
         self.text_tell_topic(&old_topic, &msg.origin, &display);
@@ -1000,18 +969,16 @@ impl Engine {
         let version = frame.fields.get(2).cloned();
 
         let Ok(remote_id) = station::Id::parse(remote_node_str) else { return };
+        let heard = Node::heard(remote_id, alias, version);
         if remote_id == self.config.node_id || self.nodes.contains_key(&remote_id) {
-            self.heard_again(origin_link, &remote_id);
-            return;
+            return self.heard_again(origin_link, heard);
         }
+        self.hear(heard, origin_link);
+    }
 
-        // Relay
-        self.relay(origin_link, frame);
-        self.heard_of.insert(remote_id);
-        self.nodes
-            .entry(remote_id)
-            .or_insert_with(|| Node::heard(remote_id, alias, version))
-            .refer(origin_link);
+    fn hear(&mut self, heard: Node, on: LinkId) {
+        self.heard_of.insert(heard.id);
+        self.nodes.entry(heard.id).or_insert(heard).refer(on);
     }
 
     fn neighbor(&self, link_id: LinkId) -> String {
@@ -1025,7 +992,8 @@ impl Engine {
         Some(if here < neighbor { (here, neighbor) } else { (neighbor, here) })
     }
 
-    fn heard_again(&mut self, heard_on: LinkId, heard_of: &station::Id) {
+    fn heard_again(&mut self, heard_on: LinkId, heard: Node) {
+        let heard_of = &heard.id;
         if *heard_of == self.config.node_id {
             let why = format!(
                 "Link closed: {heard_of} is this node, heard of through {}.",
@@ -1056,27 +1024,14 @@ impl Engine {
             );
             self.break_loop(later, &why);
         }
+        let gone = self.forget(later);
+        self.show_gone(&gone);
+        self.hear(heard, heard_on);
     }
 
     fn break_loop(&mut self, link_id: LinkId, why: &str) {
         log::warn!("Chat: {why}");
         self.close_link(link_id, why, Ending::Looped);
-    }
-
-    fn answer_leave(&self, origin_link: LinkId, frame: &Frame) -> bool {
-        let Some(msg) = Message::parse(frame) else { return false };
-        let Some(user) = self.users.get(&(msg.origin, msg.node)) else { return false };
-        if user.via == Via::Link(origin_link) {
-            return false;
-        }
-        if let Some(node) = self.nodes.get(&user.node) {
-            self.send_to_link(origin_link, &self.node_link_frame(node));
-        }
-        let join = protocol::frame_join(&user.node, &user.id, &user.name, &user.qth);
-        self.send_to_link(origin_link, &join);
-        let topic = protocol::frame_topic(&user.node, &user.id, user.topic.as_str());
-        self.send_to_link(origin_link, &topic);
-        true
     }
 
     fn node_link_frame(&self, node: &Node) -> Frame {
@@ -1092,16 +1047,9 @@ impl Engine {
         let Some(Ok(remote)) = frame.fields.first().map(|node| station::Id::parse(node)) else {
             return;
         };
-        if !self.known_on(&remote, origin_link) {
-            if let Some(node) = self.nodes.get(&remote) {
-                self.send_to_link(origin_link, &self.node_link_frame(node));
-            }
-            return;
+        if self.known_on(&remote, origin_link) {
+            self.unrefer(&remote, origin_link);
         }
-
-        // Relay
-        self.relay(origin_link, frame);
-        self.unrefer(&remote, origin_link);
     }
 
     fn handle_keepalive_frame(&mut self, origin_link: LinkId, frame: &Frame) {
@@ -1157,23 +1105,68 @@ impl Engine {
     // State Sync
     // ========================================================================
 
-    /// On new link establishment, send full state to the new link.
-    fn state_tell(&self, link_id: LinkId) {
-        // Send id_link for each known node
-        for node in self.nodes.values().filter(|node| !node.known_on(link_id)) {
-            self.send_to_link(link_id, &self.node_link_frame(node));
-        }
-
-        // Send id_join + id_topic for each known user
-        for user in self.users.values() {
-            if !self.known_on(&user.node, link_id) {
-                let frame = protocol::frame_join(&user.node, &user.id, &user.name, &user.qth);
-                self.send_to_link(link_id, &frame);
+    fn tell_links(&mut self) {
+        let linked: Vec<LinkId> =
+            self.links.iter().filter(|link| link.life.is_linked()).map(|link| link.id).collect();
+        for link_id in linked {
+            let due = self.due(link_id);
+            let frames = self
+                .find_link(link_id)
+                .map(|link| self.difference(&link.told, &due))
+                .unwrap_or_default();
+            for frame in &frames {
+                self.send_to_link(link_id, frame);
             }
-
-            let frame = protocol::frame_topic(&user.node, &user.id, user.topic.as_str());
-            self.send_to_link(link_id, &frame);
+            if let Some(link) = self.find_link_mut(link_id) {
+                link.told = due;
+            }
         }
+    }
+
+    fn due(&self, link: LinkId) -> Told {
+        let far = self.find_link(link).map(|link| self.config.links[link.config_index].id);
+        let nodes = self
+            .nodes
+            .values()
+            .filter(|node| Some(node.id) != far && node.refs.keys().any(|on| *on != link))
+            .map(|node| node.id)
+            .collect();
+        let users = self
+            .users
+            .iter()
+            .filter(|(_, user)| Some(user.node) != far && user.via != Via::Link(link))
+            .map(|(key, user)| (*key, Joined::from(user)))
+            .collect();
+        Told { nodes, users }
+    }
+
+    fn difference(&self, was: &Told, now: &Told) -> Vec<Frame> {
+        let links = now
+            .nodes
+            .difference(&was.nodes)
+            .filter_map(|node| self.nodes.get(node))
+            .map(|node| self.node_link_frame(node));
+        let joins = now
+            .users
+            .iter()
+            .filter(|(key, _)| !was.users.contains_key(key))
+            .flat_map(|(key, joined)| join_frames(key, joined));
+        let topics = now
+            .users
+            .iter()
+            .filter(|(key, joined)| {
+                was.users.get(key).is_some_and(|told| told.topic != joined.topic)
+            })
+            .map(|((id, node), joined)| protocol::frame_topic(node, id, joined.topic.as_str()));
+        let leaves =
+            was.users.iter().filter(|(key, _)| !now.users.contains_key(key)).map(
+                |((id, node), joined)| protocol::frame_leave(node, id, &joined.name, &joined.qth),
+            );
+        let unlinks = was
+            .nodes
+            .difference(&now.nodes)
+            .map(|node| protocol::frame_node_unlink(&self.config.node_id, node));
+        links.chain(joins).chain(topics).chain(leaves).chain(unlinks).collect()
     }
 
     // ========================================================================
@@ -1223,16 +1216,6 @@ impl Engine {
     // ========================================================================
     // Internal Helpers
     // ========================================================================
-
-    /// Broadcast a semantic [`Message`] to the chat system.
-    ///
-    /// This is the central delivery point: the message is formatted and
-    /// sent to local users in the message's topic, recorded in history,
-    /// and relayed as a wire frame to all links.
-    fn publish_message(&mut self, msg: &Message) {
-        self.show(msg);
-        self.send_to_all_links(&Frame::from(msg));
-    }
 
     fn show(&mut self, msg: &Message) {
         let display = msg.format_display();
@@ -1412,6 +1395,13 @@ impl Engine {
             .take(limit)
             .collect()
     }
+}
+
+fn join_frames((id, node): &(station::Id, station::Id), joined: &Joined) -> [Frame; 2] {
+    [
+        protocol::frame_join(node, id, &joined.name, &joined.qth),
+        protocol::frame_topic(node, id, joined.topic.as_str()),
+    ]
 }
 
 #[cfg(test)]
