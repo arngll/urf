@@ -56,6 +56,7 @@ daemon {{
 tnc_emu_port {{
     id "N7LEM-7"
     pty_path "{}"
+    port "vhf"
 }}
 "#,
             answering.sessions.url(),
@@ -143,7 +144,7 @@ fn what_one_tnc_sends_unproto_another_monitors() {
         "sender",
         &near.sessions.url(),
         &format!(
-            "tnc_emu_port {{\n    id \"N7LEM-7\"\n    pty_path \"{}\"\n}}\n",
+            "tnc_emu_port {{\n    id \"N7LEM-7\"\n    pty_path \"{}\"\n    port \"vhf\"\n}}\n",
             sending.display()
         ),
     );
@@ -231,7 +232,7 @@ fn a_caller_reaches_the_host_program_at_a_wa8ded_tnc() {
         "utncemud",
         &answering.sessions.url(),
         &format!(
-            "tnc_emu_port {{\n    id \"N7LEM-7\"\n    pty_path \"{}\"\n    mode \"wa8ded\"\n}}\n",
+            "tnc_emu_port {{\n    id \"N7LEM-7\"\n    pty_path \"{}\"\n    port \"vhf\"\n    mode \"wa8ded\"\n}}\n",
             pty.display()
         ),
     );

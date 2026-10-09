@@ -189,7 +189,7 @@ mod tests {
     #[test]
     fn a_config_names_the_engine_and_the_tncs_it_presents() {
         let config = parse(
-            "tnc_emu_port {\n    id \"N7LEM-7\"\n    pty_path \"/dev/tnc0\"\n    streams 4\n}\ntnc_emu_port {\n    id \"N7LEM-8\"\n    pty_path \"/dev/tnc1\"\n    enabled #false\n}\n",
+            "tnc_emu_port {\n    id \"N7LEM-7\"\n    pty_path \"/dev/tnc0\"\n    port \"vhf\"\n    streams 4\n}\ntnc_emu_port {\n    id \"N7LEM-8\"\n    pty_path \"/dev/tnc1\"\n    port \"hf\"\n    enabled #false\n}\n",
         )
         .unwrap();
         assert_eq!(
@@ -202,7 +202,7 @@ mod tests {
                         pty_path: "/dev/tnc0".into(),
                         streams: Streams::new(4).unwrap(),
                         id: station::Id::try_from("N7LEM-7").unwrap(),
-                        port: None,
+                        port: "vhf".into(),
                         mode: Mode::Tnc2,
                     },
                     Port {
@@ -210,7 +210,7 @@ mod tests {
                         pty_path: "/dev/tnc1".into(),
                         streams: Streams::default(),
                         id: station::Id::try_from("N7LEM-8").unwrap(),
-                        port: None,
+                        port: "hf".into(),
                         mode: Mode::Tnc2,
                     },
                 ],
@@ -242,7 +242,7 @@ mod tests {
         assert_eq!(Streams::default().get(), 1);
         let port = |streams: &str| {
             error(&format!(
-                "tnc_emu_port {{ id \"N7LEM-7\"; pty_path \"/dev/tnc0\"; streams {streams} }}"
+                "tnc_emu_port {{ id \"N7LEM-7\"; pty_path \"/dev/tnc0\"; port \"vhf\"; streams {streams} }}"
             ))
         };
         assert_eq!(port("0"), "tnc_emu_port streams = \"0\": expected a count from 1 to 26");
@@ -251,10 +251,14 @@ mod tests {
     }
 
     #[test]
-    fn a_tnc_may_name_the_port_it_is_on() {
+    fn a_tnc_names_the_port_it_is_on() {
         let config =
             parse("tnc_emu_port { id \"N7LEM-7\"; pty_path \"/dev/tnc0\"; port \"vhf\" }").unwrap();
-        assert_eq!(config.ports[0].port.as_deref(), Some("vhf"));
+        assert_eq!(config.ports[0].port, "vhf");
+        assert_eq!(
+            error("tnc_emu_port { id \"N7LEM-7\"; pty_path \"/dev/tnc0\" }"),
+            "missing tnc_emu_port port"
+        );
         assert_eq!(
             error("tnc_emu_port { id \"N7LEM-7\"; pty_path \"/dev/tnc0\"; port \"\" }"),
             "tnc_emu_port port = \"\": expected a port's name"
@@ -265,7 +269,7 @@ mod tests {
     fn a_tnc_is_in_tnc2_command_mode_or_wa8ded_hostmode() {
         let port = |mode: &str| {
             parse(&format!(
-                "tnc_emu_port {{ id \"N7LEM-7\"; pty_path \"/dev/tnc0\"; mode \"{mode}\" }}"
+                "tnc_emu_port {{ id \"N7LEM-7\"; pty_path \"/dev/tnc0\"; port \"vhf\"; mode \"{mode}\" }}"
             ))
             .map(|config| config.ports[0].mode)
             .map_err(|e| e.to_string())
