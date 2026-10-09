@@ -761,15 +761,13 @@ mod tests {
         assert_eq!(said(&mut s, 0, "C"), reply(0, 1, "CQ VIA WIDE1-1"));
         assert_eq!(
             data(&mut s, 0, b"hello\r"),
-            [
-                Action::Output(vec![0, 0]),
-                Action::Unproto {
-                    src: id("N7LEM"),
-                    path: Path { dst: id("CQ"), via: vec![id("WIDE1-1")] },
-                    data: b"hello\r".to_vec()
-                },
-            ]
+            [Action::Unproto {
+                src: id("N7LEM"),
+                path: Path { dst: id("CQ"), via: vec![id("WIDE1-1")] },
+                data: b"hello\r".to_vec()
+            }]
         );
+        assert_eq!(s.on_unproto_sent(), [Action::Output(vec![0, 0])]);
 
         let heard = |raw: Vec<u8>| monitor::Frame::decode(&raw).unwrap();
         let aprs = heard(ui("W1AW", "APRS", &[("RELAY", true), ("WIDE2-1", false)], b"hi\r"));
@@ -778,10 +776,8 @@ mod tests {
         assert_eq!(said(&mut s, 0, "M"), reply(0, 1, "N"));
         assert_eq!(s.on_monitored(&aprs), []);
         assert_eq!(said(&mut s, 0, "G"), [0, 0]);
-        assert_eq!(
-            command(&mut s, 0, "M IUSC"),
-            [Action::Monitor(true), Action::Output(vec![0, 0])]
-        );
+        assert_eq!(command(&mut s, 0, "M IUSC"), [Action::Monitor(true)]);
+        assert_eq!(s.on_monitoring(), [Action::Output(vec![0, 0])]);
         assert_eq!(said(&mut s, 0, "M"), reply(0, 1, "IUSC"));
         s.on_monitored(&aprs);
         s.on_monitored(&info);
@@ -798,7 +794,8 @@ mod tests {
         assert_eq!(said(&mut s, 0, "G"), reply(0, 4, "fm KZ2X to W1AW ctl SABM"));
         assert_eq!(said(&mut s, 0, "G"), [0, 0]);
 
-        assert_eq!(said(&mut s, 0, "M U"), [0, 0]);
+        assert_eq!(command(&mut s, 0, "M U"), [Action::Monitor(true)]);
+        assert_eq!(s.on_monitoring(), [Action::Output(vec![0, 0])]);
         s.on_monitored(&info);
         s.on_monitored(&sabm);
         s.on_monitored(&aprs);
@@ -811,5 +808,36 @@ mod tests {
         assert_eq!(command(&mut s, 0, "M N"), [Action::Monitor(false), Action::Output(vec![0, 0])]);
         s.on_monitored(&aprs);
         assert_eq!(said(&mut s, 0, "G"), [0, 0]);
+    }
+
+    #[test]
+    fn a_monitor_or_an_unproto_frame_the_engine_refuses_is_an_error_reply() {
+        let mut s = host_session();
+        assert_eq!(command(&mut s, 2, "M IU"), [Action::Monitor(true)]);
+        assert_eq!(
+            sent(&s.on_monitor_failed("there is no port named \"hf\"")),
+            reply(2, 2, "MONITOR FAILED: there is no port named \"hf\"")
+        );
+        assert_eq!(said(&mut s, 0, "M"), reply(0, 1, "N"));
+        let frame = [1, 1, 2, b'M', b' ', b'I', 0, 0, 1, b'h', b'i'];
+        assert_eq!(
+            s.process_input(&frame),
+            [
+                Action::Monitor(true),
+                Action::Unproto {
+                    src: id("N7LEM"),
+                    path: Path::try_from("CQ").unwrap(),
+                    data: b"hi".to_vec()
+                },
+            ]
+        );
+        assert_eq!(
+            sent(&s.on_monitor_failed("the engine refused")),
+            reply(1, 2, "MONITOR FAILED: the engine refused")
+        );
+        assert_eq!(
+            sent(&s.on_unproto_failed("there is no port named \"hf\"")),
+            reply(0, 2, "UNPROTO FAILED: there is no port named \"hf\"")
+        );
     }
 }

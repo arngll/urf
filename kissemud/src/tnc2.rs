@@ -854,6 +854,7 @@ mod tests {
             collect_output(&s.on_unproto_failed("there is no port named \"hf\"")),
             b"*** UNPROTO FAILED: there is no port named \"hf\"\r\n"
         );
+        assert_eq!(s.on_unproto_sent(), []);
     }
 
     #[test]
@@ -909,6 +910,7 @@ mod tests {
             s.process_input(b"MON ON\r"),
             [Action::Monitor(true), Action::Output(b"cmd: ".to_vec())]
         );
+        assert_eq!(s.on_monitoring(), []);
         assert_eq!(
             collect_output(&s.on_monitored(&aprs)),
             b"W1AW>APRS,RELAY,WIDE2-1*,WIDE3-3:hello\r\n"
