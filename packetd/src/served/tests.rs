@@ -103,3 +103,34 @@ async fn nothing_kept_is_drained_at_once() {
     assert!(!served.waiting());
     assert_eq!(served.drain(), Handed::Sent);
 }
+
+#[tokio::test]
+async fn a_circuit_closed_with_data_kept_hands_it_out_before_closed() {
+    let (attachment, session) = crate::session::attach();
+    let mut served = Served::new(attachment);
+    let sent = fill(&mut served);
+    assert_eq!(served.deliver(Bytes::from_static(b"kept")), Handed::NoRoom);
+    let mut table = Table {
+        served: [(7, served)].into_iter().collect(),
+    };
+    table.session_closed(7, session::Closed::Busy);
+    assert_eq!(table.served_all().count(), 0);
+
+    let (mut reader, _writer) = session.split();
+    let mut read = Vec::new();
+    loop {
+        table.deliver_pending();
+        match reader.recv().await {
+            Some(Received::Data { data, .. }) => read.push(data),
+            Some(Received::Closed(why)) => {
+                assert_eq!(why, session::Closed::Busy);
+                break;
+            }
+            other => panic!("data, then closed: {other:?}"),
+        }
+    }
+    let mut wanted = sent;
+    wanted.push(Bytes::from(format!("{}", wanted.len())));
+    wanted.push(Bytes::from_static(b"kept"));
+    assert_eq!(read, wanted);
+}

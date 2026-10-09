@@ -41,7 +41,7 @@ CONSTANTS
 
 ASSUME Uplink \in BOOLEAN
 ASSUME Pieces \in Nat
-ASSUME Fault \in {"None", "AcceptsEarly", "LeavesLink"}
+ASSUME Fault \in {"None", "AcceptsEarly", "LeavesLink", "DropsKept"}
 
 LinkStates == {"placing", "up", "closing", "gone"}
 CallStates == {"calling", "held", "up", "clearing", "gone"}
@@ -206,7 +206,7 @@ Disconnect ==
     /\ call = "gone"
     /\ Fault # "LeavesLink"
     /\ link \in {"placing", "up"}
-    /\ link = "up" => toUser = <<>>
+    /\ Fault # "DropsKept" => (link = "up" => toUser = <<>>)
     /\ Uplink /\ ~wasUp /\ link = "up" => told
     /\ link' = "closing"
     /\ UNCHANGED <<call, wasUp, told, userWrote, farWrote, toCall, toUser,
@@ -251,6 +251,9 @@ RefusalIsTold ==
 InOrder ==
     /\ farGot = SubSeq(Seq1(userWrote), 1, Len(farGot))
     /\ userGot = SubSeq(Seq1(farWrote), 1, Len(userGot))
+
+LinkClosedAfterWhatTheFarEndWrote ==
+    [][link = "up" /\ link' = "closing" => Len(userGot) = farWrote]_vars
 
 \* Once either side has ended, the other does.
 CallEndsTheLink == (call = "gone") ~> (link = "gone")

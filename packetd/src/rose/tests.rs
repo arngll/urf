@@ -641,6 +641,34 @@ fn told(reader: &mut crate::session::Reader) -> Vec<crate::session::Received> {
     std::iter::from_fn(|| reader.try_recv().ok().flatten()).collect()
 }
 
+#[test]
+fn a_call_cleared_while_data_is_kept_hands_it_out_before_closed() {
+    let (mut rose, _l, r) = switching();
+    let (mut reader, _writer) = place_call(&mut rose);
+    let _ = r.heard();
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    let pieces: [&'static [u8]; 9] = [b"0", b"1", b"2", b"3", b"4", b"5", b"6", b"7", b"8"];
+    for (n, piece) in pieces.iter().enumerate() {
+        r.sends(&mut rose, &on(lci(1), data((n % 8) as u8, 0, piece)));
+    }
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::NumberBusy)));
+
+    let mut heard = Vec::new();
+    for _ in 0..4 {
+        rose.tend();
+        heard.extend(told(&mut reader));
+    }
+    let mut wanted = vec![crate::session::Received::Connected];
+    wanted.extend(pieces.iter().map(|piece| crate::session::Received::Data {
+        pid: protocol::ax25::Pid::NoLayer3,
+        data: bytes::Bytes::from_static(piece),
+    }));
+    wanted.push(crate::session::Received::Closed(
+        crate::session::Closed::Busy,
+    ));
+    assert_eq!(heard, wanted);
+}
+
 /// A neighbor that restarts its live interface has cleared every call
 /// on it, as X.25 has it: a call of ours on it is over, as a link
 /// failure, and nothing more is said to the neighbor of it.
