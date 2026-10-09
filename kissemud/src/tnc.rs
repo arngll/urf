@@ -46,6 +46,8 @@ pub(crate) trait FrontEnd: Send + Sync {
     fn on_lost(&mut self, stream: u8) -> Vec<Action>;
     fn on_disconnected(&mut self, stream: u8) -> Vec<Action>;
     fn on_monitored(&mut self, frame: &monitor::Frame) -> Vec<Action>;
+    fn on_monitoring(&mut self) -> Vec<Action>;
     fn on_monitor_failed(&mut self, why: &str) -> Vec<Action>;
+    fn on_unproto_sent(&mut self) -> Vec<Action>;
     fn on_unproto_failed(&mut self, why: &str) -> Vec<Action>;
 }

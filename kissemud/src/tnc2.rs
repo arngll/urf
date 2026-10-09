@@ -484,6 +484,10 @@ impl FrontEnd for Session {
         vec![Action::Output(line)]
     }
 
+    fn on_monitoring(&mut self) -> Vec<Action> {
+        Vec::new()
+    }
+
     fn on_monitor_failed(&mut self, why: &str) -> Vec<Action> {
         vec![Action::Output(format!("*** MONITOR FAILED: {why}\r\n").into_bytes())]
     }
@@ -494,6 +498,10 @@ impl FrontEnd for Session {
             _ => return Vec::new(),
         }
         vec![Action::Output(format!("*** CONNECT FAILED: {failure}\r\ncmd: ").into_bytes())]
+    }
+
+    fn on_unproto_sent(&mut self) -> Vec<Action> {
+        Vec::new()
     }
 
     fn on_unproto_failed(&mut self, why: &str) -> Vec<Action> {

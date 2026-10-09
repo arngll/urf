@@ -72,6 +72,7 @@ pub(crate) struct Session {
     answering: usize,
     unproto: Path,
     filter: Option<Filter>,
+    monitor_asked: VecDeque<u8>,
     heard: VecDeque<Heard>,
 }
 
@@ -91,6 +92,7 @@ impl Session {
             answering: count,
             unproto: Path { dst: station::Id::try_from("CQ").unwrap(), via: Vec::new() },
             filter: None,
+            monitor_asked: VecDeque::new(),
             heard: VecDeque::new(),
         }
     }
@@ -206,9 +208,7 @@ impl Session {
     fn data(&mut self, channel: u8, data: Vec<u8>) -> Vec<Action> {
         if channel == 0 {
             let path = self.unproto.clone();
-            let mut actions = reply(channel, Code::Ok, "");
-            actions.push(Action::Unproto { src: self.my_id, path, data });
-            return actions;
+            return vec![Action::Unproto { src: self.my_id, path, data }];
         }
         match self.channel(channel).map(|c| c.link) {
             None => reply(channel, Code::Error, "INVALID CHANNEL NUMBER"),
@@ -381,9 +381,17 @@ impl Session {
                 control: args.contains('C'),
             })
         };
-        let mut actions = vec![Action::Monitor(self.filter.is_some())];
-        actions.extend(reply(channel, Code::Ok, ""));
-        actions
+        self.watch(channel)
+    }
+
+    fn watch(&mut self, channel: u8) -> Vec<Action> {
+        if self.filter.is_none() {
+            let mut actions = vec![Action::Monitor(false)];
+            actions.extend(reply(channel, Code::Ok, ""));
+            return actions;
+        }
+        self.monitor_asked.push_back(channel);
+        vec![Action::Monitor(true)]
     }
 
     fn answering(&mut self, channel: u8, args: &str) -> Vec<Action> {
@@ -553,12 +561,27 @@ impl FrontEnd for Session {
         Vec::new()
     }
 
-    fn on_monitor_failed(&mut self, _why: &str) -> Vec<Action> {
-        Vec::new()
+    fn on_monitoring(&mut self) -> Vec<Action> {
+        let Some(channel) = self.monitor_asked.pop_front() else {
+            return Vec::new();
+        };
+        reply(channel, Code::Ok, "")
     }
 
-    fn on_unproto_failed(&mut self, _why: &str) -> Vec<Action> {
-        Vec::new()
+    fn on_monitor_failed(&mut self, why: &str) -> Vec<Action> {
+        self.filter = None;
+        let Some(channel) = self.monitor_asked.pop_front() else {
+            return Vec::new();
+        };
+        reply(channel, Code::Error, &format!("MONITOR FAILED: {why}"))
+    }
+
+    fn on_unproto_sent(&mut self) -> Vec<Action> {
+        reply(0, Code::Ok, "")
+    }
+
+    fn on_unproto_failed(&mut self, why: &str) -> Vec<Action> {
+        reply(0, Code::Error, &format!("UNPROTO FAILED: {why}"))
     }
 }
 

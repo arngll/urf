@@ -43,6 +43,11 @@ starts in terminal mode and enters host mode on `ESC JHOST1`.  The
 radio parameters (`@ E F K N O P Q R T U W X Z`) are the engine's,
 not the TNC's: host mode answers them with `INVALID COMMAND`.
 
+A monitor or an UNPROTO frame the engine refuses is told to the
+program: in TNC2 command mode as `*** MONITOR FAILED: ` or
+`*** UNPROTO FAILED: ` and the engine's reason, in host mode as the
+error reply to the `M` command or to the data on channel 0.
+
 ## Building and testing
 
 The tools emit JSON and exit 0 when clean, 2 when blocked.

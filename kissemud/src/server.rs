@@ -282,7 +282,8 @@ impl Emulator {
 
     async fn monitor(&mut self) -> Result<(), Error> {
         if self.monitoring.as_ref().is_some_and(|monitoring| !monitoring.is_finished()) {
-            return Ok(());
+            let actions = self.session.on_monitoring();
+            return Box::pin(self.dispatch(actions)).await;
         }
         let mut frames = match engine::monitor(&mut self.client, &self.port).await {
             Ok(frames) => frames,
@@ -308,7 +309,8 @@ impl Emulator {
                 }
             }
         }));
-        Ok(())
+        let actions = self.session.on_monitoring();
+        Box::pin(self.dispatch(actions)).await
     }
 
     fn take(&mut self, stream: u8, circuit: Circuit) {
@@ -352,13 +354,17 @@ impl Emulator {
                     }
                 }
                 Action::Unproto { src, path, data } => {
-                    if let Err(e) =
-                        engine::send_ui(&mut self.client, &self.port, &src, &path, &data).await
-                    {
-                        warn!("TNC emulator cannot send UNPROTO: {e}");
-                        let actions = self.session.on_unproto_failed(&e.to_string());
-                        Box::pin(self.dispatch(actions)).await?;
-                    }
+                    let actions =
+                        match engine::send_ui(&mut self.client, &self.port, &src, &path, &data)
+                            .await
+                        {
+                            Ok(()) => self.session.on_unproto_sent(),
+                            Err(e) => {
+                                warn!("TNC emulator cannot send UNPROTO: {e}");
+                                self.session.on_unproto_failed(&e.to_string())
+                            }
+                        };
+                    Box::pin(self.dispatch(actions)).await?;
                 }
             }
         }
