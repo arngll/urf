@@ -321,6 +321,25 @@ fn a_subfield_short_of_seven_bytes_is_too_short_and_a_blank_one_has_no_callsign(
 }
 
 #[test]
+fn a_whole_input_parse_of_a_subfield_hands_back_the_subfields_own_error() {
+    use winnow::Parser;
+    let parse = |bytes| {
+        WireId::parser::<DecodeError>
+            .parse(Input::new(bytes))
+            .map_err(|e| e.into_inner())
+    };
+    assert_eq!(parse(&DST_BYTES[..5]), Err(DecodeError::TooShort));
+    let inner_space = [0x82, 0x84, 0x40, 0x86, 0x40, 0x40, 0x60];
+    assert_eq!(
+        parse(&inner_space),
+        Err(DecodeError::InvalidChar {
+            byte_index: 3,
+            raw: 0x86
+        })
+    );
+}
+
+#[test]
 fn an_id_says_what_is_wrong_with_it() {
     for wrong in [
         "NJ7P-16",
