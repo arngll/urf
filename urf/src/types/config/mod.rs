@@ -894,6 +894,47 @@ mod tests {
         }
     }
 
+    fn band(text: &str) -> TimeBand {
+        TimeBand::parse(text).unwrap()
+    }
+
+    fn at(hour: i8, minute: i8, second: i8) -> jiff::civil::Time {
+        jiff::civil::time(hour, minute, second, 0)
+    }
+
+    #[test]
+    fn a_band_holds_its_first_and_last_minutes_and_those_between() {
+        let morning = band("0800-1000");
+        let held = [(7, 59, 59), (8, 0, 0), (9, 30, 0), (10, 0, 59), (10, 1, 0)]
+            .map(|(h, m, s)| morning.contains(at(h, m, s)));
+        assert_eq!(held, [false, true, true, true, false]);
+    }
+
+    #[test]
+    fn a_band_ending_before_it_starts_runs_through_midnight() {
+        let night = band("2200-0200");
+        let held =
+            [(12, 0, 0), (21, 59, 0), (22, 0, 0), (23, 30, 0), (0, 0, 0), (2, 0, 0), (2, 1, 0)]
+                .map(|(h, m, s)| night.contains(at(h, m, s)));
+        assert_eq!(held, [false, false, true, true, true, true, false]);
+    }
+
+    #[test]
+    fn a_band_starting_and_ending_together_is_one_minute() {
+        let noon = band("1200-1200");
+        let held =
+            [(11, 59, 0), (12, 0, 30), (12, 1, 0)].map(|(h, m, s)| noon.contains(at(h, m, s)));
+        assert_eq!(held, [false, true, false]);
+    }
+
+    #[test]
+    fn a_band_admits_a_moment_by_its_time_in_utc() {
+        let morning = band("0800-1000");
+        let admitted = ["2026-10-09T07:59:00Z", "2026-10-09T09:00:00Z", "2026-10-09T10:01:00Z"]
+            .map(|moment| morning.admits(moment.parse().unwrap()));
+        assert_eq!(admitted, [false, true, false]);
+    }
+
     #[test]
     fn ftp_default_passive_ports() {
         let (lo, hi) = FtpConfig::default_passive_ports();

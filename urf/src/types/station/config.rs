@@ -104,4 +104,26 @@ mod config_tests {
         assert!(sc.aprs().is_none());
         assert!(sc.mail().is_none());
     }
+
+    #[test]
+    fn the_node_answers_over_ax25_on_the_first_callsign_its_service_names() {
+        use config::services::{Address, NodeService, Ports, ServicesConfig};
+        let id = |text: &str| Id::parse(text).unwrap();
+        let mut sc = Config::new(StationConfig::new(id("N7LEM")));
+        assert_eq!(sc.node_ax25_callsign(), None);
+        sc.services = Some(ServicesConfig {
+            node: Some(NodeService {
+                address: vec![
+                    Address::Netrom {
+                        alias: crate::types::netrom::Alias::parse("LEMHUB").unwrap(),
+                        quality: crate::types::netrom::routing::Quality::new(200).unwrap(),
+                    },
+                    Address::Ax25 { id: id("N7LEM-3"), ports: Ports::Every },
+                    Address::Ax25 { id: id("N7LEM-4"), ports: Ports::Every },
+                ],
+            }),
+            ..ServicesConfig::default()
+        });
+        assert_eq!(sc.node_ax25_callsign(), Some(&id("N7LEM-3")));
+    }
 }
