@@ -7,7 +7,7 @@ All seven extracted WAV files participate in the gate. G3RUH and PSK
 belong in the synthetic channel gate because this CD does not exercise them.
 
 The production AFSK path definitions live in the modem pipeline module.
-The daemon and offline decoder use the same six definitions. The decoder
+The daemon and offline decoder use the same ten definitions. The decoder
 reports each path separately and their union. Each path owns its NRZI and
 HDLC state, including its assembly buffer across audio chunks. The gate
 uses HDLC with FCS validation, without error correction. It reads channel
@@ -70,7 +70,7 @@ with `decode.txt` listing every frame. It has no license, so the gate reads
 it from the reference tree (`MODEM_TEST_SNR`, by default
 `/home/cross/reference/ninocarrillo/modem-test-snr`) and never copies its
 audio or frames into this repository. Every `afsk-1200-ax25` track, 0 to
-15 dB and the noiseless one, decodes through the same six AFSK paths. The
+15 dB and the noiseless one, decodes through the same ten AFSK paths. The
 reference for each is the frame list parsed from `decode.txt`, marked
 `exact`: only frames in that list count toward the ratchet, and any other
 frame blocks the gate as a false decode rather than counting as an

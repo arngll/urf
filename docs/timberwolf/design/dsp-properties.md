@@ -95,7 +95,12 @@ within 1e-5·(Σ|x|)² over that window. The same holds for a correlator
 given any other pair of reference tones from 900 to 2500 Hz, at
 windows of 6 to 80 samples. At the default one-bit window a mark tone of any
 phase and amplitude from 0.01 to 1 decides mark, and a space tone
-space, at every sample once the window has filled.
+space, at every sample once the window has filled. The mark and space
+powers a correlator hands its discriminators are each tone's power over
+the window, computed in f64, within the same bound. The power detector
+takes the space power times the square of the space gain from the mark
+power; the magnitude detector takes the square root of the space power
+times the space gain from the square root of the mark power.
 
 **Windowed-sinc FIR** (`afsk::fir`, 1 to 200 taps, at 7200, 9600,
 11025, 22050, 44100 and 48000 Hz). A lowpass is the Hamming-windowed
@@ -150,13 +155,21 @@ eight symbols before the end, which a demodulator's delay holds back.
 |------|----------------|------------|--------------|
 | AFSK DPLL (`afsk::clock_recovery`), correction 0.05 to 0.1 at 22050, 44100 and 48000 Hz | 1 | ±1% | symbol 64 |
 | AFSK DPLL at the pipeline's decimated rates, correction 0.05 to 0.35 at 7200, 9600, 11025, 12000 and 16000 Hz | 1 | ±0.75% | symbol 64 |
+| Interpolating AFSK DPLL, correction 0.05 to 0.35 at 7200, 9600, 11025, 12000, 16000, 22050, 44100 and 48000 Hz | 1 | ±1% | symbol 64 |
 | G3RUH zero-crossing loop (`G3ruh9600Demod`) at 48 kHz | 0.5 | ±0.2% | symbol 64 |
 | PSK decision-directed loop (`psk::timing`), 3 to 30 samples a symbol, both rails | 0.25 | ±0.5% | symbol 96 |
 
 The AFSK DPLL and the G3RUH zero-crossing loop pull the phase at a
 transition toward mid-bit by their correction times the distance, as
 Dire Wolf's DPLL does, so a transition at the sampling instant, the
-furthest off, moves the most. Worked examples hold each at a case that
+furthest off, moves the most. The interpolating AFSK DPLL places a
+transition between the two samples whose signs differ, by linear
+interpolation, and pulls the phase at that instant; it decides on the
+discriminator interpolated to the instant its phase wraps. Worked
+examples fix both: with no correction at 3200 Hz it decides mark where
+the sample at the wrap is negative and space where it is positive, and
+with a correction of 1 at 4800 Hz a transition halfway between samples
+2 and 3 puts the next decision halfway between samples 4 and 5. Worked examples hold each at a case that
 once failed: the AFSK DPLL at 48 kHz, correction 0.05, a stream
 starting 0.006 of a bit from the sampling instant and running 36 ppm
 fast; the G3RUH loop with a stream starting 0.926 of a bit late and

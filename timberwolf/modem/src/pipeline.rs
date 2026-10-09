@@ -7,7 +7,7 @@
 // Re-exports of internal types used by the pipeline.
 // These modules need to be pub(crate) accessible.
 use crate::afsk::clock_recovery::ClockRecovery;
-use crate::afsk::correlator::{Correlator, Detector};
+use crate::afsk::correlator::{Correlator, Detector, Powers};
 use crate::afsk::decimate::Decimator;
 use crate::afsk::emphasis::PreEmphasis;
 use crate::afsk::fir::{self, Fir};
@@ -55,9 +55,10 @@ pub struct PathSpec {
 
 /// Build the standard AFSK diversity path specs for a given sample rate.
 ///
-/// Six paths across two conditioning groups (flat, de-emphasized),
+/// Ten paths across two conditioning groups (flat, de-emphasized),
 /// three correlator widths, and varying phase corrections.
 pub fn afsk_diversity_specs(sample_rate: f32) -> Vec<PathSpec> {
+    use Detector::{Magnitude, Power};
     let rate = Decimation::for_rate(sample_rate).rate();
     let flat = CondSpec {
         dc_block: false,
@@ -69,13 +70,102 @@ pub fn afsk_diversity_specs(sample_rate: f32) -> Vec<PathSpec> {
         ..flat.clone()
     };
     vec![
-        diversity_path(&flat, rate, 1.0, (1200, 2200), false, 0.095),
-        diversity_path(&flat, rate, 1.0, (1200, 2200), true, 0.10),
-        diversity_path(&flat, rate, 1.0, (1600, 1800), true, 0.05),
-        diversity_path(&flat, rate, 1.5, (1300, 2100), true, 0.05),
-        diversity_path(&flat, rate, 1.25, (1200, 2200), false, 0.325),
-        diversity_path(&deemph, rate, 1.0, (1600, 1800), true, 0.17),
+        diversity_path(
+            &flat,
+            rate,
+            1.0,
+            (1600, 1800),
+            disc(Power, 1.0, false),
+            timing(0.07, true),
+        ),
+        diversity_path(
+            &flat,
+            rate,
+            1.0,
+            (1200, 2200),
+            disc(Power, 1.0, true),
+            timing(0.10, false),
+        ),
+        diversity_path(
+            &flat,
+            rate,
+            1.0,
+            (1600, 1800),
+            disc(Power, 1.0, true),
+            timing(0.05, false),
+        ),
+        diversity_path(
+            &flat,
+            rate,
+            1.0,
+            (1300, 2100),
+            disc(Magnitude, 1.0, true),
+            timing(0.17, true),
+        ),
+        diversity_path(
+            &flat,
+            rate,
+            1.0,
+            (1600, 1800),
+            disc(Magnitude, 1.0, true),
+            timing(0.30, false),
+        ),
+        diversity_path(
+            &deemph,
+            rate,
+            1.0,
+            (1600, 1800),
+            disc(Power, 1.0, true),
+            timing(0.17, false),
+        ),
+        diversity_path(
+            &deemph,
+            rate,
+            1.5,
+            (1300, 2100),
+            disc(Power, 1.4, false),
+            timing(0.17, true),
+        ),
+        diversity_path(
+            &flat,
+            rate,
+            1.25,
+            (1300, 2100),
+            disc(Power, 1.4, true),
+            timing(0.10, true),
+        ),
+        diversity_path(
+            &deemph,
+            rate,
+            1.25,
+            (1300, 2100),
+            disc(Power, 1.4, true),
+            timing(0.30, true),
+        ),
+        diversity_path(
+            &flat,
+            rate,
+            1.25,
+            (1300, 2100),
+            disc(Power, 1.0, false),
+            timing(0.05, false),
+        ),
     ]
+}
+
+fn disc(detector: Detector, space_gain: f32, lowpass: bool) -> DiscSpec {
+    DiscSpec {
+        detector,
+        space_gain,
+        lowpass,
+    }
+}
+
+fn timing(phase_correction: f32, interpolate: bool) -> TimingSpec {
+    TimingSpec {
+        phase_correction,
+        interpolate,
+    }
 }
 
 fn diversity_path(
@@ -83,8 +173,8 @@ fn diversity_path(
     rate: f32,
     symbols: f32,
     (mark_hz, space_hz): (u16, u16),
-    lowpass: bool,
-    phase_correction: f32,
+    disc: DiscSpec,
+    timing: TimingSpec,
 ) -> PathSpec {
     PathSpec {
         cond: cond.clone(),
@@ -93,15 +183,8 @@ fn diversity_path(
             mark_hz,
             space_hz,
         },
-        disc: DiscSpec {
-            detector: Detector::Power,
-            space_gain: 1.0,
-            lowpass,
-        },
-        timing: TimingSpec {
-            phase_correction,
-            interpolate: false,
-        },
+        disc,
+        timing,
     }
 }
 
@@ -124,15 +207,22 @@ struct CondGroup {
 
 struct CorrGroup {
     correlator: Correlator,
+    discs: Vec<DiscGroup>,
+}
+
+struct DiscGroup {
+    detector: Detector,
+    space_gain: f32,
     lowpass: Option<Fir>,
     leaves: Vec<Leaf>,
-    /// Starting index of this group's leaves in the global bit accumulator.
-    leaf_offset: usize,
 }
 
 struct Leaf {
     clock: ClockRecovery,
+    path: usize,
 }
+
+type Branch = (DiscSpec, (TimingSpec, usize));
 
 fn grouped<K: PartialEq, V>(items: impl IntoIterator<Item = (K, V)>) -> Vec<(K, Vec<V>)> {
     let mut groups: Vec<(K, Vec<V>)> = Vec::new();
@@ -146,27 +236,17 @@ fn grouped<K: PartialEq, V>(items: impl IntoIterator<Item = (K, V)>) -> Vec<(K, 
 }
 
 impl CondGroup {
-    fn new(
-        cond: &CondSpec,
-        corrs: Vec<((CorrSpec, DiscSpec), TimingSpec)>,
-        sample_rate: f32,
-        leaf_idx: &mut usize,
-    ) -> Self {
+    fn new(cond: &CondSpec, corrs: Vec<(CorrSpec, Branch)>, sample_rate: f32) -> Self {
         let rate = Decimation::for_rate(sample_rate).rate();
-        let corr_groups = grouped(corrs)
-            .into_iter()
-            .map(|((spec, disc), timings)| {
-                let group = CorrGroup::new(&spec, &disc, &timings, rate, *leaf_idx);
-                *leaf_idx += timings.len();
-                group
-            })
-            .collect();
         CondGroup {
             dc_block: cond.dc_block.then(|| DcBlocker::new(0.998)),
             agc: cond.agc.then(|| Agc::new(0.5, 100.0, 2000.0)),
             pre_emphasis: cond.pre_emphasis.then(|| PreEmphasis::new(sample_rate)),
             decimator: Decimator::new(sample_rate),
-            corr_groups,
+            corr_groups: grouped(corrs)
+                .into_iter()
+                .map(|(spec, branches)| CorrGroup::new(&spec, branches, rate))
+                .collect(),
         }
     }
 
@@ -192,13 +272,7 @@ impl CondGroup {
 }
 
 impl CorrGroup {
-    fn new(
-        spec: &CorrSpec,
-        disc: &DiscSpec,
-        timings: &[TimingSpec],
-        rate: f32,
-        leaf_offset: usize,
-    ) -> Self {
+    fn new(spec: &CorrSpec, branches: Vec<Branch>, rate: f32) -> Self {
         CorrGroup {
             correlator: Correlator::with_tones(
                 rate,
@@ -206,28 +280,52 @@ impl CorrGroup {
                 f32::from(spec.mark_hz),
                 f32::from(spec.space_hz),
             ),
-            lowpass: disc
-                .lowpass
-                .then(|| Fir::new(&fir::lowpass(lowpass_taps(rate), LOWPASS_CUTOFF, rate))),
-            leaves: timings
-                .iter()
-                .map(|ts| Leaf {
-                    clock: ClockRecovery::new(rate, BAUD_RATE, ts.phase_correction),
-                })
+            discs: grouped(branches)
+                .into_iter()
+                .map(|(disc, leaves)| DiscGroup::new(&disc, &leaves, rate))
                 .collect(),
-            leaf_offset,
         }
     }
 
     fn process(&mut self, sample: f32, bits: &mut [Vec<bool>]) {
-        let correlation = self.correlator.process(sample);
+        let powers = self.correlator.powers(sample);
+        for disc in &mut self.discs {
+            disc.process(powers, bits);
+        }
+    }
+}
+
+impl DiscGroup {
+    fn new(spec: &DiscSpec, leaves: &[(TimingSpec, usize)], rate: f32) -> Self {
+        DiscGroup {
+            detector: spec.detector,
+            space_gain: spec.space_gain,
+            lowpass: spec
+                .lowpass
+                .then(|| Fir::new(&fir::lowpass(lowpass_taps(rate), LOWPASS_CUTOFF, rate))),
+            leaves: leaves
+                .iter()
+                .map(|(timing, path)| Leaf {
+                    clock: if timing.interpolate {
+                        ClockRecovery::interpolating(rate, BAUD_RATE, timing.phase_correction)
+                    } else {
+                        ClockRecovery::new(rate, BAUD_RATE, timing.phase_correction)
+                    },
+                    path: *path,
+                })
+                .collect(),
+        }
+    }
+
+    fn process(&mut self, powers: Powers, bits: &mut [Vec<bool>]) {
+        let discriminated = self.detector.discriminate(powers, self.space_gain);
         let disc = match &mut self.lowpass {
-            Some(lowpass) => lowpass.process(correlation),
-            None => correlation,
+            Some(lowpass) => lowpass.process(discriminated),
+            None => discriminated,
         };
-        for (i, leaf) in self.leaves.iter_mut().enumerate() {
+        for leaf in &mut self.leaves {
             if let Some(symbol) = leaf.clock.push_sample(disc) {
-                bits[self.leaf_offset + i].push(symbol);
+                bits[leaf.path].push(symbol);
             }
         }
     }
@@ -237,22 +335,20 @@ impl Pipeline {
     /// Build from path specifications. Paths with identical conditioning
     /// and correlator settings share those stages.
     pub fn from_specs(specs: &[PathSpec], sample_rate: f32) -> Self {
-        let mut leaf_idx = 0usize;
-        let groups: Vec<CondGroup> = grouped(specs.iter().map(|s| {
+        let groups: Vec<CondGroup> = grouped(specs.iter().enumerate().map(|(path, s)| {
             (
                 s.cond.clone(),
-                ((s.corr.clone(), s.disc.clone()), s.timing.clone()),
+                (s.corr.clone(), (s.disc.clone(), (s.timing.clone(), path))),
             )
         }))
         .into_iter()
-        .map(|(cond, corrs)| CondGroup::new(&cond, corrs, sample_rate, &mut leaf_idx))
+        .map(|(cond, corrs)| CondGroup::new(&cond, corrs, sample_rate))
         .collect();
 
-        let num_leaves = leaf_idx;
         Pipeline {
             groups,
-            bits: (0..num_leaves).map(|_| Vec::new()).collect(),
-            num_leaves,
+            bits: (0..specs.len()).map(|_| Vec::new()).collect(),
+            num_leaves: specs.len(),
         }
     }
 
@@ -305,12 +401,12 @@ mod tests {
         }
     }
 
-    fn disc(detector: Detector, space_gain: f32, lowpass: bool) -> DiscSpec {
-        DiscSpec {
-            detector,
-            space_gain,
-            lowpass,
-        }
+    fn power(space_gain: f32, lowpass: bool) -> DiscSpec {
+        disc(Detector::Power, space_gain, lowpass)
+    }
+
+    fn magnitude(lowpass: bool) -> DiscSpec {
+        disc(Detector::Magnitude, 1.0, lowpass)
     }
 
     fn sampled(phase_correction: f32) -> TimingSpec {
@@ -330,68 +426,57 @@ mod tests {
     #[test]
     fn the_diversity_paths_are_ten_discriminators_on_seven_correlators_after_the_decimating_bandpass()
      {
-        use Detector::{Magnitude, Power};
         assert_eq!(
             afsk_diversity_specs(48000.0),
             [
                 path(
                     false,
                     corr(8, (1600, 1800)),
-                    disc(Power, 1.0, false),
+                    power(1.0, false),
                     interpolated(0.07)
                 ),
                 path(
                     false,
                     corr(8, (1200, 2200)),
-                    disc(Power, 1.0, true),
+                    power(1.0, true),
                     sampled(0.10)
                 ),
                 path(
                     false,
                     corr(8, (1600, 1800)),
-                    disc(Power, 1.0, true),
+                    power(1.0, true),
                     sampled(0.05)
                 ),
                 path(
                     false,
                     corr(8, (1300, 2100)),
-                    disc(Magnitude, 1.0, true),
+                    magnitude(true),
                     interpolated(0.17)
                 ),
-                path(
-                    false,
-                    corr(8, (1600, 1800)),
-                    disc(Magnitude, 1.0, true),
-                    sampled(0.30)
-                ),
-                path(
-                    true,
-                    corr(8, (1600, 1800)),
-                    disc(Power, 1.0, true),
-                    sampled(0.17)
-                ),
+                path(false, corr(8, (1600, 1800)), magnitude(true), sampled(0.30)),
+                path(true, corr(8, (1600, 1800)), power(1.0, true), sampled(0.17)),
                 path(
                     true,
                     corr(12, (1300, 2100)),
-                    disc(Power, 1.4, false),
+                    power(1.4, false),
                     interpolated(0.17)
                 ),
                 path(
                     false,
                     corr(10, (1300, 2100)),
-                    disc(Power, 1.4, true),
+                    power(1.4, true),
                     interpolated(0.10)
                 ),
                 path(
                     true,
                     corr(10, (1300, 2100)),
-                    disc(Power, 1.4, true),
+                    power(1.4, true),
                     interpolated(0.30)
                 ),
                 path(
                     false,
                     corr(10, (1300, 2100)),
-                    disc(Power, 1.0, false),
+                    power(1.0, false),
                     sampled(0.05)
                 ),
             ]
@@ -643,6 +728,6 @@ mod tests {
         // Verify the DAG structure: 1 cond group, 1 corr group, 3 leaves.
         assert_eq!(pipeline.groups.len(), 1);
         assert_eq!(pipeline.groups[0].corr_groups.len(), 1);
-        assert_eq!(pipeline.groups[0].corr_groups[0].leaves.len(), 3);
+        assert_eq!(pipeline.groups[0].corr_groups[0].discs[0].leaves.len(), 3);
     }
 }

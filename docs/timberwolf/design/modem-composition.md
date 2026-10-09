@@ -21,21 +21,45 @@ sample, the factor the largest that leaves at least 9600 samples a
 second, so the correlators, low-pass filters and DPLLs run at 9600 to
 19200 samples a second, or at the input rate below 9600 Hz. Each
 correlator group correlates against its own pair of reference tones and
-may low-pass the discriminator output (a Hamming-windowed FIR at 1400
-Hz spanning 2.5 symbols) before its DPLLs. The input bandpass and the
-discriminator low-pass are pymodem's (`afsk_1200_ax25_super_opt`), whose
-eight chains recovered frames the earlier paths, which had neither,
-missed (timberwolf-z1r.96). The six production paths were chosen from
-candidates over those knobs so that each path decodes at least its
-earlier count on every decode-gate track and their union the most frames.
-Their DPLL phase corrections, 0.095, 0.10, 0.05, 0.05, 0.325 and 0.17,
-were then searched jointly, each from 0.01 to 0.6 in steps of 0.005, for
-the largest union over the decode-gate AFSK tracks with no wrong frame and
-no track's union lower. Within 0.05 to 0.35, where the DPLL's timing
-property holds, the union rose from 2936 to 2937 frames and no path lost a
-frame on any track; corrections above 0.35 added none. Two paths at 0.01 to
-0.03 reach 2941, but a loop that slow loses lock within the 0.75% rate
-error the property allows (timberwolf-z1r.57).
+hands the mark and space powers to the discriminators after it. Each
+discriminator takes the space tone, scaled by its space gain, from the
+mark tone, as powers or as magnitudes (the square roots of the powers,
+pymodem's detector), and may low-pass the result (a Hamming-windowed FIR
+at 1400 Hz spanning 2.5 symbols) before its DPLLs. A DPLL either decides
+on the discriminator sample at which its phase wraps, or interpolates
+both the instant of a transition and the decision between samples. Paths
+that differ only after the correlator share it, and the pipeline returns
+each path's symbols in the order of its specifications. The input
+bandpass and the discriminator low-pass are pymodem's
+(`afsk_1200_ax25_super_opt`), whose eight chains recovered frames the
+earlier paths, which had neither, missed (timberwolf-z1r.96). Six paths
+over those knobs, their DPLL phase corrections searched jointly within
+0.05 to 0.35, where the DPLL's timing property holds, decoded 2937
+frames on the decode-gate AFSK tracks (timberwolf-z1r.57).
+
+Frames pymodem decoded and those six paths missed (timberwolf-z1r.73,
+.74, .85, .86, .87) depended on three things pymodem's chains do and
+they did not: at 4 dB its 1600/1800 chain decodes frames 40 and 62 only
+with the magnitude detector; its slicer at 7200 Hz decides half a
+sample from where the DPLL did, and a DPLL that interpolates raises a
+path from 18 to 30 frames at 5 dB; and its space gains of 1.25 to 2.75
+recover the de-emphasized wa8lmf02. The ten production paths were
+chosen from 2754 candidates over detector, space gain (1, 1.4, 2),
+interpolation, correction (0.03 to 0.3), window (1, 1.25, 1.5 symbols),
+tone pair (1200/2200, 1300/2100, 1600/1800), low-pass and
+pre-emphasis, with corrections of at least 0.05 and only candidates that
+decode every frame of the noiseless modem-test-snr track. The first six
+each decode at least the count of the path they replace on every
+decode-gate track, the union no fewer on any track, and the four added
+recover the most of the listed frames, then the most frames: 2966 on
+the decode-gate AFSK tracks, all but two of the 108 listed. Those two,
+on wa8lmf02, decode only on candidates that pre-emphasize and also gain
+the space tone by 2; none that decodes the first decodes more than 98 of
+the noiseless frames, and the second would take an eleventh path. The
+ten run on seven correlators; on 120 s of wa8lmf04 at 48 kHz the
+receiver, with HDLC, FX.25 and IL2P, takes 7.44e9 user instructions,
+reading the WAV included, against 8.26e9 for the six paths before the
+correlator was made one pass (timberwolf-z1r.111, .112).
 PSK evaluates four fixed quadrant hypotheses with independent persistent
 FEC and frame state, and for O-QPSK the same four with their rails re-paired
 one rail back. It includes DSSS chip acquisition and the byte decoder

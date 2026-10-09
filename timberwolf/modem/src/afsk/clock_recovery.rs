@@ -14,6 +14,7 @@ pub(crate) struct ClockRecovery {
     /// Phase correction factor — fraction of phase error to correct per
     /// zero-crossing.  Higher values track faster but are noisier.
     phase_correction: f32,
+    interpolate: bool,
 }
 
 impl ClockRecovery {
@@ -24,12 +25,15 @@ impl ClockRecovery {
             phase_inc: baud_rate / sample_rate,
             last_sample: 0.0,
             phase_correction: correction,
+            interpolate: false,
         }
     }
 
     pub fn interpolating(sample_rate: f32, baud_rate: f32, correction: f32) -> Self {
-        let _ = (sample_rate, baud_rate, correction);
-        unimplemented!()
+        Self {
+            interpolate: true,
+            ..Self::new(sample_rate, baud_rate, correction)
+        }
     }
 
     /// Feed one discriminator output sample.
@@ -39,7 +43,8 @@ impl ClockRecovery {
     /// `false` for space (negative discriminator).
     pub fn push_sample(&mut self, sample: f32) -> Option<bool> {
         // Detect zero-crossing: sign change between this and last sample.
-        let crossed = (self.last_sample >= 0.0) != (sample >= 0.0);
+        let previous = self.last_sample;
+        let crossed = (previous >= 0.0) != (sample >= 0.0);
         self.last_sample = sample;
 
         if crossed {
@@ -47,17 +52,34 @@ impl ClockRecovery {
             // at mid-bit, phase 0.5.  Pull the phase toward it by a fraction
             // of its distance, as Dire Wolf's DPLL does: a transition at the
             // sampling instant is the furthest off and moves the most.
-            self.phase += (0.5 - self.phase) * self.phase_correction;
+            self.phase += (0.5 - self.crossing(previous, sample)) * self.phase_correction;
         }
 
+        let start = self.phase;
         self.phase += self.phase_inc;
 
         if self.phase >= 1.0 {
             self.phase -= 1.0;
             // Sample the bit at the clock edge: positive = mark = true.
-            Some(sample >= 0.0)
+            Some(self.decision(start, previous, sample) >= 0.0)
         } else {
             None
+        }
+    }
+
+    fn crossing(&self, previous: f32, sample: f32) -> f32 {
+        if self.interpolate {
+            self.phase + previous / (previous - sample) * self.phase_inc
+        } else {
+            self.phase
+        }
+    }
+
+    fn decision(&self, start: f32, previous: f32, sample: f32) -> f32 {
+        if self.interpolate {
+            previous + (1.0 - start) / self.phase_inc * (sample - previous)
+        } else {
+            sample
         }
     }
 }

@@ -22,6 +22,7 @@ pub struct Tones<'a> {
     pub space_sin: &'a [f32],
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Powers {
     pub mark: f32,
     pub space: f32,
@@ -35,8 +36,10 @@ pub enum Detector {
 
 impl Detector {
     pub fn discriminate(self, powers: Powers, space_gain: f32) -> f32 {
-        let _ = (powers, space_gain);
-        unimplemented!()
+        match self {
+            Self::Power => powers.mark - space_gain * space_gain * powers.space,
+            Self::Magnitude => powers.mark.sqrt() - space_gain * powers.space.sqrt(),
+        }
     }
 }
 
@@ -104,20 +107,19 @@ impl Correlator {
     ///
     /// Positive = mark, negative = space.
     pub fn process(&mut self, sample: f32) -> f32 {
+        let powers = self.powers(sample);
+        powers.mark - powers.space
+    }
+
+    pub fn powers(&mut self, sample: f32) -> Powers {
         self.window.push(sample);
         let (head, tail) = self.window.oldest_first();
         let sums = self.accumulate([0.0; 4], head, 0);
         let [mark_i, mark_q, space_i, space_q] = self.accumulate(sums, tail, head.len());
-
-        let mark_mag = mark_i * mark_i + mark_q * mark_q;
-        let space_mag = space_i * space_i + space_q * space_q;
-
-        mark_mag - space_mag
-    }
-
-    pub fn powers(&mut self, sample: f32) -> Powers {
-        let _ = sample;
-        unimplemented!()
+        Powers {
+            mark: mark_i * mark_i + mark_q * mark_q,
+            space: space_i * space_i + space_q * space_q,
+        }
     }
 
     fn accumulate(&self, sums: [f32; 4], samples: &[f32], from: usize) -> [f32; 4] {
