@@ -1589,6 +1589,25 @@ mod tests {
     }
 
     #[test]
+    fn an_unlink_in_linbpqs_form_forgets_the_node_and_ours_names_its_alias() {
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
+        let alias = netrom::Alias::parse("KBNODE").unwrap();
+        heard(
+            &mut engine,
+            0,
+            protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), Some(&alias), ""),
+        );
+        drain(&mut rx1);
+        heard(&mut engine, 0, Frame::parse(b"\x01QVK2DOT KB1XYZ KBNODE").unwrap());
+        assert!(!engine.nodes.contains_key(&id("KB1XYZ")));
+        assert_eq!(drain(&mut rx0), vec![]);
+        assert_eq!(
+            drain(&mut rx1),
+            vec![framed(Frame::parse(b"\x01QN7LEM KB1XYZ KBNODE").unwrap())]
+        );
+    }
+
+    #[test]
     fn a_node_unlink_frame_counts_only_on_the_link_that_knows_the_node() {
         let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
 

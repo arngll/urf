@@ -336,6 +336,13 @@ mod tests {
     }
 
     #[test]
+    fn an_unlink_in_linbpqs_form_names_the_node_then_its_alias() {
+        let frame = Frame::parse(b"\x01QMYNODE REMOTE ALIAS").unwrap();
+        assert_eq!(frame.frame_type, FrameType::NodeUnlink);
+        assert_eq!(frame.fields, vec!["REMOTE", "ALIAS"]);
+    }
+
+    #[test]
     fn parse_keepalive_frame() {
         let data = b"\x01KMYNODE REMOTE v1.0";
         let frame = Frame::parse(data).unwrap();
