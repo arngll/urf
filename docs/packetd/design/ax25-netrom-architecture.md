@@ -3322,11 +3322,11 @@ turned the next XID into a SABM(8) and the UA to an abandoned SABME
 completed it, one end up at 128 and the other at 8, and the first I
 frame was read at the wrong width.  So a link that gives up a call
 with no link made -- refused by DM or FRMR, collided, or N2 expiries
-of its XID or SABM(E) -- settles for one frame lifetime
-(`Link::Settling`, the lifetime timer running): it takes nothing from
+of its XID or SABM(E) -- settles for two frame lifetimes
+(`Link::Settling`, the lifetime timer running for 2L): it takes nothing from
 the air, a SABM(E) or XID from the far end included, since one may be
 a request the peer has given up, and a call placed on it meanwhile is
-held and goes when the lifetime runs out, never refused.  The link
+held and goes when the two lifetimes run out, never refused.  The link
 thread lasts while it settles, and a caller placed on it asks for the
 held call (`call_if_settling`).  With it the stale and misread
 configurations hold.  A port with no frame lifetime settles for
@@ -3334,7 +3334,22 @@ nothing, so set `frame-lifetime` on a medium that duplicates or
 delays; as with the send guard, there is no default.  The wait covers
 both directions: waiting only for what the far end sent, the model
 found a station's own abandoned SABME, still in flight at MaxDelay 3,
-bring the far end up at 128 and its UA complete the next SABM(8).  A
+bring the far end up at 128 and its UA complete the next SABM(8).
+One lifetime is not enough (ukza-831.96.87).  A request sent at t0
+can reach the far end as late as t0 + L and be answered then, and
+the answer can live until nearly t0 + 2L; a station that gives up at
+g with g - t0 < L, as the early give-ups on a DM or a different
+SABM(E) do, would end a one-lifetime settle at g + L with the answer
+still in flight.  The model said otherwise only because its settle
+waited for empty air, frames sent after the give-up included, which
+no timer can know.  Bounded by time instead, a settle ending once
+nothing sent before the give-up is in flight,
+`ax25_collision_stale_one_lifetime.cfg` finds exactly that at
+MaxDelay 3: a SABME in flight when its sender gives up at N2 is
+answered UA after it, the settle ends, and the UA completes the next
+call at the wrong modulus.  Two lifetimes, the second marking what
+the first left in flight, hold at MaxDelay 2 and 3, as the SABM(E)
+copy record already waits two.  A
 tentative SABME (ukza-831.105) given up with no link settles like any
 other call; one refused falls to SABM after T1 rather than to
 Disconnected, and the model finds no harm there at MaxDelay 3.  The

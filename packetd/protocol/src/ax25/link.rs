@@ -524,7 +524,9 @@ fn settle(ctx: &LinkContext, (link, mut effects): (Link, Effects)) -> (Link, Eff
     let (Link::Disconnected(_), Some(lifetime)) = (&link, ctx.frame_lifetime) else {
         return (link, effects);
     };
-    effects.timers = effects.timers.and_start(TimerId::Lifetime, lifetime);
+    effects.timers = effects
+        .timers
+        .and_start(TimerId::Lifetime, lifetime.saturating_mul(2));
     (Link::Settling(Settling { called: false }), effects)
 }
 
