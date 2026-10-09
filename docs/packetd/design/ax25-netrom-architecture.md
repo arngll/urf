@@ -1919,7 +1919,14 @@ indications), and the router owns the timers.  Model:
   acknowledgment, and a goodbye with pieces queued waits for them as
   it does once connected (ukza-831.54).  A frame ahead
   within the window is kept for resequencing and answered at once
-  with a NAK, which asks for the oldest unacknowledged frame only; a
+  with a NAK, which asks for the oldest unacknowledged frame only.
+  One NAK goes for each gap, as JNOS2's `naksent` has it
+  (`nr4.c:400-451`): the next waits until a frame is delivered in
+  order, so a go-back burst or a copy of a frame held draws no NAK of
+  its own, and a lost NAK is left to the far end's T1.  A NAK for
+  every frame that arrived ahead, as LinBPQ sends, cost about three
+  frames for each one of W - 1 (ukza-831.96.90); `netrom_circuit.tla`
+  states it as `OneNakPerGap`.  A
   frame behind is an old duplicate, answered with an acknowledgment
   so a far end whose acknowledgment was lost moves on.  A frame's
   own data is taken before its acknowledgment, so what that makes us

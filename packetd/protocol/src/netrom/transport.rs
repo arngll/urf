@@ -10,8 +10,10 @@
 //! a window of at most 127: V(S) is the next to send, V(A) the oldest
 //! unacknowledged, V(R) the next expected.  A frame out of order but
 //! within the window is kept for resequencing and answered at once
-//! with a NAK, which asks for the first unacknowledged frame only
-//! (a lost NAK is T1's to recover from); a frame
+//! with a NAK, once for each gap, as JNOS2's naksent has it: the next
+//! NAK waits until a frame is delivered in order.  It asks for the
+//! first unacknowledged frame only (a lost NAK is T1's to recover
+//! from); a frame
 //! outside the window is an old duplicate, answered with an
 //! acknowledgment so a peer whose acknowledgment was lost moves on.
 //! Acknowledgments ride on information frames when there is one to
@@ -330,6 +332,7 @@ pub struct Circuit {
     last_acked: Seq<Mod256>,
     choked: bool,
     t2_running: bool,
+    nak_sent: bool,
 }
 
 /// An empty send window `window` wide.
@@ -367,6 +370,7 @@ impl Circuit {
             last_acked: Seq::zero(Mod256),
             choked: false,
             t2_running: false,
+            nak_sent: false,
         }
     }
 
@@ -955,16 +959,24 @@ impl Circuit {
         let mut taken = false;
         while let Some(Held { more_follows, data }) = self.reseq.take_next() {
             taken = true;
+            self.nak_sent = false;
             effects.tell(Indication::Data { data, more_follows });
         }
         if !taken {
             // Ahead of us: the far end told what we need.
-            self.send_ack(effects, remote, true);
+            self.nak_once(effects, remote);
         } else if self.reseq.vr().distance_from(self.last_acked) >= self.window.get() {
             self.send_ack(effects, remote, false);
         } else if !self.t2_running {
             self.t2_running = true;
             effects.timers.t2 = Some(TimerChange::Start(self.params.ack_delay));
+        }
+    }
+
+    fn nak_once(&mut self, effects: &mut Effects, remote: CircuitId) {
+        if !self.nak_sent {
+            self.nak_sent = true;
+            self.send_ack(effects, remote, true);
         }
     }
 
