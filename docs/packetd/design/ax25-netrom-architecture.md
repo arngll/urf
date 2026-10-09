@@ -877,10 +877,13 @@ candidate moduli in one session.  What the type cannot do is tell a UA
 to this request from a UA to an earlier one: a UA carries no modulus,
 and `Asking::on_ua` takes any.
 
-Taking the peer's request departs from both the text and the SDL,
-whose states 1 and 5 (C4.2, C4.6b) answer the same request with UA
-and keep our own outstanding, as LinBPQ does while its SABM is out
-(L2STATE 2).  So the three candidate behaviors were compared in
+Taking the peer's request is the text's reading: 6.3.6.2 has both
+TNCs send UA "and both devices enter the indicated state", the state
+the command indicates, which is the link up at the modulus both asked
+for.  It departs from the SDL, whose states 1 and 5 (C4.2, C4.6b)
+answer the same request with UA and keep our own outstanding, as
+LinBPQ does while its SABM is out (L2STATE 2), and from Linux, which
+answers UA and keeps its request out too (ukza-831.96.88).  So the three candidate behaviors were compared in
 [ax25_collision.tla](/docs/packetd/formal/ax25_collision.tla) before the
 code changed: keep ours out and let T1 send it again (`Sdl`), take the
 request we answered (`Adopt`), or take it at T1 instead (`AdoptOnT1`).

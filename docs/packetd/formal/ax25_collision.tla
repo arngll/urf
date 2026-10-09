@@ -70,9 +70,9 @@
 \*   UA and stays while its SABM is out (L2Code.c, L2STATE 2, where the
 \*   session is not yet active), and takes the peer's SABM as the link
 \*   while its XID is out (L2STATE 1).  The code follows the text for
-\*   different requests, and departs from both text and SDL for the
-\*   same one: the request it answers is the link (Asking::on_peer_same,
-\*   ukza-7fy.9.31).  Policy says which of three answers to the same
+\*   both: for the same request, the request it answers is the link,
+\*   the state the command indicates, which departs from the SDL and
+\*   LinBPQ (Asking::on_peer_same, ukza-7fy.9.31).  Policy says which of three answers to the same
 \*   request is under test:
 \*
 \*     "Sdl"        our request stays out and T1 sends it again: SDL
