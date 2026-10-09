@@ -56,7 +56,7 @@ CONSTANTS
     SrejSuppresses,     \* whether an SREJ removes a queued RR, which it must not
     AnswerSuppressed    \* whether a later RR or REJ removes an answer to a poll
 
-ASSUME Modulus \in {8, 128}
+ASSUME Modulus \in {4, 8, 128}
 ASSUME WindowSize \in 1..(Modulus - 1)
 ASSUME SrejSuppresses \in BOOLEAN
 ASSUME AnswerSuppressed \in BOOLEAN

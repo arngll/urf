@@ -37,7 +37,7 @@ CONSTANTS
     MaxOutbox,      \* Bound on outbox length (for finite model)
     MaxFrames       \* Bound on total events
 
-ASSUME Modulus \in {8, 128}
+ASSUME Modulus \in {4, 8, 128}
 ASSUME MaxWindowSize \in 1..(Modulus - 1)
 ASSUME MaxOutbox >= 1
 

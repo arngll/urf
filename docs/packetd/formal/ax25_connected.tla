@@ -134,7 +134,7 @@ CONSTANTS
                         \* FALSE asks with SABM(E) at once, as it did
 
 ASSUME MaxWindowSize \in 1..(Modulus - 1)
-ASSUME Modulus \in {8, 128}
+ASSUME Modulus \in {4, 8, 128}
 ASSUME AnswersCrossingDisc \in BOOLEAN
 ASSUME BoundReestablish \in BOOLEAN
 ASSUME RecallsUnacknowledged \in BOOLEAN

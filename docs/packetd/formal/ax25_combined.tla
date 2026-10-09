@@ -70,7 +70,7 @@ CONSTANTS
     AckOnRead,      \* whether V(R) moves on the session's read, not arrival
     RepeatByPath    \* whether a frame is repeated on an H bit it arrived with
 
-ASSUME Modulus \in {8, 128}
+ASSUME Modulus \in {4, 8, 128}
 ASSUME MaxWindowSize \in 1..(Modulus - 1)
 ASSUME MaxRetries >= 1
 ASSUME NumIds >= 1

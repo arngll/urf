@@ -62,3 +62,19 @@ what `Unacknowledged` promises.  `seq.rs` checks the promise as a
 theorem under proptest: after any sequence of sends and
 acknowledgments, what is out is exactly V(A) to V(S) and never more
 than the window, and each piece carries the number it went out with.
+
+No AX.25 connected-link configuration at modulus 8 or 128 lets V(S)
+and V(R) travel far enough to act across the wrap, so comparisons not
+taken modulo M, ring slots that alias, and the rules written in terms
+of half the modulus (the RR supersession, the stale-copy test, the
+ambiguous band, N(R) validity across 0) were never checked there.
+`ax25_connected_mod4.cfg`, `ax25_combined_mod4.cfg`,
+`ax25_outbox_mod4.cfg` and `ax25_tx_window_mod4.cfg` run the same
+models at modulus 4, which the code never runs: a window of 2 (3 for
+the transmit window, which has no receive side) and the same event
+bounds reach the wrap with events to spare, as `netrom_circuit.cfg`
+does at modulus 4 and `ax25_frame_lifetime.cfg` does on purpose
+(ukza-831.96.85).  At a window of M/2 the ambiguous band is empty, as
+at the modulus-8 configurations' window of 4.  The code funnels its
+arithmetic through `seq::Seq`, so these check the models; they check
+the code only through trace validation.
