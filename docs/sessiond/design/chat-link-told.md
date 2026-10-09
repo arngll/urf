@@ -73,7 +73,7 @@ the relay of what users say.
 
 ## Why it converges
 
-For a usrv far end, what an end has heard on a link is exactly what the
+For a far end running our chat, what an end has heard on a link is exactly what the
 far end told it. Frames on a circuit arrive in order and are applied in
 order, and the far end records them. What the far end told is, once
 the network is quiet, what it should tell. So when the network is
@@ -152,6 +152,48 @@ What should hold:
 rules. The engine tests for the three rules become tests of
 `tell_links`'s differences, and the two counterexamples become engine
 tests.
+
+## Addendum: per-origin versions between our nodes
+
+The told sets fix staleness within LinBPQ's frames. Between two of our
+own nodes a link can also carry a version, so that a fact arriving
+after a newer one is dropped even while a cycle stands, before loop
+breaking closes it.
+
+- **Origin and number.** Each chat node numbers the changes to its own
+  presence: its users' joins, leaves and topic changes. The number goes
+  up by one per change and is kept across restarts.
+- **What a link carries.** Every presence fact sent between our nodes
+  carries its origin node and that number. A node keeps, per origin,
+  the highest number it has applied, and drops a fact whose number is
+  not above it. A node link carries its origin's current number in the
+  same way.
+- **Only between our nodes.** The number travels as an extension the
+  two ends agree on when the link comes up. LinBPQ's `J`, `L`, `T`,
+  `N` and `Q` frames have no field for it, so a link to LinBPQ uses the
+  told sets alone.
+- **Why not interval tree clocks.** Interval tree clocks (Almeida,
+  Baquero and Fonte, 2008; Hebert, "Interval Tree Clocks") track
+  causality while participants come and go by forking and joining
+  shares of an ID space. That machinery pays off when participants are
+  short-lived. Chat nodes are few and long-lived, and each already has
+  a callsign to serve as its origin. The clocks also need a seed node
+  holding the whole ID space, and a node that leaves the air without
+  handing its share back loses it for good; neither fits nodes that
+  link at will.
+
+Loop breaking stays: versions order facts, but they do not find a node
+reachable two ways.
+
+## Local users
+
+Chat is part of ubbnode. Users connected to the local node do not go
+through the link protocol: each topic is a publish-subscribe channel
+in the node, a local user subscribes to the topics it is in, and what
+a local user says is published to its topic once. The links subscribe
+too, one subscriber per linked node, and send on what the told sets
+and split horizon allow. Presence of local users is the node's own
+origin's facts in the addendum above.
 
 ## Plan
 
