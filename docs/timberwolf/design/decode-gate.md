@@ -74,8 +74,9 @@ audio or frames into this repository. Every `afsk-1200-ax25` track, 0 to
 reference for each is the frame list parsed from `decode.txt`, marked
 `exact`: only frames in that list count toward the ratchet, and any other
 frame blocks the gate as a false decode rather than counting as an
-improvement. `--rebaseline` adds new tracks at zero before comparing, so
-their first bounds are recorded like any other.
+improvement. `--rebaseline` adds new tracks, and new configurations of a track, at
+zero before comparing, so their first bounds are recorded like any
+other; a configuration or track that is gone still blocks.
 
 The `bpsk-1200-IL2Pc` and `qpsk-3600-IL2Pc` tracks use differential BPSK
 and QPSK per the IL2P v0.6 symbol maps, with the IL2P trailing CRC

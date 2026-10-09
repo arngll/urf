@@ -95,7 +95,7 @@ else
 fi
 if [ "$mode" = --rebaseline ]; then
     jq --slurpfile current "$decode_tmp/current.json" \
-        '. + ($current[0] | with_entries(.value = {sha256:.value.sha256, counts:(.value.frames | map_values(0))})) + .' \
+        '($current[0] | with_entries(.value = {sha256:.value.sha256, counts:(.value.frames | map_values(0))})) * .' \
         "$decode_tmp/baseline.json" > "$decode_tmp/extended.json"
     mv "$decode_tmp/extended.json" "$decode_tmp/baseline.json"
 fi
