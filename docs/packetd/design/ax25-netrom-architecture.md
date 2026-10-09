@@ -2678,6 +2678,11 @@ only while something answers at its callsign: what nothing listens
 for is not advertised (Dan, 2026-09-27, ukza-4y8).  NODES and RIFs
 name the node by that callsign and a neighbor places circuits there,
 so while no listener of any kind names it the router sends neither.
+A neighbor it would have told meanwhile -- an interlink measured
+then, or a change the timers would have told -- is told everything
+at its next telling once something answers, since the node's own RIP
+goes only in a full RIF and the news it missed has been forgotten
+(ukza-831.110).
 A pure router therefore runs something at its callsign, as a session
 daemon's node does.  A station whose node answers at a callsign other
 than the station's sets the `netrom` block's `callsign` to it and

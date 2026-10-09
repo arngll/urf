@@ -359,6 +359,7 @@ pub(crate) struct Router {
     nodes_call: station::Id,
     /// The neighbors the switch was last told of.
     told_switch: BTreeSet<Via<port::Id>>,
+    owed_everything: BTreeSet<Via<port::Id>>,
     /// The time of the step in hand, from which every deadline and
     /// timestamp the step's handlers make is reckoned.
     now: Instant,
@@ -430,6 +431,7 @@ impl Router {
             nodes_heard,
             nodes_call: station::Id::try_from("NODES").expect("a callsign"),
             told_switch: BTreeSet::new(),
+            owed_everything: BTreeSet::new(),
             now,
             closings: served::Closings::default(),
         }
@@ -784,9 +786,9 @@ impl Router {
 
     /// Tell a neighbor what the table has for it.
     fn tell_rifs(&mut self, via: Via<port::Id>, telling: Telling) {
-        if !self.answered() {
+        let Some(telling) = self.telling_now(via, telling) else {
             return;
-        }
+        };
         let rifs = self
             .table
             .rifs_for(via, telling, self.broadcast_paclen(via.port));
@@ -794,6 +796,17 @@ impl Router {
             debug!(neighbor = %via.id, ?telling, rips = rif.rips.len(), "RIF sent");
             self.send_via(via, Bytes::from(rif.encode()));
         }
+    }
+
+    fn telling_now(&mut self, via: Via<port::Id>, telling: Telling) -> Option<Telling> {
+        if !self.answered() {
+            self.owed_everything.insert(via);
+            return None;
+        }
+        if self.owed_everything.remove(&via) {
+            return Some(Telling::Everything);
+        }
+        Some(telling)
     }
 
     /// Tell every INP3 neighbor; what was new is then old news.
