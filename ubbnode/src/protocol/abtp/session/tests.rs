@@ -447,36 +447,98 @@ fn an_init_frame_for_another_transfer_mid_transfer_is_an_error() {
     );
 }
 
+fn report(missing: &[u16], progress: u16, key: &Key) -> Vec<u8> {
+    Frame {
+        header: FrameHeader {
+            kind: Kind::Retransmit,
+            direction: Direction::Pull,
+            transfer_type: TransferType::File,
+            seq: 0,
+            retx_index: progress,
+        },
+        payload: frame::encode_retransmit_request(missing),
+    }
+    .encode(key)
+}
+
+fn seqs(actions: &[Action], key: &Key) -> Vec<u16> {
+    frames_of(actions, key).iter().map(|f| f.header.seq).collect()
+}
+
 #[test]
-fn the_retransmit_cache_holds_only_the_last_frames() {
+fn the_retransmit_cache_forgets_what_the_receiver_has() {
     let key = test_key();
     let mut sender = AbtpSession::new(&key);
     sender.begin_send(make_transfer()).unwrap();
-    for i in 0..RETX_CACHE + 5 {
-        sender.send_data(&[i as u8], i == RETX_CACHE + 4).unwrap();
+    for i in 0..10u8 {
+        sender.send_data(&[i], i == 9).unwrap();
     }
     let _ = sender.drain_actions();
-
-    let request = |seqs: &[u16]| {
-        Frame {
-            header: FrameHeader {
-                kind: Kind::Retransmit,
-                direction: Direction::Pull,
-                transfer_type: TransferType::File,
-                seq: 0,
-                retx_index: 0,
-            },
-            payload: frame::encode_retransmit_request(seqs),
-        }
-        .encode(&key)
-    };
-    sender.receive_frame(&request(&[0, 4])).unwrap();
+    sender.receive_frame(&report(&[], 5, &key)).unwrap();
     assert_eq!(sender.drain_actions(), vec![]);
-    sender.receive_frame(&request(&[5, RETX_CACHE as u16 + 4])).unwrap();
-    let resent = frames_of(&sender.drain_actions(), &key);
-    assert_eq!(resent.len(), 2);
-    assert_eq!(resent[0].header.seq, 5);
-    assert_eq!(resent[1].header.seq, RETX_CACHE as u16 + 4);
+    sender.receive_frame(&report(&[4, 5, 9], 5, &key)).unwrap();
+    assert_eq!(seqs(&sender.drain_actions(), &key), vec![5, 9]);
+}
+
+#[test]
+fn a_sender_holds_what_lies_past_the_window_until_the_receiver_reports_progress() {
+    let key = test_key();
+    let mut sender = AbtpSession::new(&key);
+    sender.begin_send(make_transfer()).unwrap();
+    for i in 0..WINDOW + 3 {
+        sender.send_data(&[i as u8], i == WINDOW + 2).unwrap();
+    }
+    assert_eq!(seqs(&sender.drain_actions(), &key), (0..WINDOW).collect::<Vec<_>>());
+    sender.receive_frame(&report(&[], 2, &key)).unwrap();
+    assert_eq!(seqs(&sender.drain_actions(), &key), vec![WINDOW, WINDOW + 1]);
+    sender.receive_frame(&report(&[3], 3, &key)).unwrap();
+    assert_eq!(seqs(&sender.drain_actions(), &key), vec![3, WINDOW + 2]);
+}
+
+#[test]
+fn a_receiver_reports_its_progress_every_half_window() {
+    let key = test_key();
+    let mut receiver = AbtpSession::new(&key);
+    receiver.begin_receive(make_transfer()).unwrap();
+    for seq in 0..WINDOW / 2 - 1 {
+        receiver.receive_frame(&data_frame(seq, &key)).unwrap();
+    }
+    assert_eq!(sent_frames(&receiver.drain_actions()), vec![]);
+    receiver.receive_frame(&data_frame(WINDOW / 2 - 1, &key)).unwrap();
+    let reports = frames_of(&receiver.drain_actions(), &key);
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].header.kind, Kind::Retransmit);
+    assert_eq!(reports[0].header.retx_index, WINDOW / 2);
+    assert_eq!(reports[0].payload, Vec::<u8>::new());
+}
+
+#[test]
+fn a_frame_heard_again_draws_a_progress_report() {
+    let key = test_key();
+    let mut receiver = AbtpSession::new(&key);
+    receiver.begin_receive(make_transfer()).unwrap();
+    receiver.receive_frame(&data_frame(0, &key)).unwrap();
+    receiver.receive_frame(&data_frame(1, &key)).unwrap();
+    let _ = receiver.drain_actions();
+    receiver.receive_frame(&data_frame(0, &key)).unwrap();
+    let reports = frames_of(&receiver.drain_actions(), &key);
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].header.kind, Kind::Retransmit);
+    assert_eq!(reports[0].header.retx_index, 2);
+    assert_eq!(reports[0].payload, Vec::<u8>::new());
+}
+
+#[test]
+fn a_sender_with_a_full_window_sends_its_last_frame_on_the_air_again_when_the_timer_fires() {
+    let key = test_key();
+    let mut sender = AbtpSession::new(&key);
+    sender.begin_send(make_transfer()).unwrap();
+    for i in 0..WINDOW + 1 {
+        sender.send_data(&[i as u8], false).unwrap();
+    }
+    let _ = sender.drain_actions();
+    sender.on_timeout();
+    assert_eq!(seqs(&sender.drain_actions(), &key), vec![WINDOW - 1]);
 }
 
 #[test]

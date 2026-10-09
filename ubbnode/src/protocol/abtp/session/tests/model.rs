@@ -145,8 +145,8 @@ proptest! {
 
     #[test]
     fn a_receiver_ends_with_the_senders_bytes_and_crc_whatever_the_link_loses(
-        pieces in proptest::collection::vec(proptest::collection::vec(any::<u8>(), 0..24), 1..=64),
-        fates in proptest::collection::vec(fate(), 0..64),
+        pieces in proptest::collection::vec(proptest::collection::vec(any::<u8>(), 0..24), 1..=400),
+        fates in proptest::collection::vec(fate(), 0..400),
         back in proptest::collection::vec(fate(), 0..16),
     ) {
         let (announced, out) = transfer(&pieces, fates, back);
@@ -163,7 +163,7 @@ proptest! {
 
     #[test]
     fn a_transfer_over_a_perfect_link_never_waits_for_the_timer(
-        pieces in proptest::collection::vec(proptest::collection::vec(any::<u8>(), 0..24), 1..=64),
+        pieces in proptest::collection::vec(proptest::collection::vec(any::<u8>(), 0..24), 1..=400),
     ) {
         let (_, out) = transfer(&pieces, Vec::new(), Vec::new());
         prop_assert_eq!(out.timeouts, 0);

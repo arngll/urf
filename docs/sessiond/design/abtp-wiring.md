@@ -132,6 +132,37 @@ given up on: it is asked four times before then.  Over a circuit that
 carries every frame the timer fires only on a partner slower than a
 minute to answer, and costs the INIT and one frame.
 
+### Flow control
+
+The sender keeps what it has sent for retransmission, and the receiver
+buffers at most `WINDOW` (64) frames ahead of the next it expects.
+Without flow control a transfer longer than the sender's cache could
+lose an early frame for good.  So the sender has at most `WINDOW`
+frames past the receiver's progress on the air; the rest of a transfer
+waits in the session, and goes as the receiver reports progress.
+
+- **Progress.** The receiver reports the next sequence it expects every
+  `WINDOW / 2` frames delivered in order, and whenever a frame it has
+  already delivered arrives again.  The report is a retransmit request
+  with no sequence numbers in it: its `retx_index` already carries the
+  next expected sequence.  A sender that did not hold anything back
+  resends nothing for it.
+- **The window.** A frame goes on the air only while it is fewer than
+  `WINDOW` past the receiver's progress; the frames after it are held
+  and go, in order, as reports move the progress on.  A retransmit
+  request that asks for frames moves the progress too.
+- **The cache.** The sender keeps every frame it has sent from the
+  receiver's progress on, and forgets a frame once the progress passes
+  it, so a request can always be met.
+- **A full window.** When the window is full and the partner falls
+  silent for `RETRANSMIT_WAIT`, the sender sends its last frame on the
+  air again (`AbtpSession::on_timeout`); the receiver reports its
+  progress or asks for what it is missing.
+
+A transfer over a link that carries every frame never waits for the
+timer: a report comes back every half window, before the window
+fills.
+
 ### Sequencers
 
 `mail::abtp::Outbound` takes the transmit queue and sends one message
