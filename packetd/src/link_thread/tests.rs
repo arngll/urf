@@ -1683,6 +1683,127 @@ fn a_bare_sabm_after_a_compressing_link_came_down_is_sent_nothing_compressed() {
     );
 }
 
+fn xid_offering(parameters: &[u8]) -> Frame {
+    let mut xid = Frame::command_u(
+        test_id("NJ7P"),
+        test_id("N7LEM"),
+        UnnumberedKind::Xid,
+        Poll::Poll,
+    )
+    .encode()
+    .to_vec();
+    xid.extend_from_slice(&[0x82, 0x80, 0x00, u8::try_from(parameters.len()).unwrap()]);
+    xid.extend_from_slice(parameters);
+    Frame::parse(&xid).expect("an XID")
+}
+
+fn held_across_a_reset(
+    configured: protocol::ax25::state::Configured,
+    xid: &[u8],
+    data: &Bytes,
+) -> (LinkThread, Vec<(Pid, Bytes)>) {
+    let mut params = test_link_params();
+    params.params = NegotiatedParams::from(configured);
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
+    let (attachment, mut session) = session::attach();
+    lt.attach(attachment);
+    deliver(&mut lt, &frame_tx, &xid_offering(xid));
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    let _ = controls(&port_rx);
+    assert_eq!(session.try_recv(), Some(Received::Connected));
+
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+    session.send(Pid::NoLayer3, data.clone()).unwrap();
+    lt.process_requests();
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), vec![]);
+
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    assert_eq!(session.try_recv(), Some(Received::Reset(Reset::Remote)));
+    let sent = i_frames(&port_rx, Modulus::Mod8);
+    (lt, sent)
+}
+
+fn read_by_the_far_end(pieces: &[(Pid, Bytes)]) -> Bytes {
+    pieces
+        .iter()
+        .inspect(|(pid, _)| assert_eq!(*pid, Pid::NoLayer3))
+        .flat_map(|(_, data)| data.iter().copied())
+        .collect()
+}
+
+#[test]
+fn a_write_held_across_a_reset_goes_out_uncompressed_on_a_new_link_that_agreed_no_compression() {
+    let data = Bytes::from(vec![b'a'; 300]);
+    let (lt, sent) = held_across_a_reset(
+        protocol::ax25::state::Configured {
+            compression: true,
+            ..Default::default()
+        },
+        &[0x10, 0x00],
+        &data,
+    );
+    assert!(!lt.ctx.compression());
+    assert_eq!(
+        sent,
+        vec![
+            (Pid::NoLayer3, data.slice(..256)),
+            (Pid::NoLayer3, data.slice(256..)),
+        ]
+    );
+    assert_eq!(read_by_the_far_end(&sent), data);
+}
+
+#[test]
+fn a_write_held_across_a_reset_is_cut_at_the_new_links_n1() {
+    let data = counted_lines(600);
+    let (lt, sent) = held_across_a_reset(
+        protocol::ax25::state::Configured {
+            max_info_len: std::num::NonZeroU16::new(512).unwrap(),
+            ..Default::default()
+        },
+        &[0x06, 0x02, 0x08, 0x00],
+        &data,
+    );
+    assert_eq!(lt.ctx.max_info_len(), 512);
+    assert_eq!(
+        sent,
+        vec![
+            (Pid::NoLayer3, data.slice(..512)),
+            (Pid::NoLayer3, data.slice(512..)),
+        ]
+    );
+    assert_eq!(read_by_the_far_end(&sent), data);
+}
+
+#[test]
+fn the_rest_of_a_write_the_old_link_took_the_start_of_is_gone_with_it() {
+    let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+    assert_eq!(session.try_recv(), Some(Received::Connected));
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 0));
+    let data = counted_lines(6 * 256);
+    session.send(Pid::NoLayer3, data.clone()).unwrap();
+    lt.process_requests();
+    assert_eq!(
+        i_frames(&port_rx, Modulus::Mod8),
+        (0..WINDOW)
+            .map(|n| (Pid::NoLayer3, data.slice(n * 256..(n + 1) * 256)))
+            .collect::<Vec<_>>()
+    );
+
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    assert_eq!(session.try_recv(), Some(Received::Reset(Reset::Remote)));
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), vec![]);
+    assert_eq!(lt.held_for_transmit(), 0);
+
+    session
+        .send(Pid::NoLayer3, Bytes::from_static(b"after"))
+        .unwrap();
+    lt.process_requests();
+    assert_eq!(
+        i_frames(&port_rx, Modulus::Mod8),
+        vec![(Pid::NoLayer3, Bytes::from_static(b"after"))]
+    );
+}
 /// 257 bytes of `byte` as the peer's two segments at 256.
 fn segments_of(byte: u8) -> (Bytes, Vec<(Pid, Bytes)>) {
     let data = Bytes::from(vec![byte; 257]);
