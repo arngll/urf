@@ -1410,6 +1410,42 @@ fn timer_recovery_link(ctx: &mut LinkContext) -> Link {
     link
 }
 
+#[test]
+fn a_recovering_link_sends_new_data_while_its_window_is_open() {
+    let mut ctx = test_ctx();
+    let link = timer_recovery_link(&mut ctx);
+    let (link, effects) = link.handle(&mut ctx, data(b"one"));
+    assert!(matches!(link, Link::TimerRecovery(_)), "{link}");
+    assert_eq!(said(&effects.transmit), vec![our_text(0, b"one")]);
+    assert_eq!(effects.timers, Timers::NONE);
+    assert_eq!(effects.round_trip, RoundTrip::None);
+    assert_eq!(effects.indications, vec![]);
+}
+
+#[test]
+fn a_recovering_link_hands_back_data_for_a_busy_peer() {
+    let mut ctx = test_ctx();
+    let link = timer_recovery_link(&mut ctx);
+    let rnr = Frame::command_s(
+        local_id(),
+        remote_id(),
+        SupervisoryKind::Rnr,
+        Seq::zero(Modulus::Mod8),
+        Poll::NoPoll,
+    );
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(rnr));
+    let (link, effects) = link.handle(&mut ctx, data(b"one"));
+    assert!(matches!(link, Link::TimerRecovery(_)), "{link}");
+    assert_eq!(effects.transmit, vec![]);
+    assert_eq!(
+        effects.indications,
+        vec![Indication::DataRequestRejected {
+            pid: super::super::Pid::NoLayer3,
+            data: Bytes::from_static(b"one"),
+        }]
+    );
+}
+
 // --- Disconnected + XID: what this station can do ---
 
 /// LinBPQ's XID command as L2SENDXID writes it, with a window of 2: its
@@ -2916,17 +2952,6 @@ fn a_link_being_released_hands_a_piece_back() {
     assert!(matches!(link, Link::AwaitingRelease(_)));
     let (link, effects) = send(link, &mut ctx);
     assert!(matches!(link, Link::AwaitingRelease(_)));
-    assert_eq!(effects, handed_back());
-}
-
-#[test]
-fn a_recovering_link_hands_a_piece_back() {
-    let mut ctx = test_ctx();
-    let link = connected_link(&mut ctx);
-    let (link, _) = link.handle(&mut ctx, Event::T3Expired);
-    assert!(matches!(link, Link::TimerRecovery(_)));
-    let (link, effects) = send(link, &mut ctx);
-    assert!(matches!(link, Link::TimerRecovery(_)));
     assert_eq!(effects, handed_back());
 }
 

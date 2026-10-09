@@ -265,7 +265,7 @@ Establish ==
 \* push_iframe: an I frame removes every plain RR queued.
 SendData ==
     /\ ~rt_active
-    /\ link_state = "Connected"
+    /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ ~IsTxBusy(flow_state)
     /\ ~TxWindowFull

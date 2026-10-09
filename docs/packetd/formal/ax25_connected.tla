@@ -411,11 +411,11 @@ Init ==
 \* Connected state actions
 \* ================================================================
 
-\* on_data_request(pid, data): rejected when TxBusy or in TimerRecovery.
+\* on_data_request(pid, data): rejected when TxBusy.
 \* PID is chosen non-deterministically — the state machine passes it through.
 SendData ==
     /\ UNCHANGED requeued
-    /\ link_state = "Connected"
+    /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ ~IsTxBusy(flow_state)
     /\ ~TxWindowFull

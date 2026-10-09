@@ -1313,6 +1313,22 @@ fn data_that_arrives_during_recovery_reaches_the_session() {
     assert!(matches!(lt.link, Link::TimerRecovery(_)));
 }
 
+#[test]
+fn a_write_during_recovery_goes_out_while_the_window_is_open() {
+    let (mut lt, _frame_tx, port_rx, mut session) = connected_with_session();
+    assert_eq!(session.try_recv(), Some(Received::Connected));
+    lt.fire_expired_timers_at(Instant::now() + Duration::from_secs(181));
+    let _ = controls(&port_rx);
+    assert!(matches!(lt.link, Link::TimerRecovery(_)));
+
+    session
+        .send(Pid::NoLayer3, Bytes::from_static(b"x"))
+        .unwrap();
+    lt.process_requests();
+    assert_eq!(i_frame_info(&port_rx), b"x");
+    assert!(lt.queued.held.is_empty());
+}
+
 // --- Segmentation and compression, above the window ---
 
 fn params_compressing(compression: bool) -> LinkParams {

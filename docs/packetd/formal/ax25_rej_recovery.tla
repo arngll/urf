@@ -122,10 +122,10 @@ Init ==
 \* The sender
 \* ================================================================
 
-\* The session's next frame, while the link is up, out of recovery, the
+\* The session's next frame, while the link is up, the
 \* receiver not busy and the window open.
 Send ==
-    /\ ~s_gaveup /\ s_rc = 0 /\ ~s_busy
+    /\ ~s_gaveup /\ ~s_busy
     /\ s_vs < Total /\ s_vs - s_va < Window
     /\ to_r' = Append(to_r, IFrame(s_vs))
     /\ s_vs' = s_vs + 1
