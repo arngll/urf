@@ -214,6 +214,12 @@ impl<T> Links<T> {
         true
     }
 
+    pub(crate) fn close(&mut self, via: Via<port::Id>) {
+        if let Some(link) = self.links.remove(&via) {
+            let _ = link.writer.disconnect();
+        }
+    }
+
     pub(crate) fn clear(&mut self) {
         self.links.clear();
     }

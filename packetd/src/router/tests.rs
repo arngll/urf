@@ -661,7 +661,8 @@ struct Inp3Node {
 fn inp3_node(node: &str, neighbor: &str) -> Inp3Node {
     let call = |s: &str| station::Id::try_from(s).expect("a station");
     let port = port::Id::new(2).expect("a port");
-    let (mac, _rx) = test_mac("uhf", 256);
+    let (tx, _rx) = crossbeam_channel::unbounded();
+    let mac = std::sync::Arc::new(port::Mac::for_tests("uhf", call(node), tx));
     let (mgmt, mgmt_rx) = crossbeam_channel::unbounded();
     let switch = switch::Handle::new(
         std::sync::Arc::new(BTreeMap::from([(port, mac)])),
@@ -752,7 +753,8 @@ impl Inp3Node {
         assert!(self.router.step(Picked::Tap(tapped), now));
     }
 
-    fn closed(&mut self) {
+    fn link_gone(&mut self, to: station::Id) {
+        self.router.switch.remove_link(&(to, self.call()));
         if let Some(end) = self.end.take() {
             end.send_closed(session::Closed::LinkFailure);
         }
@@ -787,8 +789,8 @@ fn carry(
             Request::Data { data, .. } if lose(to.call(), &data) => {}
             Request::Data { data, .. } => to.hears(from.call(), data, now),
             Request::Disconnect => {
-                from.end = None;
-                to.closed();
+                from.link_gone(to.call());
+                to.link_gone(from.call());
             }
         }
     }

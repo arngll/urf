@@ -101,6 +101,8 @@ const SOFTWARE: [u8; 9] = *b"UKZA0001 ";
 /// A round trip longer than this is not believed (LinBPQ).
 const BELIEVABLE_RTT: Duration = Duration::from_secs(60);
 
+const RELINK: Duration = Duration::from_secs(30);
+
 // ---------------------------------------------------------------------------
 // The handle
 // ---------------------------------------------------------------------------
@@ -328,12 +330,18 @@ enum Timer {
     T1(CircuitId),
     T2(CircuitId),
     Broadcast,
+    Inp3(Inp3Timer),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Inp3Timer {
     /// INP3: new nodes and routes that got worse are told.
-    Inp3Negative,
+    Negative,
     /// INP3: routes that got better are told.
-    Inp3Positive,
+    Positive,
     /// INP3: everything is told again.
-    Inp3Refresh,
+    Refresh,
+    Relink(Via<port::Id>),
 }
 
 pub(crate) struct Router {
@@ -342,7 +350,8 @@ pub(crate) struct Router {
     ttl: u8,
     /// INP3, where the node does it.
     inp3: Option<Inp3Config>,
-    /// Configured INP3 neighbors: links placed at start and probed.
+    /// Configured INP3 neighbors: links placed at start, and again
+    /// after one goes, and probed.
     inp3_neighbors: BTreeSet<Via<port::Id>>,
     params: transport::Params,
     node_quality: Quality,
@@ -400,9 +409,9 @@ impl Router {
         let mut timers = Timers::default();
         timers.set(Timer::Broadcast, now + FIRST_BROADCAST);
         if let Some(inp3) = &config.inp3 {
-            timers.set(Timer::Inp3Negative, now + inp3.negative_delay);
-            timers.set(Timer::Inp3Positive, now + inp3.positive_delay);
-            timers.set(Timer::Inp3Refresh, now + inp3.rif_interval);
+            timers.set(Timer::Inp3(Inp3Timer::Negative), now + inp3.negative_delay);
+            timers.set(Timer::Inp3(Inp3Timer::Positive), now + inp3.positive_delay);
+            timers.set(Timer::Inp3(Inp3Timer::Refresh), now + inp3.rif_interval);
         }
         Self {
             switch: setup.switch,
@@ -764,10 +773,8 @@ impl Router {
         }
         for via in lost {
             info!(neighbor = %via.id, "INP3: neighbor lost, no answer to RTT");
-            if self.table.interlink_lost(via) {
-                self.tell_all_rifs(Telling::Negative { always: true });
-                self.table.forget_negative();
-            }
+            self.links.close(via);
+            self.link_lost(via);
         }
     }
 
@@ -1192,6 +1199,14 @@ impl Router {
             self.tell_all_rifs(Telling::Negative { always: true });
             self.table.forget_negative();
         }
+        self.relink_later(via);
+    }
+
+    fn relink_later(&mut self, via: Via<port::Id>) {
+        if self.inp3_neighbors.contains(&via) {
+            self.timers
+                .set(Timer::Inp3(Inp3Timer::Relink(via)), self.now + RELINK);
+        }
     }
 
     fn poll_nodes_heard(&mut self) {
@@ -1215,30 +1230,38 @@ impl Router {
                     self.timers
                         .set(Timer::Broadcast, now + self.broadcast_interval);
                 }
-                Timer::Inp3Negative => {
-                    self.tell_all_rifs(Telling::New);
-                    self.tell_all_rifs(Telling::Negative { always: false });
-                    self.table.forget_negative();
-                    if let Some(inp3) = &self.inp3 {
-                        self.timers
-                            .set(Timer::Inp3Negative, now + inp3.negative_delay);
-                    }
-                }
-                Timer::Inp3Positive => {
-                    self.tell_all_rifs(Telling::Positive);
-                    if let Some(inp3) = &self.inp3 {
-                        self.timers
-                            .set(Timer::Inp3Positive, now + inp3.positive_delay);
-                    }
-                }
-                Timer::Inp3Refresh => {
-                    self.tell_all_rifs(Telling::Everything);
-                    if let Some(inp3) = &self.inp3 {
-                        self.timers.set(Timer::Inp3Refresh, now + inp3.rif_interval);
-                    }
-                }
+                Timer::Inp3(timer) => self.fire_inp3(timer),
             }
         }
+    }
+
+    fn fire_inp3(&mut self, timer: Inp3Timer) {
+        let Some(inp3) = &self.inp3 else {
+            return;
+        };
+        let (negative, positive, refresh) =
+            (inp3.negative_delay, inp3.positive_delay, inp3.rif_interval);
+        let again = match timer {
+            Inp3Timer::Negative => {
+                self.tell_all_rifs(Telling::New);
+                self.tell_all_rifs(Telling::Negative { always: false });
+                self.table.forget_negative();
+                negative
+            }
+            Inp3Timer::Positive => {
+                self.tell_all_rifs(Telling::Positive);
+                positive
+            }
+            Inp3Timer::Refresh => {
+                self.tell_all_rifs(Telling::Everything);
+                refresh
+            }
+            Inp3Timer::Relink(via) => {
+                self.open_link(via);
+                return;
+            }
+        };
+        self.timers.set(Timer::Inp3(timer), self.now + again);
     }
 
     /// Whether anything answers at the node's NET/ROM callsign.

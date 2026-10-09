@@ -2656,6 +2656,17 @@ LinBPQ's thresholds, moves every route through the neighbor
 `negative-delay`, `positive-delay` and `rif-interval` timers tell
 each INP3 neighbor what changed, by the thresholds in `rifs_for`;
 a neighbor lost has its routes told negative at once and forgotten.
+A neighbor lost because its RTT went unanswered also has its link
+taken down (`Links::close`), as LinBPQ does (BPQINP3.c, "No Response
+- Kill all Nodes via this link", which forces the DISC) and as the
+INP3 specification's interlink failure has it: the neighbor, whose
+own probe of us may never have failed, then drops what we told it as
+we drop what it told us, and both start the interlink over.  Without
+that, its own RIP, which goes only in a full RIF, would not come
+again until its hourly refresh (ukza-831.111).  A link to a
+configured INP3 neighbor that goes, for any reason, is placed again
+30 s later (LinBPQ's `INP3Delay` for its first attempts), and the
+new link is measured and told everything as the first was.
 What is new is told to every other neighbor before it is forgotten
 (`forget_new`), and a name is news: a destination whose alias arrives
 after its route, or this node's own alias or application set after a
