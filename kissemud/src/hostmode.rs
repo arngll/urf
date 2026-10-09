@@ -588,7 +588,7 @@ impl FrontEnd for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::monitor::tests::{i, id, sabm, ui};
+    use crate::monitor::tests::{heard, i, id, sabm, ui};
 
     fn host_session() -> Session {
         let mut s = Session::new(id("N7LEM"), Streams::new(4).unwrap());
@@ -792,7 +792,6 @@ mod tests {
         );
         assert_eq!(s.on_unproto_sent(), [Action::Output(vec![0, 0])]);
 
-        let heard = |raw: Vec<u8>| monitor::Frame::decode(&raw).unwrap();
         let aprs = heard(ui("W1AW", "APRS", &[("RELAY", true), ("WIDE2-1", false)], b"hi\r"));
         let info = heard(i("KZ2X", "W1AW", 2, 5, b"good morning"));
         let sabm = heard(sabm("KZ2X", "W1AW"));

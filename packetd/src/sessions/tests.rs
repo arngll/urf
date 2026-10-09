@@ -3149,6 +3149,7 @@ async fn a_watcher_sees_frames_received_and_transmitted_and_stations_heard() {
             at_unix_ms: f.at_unix_ms,
             transmitted: false,
             protocol: packet_api::FrameProtocol::Ax25 as i32,
+            modulus: packet_api::Modulus::Unspecified as i32,
         }
     );
     let h = heard_station(&mut watching).await;
@@ -3167,6 +3168,71 @@ async fn a_watcher_sees_frames_received_and_transmitted_and_stations_heard() {
         f.frame,
         protocol::ax25::Frame::ui(id("CQ"), id("NJ7P"), &[], Pid::NoLayer3, b"hello").encode()
     );
+}
+
+fn every_frame() -> packet_api::MonitorRequest {
+    packet_api::MonitorRequest {
+        heard: false,
+        frames: true,
+        ports: vec![],
+        protocols: vec![],
+        stations: vec![],
+    }
+}
+
+fn modulus(f: &packet_api::MonitoredFrame) -> (bool, packet_api::Modulus) {
+    (
+        f.transmitted,
+        packet_api::Modulus::try_from(f.modulus).unwrap(),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watcher_is_told_the_modulus_of_the_frames_on_the_engines_links() {
+    let engine = engine().await;
+    let mut client = client(&engine).await;
+    let _listener = listening(&mut client, ax25_listen("NJ7P")).await;
+    let mut watching = monitoring(&mut client, every_frame()).await;
+
+    let sabme = protocol::ax25::Frame::command_u(
+        id("NJ7P"),
+        id("N7LEM"),
+        UnnumberedKind::Sabme,
+        Poll::Poll,
+    );
+    engine.switch.route_frame(VHF, &sabme.encode());
+    assert_eq!(
+        modulus(&monitored_frame(&mut watching, "the SABME should be reported").await),
+        (false, packet_api::Modulus::Unspecified)
+    );
+    assert_eq!(
+        modulus(&monitored_frame(&mut watching, "the UA should be reported").await),
+        (true, packet_api::Modulus::Mod128)
+    );
+
+    let i = protocol::ax25::Frame::command_i(
+        id("NJ7P"),
+        id("N7LEM"),
+        Seq::zero(Modulus::Mod128),
+        Seq::zero(Modulus::Mod128),
+        Poll::NoPoll,
+        Pid::NoLayer3,
+        Bytes::from_static(b"HI THERE"),
+    );
+    engine.switch.route_frame(VHF, &i.encode());
+    let f = monitored_frame(&mut watching, "the I frame should be reported").await;
+    assert_eq!(f.frame, i.encode());
+    assert_eq!(modulus(&f), (false, packet_api::Modulus::Mod128));
+
+    let ui = protocol::ax25::Frame::ui(id("APRS"), id("W1AW"), &[], Pid::NoLayer3, b"x");
+    engine.switch.route_frame(VHF, &ui.encode());
+    loop {
+        let f = monitored_frame(&mut watching, "the UI frame should be reported").await;
+        if f.frame == ui.encode() {
+            assert_eq!(modulus(&f), (false, packet_api::Modulus::Unspecified));
+            break;
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -50,8 +50,30 @@ pub(crate) mod tests {
         frame.encode().to_vec()
     }
 
+    pub(crate) fn monitored(
+        raw: Vec<u8>,
+        modulus: packet_api::Modulus,
+    ) -> packet_api::MonitoredFrame {
+        packet_api::MonitoredFrame { frame: raw, modulus: modulus as i32, ..Default::default() }
+    }
+
+    pub(crate) fn heard(raw: Vec<u8>) -> Frame {
+        Frame::heard(&monitored(raw, packet_api::Modulus::Unspecified)).unwrap()
+    }
+
     pub(crate) fn i(src: &str, dst: &str, ns: u8, nr: u8, info: &[u8]) -> Vec<u8> {
-        let seq = |n| Seq::new(n, ax25::Modulus::Mod8).unwrap();
+        i_under(ax25::Modulus::Mod8, src, dst, ns, nr, info)
+    }
+
+    pub(crate) fn i_under(
+        modulus: ax25::Modulus,
+        src: &str,
+        dst: &str,
+        ns: u8,
+        nr: u8,
+        info: &[u8],
+    ) -> Vec<u8> {
+        let seq = |n| Seq::new(n, modulus).unwrap();
         ax25::Frame::command_i(
             id(dst),
             id(src),
@@ -71,17 +93,35 @@ pub(crate) mod tests {
 
     #[test]
     fn a_monitored_frame_is_decoded_from_its_bytes() {
-        let frame =
-            Frame::decode(&ui("W1AW", "APRS", &[("RELAY", true), ("WIDE2-1", false)], b"hi"))
-                .unwrap();
+        let frame = heard(ui("W1AW", "APRS", &[("RELAY", true), ("WIDE2-1", false)], b"hi"));
         assert_eq!(frame.src, id("W1AW"));
         assert_eq!(frame.dst, id("APRS"));
         assert_eq!(frame.via, [(id("RELAY"), true), (id("WIDE2-1"), false)]);
         assert!(matches!(frame.control, ControlField::U { kind: UnnumberedKind::Ui, .. }));
         assert_eq!(frame.pid, Some(0xF0));
         assert_eq!(frame.info, b"hi");
-        let frame = Frame::decode(&sabm("KZ2X", "W1AW")).unwrap();
+        let frame = heard(sabm("KZ2X", "W1AW"));
         assert_eq!((frame.pid, frame.info), (None, vec![]));
-        assert!(Frame::decode(b"\x01\x02").is_err());
+        assert!(Frame::heard(&monitored(b"\x01\x02".to_vec(), packet_api::Modulus::Mod8)).is_err());
+    }
+
+    #[test]
+    fn a_frame_is_read_under_the_modulus_the_engine_says_and_under_8_where_it_does_not_say() {
+        let raw = i_under(ax25::Modulus::Mod128, "KZ2X", "W1AW", 100, 5, b"good morning");
+        let frame = Frame::heard(&monitored(raw.clone(), packet_api::Modulus::Mod128)).unwrap();
+        let seq = |n| Seq::new(n, ax25::Modulus::Mod128).unwrap();
+        assert_eq!(frame.control, ControlField::I { ns: seq(100), nr: seq(5), poll: Poll::NoPoll });
+        assert_eq!((frame.pid, frame.info.as_slice()), (Some(0xF0), &b"good morning"[..]));
+
+        let raw = i("KZ2X", "W1AW", 2, 5, b"good morning");
+        for modulus in [packet_api::Modulus::Mod8, packet_api::Modulus::Unspecified] {
+            let frame = Frame::heard(&monitored(raw.clone(), modulus)).unwrap();
+            let seq = |n| Seq::new(n, ax25::Modulus::Mod8).unwrap();
+            assert_eq!(
+                frame.control,
+                ControlField::I { ns: seq(2), nr: seq(5), poll: Poll::NoPoll }
+            );
+            assert_eq!(frame.info, b"good morning");
+        }
     }
 }

@@ -903,10 +903,9 @@ mod tests {
 
     #[test]
     fn monitor_prints_information_frames_in_tnc2_format() {
-        use crate::monitor::tests::{i, sabm, ui};
+        use crate::monitor::tests::{heard, i, sabm, ui};
         let mut s = make_session();
         s.process_input(b"ECHO OFF\r");
-        let heard = |raw: Vec<u8>| monitor::Frame::decode(&raw).unwrap();
         let aprs = heard(ui(
             "W1AW",
             "APRS",
