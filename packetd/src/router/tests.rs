@@ -55,6 +55,20 @@ fn test_router_holding(
     port::Id,
     crossbeam_channel::Receiver<Bytes>,
 ) {
+    test_router_with(|config| {
+        config.max_destinations =
+            std::num::NonZeroU16::new(max_destinations).expect("room for one");
+    })
+}
+
+fn test_router_with(
+    configure: impl FnOnce(&mut NetromConfig),
+) -> (
+    Router,
+    port::Id,
+    port::Id,
+    crossbeam_channel::Receiver<Bytes>,
+) {
     let small = port::Id::new(1).expect("a port");
     let large = port::Id::new(2).expect("a port");
     let (small_mac, small_rx) = test_mac("hf", 60);
@@ -69,33 +83,35 @@ fn test_router_holding(
     );
     let (_commands, commands_rx) = crossbeam_channel::unbounded();
     let (_nodes, nodes_rx) = tokio::sync::mpsc::channel(1);
+    let mut config = NetromConfig {
+        callsign: None,
+        quality: Quality::new(192).expect("a quality"),
+        broadcast_interval: Duration::from_secs(300),
+        ttl: 7,
+        min_quality: 10,
+        max_destinations: std::num::NonZeroU16::new(400).expect("room for one"),
+        obsolescence_init: 6,
+        window: protocol::netrom::transport::Window::new(4).expect("a window"),
+        paclen: std::num::NonZeroU16::new(236).unwrap(),
+        n2: 5,
+        ack_delay: Duration::from_millis(1000),
+        routes: ["VK2AAA", "VK2BBB", "VK2CCC", "VK2DDD"]
+            .into_iter()
+            .map(|call| crate::config::StaticRoute {
+                neighbor: station::Id::try_from(call).expect("a station"),
+                port: small,
+                quality: Quality::new(200).expect("a quality"),
+                inp3: false,
+            })
+            .collect(),
+        inp3: None,
+    };
+    configure(&mut config);
     let setup = Setup {
         switch,
         node: station::Id::try_from("NJ7P-1").expect("a station"),
         alias: Alias::BLANK,
-        config: NetromConfig {
-            callsign: None,
-            quality: Quality::new(192).expect("a quality"),
-            broadcast_interval: Duration::from_secs(300),
-            ttl: 7,
-            min_quality: 10,
-            max_destinations: std::num::NonZeroU16::new(max_destinations).expect("room for one"),
-            obsolescence_init: 6,
-            window: protocol::netrom::transport::Window::new(4).expect("a window"),
-            paclen: std::num::NonZeroU16::new(236).unwrap(),
-            n2: 5,
-            ack_delay: Duration::from_millis(1000),
-            routes: ["VK2AAA", "VK2BBB", "VK2CCC", "VK2DDD"]
-                .into_iter()
-                .map(|call| crate::config::StaticRoute {
-                    neighbor: station::Id::try_from(call).expect("a station"),
-                    port: small,
-                    quality: Quality::new(200).expect("a quality"),
-                    inp3: false,
-                })
-                .collect(),
-            inp3: None,
-        },
+        config,
         ports: BTreeMap::from([
             (small, PortNetrom::default()),
             (large, PortNetrom::default()),
@@ -558,4 +574,79 @@ fn a_lost_link_leaves_a_configured_neighbor_as_configured() {
     lose_link(&mut router, via);
     assert_eq!(qualities(&router, via, "VK2AAA"), (quality, quality));
     assert!(!router.links.queue(via, Bytes::from_static(b"x")));
+}
+
+fn netrom_frames(link: &session::Attachment) -> Vec<Bytes> {
+    link.requests()
+        .try_iter()
+        .filter_map(|request| match request {
+            Request::Data { data, .. } => Some(data),
+            Request::Disconnect => None,
+        })
+        .collect()
+}
+
+fn rifs_in(frames: &[Bytes]) -> Vec<Rif> {
+    frames
+        .iter()
+        .filter(|data| data.first() == Some(&inp3::RIF_SIGNATURE))
+        .map(|data| Rif::parse(data).expect("a RIF"))
+        .collect()
+}
+
+#[test]
+fn a_neighbor_measured_before_the_node_answers_is_told_the_node_once_it_does() {
+    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let large = port::Id::new(2).expect("a port");
+    let via = Via {
+        id: call("VK2EEE"),
+        port: large,
+    };
+    let (mut router, _small, _large, _frames) = test_router_with(|config| {
+        config.inp3 = Some(Inp3Config::default());
+        config.routes.push(crate::config::StaticRoute {
+            neighbor: via.id,
+            port: large,
+            quality: Quality::new(200).expect("a quality"),
+            inp3: true,
+        });
+    });
+    let (link, session) = session::attach();
+    router.links.adopt(via, session, || None);
+    router.start_probe(via);
+    let ours = netrom_frames(&link);
+    assert_eq!(ours.len(), 1, "our RTT message");
+    router.on_rtt(via, Frame::parse(&ours[0]).expect("a NET/ROM frame"));
+    assert!(
+        router
+            .table
+            .neighbors()
+            .any(|n| n.via == via && n.inp3.is_some()),
+        "the interlink is measured"
+    );
+    assert_eq!(
+        rifs_in(&netrom_frames(&link)),
+        vec![],
+        "nothing answers at NJ7P-1, so nothing is told"
+    );
+
+    let (_listener, _calls) = router.switch.listeners().register(
+        crate::listener::Kind::Netrom,
+        crate::listener::Address::Station(call("NJ7P-1")),
+        crate::listener::Ports::Every,
+        std::num::NonZeroUsize::new(4).unwrap(),
+    );
+    router.now += Inp3Config::default().negative_delay;
+    router.fire_timers();
+    assert_eq!(
+        rifs_in(&netrom_frames(&link)),
+        vec![Rif {
+            rips: vec![protocol::netrom::inp3::Rip {
+                node: call("NJ7P-1"),
+                hops: 1,
+                time: TargetTime::new(1),
+                options: vec![],
+            }],
+        }]
+    );
 }
