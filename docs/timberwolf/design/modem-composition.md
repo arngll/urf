@@ -64,9 +64,19 @@ modem composition. Complete bursts are concatenated before applying channel
 conditions; the receiver retains state across all four frames and processes
 1024-sample slices. Clean controls bypass channel transformations.
 
-The fixed matrix contains 43 profiles and 918 cases: one clean control per
+The fixed matrix contains 43 profiles and 1140 cases: one clean control per
 profile; SNR values -6, 0, 6, 12 and 18 dB at zero offset, +25 Hz, +100 ppm,
-and combined -25 Hz/-100 ppm; and a de-emphasis case at each SNR for AFSK.
+and combined -25 Hz/-100 ppm; a de-emphasis case at each SNR for AFSK; and,
+for the 37 profiles that transmit I/Q, a phase condition: a second clean
+control and a case at each SNR in which each of the four keyings is turned
+by its own carrier phase (timberwolf-z1r.106). The phases are uniform in
+[0, 2 pi), drawn from stream 1 of a ChaCha8 generator seeded with the run's
+noise seed, apart from the noise's stream 0, so a seed's noise is the same
+with and without them. The other cases start every keying at phase 0,
+where the receiver's carrier loop starts, and so never test carrier
+acquisition on carrier; without the phase condition the 0x1b fill's false
+lock under O-QPSK went unseen (timberwolf-z1r.100). The phase clean control
+holds the receiver to every frame from the phases each seed draws.
 The six legacy profiles combine AFSK/G3RUH with HDLC/FX.25/IL2P. The 36 PSK
 profiles combine QPSK/O-QPSK, 1600/16000 symbols per second,
 uncoded/Viterbi/LDPC, and those three framings. DSSS uses O-QPSK at 16000

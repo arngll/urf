@@ -1,9 +1,25 @@
 // SPDX-License-Identifier: ISC
 
-use rand_chacha::{ChaCha8Rng, rand_core::SeedableRng};
+use rand_chacha::{
+    ChaCha8Rng,
+    rand_core::{RngCore, SeedableRng},
+};
 use rand_distr::{Distribution, StandardNormal};
 use rustfft::FftPlanner;
 use twmodem::iq::Iq;
+
+pub(crate) fn phases(seed: u64, count: usize) -> Vec<f64> {
+    let mut rng = ChaCha8Rng::seed_from_u64(seed);
+    rng.set_stream(1);
+    (0..count)
+        .map(|_| (rng.next_u64() >> 11) as f64 / (1u64 << 53) as f64 * std::f64::consts::TAU)
+        .collect()
+}
+
+pub(crate) fn turn(samples: &[Iq], phase: f64) -> Vec<Iq> {
+    let by = Iq::from_polar(1.0, phase as f32);
+    samples.iter().map(|sample| sample * by).collect()
+}
 
 pub(crate) fn frequency(samples: &[Iq], hz: f64, sample_rate: f64) -> Vec<Iq> {
     let step = std::f64::consts::TAU * hz / sample_rate;

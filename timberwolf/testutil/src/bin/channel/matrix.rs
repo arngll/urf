@@ -73,6 +73,7 @@ pub struct Case {
     pub frequency_hz: i32,
     pub drift_ppm: i32,
     pub deemphasis: bool,
+    pub phase: bool,
 }
 
 impl Case {
@@ -82,6 +83,7 @@ impl Case {
             "framing":self.profile.framing.name(), "sample_rate":48000,
             "snr_db":self.snr_db, "frequency_hz":self.frequency_hz,
             "drift_ppm":self.drift_ppm, "deemphasis":self.deemphasis,
+            "phase":self.phase,
         })
     }
 }
@@ -131,8 +133,19 @@ pub fn cases() -> BTreeMap<String, Case> {
             frequency_hz: 0,
             drift_ppm: 0,
             deemphasis: false,
+            phase: false,
         };
         result.insert(format!("{prefix}/clean"), clean);
+        let iq = matches!(profile.modem, Modem::Psk { .. } | Modem::Dsss);
+        if iq {
+            result.insert(
+                format!("{prefix}/phase/clean"),
+                Case {
+                    phase: true,
+                    ..clean
+                },
+            );
+        }
         for snr in [-6, 0, 6, 12, 18] {
             for (name, frequency_hz, drift_ppm) in [
                 ("noise", 0, 0),
@@ -146,6 +159,16 @@ pub fn cases() -> BTreeMap<String, Case> {
                         snr_db: Some(snr),
                         frequency_hz,
                         drift_ppm,
+                        ..clean
+                    },
+                );
+            }
+            if iq {
+                result.insert(
+                    format!("{prefix}/phase/{snr}"),
+                    Case {
+                        snr_db: Some(snr),
+                        phase: true,
                         ..clean
                     },
                 );

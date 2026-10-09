@@ -124,8 +124,21 @@ fn burst(tx: &mut Tx, frame: &[u8], profile: Profile) -> Result<Signal, String> 
     Ok(tx.burst(&bits, framing))
 }
 
-fn waveform(tx: &mut Tx, frames: &[Vec<u8>], profile: Profile) -> Result<Signal, String> {
-    let mut bursts = frames.iter().map(|frame| burst(tx, frame, profile));
+fn waveform(
+    tx: &mut Tx,
+    frames: &[Vec<u8>],
+    profile: Profile,
+    phases: &[f64],
+) -> Result<Signal, String> {
+    let mut bursts = frames.iter().enumerate().map(|(index, frame)| {
+        let burst = burst(tx, frame, profile)?;
+        Ok::<_, String>(match (burst, phases.get(index)) {
+            (Signal::Iq(samples), Some(&phase)) => {
+                Signal::Iq(super::impairment::turn(&samples, phase))
+            }
+            (burst, _) => burst,
+        })
+    });
     let mut signal = bursts.next().ok_or("no transmitted frames")??;
     for burst in bursts {
         match (&mut signal, burst?) {
@@ -142,7 +155,16 @@ pub(super) fn run(case: Case, seed: u64) -> Result<Value, String> {
     let sent: Vec<_> = frames.iter().map(|frame| hex(frame)).collect();
     let mut tx = Tx::new(modulation(case.profile), 48000.0);
     let mut rx = Receiver::new(case.profile);
-    let signal = super::medium::apply(waveform(&mut tx, &frames, case.profile)?, case, seed);
+    let phases = if case.phase {
+        super::impairment::phases(seed, frames.len())
+    } else {
+        Vec::new()
+    };
+    let signal = super::medium::apply(
+        waveform(&mut tx, &frames, case.profile, &phases)?,
+        case,
+        seed,
+    );
     let decoded: BTreeSet<_> = rx
         .process(&signal)?
         .into_iter()
