@@ -702,7 +702,7 @@ impl LinkThread {
     /// and is offered again when the window next opens, because the
     /// session was told we had it.
     fn offer_held(&mut self) {
-        if !matches!(self.link, Link::Connected(_)) {
+        if !matches!(self.link, Link::Connected(_) | Link::TimerRecovery(_)) {
             return;
         }
         while let Some((pid, data)) = self.queued.held.pop_front() {

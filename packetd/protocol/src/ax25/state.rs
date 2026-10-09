@@ -221,7 +221,7 @@ pub enum Indication {
         /// Which error, by the specification's letter.
         code: ErrorCode,
     },
-    /// DL-DATA Request rejected: the link is not up or is recovering,
+    /// DL-DATA Request rejected: the link is not up,
     /// or its window is full or the peer busy.  Returns the piece to
     /// the caller, PID and all, to offer again.
     DataRequestRejected {
@@ -2253,6 +2253,22 @@ impl TimerRecovery {
         }
         self.resend_from_va(ctx);
         Timers::start(TimerId::T1, ctx.timing.t1())
+    }
+
+    pub(crate) fn on_data_request(
+        &mut self,
+        ctx: &LinkContext,
+        pid: super::Pid,
+        data: Bytes,
+    ) -> Result<WindowEffects, Bytes> {
+        let timed = self.inner.conditions.timed;
+        let out = self.inner.on_data_request(ctx, pid, data)?;
+        self.inner.conditions.timed = timed;
+        Ok(WindowEffects {
+            timers: out.timers.sparing_t1_and_t3(),
+            round_trip: RoundTrip::None,
+            ..out
+        })
     }
 
     /// An I-frame during timer recovery: taken as in Connected, but,

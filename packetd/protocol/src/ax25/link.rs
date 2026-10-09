@@ -842,6 +842,10 @@ impl TimerRecovery {
                 let (next, out) = tr.inner.on_disconnect_request(ctx);
                 (Link::AwaitingRelease(next), out)
             }
+            Event::DataRequest(pid, data) => match tr.on_data_request(ctx, pid, data) {
+                Ok(out) => (Link::TimerRecovery(tr), out.into()),
+                Err(data) => (Link::TimerRecovery(tr), handed_back(pid, data)),
+            },
             Event::T1Expired => retried(tr.on_t1_expired(ctx), Link::TimerRecovery),
             // What arrived during recovery is owed its acknowledgment as
             // in Connected (SDL C4.5's LM-SEIZE confirm).
@@ -983,7 +987,7 @@ fn unanswered(link: Link, event: Event) -> (Link, Effects) {
 }
 
 /// A piece this state cannot take, handed back to the caller to offer
-/// again: the link is not up or is recovering, or its window is full or
+/// again: the link is not up, or its window is full or
 /// the peer busy.
 fn handed_back(pid: super::Pid, data: Bytes) -> Effects {
     Effects {

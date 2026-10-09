@@ -766,6 +766,15 @@ unpolled RR, and with that RR lost the link would wait up to T3
 (ukza-831.96.81).  A peer that answers every
 enquiry and acknowledges nothing is given up on at N2; one whose
 N(R) names a frame never sent is error J, and recovery goes on.
+New data from the session goes during recovery too, as SDL C4.5a
+has it: the DL-DATA request is queued, and the I frame goes while the
+window is open and the peer is not busy, and waits otherwise, in the
+link thread's held pieces, as it would on a link that is Connected
+(`TimerRecovery::on_data_request`, ukza-831.96.84).  T1 runs on for
+the enquiry, which stays the round trip being timed.  Linux's
+`ax25_kick` sends in state 4 the same way; LinBPQ sends nothing while
+its poll is out, and 2.2 §6.4.11 reads as suspending transmission
+until the F response, but the owner ruled to follow the SDL.
 Giving up at N2 is error I with frames unacknowledged, U with the
 peer busy and T with it silent, and sends a DM with F clear, so a
 peer that can still hear us knows the link is gone (6.3.5, SDL
