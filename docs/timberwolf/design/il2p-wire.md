@@ -31,6 +31,25 @@ also match it. On the modem-test-snr IL2P+CRC tracks distance 2 decodes
 BPSK 1200 756 -> 780 and QPSK 3600 1339 -> 1356 frames, no track fewer
 (timberwolf-z1r.91).
 
+Without the CRC a header-only packet, whose byte count is zero, must
+arrive with its sync word or its header intact: a sync word one bit off
+followed by a header the RS code corrected is refused
+(`Il2pError::DamagedHeaderOnly`). The header's two parity bytes correct
+one symbol, so some 6% of random headers (1 + 15 x 255 of 65536 words)
+lie within a correction of a codeword, while exactly one in 65536 is
+one; and of the words within one bit of the sync word, 24 of 25 are one
+bit off. A real header-only packet is refused only when a bit of its
+sync word and a symbol of its header are both damaged. In the channel
+gate (timberwolf-z1r.108), oqpsk16000 none il2p, phase 6 dB, seed 2,
+decoded 585460404040e08080488040406120cd, never sent: on the hypothesis
+that re-pairs rotation 1's rails, the loops slid a symbol during the
+third keying's preamble, so the sync word arrived as f55e48 and the
+header with two or more symbols damaged, which the RS code miscorrected
+into a valid header-only packet. Over seeds 1-20 the rule refuses it and
+changes no case's count; the allowed oqpsk16000 viterbi-k7 il2p drift
+0 dB frame, whose sync word arrived intact and whose header needed one
+correction, is still decoded.
+
 Type 0 encapsulates the entire packet in the payload. Its byte count must
 be nonzero. Without the trailing CRC its address/control fields must also
 be zero; with it they go unchecked, as in il2p-test, which reads only the
