@@ -27,11 +27,11 @@ The link task runs a loop:
 loop {
     dial (via the Connector), or take a circuit answered for this link
     on success:
-        notify engine (LinkTaskUp, or LinkAnswered)
+        make the circuit's channel; notify engine (LinkTaskUp, or
+            LinkAnswered), handing it the sender
         bridge loop: forward data bidirectionally, until the circuit
             ends, the engine sends Close, or a newer answered circuit
-            replaces it; when the engine sends Linked, drain outbox →
-            send non-expired messages
+            replaces it
     on disconnect / failure:
         notify engine (LinkDisconnected / LinkConnectFailed)
         sleep(backoff_delay), or wake for an answered circuit
@@ -40,16 +40,6 @@ loop {
 ```
 
 The task owns:
-
-- **Outbox** (`VecDeque<(Instant, LinkMessage)>`): bounded queue of
-  outbound messages from the engine.  When a message arrives on the
-  inbound channel and the queue is at capacity, the oldest entry is
-  evicted.  The outbox is replayed on a new circuit only once the
-  engine sends `Outbound::Linked`: a LinBPQ callee drops a link whose
-  first line is not `*RTL`, and a LinBPQ caller drops one whose reply
-  to `*RTL` is not `OK`.  Messages older than the TTL are discarded
-  during that drain.  This is task-local state — no shared
-  data structures, no coordination.
 
 - **Backoff state** (`Backoff`, and the task's `rng`): exponential
   backoff computed as `min(5s * 2^(n-1), 300s)`, plus a delay drawn
@@ -70,13 +60,26 @@ The task owns:
   together again ([chat-link-model.md](chat-link-model.md), Breaking
   loops).
 
-- **Inbound channel** (`mpsc::Receiver<Outbound>`): receives
-  outbound messages from the engine via the chat task.  The engine
-  calls `send_to_link` which sends on the corresponding
-  `mpsc::Sender`.  `Outbound::Close` asks the task to end the
-  circuit once what is queued ahead of it is sent; one that arrives
-  while the link is down is dropped, so a replayed outbox cannot
-  close the next circuit.
+- **Circuit channel** (`mpsc::Receiver<Outbound>`, 64 slots): one
+  per circuit.  The task makes it when a circuit comes up and hands
+  the sender to the engine with `LinkTaskUp` or `LinkAnswered`; the
+  engine drops it on `LinkDisconnected`.  What the engine sends for a
+  circuit goes only to that circuit: a frame sent for a circuit that
+  has ended is discarded with its channel, and never reaches the next
+  one, which starts from an empty told set at both ends
+  ([chat-link-told.md](chat-link-told.md)).  Nothing is buffered while
+  the link is down.  `Outbound::Close` asks the task to end the
+  circuit once what is queued ahead of it is sent.
+
+  The channel stays bounded, so a slow circuit cannot grow the
+  engine's memory.  The engine queues a told-set change, a node link
+  or a join with its topic, only when every frame of it fits
+  (`try_reserve_many`); a change that does not fit is not sent and is
+  not recorded in the link's told set, and neither is any change after
+  it in that comparison.  The next comparison sends the difference
+  again: any change to the node's state runs one, and so does the
+  chat task's 10-second timer (`timer_tick`), so a link whose channel
+  was full catches up even when nothing else changes.
 
 - **Answered channel** (`mpsc::Receiver<Circuit>`): a circuit from
   this link's node, answered by the chat service.  The router asks
@@ -117,13 +120,6 @@ The chat task:
 - `delay_counter` field replaced by `retry_count` on `Link`.
 - `LinkState::Failed` removed — failure transitions to `Idle`.
 
-### Message queue parameters
-
-- `queue_capacity`: max buffered messages per link (default 64).
-- `message_ttl`: max age for delivery on reconnect (default 60s).
-
-Both are per-link, derived from chat config.
-
 ### Data flow
 
 The bridge strips the CR line delimiter before decoding a `LinkMessage`.
@@ -141,16 +137,10 @@ topics, messages and version strings for the engine and for relaying, matching
 the field splitting in LinBPQ's `HanksRT.c` `chkctl`.
 
 ```
-Engine ──send_to_link──▸ mpsc::Sender ──▸ Link Task
+Engine ──try_send / try_reserve_many──▸ circuit's mpsc::Sender (64)
                                             │
-                                     VecDeque (outbox)
-                                            │
-                              ┌─────────────┴─────────────┐
-                              │  connected?                │
-                              │  yes: pop → TTL filter     │
-                              │        → send on wire      │
-                              │  no:  buffer, evict oldest │
-                              └───────────────────────────┘
+                                            ▼
+                               Link Task bridge ──▸ circuit
 ```
 
 ### Force-reconnect
@@ -162,5 +152,6 @@ break out of backoff sleep and immediately retry.
 ### Keepalives
 
 Keepalives remain on the 10-second timer in the chat task's select
-loop via `engine.timer_tick()`.  They are sent through the same
-`mpsc::Sender` per link, flowing through the link task's outbox.
+loop via `engine.timer_tick()`, which also compares every linked
+link's told set with what it is due.  Keepalives go on the circuit's
+channel like any other frame.

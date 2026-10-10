@@ -266,11 +266,6 @@ impl Engine {
         &self.config.links[index]
     }
 
-    /// Register a link data TX channel for structured IO.
-    pub(crate) fn set_link_tx(&mut self, link_id: LinkId, tx: mpsc::Sender<Outbound>) {
-        self.link_txs.insert(link_id, tx);
-    }
-
     // ========================================================================
     // Local User API
     // ========================================================================
@@ -701,7 +696,8 @@ impl Engine {
     }
 
     /// Link's L4 session connected (outgoing). Send *RTL handshake.
-    pub(crate) fn link_connected(&mut self, link_id: LinkId) {
+    pub(crate) fn link_connected(&mut self, link_id: LinkId, outbound: mpsc::Sender<Outbound>) {
+        self.link_txs.insert(link_id, outbound);
         if let Some(link) = self.find_link_mut(link_id) {
             link.life = link.life.session_up();
             link.last_heard = Instant::now();
@@ -737,10 +733,11 @@ impl Engine {
         })
     }
 
-    pub(crate) fn link_answered(&mut self, link_id: LinkId) {
+    pub(crate) fn link_answered(&mut self, link_id: LinkId, outbound: mpsc::Sender<Outbound>) {
         if self.find_link(link_id).is_some_and(|link| !link.life.is_idle()) {
             self.link_disconnected(link_id);
         }
+        self.link_txs.insert(link_id, outbound);
         if let Some(link) = self.find_link_mut(link_id) {
             link.life = link.life.answering();
             link.last_heard = Instant::now();
@@ -750,6 +747,7 @@ impl Engine {
 
     /// Link's L4 session disconnected. Clean up remote users/nodes from this link.
     pub(crate) fn link_disconnected(&mut self, link_id: LinkId) {
+        self.link_txs.remove(&link_id);
         if let Some(link) = self.find_link_mut(link_id) {
             link.life = link.life.lost();
         }
@@ -1114,18 +1112,32 @@ impl Engine {
         let linked: Vec<LinkId> =
             self.links.iter().filter(|link| link.life.is_linked()).map(|link| link.id).collect();
         for link_id in linked {
+            let Some(mut told) = self.find_link(link_id).map(|link| link.told.clone()) else {
+                continue;
+            };
             let due = self.due(link_id);
-            let frames = self
-                .find_link(link_id)
-                .map(|link| self.difference(&link.told, &due))
-                .unwrap_or_default();
-            for frame in &frames {
-                self.send_to_link(link_id, frame);
+            for (change, frames) in self.difference(&told, &due) {
+                if !self.send_all(link_id, &frames) {
+                    break;
+                }
+                told.apply(change);
             }
             if let Some(link) = self.find_link_mut(link_id) {
-                link.told = due;
+                link.told = told;
             }
         }
+    }
+
+    fn send_all(&self, link_id: LinkId, frames: &[Frame]) -> bool {
+        let Some(tx) = self.link_txs.get(&link_id) else { return false };
+        let Ok(permits) = tx.try_reserve_many(frames.len()) else {
+            log::warn!("Chat link {link_id:?}: send buffer full or closed");
+            return false;
+        };
+        for (permit, frame) in permits.zip(frames) {
+            permit.send(Outbound::Message(frame.into()));
+        }
+        true
     }
 
     fn due(&self, link: LinkId) -> Told {
@@ -1145,31 +1157,39 @@ impl Engine {
         Told { nodes, users }
     }
 
-    fn difference(&self, was: &Told, now: &Told) -> Vec<Frame> {
+    fn difference(&self, was: &Told, now: &Told) -> Vec<(Change, Vec<Frame>)> {
         let links = now
             .nodes
-            .keys()
-            .filter(|node| !was.nodes.contains_key(node))
-            .filter_map(|node| self.nodes.get(node))
-            .map(|node| self.node_link_frame(node));
-        let joins = now
-            .users
             .iter()
-            .filter(|(key, _)| !was.users.contains_key(key))
-            .flat_map(|(key, joined)| join_frames(key, joined));
+            .filter(|(node, _)| !was.nodes.contains_key(node))
+            .filter_map(|(node, alias)| Some((Change::Link(*node, *alias), self.nodes.get(node)?)))
+            .map(|(change, node)| (change, vec![self.node_link_frame(node)]));
+        let joins = now.users.iter().filter(|(key, _)| !was.users.contains_key(key)).map(
+            |(key, joined)| (Change::Join(*key, joined.clone()), join_frames(key, joined).into()),
+        );
         let topics = now
             .users
             .iter()
             .filter(|(key, joined)| {
                 was.users.get(key).is_some_and(|told| told.topic != joined.topic)
             })
-            .map(|((id, node), joined)| protocol::frame_topic(node, id, joined.topic.as_str()));
-        let leaves =
-            was.users.iter().filter(|(key, _)| !now.users.contains_key(key)).map(
-                |((id, node), joined)| protocol::frame_leave(node, id, &joined.name, &joined.qth),
-            );
+            .map(|(key @ (id, node), joined)| {
+                let frame = protocol::frame_topic(node, id, joined.topic.as_str());
+                (Change::Join(*key, joined.clone()), vec![frame])
+            });
+        let leaves = was.users.iter().filter(|(key, _)| !now.users.contains_key(key)).map(
+            |(key @ (id, node), joined)| {
+                (
+                    Change::Leave(*key),
+                    vec![protocol::frame_leave(node, id, &joined.name, &joined.qth)],
+                )
+            },
+        );
         let unlinks = was.nodes.iter().filter(|(node, _)| !now.nodes.contains_key(node)).map(
-            |(node, alias)| protocol::frame_node_unlink(&self.config.node_id, node, alias.as_ref()),
+            |(node, alias)| {
+                let frame = protocol::frame_node_unlink(&self.config.node_id, node, alias.as_ref());
+                (Change::Unlink(*node), vec![frame])
+            },
         );
         links.chain(joins).chain(topics).chain(leaves).chain(unlinks).collect()
     }
@@ -1183,6 +1203,7 @@ impl Engine {
     /// Sends keepalives to all linked nodes.  Link reconnection is
     /// the link task's — not polled here.
     pub(crate) fn timer_tick(&mut self) {
+        self.tell_links();
         self.send_keepalives();
     }
 
@@ -1450,6 +1471,7 @@ mod tests {
     struct Linked2 {
         engine: Engine,
         links: [mpsc::Receiver<Outbound>; 2],
+        txs: [mpsc::Sender<Outbound>; 2],
         local: mpsc::Receiver<String>,
         user: UserId,
     }
@@ -1480,10 +1502,8 @@ mod tests {
         let mut engine = Engine::new(config);
         let (tx0, mut rx0) = mpsc::channel(64);
         let (tx1, mut rx1) = mpsc::channel(64);
-        engine.set_link_tx(LinkId(0), tx0);
-        engine.set_link_tx(LinkId(1), tx1);
-        for link in [LinkId(0), LinkId(1)] {
-            engine.link_connected(link);
+        for (link, tx) in [(LinkId(0), &tx0), (LinkId(1), &tx1)] {
+            engine.link_connected(link, tx.clone());
             engine.link_message_received(link, LinkMessage::Handshake("OK".to_string()));
         }
         heard(&mut engine, 0, protocol::frame_join(&id("VK2DOT"), &id("W1AW"), "Hiram", "CT"));
@@ -1492,7 +1512,7 @@ mod tests {
         let (user, _) = engine.user_login(&id("K1LOC"), "Loc", "", tx).unwrap();
         drain(&mut rx0);
         drain(&mut rx1);
-        Linked2 { engine, links: [rx0, rx1], local, user }
+        Linked2 { engine, links: [rx0, rx1], txs: [tx0, tx1], local, user }
     }
 
     #[test]
@@ -1633,7 +1653,8 @@ mod tests {
 
     #[test]
     fn a_message_goes_only_to_links_with_a_user_in_its_topic() {
-        let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, user } = linked_to_two();
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, user, .. } =
+            linked_to_two();
         heard(&mut engine, 1, protocol::frame_topic(&id("VK2RZA"), &id("G4ABC"), "DX"));
         drain(&mut rx0);
         drain(&mut local);
@@ -1763,8 +1784,7 @@ mod tests {
         let mut rxs: Vec<_> = (0..3)
             .map(|link| {
                 let (tx, rx) = mpsc::channel(64);
-                engine.set_link_tx(LinkId(link), tx);
-                engine.link_connected(LinkId(link));
+                engine.link_connected(LinkId(link), tx);
                 engine.link_message_received(LinkId(link), LinkMessage::Handshake("OK".into()));
                 rx
             })
@@ -2055,10 +2075,9 @@ mod tests {
     fn link_connected_sends_rtl() {
         let mut engine = Engine::new(test_config_with_link());
         let (tx, mut rx) = mpsc::channel(16);
-        engine.set_link_tx(LinkId(0), tx);
         engine.links[0].life = Life::idle().connecting();
 
-        engine.link_connected(LinkId(0));
+        engine.link_connected(LinkId(0), tx.clone());
         assert_eq!(engine.links[0].life.name(), "Greeting");
 
         // Should have sent *RTL
@@ -2070,7 +2089,7 @@ mod tests {
     fn a_name_or_qth_a_user_sets_is_told_to_the_links() {
         let mut engine = Engine::new(test_config_with_link());
         let (link_tx, mut link_rx) = mpsc::channel(16);
-        engine.set_link_tx(LinkId(0), link_tx);
+        engine.link_txs.insert(LinkId(0), link_tx);
         engine.links[0].life = Life::idle().connecting().session_up().answered();
         let (tx, _rx) = mpsc::channel(16);
         let (user, _) =
@@ -2128,7 +2147,7 @@ mod tests {
     fn gossip_relay_ignores_own_node() {
         let mut engine = Engine::new(test_config());
         let (tx, mut rx) = mpsc::channel(16);
-        engine.set_link_tx(LinkId(0), tx);
+        engine.link_txs.insert(LinkId(0), tx);
 
         let frame = protocol::frame_data(&id("N7LEM"), &id("W1AW"), "Hello");
         engine.link_message_received(LinkId(0), LinkMessage::Frame(frame));
@@ -2180,8 +2199,7 @@ mod tests {
         // had ever dropped relayed nothing outbound after reconnecting.
         let mut engine = Engine::new(test_config_with_link());
         let (tx, mut rx) = mpsc::channel(16);
-        engine.set_link_tx(LinkId(0), tx);
-        engine.link_connected(LinkId(0));
+        engine.link_connected(LinkId(0), tx.clone());
         engine.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
         assert_eq!(engine.links[0].life, Life::Linked(Linked));
         assert_eq!(drain(&mut rx), vec![line("*RTL"), Outbound::Linked]);
@@ -2189,7 +2207,7 @@ mod tests {
         engine.link_disconnected(LinkId(0));
         assert_eq!(engine.links[0].life, Life::Idle(Idle));
 
-        engine.link_connected(LinkId(0));
+        engine.link_connected(LinkId(0), tx.clone());
         assert_eq!(engine.links[0].life, Life::Greeting(Greeting), "greeting again");
         assert_eq!(drain(&mut rx), vec![line("*RTL")]);
         engine.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
@@ -2207,10 +2225,9 @@ mod tests {
     fn a_link_whose_first_connect_failed_greets_when_it_connects() {
         let mut engine = Engine::new(test_config_with_link());
         let (tx, mut rx) = mpsc::channel(16);
-        engine.set_link_tx(LinkId(0), tx);
         engine.link_connect_failed(LinkId(0));
 
-        engine.link_connected(LinkId(0));
+        engine.link_connected(LinkId(0), tx.clone());
 
         assert_eq!(drain(&mut rx), vec![line("*RTL")]);
     }
@@ -2219,11 +2236,10 @@ mod tests {
     fn an_answered_link_that_sends_rtl_is_linked_and_told_the_state() {
         let mut engine = Engine::new(test_config_with_link());
         let (tx, mut rx) = mpsc::channel(16);
-        engine.set_link_tx(LinkId(0), tx);
         let (user_tx, _user_rx) = mpsc::channel(16);
         let _ = engine.user_login(&id("W1AW"), "Hiram", "", user_tx).unwrap();
 
-        engine.link_answered(LinkId(0));
+        engine.link_answered(LinkId(0), tx.clone());
         assert_eq!(engine.links[0].life.name(), "Answering");
         assert_eq!(drain(&mut rx), vec![banner()]);
 
@@ -2247,13 +2263,13 @@ mod tests {
 
     #[test]
     fn an_answered_link_from_a_node_already_known_is_refused() {
-        let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], txs: [tx0, _], .. } = linked_to_two();
         engine.link_disconnected(LinkId(0));
         heard(&mut engine, 1, protocol::frame_node_link(&id("VK2RZA"), &id("VK2DOT"), None, ""));
         drain(&mut rx0);
         drain(&mut rx1);
 
-        engine.link_answered(LinkId(0));
+        engine.link_answered(LinkId(0), tx0);
         engine.link_message_received(LinkId(0), LinkMessage::Handshake("*RTL".to_string()));
 
         assert_eq!(
@@ -2272,8 +2288,7 @@ mod tests {
     fn an_answered_link_that_says_anything_but_rtl_is_closed() {
         let mut engine = Engine::new(test_config_with_link());
         let (tx, mut rx) = mpsc::channel(16);
-        engine.set_link_tx(LinkId(0), tx);
-        engine.link_answered(LinkId(0));
+        engine.link_answered(LinkId(0), tx.clone());
 
         let sid = LinkMessage::Handshake("[BPQChatServer-6.0.25.1]".to_string());
         engine.link_message_received(LinkId(0), sid);
@@ -2377,7 +2392,8 @@ mod tests {
 
     #[test]
     fn a_topic_named_in_another_case_is_the_same_topic() {
-        let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, user } = linked_to_two();
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, user, .. } =
+            linked_to_two();
 
         assert_eq!(
             engine.user_input(user, "/T general").unwrap(),
@@ -2406,9 +2422,9 @@ mod tests {
 
     #[test]
     fn ok_from_a_node_that_became_known_meanwhile_drops_the_link() {
-        let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], txs: [tx0, _], .. } = linked_to_two();
         engine.link_disconnected(LinkId(0));
-        engine.link_connected(LinkId(0));
+        engine.link_connected(LinkId(0), tx0);
         heard(&mut engine, 1, protocol::frame_node_link(&id("VK2RZA"), &id("VK2DOT"), None, ""));
         drain(&mut rx0);
         drain(&mut rx1);
@@ -2424,8 +2440,7 @@ mod tests {
     fn rtl_on_a_link_usrv_dialed_is_not_answered() {
         let mut engine = Engine::new(test_config_with_link());
         let (tx, mut rx) = mpsc::channel(16);
-        engine.set_link_tx(LinkId(0), tx);
-        engine.link_connected(LinkId(0));
+        engine.link_connected(LinkId(0), tx.clone());
         drain(&mut rx);
 
         engine.link_message_received(LinkId(0), LinkMessage::Handshake("*RTL".to_string()));
@@ -2436,9 +2451,9 @@ mod tests {
 
     #[test]
     fn an_answered_circuit_replaces_the_link_it_had() {
-        let Linked2 { mut engine, links: [mut rx0, mut rx1], .. } = linked_to_two();
+        let Linked2 { mut engine, links: [mut rx0, mut rx1], txs: [tx0, _], .. } = linked_to_two();
 
-        engine.link_answered(LinkId(0));
+        engine.link_answered(LinkId(0), tx0);
 
         assert_eq!(engine.links[0].life.name(), "Answering");
         assert_eq!(drain(&mut rx0), vec![banner()]);

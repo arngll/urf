@@ -274,6 +274,33 @@ pub(crate) struct Told {
     pub users: BTreeMap<(station::Id, station::Id), Joined>,
 }
 
+impl Told {
+    pub(crate) fn apply(&mut self, change: Change) {
+        match change {
+            Change::Link(node, alias) => {
+                self.nodes.insert(node, alias);
+            }
+            Change::Unlink(node) => {
+                self.nodes.remove(&node);
+            }
+            Change::Join(user, joined) => {
+                self.users.insert(user, joined);
+            }
+            Change::Leave(user) => {
+                self.users.remove(&user);
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Change {
+    Link(station::Id, Option<netrom::Alias>),
+    Unlink(station::Id),
+    Join((station::Id, station::Id), Joined),
+    Leave((station::Id, station::Id)),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Joined {
     pub name: String,

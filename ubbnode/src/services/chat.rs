@@ -29,7 +29,7 @@
 //!     connect/bridge/backoff per link
 //! ```
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::time::Instant;
 
@@ -66,7 +66,7 @@ const LOOPED_AT_MOST: std::time::Duration = std::time::Duration::from_secs(600);
 
 const STAYED_UP: std::time::Duration = std::time::Duration::from_secs(600);
 
-/// Capacity for per-link outbound message channels.
+/// Capacity for per-circuit outbound message channels.
 const LINK_MSG_CHANNEL_CAPACITY: usize = 64;
 
 /// Chat timer interval — matches the original 10-second tick.
@@ -95,6 +95,7 @@ pub(crate) enum Command {
     /// Per-link task: connection established.
     LinkTaskUp {
         link_id: LinkId,
+        outbound: mpsc::Sender<Outbound>,
     },
     HeardOf {
         node: station::Id,
@@ -116,6 +117,7 @@ pub(crate) enum Command {
     },
     LinkAnswered {
         link_id: LinkId,
+        outbound: mpsc::Sender<Outbound>,
     },
     /// Per-link task: connection dropped.
     LinkDisconnected {
@@ -347,9 +349,6 @@ async fn run_chat_task(
     let mut force_notifiers: Vec<Arc<Notify>> = Vec::new();
 
     for (link_id, dst, answered) in links {
-        let (msg_tx, msg_rx) = mpsc::channel::<Outbound>(LINK_MSG_CHANNEL_CAPACITY);
-        engine.set_link_tx(link_id, msg_tx);
-
         let force = Arc::new(Notify::new());
         force_notifiers.push(Arc::clone(&force));
 
@@ -360,14 +359,12 @@ async fn run_chat_task(
             connector: connector.clone(),
             cmd_tx: cmd_tx.clone(),
             cancel: cancel.clone(),
-            msg_rx,
             answered,
             force_reconnect: force,
             backoff: Backoff::new(RETRY_BASE, RETRY_CAP),
             looped: Backoff::new(LOOPED_FIRST, LOOPED_AT_MOST),
             linked_at: None,
             rng: rand::rngs::StdRng::from_entropy(),
-            outbox: VecDeque::new(),
         };
         tokio::spawn(task.run());
     }
@@ -392,12 +389,6 @@ async fn run_chat_task(
     }
 }
 
-/// Default outbox capacity per link task.
-const LINK_OUTBOX_CAPACITY: usize = 64;
-
-/// Default message TTL for outbox drain on reconnect.
-const LINK_MESSAGE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
-
 struct LinkTask {
     link_id: LinkId,
     dst: station::Id,
@@ -405,14 +396,12 @@ struct LinkTask {
     connector: Arc<dyn Connector>,
     cmd_tx: mpsc::Sender<Command>,
     cancel: tokio_util::sync::CancellationToken,
-    msg_rx: mpsc::Receiver<Outbound>,
     answered: mpsc::Receiver<Circuit>,
     force_reconnect: Arc<Notify>,
     backoff: Backoff,
     looped: Backoff,
     linked_at: Option<Instant>,
     rng: rand::rngs::StdRng,
-    outbox: VecDeque<(Instant, LinkMessage)>,
 }
 
 enum Dialed {
@@ -433,16 +422,16 @@ enum Ended {
 impl LinkTask {
     /// Per-link task: owns the full lifecycle of a single chat link.
     ///
-    /// Runs a connect/bridge/retry loop.  During disconnection, buffers
-    /// outbound messages in a local `VecDeque` with bounded capacity and
-    /// TTL filtering on reconnect.  See `docs/design/chat-link-tasks.md`.
+    /// Runs a connect/bridge/retry loop.  See `docs/design/chat-link-tasks.md`.
     async fn run(mut self) {
         let mut called: Option<Circuit> = None;
 
         loop {
             let ended = match called.take() {
                 Some(circuit) => {
-                    self.session(circuit, Command::LinkAnswered { link_id: self.link_id }).await
+                    let link_id = self.link_id;
+                    self.session(circuit, |outbound| Command::LinkAnswered { link_id, outbound })
+                        .await
                 }
                 // -- Connect phase --
                 None => self.connect().await,
@@ -469,7 +458,8 @@ impl LinkTask {
     async fn connect(&mut self) -> Ended {
         match self.dial().await {
             Dialed::Up(circuit) => {
-                self.session(circuit, Command::LinkTaskUp { link_id: self.link_id }).await
+                let link_id = self.link_id;
+                self.session(circuit, |outbound| Command::LinkTaskUp { link_id, outbound }).await
             }
             Dialed::Answered(circuit) => Ended::Replaced(circuit),
             Dialed::Failed => {
@@ -503,12 +493,17 @@ impl LinkTask {
         }
     }
 
-    async fn session(&mut self, mut circuit: Circuit, up: Command) -> Ended {
+    async fn session(
+        &mut self,
+        mut circuit: Circuit,
+        up: impl FnOnce(mpsc::Sender<Outbound>) -> Command,
+    ) -> Ended {
         // -- Connected --
-        let _ = self.cmd_tx.send(up).await;
+        let (outbound, mut msg_rx) = mpsc::channel(LINK_MSG_CHANNEL_CAPACITY);
+        let _ = self.cmd_tx.send(up(outbound)).await;
 
         // -- Bridge loop --
-        let ended = self.bridge(&mut circuit).await;
+        let ended = self.bridge(&mut circuit, &mut msg_rx).await;
         circuit.disconnect();
         if !matches!(ended, Ended::Replaced(_)) {
             let _ = self.cmd_tx.send(Command::LinkDisconnected { link_id: self.link_id }).await;
@@ -516,22 +511,12 @@ impl LinkTask {
         ended
     }
 
-    // Drain outbox: send non-expired messages.  A send that fails
-    // is the link gone; there is no bridging what is gone.
-    async fn drain_outbox(&mut self, circuit: &Circuit) -> bool {
-        let now = Instant::now();
-        while let Some((ts, msg)) = self.outbox.pop_front() {
-            if now.duration_since(ts) < LINK_MESSAGE_TTL
-                && circuit.send(Bytes::from(msg.encode())).await.is_err()
-            {
-                return false;
-            }
-        }
-        true
-    }
-
     /// Bridge loop: forward data bidirectionally until disconnect or cancel.
-    async fn bridge(&mut self, circuit: &mut Circuit) -> Ended {
+    async fn bridge(
+        &mut self,
+        circuit: &mut Circuit,
+        msg_rx: &mut mpsc::Receiver<Outbound>,
+    ) -> Ended {
         let mut reassembly_buf = Vec::new();
 
         loop {
@@ -549,16 +534,13 @@ impl LinkTask {
                     newer.disconnect();
                 }
 
-                outgoing = self.msg_rx.recv() => {
+                outgoing = msg_rx.recv() => {
                     match outgoing {
                         Some(Outbound::Close(Ending::Refused)) => return Ended::Dropped,
                         Some(Outbound::Close(Ending::Looped)) => return Ended::Looped,
                         Some(Outbound::Linked) => {
                             self.backoff.reset();
                             self.linked_at = Some(Instant::now());
-                            if !self.drain_outbox(circuit).await {
-                                return Ended::Dropped;
-                            }
                         }
                         Some(Outbound::Message(msg)) => {
                             let encoded = Bytes::from(msg.encode());
@@ -597,36 +579,21 @@ impl LinkTask {
         self.cmd_tx.send(asked).await.is_err() || answer.await != Ok(false)
     }
 
-    /// Sleep for backoff duration, buffering incoming messages.
+    /// Sleep for backoff duration.
     async fn back_off(&mut self, delay: std::time::Duration) -> Option<Circuit> {
         let delay = delay + self.rng.gen_range(std::time::Duration::ZERO..=delay / 2);
         let deadline = Instant::now() + delay;
 
-        loop {
-            tokio::select! {
-                biased;
+        tokio::select! {
+            biased;
 
-                () = self.cancel.cancelled() => return None,
+            () = self.cancel.cancelled() => None,
 
-                Some(circuit) = self.answered.recv() => return Some(circuit),
+            Some(circuit) = self.answered.recv() => Some(circuit),
 
-                () = self.force_reconnect.notified() => return None,
+            () = self.force_reconnect.notified() => None,
 
-                () = tokio::time::sleep_until(deadline) => return None,
-
-                msg = self.msg_rx.recv() => {
-                    match msg {
-                        Some(Outbound::Close(_) | Outbound::Linked) => {}
-                        Some(Outbound::Message(m)) => {
-                            if self.outbox.len() >= LINK_OUTBOX_CAPACITY {
-                                self.outbox.pop_front();
-                            }
-                            self.outbox.push_back((Instant::now(), m));
-                        }
-                        None => return None, // engine gone
-                    }
-                }
-            }
+            () = tokio::time::sleep_until(deadline) => None,
         }
     }
 }
@@ -700,12 +667,12 @@ fn handle_command(engine: &mut Engine, force_notifiers: &[Arc<Notify>], cmd: Com
             let _ = reply.send(engine.may_dial(link_id));
         }
 
-        Command::LinkAnswered { link_id } => {
-            engine.link_answered(link_id);
+        Command::LinkAnswered { link_id, outbound } => {
+            engine.link_answered(link_id, outbound);
         }
 
-        Command::LinkTaskUp { link_id } => {
-            engine.link_connected(link_id);
+        Command::LinkTaskUp { link_id, outbound } => {
+            engine.link_connected(link_id, outbound);
         }
 
         Command::LinkDisconnected { link_id } => {
@@ -1302,7 +1269,6 @@ mod tests {
         connector: Arc<dyn Connector>,
         cmd_tx: mpsc::Sender<Command>,
         cancel: &tokio_util::sync::CancellationToken,
-        msg_rx: mpsc::Receiver<Outbound>,
         force: &Arc<Notify>,
     ) -> LinkTask {
         LinkTask {
@@ -1312,23 +1278,17 @@ mod tests {
             connector,
             cmd_tx,
             cancel: cancel.clone(),
-            msg_rx,
             answered: mpsc::channel(1).1,
             force_reconnect: Arc::clone(force),
             backoff: Backoff::new(RETRY_BASE, RETRY_CAP),
             looped: Backoff::new(LOOPED_FIRST, LOOPED_AT_MOST),
             linked_at: None,
             rng: rand::rngs::StdRng::seed_from_u64(7),
-            outbox: VecDeque::new(),
         }
     }
 
-    fn idle_task(
-        cancel: &tokio_util::sync::CancellationToken,
-        msg_rx: mpsc::Receiver<Outbound>,
-        force: &Arc<Notify>,
-    ) -> LinkTask {
-        link_task(test_connector().0, mpsc::channel(1).0, cancel, msg_rx, force)
+    fn idle_task(cancel: &tokio_util::sync::CancellationToken, force: &Arc<Notify>) -> LinkTask {
+        link_task(test_connector().0, mpsc::channel(1).0, cancel, force)
     }
 
     fn dials_allowed() -> (mpsc::Sender<Command>, mpsc::Receiver<Command>) {
@@ -1347,29 +1307,6 @@ mod tests {
             }
         });
         (cmd_tx, told)
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn the_outbox_waits_until_the_link_is_linked() {
-        let (connector, mut accept_rx) = test_connector();
-        let (msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
-        let (cmd_tx, _cmd_rx) = dials_allowed();
-        let cancel = tokio_util::sync::CancellationToken::new();
-        let force = Arc::new(Notify::new());
-        let mut task = link_task(connector, cmd_tx, &cancel, msg_rx, &force);
-        task.outbox.push_back((Instant::now(), test_frame("stale")));
-        tokio::spawn(task.run());
-        let (_, mut far) = accept_rx.recv().await.unwrap();
-
-        msg_tx.send(Outbound::Message(LinkMessage::from("*RTL"))).await.unwrap();
-        assert_eq!(far.recv().await, Ok(Received::Data(Bytes::from_static(b"*RTL\r"))));
-
-        msg_tx.send(Outbound::Linked).await.unwrap();
-        assert_eq!(
-            far.recv().await,
-            Ok(Received::Data(Bytes::from_static(b"\x01DW1AW VK2DOT stale\r")))
-        );
-        cancel.cancel();
     }
 
     #[tokio::test(start_paused = true)]
@@ -1407,11 +1344,10 @@ mod tests {
     async fn a_link_that_connects_and_dies_before_it_links_waits_longer_each_time_by_a_seeded_amount()
      {
         let (connector, mut accept_rx) = test_connector();
-        let (_msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
         let (cmd_tx, _cmd_rx) = dials_allowed();
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
-        tokio::spawn(link_task(connector, cmd_tx, &cancel, msg_rx, &force).run());
+        tokio::spawn(link_task(connector, cmd_tx, &cancel, &force).run());
 
         let mut dialed_at = Vec::new();
         for _ in 0..3 {
@@ -1428,13 +1364,20 @@ mod tests {
         cancel.cancel();
     }
 
+    async fn up(told: &mut mpsc::Receiver<Command>) -> mpsc::Sender<Outbound> {
+        loop {
+            if let Some(Command::LinkTaskUp { outbound, .. }) = told.recv().await {
+                return outbound;
+            }
+        }
+    }
+
     async fn dialed_after_each_loop(dials: usize, up_for: std::time::Duration) -> Vec<u128> {
         let (connector, mut accept_rx) = test_connector();
-        let (msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
-        let (cmd_tx, _cmd_rx) = dials_allowed();
+        let (cmd_tx, mut told) = dials_allowed();
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
-        tokio::spawn(link_task(connector, cmd_tx, &cancel, msg_rx, &force).run());
+        tokio::spawn(link_task(connector, cmd_tx, &cancel, &force).run());
 
         let mut waits = Vec::new();
         let mut circuits = Vec::new();
@@ -1443,6 +1386,7 @@ mod tests {
             let (_, far) = accept_rx.recv().await.unwrap();
             waits.extend(closed_at.map(|at: Instant| at.elapsed().as_millis()));
             circuits.push(far);
+            let msg_tx = up(&mut told).await;
             msg_tx.send(Outbound::Linked).await.unwrap();
             tokio::task::yield_now().await;
             tokio::time::advance(up_for).await;
@@ -1470,12 +1414,12 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_close_ends_the_circuit_after_what_is_queued_ahead_of_it() {
         let (connector, mut accept_rx) = test_connector();
-        let (msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
-        let (cmd_tx, _cmd_rx) = dials_allowed();
+        let (cmd_tx, mut told) = dials_allowed();
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
-        tokio::spawn(link_task(connector, cmd_tx, &cancel, msg_rx, &force).run());
+        tokio::spawn(link_task(connector, cmd_tx, &cancel, &force).run());
         let (_, mut far) = accept_rx.recv().await.unwrap();
+        let msg_tx = up(&mut told).await;
 
         let refused = "Link refused: VK2DOT is already known to W1AW.";
         msg_tx.send(Outbound::Message(LinkMessage::from(refused))).await.unwrap();
@@ -1498,11 +1442,10 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_link_task_dials_only_when_the_engine_says_it_may() {
         let (connector, mut accept_rx) = test_connector();
-        let (_msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
         let (cmd_tx, mut cmd_rx) = mpsc::channel::<Command>(64);
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
-        tokio::spawn(link_task(connector, cmd_tx, &cancel, msg_rx, &force).run());
+        tokio::spawn(link_task(connector, cmd_tx, &cancel, &force).run());
 
         let Some(Command::MayDial { link_id, reply }) = cmd_rx.recv().await else {
             panic!("the task asks before it dials");
@@ -1523,64 +1466,10 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_close_while_the_link_is_down_is_dropped() {
-        let (msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
-        let cancel = tokio_util::sync::CancellationToken::new();
-        let force = Arc::new(Notify::new());
-        let mut task = idle_task(&cancel, msg_rx, &force);
-        msg_tx.send(test_link_msg("hello")).await.unwrap();
-        msg_tx.send(Outbound::Close(Ending::Refused)).await.unwrap();
-        msg_tx.send(test_link_msg("world")).await.unwrap();
-
-        let backoff = tokio::spawn(async move {
-            task.back_off(RETRY_BASE).await;
-            task.outbox
-        });
-        tokio::time::advance(std::time::Duration::from_secs(6)).await;
-
-        let outbox = backoff.await.unwrap();
-        assert_eq!(
-            outbox.into_iter().map(|(_, msg)| msg).collect::<Vec<_>>(),
-            vec![test_frame("hello"), test_frame("world")]
-        );
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn backoff_buffers_messages() {
-        let (msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
-        let cancel = tokio_util::sync::CancellationToken::new();
-        let force = Arc::new(Notify::new());
-        let mut task = idle_task(&cancel, msg_rx, &force);
-
-        // Send a message before starting backoff.
-        msg_tx.send(test_link_msg("hello")).await.unwrap();
-
-        // Start backoff on the first retry (5s delay).
-        let backoff = tokio::spawn(async move {
-            task.back_off(RETRY_BASE).await;
-            (task.msg_rx, task.outbox)
-        });
-
-        // Yield to let backoff start and consume the pending message.
-        tokio::task::yield_now().await;
-
-        // Send another message during backoff.
-        msg_tx.send(test_link_msg("world")).await.unwrap();
-        tokio::task::yield_now().await;
-
-        // Advance past backoff delay.
-        tokio::time::advance(std::time::Duration::from_secs(6)).await;
-
-        let (_msg_rx, outbox) = backoff.await.unwrap();
-        assert_eq!(outbox.len(), 2);
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn backoff_force_reconnect_wakes_sleep() {
-        let (_msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
-        let mut task = idle_task(&cancel, msg_rx, &force);
+        let mut task = idle_task(&cancel, &force);
 
         // Start backoff on the third retry (20s delay).
         let backoff = tokio::spawn(async move {
@@ -1601,44 +1490,15 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn backoff_evicts_oldest_at_capacity() {
-        let (msg_tx, msg_rx) = mpsc::channel::<Outbound>(128);
-        let cancel = tokio_util::sync::CancellationToken::new();
-        let force = Arc::new(Notify::new());
-        let mut task = idle_task(&cancel, msg_rx, &force);
-
-        // Fill outbox beyond capacity.
-        for i in 0..super::LINK_OUTBOX_CAPACITY + 5 {
-            msg_tx.send(test_link_msg(&format!("msg{i}"))).await.unwrap();
-        }
-
-        let backoff = tokio::spawn(async move {
-            task.back_off(RETRY_BASE).await;
-            task.outbox
-        });
-
-        // Advance past backoff.
-        tokio::time::advance(std::time::Duration::from_secs(6)).await;
-
-        let outbox = backoff.await.unwrap();
-        assert_eq!(outbox.len(), super::LINK_OUTBOX_CAPACITY);
-        // Oldest messages were evicted; newest survive.
-        let (_, last_msg) = outbox.back().unwrap();
-        let encoded = last_msg.encode();
-        let text = String::from_utf8_lossy(&encoded);
-        assert!(text.contains(&format!("msg{}", super::LINK_OUTBOX_CAPACITY + 4)));
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn bridge_forwards_outgoing() {
-        let (msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
+        let (msg_tx, mut msg_rx) = mpsc::channel::<Outbound>(16);
         let (mut near, mut far) = urf::circuit::pair(16);
         let (cmd_tx, _cmd_rx) = mpsc::channel::<Command>(16);
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
-        let mut task = link_task(test_connector().0, cmd_tx, &cancel, msg_rx, &force);
+        let mut task = link_task(test_connector().0, cmd_tx, &cancel, &force);
 
-        let bridge = tokio::spawn(async move { task.bridge(&mut near).await });
+        let bridge = tokio::spawn(async move { task.bridge(&mut near, &mut msg_rx).await });
 
         // Send a message from engine → bridge → wire.
         msg_tx.send(test_link_msg("hello bridge")).await.unwrap();
@@ -1660,14 +1520,14 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn bridge_forwards_incoming() {
-        let (_msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
         let (mut near, far) = urf::circuit::pair(16);
         let (cmd_tx, mut cmd_rx) = mpsc::channel::<Command>(16);
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
-        let mut task = link_task(test_connector().0, cmd_tx, &cancel, msg_rx, &force);
+        let mut task = link_task(test_connector().0, cmd_tx, &cancel, &force);
 
-        tokio::spawn(async move { task.bridge(&mut near).await });
+        let (_msg_tx, mut msg_rx) = mpsc::channel::<Outbound>(16);
+        tokio::spawn(async move { task.bridge(&mut near, &mut msg_rx).await });
 
         // Send a \r-delimited frame from wire → bridge → cmd_tx.
         let frame = test_frame("incoming data");
@@ -1689,14 +1549,14 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn bridge_detects_wire_close() {
-        let (_msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
         let (mut near, far) = urf::circuit::pair(16);
         let (cmd_tx, _cmd_rx) = mpsc::channel::<Command>(16);
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
-        let mut task = link_task(test_connector().0, cmd_tx, &cancel, msg_rx, &force);
+        let mut task = link_task(test_connector().0, cmd_tx, &cancel, &force);
 
-        let bridge = tokio::spawn(async move { task.bridge(&mut near).await });
+        let (_msg_tx, mut msg_rx) = mpsc::channel::<Outbound>(16);
+        let bridge = tokio::spawn(async move { task.bridge(&mut near, &mut msg_rx).await });
 
         // Disconnect the far end to simulate the wire closing.
         far.disconnect();
@@ -1711,12 +1571,11 @@ mod tests {
     async fn link_task_connect_fail_retries() {
         let (attempt_tx, mut attempt_rx) = mpsc::channel(16);
         let connector: Arc<dyn Connector> = Arc::new(RefusingConnector { attempt_tx });
-        let (_msg_tx, msg_rx) = mpsc::channel::<Outbound>(16);
         let (cmd_tx, mut cmd_rx) = dials_allowed();
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
 
-        tokio::spawn(link_task(connector, cmd_tx, &cancel, msg_rx, &force).run());
+        tokio::spawn(link_task(connector, cmd_tx, &cancel, &force).run());
 
         // The link task attempts a connect, which is refused.
         let remote = tokio::time::timeout(std::time::Duration::from_secs(1), attempt_rx.recv())

@@ -399,7 +399,9 @@ together again.
 ## Out of scope
 
 Keepalives and polls (a dead link is `LoseLink` or `LoseEnd`);
-connect scripts, retry delays and the link task's outbox; closing
+connect scripts, retry delays, and the bound on a circuit's channel
+(a told-set change that does not fit is sent by a later comparison,
+[chat-link-tasks.md](chat-link-tasks.md)); closing
 links when no users are left (3268-3291); the join and leave storm
 timers (1331-1344, 1374-1377, 1405-1407), since the model has no
 clock; name and QTH (`id_user`); private messages (`id_send`,

@@ -40,13 +40,7 @@ fn station(at: usize) -> Station {
         welcome_msg: String::new(),
         links,
     });
-    let links = (0..NODES.len() - 1)
-        .map(|index| {
-            let (tx, rx) = mpsc::channel(256);
-            engine.set_link_tx(LinkId(u32::try_from(index).unwrap()), tx);
-            rx
-        })
-        .collect();
+    let links = (0..NODES.len() - 1).map(|_| mpsc::channel(1).1).collect();
     let (tx, local) = mpsc::channel(256);
     let (user, _) = engine.user_login(&id(USERS[at]), USERS[at], "", tx).unwrap();
     Station { engine, links, local, user }
@@ -66,8 +60,12 @@ impl Network {
         assert!(self.stations[from].engine.may_dial(link(from, to)));
         self.up.insert((from, to));
         self.up.insert((to, from));
-        self.stations[to].engine.link_answered(link(to, from));
-        self.stations[from].engine.link_connected(link(from, to));
+        let (answered, rx) = mpsc::channel(256);
+        self.stations[to].links[link(to, from).0 as usize] = rx;
+        self.stations[to].engine.link_answered(link(to, from), answered);
+        let (connected, rx) = mpsc::channel(256);
+        self.stations[from].links[link(from, to).0 as usize] = rx;
+        self.stations[from].engine.link_connected(link(from, to), connected);
     }
 
     fn collect(&mut self) -> bool {

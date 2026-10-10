@@ -13,18 +13,16 @@ fn a_new_link_is_told_every_node_and_user_heard_on_the_others_and_they_of_it() {
     let mut engine = Engine::new(config);
     let (tx0, mut rx0) = mpsc::channel(64);
     let (tx1, mut rx1) = mpsc::channel(64);
-    engine.set_link_tx(LinkId(0), tx0);
-    engine.set_link_tx(LinkId(1), tx1);
     let (tx, _local) = mpsc::channel(64);
     engine.user_login(&id("K1LOC"), "Loc", "", tx).unwrap();
-    engine.link_connected(LinkId(0));
+    engine.link_connected(LinkId(0), tx0);
     engine.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
     heard(&mut engine, 0, protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, ""));
     heard(&mut engine, 0, protocol::frame_join(&id("VK2DOT"), &id("W1AW"), "Hiram", "CT"));
     heard(&mut engine, 0, protocol::frame_topic(&id("VK2DOT"), &id("W1AW"), "DX"));
     drain(&mut rx0);
 
-    engine.link_connected(LinkId(1));
+    engine.link_connected(LinkId(1), tx1);
     engine.link_message_received(LinkId(1), LinkMessage::Handshake("OK".to_string()));
 
     assert_eq!(
@@ -143,7 +141,7 @@ fn an_unlink_for_a_node_not_heard_on_its_link_is_ignored() {
 
 #[test]
 fn a_neighbor_heard_of_on_an_earlier_link_is_kept_there_with_the_users_joined_after_it() {
-    let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, user } = linked_to_two();
+    let Linked2 { mut engine, links: [mut rx0, mut rx1], mut local, user, .. } = linked_to_two();
 
     heard(&mut engine, 0, protocol::frame_node_link(&id("VK2DOT"), &id("VK2RZA"), None, ""));
     heard(&mut engine, 0, protocol::frame_join(&id("VK2RZA"), &id("G4ABC"), "Bob", "UK"));
