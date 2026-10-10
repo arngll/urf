@@ -240,3 +240,34 @@ fn a_join_that_did_not_fit_is_sent_on_the_next_tick_once_there_is_room() {
         vec![at("K2NEW", "N7LEM")]
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_web_poster_is_told_to_have_left_no_sooner_than_three_seconds_after_it_joined() {
+    let Linked2 { mut engine, links: [mut rx0, _], .. } = linked_to_two();
+    let keepalive = framed(protocol::frame_keepalive(
+        &id("N7LEM"),
+        &id("VK2DOT"),
+        &format!("unode-{}", env!("CARGO_PKG_VERSION")),
+    ));
+
+    engine.post(&id("K9WEB"), "", "hello").unwrap();
+    assert_eq!(
+        drain(&mut rx0),
+        vec![
+            framed(protocol::frame_join(&id("N7LEM"), &id("K9WEB"), "K9WEB", "")),
+            framed(protocol::frame_topic(&id("N7LEM"), &id("K9WEB"), "General")),
+            framed(protocol::frame_data(&id("N7LEM"), &id("K9WEB"), "hello")),
+        ]
+    );
+
+    tokio::time::advance(std::time::Duration::from_millis(2_999)).await;
+    engine.timer_tick();
+    assert_eq!(drain(&mut rx0), vec![keepalive.clone()]);
+
+    tokio::time::advance(std::time::Duration::from_millis(1)).await;
+    engine.timer_tick();
+    assert_eq!(
+        drain(&mut rx0),
+        vec![framed(protocol::frame_leave(&id("N7LEM"), &id("K9WEB"), "K9WEB", "")), keepalive]
+    );
+}
