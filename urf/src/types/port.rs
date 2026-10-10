@@ -179,7 +179,9 @@ mod tests {
 
     proptest::proptest! {
         #[test]
-        fn serde_agrees_with_port_number_conversion(n in proptest::prelude::any::<u16>()) {
+        fn serde_agrees_with_port_number_conversion(
+            n in proptest::prop_oneof![proptest::strategy::Just(0u16), proptest::prelude::any::<u16>()]
+        ) {
             let decoded = serde_json::from_value::<Num>(serde_json::json!(n)).map_err(|e| e.to_string());
             let expected = Num::try_from(n).map_err(|e| e.to_string());
             proptest::prop_assert_eq!(&decoded, &expected);

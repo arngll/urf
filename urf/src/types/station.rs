@@ -615,6 +615,22 @@ mod tests {
 
         }
     }
+
+    #[test]
+    fn an_ssid_flips_to_fifteen_less_it() {
+        for (n, flipped) in (0..=15u8).zip((0..=15u8).rev()) {
+            assert_eq!(u8::from(Ssid::try_from(n).unwrap().flipped()), flipped);
+        }
+    }
+
+    #[test]
+    fn a_callsign_is_a_station_at_ssid_zero_and_takes_another() {
+        let call = Callsign::try_from("n7lem".to_string()).unwrap();
+        let id = Id::from(call);
+        assert_eq!(id.to_string(), "N7LEM");
+        assert_eq!(id.operator(), &call);
+        assert_eq!(id.with_ssid(Ssid::S5).to_string(), "N7LEM-5");
+    }
 }
 
 #[cfg(test)]

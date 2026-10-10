@@ -41,4 +41,9 @@ mod tests {
         let d = Duration::from_secs(50) + Duration::from_millis(386);
         assert_eq!(friendly(d), "50s");
     }
+
+    #[test]
+    fn a_duration_too_long_for_days_is_given_in_hours() {
+        assert_eq!(friendly(Duration::from_secs(1_000_000_000_000)), "277777777h 46m 40s");
+    }
 }

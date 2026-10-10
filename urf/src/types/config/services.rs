@@ -546,4 +546,13 @@ mod tests {
         assert!(!Transmit::Proved.allows(&at("127.0.0.1:8010")));
         assert!(!Transmit::Proved.allows(&at("192.0.2.1:8010")));
     }
+
+    #[test]
+    fn bindings_are_at_least_one() {
+        assert_eq!(Bindings::try_from(Vec::new()), Err(NoBindings));
+        let binding = TcpBinding { addr: "[::1]:8443".parse().unwrap(), tls: None };
+        let bindings = Bindings::try_from(vec![binding.clone()]).unwrap();
+        assert_eq!(bindings[..], std::slice::from_ref(&binding)[..]);
+        assert_eq!(Address::Tcp(binding).to_string(), "[::1]:8443");
+    }
 }

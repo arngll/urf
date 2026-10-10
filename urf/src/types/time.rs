@@ -64,4 +64,20 @@ mod tests {
     fn a_clock_debugs_as_its_name() {
         assert_eq!(format!("{:?}", Clock::fixed(Timestamp::UNIX_EPOCH)), "Clock");
     }
+
+    #[test]
+    fn the_system_clock_says_the_time_it_is() {
+        let before = Timestamp::now();
+        let now = Clock::system().now();
+        assert!(before <= now && now <= Timestamp::now());
+    }
+
+    #[test]
+    fn a_following_clock_says_the_moment_it_is_set_to() {
+        let at = std::sync::Arc::new(std::sync::Mutex::new(Timestamp::UNIX_EPOCH));
+        let clock = Clock::following(at.clone());
+        assert_eq!(clock.now(), Timestamp::UNIX_EPOCH);
+        *at.lock().unwrap() = Timestamp::constant(1_700_000_000, 0);
+        assert_eq!(clock.now(), Timestamp::constant(1_700_000_000, 0));
+    }
 }

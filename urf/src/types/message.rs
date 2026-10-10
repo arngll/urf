@@ -680,9 +680,6 @@ impl std::str::FromStr for Selection {
             }
             ids.extend((lo..=hi).map(Id));
         }
-        if ids.is_empty() {
-            return Err(bad());
-        }
         Ok(Self::Ids(ids))
     }
 }
@@ -1122,5 +1119,63 @@ mod selection_tests {
         let blank = r#"{"at":"","bid":""}"#;
         assert_eq!(serde_json::to_string(&Words { at: None, bid: None }).unwrap(), blank);
         assert_eq!(serde_json::from_str::<Words>(blank).unwrap(), Words { at: None, bid: None });
+    }
+
+    #[test]
+    fn a_destination_has_a_to_and_an_at_column() {
+        assert_eq!(
+            Destination::parse("WX@ALLUS").unwrap().columns(),
+            Columns { to: "WX".into(), at: "ALLUS".into() }
+        );
+        assert_eq!(
+            Destination::parse("K1ABC").unwrap().columns(),
+            Columns { to: "K1ABC".into(), at: String::new() }
+        );
+        assert_eq!(
+            Destination::parse("SMTP:a@b").unwrap().columns(),
+            Columns { to: String::new(), at: "a@b".into() }
+        );
+    }
+
+    #[test]
+    fn a_word_reads_as_its_text() {
+        let to = Recipient::from("k1abc");
+        assert_eq!(&*to, "K1ABC");
+        assert!(to == *"K1ABC");
+        let from = Sender::from("w1aw");
+        assert_eq!(&*from, "W1AW");
+        assert!(from == *"W1AW");
+        let call = station::Callsign::new("N7LEM").unwrap();
+        assert_eq!(At::from(&call).as_str(), "N7LEM");
+    }
+
+    #[test]
+    fn every_selection_is_written_as_it_would_be_typed() {
+        let call = station::Id::try_from("W1AW").unwrap();
+        assert_eq!(Selection::All.to_string(), "[all]");
+        assert_eq!(Selection::New.to_string(), "[new]");
+        assert_eq!(Selection::From(Sender::from(&call)).to_string(), "[from W1AW]");
+        assert_eq!(Selection::To(Recipient::from(&call)).to_string(), "[to W1AW]");
+        assert_eq!(Selection::At(At::new("ALLUS").unwrap()).to_string(), "[at ALLUS]");
+        assert_eq!(Selection::Bulletins(None).to_string(), "[bulletins]");
+        assert_eq!(
+            Selection::Or(Box::new(Selection::New), Box::new(Selection::Mine)).to_string(),
+            "[or [new] [mine]]"
+        );
+        assert_eq!(Selection::Not(Box::new(Selection::New)).to_string(), "[not [new]]");
+        assert_eq!(Selection::Reversed(Box::new(Selection::All)).to_string(), "[reverse [all]]");
+        assert_eq!(
+            Selection::Listed(vec![crate::test_util::header(
+                1,
+                Type::Personal,
+                "W1AW",
+                "K1ABC",
+                "",
+                Timestamp::UNIX_EPOCH
+            )])
+            .to_string(),
+            "1"
+        );
+        assert_eq!(Selection::Listed(vec![]).to_string(), "");
     }
 }

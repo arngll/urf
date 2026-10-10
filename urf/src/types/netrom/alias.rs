@@ -228,4 +228,19 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn new_takes_one_to_six_bytes_linbpq_accepts() {
+        assert_eq!(Alias::new(""), None);
+        assert_eq!(Alias::new("LEMHUBS"), None);
+        assert_eq!(Alias::new("LEM~"), None);
+        assert_eq!(Alias::new("lem-1").map(Alias::bytes), Some(*b"LEM-1 "));
+    }
+
+    #[test]
+    fn six_wire_bytes_are_an_alias_uppercased_when_linbpq_accepts_them() {
+        assert_eq!(Alias::try_from(*b"lemhub").map(Alias::bytes), Ok(*b"LEMHUB"));
+        assert_eq!(Alias::try_from(*b"LEM\0  "), Err(InvalidAlias));
+        assert_eq!(Alias::try_from("CIP".to_string()).map(Alias::bytes), Ok(*b"CIP   "));
+    }
 }

@@ -144,9 +144,6 @@ impl Address {
         if let Some(bad) = input.chars().next() {
             return Err(Error::NotNumeric(bad));
         }
-        if digits.len() != DIGITS {
-            return Err(Error::Length(digits.len()));
-        }
         Self::parse_str(digits).map_err(|_| Error::Length(digits.len()))
     }
 
@@ -323,6 +320,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn an_address_is_made_of_its_dnic_and_national_number() {
+        let d = |n: u8| Digit::try_from(n).unwrap();
+        let address =
+            Address::from_parts([d(2), d(0), d(4), d(3)], [d(6), d(5), d(1), d(0), d(0), d(1)]);
+        assert_eq!(address.digits(), "2043651001");
+        assert_eq!(address.dnic_digits(), [d(2), d(0), d(4), d(3)]);
+    }
+
+    #[test]
+    fn an_address_is_read_from_its_text() {
+        assert_eq!(
+            Address::try_from("2043651001".to_string()).map(String::from),
+            Ok("2043651001".to_string())
+        );
+    }
+
+    #[test]
+    fn a_parse_error_is_its_own_inner_error() {
+        assert_eq!(
+            <ParseError as ParserError<&str>>::into_inner(ParseError::BadLength(3)),
+            Ok(ParseError::BadLength(3))
+        );
     }
 }
 

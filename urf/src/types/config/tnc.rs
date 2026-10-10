@@ -151,4 +151,12 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn an_address_is_read_from_its_text() {
+        assert_eq!(
+            Address::try_from("http://engine:1/".to_string()).unwrap().to_string(),
+            "http://engine:1"
+        );
+    }
 }

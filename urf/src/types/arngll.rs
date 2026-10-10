@@ -46,9 +46,6 @@ impl Address {
         if let Some(bad) = input.chars().next() {
             return Err(Error::BadChar(bad));
         }
-        if folded.len() > MAX_CHARS {
-            return Err(Error::TooLong(folded));
-        }
         HamAddr::try_from_callsign(&folded).map(Self).map_err(|_| Error::TooLong(folded))
     }
 
@@ -175,5 +172,13 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn an_address_is_its_arnce_encoding() {
+        assert_eq!(
+            Address::parse("n6drc").unwrap().ham_addr().as_bytes(),
+            [0x5C, 0xAC, 0x70, 0xF8]
+        );
     }
 }
