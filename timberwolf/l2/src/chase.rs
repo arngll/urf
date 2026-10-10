@@ -152,6 +152,23 @@ mod tests {
     }
 
     #[test]
+    fn corrects_three_bit_errors() {
+        let original = vec![0x55; 25];
+        let mut frame = make_frame_with_fcs(&original);
+        frame[1] ^= 0x20;
+        frame[10] ^= 0x01;
+        frame[26] ^= 0x80;
+
+        let mut soft = vec![1.0f32; frame.len() * 8];
+        soft[10] = 0.02;
+        soft[87] = 0.03;
+        soft[208] = 0.04;
+
+        let result = chase_correct(&mut frame, &soft);
+        assert_eq!(result.as_deref(), Some(&original[..]));
+    }
+
+    #[test]
     fn a_wrong_bit_with_a_nan_magnitude_is_the_first_flipped() {
         let original = vec![0xAA; 20];
         let mut frame = make_frame_with_fcs(&original);
