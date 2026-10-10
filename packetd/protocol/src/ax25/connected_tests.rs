@@ -11,8 +11,8 @@ use proptest::prelude::*;
 
 use super::frame::{Frame, Modulus, Seq, SupervisoryKind};
 use super::state::{
-    Answered, Busy, Connected, Disconnected, LinkContext, NegotiatedParams, RejectMode, Retry,
-    TimerRecovery, WindowSize,
+    Answered, Busy, Connected, Disconnected, IFrame, LinkContext, NegotiatedParams, RejectMode,
+    Retry, TimerRecovery, WindowSize,
 };
 use super::{Final, Pid, Poll};
 use crate::station;
@@ -160,7 +160,7 @@ fn apply_event(
                 Pid::NoLayer3,
                 Bytes::from_static(b"data"),
             );
-            let _ = conn.on_i_frame(ctx, &frame);
+            let _ = conn.on_i_frame(ctx, IFrame::of(&frame));
             peer.peer_vs = peer.peer_vs.next();
         }
         ProtocolEvent::PeerLosesFrame => {
@@ -644,7 +644,7 @@ fn apply_connected_event(
                 Pid::NoLayer3,
                 Bytes::from_static(b"data"),
             );
-            let _ = conn.on_i_frame(ctx, &frame);
+            let _ = conn.on_i_frame(ctx, IFrame::of(&frame));
             peer.peer_vs = peer.peer_vs.next();
         }
         LifecycleEvent::PeerLosesFrame => {
@@ -935,7 +935,7 @@ proptest! {
                 Seq::zero(modulus), nr_seq,
                 Poll::NoPoll, Pid::NoLayer3, Bytes::from_static(b"data"),
             );
-            let _ = conn.on_i_frame(&ctx, &frame);
+            let _ = conn.on_i_frame(&ctx, IFrame::of(&frame));
 
             // V(A) must advance to the piggybacked N(R).
             assert_eq!(
