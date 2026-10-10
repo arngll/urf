@@ -1,9 +1,5 @@
 {
   "protocol": [
-    "seq::proofs::advancing_is_modular_addition",
-    "seq::proofs::distance_is_what_advancing_undoes",
-    "seq::proofs::the_window_is_the_numbers_from_va_to_vs_mod128",
-    "seq::proofs::the_window_is_the_numbers_from_va_to_vs_mod8",
     "station::proofs::a_subfield_that_decodes_encodes_back_to_its_canonical_bytes"
   ],
   "twl2": [

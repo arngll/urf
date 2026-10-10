@@ -439,8 +439,5 @@ impl<M: Modulo, T> ReceiveWindow<M, T> {
     }
 }
 
-#[cfg(kani)]
-mod proofs;
-
 #[cfg(test)]
 mod tests;

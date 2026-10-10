@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use crate::ax25::frame::Modulus;
 
 impl<M: Modulo, T> Unacknowledged<M, T> {
     /// Start counting from `seq`, for a test that wants the wrap.
@@ -132,6 +133,86 @@ fn a_window_of_one_wraps_the_whole_space_one_piece_at_a_time() {
         assert_eq!(window.send(99), Err(99));
         assert_eq!(window.acknowledge(ns.next()), Ok(1));
     }
+}
+
+fn every<M: Modulo>(modulus: M) -> impl Iterator<Item = Seq<M>> {
+    (0..modulus.count()).map(move |value| Seq::new(value as u8, modulus).unwrap())
+}
+
+/// Advancing stays in the space, is addition modulo its size, and
+/// never panics.
+fn advancing<M: Modulo>(modulus: M) {
+    for seq in every(modulus) {
+        for n in 0..=u8::MAX {
+            assert_eq!(
+                u16::from(seq.advance(n).value),
+                (u16::from(seq.value) + u16::from(n)) % modulus.count(),
+                "{seq:?} + {n}"
+            );
+        }
+    }
+}
+
+/// The distance from `a` to `b` is less than the space and is what
+/// advancing `a` by takes it to `b`.
+fn distance<M: Modulo>(modulus: M) {
+    for a in every(modulus) {
+        for b in every(modulus) {
+            let d = b.distance_from(a);
+            assert!(u16::from(d) < modulus.count(), "{b:?} - {a:?} = {d}");
+            assert_eq!(a.advance(d), b, "{b:?} - {a:?} = {d}");
+        }
+    }
+}
+
+/// `n` lies in `[va, vs]` exactly when stepping from `va` one at a
+/// time reaches it no later than `vs`.
+fn in_window<M: Modulo>(modulus: M) {
+    for va in every(modulus) {
+        let mut reached = vec![false; usize::from(modulus.count())];
+        let mut vs = va;
+        loop {
+            reached[usize::from(vs.value)] = true;
+            for n in every(modulus) {
+                assert_eq!(
+                    n.in_window(va, vs),
+                    reached[usize::from(n.value)],
+                    "{n:?} in [{va:?}, {vs:?}]"
+                );
+            }
+            vs = vs.next();
+            if vs == va {
+                break;
+            }
+        }
+    }
+}
+
+#[test]
+fn advancing_is_modular_addition() {
+    advancing(Mod8);
+    advancing(Modulus::Mod8);
+    advancing(Modulus::Mod128);
+    advancing(Mod256);
+}
+
+#[test]
+fn distance_is_what_advancing_undoes() {
+    distance(Mod8);
+    distance(Modulus::Mod8);
+    distance(Modulus::Mod128);
+    distance(Mod256);
+}
+
+#[test]
+fn the_window_is_the_numbers_from_va_to_vs_mod8() {
+    in_window(Mod8);
+    in_window(Modulus::Mod8);
+}
+
+#[test]
+fn the_window_is_the_numbers_from_va_to_vs_mod128() {
+    in_window(Modulus::Mod128);
 }
 
 mod theorems {
