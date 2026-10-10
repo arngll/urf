@@ -151,9 +151,7 @@ impl Ieee802154Decoder {
         let total = usize::from(self.total_len);
         let payload_len = total - FCS_LEN;
         let payload = &buf[..payload_len];
-        let fcs_hi = buf[payload_len];
-        let fcs_lo = buf[payload_len + 1];
-        let wire_fcs = u16::from(fcs_hi) << 8 | u16::from(fcs_lo);
+        let wire_fcs = u16::from_be_bytes([buf[payload_len], buf[payload_len + 1]]);
 
         let computed_fcs = crc16_ccitt_false(payload);
 
