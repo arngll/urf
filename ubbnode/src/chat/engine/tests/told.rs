@@ -271,3 +271,25 @@ async fn a_web_poster_is_told_to_have_left_no_sooner_than_three_seconds_after_it
         vec![framed(protocol::frame_leave(&id("N7LEM"), &id("K9WEB"), "K9WEB", "")), keepalive]
     );
 }
+
+#[test]
+fn a_close_still_fits_when_told_changes_have_filled_the_channel_to_its_reserve() {
+    let (mut engine, filler, mut rx) = linked_through(5);
+    for _ in 0..2 {
+        filler.try_send(Outbound::Linked).unwrap();
+    }
+    let (tx, _local) = mpsc::channel(64);
+    engine.user_login(&id("K2NEW"), "Ned", "ME", tx).unwrap();
+
+    heard(&mut engine, 0, protocol::frame_node_link(&id("VK2DOT"), &id("N7LEM"), None, ""));
+
+    assert_eq!(
+        drain(&mut rx),
+        vec![
+            Outbound::Linked,
+            Outbound::Linked,
+            line("Link closed: N7LEM is this node, heard of through VK2DOT."),
+            Outbound::Close(Ending::Looped),
+        ]
+    );
+}
