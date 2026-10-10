@@ -32,6 +32,15 @@ impl IFrame {
     }
 }
 
+impl SFrame {
+    pub(crate) fn of(frame: &Frame) -> Self {
+        let ControlField::S { kind, nr, .. } = frame.control else {
+            panic!("not an S-frame");
+        };
+        Self::new(frame, kind, nr)
+    }
+}
+
 /// The link an asking state's answer brought up.
 fn up<M: Asked>(reply: Reply<M>) -> (Connected, WindowEffects) {
     let Reply::Up(connected, effects) = reply else {
@@ -107,7 +116,7 @@ fn a_poll_is_answered_at_once_with_rr_final_at_vr() {
     let _ = conn.take_rx_data(&ctx).expect("a");
     assert!(conn.conditions.ack_pending);
 
-    let _effects = conn.on_s_frame(&ctx, &poll(&ctx, 0));
+    let _effects = conn.on_s_frame(&ctx, SFrame::of(&poll(&ctx, 0)));
     assert_eq!(
         conn.take_frames(),
         vec![final_response(&ctx, SupervisoryKind::Rr, 1)]
@@ -126,7 +135,7 @@ fn a_poll_while_our_receiver_is_busy_is_answered_with_rnr_final() {
     let mut conn = default_connected();
     conn.flow.insert(Busy::RX);
 
-    let _effects = conn.on_s_frame(&ctx, &poll(&ctx, 0));
+    let _effects = conn.on_s_frame(&ctx, SFrame::of(&poll(&ctx, 0)));
     assert_eq!(
         conn.take_frames(),
         vec![final_response(&ctx, SupervisoryKind::Rnr, 0)]
@@ -144,8 +153,6 @@ fn an_i_frame_with_p_set_is_answered_at_once() {
         poll: Poll::Poll,
     };
 
-    let effects = conn.on_s_frame(&ctx, &frame);
-    assert_eq!(effects, WindowEffects::NONE, "an I-frame is not an S-frame");
     let _effects = conn.on_i_frame(&ctx, IFrame::of(&frame));
     // The frame is ours, whether or not the session has taken it,
     // so V(R) is 1 and the answer says so.
@@ -1584,7 +1591,10 @@ fn connected_rr_drains_pending() {
     assert_eq!(conn.windows.tx.outstanding() as usize, 3);
 
     // RR N(R)=2 — acks frames 0 and 1, frame 2 still pending.
-    let _ = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
+    let _ = conn.on_s_frame(
+        &ctx,
+        SFrame::of(&inbound_s_frame(SupervisoryKind::Rr, 2, false)),
+    );
     assert_eq!(conn.va().value(), 2);
     assert_eq!(conn.windows.tx.outstanding() as usize, 1);
     assert_eq!(&conn.windows.tx.pending_data(0).unwrap()[..], b"c");
@@ -1606,7 +1616,10 @@ fn pending_ns_derived_from_position() {
     assert_eq!(conn.windows.tx.outstanding() as usize, 4);
 
     // Ack first 2: V(A) advances to 2.
-    let _ = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
+    let _ = conn.on_s_frame(
+        &ctx,
+        SFrame::of(&inbound_s_frame(SupervisoryKind::Rr, 2, false)),
+    );
     assert_eq!(conn.va().value(), 2);
     assert_eq!(conn.windows.tx.outstanding() as usize, 2);
 
@@ -1848,7 +1861,7 @@ fn the_peers_rej_leaves_our_reject_exception_standing() {
         Seq::zero(Modulus::Mod8),
         Final::NotFinal,
     );
-    let _ = conn.on_s_frame(&ctx, &peers_rej);
+    let _ = conn.on_s_frame(&ctx, SFrame::of(&peers_rej));
     assert!(conn.conditions.reject_exception);
 
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(2, 0, b"c")));
@@ -2359,7 +2372,10 @@ fn connected_rr_advances_va() {
     assert_eq!(conn.vs().value(), 3);
 
     // RR N(R)=2 → V(A) advances to 2.
-    let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
+    let effects = conn.on_s_frame(
+        &ctx,
+        SFrame::of(&inbound_s_frame(SupervisoryKind::Rr, 2, false)),
+    );
     assert_eq!(conn.va().value(), 2);
 
     // Frame 2 is still outstanding: T1 starts over on it (SDL C4.7).
@@ -2376,7 +2392,10 @@ fn connected_rr_all_acked_stops_t1() {
     let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"b"));
 
     // RR N(R)=2 → all acked, T1 stopped and T3 started.
-    let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
+    let effects = conn.on_s_frame(
+        &ctx,
+        SFrame::of(&inbound_s_frame(SupervisoryKind::Rr, 2, false)),
+    );
     assert_eq!(conn.va().value(), 2);
     assert_eq!(effects.timers, all_acknowledged(&ctx));
 }
@@ -2387,7 +2406,10 @@ fn connected_rnr_sets_tx_busy() {
     let mut conn = default_connected();
 
     let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"a"));
-    let _ = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rnr, 1, false));
+    let _ = conn.on_s_frame(
+        &ctx,
+        SFrame::of(&inbound_s_frame(SupervisoryKind::Rnr, 1, false)),
+    );
 
     assert!(conn.flow.contains(Busy::TX));
     // Can't send while peer is busy.
@@ -2442,7 +2464,10 @@ fn an_i_frame_that_acknowledges_some_starts_t1_over() {
 fn an_rr_that_acknowledges_some_starts_t1_over() {
     let ctx = test_ctx();
     let mut conn = sent(&ctx, 2);
-    let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 1, false));
+    let effects = conn.on_s_frame(
+        &ctx,
+        SFrame::of(&inbound_s_frame(SupervisoryKind::Rr, 1, false)),
+    );
     assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()));
 }
 
@@ -2450,7 +2475,10 @@ fn an_rr_that_acknowledges_some_starts_t1_over() {
 fn an_rr_that_acknowledges_everything_stops_t1_and_starts_t3() {
     let ctx = test_ctx();
     let mut conn = sent(&ctx, 2);
-    let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
+    let effects = conn.on_s_frame(
+        &ctx,
+        SFrame::of(&inbound_s_frame(SupervisoryKind::Rr, 2, false)),
+    );
     assert_eq!(effects.timers, all_acknowledged(&ctx));
 }
 
@@ -2458,7 +2486,10 @@ fn an_rr_that_acknowledges_everything_stops_t1_and_starts_t3() {
 fn a_rej_sends_again_with_t1_started_over_and_t3_stopped() {
     let ctx = test_ctx();
     let mut conn = sent(&ctx, 2);
-    let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rej, 1, false));
+    let effects = conn.on_s_frame(
+        &ctx,
+        SFrame::of(&inbound_s_frame(SupervisoryKind::Rej, 1, false)),
+    );
     assert_eq!(
         effects.timers,
         Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3)
@@ -2515,7 +2546,10 @@ fn connected_s_frame_invalid_nr_is_error_j() {
     let ctx = test_ctx();
     let mut conn = default_connected();
 
-    let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 5, false));
+    let effects = conn.on_s_frame(
+        &ctx,
+        SFrame::of(&inbound_s_frame(SupervisoryKind::Rr, 5, false)),
+    );
 
     assert_eq!(
         effects.indications,
@@ -2597,7 +2631,10 @@ fn connected_rej_retransmits() {
     let _ = conn.take_frames();
 
     // REJ N(R)=1 → acks frame 0, retransmit from 1.
-    let _effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rej, 1, false));
+    let _effects = conn.on_s_frame(
+        &ctx,
+        SFrame::of(&inbound_s_frame(SupervisoryKind::Rej, 1, false)),
+    );
     assert_eq!(conn.va().value(), 1);
 
     // Should retransmit frames 1 and 2 (now in the tx_window).
@@ -2628,10 +2665,16 @@ fn a_peer_that_rejects_every_burst_is_answered_at_once_only_n2_times() {
     }
     let _ = conn.take_frames();
     for _ in 0..ctx.params.max_retries {
-        let _ = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rej, 0, false));
+        let _ = conn.on_s_frame(
+            &ctx,
+            SFrame::of(&inbound_s_frame(SupervisoryKind::Rej, 0, false)),
+        );
         assert_eq!(conn.take_frames().len(), 3, "sent again at once");
     }
-    let _ = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rej, 0, false));
+    let _ = conn.on_s_frame(
+        &ctx,
+        SFrame::of(&inbound_s_frame(SupervisoryKind::Rej, 0, false)),
+    );
     assert_eq!(
         conn.take_frames().len(),
         0,
@@ -2639,7 +2682,10 @@ fn a_peer_that_rejects_every_burst_is_answered_at_once_only_n2_times() {
     );
     // A frame that got through resets the count: the rest go at
     // once again.
-    let _ = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rej, 1, false));
+    let _ = conn.on_s_frame(
+        &ctx,
+        SFrame::of(&inbound_s_frame(SupervisoryKind::Rej, 1, false)),
+    );
     assert_eq!(conn.take_frames().len(), 2);
 }
 
@@ -2669,7 +2715,10 @@ fn connected_srej_retransmits_one() {
     let _ = conn.take_frames();
 
     // SREJ N(R)=1 → retransmit only frame 1.
-    let _effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Srej, 1, false));
+    let _effects = conn.on_s_frame(
+        &ctx,
+        SFrame::of(&inbound_s_frame(SupervisoryKind::Srej, 1, false)),
+    );
 
     // Verify it's the right frame.
     let frame = one_frame(&mut conn);
@@ -2850,7 +2899,7 @@ fn frames_that_do_not_end_recovery_leave_the_retry_count() {
     let ctx = test_ctx();
     let mut tr = recovering_with_three_out(&ctx, 2);
 
-    let _ = tr.on_s_frame(&ctx, &rr_response(&ctx, 1));
+    let _ = tr.on_s_frame(&ctx, SFrame::of(&rr_response(&ctx, 1)));
     let _ = tr.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(0, 2, b"a")));
     assert_eq!(tr.inner.va().value(), 2);
     assert_eq!(tr.inner.conditions.retry_count, 2);
@@ -3150,14 +3199,14 @@ fn an_rr_that_clears_a_final_rnr_in_recovery_sends_the_rest_again_from_va() {
     let mut tr = busy_after_final_rnr(&ctx);
     assert_eq!(tr.inner.take_frames(), vec![]);
 
-    let effects = tr.on_s_frame(&ctx, &peers_s(&ctx, SupervisoryKind::Rr, 1));
+    let effects = tr.on_s_frame(&ctx, SFrame::of(&peers_s(&ctx, SupervisoryKind::Rr, 1)));
     assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()));
     assert_eq!(
         sent_again(&tr.inner.take_frames()),
         vec![(1, &b"two"[..]), (2, &b"three"[..])]
     );
 
-    let _ = tr.on_s_frame(&ctx, &peers_s(&ctx, SupervisoryKind::Rr, 1));
+    let _ = tr.on_s_frame(&ctx, SFrame::of(&peers_s(&ctx, SupervisoryKind::Rr, 1)));
     assert_eq!(tr.inner.take_frames(), vec![]);
 }
 
@@ -3165,7 +3214,7 @@ fn an_rr_that_clears_a_final_rnr_in_recovery_sends_the_rest_again_from_va() {
 fn a_poll_that_clears_a_final_rnr_in_recovery_is_answered_before_the_rest_goes_again() {
     let ctx = test_ctx();
     let mut tr = busy_after_final_rnr(&ctx);
-    let _ = tr.on_s_frame(&ctx, &poll(&ctx, 1));
+    let _ = tr.on_s_frame(&ctx, SFrame::of(&poll(&ctx, 1)));
     let frames = tr.inner.take_frames();
     assert_eq!(frames[0], final_response(&ctx, SupervisoryKind::Rr, 0));
     assert_eq!(
@@ -3179,7 +3228,7 @@ fn a_poll_that_clears_a_final_rnr_in_recovery_is_answered_before_the_rest_goes_a
 fn an_rr_that_clears_a_final_rnr_and_acknowledges_everything_sends_nothing_again() {
     let ctx = test_ctx();
     let mut tr = busy_after_final_rnr(&ctx);
-    let effects = tr.on_s_frame(&ctx, &peers_s(&ctx, SupervisoryKind::Rr, 3));
+    let effects = tr.on_s_frame(&ctx, SFrame::of(&peers_s(&ctx, SupervisoryKind::Rr, 3)));
     assert_eq!(effects.timers, Timers::NONE);
     assert_eq!(tr.inner.take_frames(), vec![]);
     assert_eq!((tr.inner.va().value(), tr.inner.vs().value()), (3, 3));
@@ -3189,7 +3238,7 @@ fn an_rr_that_clears_a_final_rnr_and_acknowledges_everything_sends_nothing_again
 fn a_rej_that_clears_a_final_rnr_in_recovery_sends_the_rest_once() {
     let ctx = test_ctx();
     let mut tr = busy_after_final_rnr(&ctx);
-    let _ = tr.on_s_frame(&ctx, &peers_s(&ctx, SupervisoryKind::Rej, 1));
+    let _ = tr.on_s_frame(&ctx, SFrame::of(&peers_s(&ctx, SupervisoryKind::Rej, 1)));
     assert_eq!(
         sent_again(&tr.inner.take_frames()),
         vec![(1, &b"two"[..]), (2, &b"three"[..])]
@@ -3200,8 +3249,8 @@ fn a_rej_that_clears_a_final_rnr_in_recovery_sends_the_rest_once() {
 fn an_rr_that_clears_an_rnr_without_f_in_recovery_sends_nothing_again() {
     let ctx = test_ctx();
     let mut tr = recovering_with_three_out(&ctx, 1);
-    let _ = tr.on_s_frame(&ctx, &peers_s(&ctx, SupervisoryKind::Rnr, 1));
-    let _ = tr.on_s_frame(&ctx, &peers_s(&ctx, SupervisoryKind::Rr, 1));
+    let _ = tr.on_s_frame(&ctx, SFrame::of(&peers_s(&ctx, SupervisoryKind::Rnr, 1)));
+    let _ = tr.on_s_frame(&ctx, SFrame::of(&peers_s(&ctx, SupervisoryKind::Rr, 1)));
     assert_eq!(tr.inner.take_frames(), vec![]);
 }
 
@@ -3209,8 +3258,8 @@ fn an_rr_that_clears_an_rnr_without_f_in_recovery_sends_nothing_again() {
 fn an_rr_that_clears_a_busy_peer_in_connected_sends_nothing_again() {
     let ctx = test_ctx();
     let TimerRecovery { mut inner, .. } = recovering_with_three_out(&ctx, 0);
-    let _ = inner.on_s_frame(&ctx, &peers_s(&ctx, SupervisoryKind::Rnr, 1));
-    let _ = inner.on_s_frame(&ctx, &peers_s(&ctx, SupervisoryKind::Rr, 1));
+    let _ = inner.on_s_frame(&ctx, SFrame::of(&peers_s(&ctx, SupervisoryKind::Rnr, 1)));
+    let _ = inner.on_s_frame(&ctx, SFrame::of(&peers_s(&ctx, SupervisoryKind::Rr, 1)));
     assert_eq!(inner.take_frames(), vec![]);
 }
 
@@ -3994,7 +4043,10 @@ fn an_srej_sends_its_frame_again_and_measures_nothing() {
         .expect("room to send");
     let _ = conn.take_frames();
 
-    let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Srej, 0, false));
+    let effects = conn.on_s_frame(
+        &ctx,
+        SFrame::of(&inbound_s_frame(SupervisoryKind::Srej, 0, false)),
+    );
     assert_eq!(
         effects,
         WindowEffects {

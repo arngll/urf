@@ -12,7 +12,7 @@ use proptest::prelude::*;
 use super::frame::{Frame, Modulus, Seq, SupervisoryKind};
 use super::state::{
     Answered, Busy, Connected, Disconnected, IFrame, LinkContext, NegotiatedParams, RejectMode,
-    Retry, TimerRecovery, WindowSize,
+    Retry, SFrame, TimerRecovery, WindowSize,
 };
 use super::{Final, Pid, Poll};
 use crate::station;
@@ -132,7 +132,7 @@ fn apply_event(
                 nr_seq,
                 Final::NotFinal,
             );
-            let _ = conn.on_s_frame(ctx, &frame);
+            let _ = conn.on_s_frame(ctx, SFrame::of(&frame));
         }
         ProtocolEvent::PeerRnr(nr) => {
             let Some(nr_seq) = Seq::new(*nr, modulus) else {
@@ -148,7 +148,7 @@ fn apply_event(
                 nr_seq,
                 Final::NotFinal,
             );
-            let _ = conn.on_s_frame(ctx, &frame);
+            let _ = conn.on_s_frame(ctx, SFrame::of(&frame));
         }
         ProtocolEvent::PeerIFrame => {
             let frame = Frame::command_i(
@@ -297,7 +297,7 @@ proptest! {
                 test_id("NJ7P"), test_id("N7LEM"),
                 SupervisoryKind::Rr, nr, Final::NotFinal,
             );
-            let _ = conn.on_s_frame(&ctx, &frame);
+            let _ = conn.on_s_frame(&ctx, SFrame::of(&frame));
         }
 
         check_all_invariants(&conn, &ctx);
@@ -345,7 +345,7 @@ proptest! {
             test_id("NJ7P"), test_id("N7LEM"),
             SupervisoryKind::Rnr, conn.va(), Final::NotFinal,
         );
-        let _ = conn.on_s_frame(&ctx, &rnr);
+        let _ = conn.on_s_frame(&ctx, SFrame::of(&rnr));
         check_all_invariants(&conn, &ctx);
         assert!(conn.flow.contains(Busy::TX), "RNR should set TxBusy");
 
@@ -360,7 +360,7 @@ proptest! {
             test_id("NJ7P"), test_id("N7LEM"),
             SupervisoryKind::Rr, conn.va(), Final::NotFinal,
         );
-        let _ = conn.on_s_frame(&ctx, &rr);
+        let _ = conn.on_s_frame(&ctx, SFrame::of(&rr));
         check_all_invariants(&conn, &ctx);
         assert!(!conn.flow.contains(Busy::TX), "RR should clear TxBusy");
     }
@@ -390,7 +390,7 @@ proptest! {
             test_id("NJ7P"), test_id("N7LEM"),
             SupervisoryKind::Rnr, conn.va(), Final::NotFinal,
         );
-        let _ = conn.on_s_frame(&ctx, &rnr);
+        let _ = conn.on_s_frame(&ctx, SFrame::of(&rnr));
         check_all_invariants(&conn, &ctx);
         assert!(conn.flow.contains(Busy::RX), "should still be rx-busy");
         assert!(conn.flow.contains(Busy::TX), "should be tx-busy after RNR");
@@ -632,7 +632,7 @@ fn apply_connected_event(
                 nr_seq,
                 Final::NotFinal,
             );
-            let _ = conn.on_s_frame(ctx, &frame);
+            let _ = conn.on_s_frame(ctx, SFrame::of(&frame));
         }
         LifecycleEvent::PeerIFrame => {
             let frame = Frame::command_i(
