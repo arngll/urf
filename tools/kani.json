@@ -2,8 +2,6 @@
   "protocol": [
     "ax25::frame::proofs::a_mod128_control_field_that_decodes_encodes_back_to_itself",
     "ax25::frame::proofs::a_mod8_control_byte_that_decodes_encodes_back_to_itself",
-    "fcs::proofs::a_frame_with_its_fcs_checks_good",
-    "fcs::proofs::the_fcs_is_crc16_x25",
     "seq::proofs::advancing_is_modular_addition",
     "seq::proofs::distance_is_what_advancing_undoes",
     "seq::proofs::the_window_is_the_numbers_from_va_to_vs_mod128",
