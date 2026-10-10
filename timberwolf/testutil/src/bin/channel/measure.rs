@@ -106,14 +106,14 @@ fn frames() -> Vec<Vec<u8>> {
             frame.extend(payload);
             frame
         })
-        .chain([0x21, 0x41].map(|control| {
-            [
-                b"\x82\xa0\xa4\xa6\x40\x40\xe0\x9c\x60\x86\x82\x98\x98\x61".as_slice(),
-                &[control],
-            ]
-            .concat()
-        }))
+        .chain([0x21, 0x41].map(receive_ready))
         .collect()
+}
+
+fn receive_ready(control: u8) -> Vec<u8> {
+    let mut frame = b"\x82\xa0\xa4\xa6\x40\x40\xe0\x9c\x60\x86\x82\x98\x98\x61".to_vec();
+    frame.push(control);
+    frame
 }
 
 fn hex(bytes: &[u8]) -> String {
