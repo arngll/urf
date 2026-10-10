@@ -189,3 +189,56 @@ fn a_neighbor_heard_of_on_an_earlier_link_is_kept_there_with_the_users_joined_af
     assert!(!engine.nodes.contains_key(&id("VK2RZA")));
     assert!(engine.may_dial(LinkId(1)));
 }
+
+fn linked_through(capacity: usize) -> (Engine, mpsc::Sender<Outbound>, mpsc::Receiver<Outbound>) {
+    let mut engine = Engine::new(test_config_with_link());
+    let (tx, mut rx) = mpsc::channel(capacity);
+    engine.link_connected(LinkId(0), tx.clone());
+    engine.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
+    drain(&mut rx);
+    (engine, tx, rx)
+}
+
+#[test]
+fn a_join_that_does_not_fit_in_the_link_s_channel_is_not_recorded_as_told() {
+    let (mut engine, filler, mut rx) = linked_through(4);
+    for _ in 0..3 {
+        filler.try_send(Outbound::Linked).unwrap();
+    }
+    let (tx, _local) = mpsc::channel(64);
+
+    engine.user_login(&id("K2NEW"), "Ned", "ME", tx).unwrap();
+
+    assert_eq!(engine.links[0].told, Told::default());
+    assert_eq!(drain(&mut rx), vec![Outbound::Linked, Outbound::Linked, Outbound::Linked]);
+}
+
+#[test]
+fn a_join_that_did_not_fit_is_sent_on_the_next_tick_once_there_is_room() {
+    let (mut engine, filler, mut rx) = linked_through(4);
+    for _ in 0..3 {
+        filler.try_send(Outbound::Linked).unwrap();
+    }
+    let (tx, _local) = mpsc::channel(64);
+    engine.user_login(&id("K2NEW"), "Ned", "ME", tx).unwrap();
+    drain(&mut rx);
+
+    engine.timer_tick();
+
+    assert_eq!(
+        drain(&mut rx),
+        vec![
+            framed(protocol::frame_join(&id("N7LEM"), &id("K2NEW"), "Ned", "ME")),
+            framed(protocol::frame_topic(&id("N7LEM"), &id("K2NEW"), "General")),
+            framed(protocol::frame_keepalive(
+                &id("N7LEM"),
+                &id("VK2DOT"),
+                &format!("unode-{}", env!("CARGO_PKG_VERSION"))
+            )),
+        ]
+    );
+    assert_eq!(
+        engine.links[0].told.users.keys().copied().collect::<Vec<_>>(),
+        vec![at("K2NEW", "N7LEM")]
+    );
+}

@@ -1373,6 +1373,37 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_frame_sent_for_a_circuit_that_ended_is_not_sent_on_the_next() {
+        let (connector, mut accept_rx) = test_connector();
+        let (cmd_tx, mut told) = dials_allowed();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let force = Arc::new(Notify::new());
+        tokio::spawn(link_task(connector, cmd_tx, &cancel, &force).run());
+        let (_, first) = accept_rx.recv().await.unwrap();
+        let Some(Command::LinkTaskUp { outbound: ended, .. }) = told.recv().await else {
+            panic!("the task says the first circuit is up");
+        };
+        first.disconnect();
+        let Some(Command::LinkDisconnected { .. }) = told.recv().await else {
+            panic!("the task says the first circuit ended");
+        };
+
+        let _ = ended.try_send(test_link_msg("stale"));
+        tokio::time::advance(std::time::Duration::from_secs(6)).await;
+        let (_, mut next) = accept_rx.recv().await.unwrap();
+        let Some(Command::LinkTaskUp { outbound, .. }) = told.recv().await else {
+            panic!("the task says the next circuit is up");
+        };
+        outbound.send(test_link_msg("fresh")).await.unwrap();
+
+        assert_eq!(
+            next.recv().await,
+            Ok(Received::Data(Bytes::from_static(b"\x01DW1AW VK2DOT fresh\r")))
+        );
+        cancel.cancel();
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_link_that_connects_and_dies_before_it_links_waits_longer_each_time_by_a_seeded_amount()
      {
         let (connector, mut accept_rx) = test_connector();
