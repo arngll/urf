@@ -50,6 +50,25 @@ every wrong frame was a real transmission miscorrected. The outer codes
 (Viterbi K=7, LDPC) made the refusal irrelevant. Only the trailing CRC
 removes these frames.
 
+A miscorrected header can also count a few bytes more than were sent.
+The RS code is cyclic, so a shortened codeword read k bytes longer,
+with the k bytes that follow it, is a cyclic shift of a codeword in k
+symbols, which the payload's 16 parity bytes correct for k up to 8:
+the payload decodes as the packet sent plus k bytes, under the
+miscorrected header's addresses.  On the O-QPSK channel at -6 dB two
+quadrant hypotheses whose headers differed in one bit decoded, one the
+packet sent and the other a header miscorrected to a count of 49 for
+48, whose payload was the sent packet and one byte more
+(timberwolf-z1r.121).  The shifted codeword ends in the zero that
+shortening placed before it, so the decode always sets the block's last
+byte to zero; without the trailing CRC the decoder refuses a payload
+block whose decode changed its last byte to zero.  A codeword whose
+last byte is zero is itself a shift of a shorter codeword, so the block
+cannot tell a shift from a block sent with a zero last byte and damaged
+there; such a block, one sent block in 256 with that byte damaged, is
+lost.  A shift whose added bytes end in zero needs no correction there and is
+not refused.  With the CRC the confirmation decides, as before.
+
 Type 0 encapsulates the entire packet in the payload. Its byte count must
 be nonzero. Without the trailing CRC its address/control fields must also
 be zero; with it they go unchecked, as in il2p-test, which reads only the

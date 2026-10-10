@@ -381,11 +381,29 @@ fn flipped(wire: &[u8], positions: &[usize], subset: u32) -> Vec<u8> {
 /// RS-correct one shortened block and descramble its data into `data`,
 /// returning the symbols corrected.
 fn correct(rs: &RsCodec, block: &[u8], data: &mut [u8]) -> Option<usize> {
+    let (corrections, codeword) = corrected(rs, block)?;
+    descramble_block(&codeword[..data.len()], data);
+    Some(corrections)
+}
+
+fn corrected(rs: &RsCodec, block: &[u8]) -> Option<(usize, Vec<u8>)> {
     let mut codeword = [0u8; 255];
     let pad = codeword.len() - block.len();
     codeword[pad..].copy_from_slice(block);
     let corrections = rs.decode(&mut codeword, 0..pad).ok()?;
-    descramble_block(&codeword[pad..pad + data.len()], data);
+    Some((corrections, codeword[pad..].to_vec()))
+}
+
+fn zeroes_last_byte(received: &[u8], codeword: &[u8]) -> bool {
+    codeword.last() == Some(&0) && received.last() != Some(&0)
+}
+
+fn correct_payload(rs: &RsCodec, block: &[u8], data: &mut [u8], crc: TrailingCrc) -> Option<usize> {
+    let (corrections, codeword) = corrected(rs, block)?;
+    if crc == TrailingCrc::Absent && zeroes_last_byte(block, &codeword) {
+        return None;
+    }
+    descramble_block(&codeword[..data.len()], data);
     Some(corrections)
 }
 
@@ -395,6 +413,7 @@ fn reassemble(
     layout: BlockLayout,
     wire: &[u8],
     header_rs_corrections: usize,
+    crc: TrailingCrc,
 ) -> Result<Il2pFrame, Il2pError> {
     let rs = RsCodec::new(PAYLOAD_NROOTS, 0, 1);
     let mut packet = header.prefix();
@@ -405,7 +424,7 @@ fn reassemble(
         blocks = rest;
         let start = packet.len();
         packet.resize(start + size, 0);
-        rs_corrections += correct(&rs, encoded, &mut packet[start..])
+        rs_corrections += correct_payload(&rs, encoded, &mut packet[start..], crc)
             .ok_or(Il2pError::PayloadRsFailed { block })?;
     }
     Ok(Il2pFrame {
@@ -540,7 +559,7 @@ impl Candidate {
                 header_rs_corrections,
             } => Ok(finish(
                 self.inverted,
-                reassemble(header, layout, &wire, header_rs_corrections)?,
+                reassemble(header, layout, &wire, header_rs_corrections, crc)?,
                 crc,
                 next,
             )),
@@ -703,6 +722,58 @@ mod tests {
             let mut scrambled = vec![0; wire.len()];
             scramble_block(&block, &mut scrambled);
             prop_assert_eq!(scrambled, wire);
+        }
+    }
+
+    fn payload_block(data: &[u8]) -> Vec<u8> {
+        let mut block = vec![0u8; data.len()];
+        scramble_block(data, &mut block);
+        let mut input = vec![0u8; 255 - PAYLOAD_NROOTS];
+        let pad = input.len() - data.len();
+        input[pad..].copy_from_slice(&block);
+        block.extend(RsCodec::new(PAYLOAD_NROOTS, 0, 1).encode(&input));
+        block
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn without_the_crc_a_payload_block_read_up_to_8_bytes_longer_is_refused(
+            data in prop::collection::vec(any::<u8>(), 1..MAX_BLOCK_DATA - 8),
+            extra in prop::collection::vec(any::<u8>(), 0..8),
+            last in 1..=u8::MAX,
+        ) {
+            let rs = RsCodec::new(PAYLOAD_NROOTS, 0, 1);
+            let mut block = payload_block(&data);
+            block.extend(&extra);
+            block.push(last);
+            let mut longer = vec![0; data.len() + extra.len() + 1];
+            prop_assert_eq!(
+                correct_payload(&rs, &block, &mut longer, TrailingCrc::Absent),
+                None
+            );
+        }
+
+        #[test]
+        fn a_payload_block_damaged_in_its_last_byte_is_corrected_unless_sent_zero_without_the_crc(
+            data in prop::collection::vec(any::<u8>(), 1..MAX_BLOCK_DATA),
+            error in 1..=u8::MAX,
+        ) {
+            let rs = RsCodec::new(PAYLOAD_NROOTS, 0, 1);
+            let mut block = payload_block(&data);
+            let sent_zero = block.last() == Some(&0);
+            *block.last_mut().unwrap() ^= error;
+            for crc in [TrailingCrc::Absent, TrailingCrc::Present] {
+                let mut decoded = vec![0; data.len()];
+                let corrections = correct_payload(&rs, &block, &mut decoded, crc);
+                if sent_zero && crc == TrailingCrc::Absent {
+                    prop_assert_eq!(corrections, None);
+                } else {
+                    prop_assert_eq!(corrections, Some(1));
+                    prop_assert_eq!(&decoded, &data);
+                }
+            }
         }
     }
 
