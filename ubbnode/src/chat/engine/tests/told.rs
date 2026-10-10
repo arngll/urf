@@ -82,7 +82,7 @@ fn a_lost_link_unlinks_a_node_on_the_link_it_is_now_heard_on_only() {
     );
     assert_eq!(drain(&mut local), vec!["*** G4ABC has left (link lost)\n".to_string()]);
     assert_eq!(
-        engine.users.keys().cloned().collect::<Vec<_>>(),
+        engine.users.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
         vec![at("K1LOC", "N7LEM"), at("K2BBB", "VK2RZA"), at("W1AW", "VK2DOT")]
     );
     assert_eq!(engine.nodes.keys().cloned().collect::<Vec<_>>(), vec![id("VK2DOT"), id("VK2RZA")]);
@@ -112,7 +112,7 @@ fn a_lost_link_forgets_every_user_heard_on_it_though_its_node_is_known_on_anothe
         ]
     );
     assert_eq!(
-        engine.users.keys().cloned().collect::<Vec<_>>(),
+        engine.users.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
         vec![at("K1LOC", "N7LEM"), at("W1AW", "VK2DOT")]
     );
 }

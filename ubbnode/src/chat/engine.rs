@@ -24,6 +24,7 @@ use lru::LruCache;
 
 use crate::chat::message::{Message, MessageBody, Topic};
 use crate::chat::protocol::{self, Ending, Frame, FrameType, LinkMessage, Outbound};
+use crate::chat::roster::Roster;
 use crate::chat::types::*;
 use crate::command::definitions::{Definitions, Diagnostic, Invocation, ValueType};
 use crate::command::eval::{Bound, Reads, Signature};
@@ -204,7 +205,7 @@ pub(crate) struct Engine {
     config: Config,
 
     /// All known users, keyed by (id, node).
-    users: BTreeMap<(station::Id, station::Id), User>,
+    users: Roster,
     /// All known remote nodes, keyed by node id.
     nodes: BTreeMap<station::Id, Node>,
     heard_of: BTreeSet<station::Id>,
@@ -246,7 +247,7 @@ impl Engine {
 
         Self {
             config,
-            users: BTreeMap::new(),
+            users: Roster::default(),
             nodes: BTreeMap::new(),
             heard_of: BTreeSet::new(),
             links,
@@ -460,11 +461,11 @@ impl Engine {
 
         // Change topic
         let new_topic = self.topic_named(Topic::new(args));
-        let Some(user) = self.find_local_user_mut(user_id) else {
+        let Some((id, old_topic)) = self.edit_local_user(user_id, |user| {
+            (user.id, std::mem::replace(&mut user.topic, new_topic.clone()))
+        }) else {
             return "Not connected to chat\n".to_string();
         };
-        let id = user.id;
-        let old_topic = std::mem::replace(&mut user.topic, new_topic.clone());
 
         if old_topic != new_topic {
             let msg = Message {
@@ -526,11 +527,14 @@ impl Engine {
                 None => "Not connected to chat\n".to_string(),
             };
         }
-        if let Some(user) = self.find_local_user_mut(user_id) {
-            user.name = args.to_string();
+        self.edit_who(user_id, |user| user.name = args.to_string());
+        format!("Name set to: {args}\n")
+    }
+
+    fn edit_who(&mut self, user_id: UserId, f: impl FnOnce(&mut User)) {
+        if self.edit_local_user(user_id, f).is_some() {
             self.tell_links_who(user_id);
         }
-        format!("Name set to: {args}\n")
     }
 
     fn tell_links_who(&mut self, user_id: UserId) {
@@ -547,10 +551,7 @@ impl Engine {
                 None => "Not connected to chat\n".to_string(),
             };
         }
-        if let Some(user) = self.find_local_user_mut(user_id) {
-            user.qth = args.to_string();
-            self.tell_links_who(user_id);
-        }
+        self.edit_who(user_id, |user| user.qth = args.to_string());
         format!("QTH set to: {args}\n")
     }
 
@@ -560,10 +561,10 @@ impl Engine {
         pick: fn(&mut Preferences) -> &mut bool,
         label: &str,
     ) -> String {
-        let Some(user) = self.find_local_user_mut(user_id) else {
+        let Some(prefs) = self.local_prefs_mut(user_id) else {
             return "Not connected to chat\n".to_string();
         };
-        let flag = pick(&mut user.prefs);
+        let flag = pick(prefs);
         *flag = !*flag;
         format!("{label}: {}\n", if *flag { "ON" } else { "OFF" })
     }
@@ -766,10 +767,7 @@ impl Engine {
     }
 
     fn forget(&mut self, lost: LinkId) -> Vec<User> {
-        let (gone, kept): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut self.users)
-            .into_iter()
-            .partition(|(_, user)| user.via == Via::Link(lost));
-        self.users = kept;
+        let gone = self.users.forget(lost);
         self.nodes.retain(|_, node| {
             node.refs.remove(&lost);
             !node.refs.is_empty()
@@ -777,7 +775,7 @@ impl Engine {
         if let Some(link) = self.find_link_mut(lost) {
             link.told = Told::default();
         }
-        gone.into_values().collect()
+        gone
     }
 
     fn show_gone(&self, gone: &[User]) {
@@ -927,14 +925,9 @@ impl Engine {
         let Some(msg) = Message::parse(frame) else { return };
         let MessageBody::TopicChange { ref new_topic } = msg.body else { return };
         let new_topic = self.topic_named(new_topic.clone());
-        let Some(user) = self.users.get_mut(&(msg.origin, msg.node)) else {
+        let Some(old_topic) = self.users.retopic(&(msg.origin, msg.node), new_topic.clone()) else {
             return;
         };
-        if user.topic == new_topic {
-            return;
-        }
-
-        let old_topic = std::mem::replace(&mut user.topic, new_topic.clone());
         let display = msg.format_display();
         // Notify both old and new topics.
         self.text_tell_topic(&old_topic, &msg.origin, &display);
@@ -1098,12 +1091,9 @@ impl Engine {
         };
 
         let Ok(call) = station::Id::parse(call) else { return };
-        let Some(user) = self.users.get_mut(&(call, frame.node)) else { return };
-        if user.name == *name && user.qth == *qth {
+        if !self.users.rename(&(call, frame.node), name, qth) {
             return;
         }
-        user.name.clone_from(name);
-        user.qth.clone_from(qth);
 
         // Relay
         self.relay(origin_link, frame);
@@ -1283,7 +1273,9 @@ impl Engine {
     }
 
     fn interested(&self, link: LinkId, topic: &Topic) -> bool {
-        self.users.values().any(|user| user.via == Via::Link(link) && user.topic == *topic)
+        self.users
+            .subscribers(topic)
+            .is_some_and(|subscribers| subscribers.links.contains_key(&link))
     }
 
     fn find_local_user(&self, user_id: UserId) -> Option<&User> {
@@ -1291,10 +1283,16 @@ impl Engine {
         self.users.get(&(*id, self.config.node_id))
     }
 
-    fn find_local_user_mut(&mut self, user_id: UserId) -> Option<&mut User> {
+    fn local_prefs_mut(&mut self, user_id: UserId) -> Option<&mut Preferences> {
         let (id, _) = self.local_users.get(&user_id)?;
         let key = (*id, self.config.node_id);
-        self.users.get_mut(&key)
+        self.users.prefs_mut(&key)
+    }
+
+    fn edit_local_user<R>(&mut self, user_id: UserId, f: impl FnOnce(&mut User) -> R) -> Option<R> {
+        let (id, _) = self.local_users.get(&user_id)?;
+        let key = (*id, self.config.node_id);
+        self.users.edit(&key, f)
     }
 
     fn find_link(&self, link_id: LinkId) -> Option<&Link> {
@@ -1334,15 +1332,15 @@ impl Engine {
 
     /// Send text to all local users in the given topic, excluding `exclude`.
     fn text_tell_topic(&self, topic: &Topic, exclude: &station::Id, text: &str) {
-        for user in self.users.values() {
-            if user.topic == *topic
-                && user.node == self.config.node_id
-                && user.id != *exclude
-                && let Some(local) = user.local()
-            {
-                let _ = self.send_to_local_user(local, text);
-            }
-        }
+        let Some(subscribers) = self.users.subscribers(topic) else { return };
+        subscribers
+            .local
+            .iter()
+            .filter_map(|local| self.local_users.get(local))
+            .filter(|(id, _)| id != exclude)
+            .for_each(|(_, tx)| {
+                let _ = tx.try_send(text.to_string());
+            });
     }
 
     /// Send text to a local user by UserId.
@@ -1413,11 +1411,7 @@ impl Engine {
 
     /// The topics in use, each with how many users are in it.
     pub(crate) fn all_topics(&self) -> Vec<(Topic, usize)> {
-        let mut topics = std::collections::BTreeMap::<Topic, usize>::new();
-        for user in self.users.values() {
-            *topics.entry(user.topic.clone()).or_insert(0) += 1;
-        }
-        topics.into_iter().collect()
+        self.users.topics().map(|(topic, subscribers)| (topic.clone(), subscribers.len())).collect()
     }
 
     /// Get recent history records, optionally filtered by topic.
@@ -1715,7 +1709,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            engine.users.keys().cloned().collect::<Vec<_>>(),
+            engine.users.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
             vec![at("G4ABC", "VK2RZA"), at("K1LOC", "N7LEM")]
         );
         assert_eq!(engine.nodes.keys().cloned().collect::<Vec<_>>(), vec![id("VK2RZA")]);
@@ -2378,7 +2372,7 @@ mod tests {
         );
         assert_eq!(drain(&mut rx0), vec![]);
         assert_eq!(drain(&mut rx1), vec![]);
-        assert_eq!(engine.users[&at("W1AW", "VK2DOT")].via, Via::Link(LinkId(0)));
+        assert_eq!(engine.users.get(&at("W1AW", "VK2DOT")).unwrap().via, Via::Link(LinkId(0)));
     }
 
     #[test]

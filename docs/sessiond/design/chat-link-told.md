@@ -248,6 +248,16 @@ too, one subscriber per linked node, and send on what the told sets
 and split horizon allow. Presence of local users is the node's own
 origin's facts in the addendum above.
 
+In the engine the channels are `chat::roster::Roster`, which holds the
+users and, kept with them in every step that adds, removes or moves
+one, each topic's subscribers: its local users, and each link with
+the number of users heard on it who are in the topic. A link
+subscribes to a topic while a user heard on it is in the topic, not
+because its told set holds one. A line a local user says goes once to
+the topic's local subscribers and its subscribing links; a line read
+from a link goes to the subscribing links on which its node is not
+known. A topic with no subscribers is dropped.
+
 ## Plan
 
 Each step is a bead under `usrv-6so.189.52`.

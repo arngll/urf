@@ -14,7 +14,7 @@ use urf::types::station;
 use crate::chat::message::Topic;
 
 /// Unique identifier for a local chat user.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct UserId(pub u32);
 
 /// Unique identifier for a chat link to a remote node.
