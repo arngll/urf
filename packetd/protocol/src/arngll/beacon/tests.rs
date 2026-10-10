@@ -176,3 +176,12 @@ fn a_signal_report_reads_its_four_bytes_and_a_request_ignores_what_follows() {
         Ok(MacCommand::SignalReportRequest)
     );
 }
+
+#[test]
+fn a_parse_error_is_its_own_inner_error() {
+    use winnow::error::ParserError;
+    assert_eq!(
+        <Error as ParserError<Input<'_>>>::into_inner(Error::NoCommand),
+        Ok(Error::NoCommand)
+    );
+}

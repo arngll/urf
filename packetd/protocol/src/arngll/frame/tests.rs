@@ -538,3 +538,22 @@ fn fcf_lsb_all_flags() {
         .with_relay_len(AddrLen::from_bits(3));
     assert_eq!(lsb.into_bits(), 0xFB);
 }
+
+#[test]
+fn an_eight_octet_address_has_length_code_3() {
+    let frame = FrameInfo::data(addr("N6DRC"), addr("KJ6QOH/P/MM"), None);
+    assert_eq!(
+        frame.to_vec(b""),
+        [
+            0x17, 0x00, 0x5C, 0xAC, 0x70, 0xF8, 0x46, 0x71, 0x6C, 0xA0, 0xE9, 0xE5, 0x53, 0x48
+        ]
+    );
+}
+
+#[test]
+fn a_parse_error_is_its_own_inner_error() {
+    assert_eq!(
+        <Error as ParserError<Input<'_>>>::into_inner(Error::InvalidAddress),
+        Ok(Error::InvalidAddress)
+    );
+}

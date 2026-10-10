@@ -104,6 +104,7 @@ fn in_place(encrypted: bool, payload: &mut [u8]) -> &mut [u8] {
 /// Seal `wire`, an encoded secured frame whose MIC is unsealed: the MIC
 /// is filled in, and an encrypted frame's payload is encrypted.
 pub fn seal(key: &Key, wire: &mut [u8]) -> Result<(), Error> {
+    let length = wire.len();
     let (layout, _) = Layout::of(wire)?;
     let nonce = layout.nonce(wire);
     let associated = layout.associated(wire);
@@ -114,7 +115,7 @@ pub fn seal(key: &Key, wire: &mut [u8]) -> Result<(), Error> {
             let ocb = Ocb3::<Aes128, U13, $tag>::new(&key.0.into());
             let tag = ocb
                 .encrypt_inout_detached(&nonce.into(), &associated, buffer.into())
-                .map_err(|_| Error::TooLong(associated.len()))?;
+                .map_err(|_| Error::TooLong(length))?;
             mic.copy_from_slice(&tag);
         }};
     }

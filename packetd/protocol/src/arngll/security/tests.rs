@@ -128,3 +128,22 @@ fn an_unsecured_frame_is_neither_sealed_nor_opened() {
 fn a_key_prints_without_its_octets() {
     assert_eq!(format!("{:?}", key()), "Key(..)");
 }
+
+#[test]
+fn a_sixteen_octet_mic_seals_and_opens() {
+    let mut wire = unsealed(Security::authenticated(KeyId::Pair, 9, MicLen::Octets16));
+    seal(&key(), &mut wire).unwrap();
+    let (heard, _) = FrameInfo::parse(&wire).unwrap();
+    assert_eq!(heard.security().unwrap().mic.len(), MicLen::Octets16);
+    assert_eq!(open(&key(), &wire), Ok((heard, b"hello".to_vec())));
+}
+
+#[test]
+fn a_payload_of_a_gibibyte_is_too_long_to_seal() {
+    let head = FrameInfo::data(addr("N6DRC"), addr("N6NFI"), None)
+        .with_security(Some(encrypted()))
+        .to_vec(b"");
+    let mut wire = std::vec![0; head.len() + (1 << 30)];
+    wire[..head.len() - 12].copy_from_slice(&head[..head.len() - 12]);
+    assert_eq!(seal(&key(), &mut wire), Err(Error::TooLong(1_073_741_851)));
+}
