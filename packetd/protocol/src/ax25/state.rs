@@ -1147,6 +1147,28 @@ pub(crate) enum Timed {
     Poll,
 }
 
+#[derive(Debug)]
+pub(crate) struct IFrame {
+    ns: Seq,
+    nr: Seq,
+    polled: bool,
+    pid: super::Pid,
+    info: Bytes,
+}
+
+impl IFrame {
+    pub(crate) fn new(frame: &Frame, ns: Seq, nr: Seq) -> Self {
+        Self {
+            ns,
+            nr,
+            polled: frame.is_poll(),
+            // I-frames always have a PID; default to NoLayer3 defensively.
+            pid: frame.pid.unwrap_or(super::Pid::NoLayer3),
+            info: frame.info.clone(),
+        }
+    }
+}
+
 // In-state operations use `&mut self` rather than consume-and-produce because
 // the state type does not change.  State-changing transitions (disc, sabm
 // received, t1 expiry) consume self and return the new state type.
@@ -1571,10 +1593,11 @@ impl Connected {
     /// Inserts the frame into the receive window and sends the
     /// appropriate protocol response.  Data delivery is NOT through
     /// `WindowEffects` — the session pulls via `ReceiveWindow::take_next()`.
-    pub(crate) fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> WindowEffects {
+    pub(crate) fn on_i_frame(&mut self, ctx: &LinkContext, frame: IFrame) -> WindowEffects {
         self.conditions.heard_numbered = true;
+        let polled = frame.polled;
         let out = self.on_i_content(ctx, frame);
-        if frame.is_poll() {
+        if polled {
             self.answer_poll(ctx);
         }
         out
@@ -1582,11 +1605,8 @@ impl Connected {
 
     /// What an I-frame's numbers and text do, before any enquiry it
     /// makes is answered.
-    fn on_i_content(&mut self, ctx: &LinkContext, frame: &Frame) -> WindowEffects {
-        // Extract sequence numbers from the I-frame control field.
-        let ControlField::I { ns, nr, .. } = frame.control else {
-            return WindowEffects::NONE;
-        };
+    fn on_i_content(&mut self, ctx: &LinkContext, frame: IFrame) -> WindowEffects {
+        let nr = frame.nr;
 
         // Error O: I-frame exceeds maximum allowed length.
         if frame.info.len() > ctx.params.max_info_len as usize {
@@ -1606,7 +1626,7 @@ impl Connected {
         let advanced = nr != self.va();
         let ended = self.acknowledge_up_to(nr);
         let acknowledged = self.acknowledged(ctx, advanced);
-        let out = self.on_i_ns(ctx, frame, ns);
+        let out = self.on_i_ns(ctx, frame);
         WindowEffects {
             timers: acknowledged.then(out.timers),
             round_trip: ended.or(out.round_trip),
@@ -1615,7 +1635,8 @@ impl Connected {
     }
 
     /// What an I-frame's N(S) and text do, its N(R) taken.
-    fn on_i_ns(&mut self, ctx: &LinkContext, frame: &Frame, ns: Seq) -> WindowEffects {
+    fn on_i_ns(&mut self, ctx: &LinkContext, frame: IFrame) -> WindowEffects {
+        let ns = frame.ns;
         // Check N(S) against the receive window, whose room is
         // measured from what the session has not taken.
         let read = self.windows.rx.read();
@@ -1675,18 +1696,17 @@ impl Connected {
             };
         }
 
-        self.file(ctx, frame, ns)
+        self.file(ctx, frame)
     }
 
     /// File an I-frame whose N(S) is within the receive window, and
     /// send what it calls for: REJ or SREJ for a gap, RNR where it
     /// fills the window.
-    fn file(&mut self, ctx: &LinkContext, frame: &Frame, ns: Seq) -> WindowEffects {
+    fn file(&mut self, ctx: &LinkContext, frame: IFrame) -> WindowEffects {
+        let ns = frame.ns;
         let in_sequence = ns == self.windows.rx.vr();
         let old_high = self.windows.rx.high();
-        // I-frames always have a PID; default to NoLayer3 defensively.
-        let pid = frame.pid.unwrap_or(super::Pid::NoLayer3);
-        if !self.windows.rx.insert(ns, (pid, frame.info.clone())) {
+        if !self.windows.rx.insert(ns, (frame.pid, frame.info)) {
             self.answer_copy(ctx, ns);
             return WindowEffects::NONE;
         }
@@ -2256,7 +2276,7 @@ impl TimerRecovery {
     /// An I-frame during timer recovery: taken as in Connected, but,
     /// as for an S-frame, T1 runs on and T3 does not start, as Linux's
     /// state 4 takes its N(R) and nothing else.
-    pub(crate) fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> WindowEffects {
+    pub(crate) fn on_i_frame(&mut self, ctx: &LinkContext, frame: IFrame) -> WindowEffects {
         let out = self.inner.on_i_frame(ctx, frame);
         WindowEffects {
             timers: out.timers.sparing_t1_and_t3(),

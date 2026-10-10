@@ -8,9 +8,9 @@
 
 use super::state::{
     Answered, Asked, Asking, AwaitingRelease, Busy, ConnectRequestResult, Connected, Dama,
-    Disconnected, Effects, ErrorCode, Indication, LinkContext, Refusal, Released, Reply, Retry,
-    RoundTrip, SabmSent, SabmeRefused, SabmeSent, SabmeTried, Settling, TimerId, TimerRecovery,
-    Timers, Windows, XidAnswered, XidSent, XidSentT1Result, unasked_ua,
+    Disconnected, Effects, ErrorCode, IFrame, Indication, LinkContext, Refusal, Released, Reply,
+    Retry, RoundTrip, SabmSent, SabmeRefused, SabmeSent, SabmeTried, Settling, TimerId,
+    TimerRecovery, Timers, Windows, XidAnswered, XidSent, XidSentT1Result, unasked_ua,
 };
 use super::{CommandResponse, ControlField, Frame, SupervisoryKind, UnnumberedKind};
 use crate::timers::TimerChange;
@@ -789,8 +789,8 @@ impl Connected {
         let mut s = self;
         match event {
             Event::FrameReceived(frame) => match frame.control {
-                ControlField::I { .. } => {
-                    let out = s.on_i_frame(ctx, &frame);
+                ControlField::I { ns, nr, .. } => {
+                    let out = s.on_i_frame(ctx, IFrame::new(&frame, ns, nr));
                     (Link::Connected(s), out.into())
                 }
                 ControlField::S { .. } => {
@@ -865,8 +865,8 @@ impl TimerRecovery {
 
     fn dispatch_frame(mut self, ctx: &mut LinkContext, frame: &Frame) -> (Link, Effects) {
         match frame.control {
-            ControlField::I { .. } => {
-                let out = self.on_i_frame(ctx, frame);
+            ControlField::I { ns, nr, .. } => {
+                let out = self.on_i_frame(ctx, IFrame::new(frame, ns, nr));
                 (Link::TimerRecovery(self), out.into())
             }
             ControlField::S {

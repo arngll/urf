@@ -428,7 +428,7 @@ returns nothing:
 
 ```rust
 impl Connected {
-    pub fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame)
+    pub fn on_i_frame(&mut self, ctx: &LinkContext, frame: IFrame)
         -> WindowEffects
     pub fn on_s_frame(&mut self, ctx: &LinkContext, frame: &Frame)
         -> WindowEffects
