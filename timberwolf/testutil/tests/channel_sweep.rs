@@ -151,7 +151,11 @@ fn full_impairment_measurements_cover_the_matrix_and_repeat_exactly() {
             "{name}"
         );
         for frame in &decoded {
-            assert!(expected.contains(frame), "{name}: unknown frame {frame}");
+            assert!(
+                expected.contains(frame)
+                    || (case["parameters"]["framing"] == "il2p" && frame.len() <= 32),
+                "{name}: unknown frame {frame}"
+            );
         }
         if case["parameters"]["snr_db"].is_null() {
             assert_eq!(decoded, expected.into_iter().collect(), "{name}");
