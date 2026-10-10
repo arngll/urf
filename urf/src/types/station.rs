@@ -201,15 +201,6 @@ pub enum Ssid {
 }
 
 impl Ssid {
-    /// Return the numeric value of this SSID.
-    pub fn as_u8(self) -> u8 {
-        self.into()
-    }
-
-    pub fn get(self) -> u8 {
-        self.into()
-    }
-
     pub fn flipped(self) -> Self {
         match self {
             Self::S0 => Self::S15,

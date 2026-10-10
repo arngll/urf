@@ -45,7 +45,7 @@ pub fn is_address_field(field: &station::Id) -> bool {
 
 /// The digits of `field`, when it is `N` of them with SSID zero.
 fn digits_of<const N: usize>(field: &station::Id) -> Option<[Digit; N]> {
-    if field.ssid().get() != 0 {
+    if field.ssid() != station::Ssid::S0 {
         return None;
     }
     let call = field.callsign();

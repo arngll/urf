@@ -54,7 +54,7 @@ impl Alias {
         let call = hop.callsign();
         let (&digit, name) = call.as_bytes().split_last()?;
         let n = digit.checked_sub(b'0')?;
-        let left = hop.ssid().get();
+        let left = u8::from(hop.ssid());
         if name != self.name.as_bytes() || !(1..=n).contains(&left) || n > self.hops {
             return None;
         }

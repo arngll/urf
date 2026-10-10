@@ -196,7 +196,7 @@ impl WireId {
         out[6] = SsidByte::new()
             .with_c_or_h(self.c_or_h)
             .with_reserved(self.reserved)
-            .with_ssid(self.id.ssid().get())
+            .with_ssid(u8::from(self.id.ssid()))
             .with_extension(extension)
             .into_bits();
 

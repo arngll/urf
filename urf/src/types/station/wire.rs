@@ -19,7 +19,7 @@ pub enum WireError {
 
 impl From<&Id> for packet_api::Station {
     fn from(id: &Id) -> Self {
-        Self { callsign: id.callsign().to_string(), ssid: u32::from(id.ssid().get()) }
+        Self { callsign: id.callsign().to_string(), ssid: u32::from(u8::from(id.ssid())) }
     }
 }
 
