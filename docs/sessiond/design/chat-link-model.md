@@ -110,8 +110,10 @@ expiries, dials, and user moves (joins, leaves and topic changes).
 - `ReadOk(n, c)`, `ReadDisc(n, c)`: the caller reads `OK`, and drops
   the link if the node became known meanwhile, or links and sends its
   state; or it reads the refusal. With `BreakLoops`, the caller
-  applies the callee's state before it sends its own, so what it
-  sends is the difference after it.
+  sends its whole state first, as the engine's `linked` and LinBPQ's
+  `state_tell` on `OK` do (3766-3780), and reads the callee's state
+  after it, as the next frame on the circuit; the comparison after
+  that read sends what then differs.
 - `ReadFrame(n, c)`: the gossip rules above, and with `BreakLoops`,
   usrv's loop rules (see Breaking loops, below): a node link for a
   node already known on another circuit closes, in the same step,
