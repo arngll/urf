@@ -4,9 +4,6 @@
 //! - Mark (no frequency transition) = same as previous symbol = data bit 1
 //! - Space (frequency transition) = different from previous symbol = data bit 0
 
-#[cfg(kani)]
-mod proofs;
-
 /// Decodes NRZI symbols into data bits.
 ///
 /// A mark symbol (true / no transition) produces data bit 1.
@@ -71,6 +68,8 @@ impl Default for NrziEncoder {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     #[test]
@@ -142,5 +141,94 @@ mod tests {
         let recovered: Vec<bool> = symbols.iter().map(|&s| decoder.decode(s)).collect();
 
         assert_eq!(bits, recovered);
+    }
+
+    const STARTS: [bool; 2] = [false, true];
+
+    fn decoded(start: bool, heard: bool, bits: &[bool]) -> Vec<bool> {
+        let mut encoder = NrziEncoder { last_symbol: start };
+        let mut decoder = NrziDecoder { last_symbol: heard };
+        bits.iter()
+            .map(|&bit| decoder.decode(encoder.encode(bit)))
+            .collect()
+    }
+
+    #[test]
+    fn a_bit_decodes_to_itself_exactly_when_the_decoder_is_in_step_and_leaves_it_in_step() {
+        for (start, heard, bit) in STARTS
+            .into_iter()
+            .flat_map(|start| STARTS.map(|heard| (start, heard)))
+            .flat_map(|(start, heard)| STARTS.map(|bit| (start, heard, bit)))
+        {
+            let mut encoder = NrziEncoder { last_symbol: start };
+            let mut decoder = NrziDecoder { last_symbol: heard };
+            let recovered = decoder.decode(encoder.encode(bit));
+            assert_eq!(recovered, bit == (start == heard), "{start} {heard} {bit}");
+            assert_eq!(
+                encoder.last_symbol, decoder.last_symbol,
+                "{start} {heard} {bit}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_symbol_is_the_last_flipped_by_a_zero_and_kept_by_a_one() {
+        for (last, bit) in STARTS
+            .into_iter()
+            .flat_map(|last| STARTS.map(|bit| (last, bit)))
+        {
+            let mut encoder = NrziEncoder { last_symbol: last };
+            let symbol = encoder.encode(bit);
+            assert_eq!(symbol, last ^ !bit, "{last} {bit}");
+            assert_eq!(encoder.last_symbol, symbol, "{last} {bit}");
+        }
+    }
+
+    #[test]
+    fn a_decoder_out_of_step_errs_on_the_first_bit() {
+        assert_eq!(
+            decoded(true, false, &[true, false, true, true, false]),
+            [false, false, true, true, false]
+        );
+    }
+
+    #[test]
+    fn an_encoder_starting_at_a_space_flips_for_every_zero() {
+        let mut encoder = NrziEncoder { last_symbol: false };
+        let symbols: Vec<bool> = [true, false, false, true, false]
+            .into_iter()
+            .map(|bit| encoder.encode(bit))
+            .collect();
+        assert_eq!(symbols, [false, true, false, false, true]);
+    }
+
+    fn bits() -> impl Strategy<Value = Vec<bool>> {
+        prop::collection::vec(any::<bool>(), 1..=2048)
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn decoding_an_encoding_gives_back_every_bit(start: bool, bits in bits()) {
+            prop_assert_eq!(decoded(start, start, &bits), bits);
+        }
+
+        #[test]
+        fn a_decoder_out_of_step_errs_on_the_first_bit_alone(start: bool, heard: bool, bits in bits()) {
+            let recovered = decoded(start, heard, &bits);
+            prop_assert_eq!(recovered[0], bits[0] == (start == heard));
+            prop_assert_eq!(&recovered[1..], &bits[1..]);
+        }
+
+        #[test]
+        fn a_symbol_flips_once_for_every_zero_sent(start: bool, bits in bits()) {
+            let mut encoder = NrziEncoder { last_symbol: start };
+            let mut flipped = start;
+            for bit in bits {
+                flipped ^= !bit;
+                prop_assert_eq!(encoder.encode(bit), flipped);
+            }
+        }
     }
 }
