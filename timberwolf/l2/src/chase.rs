@@ -59,13 +59,7 @@ pub fn chase_correct(frame_with_fcs: &mut [u8], soft_magnitudes: &[f32]) -> Opti
     // Try all 2^k - 1 non-trivial combinations.
     for mask in 1..(1u32 << k) {
         // Flip bits.
-        for (j, &pos) in weak_positions.iter().enumerate() {
-            if mask & (1 << j) != 0 {
-                let byte_idx = pos / 8;
-                let bit_idx = 7 - (pos % 8); // MSB-first within byte
-                frame_with_fcs[byte_idx] ^= 1 << bit_idx;
-            }
-        }
+        flip(frame_with_fcs, &weak_positions, mask);
 
         // Check FCS.
         if check_hdlc_fcs(frame_with_fcs) {
@@ -74,16 +68,20 @@ pub fn chase_correct(frame_with_fcs: &mut [u8], soft_magnitudes: &[f32]) -> Opti
         }
 
         // Undo flips for next iteration.
-        for (j, &pos) in weak_positions.iter().enumerate() {
-            if mask & (1 << j) != 0 {
-                let byte_idx = pos / 8;
-                let bit_idx = 7 - (pos % 8);
-                frame_with_fcs[byte_idx] ^= 1 << bit_idx;
-            }
-        }
+        flip(frame_with_fcs, &weak_positions, mask);
     }
 
     None
+}
+
+fn flip(frame: &mut [u8], positions: &[usize], mask: u32) {
+    for (j, &pos) in positions.iter().enumerate() {
+        if mask & (1 << j) != 0 {
+            let byte_idx = pos / 8;
+            let bit_idx = 7 - (pos % 8); // MSB-first within byte
+            frame[byte_idx] ^= 1 << bit_idx;
+        }
+    }
 }
 
 #[cfg(test)]
