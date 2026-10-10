@@ -560,7 +560,6 @@ mod tests {
     fn an_ssid_is_zero_to_fifteen() {
         assert_eq!(Ssid::try_from(5), Ok(Ssid::S5));
         assert_eq!(Ssid::try_from(16), Err(Error::SsidOutOfRange(16)));
-        assert_eq!(Ssid::S5.as_u8(), 5);
     }
 
     #[test]

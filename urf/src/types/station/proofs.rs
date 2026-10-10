@@ -109,7 +109,6 @@ fn an_ssid_is_a_byte_from_0_to_15() {
         Some(ssid) => {
             assert!(n <= 15);
             assert_eq!(u8::from(ssid), n);
-            assert_eq!(ssid.as_u8(), n);
             assert_eq!(u8::from(ssid.flipped()), 15 - n);
             assert_eq!(ssid.flipped().flipped(), ssid);
         }

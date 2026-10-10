@@ -143,7 +143,7 @@ fn a_lowercase_subfield_decodes_folded_to_uppercase() {
 #[test]
 fn a_decoded_ssid_is_the_number_in_bits_one_to_four() {
     let (wire, _) = WireId::decode(DST7_BYTES).unwrap();
-    assert_eq!(wire.id.ssid().get(), 7);
+    assert_eq!(u8::from(wire.id.ssid()), 7);
 }
 
 #[test]

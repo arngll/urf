@@ -1896,7 +1896,7 @@ mod properties {
 
             let answered = passed.repeat_n_n(&[alias], ours);
 
-            let left = left.get();
+            let left = u8::from(left);
             if name != "WIDE" || left == 0 || left > digit || digit > hops {
                 prop_assert!(!answered);
                 prop_assert_eq!(passed, before);
