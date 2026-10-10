@@ -93,6 +93,17 @@ mod tests {
     }
 
     #[test]
+    fn the_codeword_bits_are_all_but_the_zero_atop_each_byte() {
+        assert_eq!(
+            codeword_bits().collect::<Vec<_>>(),
+            [
+                1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 22, 23, 25, 26,
+                27, 28, 29, 30, 31
+            ]
+        );
+    }
+
+    #[test]
     fn every_single_bit_error_is_corrected() {
         for nibble in 0..16u8 {
             for bit in 0..8 {
