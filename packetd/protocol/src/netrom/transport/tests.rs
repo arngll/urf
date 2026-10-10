@@ -1998,3 +1998,21 @@ fn a_reset_naming_the_pair_in_either_place_closes_the_circuit() {
         assert_eq!(circuits.len(), 0);
     }
 }
+
+#[test]
+fn a_closed_circuit_refuses_nothing_and_a_refusal_to_it_ends_nothing() {
+    let (header, info) = request(4);
+    let (mut c, _) = Circuit::answer(LOCAL, id("N7LEM"), &header, &info, params());
+    let _ = c.refuse();
+    assert!(c.is_closed());
+    assert_eq!(c.refuse(), Effects::default());
+    let choked = hdr(
+        CircuitId::new(7, 9),
+        LOCAL.index,
+        LOCAL.id,
+        Opcode::ConnectAck,
+    )
+    .with_flags(false, false, true);
+    assert_eq!(c.on_frame(t0(), &choked, Bytes::new()), Effects::default());
+    assert!(c.is_closed());
+}

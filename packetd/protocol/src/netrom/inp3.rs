@@ -36,7 +36,7 @@ use winnow::{binary, token};
 use crate::station;
 use crate::wire::{self, Input};
 
-use super::header::{self, NodeAddress};
+use super::header::NodeAddress;
 use super::routing::Alias;
 
 // ---------------------------------------------------------------------------
@@ -282,7 +282,7 @@ fn rip(input: &mut Input<'_>) -> Result<Rip, Error> {
     let (node, hops, ticks) = (token::take(7usize), binary::u8, binary::be_u16)
         .parse_next(input)
         .map_err(|_: Error| Error::Truncated(at))?;
-    let node = NodeAddress::parser::<header::DecodeError>(&mut Input::new(node))
+    let node = NodeAddress::parser::<station::DecodeError>(&mut Input::new(node))
         .map_err(|_| Error::Callsign(at))?
         .id();
     let mut options = Vec::new();

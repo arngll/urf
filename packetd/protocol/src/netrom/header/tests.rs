@@ -157,24 +157,6 @@ fn transport_header_roundtrip_all_opcodes() {
 // --- Display impls ---
 
 #[test]
-fn decode_error_display_invalid_char() {
-    let e = DecodeError::InvalidChar {
-        byte_index: 3,
-        raw: 0x01,
-    };
-    assert_eq!(
-        e.to_string(),
-        "invalid NET/ROM address byte 0x01 at index 3"
-    );
-}
-
-#[test]
-fn decode_error_display_empty_callsign() {
-    let e = DecodeError::EmptyCallsign;
-    assert_eq!(e.to_string(), "empty callsign in NET/ROM address");
-}
-
-#[test]
 fn error_display_too_short() {
     let e = Error::TooShort(3);
     assert_eq!(e.to_string(), "NET/ROM header too short: 3 bytes");
@@ -182,10 +164,12 @@ fn error_display_too_short() {
 
 #[test]
 fn error_display_address() {
-    let e = Error::Address(DecodeError::EmptyCallsign);
+    let e = Error::Address(station::DecodeError::Callsign(
+        crate::callsign::Error::Empty,
+    ));
     assert_eq!(
         e.to_string(),
-        "NET/ROM address error: empty callsign in NET/ROM address"
+        "NET/ROM address error: invalid callsign in wire bytes: callsign must not be empty"
     );
 }
 
@@ -198,7 +182,9 @@ fn error_display_unknown_opcode() {
 #[test]
 fn error_source_address_is_some() {
     use std::error::Error as StdError;
-    let e = Error::Address(DecodeError::EmptyCallsign);
+    let e = Error::Address(station::DecodeError::Callsign(
+        crate::callsign::Error::Empty,
+    ));
     assert!(e.source().is_some());
 }
 
@@ -251,7 +237,10 @@ fn node_address_invalid_char() {
     // Byte with odd value in first position: 0x01 >> 1 = 0x00 (NUL), invalid.
     let bytes: [u8; 7] = [0x01, 0x40, 0x40, 0x40, 0x40, 0x40, 0x60];
     let result = NodeAddress::parse(&bytes);
-    assert!(matches!(result, Err(DecodeError::InvalidChar { .. })));
+    assert!(matches!(
+        result,
+        Err(station::DecodeError::InvalidChar { .. })
+    ));
 }
 
 #[test]
@@ -259,7 +248,12 @@ fn node_address_empty_callsign() {
     // All spaces shifted: 0x40 = ' ' << 1.
     let bytes: [u8; 7] = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x60];
     let result = NodeAddress::parse(&bytes);
-    assert_eq!(result, Err(DecodeError::EmptyCallsign));
+    assert_eq!(
+        result,
+        Err(station::DecodeError::Callsign(
+            crate::callsign::Error::Empty
+        ))
+    );
 }
 
 // --- TransportHeader error paths ---
@@ -459,7 +453,9 @@ fn network_header_bad_origin_address() {
     let result = NetworkHeader::parse(&bytes);
     assert!(matches!(
         result,
-        Err(Error::Address(DecodeError::EmptyCallsign))
+        Err(Error::Address(station::DecodeError::Callsign(
+            crate::callsign::Error::Empty
+        )))
     ));
 }
 
@@ -477,7 +473,9 @@ fn network_header_bad_destination_address() {
     let result = NetworkHeader::parse(&bytes);
     assert!(matches!(
         result,
-        Err(Error::Address(DecodeError::EmptyCallsign))
+        Err(Error::Address(station::DecodeError::Callsign(
+            crate::callsign::Error::Empty
+        )))
     ));
 }
 
@@ -531,20 +529,6 @@ fn service_by_number_ignores_the_flag_bits() {
     );
 }
 
-// --- DecodeError is std::error::Error ---
-
-#[test]
-fn decode_error_is_std_error() {
-    use std::error::Error as StdError;
-    let e = DecodeError::EmptyCallsign;
-    let err: &dyn StdError = &e;
-    assert!(
-        err.to_string().contains("empty"),
-        "Display should describe the error: {}",
-        err
-    );
-}
-
 #[test]
 fn a_network_header_says_how_long_the_short_input_was_and_where_a_bad_byte_lies() {
     let n7lem = NodeAddress::from(station::Id::try_from("N7LEM").unwrap());
@@ -554,7 +538,7 @@ fn a_network_header_says_how_long_the_short_input_was_and_where_a_bad_byte_lies(
     bytes[7 + 2] = 0x01;
     assert_eq!(
         NetworkHeader::parse(&bytes),
-        Err(Error::Address(DecodeError::InvalidChar {
+        Err(Error::Address(station::DecodeError::InvalidChar {
             byte_index: 2,
             raw: 0x01
         }))
@@ -587,5 +571,20 @@ fn a_bpq_connect_request_holds_its_t1_after_the_fifteen_bytes() {
     assert_eq!(
         CircuitT1::new(300).unwrap().duration(),
         std::time::Duration::from_secs(300)
+    );
+}
+
+#[test]
+fn a_family_shows_its_name_or_its_numbers() {
+    assert_eq!(Family::L3RTT.to_string(), "L3RTT");
+    assert_eq!(Family::NRR.to_string(), "NRR");
+    assert_eq!(Family::IP.to_string(), "IP");
+}
+
+#[test]
+fn a_parse_error_is_its_own_inner_error() {
+    assert_eq!(
+        <Error as ParserError<Input<'_>>>::into_inner(Error::TooShort(3)),
+        Ok(Error::TooShort(3))
     );
 }

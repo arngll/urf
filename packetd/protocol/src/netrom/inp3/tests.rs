@@ -532,3 +532,68 @@ fn a_transport_time_change_of_exactly_100_ms_is_not_announced() {
     assert_eq!(probe.srtt(), Some(40));
     assert_eq!(probe.transport_time(), 20);
 }
+
+#[test]
+fn the_alias_is_found_among_other_options() {
+    let rip = Rip {
+        node: id("N7LEM"),
+        hops: 1,
+        time: TargetTime::new(150),
+        options: vec![
+            RipOption::Ip {
+                address: [44, 1, 2, 3],
+                mask: 24,
+            },
+            RipOption::Alias(alias("TEST")),
+        ],
+    };
+    assert_eq!(rip.alias(), Some(alias("TEST")));
+}
+
+#[test]
+fn an_rtt_message_says_the_ip_versions_and_skips_a_flag_it_does_not_know() {
+    let message = RttMessage {
+        sent: 1,
+        srtt: 2,
+        last: 3,
+        id: 4,
+        alias: alias("NODEA"),
+        software: *b"UKZA0001 ",
+        flags: Flags {
+            ip: Some("4".to_owned()),
+            ..Flags::default()
+        },
+    };
+    let bytes = message.encode();
+    let mut expected =
+        b"L3RTT:          1          2          3          4 NODEA  LEVEL3_V2.1 UKZA0001 $I4"
+            .to_vec();
+    expected.resize(RTT_LEN, b' ');
+    assert_eq!(bytes.to_vec(), expected);
+
+    let mut text = format!(
+        "L3RTT: {:<10} {:<10} {:<10} {:<10} {:<7}{}{}{}",
+        1, 2, 3, 4, "RAZOR", "LEVEL3_V2.1 ", "BPQ32004 ", "$X9 $H4"
+    )
+    .into_bytes();
+    text.resize(RTT_LEN, b' ');
+    assert_eq!(
+        RttMessage::parse(&text).unwrap().flags,
+        Flags {
+            max_hops: Some(4),
+            ..Flags::default()
+        }
+    );
+}
+
+#[test]
+fn a_parse_error_is_its_own_inner_error() {
+    assert_eq!(
+        <Error as ParserError<Input<'_>>>::into_inner(Error::NotRtt),
+        Ok(Error::NotRtt)
+    );
+    assert_eq!(
+        <NotRtt as ParserError<&[u8]>>::into_inner(NotRtt),
+        Ok(NotRtt)
+    );
+}

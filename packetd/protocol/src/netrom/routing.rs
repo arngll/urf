@@ -51,7 +51,7 @@ use crate::station;
 use crate::wire::{self, Input};
 
 use super::frame::Frame;
-use super::header::{self, NodeAddress};
+use super::header::NodeAddress;
 use super::inp3::{Rif, Rip, RipOption, TargetTime};
 
 /// Routes kept per destination, NET/ROM and INP3 each.
@@ -157,7 +157,7 @@ fn alias(input: &mut Input<'_>) -> Result<Option<Alias>, NodesError> {
 fn node(input: &mut Input<'_>) -> Result<Option<station::Id>, NodesError> {
     token::take(7usize)
         .map(|bytes| {
-            NodeAddress::parser::<header::DecodeError>(&mut Input::new(bytes))
+            NodeAddress::parser::<station::DecodeError>(&mut Input::new(bytes))
                 .ok()
                 .map(|node| node.id())
         })

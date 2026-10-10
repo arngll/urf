@@ -58,7 +58,7 @@ impl NodeAddress {
     /// Parse 7 bytes as a NET/ROM node address.
     ///
     /// Same shifted-ASCII decoding as AX.25, but ignores the extension bit.
-    pub fn parse(bytes: &[u8; 7]) -> Result<Self, DecodeError> {
+    pub fn parse(bytes: &[u8; 7]) -> Result<Self, station::DecodeError> {
         Self::parser(&mut Input::new(bytes.as_slice()))
     }
 
@@ -83,57 +83,6 @@ impl From<station::Id> for NodeAddress {
 impl fmt::Display for NodeAddress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.id.fmt(f)
-    }
-}
-
-/// Error decoding a NET/ROM node address.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum DecodeError {
-    /// Invalid shifted-ASCII character.
-    #[error("invalid NET/ROM address byte 0x{raw:02X} at index {byte_index}")]
-    InvalidChar {
-        /// Where in the address.
-        byte_index: usize,
-        /// The byte as it came.
-        raw: u8,
-    },
-    /// All-space callsign (empty).
-    #[error("empty callsign in NET/ROM address")]
-    EmptyCallsign,
-    /// Fewer than seven bytes, where an address is parsed on its own.
-    #[error("NET/ROM address shorter than seven bytes")]
-    TooShort,
-}
-
-impl From<station::DecodeError> for DecodeError {
-    fn from(error: station::DecodeError) -> Self {
-        match error {
-            station::DecodeError::InvalidChar { byte_index, raw } => {
-                Self::InvalidChar { byte_index, raw }
-            }
-            station::DecodeError::Callsign(_) => Self::EmptyCallsign,
-            station::DecodeError::TooShort => Self::TooShort,
-        }
-    }
-}
-
-impl<'a> ParserError<Input<'a>> for DecodeError {
-    type Inner = Self;
-
-    /// Reached only when a byte of the address is wanted and none is
-    /// left.
-    fn from_input(_: &Input<'a>) -> Self {
-        Self::TooShort
-    }
-
-    fn into_inner(self) -> Result<Self, Self> {
-        Ok(self)
-    }
-}
-
-impl<'a> FromExternalError<Input<'a>, station::DecodeError> for DecodeError {
-    fn from_external_error(_: &Input<'a>, error: station::DecodeError) -> Self {
-        error.into()
     }
 }
 
@@ -581,7 +530,7 @@ pub enum Error {
     TooShort(usize),
     /// Node address decode failure.
     #[error("NET/ROM address error: {0}")]
-    Address(#[source] DecodeError),
+    Address(#[source] station::DecodeError),
     /// Unknown transport opcode.
     #[error("unknown NET/ROM opcode: 0x{0:02X}")]
     UnknownOpcode(u8),
@@ -613,7 +562,7 @@ impl<'a> ParserError<Input<'a>> for Error {
 
 impl<'a> FromExternalError<Input<'a>, station::DecodeError> for Error {
     fn from_external_error(_: &Input<'a>, error: station::DecodeError) -> Self {
-        Self::Address(error.into())
+        Self::Address(error)
     }
 }
 

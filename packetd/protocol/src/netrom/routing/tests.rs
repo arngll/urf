@@ -1876,3 +1876,49 @@ fn a_nodes_broadcast_is_too_short_at_six_bytes_and_whole_at_seven() {
         })
     );
 }
+
+#[test]
+fn an_inp3_route_worth_less_than_the_minimum_quality_is_not_advertised() {
+    let mut t = table();
+    let a = via("N0X", 1);
+    t.interlink(a, peer(10), PORT);
+    t.heard_rif(a, &rif(vec![rip("W1AW", 3, 4_990)]));
+    assert_eq!(inp3(&t, "W1AW"), vec![(a, 3, 5_000)]);
+    assert!(
+        parse_all(&t.nodes_for(2, 236))
+            .iter()
+            .all(|e| e.destination != id("W1AW"))
+    );
+}
+
+#[test]
+fn a_transport_change_for_a_neighbor_with_no_inp3_moves_nothing() {
+    let mut t = table();
+    let from = via("VK2RZA", 1);
+    t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", 200)]));
+    t.transport_changed(from, 20);
+    assert_eq!(t.neighbors().next().unwrap().inp3, None);
+    assert_eq!(qualities(&t, "W1AW"), vec![(from, 199)]);
+}
+
+#[test]
+fn a_rip_for_a_full_table_is_not_taken() {
+    let mut t = Table::new(Params {
+        max_destinations: NonZeroUsize::new(1).unwrap(),
+        ..params()
+    });
+    t.lock(via("VK2RZA", 1), q(200));
+    let a = via("N0X", 1);
+    t.interlink(a, peer(10), PORT);
+    t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
+    assert!(t.find("W1AW").is_none());
+    assert_eq!(t.destinations().count(), 1);
+}
+
+#[test]
+fn a_parse_error_is_its_own_inner_error() {
+    assert_eq!(
+        <NodesError as ParserError<Input<'_>>>::into_inner(NodesError::Alias),
+        Ok(NodesError::Alias)
+    );
+}
