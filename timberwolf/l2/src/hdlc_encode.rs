@@ -217,8 +217,7 @@ mod tests {
                 .collect();
 
             let mut encode_buf = [0u8; 8192];
-            let encoded_len = hdlc_encode(&ax25_bytes, &mut encode_buf)
-                .unwrap_or_else(|e| panic!("vector {i} ({description}): encode error: {e}"));
+            let encoded_len = hdlc_encode(&ax25_bytes, &mut encode_buf).unwrap();
 
             let expected_hdlc: Vec<u8> = v["hdlc_bytes"]
                 .as_array()
@@ -260,5 +259,16 @@ mod tests {
         let mut tiny_buf = [0u8; 4];
         let result = hdlc_encode(&payload, &mut tiny_buf);
         assert!(matches!(result, Err(HdlcError::EncodeBufTooSmall { .. })));
+    }
+
+    #[test]
+    fn no_room_for_the_opening_flag_is_too_small() {
+        assert!(matches!(
+            hdlc_encode(&[0u8; 15], &mut []),
+            Err(HdlcError::EncodeBufTooSmall {
+                needed: 1,
+                available: 0
+            })
+        ));
     }
 }

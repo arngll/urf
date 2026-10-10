@@ -118,19 +118,10 @@ mod tests {
 
         // Feed the encoded bytes bit-by-bit to the IL2P decoder.
         let mut decoder = Il2pDecoder::new(TrailingCrc::Absent);
-        let mut result = None;
-        for &byte in &encoded {
-            for bit_idx in (0..8).rev() {
-                let bit = (byte >> bit_idx) & 1 != 0;
-                match decoder.push_bit(bit) {
-                    Ok(Some(frame)) => {
-                        result = Some(frame);
-                    }
-                    Ok(None) => {}
-                    Err(e) => panic!("decoder error: {}", e),
-                }
-            }
-        }
+        let result = encoded
+            .iter()
+            .flat_map(|&byte| (0..8).rev().map(move |bit_idx| (byte >> bit_idx) & 1 != 0))
+            .find_map(|bit| decoder.push_bit(bit).unwrap());
 
         let frame = result.expect("decoder should produce a frame");
         assert_eq!(frame.data.as_ref(), payload);
@@ -148,5 +139,32 @@ mod tests {
     fn rejects_too_large() {
         let big = vec![0u8; MAX_PAYLOAD_BYTES + 1];
         assert!(il2p_encode(&big, TrailingCrc::Absent).is_err());
+    }
+
+    #[test]
+    fn an_empty_packet_is_not_encoded() {
+        assert!(matches!(
+            il2p_encode(&[], TrailingCrc::Absent),
+            Err(Il2pEncodeError::EmptyPayload)
+        ));
+    }
+
+    #[test]
+    fn a_trailing_crc_follows_the_blocks_hamming_coded() {
+        let absent = il2p_encode(b"Test", TrailingCrc::Absent).unwrap();
+        let present = il2p_encode(b"Test", TrailingCrc::Present).unwrap();
+        assert_eq!(
+            (present.len(), &present[..absent.len()]),
+            (absent.len() + 4, &absent[..])
+        );
+        let mut decoder = crate::il2p::Il2pDecoder::new(TrailingCrc::Present);
+        let frame = present
+            .iter()
+            .flat_map(|&byte| (0..8).rev().map(move |i| (byte >> i) & 1 != 0))
+            .find_map(|bit| decoder.push_bit(bit).unwrap());
+        assert_eq!(
+            frame.map(|f| f.data),
+            Some(bytes::Bytes::from_static(b"Test"))
+        );
     }
 }

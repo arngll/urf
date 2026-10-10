@@ -220,10 +220,6 @@ impl RsCodec {
                 xi_pow *= xi_inv * xi_inv; // x^(j+2-j) = x^2 each step
             }
 
-            if den == gf256::new(0) {
-                return Err(RsError::TooManyErrors);
-            }
-
             // Error value: e_i = xi^(1-fcr) * Omega(xi_inv) / sigma'(xi_inv)
             // X_j = alpha^(nn-1-pos).
             let xi = gf256::GENERATOR.pow((nn - 1 - pos) as u8);
@@ -329,10 +325,11 @@ mod tests {
             block[..239].copy_from_slice(&data);
             block[239..].copy_from_slice(&parity);
 
-            let errors = rs
-                .decode(&mut block, 0..0)
-                .unwrap_or_else(|e| panic!("pattern 0x{pattern:02x}: {e}"));
-            assert_eq!(errors, 0, "pattern 0x{pattern:02x}");
+            assert_eq!(
+                rs.decode(&mut block, 0..0).ok(),
+                Some(0),
+                "pattern 0x{pattern:02x}"
+            );
         }
     }
 
@@ -358,11 +355,7 @@ mod tests {
             block[corrupt_pos]
         );
         assert!(errors > 0, "Should report at least 1 error");
-        assert_eq!(
-            block[corrupt_pos], original_val,
-            "Position {corrupt_pos} not corrected: expected 0x{original_val:02x}, got 0x{:02x}",
-            block[corrupt_pos]
-        );
+        assert_eq!(block[corrupt_pos], original_val);
     }
 
     #[test]
@@ -449,12 +442,7 @@ mod tests {
             for (j, &coeff) in rs.genpoly.iter().enumerate() {
                 val += coeff * root.pow(j as u8);
             }
-            assert_eq!(
-                val,
-                gf256::new(0),
-                "Generator polynomial should be zero at root alpha^{}",
-                1 + i
-            );
+            assert_eq!(val, gf256::new(0));
         }
     }
 }

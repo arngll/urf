@@ -275,3 +275,42 @@ pub(crate) fn encode(packet: &[u8]) -> ([u8; HEADER_DATA_BYTES], &[u8]) {
     set_field(&mut header[2..12], 7, payload.len());
     (header, payload)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ui_opcode_in_a_numbered_frames_control_is_no_header() {
+        assert!(matches!(
+            control(1, false, UI_OPCODE << 3),
+            Err(Il2pError::InvalidHeader)
+        ));
+    }
+
+    #[test]
+    fn a_control_code_is_the_ax25_control_byte_it_stands_for() {
+        assert_eq!(control(0, false, 0x45).ok(), Some((0x15, true, None)));
+        assert_eq!(control(1, false, 0x08).ok(), Some((0x43, false, None)));
+        assert_eq!(
+            control(15, true, 0x68).ok(),
+            Some((0x13, false, Some(0xf0)))
+        );
+        assert_eq!(
+            control(15, false, 0x5d).ok(),
+            Some((0x7a, true, Some(0xf0)))
+        );
+    }
+
+    #[test]
+    fn a_ui_frame_with_no_pid_or_another_opcode_is_no_header() {
+        assert!(matches!(
+            control(0, true, 0x28),
+            Err(Il2pError::InvalidHeader)
+        ));
+        assert!(matches!(
+            control(15, true, 0x00),
+            Err(Il2pError::InvalidHeader)
+        ));
+    }
+}

@@ -99,14 +99,6 @@ pub struct Il2pFrame {
     pub rs_corrections: usize,
 }
 
-impl crate::DecodedFrame for Il2pFrame {
-    fn data(&self) -> &[u8] {
-        &self.data
-    }
-    fn rs_corrections(&self) -> usize {
-        self.rs_corrections
-    }
-}
 /// IL2P TX scrambler: LFSR x^9 + x^4 + 1, Galois configuration.
 ///
 /// Ported from Direwolf's `scramble_bit`. The TX scrambler has a 5-bit
@@ -967,5 +959,26 @@ mod tests {
         let total_data = layout.large_block_count * layout.large_block_size()
             + layout.small_block_count * layout.small_block_size;
         assert_eq!(total_data, 500);
+    }
+
+    #[test]
+    fn a_packet_read_softly_decodes_as_it_was_sent() {
+        let payload = b"Test IL2P round-trip";
+        let encoded = crate::il2p_encode::il2p_encode(payload, TrailingCrc::Absent).unwrap();
+        let mut decoder = Il2pDecoder::new(TrailingCrc::Absent);
+        let frame = encoded
+            .iter()
+            .flat_map(|&byte| (0..8).rev().map(move |i| (byte >> i) & 1 != 0))
+            .find_map(|bit| decoder.push_soft(bit, 1.0).unwrap())
+            .unwrap();
+        assert_eq!((&frame.data[..], frame.rs_corrections), (&payload[..], 0));
+    }
+
+    #[test]
+    fn a_decoder_says_whether_its_packets_end_with_the_crc() {
+        assert_eq!(
+            Il2pDecoder::new(TrailingCrc::Present).crc(),
+            TrailingCrc::Present
+        );
     }
 }

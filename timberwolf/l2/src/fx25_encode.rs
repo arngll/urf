@@ -81,13 +81,9 @@ mod tests {
     #[test]
     fn select_tag_too_large() {
         // A 240-byte frame won't fit in any 16-check tag but will in a 32-check tag.
-        let tag = select_tag(240);
         // The largest k_radio is 239 (tag 0x01), so 240 may not fit.
         // Actually tag 0x05 has k_radio=223, tag 0x09 has k_radio=191.
         // Tag 0x01 has k_radio=239, which is the largest.
-        if let Some(t) = tag {
-            assert!(t.k_radio >= 240);
-        }
         // 240 > 239, so no tag fits.
         assert!(select_tag(240).is_none());
     }

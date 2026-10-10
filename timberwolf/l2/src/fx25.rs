@@ -152,15 +152,6 @@ pub struct Fx25Frame {
     pub rs_corrections: usize,
 }
 
-impl crate::DecodedFrame for Fx25Frame {
-    fn data(&self) -> &[u8] {
-        &self.data
-    }
-    fn rs_corrections(&self) -> usize {
-        self.rs_corrections
-    }
-}
-
 /// Errors from FX.25 decoding.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Fx25Error {
@@ -331,5 +322,50 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_default_decoder_is_hunting_for_a_tag() {
+        let mut decoder = Fx25Decoder::default();
+        assert!(matches!(decoder.push_bit(false), Ok(None)));
+    }
+
+    #[test]
+    fn a_corrected_block_whose_frame_aborts_has_no_frame() {
+        let tag = match_tag(0xB74DB7DF8A532F3E).unwrap();
+        let mut block = vec![0u8; tag.k_radio];
+        block[0] = 0x7E;
+        block[1] = 0xFF;
+        block.extend(crate::rs::RsCodec::fx25(tag.check_bytes).encode(&block));
+        assert!(matches!(
+            Fx25Decoder::new().decode_block(tag, &block),
+            Err(Fx25Error::NoFrameFound)
+        ));
+        let silent = [0u8; 255];
+        assert!(matches!(
+            Fx25Decoder::new().decode_block(tag, &silent),
+            Err(Fx25Error::NoFrameFound)
+        ));
+    }
+
+    #[test]
+    fn a_corrected_block_gives_the_frame_it_holds() {
+        let hdlc = [
+            126, 97, 69, 2, 2, 2, 2, 7, 57, 6, 97, 65, 25, 25, 134, 192, 15, 18, 166, 54, 54, 246,
+            76, 6, 126,
+        ];
+        let wire = crate::fx25_encode::fx25_encode(&hdlc).unwrap();
+        let tag = match_tag(u64::from_le_bytes(wire[..8].try_into().unwrap())).unwrap();
+        let frame = Fx25Decoder::new()
+            .decode_block(tag, &wire[8..])
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (&frame.data[..], frame.rs_corrections),
+            (
+                &b"\x86\xa2\x40\x40\x40\x40\xe0\x9c\x60\x86\x82\x98\x98\x61\x03\xf0Hello"[..],
+                0
+            )
+        );
     }
 }

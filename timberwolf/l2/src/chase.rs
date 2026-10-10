@@ -180,16 +180,21 @@ mod tests {
         // All high confidence — chase won't try the right position.
         let soft = vec![1.0f32; total_bits];
 
+        let corrupted = frame.clone();
         let result = chase_correct(&mut frame, &soft);
-        // May or may not correct depending on whether another low bit
-        // happens to coincide. With all 1.0, the "weakest" are arbitrary.
         // The point is: if the error is NOT in the weakest K bits, it fails.
         // With all equal confidence, it picks the first K indices, which
         // may not include position 42.
-        if result.is_some() {
-            // Got lucky — position 42 was in the first K indices (0,1,2).
-            // This shouldn't happen for position 42.
-            assert!(flip_pos < MAX_CHASE_BITS, "Unexpected correction");
-        }
+        assert_eq!(result, None);
+        assert_eq!(frame, corrupted);
+    }
+
+    #[test]
+    fn too_few_bytes_or_magnitudes_are_not_corrected() {
+        assert_eq!(chase_correct(&mut [0x00, 0x00], &[1.0; 16]), None);
+        assert_eq!(
+            chase_correct(&mut make_frame_with_fcs(&[0xAA; 20]), &[1.0; 8]),
+            None
+        );
     }
 }

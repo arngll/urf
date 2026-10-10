@@ -385,13 +385,9 @@ mod tests {
                 .map(|x| x.as_u64().unwrap() as u8)
                 .collect();
 
-            let result = decode_hdlc_bytes(&hdlc_bytes)
-                .unwrap_or_else(|e| panic!("vector {i} ({description}): decode error: {e}"));
-            let frame =
-                result.unwrap_or_else(|| panic!("vector {i} ({description}): no frame decoded"));
             assert_eq!(
-                frame.as_ref(),
-                ax25_bytes.as_slice(),
+                decode_hdlc_bytes(&hdlc_bytes).ok().flatten().as_deref(),
+                Some(ax25_bytes.as_slice()),
                 "vector {i} ({description}): frame mismatch"
             );
         }
@@ -489,6 +485,11 @@ mod tests {
             let result = decoder.push_bit(bit, &mut buf).unwrap();
             assert!(result.is_none(), "runt frame should be discarded");
         }
+    }
+
+    #[test]
+    fn flags_alone_are_no_frame() {
+        assert!(matches!(decode_hdlc_bytes(&[0x7E, 0x7E, 0x7E]), Ok(None)));
     }
 
     fn decode_soft(frame: &[u8], flipped: Option<usize>) -> Option<Bytes> {

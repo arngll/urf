@@ -27,7 +27,7 @@ const PREAMBLE_LEN: usize = 4;
 const ENCODE_OVERHEAD: usize = PREAMBLE_LEN + 1 + 1 + FCS_LEN;
 
 /// Errors produced by the IEEE 802.15.4 decoder and encoder.
-#[derive(Debug, Clone, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Ieee802154Error {
     /// The length field is out of the valid range [3, 127].
     #[error("invalid 802.15.4 length field: {len}")]
@@ -508,29 +508,15 @@ mod tests {
 
         let mut decoder = Ieee802154Decoder::new();
         let mut tiny_buf = [0u8; 2]; // too small for 5 + 2 = 7 bytes
-        let mut result = Ok(None);
-        for &byte in &wire[..len] {
-            match decoder.push_byte(byte, &mut tiny_buf) {
-                Err(e) => {
-                    result = Err(e);
-                    break;
-                }
-                Ok(Some(f)) => {
-                    result = Ok(Some(f));
-                    break;
-                }
-                Ok(None) => {}
-            }
-        }
-        assert!(
-            matches!(
-                result,
-                Err(Ieee802154Error::BufferTooSmall {
-                    needed: 7,
-                    available: 2
-                })
-            ),
-            "expected BufferTooSmall, got {result:?}"
+        let result = wire[..len]
+            .iter()
+            .find_map(|&byte| decoder.push_byte(byte, &mut tiny_buf).transpose());
+        assert_eq!(
+            result,
+            Some(Err(Ieee802154Error::BufferTooSmall {
+                needed: 7,
+                available: 2
+            }))
         );
     }
 
@@ -572,5 +558,12 @@ mod tests {
         let expected_fcs = crc16_ccitt_false(&[0x01, 0x02, 0x03]);
         assert_eq!(wire[9], (expected_fcs >> 8) as u8);
         assert_eq!(wire[10], (expected_fcs & 0xFF) as u8);
+    }
+
+    #[test]
+    fn a_preamble_alone_is_no_frame() {
+        assert_eq!(decode_frame(&[0x00; 8]), Ok(None));
+        let mut decoder = Ieee802154Decoder::default();
+        assert_eq!(decoder.push_byte(0x00, &mut [0u8; 8]), Ok(None));
     }
 }
