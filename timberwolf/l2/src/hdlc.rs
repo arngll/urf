@@ -293,6 +293,7 @@ impl HdlcDecoder {
 
         // FCS failed — try chase correction.
         use crate::chase::chase_correct;
+        msb_first(soft_buf);
         let result = chase_correct(&mut buf[..assembled_len], soft_buf);
         soft_buf.clear();
         Ok(result)
@@ -306,6 +307,12 @@ impl HdlcDecoder {
         self.pos = 0;
         self.current_byte = 0;
         self.bit_pos = 0;
+    }
+}
+
+fn msb_first(soft: &mut [f32]) {
+    for byte in soft.chunks_mut(8) {
+        byte.reverse();
     }
 }
 
