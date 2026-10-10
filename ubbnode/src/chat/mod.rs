@@ -8,6 +8,7 @@
 pub(crate) mod engine;
 pub(crate) mod message;
 pub(crate) mod protocol;
+pub(crate) mod roster;
 pub(crate) mod types;
 
 pub use engine::Config;
