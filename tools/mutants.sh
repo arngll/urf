@@ -71,6 +71,11 @@ names() {
     "$1/mutants.out/$2.txt"
 }
 
+capped=
+if systemd-run --user --scope --quiet true 2>/dev/null; then
+  capped="systemd-run --user --scope --quiet -p MemoryMax=${MUTANTS_MEMORY_MAX:-32G} -p MemorySwapMax=0 -p OOMPolicy=continue"
+fi
+
 for crate in $crates; do
   out=$scratch/$crate
   mkdir -p "$out"
@@ -80,7 +85,7 @@ for crate in $crates; do
     set -- "$@" --file "$glob"
   done
   set +f
-  cargo mutants -p "$crate" --jobs "${MUTANTS_JOBS:-8}" --output "$out" --gitignore true \
+  $capped cargo mutants -p "$crate" --jobs "${MUTANTS_JOBS:-8}" --output "$out" --gitignore true \
     --exclude '**/proofs.rs' "$@" >"$out/log" 2>&1
   status=$?
   for outcome in caught missed timeout; do names "$out" "$outcome" >"$out/$outcome.json"; done
