@@ -432,6 +432,23 @@ mod tests {
     }
 
     #[test]
+    fn a_code_whose_first_root_is_past_alpha_corrects_errors() {
+        let rs = RsCodec::new(16, 2, 1);
+        let data = [0x3c_u8; 239];
+        let mut block = [0u8; 255];
+        block[..239].copy_from_slice(&data);
+        block[239..].copy_from_slice(&rs.encode(&data));
+        let sent = block;
+
+        block[7] ^= 0x01;
+        block[120] ^= 0xa5;
+        block[250] ^= 0xff;
+
+        assert_eq!(rs.decode(&mut block, 0..0).unwrap(), 3);
+        assert_eq!(block, sent);
+    }
+
+    #[test]
     fn genpoly_has_correct_roots() {
         let rs = RsCodec::fx25(16);
 
