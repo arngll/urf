@@ -1752,6 +1752,76 @@ fn a_frame_kind_displays_as_its_mnemonic() {
     assert_eq!(UnnumberedKind::Ui.to_string(), "UI");
 }
 
+const EVERY_COMMAND_RESPONSE: [CommandResponse; 3] = [
+    CommandResponse::Command,
+    CommandResponse::Response,
+    CommandResponse::OldVersion,
+];
+
+const U_KINDS: [u8; 9] = [0x03, 0x0F, 0x2F, 0x43, 0x63, 0x6F, 0x87, 0xAF, 0xE3];
+
+/// At modulo 8 every bit of the byte means something, so a byte that
+/// decodes encodes back to itself.
+#[test]
+fn every_mod8_control_byte_that_decodes_encodes_back_to_itself() {
+    for cr in EVERY_COMMAND_RESPONSE {
+        for byte in 0..=u8::MAX {
+            if let Ok(control) = ControlField::decode_mod8(byte, cr) {
+                assert_eq!(
+                    control.encode(),
+                    ControlBytes::One(byte),
+                    "{byte:#04X} {cr:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_mod8_control_byte_is_refused_exactly_when_it_is_a_u_frame_of_no_known_kind() {
+    for cr in EVERY_COMMAND_RESPONSE {
+        for byte in 0..=u8::MAX {
+            let unknown = byte & 0x03 == 0x03 && !U_KINDS.contains(&(byte & 0xEF));
+            assert_eq!(
+                ControlField::decode_mod8(byte, cr).is_err(),
+                unknown,
+                "{byte:#04X} {cr:?}"
+            );
+        }
+    }
+}
+
+/// At modulo 128 the first byte of an I or S frame has bits nothing
+/// reads, so what decodes is what its encoding decodes to.
+#[test]
+fn every_mod128_control_field_that_decodes_encodes_to_bytes_that_decode_back_to_it() {
+    for cr in EVERY_COMMAND_RESPONSE {
+        for (bytes, control) in every_two_bytes()
+            .filter_map(|bytes| Some((bytes, ControlField::decode_mod128(bytes, cr).ok()?)))
+        {
+            assert_eq!(
+                decoded_again(control, cr),
+                Ok(control),
+                "{bytes:02X?} {cr:?}"
+            );
+        }
+    }
+}
+
+fn every_two_bytes() -> impl Iterator<Item = [u8; 2]> {
+    (0..=u8::MAX).flat_map(|first| (0..=u8::MAX).map(move |second| [first, second]))
+}
+
+fn decoded_again(
+    control: ControlField,
+    cr: CommandResponse,
+) -> Result<ControlField, ControlDecodeError> {
+    match control.encode() {
+        ControlBytes::One(byte) => ControlField::decode_mod8(byte, cr),
+        ControlBytes::Two(bytes) => ControlField::decode_mod128(bytes, cr),
+    }
+}
+
 mod properties {
     use proptest::prelude::*;
 
