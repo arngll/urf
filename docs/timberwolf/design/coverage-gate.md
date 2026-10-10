@@ -94,6 +94,17 @@ lines covered. A file with zero executable lines has no uncovered obligations
 and is treated as 100 percent. Removed source files leave the total; a missing
 measurement for an existing executable source is an error.
 
+Parsing and sans-IO protocol code is held to every line: each file under
+packetd/protocol/src, urf/src/types and timberwolf/l2/src must have all of its
+executable lines covered, whatever the baseline says. A file there with a line
+no test reaches blocks --check as incomplete (usrv-6so.189.73). A missed line
+gets a worked-example test, or it is deleted as unreachable and the types
+changed so that it cannot be written. llvm-cov counts a function by its best
+covered instantiation, and a function linked into several test binaries once
+per binary, so one test binary, normally the crate's own unit tests, must reach
+every line of each function on one instantiation. Kani proof modules are not
+compiled by a test run and are not measured.
+
 Comparisons use integer cross-products, without rounding displayed percentages.
 For example, changing 160/200 to 159/200 loses exactly 0.5 points and meets the
 per-file bound, but still blocks if it lowers the workspace total.

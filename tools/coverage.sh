@@ -12,8 +12,8 @@
 #       tools/coverage-baseline.json by tools/coverage.jq: the line
 #       total may not drop at all, no file may drop more than half a
 #       point in lines or functions, a file the baseline has not seen
-#       meets its floor (90% of lines under packetd/protocol/src, 80%
-#       under packetd/src and timberwolf, none elsewhere), and every
+#       meets its floor (80% under packetd/src and timberwolf, none
+#       elsewhere), and every
 #       source holding a function (tools/coverage-sources.yml) must be
 #       measured.
 #   tools/coverage.sh --rebaseline

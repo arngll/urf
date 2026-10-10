@@ -38,10 +38,12 @@ def excluded($file): any(excluded_trees[]; . as $t | $file | startswith($t.tree)
 
 # The line coverage, in tenths of a percent, a new file must reach.
 def new_floor($file):
-  if $file | startswith("packetd/protocol/src/") then 900
-  elif $file | startswith("packetd/src/") then 800
+  if $file | startswith("packetd/src/") then 800
   elif $file | startswith("timberwolf/") then 800
   else 0 end;
+
+def complete_trees: ["packetd/protocol/src/", "urf/src/types/", "timberwolf/l2/src/"];
+def complete($file): any(complete_trees[]; . as $t | $file | startswith($t));
 
 def natural: type == "number" and . >= 0 and . < 67108864 and floor == .;
 def pair: type == "array" and length == 2 and (.[0] | natural) and (.[1] | natural)
@@ -88,7 +90,11 @@ def compare($base; $now):
            | select(($c[0] * $o[1] - $o[0] * $c[1]) * 200 < -($o[1] * $c[1]))
            | {kind: "file", file: $file, metric: $m, baseline: ($old[$m] | percent),
               current: ($cur[$m] | percent), tolerance: 0.5}
-         end) ]
+         end),
+      ($now.files | to_entries | sort_by(.key)[]
+       | select(complete(.key) and .value.lines[0] < .value.lines[1])
+       | {kind: "incomplete", file: .key, metric: "lines", limit: 100,
+          current: (.value.lines | percent)}) ]
     | {blocked: (length > 0), violations: .,
        lines: {baseline: (if $base.lines then $base.lines | percent else null end),
                current: ($now.lines | percent)}}
