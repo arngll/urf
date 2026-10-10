@@ -100,11 +100,10 @@ impl Viterbi {
 }
 
 fn hard_bits(symbols: &[SoftSymbol]) -> impl Iterator<Item = bool> + '_ {
-    symbols.iter().flat_map(|symbol| {
-        (0..symbol.num_bits)
-            .rev()
-            .map(move |bit| symbol.bits & (1 << bit) != 0)
-    })
+    symbols
+        .iter()
+        .flat_map(SoftSymbol::decisions)
+        .map(|bit| bit.value)
 }
 
 impl Decoder {

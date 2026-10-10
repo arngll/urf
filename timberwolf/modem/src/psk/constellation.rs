@@ -78,9 +78,11 @@ pub struct Bit {
 
 impl SoftSymbol {
     pub fn decisions(&self) -> impl Iterator<Item = Bit> + use<> {
-        unimplemented!();
-        #[allow(unreachable_code)]
-        std::iter::empty()
+        let symbol = *self;
+        (0..symbol.num_bits).map(move |at| Bit {
+            value: symbol.bits >> (symbol.num_bits - 1 - at) & 1 != 0,
+            reliability: symbol.llr[usize::from(at)].abs(),
+        })
     }
 }
 

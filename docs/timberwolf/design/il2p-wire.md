@@ -140,7 +140,9 @@ candidate packet of its own, counted as the symbols its flips changed.
 And a corrected packet is also accepted when every one of the CRC's 28
 codeword bits that differs from the encoding of the packet's CRC is
 among the 4 least reliable of them.  A caller with hard decisions
-(`push_bit`) and every packet without the CRC decode as before.
+(`push_bit`) and every packet without the CRC decode as before.  The
+differential PSK receiver and the uncoded coherent PSK receiver hand
+over reliabilities (qpsk-iq-modem.md).
 
 The differential PSK receiver (qpsk-iq-modem.md) missed modem-test-snr
 frames that pymodem decoded (timberwolf-z1r.78, .79, .84): BPSK 1200

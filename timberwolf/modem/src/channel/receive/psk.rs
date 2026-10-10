@@ -69,11 +69,24 @@ impl Path {
     }
 
     fn process(&mut self, soft: &[SoftSymbol], events: &mut Vec<Event>) {
-        for bit in self.fec.decode(soft) {
-            self.frames.push(bit, bit, events);
-        }
+        self.deframe(soft, events);
         if let Some(ieee) = &mut self.ieee {
             ieee.process(soft, events);
+        }
+    }
+
+    fn deframe(&mut self, soft: &[SoftSymbol], events: &mut Vec<Event>) {
+        match &mut self.fec {
+            coding::Decoder::None => {
+                for bit in soft.iter().flat_map(SoftSymbol::decisions) {
+                    self.frames.push_soft(bit.value, bit.reliability, events);
+                }
+            }
+            fec => {
+                for bit in fec.decode(soft) {
+                    self.frames.push(bit, bit, events);
+                }
+            }
         }
     }
 }

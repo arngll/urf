@@ -160,6 +160,19 @@ pub struct SoftSymbol {
 }
 ```
 
+Without a code, a bit's reliability is the magnitude of the rail that
+decides it (`SoftSymbol::decisions`).  The uncoded receiver
+(`channel::receive::Psk`) gives each bit and its reliability to IL2P's
+decoder, which with the trailing CRC flips the least reliable bits of a
+damaged header or CRC (il2p-wire.md, Soft decisions).  The K=7 and LDPC
+decoders' output bits carry no reliability and reach IL2P hard.
+Measured with the channel cases' IL2P given the trailing CRC, over seeds
+1-200 (timberwolf-z1r.114): QPSK 1600 28769 -> 29986 frames, O-QPSK
+1600 27600 -> 28305, QPSK 16000 20331 -> 20365, O-QPSK 16000 20166 ->
+20229, no case fewer and no wrong frame; an hour of Gaussian noise
+decodes no frame in BPSK, QPSK or O-QPSK at 1600 or 16000 symbols a
+second.
+
 ### Carrier recovery
 
 PSK requires coherent detection — the receiver must track the carrier
