@@ -23,7 +23,7 @@ channel_tmp=$(mktemp -d)
 trap 'rm -rf "$channel_tmp"' EXIT HUP INT TERM
 
 compare() {
-    if ! jq -cs -f tools/channel.jq > "$channel_tmp/report.json"; then
+    if ! jq -L tools -cs -f tools/channel.jq > "$channel_tmp/report.json"; then
         blocked 'invalid channel JSON'
     fi
     cat "$channel_tmp/report.json"
@@ -82,7 +82,8 @@ for seed in $seeds; do cat "$channel_tmp/$seed.json"; done | jq -s '. as $report
 if [ -f "$baseline" ]; then
     cp -f "$baseline" "$channel_tmp/baseline.json"
 elif [ "$mode" = --rebaseline ]; then
-    jq '{seeds,cases:(.cases | map_values({parameters,sent,minimum:0,sigma:0}))}' "$channel_tmp/current.json" > "$channel_tmp/baseline.json"
+    jq -L tools 'include "channel-defs"; {seeds,cases:(.cases | map_values({parameters,sent,minimum:0,sigma:0,wrong:wrong}))}' \
+        "$channel_tmp/current.json" > "$channel_tmp/baseline.json"
 else
     blocked "missing $baseline; initialize explicitly with --rebaseline"
 fi
