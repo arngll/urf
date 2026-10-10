@@ -16,7 +16,7 @@
 //! Design: [QPSK/I/Q Modem](../../../docs/design/qpsk-iq-modem.md)
 
 use super::Mode;
-use super::constellation::SoftSymbol;
+use super::constellation::{Bit, SoftSymbol};
 
 /// A differential symbol map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -133,12 +133,6 @@ impl Encoder {
 pub struct Decoder {
     map: Map,
     previous: Option<SoftSymbol>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Bit {
-    pub value: bool,
-    pub reliability: f32,
 }
 
 impl Decoder {

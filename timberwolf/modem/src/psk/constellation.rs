@@ -70,6 +70,20 @@ pub struct SoftSymbol {
     pub llr: [f32; 3],
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bit {
+    pub value: bool,
+    pub reliability: f32,
+}
+
+impl SoftSymbol {
+    pub fn decisions(&self) -> impl Iterator<Item = Bit> + use<> {
+        unimplemented!();
+        #[allow(unreachable_code)]
+        std::iter::empty()
+    }
+}
+
 /// Demap a received I/Q sample to a soft symbol decision.
 ///
 /// The received sample should be after carrier and timing recovery
@@ -160,6 +174,32 @@ mod tests {
         // LLR should be smaller (less confident) than clean.
         assert!(result.llr[0] > 0.0); // still positive (bit=0)
         assert!(result.llr[1] > 0.0);
+    }
+
+    #[test]
+    fn each_decided_bit_is_as_reliable_as_its_rail() {
+        let decisions =
+            |constellation, point| demap(constellation, point).decisions().collect::<Vec<_>>();
+        assert_eq!(
+            decisions(Constellation::Qpsk, iq(-0.3, 0.8)),
+            [
+                Bit {
+                    value: true,
+                    reliability: 0.3
+                },
+                Bit {
+                    value: false,
+                    reliability: 0.8
+                },
+            ]
+        );
+        assert_eq!(
+            decisions(Constellation::Bpsk, iq(0.6, -0.2)),
+            [Bit {
+                value: false,
+                reliability: 0.6
+            }]
+        );
     }
 
     #[test]

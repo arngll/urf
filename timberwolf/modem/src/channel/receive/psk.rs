@@ -132,3 +132,61 @@ impl Ieee {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::framing;
+    use crate::iq::iq;
+    use crate::psk::constellation::{Constellation, demap};
+    use twl2::il2p::TrailingCrc;
+
+    const IL2P_CRC: Framing = Framing::Il2p(TrailingCrc::Present);
+
+    const UI_FRAME: &[u8] =
+        b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0hello";
+
+    fn symbols(bits: &[bool], weak: &[usize]) -> Vec<SoftSymbol> {
+        bits.as_chunks::<2>()
+            .0
+            .iter()
+            .enumerate()
+            .map(|(n, pair)| {
+                let rail = |at: usize| {
+                    let magnitude = if weak.contains(&(2 * n + at)) {
+                        0.1
+                    } else {
+                        1.0
+                    };
+                    if pair[at] { -magnitude } else { magnitude }
+                };
+                demap(Constellation::Qpsk, iq(rail(0), rail(1)))
+            })
+            .collect()
+    }
+
+    fn decoded(symbols: &[SoftSymbol]) -> Vec<Vec<u8>> {
+        let mut path = Path::new(coding::Code::None.decoder(), &[IL2P_CRC]);
+        let mut events = Vec::new();
+        path.process(symbols, &mut events);
+        events
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Decoded { payload, .. } => Some(payload.to_vec()),
+                Event::Rejected(_) => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_uncoded_il2p_header_damaged_apart_at_its_least_reliable_bits_is_corrected_with_the_trailing_crc()
+     {
+        let damaged = [43, 97, 99, 100, 102];
+        let mut bits = framing::frame(UI_FRAME, IL2P_CRC).unwrap();
+        for &position in &damaged {
+            bits[position] = !bits[position];
+        }
+        bits.resize(bits.len().next_multiple_of(2) + 16, false);
+        assert_eq!(decoded(&symbols(&bits, &damaged)), vec![UI_FRAME.to_vec()]);
+    }
+}
