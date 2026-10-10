@@ -455,6 +455,42 @@ mod tests {
         assert_one_pairing(16000.0, 1e-4);
     }
 
+    fn measured_at(framing: Framing, mode: Mode, symbol_rate: f32) -> Vec<usize> {
+        let modulation = crate::channel::Modulation::Psk {
+            mode,
+            symbol_rate,
+            rrc_alpha: 0.25,
+            coding: Code::None,
+        };
+        let mut bits = framing::preamble(framing, modulation, None);
+        bits.extend((0..600).map(|i| (i * 7 + 3) % 11 < 5));
+        let mut tx = Tx::new(symbol_rate, SAMPLE_RATE, 0.25, 65, Code::None).mode(mode);
+        let mut sent = tx.modulate(&bits).to_vec();
+        sent.extend_from_slice(tx.finish());
+        let mut rrc_i = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
+        let mut rrc_q = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
+        let mut preamble = Preamble::new(SAMPLE_RATE / symbol_rate, mode, Code::None);
+        sent.into_iter()
+            .map(|sample| iq(rrc_i.process(sample.re), rrc_q.process(sample.im)))
+            .enumerate()
+            .filter_map(|(n, sample)| preamble.push(sample).map(|_| n))
+            .collect()
+    }
+
+    #[test]
+    fn an_o_qpsk_preamble_that_gives_the_phase_is_measured_again_each_window_it_repeats_for() {
+        let il2p = Framing::Il2p(twl2::il2p::TrailingCrc::Absent);
+        let gaps = |at: Vec<usize>| {
+            at.windows(2)
+                .map(|pair| pair[1] - pair[0])
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(gaps(measured_at(il2p, Mode::Oqpsk, 1600.0)), [480; 6]);
+        assert_eq!(gaps(measured_at(il2p, Mode::Oqpsk, 16000.0)), [48; 6]);
+        assert_eq!(measured_at(il2p, Mode::Qpsk, 1600.0).len(), 1);
+        assert_eq!(measured_at(Framing::Hdlc, Mode::Oqpsk, 1600.0).len(), 1);
+    }
+
     #[test]
     fn hdlc_flags_under_o_qpsk_give_the_frequency_alone() {
         for (symbol_rate, frequency_within) in [(1600.0, 1e-6), (16000.0, 1e-4)] {
