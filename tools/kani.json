@@ -21,11 +21,7 @@
     "rs::proofs::the_il2p_header_generator_has_no_syndrome",
     "rs::proofs::the_il2p_payload_generator_has_no_syndrome"
   ],
-  "twmodem": [
-    "g3ruh::descrambler::proofs::a_scrambled_bit_is_the_data_plus_the_bits_sent_twelve_and_seventeen_before",
-    "g3ruh::descrambler::proofs::descrambling_from_the_scramblers_state_gives_back_every_bit",
-    "g3ruh::descrambler::proofs::the_descrambler_locks_within_seventeen_bits_from_any_state"
-  ],
+  "twmodem": [],
   "urf": [
     "types::port::proofs::a_u16_is_a_port_exactly_when_it_is_not_zero",
     "types::port::proofs::a_u32_is_a_port_exactly_when_it_is_from_1_to_65535",

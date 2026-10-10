@@ -19,9 +19,6 @@ const TAP_17: u32 = 16;
 /// Tap position for x^12 (bit index 11, zero-based from LSB).
 const TAP_12: u32 = 11;
 
-#[cfg(kani)]
-mod proofs;
-
 /// G3RUH descrambler.
 ///
 /// Self-synchronizing: the received bit (not the descrambled bit) is shifted
@@ -103,6 +100,8 @@ impl Default for G3ruhScrambler {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     #[test]
@@ -303,5 +302,200 @@ mod tests {
             .collect();
 
         assert_eq!(data, recovered);
+    }
+
+    const BITS: [bool; 2] = [false, true];
+
+    fn tap(register: u32, back: u32) -> bool {
+        register >> (back - 1) & 1 == 1
+    }
+
+    fn shifted_in(register: u32, bit: bool) -> u32 {
+        (register << 1 | u32::from(bit)) & REGISTER_MASK
+    }
+
+    fn states_and_bits() -> impl Iterator<Item = (u32, bool)> {
+        (0..=REGISTER_MASK).flat_map(|state| BITS.map(|bit| (state, bit)))
+    }
+
+    fn scrambled(start: u32, data: &[bool]) -> Vec<bool> {
+        let mut scrambler = G3ruhScrambler { shift_reg: start };
+        data.iter()
+            .map(|&bit| scrambler.scramble_bit(bit))
+            .collect()
+    }
+
+    fn descrambled(start: u32, received: &[bool]) -> Vec<bool> {
+        let mut descrambler = G3ruhDescrambler { shift_reg: start };
+        received
+            .iter()
+            .map(|&bit| descrambler.descramble_bit(bit))
+            .collect()
+    }
+
+    #[test]
+    fn from_every_state_a_scrambled_bit_is_the_data_plus_the_bits_sent_twelve_and_seventeen_before()
+    {
+        for (state, bit) in states_and_bits() {
+            let mut scrambler = G3ruhScrambler { shift_reg: state };
+            let sent = scrambler.scramble_bit(bit);
+            assert_eq!(
+                sent,
+                bit ^ tap(state, 12) ^ tap(state, 17),
+                "{state:#x} {bit}"
+            );
+            assert_eq!(
+                scrambler.shift_reg,
+                shifted_in(state, sent),
+                "{state:#x} {bit}"
+            );
+        }
+    }
+
+    #[test]
+    fn from_every_state_a_descrambled_bit_is_the_bit_received_plus_the_bits_received_twelve_and_seventeen_before()
+     {
+        for (state, bit) in states_and_bits() {
+            let mut descrambler = G3ruhDescrambler { shift_reg: state };
+            let recovered = descrambler.descramble_bit(bit);
+            assert_eq!(
+                recovered,
+                bit ^ tap(state, 12) ^ tap(state, 17),
+                "{state:#x} {bit}"
+            );
+            assert_eq!(
+                descrambler.shift_reg,
+                shifted_in(state, bit),
+                "{state:#x} {bit}"
+            );
+        }
+    }
+
+    #[test]
+    fn from_every_common_state_a_bit_descrambles_to_itself_and_leaves_the_states_common() {
+        for (state, bit) in states_and_bits() {
+            let mut scrambler = G3ruhScrambler { shift_reg: state };
+            let mut descrambler = G3ruhDescrambler { shift_reg: state };
+            assert_eq!(
+                descrambler.descramble_bit(scrambler.scramble_bit(bit)),
+                bit,
+                "{state:#x} {bit}"
+            );
+            assert_eq!(
+                descrambler.shift_reg, scrambler.shift_reg,
+                "{state:#x} {bit}"
+            );
+        }
+    }
+
+    #[test]
+    fn seventeen_bits_received_replace_every_bit_of_the_descramblers_state() {
+        for state in 0..=REGISTER_MASK {
+            let mut descrambler = G3ruhDescrambler {
+                shift_reg: !state & REGISTER_MASK,
+            };
+            for back in (1..=REGISTER_LEN).rev() {
+                descrambler.descramble_bit(tap(state, back));
+            }
+            assert_eq!(descrambler.shift_reg, state, "{state:#x}");
+        }
+    }
+
+    #[test]
+    fn a_bit_sent_seventeen_before_returns_seventeen_bits_on() {
+        assert_eq!(
+            scrambled(0x1_0000, &[false; 13]),
+            [
+                true, false, false, false, false, false, false, false, false, false, false, false,
+                true
+            ]
+        );
+    }
+
+    #[test]
+    fn a_bit_sent_twelve_before_returns_five_and_seventeen_bits_on() {
+        assert_eq!(
+            scrambled(0x0_0800, &[false; 13]),
+            [
+                true, false, false, false, false, true, false, false, false, false, false, false,
+                true
+            ]
+        );
+    }
+
+    #[test]
+    fn a_descrambler_full_of_ones_errs_while_they_reach_the_taps() {
+        assert_eq!(
+            descrambled(REGISTER_MASK, &scrambled(0, &[false; 20])),
+            [
+                false, false, false, false, false, false, false, false, false, false, false, false,
+                true, true, true, true, true, false, false, false,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_descrambler_out_of_step_locks_after_seventeen_bits() {
+        let data = [
+            true, false, true, true, false, false, true, false, true, true, true, false, false,
+            false, true, true, false, true, false, true,
+        ];
+        let sent = scrambled(0x0_B5A3, &data);
+        assert_eq!(
+            sent,
+            [
+                true, false, true, true, false, false, true, false, false, false, false, false,
+                true, false, false, true, true, false, true, false,
+            ]
+        );
+        assert_eq!(
+            descrambled(0x1_4C3E, &sent),
+            [
+                true, true, false, true, false, true, true, true, true, true, true, true, true,
+                true, false, true, true, true, false, true,
+            ]
+        );
+    }
+
+    fn state() -> impl Strategy<Value = u32> {
+        0..=REGISTER_MASK
+    }
+
+    fn data() -> impl Strategy<Value = Vec<bool>> {
+        prop::collection::vec(any::<bool>(), 0..=2048)
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn a_scrambled_bit_is_the_data_plus_the_bits_sent_twelve_and_seventeen_before(
+            start in state(),
+            data in data(),
+        ) {
+            let history: Vec<bool> = (1..=REGISTER_LEN).rev().map(|back| tap(start, back)).collect();
+            let sent = [history, scrambled(start, &data)].concat();
+            let earlier = REGISTER_LEN as usize;
+            for (k, &bit) in data.iter().enumerate() {
+                let now = earlier + k;
+                prop_assert_eq!(sent[now], bit ^ sent[now - 12] ^ sent[now - 17]);
+            }
+        }
+
+        #[test]
+        fn descrambling_from_the_scramblers_state_gives_back_every_bit(start in state(), data in data()) {
+            prop_assert_eq!(descrambled(start, &scrambled(start, &data)), data);
+        }
+
+        #[test]
+        fn the_descrambler_locks_within_seventeen_bits_from_any_state(
+            sending in state(),
+            receiving in state(),
+            data in data(),
+        ) {
+            let recovered = descrambled(receiving, &scrambled(sending, &data));
+            let locked = (REGISTER_LEN as usize).min(data.len());
+            prop_assert_eq!(&recovered[locked..], &data[locked..]);
+        }
     }
 }
