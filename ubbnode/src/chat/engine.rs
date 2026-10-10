@@ -1461,6 +1461,10 @@ mod tests {
         Outbound::Message(LinkMessage::Handshake(text.to_string()))
     }
 
+    fn banner() -> Outbound {
+        line(&format!("[BPQChatServer-unode-{}]", env!("CARGO_PKG_VERSION")))
+    }
+
     fn drain<T>(rx: &mut mpsc::Receiver<T>) -> Vec<T> {
         std::iter::from_fn(|| rx.try_recv().ok()).collect()
     }
@@ -2220,7 +2224,7 @@ mod tests {
 
         engine.link_answered(LinkId(0));
         assert_eq!(engine.links[0].life.name(), "Answering");
-        assert_eq!(drain(&mut rx), vec![]);
+        assert_eq!(drain(&mut rx), vec![banner()]);
 
         engine.link_message_received(LinkId(0), LinkMessage::Handshake("*RTL".to_string()));
         assert_eq!(
@@ -2254,6 +2258,7 @@ mod tests {
         assert_eq!(
             drain(&mut rx0),
             vec![
+                banner(),
                 line("Link refused: VK2DOT is already known to N7LEM."),
                 Outbound::Close(Ending::Refused)
             ]
@@ -2271,7 +2276,7 @@ mod tests {
 
         let sid = LinkMessage::Handshake("[BPQChatServer-6.0.25.1]".to_string());
         engine.link_message_received(LinkId(0), sid);
-        assert_eq!(drain(&mut rx), vec![]);
+        assert_eq!(drain(&mut rx), vec![banner()]);
 
         engine.link_message_received(LinkId(0), LinkMessage::Handshake("hello".to_string()));
         assert_eq!(
@@ -2435,7 +2440,7 @@ mod tests {
         engine.link_answered(LinkId(0));
 
         assert_eq!(engine.links[0].life.name(), "Answering");
-        assert_eq!(drain(&mut rx0), vec![]);
+        assert_eq!(drain(&mut rx0), vec![banner()]);
         assert_eq!(
             drain(&mut rx1),
             vec![

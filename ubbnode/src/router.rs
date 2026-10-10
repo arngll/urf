@@ -509,7 +509,8 @@ mod tests {
         far.send(bytes::Bytes::from_static(b"*RTL\r")).await.unwrap();
         let keepalive = format!("unode-{}\r", env!("CARGO_PKG_VERSION"));
         let heard = heard_until(&mut far, keepalive.as_bytes()).await;
-        assert_eq!(heard, format!("OK\r\x01KN7LEM VK2DOT {keepalive}").into_bytes());
+        let banner = format!("[BPQChatServer-unode-{}]\r", env!("CARGO_PKG_VERSION"));
+        assert_eq!(heard, format!("{banner}OK\r\x01KN7LEM VK2DOT {keepalive}").into_bytes());
     }
 
     #[tokio::test]

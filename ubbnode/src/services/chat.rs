@@ -1164,6 +1164,13 @@ mod tests {
         assert!(handle.answer(&station::Id::parse("VK2DOT").unwrap(), near).await.is_ok());
         assert_eq!(dialed.recv().await, Ok(Received::Closed(urf::circuit::Close::normal())));
 
+        assert_eq!(
+            far.recv().await,
+            Ok(Received::Data(Bytes::from(format!(
+                "[BPQChatServer-unode-{}]\r",
+                env!("CARGO_PKG_VERSION")
+            ))))
+        );
         far.send(Bytes::from_static(b"*RTL\r")).await.unwrap();
         assert_eq!(far.recv().await, Ok(Received::Data(Bytes::from_static(b"OK\r"))));
         assert_eq!(
