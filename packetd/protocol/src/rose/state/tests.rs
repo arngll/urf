@@ -1398,3 +1398,128 @@ mod paired {
         }
     }
 }
+
+fn data_packet(ns: u8, nr: u8) -> Packet {
+    Packet {
+        lci: lci(1),
+        body: PacketBody::Data {
+            ns: seq(ns),
+            nr: seq(nr),
+            q: false,
+            more: false,
+            data: Bytes::from_static(b"x"),
+        },
+    }
+}
+
+#[test]
+fn a_call_names_who_is_called_and_who_calls() {
+    let (a, _b) = connected();
+    assert_eq!(a.facilities(), &facilities());
+}
+
+#[test]
+fn data_whose_n_r_acknowledges_nothing_sent_resets_the_call() {
+    let (mut a, _b) = connected();
+    let resetting = a.on_packet(&data_packet(0, 5));
+    assert_eq!(
+        resetting,
+        Effects {
+            transmit: vec![Packet {
+                lci: lci(1),
+                body: PacketBody::ResetRequest {
+                    cause: Cause::DteOriginated,
+                    diagnostic: 0,
+                },
+            }],
+            timers: Timers {
+                timer: Some(TimerChange::Start(Duration::from_secs(180))),
+                idle: Some(TimerChange::Stop)
+            },
+            indications: vec![],
+        }
+    );
+    assert_eq!(a.state(), State::AwaitingResetConfirmation);
+}
+
+#[test]
+fn a_packet_a_state_has_no_answer_for_changes_nothing() {
+    let (mut waiting, _) = Call::request(lci(1), facilities(), Params::default());
+    assert_eq!(waiting.on_packet(&data_packet(0, 0)), Effects::default());
+    assert_eq!(waiting.state(), State::AwaitingCallAccepted);
+
+    let (mut a, _b) = connected();
+    let accepted = Packet {
+        lci: lci(1),
+        body: PacketBody::CallAccepted,
+    };
+    assert_eq!(a.on_packet(&accepted), Effects::default());
+    assert_eq!(a.state(), State::DataTransfer);
+
+    let _ = a.on_packet(&Packet {
+        lci: lci(1),
+        body: PacketBody::Rr { nr: seq(5) },
+    });
+    assert_eq!(a.state(), State::AwaitingResetConfirmation);
+    assert_eq!(a.on_packet(&data_packet(0, 0)), Effects::default());
+    assert_eq!(a.state(), State::AwaitingResetConfirmation);
+
+    let (mut a, _b) = connected();
+    let _ = a.clear(Cause::DteOriginated, 0);
+    assert_eq!(a.on_packet(&data_packet(0, 0)), Effects::default());
+    assert_eq!(a.state(), State::AwaitingClearConfirmation);
+
+    let _ = a.on_packet(&Packet {
+        lci: lci(1),
+        body: PacketBody::ClearConfirmation,
+    });
+    assert_eq!(a.on_packet(&data_packet(0, 0)), Effects::default());
+    assert_eq!(a.state(), State::Ready);
+}
+
+#[test]
+fn a_timer_on_a_call_gone_or_not_yet_taken_does_nothing() {
+    let (mut deferred, _) = Call::incoming(lci(2), facilities(), Params::default(), true);
+    assert_eq!(deferred.timer_expired(), Effects::default());
+    assert_eq!(deferred.state(), State::DeferredCallAcceptance);
+
+    let (mut a, _b) = connected();
+    let _ = a.clear(Cause::DteOriginated, 0);
+    let _ = a.on_packet(&Packet {
+        lci: lci(1),
+        body: PacketBody::ClearConfirmation,
+    });
+    assert_eq!(a.timer_expired(), Effects::default());
+    assert_eq!(a.state(), State::Ready);
+}
+
+#[test]
+fn the_far_ends_clear_before_the_session_takes_the_call_ends_it() {
+    let (mut b, _) = Call::incoming(lci(2), facilities(), Params::default(), true);
+    let cleared = b.on_packet(&Packet {
+        lci: lci(2),
+        body: PacketBody::ClearRequest {
+            cause: Cause::NetworkCongestion,
+            diagnostic: 0x21,
+            facilities: Bytes::new(),
+        },
+    });
+    assert_eq!(
+        cleared,
+        Effects {
+            transmit: vec![Packet {
+                lci: lci(2),
+                body: PacketBody::ClearConfirmation
+            }],
+            timers: Timers {
+                timer: Some(TimerChange::Stop),
+                idle: Some(TimerChange::Stop)
+            },
+            indications: vec![Indication::Closed(Closed::Peer {
+                cause: Cause::NetworkCongestion,
+                diagnostic: 0x21
+            })],
+        }
+    );
+    assert!(b.is_closed());
+}

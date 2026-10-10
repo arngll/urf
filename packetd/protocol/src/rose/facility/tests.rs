@@ -218,3 +218,43 @@ fn a_block_not_opening_with_a_zero_byte_is_read_no_further() {
     assert_eq!(Facilities::parse(&bytes), Err(Error::NoParty));
     assert_eq!(Failed::parse(&bytes), Ok(None));
 }
+
+#[test]
+fn an_unknown_ccitt_item_is_stepped_over() {
+    let mut bytes = vec![0x00, 0x00, CCITT, 0x01, 0x30];
+    bytes.extend(&linux_plain()[3..]);
+    bytes[0] = (bytes.len() - 1) as u8;
+    assert_eq!(Facilities::parse(&bytes).map(|(f, _)| f), Ok(plain()));
+}
+
+#[test]
+fn a_digipeater_that_is_no_address_or_an_address_that_is_not_bcd_is_refused() {
+    let mut digis = vec![0x00, 0x00, NATIONAL, NATIONAL_DIGIS, 7];
+    digis.extend_from_slice(&[0x01, 0x40, 0x40, 0x40, 0x40, 0x40, 0x60]);
+    digis[0] = (digis.len() - 1) as u8;
+    assert_eq!(Failed::parse(&digis), Err(Error::BadDigis));
+
+    let mut address = vec![0x00, 0x00, NATIONAL, NATIONAL_FAIL_ADD, 0x06, 0x00];
+    address.extend_from_slice(&[0xFF; 5]);
+    address[0] = (address.len() - 1) as u8;
+    assert_eq!(Failed::parse(&address), Err(Error::BadAddress));
+}
+
+#[test]
+fn a_parse_error_is_its_own_inner_error() {
+    assert_eq!(
+        <Error as ParserError<Input<'_>>>::into_inner(Error::NoParty),
+        Ok(Error::NoParty)
+    );
+}
+
+#[test]
+fn a_callsign_that_is_not_text_is_refused_as_it_came() {
+    let mut bad = linux_plain();
+    let at = bad.len() - 7;
+    bad[at..].copy_from_slice(b"N7L\xFFM-5");
+    assert_eq!(
+        Facilities::parse(&bad),
+        Err(Error::BadCallsign("N7L\u{FFFD}M-5".into()))
+    );
+}

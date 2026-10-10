@@ -173,13 +173,17 @@ impl Neighbor {
     /// A free channel for a new call, given which are in use: from
     /// the bottom as the DCE, from the top as the DTE.
     pub fn new_lci(&self, in_use: impl Fn(Lci) -> bool) -> Option<Lci> {
+        self.candidates()
+            .find_map(|n| Lci::try_from(n).ok().filter(|lci| !in_use(*lci)))
+    }
+
+    fn candidates(&self) -> Box<dyn Iterator<Item = u16>> {
         let range = 1..=self.max_calls.get();
-        let mut candidates: Box<dyn Iterator<Item = u16>> = if self.dce {
+        if self.dce {
             Box::new(range)
         } else {
             Box::new(range.rev())
-        };
-        candidates.find_map(|n| Lci::try_from(n).ok().filter(|lci| !in_use(*lci)))
+        }
     }
 
     /// Ask for a restart, unless the link is restarted or a request

@@ -437,3 +437,11 @@ fn a_cause_reads_as_x25_names_it() {
     assert_eq!(Cause::ShipAbsent.to_string(), "ship absent");
     assert_eq!(Cause::Other(0x07).to_string(), "cause 0x07");
 }
+
+#[test]
+fn a_parse_error_is_its_own_inner_error() {
+    assert_eq!(
+        <Error as ParserError<Input<'_>>>::into_inner(Error::TooShort),
+        Ok(Error::TooShort)
+    );
+}
