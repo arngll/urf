@@ -44,6 +44,8 @@ const MAX_DUP_CACHE: NonZeroUsize = NonZeroUsize::new(10).unwrap();
 /// Duplicate cache TTL in seconds.
 const DUP_TTL_SECS: u64 = 5;
 
+const CONTROL_SLOTS: usize = 3;
+
 const POSTER_STAYS: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Configuration for the chat system.
@@ -1067,7 +1069,7 @@ impl Engine {
 
         // Send poll response
         let resp = protocol::frame_poll_resp(&self.config.node_id, &frame.node);
-        self.send_to_link(origin_link, &resp);
+        self.send_frame(origin_link, &resp);
     }
 
     fn handle_poll_frame(&mut self, origin_link: LinkId, frame: &Frame) {
@@ -1076,7 +1078,7 @@ impl Engine {
         }
 
         let resp = protocol::frame_poll_resp(&self.config.node_id, &frame.node);
-        self.send_to_link(origin_link, &resp);
+        self.send_frame(origin_link, &resp);
     }
 
     fn handle_poll_resp_frame(&mut self, origin_link: LinkId, _frame: &Frame) {
@@ -1123,9 +1125,16 @@ impl Engine {
         }
     }
 
+    fn send_frame(&self, link_id: LinkId, frame: &Frame) {
+        self.send_all(link_id, std::slice::from_ref(frame));
+    }
+
     fn send_all(&self, link_id: LinkId, frames: &[Frame]) -> bool {
         let Some(tx) = self.link_txs.get(&link_id) else { return false };
-        let Ok(permits) = tx.try_reserve_many(frames.len()) else {
+        let room = tx.capacity().saturating_sub(CONTROL_SLOTS);
+        let Some(permits) =
+            (room >= frames.len()).then(|| tx.try_reserve_many(frames.len()).ok()).flatten()
+        else {
             log::warn!("Chat link {link_id:?}: send buffer full or closed");
             return false;
         };
@@ -1223,7 +1232,7 @@ impl Engine {
         for (link_id, config_index) in linked {
             let cfg = &self.config.links[config_index];
             let frame = protocol::frame_keepalive(&self.config.node_id, &cfg.id, VERSION);
-            self.send_to_link(link_id, &frame);
+            self.send_frame(link_id, &frame);
         }
     }
 
@@ -1322,7 +1331,7 @@ impl Engine {
 
     fn send_to_links_where(&self, frame: &Frame, to: impl Fn(LinkId) -> bool) {
         for link in self.links.iter().filter(|link| link.life.is_linked() && to(link.id)) {
-            self.send_to_link(link.id, frame);
+            self.send_frame(link.id, frame);
         }
     }
 

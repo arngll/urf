@@ -81,6 +81,12 @@ The task owns:
   chat task's 10-second timer (`timer_tick`), so a link whose channel
   was full catches up even when nothing else changes.
 
+  Told-set changes, keepalives, poll answers and relayed text leave
+  three slots free (`CONTROL_SLOTS`), and are dropped rather than take
+  them.  The handshake lines, a close's reason, `Outbound::Close` and
+  `Outbound::Linked` may use them, so a full channel never loses a
+  close: a circuit sends at most `Linked`, then a reason and `Close`.
+
 - **Answered channel** (`mpsc::Receiver<Circuit>`): a circuit from
   this link's node, answered by the chat service.  The router asks
   `Handle::answer`, which knows each configured link's node; a

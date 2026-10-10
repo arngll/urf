@@ -199,8 +199,8 @@ fn linked_through(capacity: usize) -> (Engine, mpsc::Sender<Outbound>, mpsc::Rec
 
 #[test]
 fn a_join_that_does_not_fit_in_the_link_s_channel_is_not_recorded_as_told() {
-    let (mut engine, filler, mut rx) = linked_through(4);
-    for _ in 0..3 {
+    let (mut engine, filler, mut rx) = linked_through(6);
+    for _ in 0..5 {
         filler.try_send(Outbound::Linked).unwrap();
     }
     let (tx, _local) = mpsc::channel(64);
@@ -208,13 +208,13 @@ fn a_join_that_does_not_fit_in_the_link_s_channel_is_not_recorded_as_told() {
     engine.user_login(&id("K2NEW"), "Ned", "ME", tx).unwrap();
 
     assert_eq!(engine.links[0].told, Told::default());
-    assert_eq!(drain(&mut rx), vec![Outbound::Linked, Outbound::Linked, Outbound::Linked]);
+    assert_eq!(drain(&mut rx), vec![Outbound::Linked; 5]);
 }
 
 #[test]
 fn a_join_that_did_not_fit_is_sent_on_the_next_tick_once_there_is_room() {
-    let (mut engine, filler, mut rx) = linked_through(4);
-    for _ in 0..3 {
+    let (mut engine, filler, mut rx) = linked_through(6);
+    for _ in 0..5 {
         filler.try_send(Outbound::Linked).unwrap();
     }
     let (tx, _local) = mpsc::channel(64);
