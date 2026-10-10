@@ -29,7 +29,7 @@ def wrong_header_only:
   then .sent as $sent | .decoded | map(unique | map(select(header_only and (. as $frame | $sent | index($frame)) == null)))
   else .decoded | map([]) end;
 def wrong: wrong_header_only | map(length) | add;
-def counts: .decoded | map(unique | length);
+def counts: .sent as $sent | .decoded | map(unique | map(select(. as $frame | $sent | index($frame))) | length);
 def total: counts | add;
 def sigma: counts | (add / length) as $mean |
   map((. - $mean) * (. - $mean)) | add / (length - 1) | sqrt;
