@@ -9,7 +9,7 @@
 use super::state::{
     Answered, Asked, Asking, AwaitingRelease, Busy, ConnectRequestResult, Connected, Dama,
     Disconnected, Effects, ErrorCode, IFrame, Indication, LinkContext, Refusal, Released, Reply,
-    Retry, RoundTrip, SabmSent, SabmeRefused, SabmeSent, SabmeTried, Settling, TimerId,
+    Retry, RoundTrip, SFrame, SabmSent, SabmeRefused, SabmeSent, SabmeTried, Settling, TimerId,
     TimerRecovery, Timers, Windows, XidAnswered, XidSent, XidSentT1Result, unasked_ua,
 };
 use super::{CommandResponse, ControlField, Frame, SupervisoryKind, UnnumberedKind};
@@ -793,8 +793,8 @@ impl Connected {
                     let out = s.on_i_frame(ctx, IFrame::new(&frame, ns, nr));
                     (Link::Connected(s), out.into())
                 }
-                ControlField::S { .. } => {
-                    let out = s.on_s_frame(ctx, &frame);
+                ControlField::S { kind, nr, .. } => {
+                    let out = s.on_s_frame(ctx, SFrame::new(&frame, kind, nr));
                     (Link::Connected(s), out.into())
                 }
                 ControlField::U { kind, .. } => {
@@ -876,10 +876,10 @@ impl TimerRecovery {
             } if poll_final.is_set() && frame.command_response() == CommandResponse::Response => {
                 answered(self.on_final_response(ctx, kind, nr))
             }
-            ControlField::S { .. } => {
+            ControlField::S { kind, nr, .. } => {
                 // Any other S-frame during recovery: process the
                 // ack, and answer it if it is the peer's enquiry.
-                let out = self.on_s_frame(ctx, frame);
+                let out = self.on_s_frame(ctx, SFrame::new(frame, kind, nr));
                 (Link::TimerRecovery(self), out.into())
             }
             ControlField::U { kind, .. } => {

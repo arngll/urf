@@ -1169,6 +1169,23 @@ impl IFrame {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SFrame {
+    kind: SupervisoryKind,
+    nr: Seq,
+    polled: bool,
+}
+
+impl SFrame {
+    pub(crate) fn new(frame: &Frame, kind: SupervisoryKind, nr: Seq) -> Self {
+        Self {
+            kind,
+            nr,
+            polled: frame.is_poll(),
+        }
+    }
+}
+
 // In-state operations use `&mut self` rather than consume-and-produce because
 // the state type does not change.  State-changing transitions (disc, sabm
 // received, t1 expiry) consume self and return the new state type.
@@ -1451,10 +1468,8 @@ impl Connected {
     }
 
     /// Received a supervisory frame (RR, RNR, REJ, SREJ) from the peer.
-    pub(crate) fn on_s_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> WindowEffects {
-        let ControlField::S { kind, nr, .. } = frame.control else {
-            return WindowEffects::NONE;
-        };
+    pub(crate) fn on_s_frame(&mut self, ctx: &LinkContext, frame: SFrame) -> WindowEffects {
+        let SFrame { kind, nr, polled } = frame;
         self.conditions.heard_numbered = true;
 
         // Validate and advance V(A), drain acknowledged frames.
@@ -1472,7 +1487,7 @@ impl Connected {
             round_trip: ended.or(out.round_trip),
             ..out
         };
-        if frame.is_poll() {
+        if polled {
             // An enquiry: answered at once with F set, whatever else
             // the frame did.
             self.answer_poll(ctx);
@@ -2229,28 +2244,21 @@ impl TimerRecovery {
     /// and T3 does not start.  Only the F=1 response ends timer
     /// recovery, and T1 running out is what asks for it again; stopped
     /// here, the link would wait in recovery with nothing to wake it.
-    pub(crate) fn on_s_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> WindowEffects {
+    pub(crate) fn on_s_frame(&mut self, ctx: &LinkContext, frame: SFrame) -> WindowEffects {
         let out = self.inner.on_s_frame(ctx, frame);
-        let resent = self.busy_cleared(ctx, frame);
+        let resent = self.busy_cleared(ctx, frame.kind);
         WindowEffects {
             timers: out.timers.sparing_t1_and_t3().then(resent),
             ..out
         }
     }
 
-    fn busy_cleared(&mut self, ctx: &LinkContext, frame: &Frame) -> Timers {
+    fn busy_cleared(&mut self, ctx: &LinkContext, kind: SupervisoryKind) -> Timers {
         if !self.requeued || self.inner.flow.contains(Busy::TX) {
             return Timers::NONE;
         }
         self.requeued = false;
-        let rr = matches!(
-            frame.control,
-            ControlField::S {
-                kind: SupervisoryKind::Rr,
-                ..
-            }
-        );
-        if !rr || self.inner.va() == self.inner.vs() {
+        if kind != SupervisoryKind::Rr || self.inner.va() == self.inner.vs() {
             return Timers::NONE;
         }
         self.resend_from_va(ctx);
