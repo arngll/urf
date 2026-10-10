@@ -502,7 +502,7 @@ impl Il2pDecoder {
         let inverted = ((!self.shift_reg & 0xFF_FFFF) ^ SYNC_WORD).count_ones() <= distance;
         if normal || inverted {
             self.candidates.push(Candidate::collecting(
-                inverted && !normal,
+                inverted,
                 HEADER_WIRE_BYTES,
                 Section::Header,
             ));
