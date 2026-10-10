@@ -332,3 +332,10 @@ fn a_wrong_header_sized_frame_outside_il2p_blocks_as_unexpected() {
         json!([format!("qpsk/hdlc/12: unexpected frame {HEADER_ONLY}")]),
     );
 }
+
+#[test]
+fn a_wrong_frame_does_not_count_toward_its_case() {
+    let data = il2p(Some(1), json!([["01", "02", HEADER_ONLY], ["02"]]));
+    let (_, report) = report(data);
+    assert_eq!(report["counts"], json!({(IL2P_CASE):3}));
+}
