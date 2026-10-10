@@ -127,6 +127,11 @@ LinBPQ does not record everything it is told.
 - **A node link** for a node it already knows on any circuit is
   ignored (`HanksRT.c` 1435-1460).
 - **A join** for a user it already has is ignored (1322-1342).
+- **A leave** within 3 seconds of the user's join is ignored, and not
+  relayed (1371-1377).  A web post logs its poster in, says the line,
+  and holds the poster's leave until the chat task's 10-second timer
+  finds at least 3 seconds gone since the join, so LinBPQ does not
+  keep the poster listed.
 - **An unlink** within 3 seconds of the node's link is ignored
   (1404-1409).
 

@@ -43,6 +43,8 @@ const MAX_DUP_CACHE: NonZeroUsize = NonZeroUsize::new(10).unwrap();
 /// Duplicate cache TTL in seconds.
 const DUP_TTL_SECS: u64 = 5;
 
+const POSTER_STAYS: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Configuration for the chat system.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -215,6 +217,7 @@ pub(crate) struct Engine {
     local_users: HashMap<UserId, (station::Id, mpsc::Sender<String>)>,
     /// Next local user ID.
     next_user_id: u32,
+    posters: HashMap<UserId, Instant>,
 
     /// Duplicate suppression cache.
     dup_cache: LruCache<(station::Id, String), Instant>,
@@ -250,6 +253,7 @@ impl Engine {
             wake_links: false,
             local_users: HashMap::new(),
             next_user_id: 1,
+            posters: HashMap::new(),
             dup_cache: LruCache::new(MAX_DUP_CACHE),
             history: VecDeque::new(),
             link_txs: HashMap::new(),
@@ -357,12 +361,13 @@ impl Engine {
             self.user_input(user_id, &format!("/T {topic}"));
         }
         self.user_input(user_id, text);
-        self.user_logout(user_id);
+        self.posters.insert(user_id, Instant::now() + POSTER_STAYS);
         Ok(())
     }
 
     /// Local user leaves chat. Broadcasts Leave to all links.
     pub(crate) fn user_logout(&mut self, user_id: UserId) {
+        self.posters.remove(&user_id);
         let Some((id, _)) = self.local_users.remove(&user_id) else { return };
         let node_id = self.config.node_id;
         if let Some(user) = self.users.remove(&(id, node_id)) {
@@ -1203,8 +1208,18 @@ impl Engine {
     /// Sends keepalives to all linked nodes.  Link reconnection is
     /// the link task's — not polled here.
     pub(crate) fn timer_tick(&mut self) {
+        self.posters_leave();
         self.tell_links();
         self.send_keepalives();
+    }
+
+    fn posters_leave(&mut self) {
+        let now = Instant::now();
+        let gone: Vec<UserId> =
+            self.posters.iter().filter(|(_, at)| **at <= now).map(|(user, _)| *user).collect();
+        for user in gone {
+            self.user_logout(user);
+        }
     }
 
     /// Send keepalives to all linked nodes.
