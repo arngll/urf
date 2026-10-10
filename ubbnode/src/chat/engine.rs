@@ -744,6 +744,7 @@ impl Engine {
         if let Some(link) = self.find_link_mut(link_id) {
             link.life = link.life.answering();
             link.last_heard = Instant::now();
+            self.send_to_link(link_id, format!("[BPQChatServer-{VERSION}]").as_str());
         }
     }
 

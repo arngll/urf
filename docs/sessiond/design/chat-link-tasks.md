@@ -84,7 +84,11 @@ The task owns:
   caller that is not one is handed back and becomes a chat user.
   As in LinBPQ's `rtloginl`, a newer circuit replaces the one the
   task has: the engine's `link_answered` drops the old link's users
-  and nodes before it waits for the caller's `*RTL`.
+  and nodes before it waits for the caller's `*RTL`.  It first sends
+  `[BPQChatServer-` and our version `]`, as LinBPQ's chat server does
+  on every circuit it answers: a LinBPQ caller sends `*RTL` only once
+  it has read that line, and takes the text after the dash as our
+  version (`ProcessChatConnectScript`, `HanksRT.c` 3807-3826).
 
 ### Chat task simplification
 
