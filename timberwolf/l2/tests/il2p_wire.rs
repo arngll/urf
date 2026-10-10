@@ -414,3 +414,23 @@ fn with_the_trailing_crc_a_header_burst_counts_the_two_symbols_it_changed() {
         .collect();
     assert_eq!((received, errors), (vec![(bytes(I_PACKET), 2)], 0));
 }
+
+const SHIFTED_WIRE: &str = "e40ea1b7f00f4c90bc673f11615afd540495ba7aced1231fccb21f20e7794f333424585614e0df5c2630706fbb0334003a7a254a718c4aa572fc22a96fd2229fb2bfe63fd0a3b83988fe5ad405525c5bdc3b00a0";
+const UNSHIFTED_WIRE: &str = "1bf15e480ff0b36f4398c0ee9ea502abeb6a4585312edce0334de0df1886b0cccbdba7a9eb1f20a3d9cf8f9044fccbffc585dab58e73b55a8d03dd56902ddd604d4019c02f5c47c67701a52bfaada3a423c4ff";
+const UNSHIFTED_PACKET: &str = "82a0a4a64040609c60868298986103f000a15b5d39b5bf90ae88917925c63f45f38c53b6c508b7716d52671658f9b29a";
+
+#[test]
+fn a_received_packet_decodes_without_the_trailing_crc() {
+    assert_eq!(
+        packets(&bytes(UNSHIFTED_WIRE), TrailingCrc::Absent),
+        vec![bytes(UNSHIFTED_PACKET)]
+    );
+}
+
+#[test]
+fn a_header_miscorrected_to_count_one_more_byte_does_not_take_the_payload_shifted_by_a_byte() {
+    assert_eq!(
+        packets(&bytes(SHIFTED_WIRE), TrailingCrc::Absent),
+        Vec::<Vec<u8>>::new()
+    );
+}
