@@ -258,7 +258,24 @@ mod tests {
         let payload = [0u8; 100];
         let mut tiny_buf = [0u8; 4];
         let result = hdlc_encode(&payload, &mut tiny_buf);
-        assert!(matches!(result, Err(HdlcError::EncodeBufTooSmall { .. })));
+        assert!(matches!(
+            result,
+            Err(HdlcError::EncodeBufTooSmall {
+                needed: 5,
+                available: 4
+            })
+        ));
+    }
+
+    #[test]
+    fn an_empty_buffer_has_no_room_for_the_opening_flag() {
+        assert!(matches!(
+            hdlc_encode(&[0u8; 20], &mut []),
+            Err(HdlcError::EncodeBufTooSmall {
+                needed: 1,
+                available: 0
+            })
+        ));
     }
 
     #[test]

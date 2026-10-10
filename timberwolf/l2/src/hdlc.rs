@@ -447,6 +447,44 @@ mod tests {
     }
 
     #[test]
+    fn an_abort_is_reported_once_and_the_ones_after_it_are_idle_line() {
+        let mut decoder = HdlcDecoder::new();
+        let mut buf = [0u8; 256];
+        let line = [0x7E, 0x00, 0xFF, 0xFF];
+        let outcomes: String = line
+            .iter()
+            .flat_map(|&byte| (0..8).rev().map(move |bit| (byte >> bit) & 1 != 0))
+            .map(|bit| match decoder.push_bit(bit, &mut buf) {
+                Ok(None) => '.',
+                Ok(Some(_)) => 'F',
+                Err(HdlcError::Abort) => 'A',
+                Err(_) => 'E',
+            })
+            .collect();
+        assert_eq!(outcomes, format!("{}A{}", ".".repeat(22), ".".repeat(9)));
+    }
+
+    #[test]
+    fn ones_before_the_opening_flag_are_not_an_abort() {
+        let mut decoder = HdlcDecoder::new();
+        let mut buf = [0u8; 256];
+        let mut soft = HdlcDecoder::new();
+        let mut soft_buf = Vec::new();
+        let results: Vec<(bool, bool)> = (0..16)
+            .map(|_| {
+                (
+                    matches!(decoder.push_bit(true, &mut buf), Ok(None)),
+                    matches!(
+                        soft.push_bit_soft(true, 1.0, &mut buf, &mut soft_buf),
+                        Ok(None)
+                    ),
+                )
+            })
+            .collect();
+        assert_eq!(results, vec![(true, true); 16]);
+    }
+
+    #[test]
     fn back_to_back_flags_yield_nothing() {
         let mut decoder = HdlcDecoder::new();
         let mut buf = [0u8; 256];
