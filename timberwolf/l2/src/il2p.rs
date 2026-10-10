@@ -126,9 +126,7 @@ pub(crate) fn scramble_block(input: &[u8], output: &mut [u8]) {
         let mut im = 0x80u8;
         while im != 0 {
             let in_bit = if byte & im != 0 { 1 } else { 0 };
-            // Scramble bit (from Direwolf).
-            let out_bit = ((state >> 4) ^ state) & 1;
-            state = ((((in_bit ^ state) & 1) << 9) | (state ^ ((state & 1) << 4))) >> 1;
+            let out_bit = scramble_bit(&mut state, in_bit);
 
             // Skip first 5 output bits (pipeline delay).
             if ib == 0 && im == 0x04 {
@@ -143,10 +141,15 @@ pub(crate) fn scramble_block(input: &[u8], output: &mut [u8]) {
 
     // Flush 5 extra bits.
     for _ in 0..5 {
-        let out_bit = ((state >> 4) ^ state) & 1;
-        state = ((state & 1) << 9 | (state ^ ((state & 1) << 4))) >> 1;
-        out.push(out_bit);
+        out.push(scramble_bit(&mut state, 0));
     }
+}
+
+fn scramble_bit(state: &mut i32, in_bit: i32) -> i32 {
+    // Scramble bit (from Direwolf).
+    let out_bit = ((*state >> 4) ^ *state) & 1;
+    *state = ((((in_bit ^ *state) & 1) << 9) | (*state ^ ((*state & 1) << 4))) >> 1;
+    out_bit
 }
 
 struct BitsOut<'a> {
