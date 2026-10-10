@@ -8,8 +8,8 @@
 
 use super::state::{
     Answered, Asked, Asking, AwaitingRelease, Busy, ConnectRequestResult, Connected, Dama,
-    Disconnected, Effects, ErrorCode, IFrame, Indication, LinkContext, Refusal, Released, Reply,
-    Retry, RoundTrip, SFrame, SabmSent, SabmeRefused, SabmeSent, SabmeTried, Settling, TimerId,
+    Disconnected, Effects, ErrorCode, IFrame, Indication, LinkContext, Released, Reply, Retry,
+    RoundTrip, SFrame, SabmSent, SabmeRefused, SabmeSent, SabmeTried, Settling, TimerId,
     TimerRecovery, Timers, Windows, XidAnswered, XidSent, XidSentT1Result, unasked_ua,
 };
 use super::{CommandResponse, ControlField, Frame, SupervisoryKind, UnnumberedKind};
@@ -287,19 +287,13 @@ impl Link {
         let Some(up) = link.connected_mut() else {
             return link.unwindowed(ctx, polled, effects);
         };
-        let w = &mut up.windows;
-        // A frame composed in hand goes in the window with the rest:
-        // under a master nothing leaves until the turn comes.
-        for frame in std::mem::take(&mut effects.transmit) {
-            w.tx.push(frame);
-        }
         if !polled {
             // Whatever it would have said waits for the master's turn.
             // Nothing to transmit is not the same as nothing to send:
             // `Link::holding` is what says the window is owed one.
             return (link, effects);
         }
-        let acknowledged = w.tx.va() == w.tx.vs();
+        let acknowledged = up.windows.tx.va() == up.windows.tx.vs();
         let (turn, again) = up.dama_turn(ctx);
         if again > 0 {
             let unanswered = unanswered.saturating_add(1);
@@ -426,7 +420,7 @@ impl Link {
                 settle(ctx, asked)
             }
             Link::SabmeRefused(s) => {
-                let asked = s.dispatch(ctx, event, Link::SabmeRefused);
+                let asked = s.dispatch_refused(ctx, event);
                 settle(ctx, asked)
             }
             Link::XidAnswered(s) => s.dispatch(ctx, event),
@@ -593,10 +587,7 @@ impl<M: Asked> Asking<M> {
     ) -> (Link, Effects) {
         match event {
             Event::FrameReceived(frame) => self.heard(ctx, &frame, stay),
-            Event::T1Expired => match M::REFUSAL {
-                Refusal::Waiting => asked(self.on_refusal_waited(ctx)),
-                Refusal::Call | Refusal::Version => retried(self.on_t1_expired(ctx), stay),
-            },
+            Event::T1Expired => retried(self.on_t1_expired(ctx), stay),
             Event::DisconnectRequest => (stay(self.on_disconnect_request()), Effects::EMPTY),
             event => unanswered(stay(self), event),
         }
@@ -633,6 +624,15 @@ impl<M: Asked> Asking<M> {
                 (stay(self), out)
             }
             _ => (stay(self), Effects::EMPTY),
+        }
+    }
+}
+
+impl SabmeRefused {
+    fn dispatch_refused(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
+        match event {
+            Event::T1Expired => asked(self.on_refusal_waited(ctx)),
+            event => self.dispatch(ctx, event, Link::SabmeRefused),
         }
     }
 }

@@ -57,3 +57,8 @@ fn a_hop_outside_one_to_n_to_the_alias_hops_is_not_passed() {
         assert_eq!(wide(2).passed(id(hop)), None, "{hop}");
     }
 }
+
+#[test]
+fn an_alias_names_itself_without_its_n() {
+    assert_eq!(wide(2).name(), Callsign::new("WIDE").unwrap());
+}

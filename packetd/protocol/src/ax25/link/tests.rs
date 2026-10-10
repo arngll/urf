@@ -4335,3 +4335,130 @@ fn a_peer_that_took_a_frame_on_the_new_link_is_asked_for_again_on_its_next_frmr(
     let (link, _) = frmred(link, &mut ctx, b"three");
     assert_eq!(link.to_string(), "SabmSent");
 }
+
+#[test]
+fn a_reject_under_a_master_waits_for_the_turn_and_goes_before_the_answer() {
+    let (link, mut ctx) = under_master();
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(masters_text(1, b"b")));
+    assert_eq!(said(&effects.transmit), vec![]);
+    assert!(link.holding());
+    let (_link, effects) = link.handle(&mut ctx, Event::FrameReceived(poll(0)));
+    assert_eq!(
+        said(&effects.transmit),
+        vec![
+            (
+                ControlField::S {
+                    kind: SupervisoryKind::Rej,
+                    nr: Seq::zero(Modulus::Mod8),
+                    poll_final: PollFinal::Final(Final::NotFinal),
+                },
+                vec![]
+            ),
+            poll_answered(0),
+        ]
+    );
+}
+
+#[test]
+fn a_poll_on_a_slave_port_no_master_has_spoken_on_leaves_the_link_be() {
+    let mut ctx = test_ctx().with_dama_slave();
+    let link = connected_link(&mut ctx);
+    let (link, effects) = link.handle(&mut ctx, Event::Polled);
+    assert!(matches!(link, Link::Connected(_)));
+    assert_eq!(effects, Effects::EMPTY);
+    assert_eq!(ctx.dama(), Dama::Slave);
+}
+
+#[test]
+fn a_poll_on_a_port_with_no_dama_leaves_the_link_be() {
+    let mut ctx = test_ctx();
+    let link = connected_link(&mut ctx);
+    let (link, effects) = link.handle(&mut ctx, Event::Polled);
+    assert!(matches!(link, Link::Connected(_)));
+    assert_eq!(effects, Effects::EMPTY);
+}
+
+#[test]
+fn a_connect_request_on_a_link_that_is_up_is_no_news() {
+    let mut ctx = test_ctx();
+    let link = connected_link(&mut ctx);
+    let (link, effects) = link.handle(&mut ctx, Event::ConnectRequest);
+    assert!(matches!(link, Link::Connected(_)));
+    assert_eq!(effects, Effects::EMPTY);
+
+    let (link, _) = link.handle(&mut ctx, Event::T1Expired);
+    let (link, effects) = link.handle(&mut ctx, Event::ConnectRequest);
+    assert!(matches!(link, Link::TimerRecovery(_)));
+    assert_eq!(effects, Effects::EMPTY);
+}
+
+#[test]
+fn a_link_counts_its_tries_while_recovering_and_none_when_down() {
+    let mut ctx = test_ctx();
+    assert_eq!(Link::Disconnected(Disconnected).tries(), 0);
+    let link = connected_link(&mut ctx);
+    assert_eq!(link.tries(), 0);
+    let (link, _) = link.handle(&mut ctx, Event::T1Expired);
+    assert_eq!(link.tries(), 1);
+    let (link, _) = link.handle(&mut ctx, Event::T1Expired);
+    assert_eq!(link.tries(), 2);
+}
+
+#[test]
+fn a_link_settling_hands_data_back_and_lets_a_timer_lie() {
+    let (link, mut ctx, _) = refused_with_a_lifetime(Duration::from_millis(450));
+    let (link, effects) = send(link, &mut ctx);
+    assert_eq!(
+        (link.to_string(), effects),
+        ("Settling".to_string(), handed_back())
+    );
+    let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
+    assert_eq!(
+        (link.to_string(), effects),
+        ("Settling".to_string(), Effects::EMPTY)
+    );
+}
+
+#[test]
+fn a_call_hung_up_while_its_tentative_sabme_is_out_ends_on_the_dm() {
+    let mut ctx = test_ctx();
+    let link = trying_sabme(&mut ctx);
+    let (link, effects) = link.handle(&mut ctx, Event::DisconnectRequest);
+    assert_eq!(
+        (link.to_string(), effects),
+        ("SabmeTried".to_string(), Effects::EMPTY)
+    );
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(dm_response()));
+    assert_eq!(
+        (link.to_string(), effects),
+        (
+            "Disconnected".to_string(),
+            Effects {
+                timers: Timers::stop(TimerId::T1),
+                indications: vec![Indication::Disconnect {
+                    remote: remote_id()
+                }],
+                ..Effects::EMPTY
+            }
+        )
+    );
+}
+
+#[test]
+fn the_lifetime_timer_runs_on_in_timer_recovery_while_a_frame_is_outstanding() {
+    let lifetime = Duration::from_millis(200);
+    let mut ctx = test_ctx().with_frame_lifetime(lifetime);
+    let link = connected_link(&mut ctx);
+    let (link, _) = send(link, &mut ctx);
+    let (link, _) = link.handle(&mut ctx, Event::T1Expired);
+    assert!(matches!(link, Link::TimerRecovery(_)));
+    let (link, effects) = link.handle(&mut ctx, Event::LifetimeExpired);
+    assert!(matches!(link, Link::TimerRecovery(_)));
+    assert_eq!(
+        effects,
+        Effects {
+            timers: Timers::start(TimerId::Lifetime, lifetime),
+            ..Effects::EMPTY
+        }
+    );
+}

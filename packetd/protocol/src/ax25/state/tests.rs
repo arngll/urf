@@ -4423,3 +4423,49 @@ fn under_v22_a_station_that_will_not_negotiate_fails_the_call() {
         panic!("an FRMR to the first XID still draws the second");
     };
 }
+
+#[test]
+fn an_xid_crossing_ours_is_answered_with_what_the_two_offers_settle_on() {
+    let peer = NegotiatedParams::from(Configured {
+        window_size: Mod8Window::new(2).unwrap(),
+        max_info_len: NonZeroU16::new(300).unwrap(),
+        t1: Duration::from_secs(10),
+        n2: NonZeroU8::new(3).unwrap(),
+        ..Configured::default()
+    });
+    let ctx = test_ctx();
+    let mut xid = inbound_u_frame(UnnumberedKind::Xid, true);
+    xid.info = Bytes::from(super::super::xid::XidParams::from_params(&peer).encode());
+    let effects = XidSent {
+        retry_count: 0,
+        order: Order::Figure,
+    }
+    .on_xid_command(&ctx, &xid);
+    let [answer] = &effects.transmit[..] else {
+        panic!("one answer");
+    };
+    assert_eq!(
+        answer.control,
+        ControlField::U {
+            kind: UnnumberedKind::Xid,
+            poll_final: PollFinal::Final(Final::Final),
+        }
+    );
+    assert_eq!(
+        answer.info[..],
+        [
+            0x82, 0x80, 0x00, 0x1B, 0x02, 0x02, 0x21, 0x00, 0x03, 0x03, 0x82, 0xA4, 0x02, 0x06,
+            0x04, 0x00, 0x00, 0x08, 0x00, 0x08, 0x01, 0x02, 0x09, 0x04, 0x00, 0x00, 0x27, 0x10,
+            0x0A, 0x01, 0x0A
+        ]
+    );
+}
+
+#[test]
+fn a_link_runs_at_the_modulus_its_parameters_settled() {
+    assert_eq!(test_ctx().modulus(), Modulus::Mod8);
+    assert_eq!(
+        ctx_with(NegotiatedParams::defaults_at(Modulus::Mod128)).modulus(),
+        Modulus::Mod128
+    );
+}

@@ -604,6 +604,14 @@ fn a_guarded_window_counts_what_was_acknowledged() {
     assert!(tw.is_full(), "3 + 4 + 1 reaches 8");
 }
 
+#[test]
+fn an_unguarded_window_keeps_no_lifetime() {
+    let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
+    assert!(!tw.turn_lifetime_epoch());
+    assert!(!tw.answered(UnnumberedKind::Sabm));
+    assert!(!tw.repeats(UnnumberedKind::Sabm));
+}
+
 // =========================================================================
 // Property-based tests
 // =========================================================================

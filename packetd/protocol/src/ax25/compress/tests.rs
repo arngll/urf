@@ -204,3 +204,26 @@ fn a_batch_is_read_under_the_pid_its_first_byte_names() {
         DecompressResult::Decompressed(Pid::NetRom, Bytes::from(std::vec![b'A'; 300]))
     );
 }
+
+#[test]
+fn a_disabled_session_sends_as_it_was_handed() {
+    let session = CompressSession::disabled();
+    let data = Bytes::from_static(b"hello world hello world hello world hello world");
+    assert_eq!(
+        session.compress_outbound(Pid::NoLayer3, data.clone()),
+        (Pid::NoLayer3, data)
+    );
+}
+
+#[test]
+fn a_reset_session_drops_what_it_was_accumulating() {
+    let mut session = CompressSession::new(true, 256);
+    let fragment = compress(b"hello world hello world hello world hello world").unwrap();
+    assert_eq!(
+        session.decompress_inbound(Pid::CompressedMore, Bytes::from(fragment)),
+        DecompressResult::Accumulating
+    );
+    assert!(session.is_accumulating());
+    session.reset();
+    assert!(!session.is_accumulating());
+}

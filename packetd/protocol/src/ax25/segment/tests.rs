@@ -409,3 +409,18 @@ fn n1_two_refuses_a_payload_requiring_segmentation() {
         Err(Error::TooLarge),
     );
 }
+
+#[test]
+fn a_first_segment_cut_short_while_reassembling_is_its_own_error() {
+    let mut ss = SegmentSession::new();
+    let first = Bytes::from(vec![0x81, Pid::NoLayer3.to_byte(), b'A']);
+    assert_eq!(
+        ss.reassemble_inbound(Pid::SegmentationFragment, first),
+        ReassembleResult::Accumulating,
+    );
+    assert_eq!(
+        ss.reassemble_inbound(Pid::SegmentationFragment, Bytes::from_static(&[0x81])),
+        ReassembleResult::Error(Error::HeaderTruncated),
+    );
+    assert!(!ss.is_accumulating());
+}

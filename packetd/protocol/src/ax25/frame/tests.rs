@@ -2058,3 +2058,53 @@ fn an_n_n_alias_of_ours_is_never_preempted() {
         );
     }
 }
+
+#[test]
+fn a_bad_digipeater_address_is_a_bad_address_not_an_unterminated_chain() {
+    let mut bytes = [0u8; 22];
+    bytes[0..7].copy_from_slice(&[0x9C, 0x94, 0x6E, 0xA0, 0x40, 0x40, 0xE0]);
+    bytes[7..14].copy_from_slice(&[0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x60]);
+    bytes[14..21].copy_from_slice(&[0x01, 0x40, 0x40, 0x40, 0x40, 0x40, 0x61]);
+    bytes[21] = 0x03;
+    assert_eq!(
+        Frame::parse(&bytes),
+        Err(Error::Address(station::DecodeError::InvalidChar {
+            byte_index: 0,
+            raw: 0x01,
+        }))
+    );
+}
+
+#[test]
+fn decode_mod128_reads_a_u_frame_from_its_first_byte() {
+    assert_eq!(
+        ControlField::decode_mod128([0x3F, 0x00], CommandResponse::Command),
+        Ok(ControlField::U {
+            kind: UnnumberedKind::Sabm,
+            poll_final: PollFinal::Poll(Poll::Poll),
+        })
+    );
+}
+
+#[test]
+fn a_parse_error_is_its_own_inner_error() {
+    assert_eq!(
+        <Error as ParserError<Input<'_>>>::into_inner(Error::UnterminatedAddressChain),
+        Ok(Error::UnterminatedAddressChain)
+    );
+}
+
+#[test]
+fn an_addressed_frame_is_preempted_as_its_path_is() {
+    let bytes = Frame::ui(
+        id("APRS"),
+        id("W1AW"),
+        &[id("WIDE1-1"), id("VK3XX-1")],
+        Pid::NoLayer3,
+        b"",
+    )
+    .encode();
+    let mut addressed = Addressed::parse(&bytes).unwrap();
+    assert!(addressed.preempt(&[id("VK3XX-1")], id("VK3XX-1"), Preempt::Drop));
+    assert_eq!(addressed.digipeaters(), [id("VK3XX-1")]);
+}

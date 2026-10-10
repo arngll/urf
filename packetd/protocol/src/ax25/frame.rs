@@ -851,10 +851,7 @@ impl Frame {
     pub fn parse_with_modulus(bytes: &[u8], modulus: Modulus) -> Result<Self, Error> {
         Addressed::parse(bytes)?
             .into_frame(modulus)
-            .map_err(|e| match e {
-                Error::TooShort(_) => Error::TooShort(bytes.len()),
-                other => other,
-            })
+            .map_err(|_| Error::TooShort(bytes.len()))
     }
 
     /// Encode the frame back to bytes.
@@ -889,15 +886,9 @@ impl Frame {
         }
         match self.control {
             ControlField::I { poll, .. } => poll == Poll::Poll,
-            ControlField::S {
-                poll_final: PollFinal::Poll(poll),
-                ..
+            ControlField::S { poll_final, .. } | ControlField::U { poll_final, .. } => {
+                poll_final == PollFinal::Poll(Poll::Poll)
             }
-            | ControlField::U {
-                poll_final: PollFinal::Poll(poll),
-                ..
-            } => poll == Poll::Poll,
-            ControlField::S { .. } | ControlField::U { .. } => false,
         }
     }
 
@@ -1249,10 +1240,7 @@ impl Addressed {
         if first & 0x03 != 0x03 {
             return None;
         }
-        match ControlField::decode_mod8(first, self.command_response()) {
-            Ok(ControlField::U { kind, .. }) => Some(kind),
-            _ => None,
-        }
+        UnnumberedKind::from_repr(first & U_TYPE_MASK)
     }
 
     /// Encode back to bytes: the addresses as they now are, then the

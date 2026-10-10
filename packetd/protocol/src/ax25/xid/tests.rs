@@ -456,3 +456,28 @@ mod properties {
         }
     }
 }
+
+#[test]
+fn an_hdlc_field_with_no_extended_address_either_way_is_read_forward() {
+    let xid = [0x82, 0x80, 0x00, 0x05, PI_HDLC_OPTIONS, 3, 0x00, 0x00, 0x00];
+    assert_eq!(
+        XidParams::parse(&xid).unwrap().hdlc_options,
+        HdlcOptions::empty()
+    );
+}
+
+#[test]
+fn a_number_of_no_octets_or_more_than_four_says_nothing() {
+    let none = [0x82, 0x80, 0x00, 0x02, PI_ACK_TIMER, 0];
+    assert_eq!(XidParams::parse(&none).unwrap().ack_timer_ms, 3000);
+    let five = [0x82, 0x80, 0x00, 0x07, PI_ACK_TIMER, 5, 0, 0, 0, 0x27, 0x10];
+    assert_eq!(XidParams::parse(&five).unwrap().ack_timer_ms, 3000);
+}
+
+#[test]
+fn a_parse_error_is_its_own_inner_error() {
+    assert_eq!(
+        <Error as ParserError<Input<'_>>>::into_inner(Error::TooShort),
+        Ok(Error::TooShort)
+    );
+}
