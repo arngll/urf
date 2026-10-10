@@ -15,6 +15,8 @@ trap 'rm -rf "$stubs"' EXIT HUP INT TERM
 export GIT_CEILING_DIRECTORIES="$stubs"
 mkdir "$stubs/tools" "$stubs/out"
 cp tools/daily.sh tools/quality.sh tools/quality.jq "$stubs/tools/"
+echo '{"a": {}, "b": {}}' >"$stubs/tools/mutants-baseline.json"
+echo '{"c": []}' >"$stubs/tools/mutants-scope.json"
 
 stub() {
   printf '#!/bin/sh\n%s\n' "$2" >"$stubs/tools/$1.sh"
@@ -79,8 +81,8 @@ report=$(jq -nc --argjson all "$all" --argjson written "$written" --argjson ran 
      got: $ran, want: true},
     {name: "coverage is held to its baseline",
      got: (gate("coverage") | .report.args), want: "--check"},
-    {name: "mutation testing mutates the whole of each crate",
-     got: (gate("mutants") | .report.args), want: "--run"},
+    {name: "mutation testing mutates the whole of one crate a day, in turn",
+     got: (gate("mutants") | .report.args), want: "--run -p b"},
     {name: "fuzzing runs its full time box",
      got: (gate("fuzz") | .report.runs), want: ""},
     {name: "a gate not clean blocks the run, exit 2",
