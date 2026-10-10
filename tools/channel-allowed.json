@@ -1,6 +1,1 @@
-[
-  {"case": "oqpsk16000/viterbi-k7/il2p/drift/0", "hex": "42504040404272424040404094e901",
-   "reason": "An IL2P header-only frame with no trailing CRC, which only the header's two-root RS code checks: 15 bytes, an AX.25 header with no information field, and packetd's AX.25 parser refuses it (InvalidChar at byte 0, 0x42)."},
-  {"case": "oqpsk16000/none/il2p/phase/6", "hex": "585460404040e08080488040406120cd",
-   "reason": "An IL2P header-only frame with no trailing CRC (seed 2): the sync word arrived one bit off and the two-root header RS code miscorrected a header damaged in two or more symbols. Refusing such frames cost 855 of 203,123 genuine header-only frames for 83 of 252 wrong ones (timberwolf-z1r.110)."}
-]
+[]

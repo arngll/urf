@@ -14,6 +14,7 @@ def baseline:
   type == "object" and (.seeds | seeds) and ((.seeds | length) as $seeds |
    (.cases | type == "object" and length > 0 and all(.[]; common and
     (.minimum | natural) and .minimum <= (.sent | length) * $seeds and
+    ((.wrong // 0) | natural) and
     (.sigma | type == "number" and . >= 0))));
 def current:
   type == "object" and (.seeds | seeds) and ((.seeds | length) as $seeds |
@@ -22,6 +23,12 @@ def current:
 def allowed_valid:
   type == "array" and all(.[]; type == "object"
     and (.case | type == "string") and ([.hex] | frames) and (.reason | type == "string"));
+def header_only: length <= 32;
+def wrong_header_only:
+  if .parameters.framing == "il2p"
+  then .sent as $sent | .decoded | map(unique | map(select(header_only and (. as $frame | $sent | index($frame)) == null)))
+  else .decoded | map([]) end;
+def wrong: wrong_header_only | map(length) | add;
 def counts: .decoded | map(unique | length);
 def total: counts | add;
 def sigma: counts | (add / length) as $mean |
@@ -54,7 +61,11 @@ def violations:
       ($base.minimum - ($base.sigma * $base.sigma | spread($seeds))) as $bound |
       (($actual.sent | length) * $seeds) as $every |
       (if $total < $bound then "\($case): count \($total) below \($bound)" else empty end),
+      ($actual | wrong) as $wrong |
+      (if $wrong > ($base.wrong // 0)
+        then "\($case): wrong header-only frames \($wrong) above \($base.wrong // 0)" else empty end),
       ($actual.decoded | add | unique[] | select(. as $frame | ($actual.sent | index($frame)) == null)
+        | select(. as $frame | $actual | wrong_header_only | add | index($frame) | not)
         | select(. as $frame | any($allowed[]; .case == $case and .hex == $frame) | not) |
         "\($case): unexpected frame \(.)"),
       (if ($actual.parameters | clean) and $total != $every
@@ -68,4 +79,5 @@ if length == 1 then .[0] else {} end |
 (try violations catch ["invalid channel report"]) as $violations |
 {blocked: ($violations | length > 0), violations: $violations,
  counts: (try (.current.cases | map_values(total)) catch {}),
- sigma: (try (.current.cases | map_values(sigma)) catch {})}
+ sigma: (try (.current.cases | map_values(sigma)) catch {}),
+ wrong: (try (.current.cases | map_values(wrong)) catch {})}

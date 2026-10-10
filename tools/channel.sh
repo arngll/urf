@@ -93,6 +93,7 @@ jq -n --slurpfile baseline "$channel_tmp/baseline.json" --slurpfile current "$ch
 compare < "$channel_tmp/input.json"
 if [ "$mode" = --rebaseline ]; then
     jq --slurpfile report "$channel_tmp/report.json" '{seeds,cases:(.cases | with_entries(.key as $case |
-        .value |= {parameters,sent,minimum:$report[0].counts[$case],sigma:$report[0].sigma[$case]}))}' \
+        .value |= {parameters,sent,minimum:$report[0].counts[$case],sigma:$report[0].sigma[$case],
+            wrong:$report[0].wrong[$case]}))}' \
         "$channel_tmp/current.json" > "$baseline"
 fi

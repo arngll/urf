@@ -1,6 +1,1 @@
-[
-  {"case": "oqpsk16000/none/il2p/noise/6", "hex": "585460404040e08080488040406120cd",
-   "reason": "An IL2P header-only frame with no trailing CRC: the sync word arrived one bit off and the two-root header RS code miscorrected a header damaged in two or more symbols, as tools/channel-allowed.json's oqpsk16000/none/il2p/phase/6 entry (timberwolf-z1r.110)."},
-  {"case": "oqpsk16000/none/il2p/phase/6", "hex": "585460404040e08080488040406120cd",
-   "reason": "An IL2P header-only frame with no trailing CRC: the sync word arrived one bit off and the two-root header RS code miscorrected a header damaged in two or more symbols, as tools/channel-allowed.json's oqpsk16000/none/il2p/phase/6 entry (timberwolf-z1r.110)."}
-]
+[]

@@ -36,10 +36,11 @@ emitted on the header's two parity bytes alone, as in Dire Wolf, which
 has no trailing CRC: a sync word one bit off and a header the RS code
 corrected are both accepted. The header's two parity bytes correct one
 symbol, and a header damaged in two or more symbols can be miscorrected
-into a valid header-only packet that was never sent. In the channel
-gate, oqpsk16000 none il2p, phase 6 dB, seed 2, decodes
-585460404040e08080488040406120cd this way, and
-`tools/channel-allowed.json` names it. Refusing a header-only packet
+into a valid header-only packet that was never sent. The channel
+gate sends two header-only RR frames among its frames, and counts, per
+IL2P case over the seeds, the wrong frames of 16 bytes or fewer it
+decodes; a case blocks when that count rises above its baseline's
+`wrong`. Refusing a header-only packet
 whose sync word and header were both damaged (timberwolf-z1r.108) was
 measured and reverted (timberwolf-z1r.110): over the 371 no-CRC IL2P
 channel cases at their noise levels and seeds 1-20, with 40 RR frames
