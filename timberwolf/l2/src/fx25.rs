@@ -170,8 +170,6 @@ pub enum Fx25Error {
 pub struct Fx25Decoder {
     /// 64-bit shift register for tag detection.
     shift_reg: u64,
-    /// Bits accumulated since start (for tag detection timing).
-    bit_count: u64,
     /// State: None = hunting for tag, Some = collecting block bytes.
     collecting: Option<CollectState>,
 }
@@ -190,14 +188,11 @@ impl Fx25Decoder {
     pub fn new() -> Self {
         Self {
             shift_reg: 0,
-            bit_count: 0,
             collecting: None,
         }
     }
 
     pub fn push_bit(&mut self, bit: bool) -> Result<Option<Fx25Frame>, Fx25Error> {
-        self.bit_count += 1;
-
         if let Some(ref mut state) = self.collecting {
             // Collecting RS codeblock bytes.
             // Bits arrive LSB-first, so shift right and insert at MSB.
