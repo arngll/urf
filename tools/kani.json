@@ -1,7 +1,4 @@
 {
-  "protocol": [
-    "station::proofs::a_subfield_that_decodes_encodes_back_to_its_canonical_bytes"
-  ],
   "twl2": [
     "fcs::proofs::a_frame_checks_good_exactly_when_it_ends_in_its_fcs",
     "fcs::proofs::the_ccitt_false_crc_is_the_register_fed_most_significant_bit_first",

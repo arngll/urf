@@ -141,6 +141,15 @@ fn a_lowercase_subfield_decodes_folded_to_uppercase() {
 }
 
 #[test]
+fn a_lowercase_subfield_with_stray_low_bits_encodes_back_uppercase_with_them_clear() {
+    let (wire, extension) = WireId::decode([0xDD, 0x6F, 0x98, 0xCB, 0xDA, 0x41, 0xE3]).unwrap();
+    assert_eq!(
+        wire.encode(extension),
+        [0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0xE3]
+    );
+}
+
+#[test]
 fn a_decoded_ssid_is_the_number_in_bits_one_to_four() {
     let (wire, _) = WireId::decode(DST7_BYTES).unwrap();
     assert_eq!(u8::from(wire.id.ssid()), 7);
@@ -392,5 +401,58 @@ mod properties {
         fn any_seven_bytes_decode_or_are_refused(bytes in any::<[u8; 7]>()) {
             let _ = WireId::decode(bytes);
         }
+
+        /// The low bit of each callsign octet is the address extension bit,
+        /// which only the last octet of a subfield sets.  Decoding ignores
+        /// it in the six callsign octets, as LinBPQ's ConvFromAX25 does
+        /// (`chr >>= 1`), and folds a lowercase letter to uppercase, as a
+        /// callsign is.  So a subfield that decodes encodes back to its
+        /// canonical bytes: those six bits clear and every letter uppercase.
+        #[test]
+        fn a_heard_subfield_decodes_and_encodes_back_to_its_canonical_bytes(
+            bytes in heard_subfield(),
+        ) {
+            let (wire, extension) = WireId::decode(bytes).unwrap();
+            prop_assert_eq!(wire.encode(extension), canonical(bytes));
+        }
+
+        #[test]
+        fn any_seven_bytes_that_decode_encode_back_to_their_canonical_bytes(
+            bytes in any::<[u8; 7]>(),
+        ) {
+            if let Ok((wire, extension)) = WireId::decode(bytes) {
+                prop_assert_eq!(wire.encode(extension), canonical(bytes));
+            }
+        }
+    }
+
+    fn heard_subfield() -> impl Strategy<Value = [u8; 7]> {
+        (
+            strategy::callsign(),
+            any::<[bool; 6]>(),
+            any::<[bool; 6]>(),
+            any::<u8>(),
+        )
+            .prop_map(|(call, lowercase, stray, ssid_byte)| {
+                let mut bytes = [ssid_byte; 7];
+                for (i, octet) in bytes[..6].iter_mut().enumerate() {
+                    let ch = call.as_bytes().get(i).copied().unwrap_or(b' ');
+                    let ch = if lowercase[i] {
+                        ch.to_ascii_lowercase()
+                    } else {
+                        ch
+                    };
+                    *octet = ch << 1 | u8::from(stray[i]);
+                }
+                bytes
+            })
+    }
+
+    fn canonical(bytes: [u8; 7]) -> [u8; 7] {
+        let mut canonical = bytes;
+        for octet in &mut canonical[..6] {
+            *octet = (*octet >> 1).to_ascii_uppercase() << 1;
+        }
+        canonical
     }
 }
