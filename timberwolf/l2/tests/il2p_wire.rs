@@ -388,3 +388,29 @@ fn without_the_trailing_crc_a_header_only_packet_is_corrected_through_a_damaged_
         );
     }
 }
+
+#[test]
+fn an_inverted_packet_decodes_as_sent() {
+    for (wire, crc, packet) in [
+        (UI_FRAME, TrailingCrc::Absent, UI_PACKET),
+        (I_FRAME_CRC, TrailingCrc::Present, I_PACKET),
+    ] {
+        let inverted: Vec<u8> = bytes(wire).iter().map(|byte| !byte).collect();
+        let (frames, errors) = receive_with(&inverted, crc);
+        let received: Vec<_> = frames.iter().map(|frame| frame.data.to_vec()).collect();
+        assert_eq!((received, errors), (vec![bytes(packet)], 0), "{wire}");
+    }
+}
+
+#[test]
+fn with_the_trailing_crc_a_header_burst_counts_the_two_symbols_it_changed() {
+    let mut wire = bytes(I_FRAME_CRC);
+    wire[7] ^= 0x01;
+    wire[8] ^= 0x80;
+    let (frames, errors) = receive_with(&wire, TrailingCrc::Present);
+    let received: Vec<_> = frames
+        .iter()
+        .map(|frame| (frame.data.to_vec(), frame.rs_corrections))
+        .collect();
+    assert_eq!((received, errors), (vec![(bytes(I_PACKET), 2)], 0));
+}
