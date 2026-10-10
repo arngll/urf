@@ -483,4 +483,35 @@ mod tests {
             assert!(result.is_none(), "runt frame should be discarded");
         }
     }
+
+    fn decode_soft(frame: &[u8], flipped: Option<usize>) -> Option<Bytes> {
+        let mut encoded = [0u8; 256];
+        let len = crate::hdlc_encode::hdlc_encode(frame, &mut encoded).unwrap();
+        let mut decoder = HdlcDecoder::default();
+        let mut buf = [0u8; 256];
+        let mut soft = Vec::new();
+        encoded[..len]
+            .iter()
+            .flat_map(|&byte| (0..8).rev().map(move |i| (byte >> i) & 1 != 0))
+            .enumerate()
+            .find_map(|(n, bit)| {
+                let weak = Some(n) == flipped;
+                decoder
+                    .push_bit_soft(
+                        bit != weak,
+                        if weak { 0.01 } else { 1.0 },
+                        &mut buf,
+                        &mut soft,
+                    )
+                    .unwrap()
+            })
+    }
+
+    #[test]
+    fn a_soft_decoded_frame_is_taken_as_it_checks_or_as_chase_corrects_it() {
+        let frame = [0x41; 16];
+        assert_eq!(decode_soft(&frame, None).as_deref(), Some(&frame[..]));
+        assert_eq!(decode_soft(&frame, Some(9)).as_deref(), Some(&frame[..]));
+        assert_eq!(decode_soft(&frame[..12], None), None);
+    }
 }
