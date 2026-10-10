@@ -313,4 +313,40 @@ mod tests {
             Err(Il2pError::InvalidHeader)
         ));
     }
+
+    const UI_PACKET: [u8; 16] = [
+        0x86, 0xa2, 0x40, 0x40, 0x40, 0x40, 0x60, 0x96, 0x96, 0x68, 0x90, 0x8a, 0x94, 0xff, 0x03,
+        0xf0,
+    ];
+
+    fn edited(edits: &[(usize, u8)]) -> [u8; 16] {
+        let mut packet = UI_PACKET;
+        for &(index, value) in edits {
+            packet[index] = value;
+        }
+        packet
+    }
+
+    #[test]
+    fn a_ui_packet_with_two_addresses_is_translated_whole() {
+        assert_eq!(encode(&UI_PACKET).1, [0u8; 0]);
+    }
+
+    #[test]
+    fn a_blank_destination_callsign_is_sent_untranslated() {
+        let packet = edited(&[(0, 0x40), (1, 0x40)]);
+        assert_eq!(encode(&packet).1, packet);
+    }
+
+    #[test]
+    fn a_source_that_is_not_the_last_address_is_sent_untranslated() {
+        let packet = edited(&[(13, 0xfe)]);
+        assert_eq!(encode(&packet).1, packet);
+    }
+
+    #[test]
+    fn a_destination_marked_as_the_last_address_is_sent_untranslated() {
+        let packet = edited(&[(6, 0x61)]);
+        assert_eq!(encode(&packet).1, packet);
+    }
 }
