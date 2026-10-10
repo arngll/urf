@@ -20,8 +20,9 @@
 //! 200 Hz at 1600 symbols a second.  The sum's magnitude against the sum
 //! of the products' magnitudes is near 1 only over such a repeating
 //! stretch, so it also says when the window holds a preamble.  The
-//! measurement is taken once a preamble, once the window has repeated
-//! for its whole length.
+//! measurement is taken once the window has repeated for its whole
+//! length, once a preamble, or under O-QPSK, while it gives the phase,
+//! each whole length again.
 //!
 //! The timing is Oerder and Meyr's: |r(n)|² has a line at the symbol
 //! rate whose phase is the decision instants', whatever the carrier.
@@ -143,8 +144,10 @@ impl Preamble {
             0
         };
         if self.armed && self.repeated_for >= self.products.len() {
-            self.armed = false;
-            return Some(self.measure());
+            let burst = self.measure();
+            self.armed = self.mode == Mode::Oqpsk && burst.phase.is_some();
+            self.repeated_for = 0;
+            return Some(burst);
         }
         if repeating < ENDED_BELOW {
             self.armed = true;

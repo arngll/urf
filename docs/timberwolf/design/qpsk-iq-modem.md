@@ -324,9 +324,28 @@ with LDPC, the largest fall one frame (uncoded, noise only at -6 dB);
 at 0.6 they gain as much with four cases a frame worse, at 0.9 three
 frames.  At 16000 symbols a second, timed by decisions, the same rule
 lost three frames at 6 dB, so it applies to Gardner's loop alone.
-Seed 19 of the same case still loses its second frame to a cycle slip
-of the Costas loop at 0 dB inside the sync word and header, after the
-burst was measured and taken.
+
+Under O-QPSK the preamble is measured again each window it repeats for,
+while the measurement gives the carrier's phase, and each measurement is
+taken by the rules above (timberwolf-z1r.105).  On 0x1b octets the
+decision-directed Costas detector is weakest: a carrier error mixes into
+each rail the other rail's value half a symbol off, and the Q rail,
+which changes sign every symbol, is there zero.  Measured open loop at
+10 degrees, the O-QPSK detector's mean error is 0.33 of QPSK's on the
+preamble and 0.58 on random data.  On seed 19 of the O-QPSK 1600
+uncoded IL2P case at 0 dB 25 Hz off, the third burst was measured and
+taken 36 symbols into its preamble; over the preamble's last 40 symbols
+the loop's frequency fell from 25 to 21 Hz and its phase walked 35
+degrees, and it slipped 180 degrees in the sync word and header.
+Measured again near the preamble's end the loops are turned and retuned
+before the sync word, and the frame decodes; over seeds 1-200 that
+case loses 1 frame where it lost 17.  The O-QPSK IL2P cases at 1600
+symbols a second decode 27518 -> 27756 frames uncoded, 26474 -> 26482
+with LDPC and 31926 with K=7 as before, and at 16000 20164 -> 20238,
+19285 -> 19308 and 20431 as before; the largest fall is 4 frames (LDPC
+at -6 dB, noise alone and combined).  HDLC's flags, which give O-QPSK the
+frequency alone, are measured once: retuned each window, K=7 HDLC lost a
+frame at 0 dB over seeds 1-20.
 
 O-QPSK's lines are measured at three samples a symbol as well
 (timberwolf-z1r.104).  At the RRC's roll-off of 0.25 r(n)² occupies
