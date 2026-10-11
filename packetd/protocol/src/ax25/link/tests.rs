@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use super::super::Modulus;
 use super::super::state::{
-    Effects, Indication, NegotiatedParams, RoundTrip, TimerId, Timers, Version,
+    Effects, Indication, NegotiatedParams, RoundTrip, TimerId, Timers, Version, WindowEffects,
 };
 use super::super::{ControlField, Final, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind};
 use super::*;
@@ -4461,4 +4461,78 @@ fn the_lifetime_timer_runs_on_in_timer_recovery_while_a_frame_is_outstanding() {
             ..Effects::EMPTY
         }
     );
+}
+
+fn connected(ctx: &mut LinkContext) -> Connected {
+    let Link::Connected(connected) = connected_link(ctx) else {
+        panic!("connected_link brings the link up");
+    };
+    connected
+}
+
+fn recovering(ctx: &mut LinkContext) -> TimerRecovery {
+    let (link, _effects) = send(Link::Connected(connected(ctx)), ctx);
+    let (Link::TimerRecovery(tr), _effects) = link.handle(ctx, Event::T1Expired) else {
+        panic!("T1 with a frame outstanding is recovery");
+    };
+    tr
+}
+
+#[test]
+fn a_connected_link_given_data_stays_up_with_the_frame_in_its_window() {
+    let mut ctx = test_ctx();
+    let s = connected(&mut ctx);
+    let data = Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"line"));
+
+    let Transition::Up(Up::Connected(mut s), effects) = s.dispatch(&mut ctx, data) else {
+        panic!("the link stays connected");
+    };
+    assert_eq!(
+        effects,
+        WindowEffects {
+            timers: Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3),
+            indications: Vec::new(),
+            round_trip: RoundTrip::Begin,
+        }
+    );
+    assert_eq!(s.windows.tx.take_frames().len(), 1);
+}
+
+#[test]
+fn a_connected_link_asked_to_hang_up_leaves_with_its_disc() {
+    let mut ctx = test_ctx();
+    let s = connected(&mut ctx);
+
+    let Transition::Left(link, effects) = s.dispatch(&mut ctx, Event::DisconnectRequest) else {
+        panic!("the link leaves Connected");
+    };
+    assert!(matches!(link, Link::AwaitingRelease(_)), "{link}");
+    assert_eq!(unnumbered_sent(&effects), [UnnumberedKind::Disc]);
+}
+
+#[test]
+fn a_recovering_link_asking_again_stays_up_with_the_enquiry_in_its_window() {
+    let mut ctx = test_ctx();
+    let tr = recovering(&mut ctx);
+
+    let Transition::Up(Up::TimerRecovery(mut tr), effects) =
+        tr.dispatch(&mut ctx, Event::T1Expired)
+    else {
+        panic!("the link stays in recovery");
+    };
+    assert_eq!(effects.round_trip, RoundTrip::Discard);
+    assert_eq!(tr.inner.windows.tx.take_frames().len(), 1);
+}
+
+#[test]
+fn a_recovering_link_asked_to_connect_stays_up_and_does_nothing() {
+    let mut ctx = test_ctx();
+    let tr = recovering(&mut ctx);
+
+    let Transition::Up(Up::TimerRecovery(_), effects) =
+        tr.dispatch(&mut ctx, Event::ConnectRequest)
+    else {
+        panic!("the link stays in recovery");
+    };
+    assert_eq!(effects, WindowEffects::NONE);
 }
