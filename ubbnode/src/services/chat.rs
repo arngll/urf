@@ -1247,6 +1247,41 @@ mod tests {
         cancel.cancel();
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn query_history_is_the_latest_lines_newest_first() {
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let (handle, _accept_rx) = spawn_test_chat(test_config(), cancel.clone());
+        let id = |s: &str| station::Id::parse(s).unwrap();
+        let mut sessions = Vec::new();
+        for call in ["N7LEM", "K1LOC"] {
+            let (tx, rx) = mpsc::channel(16);
+            sessions.push(rx);
+            let _ = handle.user_login(id(call), call.to_string(), String::new(), tx).await.unwrap();
+        }
+        handle.post(id("N7LEM"), "", "hello".to_string()).await.unwrap();
+
+        let lines = |records: Vec<HistoryRecord>| -> Vec<String> {
+            records.into_iter().map(|record| record.formatted).collect()
+        };
+        assert_eq!(
+            lines(handle.query_history(Some(Topic::default()), 2).await),
+            ["N7LEM: hello\n", "*** K1LOC (W1AW) has joined the chat\n"]
+        );
+        assert_eq!(
+            lines(handle.query_history(None, 50).await),
+            [
+                "N7LEM: hello\n",
+                "*** K1LOC (W1AW) has joined the chat\n",
+                "*** N7LEM (W1AW) has joined the chat\n"
+            ]
+        );
+        assert_eq!(
+            lines(handle.query_history(Some(Topic::new("ham")), 50).await),
+            Vec::<String>::new()
+        );
+        cancel.cancel();
+    }
+
     // ================================================================
     // Per-link task tests (z07.5.1.2)
     // ================================================================
@@ -1611,6 +1646,33 @@ mod tests {
         drop(rx);
         let err = handle.user_input(UserId(0), "test".to_string()).await.unwrap_err();
         assert!(matches!(err, ChatError::Gone), "expected ChatError::Gone, got: {err:?}");
+    }
+
+    #[tokio::test]
+    async fn a_handle_whose_chat_task_is_gone_finds_nothing() {
+        let (tx, rx) = mpsc::channel(1);
+        let handle = Handle { cmd_tx: tx, links: Arc::default() };
+        drop(rx);
+        assert_eq!(
+            (
+                handle.query_users().await.len(),
+                handle.query_links().await.len(),
+                handle.query_topics().await.len(),
+                handle.query_history(None, 50).await.len(),
+                handle.query_local_user_count().await,
+            ),
+            (0, 0, 0, 0, 0)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_link_task_whose_chat_task_is_gone_stops() {
+        let (cmd_tx, cmd_rx) = mpsc::channel(1);
+        drop(cmd_rx);
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let force = Arc::new(Notify::new());
+        let task = tokio::spawn(link_task(test_connector().0, cmd_tx, &cancel, &force).run());
+        tokio::time::timeout(STAYED_UP, task).await.expect("the link task stops").unwrap();
     }
 
     #[tokio::test]
