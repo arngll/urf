@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 pub use testkit::{ChildGuard, connect, free_ports, write_file};
@@ -46,7 +47,24 @@ pub fn spawn_noded_with(flags: &[&str], config: &Path) -> ChildGuard {
 }
 
 pub fn spawn_usrv(config: &Path) -> ChildGuard {
-    spawn_binary(&Path::new(env!("CARGO_BIN_EXE_ubbnode")).with_file_name("sessiond"), &[], config)
+    spawn_binary(sessiond(), &[], config)
+}
+
+pub fn sessiond() -> &'static Path {
+    static SESSIOND: OnceLock<PathBuf> = OnceLock::new();
+    SESSIOND.get_or_init(|| {
+        let profile =
+            Path::new(env!("CARGO_BIN_EXE_ubbnode")).parent().expect("a profile directory");
+        escargot::CargoBuild::new()
+            .package("sessiond")
+            .bin("sessiond")
+            .current_release()
+            .target_dir(profile.parent().expect("a target directory"))
+            .run()
+            .expect("sessiond builds")
+            .path()
+            .to_owned()
+    })
 }
 
 fn spawn_binary(binary: &Path, flags: &[&str], config: &Path) -> ChildGuard {

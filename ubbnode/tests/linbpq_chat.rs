@@ -228,8 +228,11 @@ impl Network {
                 daemon.display()
             ),
         );
-        let usrv = Path::new(env!("CARGO_BIN_EXE_ubbnode")).with_file_name("sessiond");
-        children.push(spawn(&usrv, &[usrv_config.to_str().unwrap()], &dir.path().join("usrv.log")));
+        children.push(spawn(
+            support::sessiond(),
+            &[usrv_config.to_str().unwrap()],
+            &dir.path().join("usrv.log"),
+        ));
         wait_for_socket("usrv", &daemon, Duration::from_secs(10));
 
         let config = write_file(

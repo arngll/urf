@@ -74,6 +74,7 @@ mail-builder = "1.0.0"
 loom = "0.7.2"
 
 [dev-dependencies]
+escargot = "0.5.15"
 rcgen = "0.14"
 russh = { workspace = true }
 rustix = { version = "1", features = ["fs"] }
