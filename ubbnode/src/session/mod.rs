@@ -611,9 +611,6 @@ pub(crate) mod mock_io {
     }
 }
 
-#[cfg(kani)]
-mod proofs;
-
 #[cfg(all(test, ubbnode_loom))]
 mod loom_models;
 

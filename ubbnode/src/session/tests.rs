@@ -124,6 +124,36 @@ fn apply_listen_mask_sets_field() {
 }
 
 #[test]
+fn every_set_holds_a_port_from_1_to_16_exactly_when_its_bit_is_set_and_takes_it_by_that_bit() {
+    for set in 0..=u16::MAX {
+        for n in 1..=16 {
+            let bit = 1 << (n - 1);
+            assert_eq!(PortSet(set).with(port(n)), Some(PortSet(set | bit)), "{set:#06x} {n}");
+            assert_eq!(PortSet(set).contains(port(n)), set & bit != 0, "{set:#06x} {n}");
+        }
+        assert_eq!(PortSet(set).is_empty(), set == 0, "{set:#06x}");
+    }
+}
+
+#[test]
+fn no_port_past_16_joins_a_set_or_is_in_one() {
+    for n in 17..=u16::MAX {
+        for set in [0, 0x5a5a, u16::MAX] {
+            assert_eq!(PortSet(set).with(port(n)), None, "{set:#06x} {n}");
+            assert!(!PortSet(set).contains(port(n)), "{set:#06x} {n}");
+        }
+    }
+}
+
+#[test]
+fn a_set_names_its_ports_in_order() {
+    assert_eq!(
+        PortSet(0b1000_0000_0010_0101).ports().map(port::Num::get).collect::<Vec<_>>(),
+        [1, 3, 6, 16]
+    );
+}
+
+#[test]
 fn apply_listen_mask_off() {
     let mut session = State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"));
     session.listen = PortSet::default().with(port(8)).unwrap();
