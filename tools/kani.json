@@ -1,6 +1,5 @@
 {
   "twl2": [
-    "hdlc_encode::proofs::bits_pack_most_significant_first_into_a_buffer_that_holds_them",
     "il2p::header::proofs::a_header_parses_back_to_the_packet_it_was_encoded_from",
     "il2p::header::proofs::any_header_parses_or_is_refused",
     "rs::proofs::a_lone_fx25_symbol_has_the_syndromes_of_its_place",

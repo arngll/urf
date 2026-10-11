@@ -7,9 +7,6 @@
 use crate::fcs::{crc16_hdlc, reverse_bits};
 use crate::hdlc::{HdlcError, Stuffer};
 
-#[cfg(kani)]
-mod proofs;
-
 /// Encode a raw frame into an HDLC bit sequence, as [`hdlc_encode`]
 /// does, and return how many bits it is: the closing flag's last bit
 /// ends it, before the zeros that pad `buf`'s last byte.
@@ -145,8 +142,79 @@ impl<'a> BitWriter<'a> {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
     use crate::hdlc::HdlcDecoder;
+
+    fn written(bits: &[bool], buf: &mut [u8]) -> Result<usize, HdlcError> {
+        let mut writer = BitWriter::new(buf);
+        bits.iter()
+            .try_for_each(|&bit| writer.write_bit(bit))
+            .and_then(|()| writer.flush())
+    }
+
+    fn packed(bits: &[bool]) -> Vec<u8> {
+        bits.chunks(8)
+            .map(|byte| {
+                (0..8).fold(0, |packed, index| {
+                    packed << 1 | u8::from(byte.get(index) == Some(&true))
+                })
+            })
+            .collect()
+    }
+
+    fn packs_most_significant_first_into_a_buffer_that_holds_them(bits: &[bool], room: usize) {
+        let mut buf = vec![0u8; room];
+        let needed = bits.len().div_ceil(8);
+        match written(bits, &mut buf) {
+            Ok(len) => {
+                assert_eq!(len, needed, "{bits:?} into {room}");
+                assert_eq!(buf[..len], packed(bits), "{bits:?} into {room}");
+            }
+            Err(HdlcError::EncodeBufTooSmall { needed, available }) => {
+                assert!(room < bits.len().div_ceil(8), "{bits:?} into {room}");
+                assert_eq!(
+                    (needed, available),
+                    (room + 1, room),
+                    "{bits:?} into {room}"
+                );
+            }
+            Err(error) => panic!("{error} for {bits:?} into {room}"),
+        }
+    }
+
+    #[test]
+    fn every_run_of_up_to_sixteen_bits_packs_into_a_buffer_that_holds_them() {
+        for count in 0..=16 {
+            for run in 0..1u32 << count {
+                let bits: Vec<bool> = (0..count).map(|bit| run >> bit & 1 == 1).collect();
+                for room in 0..=2 {
+                    packs_most_significant_first_into_a_buffer_that_holds_them(&bits, room);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nine_bits_pack_into_two_bytes_padded_with_zeros() {
+        let bits = [true, false, true, true, false, false, true, false, true];
+        let mut buf = [0xFF; 3];
+        assert_eq!(written(&bits, &mut buf).unwrap(), 2);
+        assert_eq!(buf, [0xB2, 0x80, 0xFF]);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn bits_pack_most_significant_first_into_a_buffer_that_holds_them(
+            bits in prop::collection::vec(any::<bool>(), 0..=2048),
+            room in 0..=260usize,
+        ) {
+            packs_most_significant_first_into_a_buffer_that_holds_them(&bits, room);
+        }
+    }
 
     /// Encode then decode, assert round-trip equality.
     fn round_trip(payload: &[u8]) {
