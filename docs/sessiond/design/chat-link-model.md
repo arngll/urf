@@ -189,19 +189,18 @@ variant shows each:
 
 `chat_links.cfg` is a cycle of three nodes, each link dialed by one
 end, with a user at each node in chat from the start, one message, two
-topics, one move and four dials; it holds NoMessageShownTwice. The
-speaker's line goes to both its links, so the node across the cycle
-can hear it twice, and only the duplicate list keeps it from being
-shown twice (`dup_expires`). `chat_links_liveness.cfg` is the same
-cycle with no moves and three dials, and holds EventuallyQuiet, the one
-property it checks. `chat_links_tree.cfg` is a chain of three nodes
-with users at the ends who join as moves, three moves, four dials and
-up to two lost links, and holds every property. `chat_links_cycle.cfg`
-and `chat_links_cycle_reach.cfg` are the cycle with a user at each node,
-one message, one move and four dials, checked for presence (with
-`ToldIsHeard`) and for delivery; they hold with usrv's loop breaking
-and told sets, and without them they do not (see LinBPQ's limitations
-and Breaking loops, below). These
+topics, one move and four dials; it holds NoMessageShownTwice,
+PresenceAgreesWhenQuiet (with `ToldIsHeard`) and ReachesItsTopic in one
+run. The speaker's line goes to both its links, so the node across the
+cycle can hear it twice, and only the duplicate list keeps it from
+being shown twice (`dup_expires`). Presence and delivery hold with
+usrv's loop breaking and told sets, and without them they do not (see
+LinBPQ's limitations and Breaking loops, below).
+`chat_links_liveness.cfg` is the same cycle with no moves and three
+dials, and holds EventuallyQuiet, the one property it checks.
+`chat_links_tree.cfg` is a chain of three nodes with users at the ends
+who join as moves, three moves, four dials and up to two lost links,
+and holds every property. These
 configurations run with `BreakLoops`; the variants below keep it off
 unless they say otherwise.
 
@@ -215,8 +214,8 @@ Each other configuration must violate what the manifest names.
 | `same_text` | two messages from one user with the same text, on the chain | ReachesItsTopic |
 | `forget_neighbor_only` | usrv's `link_disconnected` before usrv-6so.189.41, on the chain: a lost link forgets only the neighbor's users and tells the others one unlink (usrv-6so.189.41) | PresenceAgreesWhenQuiet |
 | `topic_as_sender` | LinBPQ's `topic_xmit` in `state_tell`, on the chain (see below) | PresenceAgreesWhenQuiet |
-| `cycle_no_break` | `cycle` without `BreakLoops`: LinBPQ's window | PresenceAgreesWhenQuiet |
-| `cycle_reach_no_break` | `cycle_reach` without `BreakLoops` | ReachesItsTopic |
+| `cycle_no_break` | `chat_links` without `BreakLoops`: LinBPQ's window | PresenceAgreesWhenQuiet |
+| `cycle_reach_no_break` | `chat_links` without `BreakLoops` | ReachesItsTopic |
 | `race_keeps_state` | on `race` (below), an end that replaces a linked circuit answers the new one without `link_drop` | PresenceAgreesWhenQuiet |
 
 `chat_links_race.cfg` is the chain with `Race`: both ends of a link
