@@ -87,14 +87,18 @@ impl From<Up> for Link {
 
 enum Transition {
     Up(Up, WindowEffects),
-    Left(Link, Effects),
+    Disconnected(Disconnected, Effects),
+    AwaitingRelease(AwaitingRelease, Effects),
+    Asked(ConnectRequestResult),
 }
 
 impl From<Transition> for (Link, Effects) {
     fn from(transition: Transition) -> Self {
         match transition {
             Transition::Up(up, out) => (up.into(), out.into()),
-            Transition::Left(link, out) => (link, out),
+            Transition::Disconnected(next, out) => (Link::Disconnected(next), out),
+            Transition::AwaitingRelease(next, out) => (Link::AwaitingRelease(next), out),
+            Transition::Asked(result) => asked(result),
         }
     }
 }
@@ -834,7 +838,7 @@ impl Connected {
             },
             Event::DisconnectRequest => {
                 let (next, out) = s.on_disconnect_request(ctx);
-                Transition::Left(Link::AwaitingRelease(next), out)
+                Transition::AwaitingRelease(next, out)
             }
             // T1 on a live link is an unanswered I-frame or poll:
             // recovery.  There is no other kind here, the negotiation
@@ -871,7 +875,7 @@ impl TimerRecovery {
             // still hangs up: DISC goes as from Connected.
             Event::DisconnectRequest => {
                 let (next, out) = tr.inner.on_disconnect_request(ctx);
-                Transition::Left(Link::AwaitingRelease(next), out)
+                Transition::AwaitingRelease(next, out)
             }
             Event::DataRequest(pid, data) => match tr.on_data_request(ctx, pid, data) {
                 Ok(out) => Transition::Up(Up::TimerRecovery(tr), out),
@@ -944,19 +948,16 @@ fn unnumbered_on(
     match kind {
         UnnumberedKind::Disc => {
             let (next, out) = connected.on_disc(ctx, frame);
-            Transition::Left(Link::Disconnected(next), out)
+            Transition::Disconnected(next, out)
         }
-        UnnumberedKind::Frmr => {
-            let (next, out) = asked(connected.on_frmr(ctx));
-            Transition::Left(next, out)
-        }
+        UnnumberedKind::Frmr => Transition::Asked(connected.on_frmr(ctx)),
         UnnumberedKind::Dm => {
             let (next, out) = connected.on_peer_dm(ctx);
-            Transition::Left(Link::Disconnected(next), out)
+            Transition::Disconnected(next, out)
         }
         UnnumberedKind::Sabme if !ctx.version.speaks_v22() => {
             let (next, out) = connected.refuse_connection(ctx, frame);
-            Transition::Left(Link::Disconnected(next), out)
+            Transition::Disconnected(next, out)
         }
         UnnumberedKind::Sabm | UnnumberedKind::Sabme => sabm_on(connected, ctx, frame, kind, stay),
         UnnumberedKind::Xid if frame.command_response() == CommandResponse::Command => {
@@ -1044,7 +1045,7 @@ fn retried<S>(retry: Retry<S>, again: fn(S) -> Link) -> (Link, Effects) {
 fn enquired(retry: Retry<TimerRecovery, WindowEffects>) -> Transition {
     match retry {
         Retry::Again(next, out) => Transition::Up(Up::TimerRecovery(next), out),
-        Retry::GiveUp(next, out) => Transition::Left(Link::Disconnected(next), out),
+        Retry::GiveUp(next, out) => Transition::Disconnected(next, out),
     }
 }
 

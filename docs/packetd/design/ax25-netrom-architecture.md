@@ -522,12 +522,19 @@ enum Up {
 
 enum Transition {
     Up(Up, WindowEffects),
-    Left(Link, Effects),
+    Disconnected(Disconnected, Effects),
+    AwaitingRelease(AwaitingRelease, Effects),
+    Asked(ConnectRequestResult),
 }
 ```
 
-`Up` is the link still up, its frames in its send window; `Left` is
-the state it went to instead, with the frames that go with it.
+`Up` is the link still up, its frames in its send window.  The others
+are the states it can go to instead, with the frames that go with
+them: `Disconnected` on DISC, DM, a SABME refused or N2 tries given
+up; `AwaitingRelease` on a disconnect request; `Asked` on an FRMR,
+whose `ConnectRequestResult` names the state the restart goes to.  An
+up state is not among them, so the type rules out a link that leaves
+and stays up.
 
 Unhandled (state, event) combinations return the state unchanged with
 `Effects::EMPTY` — the port thread does not need to enumerate all
