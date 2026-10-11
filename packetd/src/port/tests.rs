@@ -138,6 +138,11 @@ impl Id {
 // -- port::Id --
 
 #[test]
+fn a_port_name_as_a_metrics_label_is_the_name() {
+    assert_eq!(Name::from("vhf").shared(), Arc::from("vhf"));
+}
+
+#[test]
 fn port_id_display() {
     let id = Id::num(42);
     assert_eq!(format!("{id}"), "42");
@@ -309,6 +314,22 @@ fn a_secured_port_seals_its_beacons_with_the_key_it_sends_by() {
         protocol::arngll::security::open(&key, &sent.payload),
         Ok((frame, payload.to_vec()))
     );
+    running.stop();
+}
+
+#[test]
+fn a_secured_port_whose_frame_counter_is_used_up_sends_no_beacon() {
+    let dir = tempfile::tempdir().unwrap();
+    let counter = dir.path().join("vhf.counter");
+    std::fs::write(&counter, "4294967295").unwrap();
+    let key = protocol::arngll::security::Key::new(*b"the index key #1");
+    let mut config = test_port_config("vhf", None);
+    config.arngll.beacon_interval = Some(Duration::from_millis(50));
+    config.arngll.security =
+        Some(crate::config::ArngllSecurity::keyless(counter).sending_by(1, key));
+    let mut running = Running::start(&config);
+
+    assert_eq!(running.next_given().map(|sent| sent.payload), None);
     running.stop();
 }
 
@@ -619,6 +640,7 @@ fn a_modem_that_does_not_say_how_it_heard_leaves_the_port_its_choice() {
     let (mut port, mut ch) = test_port_channels();
     heard(&ch._in_tx, "N7LEM", 0, 0);
     heard(&ch._in_tx, "VK2DOT", 0, 3);
+    heard(&ch._in_tx, "W1AW", 2, 0);
     drop(std::mem::replace(
         &mut ch._in_tx,
         crossbeam_channel::bounded(1).0,
@@ -634,6 +656,46 @@ fn a_modem_that_does_not_say_how_it_heard_leaves_the_port_its_choice() {
         (1, 3),
         "the framing was said, the modulation was not"
     );
+    port.transmit_to_modem(sabm("W1AW", "VK3XX-1"));
+    assert_eq!(
+        sent(&mut ch._out_rx),
+        (2, 1),
+        "the modulation was said, the framing was not"
+    );
+}
+
+#[test]
+fn a_frame_that_is_not_ax25_leaves_no_station_remembered() {
+    let (mut port, _ch) = test_port_channels();
+    port.note_heard(&crate::modem::Frame {
+        modulation: 1,
+        framing: 3,
+        payload: Bytes::from_static(b"not AX.25"),
+        ..Default::default()
+    });
+    assert_eq!(port.heard.len(), 0);
+}
+
+#[test]
+fn a_port_says_carrier_is_detected_as_its_modem_last_said() {
+    let (_in_tx, in_rx) = crossbeam_channel::bounded(1);
+    let (out_tx, _out_rx) = tokio::sync::mpsc::channel(1);
+    let (dcd_tx, dcd_rx) = crossbeam_channel::bounded(1);
+    let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
+    let handle = PortHandle {
+        rx: in_rx,
+        tx: out_tx,
+        dcd_rx,
+    };
+    let (mut port, _switch) = port_on_switch(&test_port_config("vhf", None), handle, mgmt_tx);
+    port.shutdown.store(true, Ordering::Relaxed);
+    let mut detected = Vec::new();
+    for active in [true, false] {
+        dcd_tx.send(active).unwrap();
+        port.run();
+        detected.push(port.mac.dcd());
+    }
+    assert_eq!(detected, [true, false]);
 }
 
 #[test]

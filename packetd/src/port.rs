@@ -638,9 +638,8 @@ impl Port {
                     }
                 }
                 recv(self.port_rx) -> result => {
-                    match result {
-                        Ok(bytes) => self.transmit_to_modem(bytes),
-                        Err(_) => break, // switch shut down
+                    if let Ok(bytes) = result {
+                        self.transmit_to_modem(bytes);
                     }
                 }
                 recv(self.handle.dcd_rx) -> result => {
