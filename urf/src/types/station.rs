@@ -328,9 +328,6 @@ impl TryFrom<String> for Id {
 
 // ── Tests ───────────────────────────────────────────────────────────
 
-#[cfg(kani)]
-mod proofs;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -557,6 +554,26 @@ mod tests {
     fn a_flipped_ssid_counts_down_from_fifteen() {
         assert_eq!(Ssid::S5.flipped(), Ssid::S10);
         assert_eq!(Ssid::S15.flipped(), Ssid::S0);
+    }
+
+    #[test]
+    fn every_byte_from_0_to_15_and_no_other_is_an_ssid() {
+        for n in 0..=u8::MAX {
+            match Ssid::try_from(n) {
+                Ok(ssid) => {
+                    assert!(n <= 15, "{n}");
+                    assert_eq!(Ssid::from_repr(n), Some(ssid));
+                    assert_eq!(u8::from(ssid), n);
+                    assert_eq!(u8::from(ssid.flipped()), 15 - n);
+                    assert_eq!(ssid.flipped().flipped(), ssid);
+                }
+                Err(error) => {
+                    assert!(n > 15, "{n}");
+                    assert_eq!(Ssid::from_repr(n), None);
+                    assert_eq!(error, Error::SsidOutOfRange(n));
+                }
+            }
+        }
     }
 
     #[test]

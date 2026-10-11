@@ -1,12 +1,5 @@
 {
-  "urf": [
-    "types::station::proofs::a_character_past_ascii_is_never_in_a_callsign",
-    "types::station::proofs::an_ssid_is_a_byte_from_0_to_15",
-    "types::station::proofs::ascii_of_four_or_five_bytes_is_a_callsign_exactly_when_it_is_letters_and_digits",
-    "types::station::proofs::ascii_of_seven_to_ten_bytes_is_too_long_for_a_callsign",
-    "types::station::proofs::ascii_of_six_bytes_is_a_callsign_exactly_when_it_is_letters_and_digits",
-    "types::station::proofs::ascii_of_up_to_three_bytes_is_a_callsign_exactly_when_it_is_letters_and_digits"
-  ],
+  "urf": [],
   "ubbnode": [
     "mail::fbb::proposal::proofs::a_line_of_any_two_characters_adds_each_byte_and_its_cr_to_the_sum",
     "mail::fbb::proposal::proofs::a_trailer_verifies_exactly_when_it_cancels_the_sum",

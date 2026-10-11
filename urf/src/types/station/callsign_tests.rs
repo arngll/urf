@@ -80,6 +80,40 @@ fn same_callsign_is_equal() {
 }
 
 #[test]
+fn a_character_past_ascii_is_refused_as_itself_or_as_too_long() {
+    assert_eq!(Callsign::try_from("ÅB"), Err(Error::InvalidChar('Å')));
+    assert_eq!(Callsign::try_from("N7LÅ"), Err(Error::InvalidChar('Å')));
+    assert_eq!(Callsign::try_from("N-Å"), Err(Error::InvalidChar('-')));
+    assert_eq!(Callsign::try_from("N7LEMÅ"), Err(Error::TooLong("N7LEMÅ".to_owned())));
+}
+
+fn specified(text: &str) -> Result<String, Error> {
+    match text.len() {
+        0 => Err(Error::Empty),
+        1..=6 => match text.chars().find(|ch| !ch.is_ascii_alphanumeric()) {
+            Some(bad) => Err(Error::InvalidChar(bad)),
+            None => Ok(text.to_ascii_uppercase()),
+        },
+        _ => Err(Error::TooLong(text.to_owned())),
+    }
+}
+
+fn parsed(text: &str) -> Result<String, Error> {
+    Callsign::new(text).map(|call| call.as_str().to_owned())
+}
+
+#[test]
+fn ascii_of_up_to_three_bytes_is_a_callsign_exactly_when_it_is_letters_and_digits() {
+    for len in 0..=3 {
+        for index in 0..1u32 << (7 * len) {
+            let text: String =
+                (0..len).map(|place| char::from((index >> (7 * place)) as u8 & 0x7f)).collect();
+            assert_eq!(parsed(&text), specified(&text), "{text:?}");
+        }
+    }
+}
+
+#[test]
 fn a_callsign_says_what_is_wrong_with_it() {
     assert_eq!(Callsign::try_from(""), Err(Error::Empty));
     assert_eq!(Callsign::try_from("TOOLONG1"), Err(Error::TooLong("TOOLONG1".to_owned())));
@@ -93,6 +127,11 @@ mod properties {
 
     use super::*;
 
+    fn ascii_then_another_character() -> impl Strategy<Value = String> {
+        ("[\\x00-\\x7f]{0,6}", any::<char>().prop_filter("past ASCII", |ch| !ch.is_ascii()))
+            .prop_map(|(ascii, other)| format!("{ascii}{other}"))
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(1024))]
 
@@ -100,6 +139,19 @@ mod properties {
         fn a_callsign_reads_back_as_it_displays(text in "[A-Z0-9]{1,6}") {
             let call = Callsign::try_from(text.as_str()).unwrap();
             prop_assert_eq!(Callsign::try_from(call.to_string().as_str()), Ok(call));
+        }
+
+        #[test]
+        fn ascii_of_four_to_ten_bytes_is_a_callsign_exactly_when_it_is_letters_and_digits(
+            text in prop_oneof!["[A-Za-z0-9]{4,10}", "[\\x00-\\x7f]{4,10}"],
+        ) {
+            prop_assert_eq!(parsed(&text), specified(&text));
+        }
+
+        #[test]
+        fn a_character_past_ascii_is_never_in_a_callsign(text in ascii_then_another_character()) {
+            prop_assert_eq!(parsed(&text), specified(&text));
+            prop_assert!(parsed(&text).is_err());
         }
 
         #[test]
