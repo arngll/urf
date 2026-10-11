@@ -1,8 +1,5 @@
 {
   "twl2": [
-    "hdlc::proofs::a_stuffed_bit_reaches_the_decoder_as_itself_and_keeps_it_in_step",
-    "hdlc::proofs::the_closing_flag_ends_the_frame_with_the_bytes_assembled",
-    "hdlc::proofs::the_opening_flag_puts_the_decoder_in_step_with_a_new_stuffer",
     "hdlc_encode::proofs::bits_pack_most_significant_first_into_a_buffer_that_holds_them",
     "il2p::header::proofs::a_header_parses_back_to_the_packet_it_was_encoded_from",
     "il2p::header::proofs::any_header_parses_or_is_refused",

@@ -11,9 +11,6 @@ use crate::fcs::{check_hdlc_fcs, reverse_bits};
 /// Minimum valid AX.25 frame length in bytes (addresses + control + FCS).
 const MIN_FRAME_LEN: usize = 15;
 
-#[cfg(kani)]
-mod proofs;
-
 /// Errors produced by the HDLC decoder and encoder.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum HdlcError {
@@ -303,6 +300,8 @@ impl Default for HdlcDecoder {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     #[test]
@@ -393,6 +392,159 @@ mod tests {
         expected.push(Step::Closed(1));
         assert_eq!(steps, expected);
         assert_eq!(buf[0], 0b1111_1011);
+    }
+
+    /// The flag, sent most significant bit first.
+    const FLAG: [bool; 8] = [false, true, true, true, true, true, true, false];
+
+    fn in_step(decoder: &HdlcDecoder, stuffer: &Stuffer) -> bool {
+        decoder.state == State::Receiving
+            && stuffer.ones < 5
+            && decoder.ones_count == stuffer.ones
+            && decoder.shift_reg.trailing_ones() == u32::from(stuffer.ones)
+    }
+
+    /// Every decoder that has heard a stuffer counting `ones` in a row,
+    /// with any partly assembled byte and room for one more whole byte in
+    /// a buffer of two.
+    fn decoders_in_step_with(ones: u8) -> impl Iterator<Item = HdlcDecoder> {
+        (0..=u8::MAX)
+            .filter(move |shift_reg| shift_reg.trailing_ones() == u32::from(ones))
+            .flat_map(|shift_reg| (0..2).map(move |pos| (shift_reg, pos)))
+            .flat_map(|(shift_reg, pos)| (0..8).map(move |bit_pos| (shift_reg, pos, bit_pos)))
+            .flat_map(move |(shift_reg, pos, bit_pos)| {
+                (0..=u8::MAX).map(move |current_byte| HdlcDecoder {
+                    shift_reg,
+                    ones_count: ones,
+                    state: State::Receiving,
+                    pos,
+                    current_byte,
+                    bit_pos,
+                })
+            })
+    }
+
+    #[test]
+    fn the_opening_flag_puts_the_decoder_in_step_with_a_new_stuffer() {
+        let mut decoder = HdlcDecoder::new();
+        let mut buf = [0u8; 2];
+        let steps: Vec<Step> = FLAG
+            .iter()
+            .map(|&bit| decoder.step(bit, &mut buf).unwrap())
+            .collect();
+        let mut expected = vec![Step::Hunting; 7];
+        expected.push(Step::Opened);
+        assert_eq!(steps, expected);
+        assert!(in_step(&decoder, &Stuffer::default()));
+        assert_eq!((decoder.pos, decoder.bit_pos), (0, 0));
+    }
+
+    #[test]
+    fn a_stuffed_bit_reaches_the_decoder_as_itself_and_keeps_it_in_step() {
+        const BEFORE: [u8; 2] = [0xA5, 0x3C];
+        for ones in 0..5 {
+            for start in decoders_in_step_with(ones) {
+                for bit in [false, true] {
+                    let mut stuffer = Stuffer { ones };
+                    let mut decoder = HdlcDecoder { ..start };
+                    let mut buf = BEFORE;
+                    let mut steps = vec![decoder.step(bit, &mut buf).unwrap()];
+                    if stuffer.zero_after(bit) {
+                        steps.push(decoder.step(false, &mut buf).unwrap());
+                    }
+
+                    let state = (
+                        ones,
+                        start.shift_reg,
+                        start.pos,
+                        start.bit_pos,
+                        start.current_byte,
+                        bit,
+                    );
+                    let expected_steps = if ones == 4 && bit {
+                        vec![Step::Data, Step::Stuffed]
+                    } else {
+                        vec![Step::Data]
+                    };
+                    assert_eq!(steps, expected_steps, "{state:?}");
+                    assert!(in_step(&decoder, &stuffer), "{state:?}");
+                    let assembled = start.current_byte << 1 | u8::from(bit);
+                    let mut after = BEFORE;
+                    let expected = if start.bit_pos < 7 {
+                        (start.pos, start.bit_pos + 1, assembled)
+                    } else {
+                        after[start.pos] = assembled;
+                        (start.pos + 1, 0, 0)
+                    };
+                    assert_eq!(
+                        (decoder.pos, decoder.bit_pos, decoder.current_byte),
+                        expected,
+                        "{state:?}"
+                    );
+                    assert_eq!(buf, after, "{state:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_closing_flag_ends_the_frame_with_the_bytes_assembled() {
+        for ones in 0..5 {
+            for start in decoders_in_step_with(ones).filter(|decoder| decoder.bit_pos == 0) {
+                let mut decoder = HdlcDecoder { ..start };
+                let mut buf = [0u8; 2];
+                let steps: Vec<Step> = FLAG
+                    .iter()
+                    .map(|&bit| decoder.step(bit, &mut buf).unwrap())
+                    .collect();
+                let mut expected = vec![Step::Data; 7];
+                expected.push(Step::Closed(start.pos));
+                let state = (ones, start.shift_reg, start.pos, start.current_byte);
+                assert_eq!(steps, expected, "{state:?}");
+                assert!(in_step(&decoder, &Stuffer::default()), "{state:?}");
+                assert_eq!((decoder.pos, decoder.bit_pos), (0, 0), "{state:?}");
+            }
+        }
+    }
+
+    fn msb_first_bits(bytes: &[u8]) -> impl Iterator<Item = bool> + '_ {
+        bytes
+            .iter()
+            .flat_map(|&byte| (0..8).rev().map(move |bit| byte >> bit & 1 == 1))
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn a_stuffed_frame_between_flags_reaches_the_decoder_as_sent(
+            bytes in prop::collection::vec(any::<u8>(), 0..=64),
+        ) {
+            let mut stuffer = Stuffer::default();
+            let mut sent = FLAG.to_vec();
+            let mut expected = vec![Step::Hunting; 7];
+            expected.push(Step::Opened);
+            for bit in msb_first_bits(&bytes) {
+                sent.push(bit);
+                expected.push(Step::Data);
+                if stuffer.zero_after(bit) {
+                    sent.push(false);
+                    expected.push(Step::Stuffed);
+                }
+            }
+            sent.extend(FLAG);
+            expected.extend([Step::Data; 7]);
+            expected.push(Step::Closed(bytes.len()));
+
+            let mut decoder = HdlcDecoder::new();
+            let mut buf = vec![0u8; bytes.len()];
+            let steps: Vec<Step> = sent
+                .iter()
+                .map(|&bit| decoder.step(bit, &mut buf).unwrap())
+                .collect();
+            prop_assert_eq!(steps, expected);
+            prop_assert_eq!(buf, bytes);
+        }
     }
 
     #[test]
