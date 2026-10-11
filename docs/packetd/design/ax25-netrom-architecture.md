@@ -477,10 +477,13 @@ states.  This is the only place where dynamic dispatch occurs:
 ```rust
 pub enum Link {
     Disconnected(Disconnected),
+    Settling(Settling),
     XidAnswered(XidAnswered),
     XidSent(XidSent),
     SabmSent(SabmSent),
     SabmeSent(SabmeSent),
+    SabmeTried(SabmeTried),
+    SabmeRefused(SabmeRefused),
     AwaitingRelease(AwaitingRelease),
     Connected(Connected),
     TimerRecovery(TimerRecovery),
@@ -494,9 +497,13 @@ the typed states it wraps.  It dispatches via a single method:
 pub enum Event {
     ConnectRequest,
     DisconnectRequest,
-    DataRequest(Bytes),
+    DataRequest(Pid, Bytes),
     FrameReceived(Frame),
     T1Expired,
+    T2Expired,
+    T3Expired,
+    LifetimeExpired,
+    Polled,
 }
 
 impl Link {
