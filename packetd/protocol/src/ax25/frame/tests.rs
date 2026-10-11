@@ -1613,6 +1613,44 @@ fn addressed_names_a_u_frame_under_either_modulus() {
 }
 
 #[test]
+fn addressed_gives_a_ui_frame_whole_under_either_modulus() {
+    let ui = Frame::ui(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        &[station::Id::try_from("WIDE2-2").unwrap()],
+        Pid::NoLayer3,
+        b"hello",
+    );
+    assert_eq!(Addressed::parse(&ui.encode()).unwrap().ui(), Some(ui));
+}
+
+#[test]
+fn addressed_gives_a_bare_ui_frame_with_its_poll_bit_and_no_pid() {
+    let bare = Frame::command_u(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        UnnumberedKind::Ui,
+        Poll::Poll,
+    );
+    assert_eq!(Addressed::parse(&bare.encode()).unwrap().ui(), Some(bare));
+}
+
+#[test]
+fn addressed_gives_no_ui_frame_for_any_other_frame() {
+    let sabm = Frame::command_u(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        UnnumberedKind::Sabm,
+        Poll::Poll,
+    );
+    assert_eq!(Addressed::parse(&sabm.encode()).unwrap().ui(), None);
+    assert_eq!(
+        Addressed::parse(&v22_i_frame().encode()).unwrap().ui(),
+        None
+    );
+}
+
+#[test]
 fn addressed_rejects_what_the_whole_parse_rejected() {
     assert_eq!(Addressed::parse(&[0u8; 14]), Err(Error::TooShort(14)));
     let mut unknown_u = v22_i_frame().encode().to_vec();
@@ -1848,12 +1886,24 @@ mod properties {
         }
 
         #[test]
+        fn a_frame_read_to_its_addresses_is_whole_as_a_ui_frame_exactly_when_it_is_one(
+            frame in strategy::modulus().prop_flat_map(strategy::frame),
+        ) {
+            let is_ui = matches!(
+                frame.control,
+                ControlField::U { kind: UnnumberedKind::Ui, .. }
+            );
+            let addressed = Addressed::parse(&frame.encode()).unwrap();
+            prop_assert_eq!(addressed.ui(), is_ui.then_some(frame));
+        }
+
+        #[test]
         fn any_bytes_parse_or_are_refused(
             bytes in prop::collection::vec(any::<u8>(), 0..128),
             modulus in strategy::modulus(),
         ) {
             let _ = Frame::parse_with_modulus(&bytes, modulus);
-            let _ = Addressed::parse(&bytes);
+            let _ = Addressed::parse(&bytes).map(|a| a.ui());
         }
 
         #[test]
