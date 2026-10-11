@@ -15,6 +15,7 @@
 //! Design: [`docs/design/transmit-window.md`], TLA+ model: `ax25_tx_window.tla`
 
 use std::num::NonZeroU8;
+use std::time::Duration;
 
 use bytes::Bytes;
 
@@ -29,8 +30,9 @@ use crate::station;
 /// An acknowledgment counted is forgotten no sooner than a lifetime
 /// after it was taken, since it moves to the older epoch when its own
 /// ends and goes when that one does.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 struct Recent {
+    lifetime: Duration,
     epochs: [u16; 2],
     /// The SABM(E) this link answered, while the medium may still hold
     /// a copy of it, and the epochs turned since (ukza-831.49).
@@ -40,16 +42,21 @@ struct Recent {
 
 impl Recent {
     /// A lifetime has gone by: the epochs turn, an answered SABM(E)
-    /// is a turn older, and whether the timer runs on, which it does
-    /// while anything is outstanding, still counted, or still answered.
-    fn turn(&mut self, outstanding: u8) -> bool {
+    /// is a turn older, and the lifetime the timer runs on for, if it
+    /// does, which it does while anything is outstanding, still
+    /// counted, or still answered.
+    fn turn(&mut self, outstanding: u8) -> Option<Duration> {
         self.epochs = [0, self.epochs[0]];
         self.answered = match self.answered {
             Some((kind, 0)) => Some((kind, 1)),
             _ => None,
         };
         self.running = self.epochs[1] > 0 || outstanding > 0 || self.answered.is_some();
-        self.running
+        self.running.then_some(self.lifetime)
+    }
+
+    fn start(&mut self) -> Option<Duration> {
+        (!std::mem::replace(&mut self.running, true)).then_some(self.lifetime)
     }
 
     fn acknowledged(self) -> usize {
@@ -145,42 +152,43 @@ impl TransmitWindow {
 
     /// Count acknowledgments for the frame lifetime guard: a port
     /// whose medium may hold a copy of a frame for a lifetime.
-    pub(crate) fn guard_lifetime(&mut self) {
-        self.recent = Some(Recent::default());
+    pub(crate) fn guard_lifetime(&mut self, lifetime: Duration) {
+        self.recent = Some(Recent {
+            lifetime,
+            epochs: [0; 2],
+            answered: None,
+            running: false,
+        });
     }
 
-    /// A new frame went out: whether the lifetime timer must be
-    /// started for it, which it must when guarding and not running.
-    pub(crate) fn start_lifetime(&mut self) -> bool {
-        match &mut self.recent {
-            Some(recent) if !recent.running => {
-                recent.running = true;
-                true
-            }
-            _ => false,
-        }
+    /// A new frame went out: the lifetime to start the timer with, if
+    /// it must be started for it, which it must when guarding and not
+    /// running.
+    pub(crate) fn start_lifetime(&mut self) -> Option<Duration> {
+        self.recent.as_mut().and_then(Recent::start)
     }
 
-    /// The lifetime timer expired: the epochs turn, and whether the
-    /// timer runs on, which it does while anything is outstanding,
-    /// still counted, or still answered.
-    pub(crate) fn turn_lifetime_epoch(&mut self) -> bool {
+    /// The lifetime timer expired: the epochs turn, and the lifetime
+    /// the timer runs on for, if it does, which it does while anything
+    /// is outstanding, still counted, or still answered.
+    pub(crate) fn turn_lifetime_epoch(&mut self) -> Option<Duration> {
         let outstanding = self.outstanding();
         let Some(recent) = &mut self.recent else {
-            return false;
+            return None;
         };
         recent.turn(outstanding)
     }
 
     /// A SABM(E) of `kind` was answered: a copy of it is not a reset
     /// until two epochs have turned, which is a lifetime at least.
-    /// Whether the lifetime timer must be started for it.
-    pub(crate) fn answered(&mut self, kind: UnnumberedKind) -> bool {
+    /// The lifetime to start the timer with, if it must be started for
+    /// it.
+    pub(crate) fn answered(&mut self, kind: UnnumberedKind) -> Option<Duration> {
         let Some(recent) = &mut self.recent else {
-            return false;
+            return None;
         };
         recent.answered = Some((kind, 0));
-        !std::mem::replace(&mut recent.running, true)
+        recent.start()
     }
 
     /// Whether a SABM(E) of `kind` may be a copy of the one answered.

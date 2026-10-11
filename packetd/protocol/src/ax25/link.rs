@@ -821,7 +821,7 @@ impl Connected {
                 (Link::Connected(s), Effects::EMPTY)
             }
             Event::LifetimeExpired => {
-                let out = s.on_lifetime_expired(ctx);
+                let out = s.on_lifetime_expired();
                 (Link::Connected(s), out.into())
             }
             Event::T3Expired => {
@@ -856,7 +856,7 @@ impl TimerRecovery {
                 (Link::TimerRecovery(tr), Effects::EMPTY)
             }
             Event::LifetimeExpired => {
-                let out = tr.inner.on_lifetime_expired(ctx);
+                let out = tr.inner.on_lifetime_expired();
                 (Link::TimerRecovery(tr), out.into())
             }
             event => unanswered(Link::TimerRecovery(tr), event),
@@ -966,7 +966,7 @@ fn sabm_on(
         return (stay(connected), Effects::EMPTY);
     }
     let reset = connected.on_sabm_while_connected(ctx, frame);
-    let (next, out) = crate::ax25::state::answering(reset, ctx, ctx.params.modulus());
+    let (next, out) = crate::ax25::state::answering(reset, ctx.params.modulus());
     (Link::Connected(next), out.into())
 }
 

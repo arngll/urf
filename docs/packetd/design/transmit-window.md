@@ -133,9 +133,10 @@ impl TransmitWindow {
 
     // Frame lifetime guard (ukza-ekp): on a port whose medium may hold
     // copies, acknowledgments counted in two epochs of a lifetime
-    fn guard_lifetime(&mut self);
-    fn start_lifetime(&mut self) -> bool;       // a new frame: start the timer?
-    fn turn_lifetime_epoch(&mut self) -> bool;  // the timer: run on?
+    fn guard_lifetime(&mut self, lifetime: Duration);
+    fn start_lifetime(&mut self) -> Option<Duration>;       // a new frame: start the timer?
+    fn turn_lifetime_epoch(&mut self) -> Option<Duration>;  // the timer: run on?
+    fn answered(&mut self, kind: UnnumberedKind) -> Option<Duration>;  // a SABM(E) answered: start the timer?
 }
 ```
 

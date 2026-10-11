@@ -811,7 +811,7 @@ impl XidAnswered {
         modulus: Modulus,
     ) -> (Connected, WindowEffects) {
         let link = accept_connection(ctx, frame, modulus, ctx.params.reject_mode);
-        answering(link, ctx, modulus)
+        answering(link, modulus)
     }
 }
 
@@ -1007,26 +1007,22 @@ impl Windows {
     /// On a port with a frame lifetime, the transmit window counts
     /// what it has acknowledged within one (ukza-ekp).
     pub(crate) fn guard_lifetime(&mut self, ctx: &LinkContext) {
-        if ctx.frame_lifetime.is_some() {
-            self.tx.guard_lifetime();
-        }
+        let Some(lifetime) = ctx.frame_lifetime else {
+            return;
+        };
+        self.tx.guard_lifetime(lifetime);
     }
 
     /// A SABM(E) answered for a link at `modulus`: on a port with a
     /// frame lifetime a copy of it is not a reset for a lifetime
     /// (ukza-831.49).  `timers`, and the lifetime timer started if it
     /// must be for that.
-    pub(crate) fn answered(
-        &mut self,
-        ctx: &LinkContext,
-        modulus: Modulus,
-        timers: Timers,
-    ) -> Timers {
+    pub(crate) fn answered(&mut self, modulus: Modulus, timers: Timers) -> Timers {
         let kind = match modulus {
             Modulus::Mod128 => UnnumberedKind::Sabme,
             Modulus::Mod8 => UnnumberedKind::Sabm,
         };
-        match ctx.frame_lifetime.filter(|_| self.tx.answered(kind)) {
+        match self.tx.answered(kind) {
             Some(lifetime) => timers.and_start(TimerId::Lifetime, lifetime),
             None => timers,
         }
@@ -1334,11 +1330,8 @@ impl Connected {
     /// The lifetime timer expired: the acknowledgments the guard
     /// counts move an epoch on, and the timer runs on while anything is
     /// outstanding or still counted.
-    pub(crate) fn on_lifetime_expired(&mut self, ctx: &LinkContext) -> WindowEffects {
-        let timers = match ctx
-            .frame_lifetime
-            .filter(|_| self.windows.tx.turn_lifetime_epoch())
-        {
+    pub(crate) fn on_lifetime_expired(&mut self) -> WindowEffects {
+        let timers = match self.windows.tx.turn_lifetime_epoch() {
             Some(lifetime) => Timers::start(TimerId::Lifetime, lifetime),
             None => Timers::NONE,
         };
@@ -1448,10 +1441,7 @@ impl Connected {
                 .and_start(TimerId::T1, ctx.timing.t1())
                 .and_stop(TimerId::T3);
         }
-        if let Some(lifetime) = ctx
-            .frame_lifetime
-            .filter(|_| self.windows.tx.start_lifetime())
-        {
+        if let Some(lifetime) = self.windows.tx.start_lifetime() {
             timers = timers.and_start(TimerId::Lifetime, lifetime);
         }
         let round_trip = if was_idle {
@@ -2862,7 +2852,7 @@ fn collided_alike(
     modulus: Modulus,
 ) -> (Connected, WindowEffects) {
     let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
-    answering(came_up(ctx, modulus, Some(ua)), ctx, modulus)
+    answering(came_up(ctx, modulus, Some(ua)), modulus)
 }
 
 /// A connection accepted at `modulus` from the peer's SABM(E), which
@@ -2870,17 +2860,16 @@ fn collided_alike(
 fn accepted(ctx: &mut LinkContext, frame: &Frame, modulus: Modulus) -> (Connected, WindowEffects) {
     ctx.start_over(modulus);
     let link = accept_connection(ctx, frame, modulus, RejectMode::Rej);
-    answering(link, ctx, modulus)
+    answering(link, modulus)
 }
 
 /// A link that answered a SABM(E) at `modulus`, remembering it for a
 /// frame lifetime so that a copy of it is not a reset (ukza-831.49).
 pub(crate) fn answering(
     (mut connected, mut effects): (Connected, WindowEffects),
-    ctx: &LinkContext,
     modulus: Modulus,
 ) -> (Connected, WindowEffects) {
-    effects.timers = connected.windows.answered(ctx, modulus, effects.timers);
+    effects.timers = connected.windows.answered(modulus, effects.timers);
     (connected, effects)
 }
 
