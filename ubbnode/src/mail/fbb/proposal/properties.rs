@@ -47,6 +47,16 @@ fn disposition() -> impl Strategy<Value = Disposition> {
     ]
 }
 
+fn line_sum(start: u8, line: &str) -> u32 {
+    let mut sum = Checksum(start);
+    sum.add_line(line);
+    u32::from(sum.0)
+}
+
+fn expected_line_sum(start: u8, line: &str) -> u32 {
+    (line.bytes().map(u32::from).sum::<u32>() + u32::from(start) + 13) % 256
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
@@ -85,6 +95,22 @@ proptest! {
         }
         prop_assert_eq!(trailer.as_str(), format!("F> {expected:02X}"));
         prop_assert_eq!(checksum.verify(&trailer), Ok(()));
+    }
+
+    #[test]
+    fn an_ascii_line_adds_each_byte_and_its_cr_to_the_sum(
+        start in any::<u8>(),
+        line in "[\\x00-\\x7f]{0,64}",
+    ) {
+        prop_assert_eq!(line_sum(start, &line), expected_line_sum(start, &line));
+    }
+
+    #[test]
+    fn a_line_of_any_characters_adds_each_byte_and_its_cr_to_the_sum(
+        start in any::<u8>(),
+        line in any::<String>(),
+    ) {
+        prop_assert_eq!(line_sum(start, &line), expected_line_sum(start, &line));
     }
 
     #[test]

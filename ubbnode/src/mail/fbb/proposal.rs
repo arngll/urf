@@ -614,6 +614,32 @@ mod tests {
         assert_eq!(Checksum::default().trailer(), "F> 00");
     }
 
+    fn hex_digit(nibble: u8, upper: bool) -> char {
+        let digit = char::from_digit(u32::from(nibble), 16).unwrap();
+        if upper { digit.to_ascii_uppercase() } else { digit }
+    }
+
+    #[test]
+    fn every_trailer_in_either_case_verifies_against_every_sum_exactly_when_it_cancels_it() {
+        for sum in 0..=u8::MAX {
+            for trailer in 0..=u8::MAX {
+                for (high, low) in [(false, false), (false, true), (true, false), (true, true)] {
+                    let line = format!(
+                        "F> {}{}",
+                        hex_digit(trailer >> 4, high),
+                        hex_digit(trailer & 0xF, low)
+                    );
+                    let expected = if (u16::from(sum) + u16::from(trailer)) % 256 == 0 {
+                        Ok(())
+                    } else {
+                        Err(ProposalError::ChecksumMismatch { sum, trailer })
+                    };
+                    assert_eq!(Checksum(sum).verify(&line), expected, "{line} against {sum:02X}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_partners_trailer_must_cancel_the_sum() {
         let mut sum = Checksum::default();
@@ -655,9 +681,6 @@ mod tests {
         );
     }
 }
-
-#[cfg(kani)]
-mod proofs;
 
 #[cfg(test)]
 mod properties;
