@@ -206,37 +206,43 @@ rules. The engine tests for the three rules become tests of
 `tell_links`'s differences, and the two counterexamples become engine
 tests.
 
-## Addendum: per-origin versions between our nodes
+## Per-origin versions: dropped
 
-The told sets fix staleness within LinBPQ's frames. Between two of our
-own nodes a link can also carry a version, so that a fact arriving
-after a newer one is dropped even while a cycle stands, before loop
-breaking closes it.
+An addendum once proposed per-origin versions between our own nodes.
+Each node would number the changes to its own users' presence, keep
+the number across restarts, and send it with every presence fact.
+A receiver would keep the highest number applied for each origin and
+drop any fact whose number was not above it. Dan dropped it on
+2026-10-11 (`usrv-6so.189.52.9`), because it loses presence even on a
+tree.
 
-- **Origin and number.** Each chat node numbers the changes to its own
-  presence: its users' joins, leaves and topic changes. The number goes
-  up by one per change and is kept across restarts.
-- **What a link carries.** Every presence fact sent between our nodes
-  carries its origin node and that number. A node keeps, per origin,
-  the highest number it has applied, and drops a fact whose number is
-  not above it. A node link carries its origin's current number in the
-  same way.
-- **Only between our nodes.** The number travels as an extension the
-  two ends agree on when the link comes up. LinBPQ's `J`, `L`, `T`,
-  `N` and `Q` frames have no field for it, so a link to LinBPQ uses the
-  told sets alone.
-- **Why not interval tree clocks.** Interval tree clocks (Almeida,
-  Baquero and Fonte, 2008; Hebert, "Interval Tree Clocks") track
-  causality while participants come and go by forking and joining
-  shares of an ID space. That machinery pays off when participants are
-  short-lived. Chat nodes are few and long-lived, and each already has
-  a callsign to serve as its origin. The clocks also need a seed node
-  holding the whole ID space, and a node that leaves the air without
-  handing its share back loses it for good; neither fits nodes that
-  link at will.
+- **A reconnect loses a user.** On a chain O - A - B, user U1 joins
+  at O as O's change 1, and B applies the join, so its highest for O
+  is 1. The A-B link drops, and B's `link_drop` forgets U1, as the
+  told sets require, but keeps its highest for O. When the link comes
+  back, A's state tell sends U1's join numbered 1 again. One is not
+  above one, so B drops it and does not list U1 again until U1 moves.
+  Forgetting the highest number when the link drops does not help on
+  a cycle, where O is still known another way.
+- **A state tell is out of order.** If U2 joins O as change 1 and U1
+  as change 2, a new link's state tell sends the difference in key
+  order: U1's join (2) and then U2's (1). The receiver drops U2's.
+- **Loss-driven leaves have no number.** A node that loses a link
+  tells its other links to forget what it heard there. Those leaves
+  and unlinks are not changes at the origin, so they have no origin
+  number. Sent with the origin's last number, they would be dropped
+  and leave phantoms. Sent with none, versions would say nothing
+  about them.
 
-Loop breaking stays: versions order facts, but they do not find a node
-reachable two ways.
+A single number per origin orders that origin's changes as a stream.
+Told sets send the difference of a state, which reorders and repeats
+facts, and the two do not compose. Nor are versions needed: told
+sets and loop breaking already converge. The argument is under "Why
+it converges", and `cycle`, `cycle_reach`, `tree`, `race` and
+`liveness` hold. A version kept with each fact, last writer wins per
+user with a tombstone for a leave, would compose with told sets. It
+is recorded on the bead in case the window before loop breaking ever
+matters.
 
 ## Local users
 
@@ -245,8 +251,7 @@ through the link protocol: each topic is a publish-subscribe channel
 in the node, a local user subscribes to the topics it is in, and what
 a local user says is published to its topic once. The links subscribe
 too, one subscriber per linked node, and send on what the told sets
-and split horizon allow. Presence of local users is the node's own
-origin's facts in the addendum above.
+and split horizon allow.
 
 In the engine the channels are `chat::roster::Roster`, which holds the
 users and, kept with them in every step that adds, removes or moves
