@@ -10,7 +10,8 @@ use super::state::{
     Answered, Asked, Asking, AwaitingRelease, Busy, ConnectRequestResult, Connected, Dama,
     Disconnected, Effects, ErrorCode, IFrame, Indication, LinkContext, Released, Reply, Retry,
     RoundTrip, SFrame, SabmSent, SabmeRefused, SabmeSent, SabmeTried, Settling, TimerId,
-    TimerRecovery, Timers, Windows, XidAnswered, XidSent, XidSentT1Result, unasked_ua,
+    TimerRecovery, Timers, WindowEffects, Windows, XidAnswered, XidSent, XidSentT1Result,
+    unasked_ua,
 };
 use super::{CommandResponse, ControlField, Frame, SupervisoryKind, UnnumberedKind};
 use crate::timers::TimerChange;
@@ -68,6 +69,34 @@ pub enum Link {
     Connected(Connected),
     /// Connected, with the peer being asked to acknowledge.
     TimerRecovery(TimerRecovery),
+}
+
+enum Up {
+    Connected(Connected),
+    TimerRecovery(TimerRecovery),
+}
+
+impl From<Up> for Link {
+    fn from(up: Up) -> Self {
+        match up {
+            Up::Connected(s) => Link::Connected(s),
+            Up::TimerRecovery(s) => Link::TimerRecovery(s),
+        }
+    }
+}
+
+enum Transition {
+    Up(Up, WindowEffects),
+    Left(Link, Effects),
+}
+
+impl From<Transition> for (Link, Effects) {
+    fn from(transition: Transition) -> Self {
+        match transition {
+            Transition::Up(up, out) => (up.into(), out.into()),
+            Transition::Left(link, out) => (link, out),
+        }
+    }
 }
 
 /// Events that can be delivered to a data link.
@@ -429,8 +458,8 @@ impl Link {
                 settle(ctx, asked)
             }
             Link::AwaitingRelease(s) => s.dispatch(ctx, event),
-            Link::Connected(s) => s.dispatch(ctx, event),
-            Link::TimerRecovery(tr) => tr.dispatch(ctx, event),
+            Link::Connected(s) => s.dispatch(ctx, event).into(),
+            Link::TimerRecovery(tr) => tr.dispatch(ctx, event).into(),
         }
     }
 }
@@ -785,56 +814,56 @@ impl Connected {
         }
     }
 
-    fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
+    fn dispatch(self, ctx: &mut LinkContext, event: Event) -> Transition {
         let mut s = self;
         match event {
             Event::FrameReceived(frame) => match frame.control {
                 ControlField::I { ns, nr, .. } => {
                     let out = s.on_i_frame(ctx, IFrame::new(&frame, ns, nr));
-                    (Link::Connected(s), out.into())
+                    Transition::Up(Up::Connected(s), out)
                 }
                 ControlField::S { kind, nr, .. } => {
                     let out = s.on_s_frame(ctx, SFrame::new(&frame, kind, nr));
-                    (Link::Connected(s), out.into())
+                    Transition::Up(Up::Connected(s), out)
                 }
-                ControlField::U { kind, .. } => {
-                    unnumbered_on(s, ctx, &frame, kind, Link::Connected)
-                }
+                ControlField::U { kind, .. } => unnumbered_on(s, ctx, &frame, kind, Up::Connected),
             },
             Event::DataRequest(pid, data) => match s.on_data_request(ctx, pid, data) {
-                Ok(out) => (Link::Connected(s), out.into()),
-                Err(data) => (Link::Connected(s), handed_back(pid, data)),
+                Ok(out) => Transition::Up(Up::Connected(s), out),
+                Err(data) => Transition::Up(Up::Connected(s), handed_back(pid, data)),
             },
             Event::DisconnectRequest => {
                 let (next, out) = s.on_disconnect_request(ctx);
-                (Link::AwaitingRelease(next), out)
+                Transition::Left(Link::AwaitingRelease(next), out)
             }
             // T1 on a live link is an unanswered I-frame or poll:
             // recovery.  There is no other kind here, the negotiation
             // being over before the link was made.
             Event::T1Expired => {
                 let (tr, out) = s.on_t1_expired(ctx);
-                (Link::TimerRecovery(tr), out.into())
+                Transition::Up(Up::TimerRecovery(tr), out)
             }
             Event::T2Expired => {
                 s.on_t2_expired(ctx);
-                (Link::Connected(s), Effects::EMPTY)
+                Transition::Up(Up::Connected(s), WindowEffects::NONE)
             }
             Event::LifetimeExpired => {
                 let out = s.on_lifetime_expired();
-                (Link::Connected(s), out.into())
+                Transition::Up(Up::Connected(s), out)
             }
             Event::T3Expired => {
                 let (tr, out) = s.on_t3_expired(ctx);
-                (Link::TimerRecovery(tr), out.into())
+                Transition::Up(Up::TimerRecovery(tr), out)
             }
-            Event::ConnectRequest | Event::Polled => (Link::Connected(s), Effects::EMPTY),
+            Event::ConnectRequest | Event::Polled => {
+                Transition::Up(Up::Connected(s), WindowEffects::NONE)
+            }
         }
     }
 }
 
 impl TimerRecovery {
-    fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
+    fn dispatch(self, ctx: &mut LinkContext, event: Event) -> Transition {
         let mut tr = self;
         match event {
             Event::FrameReceived(frame) => tr.dispatch_frame(ctx, &frame),
@@ -842,32 +871,34 @@ impl TimerRecovery {
             // still hangs up: DISC goes as from Connected.
             Event::DisconnectRequest => {
                 let (next, out) = tr.inner.on_disconnect_request(ctx);
-                (Link::AwaitingRelease(next), out)
+                Transition::Left(Link::AwaitingRelease(next), out)
             }
             Event::DataRequest(pid, data) => match tr.on_data_request(ctx, pid, data) {
-                Ok(out) => (Link::TimerRecovery(tr), out.into()),
-                Err(data) => (Link::TimerRecovery(tr), handed_back(pid, data)),
+                Ok(out) => Transition::Up(Up::TimerRecovery(tr), out),
+                Err(data) => Transition::Up(Up::TimerRecovery(tr), handed_back(pid, data)),
             },
-            Event::T1Expired => retried(tr.on_t1_expired(ctx), Link::TimerRecovery),
+            Event::T1Expired => enquired(tr.on_t1_expired(ctx)),
             // What arrived during recovery is owed its acknowledgment as
             // in Connected (SDL C4.5's LM-SEIZE confirm).
             Event::T2Expired => {
                 tr.inner.on_t2_expired(ctx);
-                (Link::TimerRecovery(tr), Effects::EMPTY)
+                Transition::Up(Up::TimerRecovery(tr), WindowEffects::NONE)
             }
             Event::LifetimeExpired => {
                 let out = tr.inner.on_lifetime_expired();
-                (Link::TimerRecovery(tr), out.into())
+                Transition::Up(Up::TimerRecovery(tr), out)
             }
-            event => unanswered(Link::TimerRecovery(tr), event),
+            Event::ConnectRequest | Event::T3Expired | Event::Polled => {
+                Transition::Up(Up::TimerRecovery(tr), WindowEffects::NONE)
+            }
         }
     }
 
-    fn dispatch_frame(mut self, ctx: &mut LinkContext, frame: &Frame) -> (Link, Effects) {
+    fn dispatch_frame(mut self, ctx: &mut LinkContext, frame: &Frame) -> Transition {
         match frame.control {
             ControlField::I { ns, nr, .. } => {
                 let out = self.on_i_frame(ctx, IFrame::new(frame, ns, nr));
-                (Link::TimerRecovery(self), out.into())
+                Transition::Up(Up::TimerRecovery(self), out)
             }
             ControlField::S {
                 poll_final,
@@ -880,11 +911,11 @@ impl TimerRecovery {
                 // Any other S-frame during recovery: process the
                 // ack, and answer it if it is the peer's enquiry.
                 let out = self.on_s_frame(ctx, SFrame::new(frame, kind, nr));
-                (Link::TimerRecovery(self), out.into())
+                Transition::Up(Up::TimerRecovery(self), out)
             }
             ControlField::U { kind, .. } => {
                 let requeued = self.requeued;
-                let stay = move |inner| Link::TimerRecovery(TimerRecovery { inner, requeued });
+                let stay = move |inner| Up::TimerRecovery(TimerRecovery { inner, requeued });
                 unnumbered_on(self.inner, ctx, frame, kind, stay)
             }
         }
@@ -893,10 +924,10 @@ impl TimerRecovery {
 
 /// The link the answer to its enquiry leaves: Connected where nothing
 /// is left unacknowledged, still recovering where something is.
-fn answered(answer: Answered) -> (Link, Effects) {
+fn answered(answer: Answered) -> Transition {
     match answer {
-        Answered::Recovered(connected, out) => (Link::Connected(connected), out.into()),
-        Answered::Recovering(tr, out) => (Link::TimerRecovery(tr), out.into()),
+        Answered::Recovered(connected, out) => Transition::Up(Up::Connected(connected), out),
+        Answered::Recovering(tr, out) => Transition::Up(Up::TimerRecovery(tr), out),
     }
 }
 
@@ -908,21 +939,24 @@ fn unnumbered_on(
     ctx: &mut LinkContext,
     frame: &Frame,
     kind: UnnumberedKind,
-    stay: impl FnOnce(Connected) -> Link,
-) -> (Link, Effects) {
+    stay: impl FnOnce(Connected) -> Up,
+) -> Transition {
     match kind {
         UnnumberedKind::Disc => {
             let (next, out) = connected.on_disc(ctx, frame);
-            (Link::Disconnected(next), out)
+            Transition::Left(Link::Disconnected(next), out)
         }
-        UnnumberedKind::Frmr => asked(connected.on_frmr(ctx)),
+        UnnumberedKind::Frmr => {
+            let (next, out) = asked(connected.on_frmr(ctx));
+            Transition::Left(next, out)
+        }
         UnnumberedKind::Dm => {
             let (next, out) = connected.on_peer_dm(ctx);
-            (Link::Disconnected(next), out)
+            Transition::Left(Link::Disconnected(next), out)
         }
         UnnumberedKind::Sabme if !ctx.version.speaks_v22() => {
             let (next, out) = connected.refuse_connection(ctx, frame);
-            (Link::Disconnected(next), out)
+            Transition::Left(Link::Disconnected(next), out)
         }
         UnnumberedKind::Sabm | UnnumberedKind::Sabme => sabm_on(connected, ctx, frame, kind, stay),
         UnnumberedKind::Xid if frame.command_response() == CommandResponse::Command => {
@@ -931,7 +965,7 @@ fn unnumbered_on(
             // the negotiation happen before the connection
             // is made, and XidSent is where it happens.
             let out = connected.on_xid_command(ctx, frame);
-            (stay(connected), out.into())
+            Transition::Up(stay(connected), out)
         }
         // A UA on a link that is already the answer to a
         // request: error C, "unexpected UA in states 3, 4 or
@@ -945,8 +979,8 @@ fn unnumbered_on(
         // since it says nothing but yes; the difference that
         // matters shows up as the first frame that will not
         // read at this modulus, which is error J.
-        UnnumberedKind::Ua => (stay(connected), unexpected_ua()),
-        _ => (stay(connected), Effects::EMPTY),
+        UnnumberedKind::Ua => Transition::Up(stay(connected), unexpected_ua()),
+        _ => Transition::Up(stay(connected), WindowEffects::NONE),
     }
 }
 
@@ -959,23 +993,23 @@ fn sabm_on(
     ctx: &mut LinkContext,
     frame: &Frame,
     kind: UnnumberedKind,
-    stay: impl FnOnce(Connected) -> Link,
-) -> (Link, Effects) {
+    stay: impl FnOnce(Connected) -> Up,
+) -> Transition {
     if connected.repeats(kind) {
         connected.answer_again(ctx, frame);
-        return (stay(connected), Effects::EMPTY);
+        return Transition::Up(stay(connected), WindowEffects::NONE);
     }
     let reset = connected.on_sabm_while_connected(ctx, frame);
     let (next, out) = crate::ax25::state::answering(reset, ctx.params.modulus());
-    (Link::Connected(next), out.into())
+    Transition::Up(Up::Connected(next), out)
 }
 
 /// Error C: an unexpected UA in states 3, 4 or 5, reported and
 /// nothing else.
-fn unexpected_ua() -> Effects {
-    Effects {
+fn unexpected_ua() -> WindowEffects {
+    WindowEffects {
         indications: vec![Indication::Error { code: ErrorCode::C }],
-        ..Effects::EMPTY
+        ..WindowEffects::NONE
     }
 }
 
@@ -983,7 +1017,7 @@ fn unexpected_ua() -> Effects {
 /// a piece it was handed goes back to the caller.
 fn unanswered(link: Link, event: Event) -> (Link, Effects) {
     match event {
-        Event::DataRequest(pid, data) => (link, handed_back(pid, data)),
+        Event::DataRequest(pid, data) => (link, handed_back(pid, data).into()),
         _ => (link, Effects::EMPTY),
     }
 }
@@ -991,19 +1025,26 @@ fn unanswered(link: Link, event: Event) -> (Link, Effects) {
 /// A piece this state cannot take, handed back to the caller to offer
 /// again: the link is not up, or its window is full or
 /// the peer busy.
-fn handed_back(pid: super::Pid, data: Bytes) -> Effects {
-    Effects {
+fn handed_back(pid: super::Pid, data: Bytes) -> WindowEffects {
+    WindowEffects {
         indications: vec![Indication::DataRequestRejected { pid, data }],
-        ..Effects::EMPTY
+        ..WindowEffects::NONE
     }
 }
 
 /// A state's answer to T1 as the link: the state `again` wraps, or
 /// disconnected.
-fn retried<S, E: Into<Effects>>(retry: Retry<S, E>, again: fn(S) -> Link) -> (Link, Effects) {
+fn retried<S>(retry: Retry<S>, again: fn(S) -> Link) -> (Link, Effects) {
     match retry {
-        Retry::Again(next, out) => (again(next), out.into()),
+        Retry::Again(next, out) => (again(next), out),
         Retry::GiveUp(next, out) => (Link::Disconnected(next), out),
+    }
+}
+
+fn enquired(retry: Retry<TimerRecovery, WindowEffects>) -> Transition {
+    match retry {
+        Retry::Again(next, out) => Transition::Up(Up::TimerRecovery(next), out),
+        Retry::GiveUp(next, out) => Transition::Left(Link::Disconnected(next), out),
     }
 }
 

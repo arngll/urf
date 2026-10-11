@@ -510,6 +510,25 @@ transition method on the inner state, wraps the result back into
 `Link`, and returns it with the effects.  The daemon's port thread
 uses this without needing to know which state the link is in.
 
+Connected and TimerRecovery dispatch to a `Transition`, so that the
+type says a link that stays up sends nothing but what its window
+holds:
+
+```rust
+enum Up {
+    Connected(Connected),
+    TimerRecovery(TimerRecovery),
+}
+
+enum Transition {
+    Up(Up, WindowEffects),
+    Left(Link, Effects),
+}
+```
+
+`Up` is the link still up, its frames in its send window; `Left` is
+the state it went to instead, with the frames that go with it.
+
 Unhandled (state, event) combinations return the state unchanged with
 `Effects::EMPTY` — the port thread does not need to enumerate all
 combinations.
