@@ -528,6 +528,20 @@ mod tests {
     }
 
     #[test]
+    fn the_decision_directed_timing_loop_is_narrower_under_oqpsk() {
+        assert_eq!(
+            [Mode::Bpsk, Mode::Qpsk, Mode::Oqpsk]
+                .map(|mode| mode.timing_bandwidth(Detector::DecisionDirected)),
+            [0.03, 0.03, 0.01]
+        );
+        assert_eq!(
+            [Mode::Bpsk, Mode::Qpsk, Mode::Oqpsk]
+                .map(|mode| mode.timing_bandwidth(Detector::Gardner)),
+            [0.01, 0.01, 0.01]
+        );
+    }
+
+    #[test]
     fn the_carrier_loop_is_narrower_under_oqpsk() {
         assert_eq!(
             [Mode::Bpsk, Mode::Qpsk, Mode::Oqpsk].map(Mode::carrier_bandwidth),

@@ -248,7 +248,7 @@ impl Preamble {
 
 #[cfg(test)]
 mod tests {
-    use std::f32::consts::{FRAC_PI_2, PI};
+    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
     use super::*;
     use crate::framing::{self, Framing};
@@ -494,16 +494,188 @@ mod tests {
         assert_eq!(measured_at(Framing::Hdlc, Mode::Oqpsk, 1600.0).len(), 1);
     }
 
+    fn noisy(sent: &[Iq], snr_db: f32, seed: u32) -> Vec<Iq> {
+        let power = sent.iter().map(|sample| sample.norm_sqr()).sum::<f32>() / sent.len() as f32;
+        let sigma = (power / (2.0 * 10f32.powf(snr_db / 10.0))).sqrt();
+        let mut state = seed.wrapping_mul(0x9e37_79b9) | 1;
+        let mut uniform = move || {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            (state as f32 + 1.0) / (u32::MAX as f32 + 2.0)
+        };
+        sent.iter()
+            .map(|&sample| {
+                let radius = sigma * (-2.0 * uniform().ln()).sqrt();
+                sample + Iq::from_polar(radius, TAU * uniform())
+            })
+            .collect()
+    }
+
+    struct Keying {
+        offset_hz: f32,
+        phase: f32,
+        delay: usize,
+        snr_db: Option<(f32, u32)>,
+    }
+
+    fn searched(
+        framing: Framing,
+        code: Code,
+        symbol_rate: f32,
+        keying: &Keying,
+    ) -> Option<(f32, f32)> {
+        let modulation = crate::channel::Modulation::Psk {
+            mode: Mode::Oqpsk,
+            symbol_rate,
+            rrc_alpha: 0.25,
+            coding: code,
+        };
+        let bits = framing::preamble(framing, modulation, None);
+        let sps = SAMPLE_RATE / symbol_rate;
+        let mut tx = Tx::new(symbol_rate, SAMPLE_RATE, 0.25, 65, code).mode(Mode::Oqpsk);
+        let mut sent = tx.modulate(&bits).to_vec();
+        sent.extend_from_slice(tx.finish());
+        let turn = TAU * keying.offset_hz / SAMPLE_RATE;
+        let sent: Vec<Iq> =
+            std::iter::repeat_n(Iq::default(), keying.delay)
+                .chain(sent.into_iter().enumerate().map(|(n, sample)| {
+                    sample * Iq::from_polar(1.0, keying.phase + turn * n as f32)
+                }))
+                .collect();
+        let received = match keying.snr_db {
+            Some((snr_db, seed)) => noisy(&sent, snr_db, seed),
+            None => sent,
+        };
+        let mut rrc_i = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
+        let mut rrc_q = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
+        let mut preamble = Preamble::new(sps, Mode::Oqpsk, code);
+        let (n, burst) = received
+            .into_iter()
+            .map(|sample| iq(rrc_i.process(sample.re), rrc_q.process(sample.im)))
+            .enumerate()
+            .find_map(|(n, sample)| preamble.push(sample).map(|burst| (n, burst)))
+            .expect("the preamble is measured");
+        let carrier = keying.phase + turn * (n - keying.delay - FILTER_DELAY) as f32;
+        let q_instant = (keying.delay + 2 * FILTER_DELAY) as f32 + sps / 2.0 - n as f32;
+        let (Some(phase), Some(instant)) = (burst.phase, burst.instant) else {
+            return None;
+        };
+        let shift = (instant - q_instant).rem_euclid(sps);
+        let pairing = (shift / (sps / 2.0)).round();
+        let late = shift - sps / 2.0 * pairing;
+        let error = phase - carrier - FRAC_PI_2 * pairing;
+        Some((error - PI * (error / PI).round(), late / sps))
+    }
+
+    const KEYINGS: [Keying; 6] = [
+        Keying {
+            offset_hz: 0.0,
+            phase: 0.0,
+            delay: 0,
+            snr_db: None,
+        },
+        Keying {
+            offset_hz: 0.0,
+            phase: 1.0,
+            delay: 15,
+            snr_db: None,
+        },
+        Keying {
+            offset_hz: 25.0,
+            phase: 0.5,
+            delay: 7,
+            snr_db: None,
+        },
+        Keying {
+            offset_hz: -40.0,
+            phase: 2.0,
+            delay: 22,
+            snr_db: None,
+        },
+        Keying {
+            offset_hz: 10.0,
+            phase: FRAC_PI_4,
+            delay: 3,
+            snr_db: None,
+        },
+        Keying {
+            offset_hz: 0.0,
+            phase: -FRAC_PI_4,
+            delay: 11,
+            snr_db: None,
+        },
+    ];
+
+    const SEARCHED_PHASE_WITHIN: f32 = 0.05;
+    const SEARCHED_INSTANT_WITHIN: f32 = 1.0 / 32.0;
+
+    fn assert_searched(framing: Framing, code: Code) {
+        for symbol_rate in [1600.0, 16000.0] {
+            for keying in &KEYINGS {
+                let (error, late) = searched(framing, code, symbol_rate, keying)
+                    .expect("the preamble gives the carrier and the decision instants");
+                assert!(
+                    error.abs() < SEARCHED_PHASE_WITHIN && late.abs() < SEARCHED_INSTANT_WITHIN,
+                    "{symbol_rate}, {} Hz, {}: phase off by {error}, instant {late} symbols late",
+                    keying.offset_hz,
+                    keying.phase
+                );
+            }
+        }
+    }
+
     #[test]
-    fn hdlc_flags_under_o_qpsk_give_the_frequency_alone() {
-        for (symbol_rate, frequency_within) in [(1600.0, 1e-6), (16000.0, 1e-4)] {
-            let (_, burst) = measure(Framing::Hdlc, Mode::Oqpsk, symbol_rate, 25.0, 0.5, 7);
+    fn hdlc_flags_under_o_qpsk_give_the_carrier_and_the_decision_instants_of_one_pairing() {
+        assert_searched(Framing::Hdlc, Code::None);
+    }
+
+    #[test]
+    fn k7_coded_flags_under_o_qpsk_give_the_carrier_and_the_decision_instants_of_one_pairing() {
+        assert_searched(Framing::Hdlc, Code::ViterbiK7);
+    }
+
+    #[test]
+    fn k7_coded_il2p_fill_under_o_qpsk_gives_the_carrier_and_the_decision_instants_of_one_pairing()
+    {
+        assert_searched(
+            Framing::Il2p(twl2::il2p::TrailingCrc::Absent),
+            Code::ViterbiK7,
+        );
+    }
+
+    #[test]
+    fn k7_coded_il2p_fill_under_o_qpsk_at_16000_symbols_a_second_and_6_db_gives_the_carrier() {
+        for seed in 1..=8 {
+            let keying = Keying {
+                offset_hz: 25.0,
+                phase: 0.9,
+                delay: 1,
+                snr_db: Some((6.0, seed)),
+            };
+            let (error, late) = searched(
+                Framing::Il2p(twl2::il2p::TrailingCrc::Absent),
+                Code::ViterbiK7,
+                16000.0,
+                &keying,
+            )
+            .expect("the preamble gives the carrier and the decision instants");
             assert!(
-                (burst.frequency - TAU * 25.0 / SAMPLE_RATE).abs() < frequency_within,
-                "{symbol_rate}: {}",
-                burst.frequency
+                error.abs() < 10f32.to_radians() && late.abs() < 0.125,
+                "seed {seed}: phase off by {error}, instant {late} symbols late"
             );
-            assert_eq!((burst.phase, burst.instant), (None, None));
+        }
+    }
+
+    #[test]
+    fn one_repeated_point_under_o_qpsk_gives_neither_phase_nor_timing() {
+        let bits: Vec<bool> = std::iter::repeat_n(0x55u8, 32)
+            .flat_map(|octet| (0..8).rev().map(move |bit| (octet >> bit) & 1 != 0))
+            .collect();
+        for symbol_rate in [1600.0, 16000.0] {
+            let (_, burst) =
+                measure_bits(&bits, Code::None, Mode::Oqpsk, symbol_rate, 25.0, 0.5, 7);
+            assert_eq!((burst.phase, burst.instant), (None, None), "{symbol_rate}");
         }
     }
 }
