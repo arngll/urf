@@ -22,7 +22,7 @@ impl Psk {
         coding: coding::Code,
         framings: &[Framing],
     ) -> Self {
-        let demod = Quadrants::new(mode, symbol_rate, sample_rate, rrc_alpha, coding);
+        let demod = demodulator(mode, symbol_rate, sample_rate, rrc_alpha, coding, framings);
         let paths = (0..demod.hypotheses())
             .map(|_| Path::each(&coding, mode, framings))
             .collect();
@@ -36,6 +36,21 @@ impl Psk {
             Path::process_each(&mut paths[hypothesis], soft, &mut events);
         });
         events
+    }
+}
+
+fn demodulator(
+    mode: Mode,
+    symbol_rate: f32,
+    sample_rate: f32,
+    rrc_alpha: f32,
+    coding: coding::Code,
+    framings: &[Framing],
+) -> Quadrants {
+    if framings == [Framing::Ieee802154] {
+        Quadrants::spread(mode, symbol_rate, sample_rate, rrc_alpha)
+    } else {
+        Quadrants::new(mode, symbol_rate, sample_rate, rrc_alpha, coding)
     }
 }
 

@@ -216,6 +216,7 @@ pub struct OqpskDemodBuilder {
     /// The timing detector, else the one the mode and rate choose.
     detector: Option<Detector>,
     code: coding::Code,
+    preamble_period: Option<f32>,
 }
 
 impl OqpskDemodBuilder {
@@ -231,6 +232,7 @@ impl OqpskDemodBuilder {
             ted_bw: None,
             detector: None,
             code: coding::Code::None,
+            preamble_period: None,
         }
     }
 
@@ -273,6 +275,11 @@ impl OqpskDemodBuilder {
         self
     }
 
+    pub fn preamble_period(mut self, symbols: f32) -> Self {
+        self.preamble_period = Some(symbols);
+        self
+    }
+
     /// Build the demodulator.
     pub fn build(self) -> OqpskDemod {
         let sps = self.sample_rate / self.symbol_rate;
@@ -296,7 +303,12 @@ impl OqpskDemodBuilder {
                 self.costas_bw.unwrap_or(self.mode.carrier_bandwidth()),
                 self.mode.carrier_detector_gain(self.rrc_alpha),
             ),
-            preamble: preamble::Preamble::new(sps, self.mode, self.code),
+            preamble: preamble::Preamble::new(
+                sps,
+                self.mode,
+                self.preamble_period
+                    .unwrap_or(self.code.qpsk_symbols_per_octet()),
+            ),
             ted: Timing::new(
                 detector,
                 sps,

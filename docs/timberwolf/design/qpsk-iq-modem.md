@@ -125,6 +125,26 @@ by delimiter nibbles 7 and A. After acquiring the delimiter, the receiver
 emits a start event and combines successive low/high nibbles into bytes at
 the acquired phase. It does not restart acquisition inside an active frame.
 
+It acquires the delimiter only after four preamble zero nibbles, half
+the eight the SHR sends (timberwolf-z1r.131).  With two, a demodulator
+hypothesis at the wrong rotation, whose chips despread to other
+nibbles, could read 0, 0, 7, A in a frame's data, take a bogus length
+and hold through the next keying's preamble: on seed 11 of the channel
+check's DSSS phase case at 18 dB, rotation 0 started inside keying 1 on
+a length of 121 bytes and missed keying 3, which the other hypotheses
+also lost.  Over seeds 1-200 of the 27 DSSS cases four zeros decode 22
+frames more than two, six 38 fewer (at 0 dB the preamble's nibbles are
+not all zero), and restarting on any delimiter found inside a frame
+151 fewer (the frames' data restart them).
+
+DSSS's preamble repeats every spread symbol, 32 chips or 16 O-QPSK
+symbols, not every octet's 4, so the O-QPSK preamble measurement never
+fired on it and the loops acquired each keying alone.  The receiver
+whose only framing is IEEE 802.15.4 builds its demodulators with
+`Quadrants::spread`, whose measurement folds over 16 symbols and is
+searched as O-QPSK's flags are.  With both, over seeds 1-200 the DSSS
+cases decode 1575 frames more than main and no case fewer.
+
 The daemon converts demapper LLRs by negation: the demapper uses positive
 for zero, while the despreader uses positive for one. Confidence magnitude
 is preserved. A start event initializes byte framing; the caller-owned
@@ -134,8 +154,9 @@ a framing/FCS error resets chip acquisition for the next frame.
 Regressions assert exact frame bytes through the actual receive path at
 all 32 initial chip offsets and all three sample phases at 16 ksymbols/s,
 including chunks containing one I/Q sample. Modem tests separately check
-literal byte events, reset at a different chip phase, and no output for
-silence or a preamble without its delimiter.
+literal byte events, reset at a different chip phase, no output for
+silence or a preamble without its delimiter, and no start for a
+delimiter after fewer than four preamble symbols.
 
 ### Constellation demapper
 

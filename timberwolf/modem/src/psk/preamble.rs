@@ -47,7 +47,6 @@ use std::f32::consts::{PI, TAU};
 use crate::iq::Iq;
 
 use super::Mode;
-use super::coding::Code;
 use super::delay::Line;
 
 /// The symbols the measurement sums over.
@@ -189,12 +188,12 @@ pub(super) struct Preamble {
 }
 
 impl Preamble {
-    pub(super) fn new(samples_per_symbol: f32, mode: Mode, code: Code) -> Self {
+    pub(super) fn new(samples_per_symbol: f32, mode: Mode, period_symbols: f32) -> Self {
         let samples = |symbols: f32| (symbols * samples_per_symbol).round() as usize;
         Self {
             samples_per_symbol,
             mode,
-            samples: Line::new(samples(WINDOW_SYMBOLS + code.qpsk_symbols_per_octet())),
+            samples: Line::new(samples(WINDOW_SYMBOLS + period_symbols)),
             products: Line::new(samples(WINDOW_SYMBOLS)),
             sum: Iq::default(),
             magnitude: 0.0,

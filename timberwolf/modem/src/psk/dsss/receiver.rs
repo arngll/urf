@@ -2,23 +2,31 @@
 
 use super::despread_soft;
 
+const PREAMBLE_SYMBOLS: usize = 4;
+
 #[derive(Clone, Copy, Default)]
 enum Acquisition {
     #[default]
     Searching,
-    Zero,
-    Preamble,
+    Preamble(usize),
     Delimiter,
 }
 
 impl Acquisition {
+    fn delimiting(zeros: usize) -> Self {
+        if zeros >= PREAMBLE_SYMBOLS {
+            Self::Delimiter
+        } else {
+            Self::Searching
+        }
+    }
+
     fn push(&mut self, nibble: u8) -> bool {
         let acquired = matches!((*self, nibble), (Self::Delimiter, 0xa));
         *self = match (*self, nibble) {
-            (Self::Searching, 0) => Self::Zero,
-            (Self::Zero | Self::Preamble, 0) => Self::Preamble,
-            (Self::Preamble, 7) => Self::Delimiter,
-            (_, 0) => Self::Zero,
+            (Self::Preamble(zeros), 0) => Self::Preamble(zeros + 1),
+            (Self::Preamble(zeros), 7) => Self::delimiting(zeros),
+            (_, 0) => Self::Preamble(1),
             _ => Self::Searching,
         };
         acquired

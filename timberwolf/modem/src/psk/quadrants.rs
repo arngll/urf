@@ -19,15 +19,27 @@ pub struct Quadrants {
 
 impl Quadrants {
     pub fn new(mode: Mode, symbol_rate: f32, sample_rate: f32, rrc_alpha: f32, code: Code) -> Self {
+        Self::of(mode, || {
+            OqpskDemodBuilder::new(symbol_rate, sample_rate)
+                .mode(mode)
+                .rrc_alpha(rrc_alpha)
+                .code(code)
+        })
+    }
+
+    pub fn spread(mode: Mode, symbol_rate: f32, sample_rate: f32, rrc_alpha: f32) -> Self {
+        Self::of(mode, || {
+            OqpskDemodBuilder::new(symbol_rate, sample_rate)
+                .mode(mode)
+                .rrc_alpha(rrc_alpha)
+                .preamble_period(super::dsss::SPREAD_QPSK_SYMBOLS)
+        })
+    }
+
+    fn of(mode: Mode, builder: impl Fn() -> OqpskDemodBuilder) -> Self {
         Self {
             demods: (0..mode.constellation().order())
-                .map(|_| {
-                    OqpskDemodBuilder::new(symbol_rate, sample_rate)
-                        .mode(mode)
-                        .rrc_alpha(rrc_alpha)
-                        .code(code)
-                        .build()
-                })
+                .map(|_| builder().build())
                 .collect(),
             rotated: Vec::new(),
             restaggers: Restaggers::new(mode),

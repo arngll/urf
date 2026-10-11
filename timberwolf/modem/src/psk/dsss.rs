@@ -14,6 +14,8 @@
 
 pub mod receiver;
 
+pub(crate) const SPREAD_QPSK_SYMBOLS: f32 = 16.0;
+
 /// The 16 spreading sequences from IEEE 802.15.4, Table 22.
 /// Each sequence is 32 chips, stored as a u32 (LSB first).
 const CHIP_SEQUENCES: [u32; 16] = [
