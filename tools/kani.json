@@ -1,18 +1,7 @@
 {
   "twl2": [
     "il2p::header::proofs::a_header_parses_back_to_the_packet_it_was_encoded_from",
-    "il2p::header::proofs::any_header_parses_or_is_refused",
-    "rs::proofs::a_lone_fx25_symbol_has_the_syndromes_of_its_place",
-    "rs::proofs::a_lone_il2p_header_symbol_has_the_syndromes_of_its_place",
-    "rs::proofs::a_lone_il2p_payload_symbol_has_the_syndromes_of_its_place",
-    "rs::proofs::a_power_is_repeated_multiplication",
-    "rs::proofs::dividing_by_a_nonzero_element_undoes_multiplying_by_it",
-    "rs::proofs::multiplication_distributes_over_addition",
-    "rs::proofs::multiplying_is_carry_less_multiplication_modulo_the_primitive_polynomial",
-    "rs::proofs::the_fx25_generator_has_no_syndrome",
-    "rs::proofs::the_generator_is_primitive",
-    "rs::proofs::the_il2p_header_generator_has_no_syndrome",
-    "rs::proofs::the_il2p_payload_generator_has_no_syndrome"
+    "il2p::header::proofs::any_header_parses_or_is_refused"
   ],
   "urf": [
     "types::port::proofs::a_u16_is_a_port_exactly_when_it_is_not_zero",

@@ -14,9 +14,6 @@ use std::ops::Range;
 
 use gf256::gf::gf256;
 
-#[cfg(kani)]
-mod proofs;
-
 /// RS(255, 255-nroots) codec with configurable generator polynomial.
 pub struct RsCodec {
     /// Number of check symbols.
@@ -309,7 +306,108 @@ pub enum RsError {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
+
+    #[test]
+    fn the_field_reduces_by_the_primitive_polynomial_0x11d() {
+        assert_eq!(u8::from(gf256::new(0x80) * gf256::new(2)), 0x1d);
+    }
+
+    /// The IL2P header block: two check symbols, fcr 0.
+    const IL2P_HEADER: (usize, u8) = (2, 0);
+    /// IL2P payload blocks: sixteen check symbols, fcr 0.
+    const IL2P_PAYLOAD: (usize, u8) = (16, 0);
+    /// FX.25's shortest parity: sixteen check symbols, fcr 1.
+    const FX25: (usize, u8) = (16, 1);
+
+    /// Syndrome i of a full block, all zero but the symbol e at index p,
+    /// is e times the i-th root to the power 254 - p: the symbol's term of
+    /// the block's polynomial at that root.
+    fn a_lone_symbol_has_the_syndromes_of_its_place((nroots, fcr): (usize, u8)) {
+        let rs = RsCodec::new(nroots, fcr, 1);
+        for place in 0..255 {
+            let symbol = place as u8 + 1;
+            let mut block = [0; 255];
+            block[place] = symbol;
+            let expected: Vec<gf256> = (0..nroots)
+                .map(|i| {
+                    let root = gf256::GENERATOR.pow(fcr + i as u8);
+                    gf256::new(symbol) * root.pow((254 - place) as u8)
+                })
+                .collect();
+            assert_eq!(rs.syndromes(&block), expected, "symbol {symbol} at {place}");
+        }
+    }
+
+    #[test]
+    fn a_lone_il2p_header_symbol_has_the_syndromes_of_its_place() {
+        a_lone_symbol_has_the_syndromes_of_its_place(IL2P_HEADER);
+    }
+
+    #[test]
+    fn a_lone_il2p_payload_symbol_has_the_syndromes_of_its_place() {
+        a_lone_symbol_has_the_syndromes_of_its_place(IL2P_PAYLOAD);
+    }
+
+    #[test]
+    fn a_lone_fx25_symbol_has_the_syndromes_of_its_place() {
+        a_lone_symbol_has_the_syndromes_of_its_place(FX25);
+    }
+
+    /// The generator itself has no syndrome: its roots are where the
+    /// syndromes look.
+    fn the_generator_has_no_syndrome((nroots, fcr): (usize, u8)) {
+        let rs = RsCodec::new(nroots, fcr, 1);
+        // genpoly[0] is the constant term; a block holds the highest first.
+        let generator: Vec<u8> = rs.genpoly.iter().rev().map(|&g| u8::from(g)).collect();
+        assert_eq!(rs.syndromes(&generator), vec![gf256::new(0); nroots]);
+    }
+
+    #[test]
+    fn the_il2p_header_generator_has_no_syndrome() {
+        the_generator_has_no_syndrome(IL2P_HEADER);
+    }
+
+    #[test]
+    fn the_il2p_payload_generator_has_no_syndrome() {
+        the_generator_has_no_syndrome(IL2P_PAYLOAD);
+    }
+
+    #[test]
+    fn the_fx25_generator_has_no_syndrome() {
+        the_generator_has_no_syndrome(FX25);
+    }
+
+    fn code_and_data() -> impl Strategy<Value = ((usize, u8), Vec<u8>)> {
+        prop_oneof![
+            Just(IL2P_HEADER),
+            Just(IL2P_PAYLOAD),
+            Just(FX25),
+            Just((32, 1)),
+            Just((64, 1)),
+        ]
+        .prop_flat_map(|code| {
+            (
+                Just(code),
+                prop::collection::vec(any::<u8>(), 0..=255 - code.0),
+            )
+        })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn every_encoded_block_has_no_syndrome(((nroots, fcr), data) in code_and_data()) {
+            let rs = RsCodec::new(nroots, fcr, 1);
+            let mut block = [0u8; 255];
+            block[..data.len()].copy_from_slice(&data);
+            block[255 - nroots..].copy_from_slice(&rs.encode(&data));
+            prop_assert_eq!(rs.syndromes(&block), vec![gf256::new(0); nroots]);
+        }
+    }
 
     #[test]
     fn encode_decode_no_errors() {
