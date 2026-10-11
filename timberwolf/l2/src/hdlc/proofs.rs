@@ -19,12 +19,12 @@
 
 use bytes::Bytes;
 
-use super::{HdlcDecoder, HdlcError, State, Stuffer};
+use super::{HdlcDecoder, State, Stuffer, handle_flag};
 
 /// The flag, sent most significant bit first.
 const FLAG: [bool; 8] = [false, true, true, true, true, true, true, false];
 
-fn no_flag_inside_a_frame(_: &mut HdlcDecoder, _: &mut [u8]) -> Result<Option<Bytes>, HdlcError> {
+fn no_flag_inside_a_frame(_: &mut [u8], _: usize) -> Option<Bytes> {
     panic!("a flag inside a stuffed frame")
 }
 
@@ -66,7 +66,7 @@ fn the_opening_flag_puts_the_decoder_in_step_with_a_new_stuffer() {
 }
 
 #[kani::proof]
-#[kani::stub(HdlcDecoder::handle_flag, no_flag_inside_a_frame)]
+#[kani::stub(handle_flag, no_flag_inside_a_frame)]
 fn a_stuffed_bit_reaches_the_decoder_as_itself_and_keeps_it_in_step() {
     let ones: u8 = kani::any();
     kani::assume(ones < 5);
@@ -104,7 +104,7 @@ fn a_stuffed_bit_reaches_the_decoder_as_itself_and_keeps_it_in_step() {
 /// had.
 #[kani::proof]
 #[kani::unwind(9)]
-#[kani::stub(HdlcDecoder::handle_flag, no_flag_inside_a_frame)]
+#[kani::stub(handle_flag, no_flag_inside_a_frame)]
 fn the_closing_flag_ends_the_frame_with_the_bytes_assembled() {
     let ones: u8 = kani::any();
     kani::assume(ones < 5);

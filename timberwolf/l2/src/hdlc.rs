@@ -106,46 +106,84 @@ impl HdlcDecoder {
     /// * `Ok(None)` — no complete frame yet; keep feeding bits.
     /// * `Err(HdlcError)` — abort detected or buffer overflow.
     pub fn push_bit(&mut self, bit: bool, buf: &mut [u8]) -> Result<Option<Bytes>, HdlcError> {
-        let bit_val = u8::from(bit);
-        self.shift_reg = (self.shift_reg << 1) | bit_val;
+        match self.step(bit, buf)? {
+            Step::Closed(assembled_len) => Ok(handle_flag(buf, assembled_len)),
+            Step::Hunting | Step::Opened | Step::Data | Step::Stuffed => Ok(None),
+        }
+    }
+
+    /// Feed one soft bit. Like `push_bit` but also records confidence
+    /// values. When a frame is assembled but fails FCS, attempts chase
+    /// correction using the recorded soft magnitudes.
+    ///
+    /// Returns the same as `push_bit` — chase-corrected frames are
+    /// returned as `Ok(Some(frame))`.
+    pub fn push_bit_soft(
+        &mut self,
+        bit: bool,
+        confidence: f32,
+        buf: &mut [u8],
+        soft_buf: &mut Vec<f32>,
+    ) -> Result<Option<Bytes>, HdlcError> {
+        match self.step(bit, buf).inspect_err(|_| soft_buf.clear())? {
+            Step::Opened => soft_buf.clear(),
+            // Record confidence for this data bit.
+            Step::Data => soft_buf.push(confidence),
+            Step::Closed(assembled_len) => {
+                return Ok(handle_flag_soft(buf, assembled_len, soft_buf));
+            }
+            Step::Hunting | Step::Stuffed => {}
+        }
+        Ok(None)
+    }
+
+    // -- internal helpers --
+
+    fn step(&mut self, bit: bool, buf: &mut [u8]) -> Result<Step, HdlcError> {
+        self.shift_reg = (self.shift_reg << 1) | u8::from(bit);
 
         match self.state {
             State::Idle => {
                 if self.shift_reg == 0x7E {
                     // Opening flag found — begin receiving.
                     self.begin_receiving();
+                    return Ok(Step::Opened);
                 }
-                Ok(None)
+                Ok(Step::Hunting)
             }
             State::Receiving => {
                 // Check for flag (six ones bracketed by zeros).
                 if self.shift_reg == 0x7E {
-                    return self.handle_flag(buf);
+                    let assembled_len = self.pos;
+                    // Prepare for the next frame (this flag is also a potential opener).
+                    self.begin_receiving();
+                    return Ok(Step::Closed(assembled_len));
                 }
-
-                // Count consecutive ones for stuffing / abort detection.
-                if bit {
-                    self.ones_count += 1;
-                    if self.ones_count >= 7 {
-                        self.reset();
-                        return Err(HdlcError::Abort);
-                    }
-                    // Accumulate the data bit.
-                    self.accumulate_bit(1, buf)?;
-                } else if self.ones_count == 5 {
-                    // Stuffed zero after five ones — discard it.
-                    self.ones_count = 0;
-                } else {
-                    self.ones_count = 0;
-                    self.accumulate_bit(0, buf)?;
-                }
-
-                Ok(None)
+                self.unstuffed(bit, buf)
             }
         }
     }
 
-    // -- internal helpers --
+    fn unstuffed(&mut self, bit: bool, buf: &mut [u8]) -> Result<Step, HdlcError> {
+        // Count consecutive ones for stuffing / abort detection.
+        if bit {
+            self.ones_count += 1;
+            if self.ones_count >= 7 {
+                self.reset();
+                return Err(HdlcError::Abort);
+            }
+            // Accumulate the data bit.
+            self.accumulate_bit(1, buf)?;
+        } else if self.ones_count == 5 {
+            // Stuffed zero after five ones — discard it.
+            self.ones_count = 0;
+            return Ok(Step::Stuffed);
+        } else {
+            self.ones_count = 0;
+            self.accumulate_bit(0, buf)?;
+        }
+        Ok(Step::Data)
+    }
 
     /// Transition to receiving state with clean counters.
     fn begin_receiving(&mut self) {
@@ -176,129 +214,6 @@ impl HdlcDecoder {
         Ok(())
     }
 
-    /// Handle detection of a flag byte (0x7E) while receiving.
-    ///
-    /// If enough data has been assembled and the FCS is valid, return the
-    /// frame. Otherwise silently discard (runt or bad FCS) and prepare for
-    /// the next frame — the flag we just saw could be the opening flag of
-    /// the next frame.
-    fn handle_flag(&mut self, buf: &mut [u8]) -> Result<Option<Bytes>, HdlcError> {
-        let assembled_len = self.pos;
-
-        // Prepare for the next frame (this flag is also a potential opener).
-        self.begin_receiving();
-
-        if assembled_len < MIN_FRAME_LEN {
-            // Runt frame or back-to-back flags — silently discard.
-            return Ok(None);
-        }
-
-        // The assembled bytes are in MSB-first bit order (bit-reversed from
-        // the original AX.25 bytes). Reverse each byte to recover the
-        // original frame + FCS.
-        for byte in &mut buf[..assembled_len] {
-            *byte = reverse_bits(*byte);
-        }
-
-        // Validate FCS (last two bytes are FCS in little-endian order).
-        if !check_hdlc_fcs(&buf[..assembled_len]) {
-            return Ok(None);
-        }
-
-        // Strip the two FCS bytes.
-        let frame_len = assembled_len - 2;
-        let frame = Bytes::copy_from_slice(&buf[..frame_len]);
-        Ok(Some(frame))
-    }
-
-    /// Feed one soft bit. Like `push_bit` but also records confidence
-    /// values. When a frame is assembled but fails FCS, attempts chase
-    /// correction using the recorded soft magnitudes.
-    ///
-    /// Returns the same as `push_bit` — chase-corrected frames are
-    /// returned as `Ok(Some(frame))`.
-    pub fn push_bit_soft(
-        &mut self,
-        bit: bool,
-        confidence: f32,
-        buf: &mut [u8],
-        soft_buf: &mut Vec<f32>,
-    ) -> Result<Option<Bytes>, HdlcError> {
-        let bit_val = u8::from(bit);
-        self.shift_reg = (self.shift_reg << 1) | bit_val;
-
-        match self.state {
-            State::Idle => {
-                if self.shift_reg == 0x7E {
-                    self.begin_receiving();
-                    soft_buf.clear();
-                }
-                Ok(None)
-            }
-            State::Receiving => {
-                if self.shift_reg == 0x7E {
-                    return self.handle_flag_soft(buf, soft_buf);
-                }
-
-                if bit {
-                    self.ones_count += 1;
-                    if self.ones_count >= 7 {
-                        self.reset();
-                        soft_buf.clear();
-                        return Err(HdlcError::Abort);
-                    }
-                    // Record confidence for this data bit.
-                    soft_buf.push(confidence);
-                    self.accumulate_bit(1, buf)?;
-                } else if self.ones_count == 5 {
-                    // Stuffed zero — discard, don't record.
-                    self.ones_count = 0;
-                } else {
-                    self.ones_count = 0;
-                    soft_buf.push(confidence);
-                    self.accumulate_bit(0, buf)?;
-                }
-
-                Ok(None)
-            }
-        }
-    }
-
-    /// Handle flag with soft-decision chase correction.
-    fn handle_flag_soft(
-        &mut self,
-        buf: &mut [u8],
-        soft_buf: &mut Vec<f32>,
-    ) -> Result<Option<Bytes>, HdlcError> {
-        let assembled_len = self.pos;
-        self.begin_receiving();
-
-        if assembled_len < MIN_FRAME_LEN {
-            soft_buf.clear();
-            return Ok(None);
-        }
-
-        // Bit-reverse assembled bytes.
-        for byte in &mut buf[..assembled_len] {
-            *byte = reverse_bits(*byte);
-        }
-
-        // Try normal FCS first.
-        if check_hdlc_fcs(&buf[..assembled_len]) {
-            let frame_len = assembled_len - 2;
-            let frame = Bytes::copy_from_slice(&buf[..frame_len]);
-            soft_buf.clear();
-            return Ok(Some(frame));
-        }
-
-        // FCS failed — try chase correction.
-        use crate::chase::chase_correct;
-        msb_first(soft_buf);
-        let result = chase_correct(&mut buf[..assembled_len], soft_buf);
-        soft_buf.clear();
-        Ok(result)
-    }
-
     /// Reset to idle state.
     fn reset(&mut self) {
         self.state = State::Idle;
@@ -308,6 +223,70 @@ impl HdlcDecoder {
         self.current_byte = 0;
         self.bit_pos = 0;
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Hunting,
+    Opened,
+    Data,
+    Stuffed,
+    Closed(usize),
+}
+
+/// Handle detection of a flag byte (0x7E) while receiving.
+///
+/// If enough data has been assembled and the FCS is valid, return the
+/// frame. Otherwise silently discard (runt or bad FCS) and prepare for
+/// the next frame — the flag we just saw could be the opening flag of
+/// the next frame.
+fn handle_flag(buf: &mut [u8], assembled_len: usize) -> Option<Bytes> {
+    assembled(buf, assembled_len).and_then(fcs_checked)
+}
+
+fn assembled(buf: &mut [u8], assembled_len: usize) -> Option<&mut [u8]> {
+    if assembled_len < MIN_FRAME_LEN {
+        // Runt frame or back-to-back flags — silently discard.
+        return None;
+    }
+
+    // The assembled bytes are in MSB-first bit order (bit-reversed from
+    // the original AX.25 bytes). Reverse each byte to recover the
+    // original frame + FCS.
+    let frame = &mut buf[..assembled_len];
+    for byte in frame.iter_mut() {
+        *byte = reverse_bits(*byte);
+    }
+    Some(frame)
+}
+
+fn fcs_checked(frame: &mut [u8]) -> Option<Bytes> {
+    // Validate FCS (last two bytes are FCS in little-endian order).
+    if !check_hdlc_fcs(frame) {
+        return None;
+    }
+
+    // Strip the two FCS bytes.
+    let frame_len = frame.len() - 2;
+    Some(Bytes::copy_from_slice(&frame[..frame_len]))
+}
+
+/// Handle flag with soft-decision chase correction.
+fn handle_flag_soft(
+    buf: &mut [u8],
+    assembled_len: usize,
+    soft_buf: &mut Vec<f32>,
+) -> Option<Bytes> {
+    let frame = assembled(buf, assembled_len).and_then(|frame| {
+        // Try normal FCS first.
+        fcs_checked(frame).or_else(|| {
+            // FCS failed — try chase correction.
+            msb_first(soft_buf);
+            crate::chase::chase_correct(frame, soft_buf)
+        })
+    });
+    soft_buf.clear();
+    frame
 }
 
 fn msb_first(soft: &mut [f32]) {
