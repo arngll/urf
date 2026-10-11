@@ -178,28 +178,43 @@ mod tests {
             .collect()
     }
 
-    fn decoded(symbols: &[SoftSymbol]) -> Vec<Vec<u8>> {
+    fn heard(symbols: &[SoftSymbol]) -> Vec<Result<Vec<u8>, Framing>> {
         let mut path = Path::new(coding::Code::None.decoder(), &[IL2P_CRC]);
         let mut events = Vec::new();
         path.process(symbols, &mut events);
         events
             .into_iter()
-            .filter_map(|event| match event {
-                Event::Decoded { payload, .. } => Some(payload.to_vec()),
-                Event::Rejected(_) => None,
+            .map(|event| match event {
+                Event::Decoded { payload, .. } => Ok(payload.to_vec()),
+                Event::Rejected(framing) => Err(framing),
             })
             .collect()
+    }
+
+    fn damaged(positions: &[usize]) -> Vec<bool> {
+        let mut bits = framing::frame(UI_FRAME, IL2P_CRC).unwrap();
+        for &position in positions {
+            bits[position] = !bits[position];
+        }
+        bits.resize(bits.len().next_multiple_of(2) + 16, false);
+        bits
     }
 
     #[test]
     fn an_uncoded_il2p_header_damaged_apart_at_its_least_reliable_bits_is_corrected_with_the_trailing_crc()
      {
-        let damaged = [43, 97, 99, 100, 102];
-        let mut bits = framing::frame(UI_FRAME, IL2P_CRC).unwrap();
-        for &position in &damaged {
-            bits[position] = !bits[position];
-        }
-        bits.resize(bits.len().next_multiple_of(2) + 16, false);
-        assert_eq!(decoded(&symbols(&bits, &damaged)), vec![UI_FRAME.to_vec()]);
+        let weak = [43, 97, 99, 100, 102];
+        assert_eq!(
+            heard(&symbols(&damaged(&weak), &weak)),
+            vec![Ok(UI_FRAME.to_vec())]
+        );
+    }
+
+    #[test]
+    fn an_uncoded_il2p_header_damaged_in_three_bytes_at_full_reliability_is_rejected() {
+        assert_eq!(
+            heard(&symbols(&damaged(&[27, 67, 107]), &[])),
+            vec![Err(IL2P_CRC)]
+        );
     }
 }
