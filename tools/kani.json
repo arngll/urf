@@ -1,8 +1,5 @@
 {
   "urf": [
-    "types::port::proofs::a_u16_is_a_port_exactly_when_it_is_not_zero",
-    "types::port::proofs::a_u32_is_a_port_exactly_when_it_is_from_1_to_65535",
-    "types::port::proofs::a_u8_is_the_port_its_u16_is",
     "types::station::proofs::a_character_past_ascii_is_never_in_a_callsign",
     "types::station::proofs::an_ssid_is_a_byte_from_0_to_15",
     "types::station::proofs::ascii_of_four_or_five_bytes_is_a_callsign_exactly_when_it_is_letters_and_digits",

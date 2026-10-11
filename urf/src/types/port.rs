@@ -170,9 +170,6 @@ pub enum NumError {
     Parse(String),
 }
 
-#[cfg(kani)]
-mod proofs;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,6 +185,55 @@ mod tests {
             if let Ok(port) = decoded {
                 proptest::prop_assert_eq!(serde_json::to_value(port).unwrap(), serde_json::json!(n));
             }
+        }
+    }
+
+    #[test]
+    fn every_u16_is_a_port_exactly_when_it_is_not_zero() {
+        for n in 0..=u16::MAX {
+            assert_eq!(Num::new(n), Num::try_from(n).ok(), "{n}");
+            match Num::try_from(n) {
+                Ok(port) => {
+                    assert_ne!(n, 0);
+                    assert_eq!(
+                        (port.get(), u16::from(port), u32::from(port), usize::from(port)),
+                        (n, n, u32::from(n), usize::from(n))
+                    );
+                }
+                Err(error) => assert_eq!((n, error), (0, NumError::Range(0))),
+            }
+        }
+    }
+
+    #[test]
+    fn every_u8_is_the_port_its_u16_is() {
+        for n in 0..=u8::MAX {
+            assert_eq!(Num::try_from(n), Num::try_from(u16::from(n)), "{n}");
+        }
+    }
+
+    #[test]
+    fn a_u32_is_a_port_from_1_to_65535_and_out_of_range_at_either_side() {
+        for (n, expected) in [
+            (0, Err(NumError::Range(0))),
+            (1, Ok(1)),
+            (65535, Ok(65535)),
+            (65536, Err(NumError::Range(65536))),
+            (u32::MAX, Err(NumError::Range(u32::MAX))),
+        ] {
+            assert_eq!(Num::try_from(n).map(u32::from), expected, "{n}");
+        }
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn a_u32_is_a_port_exactly_when_it_is_from_1_to_65535(
+            n in proptest::prop_oneof![0..=70_000u32, proptest::prelude::any::<u32>()]
+        ) {
+            let expected = if (1..=65535).contains(&n) { Ok(n) } else { Err(NumError::Range(n)) };
+            proptest::prop_assert_eq!(Num::try_from(n).map(u32::from), expected);
         }
     }
 
