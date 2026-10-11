@@ -497,6 +497,28 @@ mod tests {
     }
 
     #[test]
+    fn the_carrier_loop_is_narrower_under_oqpsk() {
+        assert_eq!(
+            [Mode::Bpsk, Mode::Qpsk, Mode::Oqpsk].map(Mode::carrier_bandwidth),
+            [0.04, 0.04, 0.02]
+        );
+    }
+
+    #[test]
+    fn the_carrier_detectors_gain_under_oqpsk_is_the_raised_cosine_half_a_symbol_off() {
+        assert_eq!(
+            [
+                Mode::Bpsk.carrier_detector_gain(0.25),
+                Mode::Qpsk.carrier_detector_gain(0.25),
+                Mode::Oqpsk.carrier_detector_gain(0.0),
+                Mode::Oqpsk.carrier_detector_gain(1.0),
+            ],
+            [1.0, 1.0, std::f32::consts::FRAC_2_PI, 0.5]
+        );
+        assert!((Mode::Oqpsk.carrier_detector_gain(0.25) - 0.627_37).abs() < 1e-5);
+    }
+
+    #[test]
     fn at_three_samples_a_symbol_a_qpsk_instant_moves_the_timing_loop_only_with_the_carrier() {
         let off = |mode, symbol_rate: f32, phase: f32| {
             let demod = OqpskDemodBuilder::new(symbol_rate, 48000.0)
@@ -1141,5 +1163,69 @@ mod acquisition {
             ),
             (Vec::new(), Vec::new(), Vec::new())
         );
+    }
+
+    fn open_loop_carrier_detector_gain(mode: Mode, symbol_rate: f32) -> f32 {
+        let turn = 10f32.to_radians();
+        let modulation = Modulation::Psk {
+            mode,
+            symbol_rate,
+            rrc_alpha: 0.25,
+            coding: coding::Code::None,
+        };
+        let mut bits = framing::preamble(Framing::Il2p(TrailingCrc::Absent), modulation, None);
+        let preamble = bits.len() / 2;
+        let mut state = 0x2545_f491_u32;
+        bits.extend((0..4000).map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state & 1 == 1
+        }));
+        let Signal::Iq(sent) = Tx::new(modulation, 48000.0).burst(&bits, Framing::Hdlc) else {
+            unreachable!("PSK transmits IQ")
+        };
+        let samples_per_symbol = 48000.0 / symbol_rate;
+        let turned_from = ((preamble + 40) as f32 * samples_per_symbol) as usize;
+        let received: Vec<Iq> = sent
+            .into_iter()
+            .enumerate()
+            .map(|(n, sample)| {
+                if n < turned_from {
+                    sample
+                } else {
+                    sample * Iq::from_polar(1.0, turn)
+                }
+            })
+            .collect();
+        let symbols = OqpskDemodBuilder::new(symbol_rate, 48000.0)
+            .mode(mode)
+            .costas_bw(0.0)
+            .build()
+            .process(&received)
+            .to_vec();
+        let measured = &symbols[preamble + 80..symbols.len() - 200];
+        let error: f32 = measured
+            .iter()
+            .map(|soft| {
+                let received = iq(soft.llr[0], soft.llr[1]);
+                let decided = Constellation::Qpsk.map(demap(Constellation::Qpsk, received).bits);
+                (received * decided.conj()).im
+            })
+            .sum();
+        error / measured.len() as f32 / turn.sin()
+    }
+
+    #[test]
+    fn the_oqpsk_carrier_detectors_gain_against_qpsks_is_its_stated_gain_within_a_tenth() {
+        let stated = Mode::Oqpsk.carrier_detector_gain(0.25);
+        for symbol_rate in [1600.0, 16000.0] {
+            let measured = open_loop_carrier_detector_gain(Mode::Oqpsk, symbol_rate)
+                / open_loop_carrier_detector_gain(Mode::Qpsk, symbol_rate);
+            assert!(
+                (measured - stated).abs() < 0.1,
+                "{symbol_rate}: measured {measured} against {stated}"
+            );
+        }
     }
 }

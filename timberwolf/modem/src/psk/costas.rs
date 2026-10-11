@@ -138,7 +138,7 @@ mod tests {
 
     #[test]
     fn tracks_static_phase_offset() {
-        let mut costas = CostasLoop::new(Constellation::Qpsk, 0.05);
+        let mut costas = CostasLoop::new(Constellation::Qpsk, 0.05, 1.0);
         let s = std::f32::consts::FRAC_1_SQRT_2;
 
         // Transmit symbol 00 at (+s, +s), rotated by 0.3 radians.
@@ -169,7 +169,7 @@ mod tests {
 
     #[test]
     fn a_measured_phase_turns_the_loop_the_nearest_way() {
-        let mut costas = CostasLoop::new(Constellation::Qpsk, 0.04);
+        let mut costas = CostasLoop::new(Constellation::Qpsk, 0.04, 1.0);
         assert_eq!(costas.turn_to(0.25), 0.25);
         assert_eq!(costas.turn_to(1.25), 1.25 - std::f32::consts::FRAC_PI_2);
         assert_eq!(costas.turn_to(-3.0), -3.0 + std::f32::consts::PI);
@@ -179,7 +179,7 @@ mod tests {
 
     #[test]
     fn tracks_frequency_offset() {
-        let mut costas = CostasLoop::new(Constellation::Qpsk, 0.04);
+        let mut costas = CostasLoop::new(Constellation::Qpsk, 0.04, 1.0);
 
         // Symbol sequence with a small frequency offset (0.01 rad/sample).
         let symbols = [0b00, 0b01, 0b11, 0b10]; // rotating through all quadrants
@@ -237,6 +237,7 @@ mod properties {
     /// How closely the loop's phase estimate matches the carrier once
     /// locked, up to its ambiguity, in radians.
     const PHASE_TOLERANCE: f32 = 0.01;
+    const GAIN_TOLERANCE: f32 = 1e-4;
 
     fn constellation() -> impl Strategy<Value = Constellation> {
         prop_oneof![Just(Constellation::Bpsk), Just(Constellation::Qpsk)]
@@ -267,7 +268,7 @@ mod properties {
             let symbols: Vec<u8> = symbols.into_iter().map(|s| s % constellation.order() as u8).collect();
             let sps = samples_per_symbol as f32;
             let carrier = |sample: usize| phase + offset / sps * sample as f32;
-            let mut costas = CostasLoop::new(constellation, BANDWIDTH);
+            let mut costas = CostasLoop::new(constellation, BANDWIDTH, 1.0);
             let decided: Vec<u8> = symbols
                 .iter()
                 .enumerate()
@@ -294,6 +295,29 @@ mod properties {
             let error = costas.phase_estimate() - carrier(symbols.len() * samples_per_symbol);
             let error = error - ambiguity * (error / ambiguity).round();
             prop_assert!(error.abs() <= PHASE_TOLERANCE, "phase off by {error}");
+        }
+
+        #[test]
+        fn a_loop_given_its_detectors_gain_tracks_a_signal_of_that_gain_as_a_loop_of_unit_gain_tracks_one_of_unit_gain(
+            constellation in constellation(),
+            symbols in prop::collection::vec(0u8..4, 200),
+            phase in -PI..PI,
+            offset in -PULL_IN..=PULL_IN,
+            gain in 0.25f32..=1.0,
+        ) {
+            let mut unit = CostasLoop::new(constellation, BANDWIDTH, 1.0);
+            let mut given = CostasLoop::new(constellation, BANDWIDTH, gain);
+            for (n, &symbol) in symbols.iter().enumerate() {
+                let point = constellation.map(symbol % constellation.order() as u8)
+                    * Iq::from_polar(1.0, phase + offset * n as f32);
+                let corrected = unit.correct(point);
+                unit.track(corrected, 1.0);
+                let corrected = given.correct(point * gain);
+                given.track(corrected, 1.0);
+                let apart = unit.phase_estimate() - given.phase_estimate();
+                let apart = apart - 2.0 * PI * (apart / (2.0 * PI)).round();
+                prop_assert!(apart.abs() <= GAIN_TOLERANCE, "symbol {n}: phases {apart} apart");
+            }
         }
     }
 }
