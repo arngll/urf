@@ -1,5 +1,4 @@
 {
-  "urf": [],
   "ubbnode": [
     "mail::fbb::proposal::proofs::a_line_of_any_two_characters_adds_each_byte_and_its_cr_to_the_sum",
     "mail::fbb::proposal::proofs::a_trailer_verifies_exactly_when_it_cancels_the_sum",

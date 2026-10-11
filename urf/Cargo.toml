@@ -129,4 +129,4 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(urf_loom)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(urf_loom)"] }
