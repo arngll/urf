@@ -249,16 +249,29 @@ impl Preamble {
     fn measure(&self, armed: Arming) -> (Acquisition, Measured) {
         let frequency = self.sum.arg() / self.period() as f32;
         match self.mode {
-            Mode::Bpsk | Mode::Qpsk => {
-                let instant = self.instant();
-                let acquisition = Acquisition {
-                    frequency,
-                    phase: self.phase(frequency, instant.unwrap_or(0.0)),
-                    instant,
-                };
-                (acquisition, Measured::Once)
-            }
+            Mode::Bpsk | Mode::Qpsk => (self.aligned(frequency, armed), Measured::Once),
             Mode::Oqpsk => self.staggered(frequency, armed),
+        }
+    }
+
+    fn aligned(&self, frequency: f32, armed: Arming) -> Acquisition {
+        let instant = self.instant();
+        if instant.is_none()
+            && self.mode == Mode::Qpsk
+            && armed == Arming::Stretch
+            && self.samples_per_symbol < TIMED_SAMPLES_PER_SYMBOL
+        {
+            let searched = self.searched(frequency, 0.0);
+            return Acquisition {
+                frequency,
+                phase: searched.map(|(phase, _)| phase),
+                instant: searched.map(|(_, instant)| instant),
+            };
+        }
+        Acquisition {
+            frequency,
+            phase: self.phase(frequency, instant.unwrap_or(0.0)),
+            instant,
         }
     }
 
@@ -286,7 +299,7 @@ impl Preamble {
         };
         if above.norm().min(below.norm()) <= least * magnitude {
             let searched = (armed == Arming::Stretch)
-                .then(|| self.searched(frequency))
+                .then(|| self.searched(frequency, sps / 2.0))
                 .flatten();
             let acquisition = Acquisition {
                 frequency,
@@ -314,7 +327,7 @@ impl Preamble {
         folded
     }
 
-    fn searched(&self, frequency: f32) -> Option<(f32, f32)> {
+    fn searched(&self, frequency: f32, stagger: f32) -> Option<(f32, f32)> {
         let sps = self.samples_per_symbol;
         let period = Periodic::new(&self.folded(frequency));
         let symbols = (self.period() as f32 / sps).round() as usize;
@@ -323,7 +336,7 @@ impl Preamble {
                 let q_age = sps * step as f32 / SEARCHED_INSTANTS as f32;
                 let rails: Vec<(Iq, Iq)> = (0..symbols)
                     .map(|symbol| q_age + sps * symbol as f32)
-                    .map(|age| (period.at(age + sps / 2.0), period.at(age)))
+                    .map(|age| (period.at(age + stagger), period.at(age)))
                     .collect();
                 let (opening, phase) = widest(&rails);
                 (opening, phase, q_age)

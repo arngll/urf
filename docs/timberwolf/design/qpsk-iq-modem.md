@@ -852,7 +852,7 @@ against 0.039 s). Without tx delay, BPSK keyings a fraction of a symbol
 apart lost a frame at three of 18 start samples; QPSK with 5 ms lost
 one at three of 12; with both paths none is lost. The builder's
 `ted_bw` sets either detector's bandwidth, each otherwise at its own
-default (Gardner 0.01, decision-directed 0.03, and 0.01 under O-QPSK).
+default (Gardner 0.01, decision-directed 0.01 for its detector's gain).
 
 The decision-directed loop's gains, like the Costas loop's, assume a
 detector whose mean error is the timing offset itself, in symbols.
@@ -867,11 +867,33 @@ its frame, but at 0.03 the timing loop slips a symbol inside the frame
 (51 decisions in 150 samples) and the frame is lost; at 0.02 and below
 it does not slip.  Over seeds 1-40 of the O-QPSK cases at 16000 symbols
 a second, against 0.03: 0.02 +705 frames, 0.015 +1279, 0.01 +2108,
-most of them K=7 at 0 dB, and at 0.01 no case worse; dividing the gains
-by 2.67 at 0.03 gains 1059, 1049 fewer than 0.01 does.  O-QPSK's
-decision-directed loop runs at 0.01 (`Mode::timing_bandwidth`); BPSK's
-and QPSK's stay at 0.03 (timberwolf-z1r.124; their detector gain is
-timberwolf-z1r.130).
+most of them K=7 at 0 dB, and at 0.01 no case worse (timberwolf-z1r.124).
+
+`Mode::timing_detector_gain` states the detector's gain, two rails at
+2·cos(πα)/(1 − 4α²) each for QPSK and O-QPSK (2√2 times it with their
+points at ±1/√2), one rail for BPSK, and `Recovery` divides its gains by
+it, as the Costas loop does its own (timberwolf-z1r.130).  Uncorrected,
+the loop was not only wider but overdamped, its damping 1/√2 times √2.67;
+corrected, it is the loop its bandwidth and damping say, and the
+bandwidth was chosen again.  Over seeds 1-40 of the cases at 16000
+symbols a second, against main: O-QPSK at 0.03 +1324 frames, 0.02 +2160,
+0.015 +2611, 0.01 +2986, 0.007 and 0.005 some 200 more with K=7 HDLC at
+0 dB up to 12 worse; DSSS at 0.01 +314.  QPSK at 0.01 gained 2174 but
+lost 14 to 30 frames in K=7 HDLC's phase cases at 12 and 18 dB at every
+corrected bandwidth from 0.04 down, and at 0.06 and 0.08, near the gain
+the uncorrected loop had, it lost 423 and 2055 with its integrator 2.5
+times stronger.  Those keyings start on K=7-coded flags, whose |r|² line
+at three samples a symbol is 0.0044 of the window's energy, under the
+0.01 that times the symbols, so the preamble gave no timing and the loop
+sat in the flags' false lock, 45 degrees and a quarter symbol off, which
+the uncorrected loop had left.  So QPSK below four samples a symbol
+searches its preamble as O-QPSK does when the line gives no instant,
+the rails sampled at one instant; at 1600 symbols a second, where the
+line times the flags, the search gains nothing and cost LDPC FX.25 13
+frames over the same seeds, so it is not used there.  With the search,
+QPSK 16000 at 0.01 gains 2270 frames, no case more than 3 worse.  Every
+mode's decision-directed loop runs at 0.01.  The decode tracks decode as
+before.
 
 The receiver has no AGC: the Costas and Gardner errors scale with the
 input level. On the BPSK tracks a level 6 dB lower or higher than

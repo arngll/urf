@@ -62,9 +62,16 @@ impl Mode {
     fn timing_bandwidth(self, detector: Detector) -> f32 {
         match (detector, self) {
             (Detector::Gardner, _) => GARDNER_BANDWIDTH,
-            (Detector::DecisionDirected, Self::Bpsk | Self::Qpsk) => DECISION_DIRECTED_BANDWIDTH,
-            (Detector::DecisionDirected, Self::Oqpsk) => OQPSK_DECISION_DIRECTED_BANDWIDTH,
+            (Detector::DecisionDirected, _) => DECISION_DIRECTED_BANDWIDTH,
         }
+    }
+
+    fn timing_detector_gain(self, rolloff: f32) -> f32 {
+        let rails = match self {
+            Self::Bpsk => 2.0,
+            Self::Qpsk | Self::Oqpsk => 2.0 * std::f32::consts::SQRT_2,
+        };
+        rails * raised_cosine_slope_a_symbol_off(rolloff)
     }
 
     fn carrier_detector_gain(self, rolloff: f32) -> f32 {
@@ -73,6 +80,15 @@ impl Mode {
             Self::Oqpsk => raised_cosine_half_a_symbol_off(rolloff),
         }
     }
+}
+
+fn raised_cosine_slope_a_symbol_off(rolloff: f32) -> f32 {
+    use std::f32::consts::{FRAC_PI_4, PI};
+    let denominator = 1.0 - 4.0 * rolloff * rolloff;
+    if denominator.abs() < f32::EPSILON {
+        return FRAC_PI_4;
+    }
+    (PI * rolloff).cos() / denominator
 }
 
 fn raised_cosine_half_a_symbol_off(rolloff: f32) -> f32 {
@@ -107,9 +123,7 @@ const SADDLE_ABOVE: f32 = 0.75;
 /// which are one repeated QPSK point and carry no timing.
 const GARDNER_BANDWIDTH: f32 = 0.01;
 
-const DECISION_DIRECTED_BANDWIDTH: f32 = 0.03;
-
-const OQPSK_DECISION_DIRECTED_BANDWIDTH: f32 = 0.01;
+const DECISION_DIRECTED_BANDWIDTH: f32 = 0.01;
 
 const CARRIER_BANDWIDTH: f32 = 0.04;
 
@@ -150,11 +164,11 @@ enum Timing {
 }
 
 impl Timing {
-    fn new(detector: Detector, samples_per_symbol: f32, bandwidth: f32) -> Self {
+    fn new(detector: Detector, samples_per_symbol: f32, bandwidth: f32, gain: f32) -> Self {
         match detector {
             Detector::Gardner => Self::Gardner(GardnerTed::new(samples_per_symbol, bandwidth)),
             Detector::DecisionDirected => {
-                Self::DecisionDirected(Recovery::new(samples_per_symbol, bandwidth))
+                Self::DecisionDirected(Recovery::new(samples_per_symbol, bandwidth, gain))
             }
         }
     }
@@ -287,6 +301,7 @@ impl OqpskDemodBuilder {
                 detector,
                 sps,
                 self.ted_bw.unwrap_or(self.mode.timing_bandwidth(detector)),
+                self.mode.timing_detector_gain(self.rrc_alpha),
             ),
             mode: self.mode,
             i_delay: delay::Delay::new(self.mode.delay(sps)),

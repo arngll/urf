@@ -14,13 +14,13 @@ pub(super) struct Recovery {
 }
 
 impl Recovery {
-    pub(super) fn new(sps: f32, bandwidth: f32) -> Self {
+    pub(super) fn new(sps: f32, bandwidth: f32, detector_gain: f32) -> Self {
         let damping = std::f32::consts::FRAC_1_SQRT_2;
         let denominator = 1.0 + 2.0 * damping * bandwidth + bandwidth * bandwidth;
         Self {
             sps,
-            kp: sps * 4.0 * damping * bandwidth / denominator,
-            ki: sps * 4.0 * bandwidth * bandwidth / denominator,
+            kp: sps * 4.0 * damping * bandwidth / denominator / detector_gain,
+            ki: sps * 4.0 * bandwidth * bandwidth / denominator / detector_gain,
             integrator: 0.0,
             correction: 0.0,
             counter: 0.0,
