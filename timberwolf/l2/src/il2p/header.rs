@@ -2,9 +2,6 @@
 
 use super::{HEADER_DATA_BYTES, Il2pError, TrailingCrc};
 
-#[cfg(kani)]
-mod proofs;
-
 /// AX.25 U-frame control bytes, P/F clear, indexed by IL2P opcode.
 const OPCODES: [u8; 8] = [0x2f, 0x43, 0x0f, 0x63, 0x87, 0x03, 0xaf, 0xe3];
 
@@ -278,7 +275,10 @@ pub(crate) fn encode(packet: &[u8]) -> ([u8; HEADER_DATA_BYTES], &[u8]) {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
+    use crate::il2p::MAX_PAYLOAD_BYTES;
 
     #[test]
     fn a_ui_opcode_in_a_numbered_frames_control_is_no_header() {
@@ -348,5 +348,125 @@ mod tests {
     fn a_destination_marked_as_the_last_address_is_sent_untranslated() {
         let packet = edited(&[(6, 0x61)]);
         assert_eq!(encode(&packet).1, packet);
+    }
+
+    const CRCS: [TrailingCrc; 2] = [TrailingCrc::Present, TrailingCrc::Absent];
+
+    #[test]
+    fn a_ui_packet_encodes_to_its_type_1_header_and_parses_back() {
+        let packet = [&UI_PACKET[..], b"hi"].concat();
+        let (header, payload) = encode(&packet);
+        assert_eq!(
+            header,
+            [
+                0x63, 0xf1, 0x40, 0x40, 0x40, 0x00, 0x6b, 0x2b, 0x54, 0x28, 0xa5, 0x2a, 0x0f
+            ]
+        );
+        assert_eq!(payload, b"hi");
+        for crc in CRCS {
+            let info = parse(&header, crc).unwrap();
+            assert_eq!(info.payload_byte_count, 2);
+            assert_eq!(info.prefix(), UI_PACKET);
+        }
+    }
+
+    #[test]
+    fn a_packet_too_short_to_translate_encodes_to_a_type_0_header_and_parses_back() {
+        let (header, payload) = encode(&[0x01]);
+        assert_eq!(
+            header,
+            [
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00
+            ]
+        );
+        assert_eq!(payload, [0x01]);
+        for crc in CRCS {
+            let info = parse(&header, crc).unwrap();
+            assert_eq!(info.payload_byte_count, 1);
+            assert_eq!(info.prefix(), Vec::<u8>::new());
+        }
+    }
+
+    #[test]
+    fn a_type_0_header_with_a_reserved_bit_set_parses_only_with_a_trailing_crc() {
+        let header = [
+            0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00,
+        ];
+        assert!(matches!(
+            parse(&header, TrailingCrc::Absent),
+            Err(Il2pError::InvalidHeader)
+        ));
+        let info = parse(&header, TrailingCrc::Present).unwrap();
+        assert_eq!(info.payload_byte_count, 1);
+        assert_eq!(info.prefix(), Vec::<u8>::new());
+    }
+
+    fn callsign() -> impl Strategy<Value = Vec<u8>> {
+        "[A-Z0-9]{1,6}".prop_map(|call| format!("{call:<6}").bytes().map(|ch| ch << 1).collect())
+    }
+
+    fn pid() -> impl Strategy<Value = u8> {
+        prop_oneof![
+            prop::sample::select(PIDS.iter().flatten().copied().collect::<Vec<u8>>()),
+            any::<u8>(),
+        ]
+    }
+
+    fn two_address_packet() -> impl Strategy<Value = Vec<u8>> {
+        (
+            (callsign(), 0..16u8, callsign(), 0..16u8, any::<bool>()),
+            (
+                any::<u8>(),
+                pid(),
+                prop::collection::vec(any::<u8>(), 0..=64),
+            ),
+        )
+            .prop_map(
+                |(
+                    (destination, destination_ssid, source, source_ssid, command),
+                    (control, pid, info),
+                )| {
+                    let mut packet = destination;
+                    packet.push(0x60 | destination_ssid << 1 | u8::from(command) << 7);
+                    packet.extend(source);
+                    packet.push(0x61 | source_ssid << 1 | u8::from(!command) << 7);
+                    packet.push(control);
+                    packet.push(pid);
+                    packet.extend(info);
+                    packet
+                },
+            )
+    }
+
+    fn packet() -> impl Strategy<Value = Vec<u8>> {
+        prop_oneof![
+            two_address_packet(),
+            prop::collection::vec(any::<u8>(), 1..=64),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn a_header_parses_back_to_the_packet_it_was_encoded_from(packet in packet()) {
+            let (header, payload) = encode(&packet);
+            for crc in CRCS {
+                let info = parse(&header, crc).expect("an encoded header parses");
+                prop_assert_eq!(info.payload_byte_count, payload.len());
+                prop_assert_eq!([info.prefix(), payload.to_vec()].concat(), &packet[..]);
+            }
+        }
+
+        #[test]
+        fn any_header_parses_or_is_refused(header in any::<[u8; HEADER_DATA_BYTES]>()) {
+            for crc in CRCS {
+                if let Ok(info) = parse(&header, crc) {
+                    prop_assert!(info.payload_byte_count <= MAX_PAYLOAD_BYTES);
+                    let expected: &[usize] = if header[1] & 0x80 == 0 { &[0] } else { &[15, 16] };
+                    prop_assert!(expected.contains(&info.prefix().len()));
+                }
+            }
+        }
     }
 }

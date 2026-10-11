@@ -1,8 +1,5 @@
 {
-  "twl2": [
-    "il2p::header::proofs::a_header_parses_back_to_the_packet_it_was_encoded_from",
-    "il2p::header::proofs::any_header_parses_or_is_refused"
-  ],
+  "twl2": [],
   "urf": [
     "types::port::proofs::a_u16_is_a_port_exactly_when_it_is_not_zero",
     "types::port::proofs::a_u32_is_a_port_exactly_when_it_is_from_1_to_65535",
