@@ -439,49 +439,54 @@ mod tests {
         assert_eq!((decoder.pos, decoder.bit_pos), (0, 0));
     }
 
+    const BEFORE: [u8; 2] = [0xA5, 0x3C];
+
+    fn assert_a_bit_after_ones_keeps_step(ones: u8, start: &HdlcDecoder, bit: bool) {
+        let mut stuffer = Stuffer { ones };
+        let mut decoder = HdlcDecoder { ..*start };
+        let mut buf = BEFORE;
+        let mut steps = vec![decoder.step(bit, &mut buf).unwrap()];
+        if stuffer.zero_after(bit) {
+            steps.push(decoder.step(false, &mut buf).unwrap());
+        }
+
+        let state = (
+            ones,
+            start.shift_reg,
+            start.pos,
+            start.bit_pos,
+            start.current_byte,
+            bit,
+        );
+        let expected_steps = if ones == 4 && bit {
+            vec![Step::Data, Step::Stuffed]
+        } else {
+            vec![Step::Data]
+        };
+        assert_eq!(steps, expected_steps, "{state:?}");
+        assert!(in_step(&decoder, &stuffer), "{state:?}");
+        let assembled = start.current_byte << 1 | u8::from(bit);
+        let mut after = BEFORE;
+        let expected = if start.bit_pos < 7 {
+            (start.pos, start.bit_pos + 1, assembled)
+        } else {
+            after[start.pos] = assembled;
+            (start.pos + 1, 0, 0)
+        };
+        assert_eq!(
+            (decoder.pos, decoder.bit_pos, decoder.current_byte),
+            expected,
+            "{state:?}"
+        );
+        assert_eq!(buf, after, "{state:?}");
+    }
+
     #[test]
     fn a_stuffed_bit_reaches_the_decoder_as_itself_and_keeps_it_in_step() {
-        const BEFORE: [u8; 2] = [0xA5, 0x3C];
         for ones in 0..5 {
             for start in decoders_in_step_with(ones) {
                 for bit in [false, true] {
-                    let mut stuffer = Stuffer { ones };
-                    let mut decoder = HdlcDecoder { ..start };
-                    let mut buf = BEFORE;
-                    let mut steps = vec![decoder.step(bit, &mut buf).unwrap()];
-                    if stuffer.zero_after(bit) {
-                        steps.push(decoder.step(false, &mut buf).unwrap());
-                    }
-
-                    let state = (
-                        ones,
-                        start.shift_reg,
-                        start.pos,
-                        start.bit_pos,
-                        start.current_byte,
-                        bit,
-                    );
-                    let expected_steps = if ones == 4 && bit {
-                        vec![Step::Data, Step::Stuffed]
-                    } else {
-                        vec![Step::Data]
-                    };
-                    assert_eq!(steps, expected_steps, "{state:?}");
-                    assert!(in_step(&decoder, &stuffer), "{state:?}");
-                    let assembled = start.current_byte << 1 | u8::from(bit);
-                    let mut after = BEFORE;
-                    let expected = if start.bit_pos < 7 {
-                        (start.pos, start.bit_pos + 1, assembled)
-                    } else {
-                        after[start.pos] = assembled;
-                        (start.pos + 1, 0, 0)
-                    };
-                    assert_eq!(
-                        (decoder.pos, decoder.bit_pos, decoder.current_byte),
-                        expected,
-                        "{state:?}"
-                    );
-                    assert_eq!(buf, after, "{state:?}");
+                    assert_a_bit_after_ones_keeps_step(ones, &start, bit);
                 }
             }
         }
