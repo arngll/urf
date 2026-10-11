@@ -231,25 +231,20 @@ and QPSK's at 0.04.  At 0.015 every 1600 family gains over 0.02, but at
 16000 uncoded IL2P loses 67 frames at 6 dB and the clean K=7 HDLC phase
 case 2, so both rates run at 0.02.
 
-Where the preamble gives the frequency alone (HDLC's flags under
-O-QPSK, and the 16000 preamble at 6 dB and below, whose lines fall under
-0.06), the loop pulls each keying's phase in itself.  A keying whose
-carrier lies near 45 degrees from the loop's phase starts the loop at
-the detector's saddle, and the noise decides which lock it leaves for
-and how soon.  On the channel check's seeds the corrected loop leaves
-some keyings later than the uncorrected one did: on every-phase seed 17
-of uncoded HDLC at 18 dB with every impairment the last frame is lost,
-and on seed 15 of K=7 IL2P at 16000 and 6 dB the fourth keying starts
-53 degrees from the loop, which takes some 70 symbols and a 39 Hz
-frequency swing to reach the far lock, and its frame is lost at 0.015,
-0.02, 0.025, 0.03 and 0.04 alike, decoded at 0.01.  Over seeds 1-200
-that case with the phase impairment loses 4 frames the uncorrected loop
-decoded and gains 16.  Holding a wider loop from each preamble
-measurement to the preamble's end recovers the 1600 frames but costs
-more than it recovers, nearly all at −6 dB, against 0.02 throughout over
-seeds 1-40: 0.03 after every measurement −272 frames; after a
-measurement that gives the frequency alone 0.03 −269 and 0.04 −708
-(timberwolf-z1r.123).  The loop is not held.
+Where the preamble gave the frequency alone (HDLC's flags and K=7's
+0xdd fill under O-QPSK, below), the loop pulled each keying's phase in
+itself.  A keying whose carrier lay near 45 degrees from the loop's
+phase started the loop at the detector's saddle, where the noise
+decides which lock it leaves for and how soon, and on the channel
+check's seeds the corrected loop left some keyings later than the
+uncorrected one had: every-phase seed 17 of uncoded HDLC at 18 dB with
+every impairment lost its last frame, and seed 10 of K=7 FX.25 at 6 dB
+its fifth.  Holding a wider loop from each preamble measurement to the
+preamble's end recovers those frames but costs more than it recovers,
+nearly all at −6 dB, against 0.02 throughout over seeds 1-40: 0.03
+after every measurement −272 frames; after a measurement that gives the
+frequency alone 0.03 −269 and 0.04 −708 (timberwolf-z1r.123).  The loop
+is not held; the preamble gives the phase instead (timberwolf-z1r.124).
 
 The Costas loop has a 4-fold phase ambiguity for QPSK (any 90° rotation
 of the constellation is valid). This is resolved by a known preamble
@@ -363,7 +358,43 @@ energy: at
 QPSK's 0.01, stretches of LDPC-coded HDLC frames that repeated for a
 window, the smaller line at most 0.02, set the loops wrong and LDPC HDLC
 fell from 1374 frames to 1240 over the channel gate, six cases below
-their bounds.  Flags, coded or not, give O-QPSK the frequency alone.
+their bounds.  Flags, coded or not, and K=7's 0xdd give O-QPSK's lines
+no timing at any SNR: one line is 0.06 to 0.08 of the window's energy
+and the other under 0.007, so their ratio gives no instant.
+
+Where the lines do not time the window, the measurement searches the
+repeating pattern itself for its pairing (timberwolf-z1r.124).  The
+window repeats every P symbols (4, or 8 under K=7), so with the
+measured frequency removed it folds into one period whose noise is
+averaged over its 16/P periods; the period is band-limited and
+periodic, so its DFT interpolates it exactly between samples, which at
+16000 symbols a second's 3 samples a symbol linear interpolation does
+not.  For 32 Q-rail instants a symbol and 64 carrier phases over 180
+degrees it takes each symbol's I rail half a symbol before its Q rail,
+both turned by the phase, and measures how evenly they open,
+(Σ|I| + Σ|Q|)² / (2P·Σ(I² + Q²)), 1 when every rail sample has one
+magnitude.  The most open instant and phase are a pairing, the other
+lying half a symbol and 90 degrees off; the demodulator takes the one
+nearer the Costas loop as for the lines.  Over clean flags, K=7 flags
+and 0xdd at 1600 and 16000 symbols a second, on carrier and 10, 25 and
+−40 Hz off, from phases including ±45 degrees, and from several start
+samples, the search gives the carrier within 2 degrees
+and the instant within a thirty-second of a symbol, the grid's steps;
+on 0xdd at 16000 symbols a second and 6 dB within 10 degrees.  It takes
+the result only when its opening exceeds 0.9 (clean flags open 0.93 at
+1600 symbols a second, whose 65 taps span two symbols, and 0.998 at
+16000) and exceeds the least open instant's by 0.03.  Stretches of one
+repeated point inside LDPC frames open equally at every instant (by
+under 0.01) and would set the timing anywhere: without that contrast,
+over seeds 1-40 LDPC HDLC at 1600 symbols a second lost 1863 frames.
+A searched preamble is measured once, as HDLC's flags were, and only
+its stretch's first window is searched: a window measured again because
+the one before it was timed by its lines, as IL2P's 0x1b is each window,
+may already hold the start of the frame, and on every-phase seed 7 of
+uncoded IL2P at 6 dB with every impairment such a window at the
+preamble's end, its lines under the threshold, searched to a phase 41
+degrees and an instant half a symbol from the locked loops, 5 Hz off,
+and its frame was lost; it is given the frequency alone.
 
 Timed by Gardner's detector, which has no gain at the saddle, O-QPSK's
 loops are also set to the measurement when their carrier and timing
@@ -400,9 +431,9 @@ case loses 1 frame where it lost 17.  The O-QPSK IL2P cases at 1600
 symbols a second decode 27518 -> 27756 frames uncoded, 26474 -> 26482
 with LDPC and 31926 with K=7 as before, and at 16000 20164 -> 20238,
 19285 -> 19308 and 20431 as before; the largest fall is 4 frames (LDPC
-at -6 dB, noise alone and combined).  HDLC's flags, which give O-QPSK the
-frequency alone, are measured once: retuned each window, K=7 HDLC lost a
-frame at 0 dB over seeds 1-20.
+at -6 dB, noise alone and combined).  HDLC's flags, whose lines give
+O-QPSK no timing, are measured once: retuned each window, K=7 HDLC lost
+a frame at 0 dB over seeds 1-20.
 
 O-QPSK's lines are measured at three samples a symbol as well
 (timberwolf-z1r.104).  At the RRC's roll-off of 0.25 r(n)² occupies
@@ -821,7 +852,26 @@ against 0.039 s). Without tx delay, BPSK keyings a fraction of a symbol
 apart lost a frame at three of 18 start samples; QPSK with 5 ms lost
 one at three of 12; with both paths none is lost. The builder's
 `ted_bw` sets either detector's bandwidth, each otherwise at its own
-default (Gardner 0.01, decision-directed 0.03).
+default (Gardner 0.01, decision-directed 0.03, and 0.01 under O-QPSK).
+
+The decision-directed loop's gains, like the Costas loop's, assume a
+detector whose mean error is the timing offset itself, in symbols.
+Measured open loop on random data, Mueller and Muller's is 2.5 times the
+offset at 16000 symbols a second, QPSK and O-QPSK alike, and 2.08 at
+1600; for the raised cosine it is 2√2·cos(πα)/(1 − 4α²), 2.67 at the
+roll-off of 0.25, from the pulse's slope a symbol off its peak.  So the
+loop runs some 2.5 times wider than its bandwidth says.  On seed 15 of
+O-QPSK 16000's K=7 IL2P case at 6 dB, with every keying turned by its
+own phase, the fourth keying is measured and its carrier right before
+its frame, but at 0.03 the timing loop slips a symbol inside the frame
+(51 decisions in 150 samples) and the frame is lost; at 0.02 and below
+it does not slip.  Over seeds 1-40 of the O-QPSK cases at 16000 symbols
+a second, against 0.03: 0.02 +705 frames, 0.015 +1279, 0.01 +2108,
+most of them K=7 at 0 dB, and at 0.01 no case worse; dividing the gains
+by 2.67 at 0.03 gains 1059, 1049 fewer than 0.01 does.  O-QPSK's
+decision-directed loop runs at 0.01 (`Mode::timing_bandwidth`); BPSK's
+and QPSK's stay at 0.03 (timberwolf-z1r.124; their detector gain is
+timberwolf-z1r.130).
 
 The receiver has no AGC: the Costas and Gardner errors scale with the
 input level. On the BPSK tracks a level 6 dB lower or higher than

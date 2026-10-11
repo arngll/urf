@@ -59,6 +59,14 @@ impl Mode {
         }
     }
 
+    fn timing_bandwidth(self, detector: Detector) -> f32 {
+        match (detector, self) {
+            (Detector::Gardner, _) => GARDNER_BANDWIDTH,
+            (Detector::DecisionDirected, Self::Bpsk | Self::Qpsk) => DECISION_DIRECTED_BANDWIDTH,
+            (Detector::DecisionDirected, Self::Oqpsk) => OQPSK_DECISION_DIRECTED_BANDWIDTH,
+        }
+    }
+
     fn carrier_detector_gain(self, rolloff: f32) -> f32 {
         match self {
             Self::Bpsk | Self::Qpsk => 1.0,
@@ -101,6 +109,8 @@ const GARDNER_BANDWIDTH: f32 = 0.01;
 
 const DECISION_DIRECTED_BANDWIDTH: f32 = 0.03;
 
+const OQPSK_DECISION_DIRECTED_BANDWIDTH: f32 = 0.01;
+
 const CARRIER_BANDWIDTH: f32 = 0.04;
 
 const OQPSK_CARRIER_BANDWIDTH: f32 = 0.02;
@@ -140,16 +150,12 @@ enum Timing {
 }
 
 impl Timing {
-    fn new(detector: Detector, samples_per_symbol: f32, bandwidth: Option<f32>) -> Self {
+    fn new(detector: Detector, samples_per_symbol: f32, bandwidth: f32) -> Self {
         match detector {
-            Detector::Gardner => Self::Gardner(GardnerTed::new(
-                samples_per_symbol,
-                bandwidth.unwrap_or(GARDNER_BANDWIDTH),
-            )),
-            Detector::DecisionDirected => Self::DecisionDirected(Recovery::new(
-                samples_per_symbol,
-                bandwidth.unwrap_or(DECISION_DIRECTED_BANDWIDTH),
-            )),
+            Detector::Gardner => Self::Gardner(GardnerTed::new(samples_per_symbol, bandwidth)),
+            Detector::DecisionDirected => {
+                Self::DecisionDirected(Recovery::new(samples_per_symbol, bandwidth))
+            }
         }
     }
 
@@ -277,7 +283,11 @@ impl OqpskDemodBuilder {
                 self.mode.carrier_detector_gain(self.rrc_alpha),
             ),
             preamble: preamble::Preamble::new(sps, self.mode, self.code),
-            ted: Timing::new(detector, sps, self.ted_bw),
+            ted: Timing::new(
+                detector,
+                sps,
+                self.ted_bw.unwrap_or(self.mode.timing_bandwidth(detector)),
+            ),
             mode: self.mode,
             i_delay: delay::Delay::new(self.mode.delay(sps)),
             samples_per_symbol: sps,
