@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: ISC
 
+use std::time::Duration;
+
 use super::*;
 use crate::ax25::frame::*;
 use crate::station;
 use proptest::prelude::*;
+
+const LIFETIME: Duration = Duration::from_secs(30);
 
 impl TransmitWindow {
     /// N(S) for the pending frame at the given index from V(A).
@@ -588,7 +592,7 @@ fn a_window_with_a_frame_waiting_is_not_untouched() {
 #[test]
 fn a_guarded_window_counts_what_was_acknowledged() {
     let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
-    tw.guard_lifetime();
+    tw.guard_lifetime(LIFETIME);
     for _ in 0..4 {
         tw.send(
             local(),
@@ -607,9 +611,22 @@ fn a_guarded_window_counts_what_was_acknowledged() {
 #[test]
 fn an_unguarded_window_keeps_no_lifetime() {
     let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
-    assert!(!tw.turn_lifetime_epoch());
-    assert!(!tw.answered(UnnumberedKind::Sabm));
+    assert_eq!(tw.turn_lifetime_epoch(), None);
+    assert_eq!(tw.answered(UnnumberedKind::Sabm), None);
+    assert_eq!(tw.start_lifetime(), None);
     assert!(!tw.repeats(UnnumberedKind::Sabm));
+}
+
+#[test]
+fn a_guarded_window_gives_the_lifetime_its_timer_runs_for() {
+    let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
+    tw.guard_lifetime(LIFETIME);
+    assert_eq!(tw.answered(UnnumberedKind::Sabm), Some(LIFETIME));
+    assert_eq!(tw.start_lifetime(), None);
+    assert_eq!(tw.turn_lifetime_epoch(), Some(LIFETIME));
+    assert_eq!(tw.turn_lifetime_epoch(), None);
+    assert_eq!(tw.start_lifetime(), Some(LIFETIME));
+    assert_eq!(tw.start_lifetime(), None);
 }
 
 // =========================================================================
