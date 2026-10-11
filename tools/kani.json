@@ -1,5 +1,4 @@
 {
-  "twl2": [],
   "urf": [
     "types::port::proofs::a_u16_is_a_port_exactly_when_it_is_not_zero",
     "types::port::proofs::a_u32_is_a_port_exactly_when_it_is_from_1_to_65535",

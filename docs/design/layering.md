@@ -172,7 +172,7 @@ that urf's `arngll::Address` shows as text); the features are
 What stays apart, and why: packetd's signal flag for its synchronous
 port threads; packetd's and timberwolf's config readers, whose
 messages and duration grammars are their operators'; the two X.25
-FCS, one of them proved with Kani in the modem.
+FCS, one of them in the modem.
 
 ## Where things went
 
