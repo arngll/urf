@@ -800,6 +800,43 @@ mod tests {
     }
 
     #[test]
+    fn k7_coded_flags_under_qpsk_at_three_samples_a_symbol_give_the_carrier_and_the_decision_instants()
+     {
+        let qpsk = crate::channel::Modulation::Psk {
+            mode: Mode::Qpsk,
+            symbol_rate: 16000.0,
+            rrc_alpha: 0.25,
+            coding: Code::ViterbiK7,
+        };
+        let bits = framing::preamble(Framing::Hdlc, qpsk, None);
+        let sps = SAMPLE_RATE / 16000.0;
+        for keying in &KEYINGS {
+            let (n, burst) = measure_bits(
+                &bits,
+                Code::ViterbiK7,
+                Mode::Qpsk,
+                16000.0,
+                keying.offset_hz,
+                keying.phase,
+                keying.delay,
+            );
+            let turn = TAU * keying.offset_hz / SAMPLE_RATE;
+            let carrier = keying.phase + turn * (n - keying.delay - FILTER_DELAY) as f32;
+            let error = burst.phase.expect("the flags give a phase") - carrier;
+            let error = error - FRAC_PI_2 * (error / FRAC_PI_2).round();
+            let instant = ((keying.delay + 2 * FILTER_DELAY) as f32 - n as f32).rem_euclid(sps);
+            let late = burst.instant.expect("the flags give timing") - instant;
+            let late = (late - sps * (late / sps).round()) / sps;
+            assert!(
+                error.abs() < SEARCHED_PHASE_WITHIN && late.abs() < SEARCHED_INSTANT_WITHIN,
+                "{} Hz, {}: phase off by {error}, instant {late} symbols late",
+                keying.offset_hz,
+                keying.phase
+            );
+        }
+    }
+
+    #[test]
     fn one_repeated_point_under_o_qpsk_gives_neither_phase_nor_timing() {
         let bits: Vec<bool> = std::iter::repeat_n(0x55u8, 32)
             .flat_map(|octet| (0..8).rev().map(move |bit| (octet >> bit) & 1 != 0))

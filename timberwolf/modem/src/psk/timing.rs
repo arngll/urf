@@ -89,7 +89,7 @@ mod tests {
 
     #[test]
     fn a_loop_aligned_to_an_instant_decides_there() {
-        let mut recovery = Recovery::new(30.0, 0.0);
+        let mut recovery = Recovery::new(30.0, 0.0, 1.0);
         assert_eq!(recovery.shift_to(29.0), 0.0);
         assert_eq!(recovery.shift_to(4.5), 5.5);
         assert_eq!(recovery.shift_to(20.0), -9.0);
@@ -99,7 +99,7 @@ mod tests {
 
     #[test]
     fn a_loop_aligned_to_an_instant_already_passed_decides_the_latest_sample() {
-        let mut recovery = Recovery::new(30.0, 0.0);
+        let mut recovery = Recovery::new(30.0, 0.0, 1.0);
         let decide = |samples: std::ops::Range<usize>, recovery: &mut Recovery| {
             samples
                 .filter_map(|n| recovery.push(iq(n as f32, 0.0)))
@@ -110,6 +110,66 @@ mod tests {
         assert_eq!(recovery.shift_to(15.5), -14.5);
         recovery.align(15.5);
         assert_eq!(decide(29..80, &mut recovery), [28.0, 44.5, 74.5]);
+    }
+
+    fn open_loop_slope(mode: crate::psk::Mode, symbol_rate: f32) -> f32 {
+        use crate::g3ruh::rrc_filter::RrcFilter;
+        use crate::psk::{coding::Code, tx::Tx};
+        let sps = 48000.0 / symbol_rate;
+        let mut state = 0x2545_f491_u32;
+        let bits: Vec<bool> = (0..8000)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state & 1 == 1
+            })
+            .collect();
+        let mut tx = Tx::new(symbol_rate, 48000.0, 0.25, 65, Code::None).mode(mode);
+        let mut sent = tx.modulate(&bits).to_vec();
+        sent.extend_from_slice(tx.finish());
+        let mut rrc_i = RrcFilter::new(0.25, symbol_rate, 48000.0, 65);
+        let mut rrc_q = RrcFilter::new(0.25, symbol_rate, 48000.0, 65);
+        let received: Vec<Iq> = sent
+            .iter()
+            .map(|sample| iq(rrc_i.process(sample.re), rrc_q.process(sample.im)))
+            .collect();
+        let at = |t: f32| {
+            let n = t.floor() as usize;
+            let weight = t - n as f32;
+            received[n] * (1.0 - weight) + received[n + 1] * weight
+        };
+        let start = 200.0 * sps;
+        let opening = |t0: f32| -> f32 {
+            (0..500)
+                .map(|k| at(t0 + start + k as f32 * sps))
+                .map(|v| v.re.abs() + v.im.abs())
+                .sum()
+        };
+        let t0 = (0..300)
+            .map(|step| step as f32 * sps / 300.0)
+            .max_by(|a, b| opening(*a).total_cmp(&opening(*b)))
+            .unwrap_or(0.0);
+        let mean = |offset: f32| {
+            (1..3000)
+                .map(|k| {
+                    let t = t0 + offset * sps + start + k as f32 * sps;
+                    error(at(t - sps), at(t))
+                })
+                .sum::<f32>()
+                / 2999.0
+        };
+        (mean(0.05) - mean(-0.05)).abs() / 0.1
+    }
+
+    #[test]
+    fn the_qpsk_timing_detectors_open_loop_slope_is_its_stated_gain_within_a_tenth() {
+        let stated = crate::psk::Mode::Qpsk.timing_detector_gain(0.25);
+        let measured = open_loop_slope(crate::psk::Mode::Qpsk, 16000.0);
+        assert!(
+            (measured - stated).abs() < 0.1 * stated,
+            "measured {measured} against {stated}"
+        );
     }
 
     #[test]
@@ -163,7 +223,35 @@ mod properties {
                 let levels: Vec<f32> = bits.iter().map(|&bit| level(bit)).collect();
                 clock.raised_cosine(&levels, ROLLOFF)
             };
-            let mut recovery = Recovery::new(samples_per_symbol, BANDWIDTH);
+            let mut recovery = Recovery::new(samples_per_symbol, BANDWIDTH, 1.0);
+            let recovered: Vec<(bool, bool)> = shaped(&i)
+                .into_iter()
+                .zip(shaped(&q))
+                .filter_map(|(i, q)| recovery.push(iq(i, q)))
+                .map(|symbol| (symbol.re >= 0.0, symbol.im >= 0.0))
+                .collect();
+            let sent: Vec<(bool, bool)> = i.into_iter().zip(q).collect();
+            prop_assert_eq!(locked(&recovered, &sent, LOCK), Ok(()));
+        }
+
+        #[test]
+        fn a_loop_given_its_detectors_gain_locks_to_a_signal_of_that_gain(
+            samples_per_symbol in 3.0f32..=30.0,
+            phase in 0.0f64..1.0,
+            rate_error in -RATE_ERROR..=RATE_ERROR,
+            (i, q) in (clocked_bits(PREAMBLE, 6, 300), clocked_bits(PREAMBLE, 6, 300)),
+            gain in 0.25f32..=4.0,
+        ) {
+            let clock = Clock {
+                samples_per_symbol: f64::from(samples_per_symbol),
+                phase,
+                rate_error,
+            };
+            let shaped = |bits: &[bool]| {
+                let levels: Vec<f32> = bits.iter().map(|&bit| gain * level(bit)).collect();
+                clock.raised_cosine(&levels, ROLLOFF)
+            };
+            let mut recovery = Recovery::new(samples_per_symbol, BANDWIDTH, gain);
             let recovered: Vec<(bool, bool)> = shaped(&i)
                 .into_iter()
                 .zip(shaped(&q))

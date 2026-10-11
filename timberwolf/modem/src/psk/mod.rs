@@ -538,16 +538,44 @@ mod tests {
     }
 
     #[test]
-    fn the_decision_directed_timing_loop_is_narrower_under_oqpsk() {
+    fn the_decision_directed_timing_loop_runs_at_its_bandwidth_for_its_detectors_gain() {
         assert_eq!(
             [Mode::Bpsk, Mode::Qpsk, Mode::Oqpsk]
                 .map(|mode| mode.timing_bandwidth(Detector::DecisionDirected)),
-            [0.03, 0.03, 0.01]
+            [0.01, 0.01, 0.01]
         );
         assert_eq!(
             [Mode::Bpsk, Mode::Qpsk, Mode::Oqpsk]
                 .map(|mode| mode.timing_bandwidth(Detector::Gardner)),
             [0.01, 0.01, 0.01]
+        );
+    }
+
+    #[test]
+    fn the_timing_detectors_gain_is_the_raised_cosines_slope_a_symbol_off_its_peak_on_each_rail() {
+        let gains = |rolloff| {
+            [Mode::Bpsk, Mode::Qpsk, Mode::Oqpsk].map(|mode| mode.timing_detector_gain(rolloff))
+        };
+        assert_eq!(
+            gains(0.0),
+            [
+                2.0,
+                2.0 * std::f32::consts::SQRT_2,
+                2.0 * std::f32::consts::SQRT_2
+            ]
+        );
+        let quarter = gains(0.25);
+        assert!((quarter[0] - 1.885_618).abs() < 1e-5, "{quarter:?}");
+        assert!((quarter[1] - 2.666_667).abs() < 1e-5, "{quarter:?}");
+        assert_eq!(quarter[1], quarter[2]);
+        let half = gains(0.5);
+        assert!(
+            (half[0] - std::f32::consts::FRAC_PI_2).abs() < 1e-5,
+            "{half:?}"
+        );
+        assert!(
+            (half[1] - std::f32::consts::FRAC_PI_2 * std::f32::consts::SQRT_2).abs() < 1e-5,
+            "{half:?}"
         );
     }
 
