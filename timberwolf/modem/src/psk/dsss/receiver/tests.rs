@@ -2,20 +2,25 @@
 
 use super::*;
 
+fn chips(words: &[u32]) -> Vec<f32> {
+    words
+        .iter()
+        .flat_map(|&word| (0..32).map(move |bit| if word & (1 << bit) == 0 { -1.0 } else { 1.0 }))
+        .collect()
+}
+
 fn packet() -> Vec<f32> {
-    [
-        0xd9c3522eu32,
+    chips(&[
+        0xd9c3522e, 0xd9c3522e, 0xd9c3522e, 0xd9c3522e, 0x9c3522ed, 0x7b8c9607, 0x22ed9c35,
+        0xd9c3522e, 0xed9c3522, 0xd9c3522e,
+    ])
+}
+
+fn short_packet() -> Vec<f32> {
+    chips(&[
+        0xd9c3522e, 0xd9c3522e, 0x9c3522ed, 0x7b8c9607, 0x22ed9c35, 0xd9c3522e, 0xed9c3522,
         0xd9c3522e,
-        0x9c3522ed,
-        0x7b8c9607,
-        0x22ed9c35,
-        0xd9c3522e,
-        0xed9c3522,
-        0xd9c3522e,
-    ]
-    .into_iter()
-    .flat_map(|word| (0..32).map(move |bit| if word & (1 << bit) == 0 { -1.0 } else { 1.0 }))
-    .collect()
+    ])
 }
 
 #[test]
@@ -52,6 +57,16 @@ fn silence_and_preamble_without_delimiter_emit_nothing() {
     let mut receiver = Receiver::default();
     let events: Vec<Event> = std::iter::repeat_n(0.0, 128)
         .chain(packet().into_iter().take(64))
+        .filter_map(|chip| receiver.push(chip))
+        .collect();
+    assert_eq!(events, []);
+}
+
+#[test]
+fn a_delimiter_after_fewer_than_four_preamble_symbols_starts_nothing() {
+    let mut receiver = Receiver::default();
+    let events: Vec<Event> = short_packet()
+        .into_iter()
         .filter_map(|chip| receiver.push(chip))
         .collect();
     assert_eq!(events, []);

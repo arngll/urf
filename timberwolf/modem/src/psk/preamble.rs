@@ -451,7 +451,11 @@ mod tests {
         let turn = TAU * offset_hz / SAMPLE_RATE;
         let mut rrc_i = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
         let mut rrc_q = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
-        let mut preamble = Preamble::new(SAMPLE_RATE / symbol_rate, mode, code);
+        let mut preamble = Preamble::new(
+            SAMPLE_RATE / symbol_rate,
+            mode,
+            code.qpsk_symbols_per_octet(),
+        );
         std::iter::repeat_n(Iq::default(), delay)
             .chain(
                 sent.into_iter()
@@ -617,7 +621,11 @@ mod tests {
         sent.extend_from_slice(tx.finish());
         let mut rrc_i = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
         let mut rrc_q = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
-        let mut preamble = Preamble::new(SAMPLE_RATE / symbol_rate, mode, Code::None);
+        let mut preamble = Preamble::new(
+            SAMPLE_RATE / symbol_rate,
+            mode,
+            Code::None.qpsk_symbols_per_octet(),
+        );
         sent.into_iter()
             .map(|sample| iq(rrc_i.process(sample.re), rrc_q.process(sample.im)))
             .enumerate()
@@ -694,7 +702,7 @@ mod tests {
         };
         let mut rrc_i = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
         let mut rrc_q = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
-        let mut preamble = Preamble::new(sps, Mode::Oqpsk, code);
+        let mut preamble = Preamble::new(sps, Mode::Oqpsk, code.qpsk_symbols_per_octet());
         let (n, burst) = received
             .into_iter()
             .map(|sample| iq(rrc_i.process(sample.re), rrc_q.process(sample.im)))
@@ -840,6 +848,48 @@ mod tests {
             let instant = ((keying.delay + 2 * FILTER_DELAY) as f32 - n as f32).rem_euclid(sps);
             let late = burst.instant.expect("the flags give timing") - instant;
             let late = (late - sps * (late / sps).round()) / sps;
+            assert!(
+                error.abs() < SEARCHED_PHASE_WITHIN && late.abs() < SEARCHED_INSTANT_WITHIN,
+                "{} Hz, {}: phase off by {error}, instant {late} symbols late",
+                keying.offset_hz,
+                keying.phase
+            );
+        }
+    }
+
+    #[test]
+    fn an_ieee_802154_preamble_under_o_qpsk_gives_the_carrier_and_the_decision_instants_of_one_pairing()
+     {
+        let bits: Vec<bool> = (0..4)
+            .flat_map(|_| crate::psk::dsss::spread_byte(0x00))
+            .collect();
+        let sps = SAMPLE_RATE / 16000.0;
+        for keying in &KEYINGS {
+            let mut tx = Tx::new(16000.0, SAMPLE_RATE, 0.25, 65, Code::None).mode(Mode::Oqpsk);
+            let mut sent = tx.modulate(&bits).to_vec();
+            sent.extend_from_slice(tx.finish());
+            let turn = TAU * keying.offset_hz / SAMPLE_RATE;
+            let mut rrc_i = RrcFilter::new(0.25, 16000.0, SAMPLE_RATE, 65);
+            let mut rrc_q = RrcFilter::new(0.25, 16000.0, SAMPLE_RATE, 65);
+            let mut preamble =
+                Preamble::new(sps, Mode::Oqpsk, crate::psk::dsss::SPREAD_QPSK_SYMBOLS);
+            let (n, burst) = std::iter::repeat_n(Iq::default(), keying.delay)
+                .chain(sent.into_iter().enumerate().map(|(n, sample)| {
+                    sample * Iq::from_polar(1.0, keying.phase + turn * n as f32)
+                }))
+                .map(|sample| iq(rrc_i.process(sample.re), rrc_q.process(sample.im)))
+                .enumerate()
+                .find_map(|(n, sample)| preamble.push(sample).map(|burst| (n, burst)))
+                .expect("the preamble is measured");
+            let carrier = keying.phase + turn * (n - keying.delay - FILTER_DELAY) as f32;
+            let q_instant = (keying.delay + 2 * FILTER_DELAY) as f32 + sps / 2.0 - n as f32;
+            let shift =
+                (burst.instant.expect("the preamble gives timing") - q_instant).rem_euclid(sps);
+            let pairing = (shift / (sps / 2.0)).round();
+            let late = (shift - sps / 2.0 * pairing) / sps;
+            let error =
+                burst.phase.expect("the preamble gives a phase") - carrier - FRAC_PI_2 * pairing;
+            let error = error - PI * (error / PI).round();
             assert!(
                 error.abs() < SEARCHED_PHASE_WITHIN && late.abs() < SEARCHED_INSTANT_WITHIN,
                 "{} Hz, {}: phase off by {error}, instant {late} symbols late",
