@@ -4503,10 +4503,36 @@ fn a_connected_link_asked_to_hang_up_leaves_with_its_disc() {
     let mut ctx = test_ctx();
     let s = connected(&mut ctx);
 
-    let Transition::Left(link, effects) = s.dispatch(&mut ctx, Event::DisconnectRequest) else {
+    let Transition::AwaitingRelease(_, effects) = s.dispatch(&mut ctx, Event::DisconnectRequest)
+    else {
         panic!("the link leaves Connected");
     };
-    assert!(matches!(link, Link::AwaitingRelease(_)), "{link}");
+    assert_eq!(unnumbered_sent(&effects), [UnnumberedKind::Disc]);
+}
+
+#[test]
+fn a_connected_link_sent_disc_leaves_disconnected_with_its_ua() {
+    let mut ctx = test_ctx();
+    let s = connected(&mut ctx);
+
+    let Transition::Disconnected(_, effects) =
+        s.dispatch(&mut ctx, Event::FrameReceived(disc_command()))
+    else {
+        panic!("the link leaves Connected");
+    };
+    assert_eq!(unnumbered_sent(&effects), [UnnumberedKind::Ua]);
+}
+
+#[test]
+fn a_connected_link_sent_frmr_before_taking_anything_leaves_asked_with_its_disc() {
+    let mut ctx = test_ctx();
+    let s = connected(&mut ctx);
+
+    let Transition::Asked(ConnectRequestResult::Released(_, effects)) =
+        s.dispatch(&mut ctx, Event::FrameReceived(frmr_response()))
+    else {
+        panic!("the link is asked for again once released");
+    };
     assert_eq!(unnumbered_sent(&effects), [UnnumberedKind::Disc]);
 }
 
