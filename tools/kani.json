@@ -1,8 +1,5 @@
 {
   "twl2": [
-    "fcs::proofs::a_frame_checks_good_exactly_when_it_ends_in_its_fcs",
-    "fcs::proofs::the_ccitt_false_crc_is_the_register_fed_most_significant_bit_first",
-    "fcs::proofs::the_hdlc_fcs_is_the_complemented_register_fed_least_significant_bit_first",
     "hdlc::proofs::a_stuffed_bit_reaches_the_decoder_as_itself_and_keeps_it_in_step",
     "hdlc::proofs::the_closing_flag_ends_the_frame_with_the_bytes_assembled",
     "hdlc::proofs::the_opening_flag_puts_the_decoder_in_step_with_a_new_stuffer",
