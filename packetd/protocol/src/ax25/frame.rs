@@ -1243,6 +1243,24 @@ impl Addressed {
         UnnumberedKind::from_repr(first & U_TYPE_MASK)
     }
 
+    pub fn ui(&self) -> Option<Frame> {
+        // A UI frame's control field is one byte under either modulus.
+        let control = *self.rest.first()?;
+        if self.unnumbered()? != UnnumberedKind::Ui {
+            return None;
+        }
+        let poll_bit = control & !U_TYPE_MASK != 0;
+        Some(Frame {
+            path: self.path.clone(),
+            control: ControlField::U {
+                kind: UnnumberedKind::Ui,
+                poll_final: PollFinal::from_bit(poll_bit, self.command_response()),
+            },
+            pid: self.rest.get(1).copied().map(Pid::from_byte),
+            info: self.rest.slice(self.rest.len().min(2)..),
+        })
+    }
+
     /// Encode back to bytes: the addresses as they now are, then the
     /// rest as it came.
     pub fn encode(&self) -> Bytes {

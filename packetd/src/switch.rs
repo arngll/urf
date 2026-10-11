@@ -945,15 +945,15 @@ impl Handle {
     /// Which hops of ours it repeats is [`Handle::repeat`], across
     /// ports, and where the frame goes next [`Handle::repeats_to`].
     fn route_ax25(&self, port_id: port::Id, mut frame: protocol::ax25::Addressed, now: Instant) {
-        let ui = matches!(frame.unnumbered(), Some(UnnumberedKind::Ui));
+        let heard = frame.ui();
         // A UI frame is a datagram, whoever it is for: what is heard
         // on the air goes to whoever asked to hear it.
-        if ui {
-            self.publish_ui(port_id, &frame);
-        }
-        let leaving = self.leaves_by(port_id, &mut frame, ui, now);
+        heard
+            .iter()
+            .for_each(|heard| self.publish_ui(port_id, heard));
+        let leaving = self.leaves_by(port_id, &mut frame, heard.as_ref(), now);
         if let Some(at) = self.user_access(&frame) {
-            self.answer_user(port_id, frame, at, ui);
+            self.answer_user(port_id, frame, at, heard.is_some());
             return;
         }
 
@@ -996,17 +996,18 @@ impl Handle {
         &self,
         hearing: port::Id,
         frame: &mut protocol::ax25::Addressed,
-        ui: bool,
+        heard: Option<&protocol::ax25::Frame>,
         now: Instant,
     ) -> Option<port::Id> {
-        if let Some(hop) = self.repeat(hearing, frame, ui) {
+        if let Some(hop) = self.repeat(hearing, frame, heard.is_some()) {
             return Some(self.repeats_to(hearing, hop));
         }
         let mac = &self.shared.ports[&hearing];
-        let passed = ui
-            && mac.digipeat().repeats(ui)
-            && self.user_access(frame).is_none()
-            && mac.passes(frame, now);
+        let passed = heard.is_some_and(|heard| {
+            mac.digipeat().repeats(true)
+                && self.user_access(frame).is_none()
+                && mac.passes(frame, heard, now)
+        });
         passed.then(|| mac.digipeat_to().unwrap_or(hearing))
     }
 
@@ -1156,12 +1157,8 @@ impl Handle {
     }
 
     /// Hand a UI frame heard on `port_id` to the datagram subscribers.
-    fn publish_ui(&self, port_id: port::Id, frame: &protocol::ax25::Addressed) {
-        // A UI frame's control field is one byte under either modulus.
-        let Ok(parsed) = frame.clone().into_frame(Modulus::Mod8) else {
-            return;
-        };
-        let Some(pid) = parsed.pid() else {
+    fn publish_ui(&self, port_id: port::Id, frame: &protocol::ax25::Frame) {
+        let Some(pid) = frame.pid() else {
             return;
         };
         self.shared.datagrams.publish(
@@ -1170,10 +1167,10 @@ impl Handle {
                 addressing: crate::datagram::Addressing::Ax25 {
                     src: *frame.src_id(),
                     dst: *frame.dst_id(),
-                    via: parsed.digipeaters(),
+                    via: frame.digipeaters(),
                     pid,
                 },
-                payload: parsed.info().clone(),
+                payload: frame.info().clone(),
                 at_unix_ms: crate::now_unix_ms(),
             },
             "subscriber_behind",

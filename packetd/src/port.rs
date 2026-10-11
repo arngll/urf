@@ -386,14 +386,16 @@ impl Mac {
         &self.digipeat_n_n
     }
 
-    pub(crate) fn passes(&self, frame: &mut protocol::ax25::Addressed, now: Instant) -> bool {
+    pub(crate) fn passes(
+        &self,
+        frame: &mut protocol::ax25::Addressed,
+        heard: &protocol::ax25::Frame,
+        now: Instant,
+    ) -> bool {
         let mut passed = frame.clone();
         if !self.preempts(&mut passed) && !passed.digipeat_n_n(&self.digipeat_n_n, self.local_id) {
             return false;
         }
-        let Ok(heard) = frame.clone().into_frame(protocol::ax25::Modulus::Mod8) else {
-            return false;
-        };
         let key = crate::dupe::Key {
             src: *heard.src_id(),
             dst: *heard.dst_id(),
