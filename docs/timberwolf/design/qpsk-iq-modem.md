@@ -194,6 +194,63 @@ Pulse-shape transitions between symbols are not constellation points. The
 frequency correction divides the symbol-rate integral update by samples
 per symbol, so the oscillator frequency remains in radians per sample.
 
+The loop's proportional and integral gains, set from its bandwidth at a
+damping of 1/√2, assume a detector whose mean error for a carrier error θ
+is θ itself, as QPSK's is on a unit constellation.  O-QPSK's is smaller.
+The receiver removes the carrier before it delays I by half a symbol, so
+θ mixes into each rail the other rail half a symbol off its instant,
+and the mean error is sin θ·(E[I′·s_I] + E[Q′·s_Q])/√2, I′ and Q′ the
+rails half a symbol off and s_I, s_Q the decisions.  Half a symbol off,
+a rail carries the adjacent symbol at the raised cosine's value there,
+p(T/2) = (2/π)·cos(πα/2)/(1 − α²), 0.627 at the roll-off of 0.25.
+Measured open loop at 5-20 degrees on random data, against QPSK's, it is
+0.686 at 1600 symbols a second, whose 65 taps span about two symbols,
+and 0.60 at 16000; on 0x1b, whose Q rail is zero between its instants,
+0.43 and 0.35.  So O-QPSK's loop ran with 0.63 of its proportional gain
+and a damping of 0.56.  `Mode::carrier_detector_gain` gives each mode's
+detector gain, p(T/2) for O-QPSK and 1 for BPSK and QPSK, and
+`CostasLoop` divides its gains by it (timberwolf-z1r.118).
+
+Corrected, O-QPSK's loop at 0.04 is as wide as its bandwidth says,
+wider than it had run, and over seeds 1-32 of the O-QPSK cases it lost
+1488 frames, most at −6 dB.  The preamble measurement sets the loop's
+frequency and phase, so the loop has little to acquire and a narrower
+one tracks better.  Over seeds 1-40 of the 486 O-QPSK cases, against
+the uncorrected loop at 0.04: 0.025, the proportional gain the loop had
+run at, damped as designed, +585 frames; 0.02 +1048; 0.015 +1323; 0.01
++1372, with uncoded IL2P at 16000 symbols a second 58 frames worse at
+6 dB.  Holding the uncorrected loop at 0.04 from each preamble
+measurement to the preamble's end and tracking at 0.02 corrected gained
+533, at 1600 symbols a second alone.  Over seeds 1-200, 0.015 gains 6758
+frames but uncoded IL2P at 16000 loses 32 at 6 dB (20 in one case);
+0.02 gains 5409 and no family loses: at 1600 symbols a second uncoded
+IL2P +421, LDPC IL2P +240, K=7 IL2P +453, uncoded FX.25 +703, K=7 FX.25
++822, at 16000 LDPC FX.25 +414, and no case more than 3 frames worse.
+O-QPSK's carrier loop runs at 0.02 (`Mode::carrier_bandwidth`), BPSK's
+and QPSK's at 0.04.  At 0.015 every 1600 family gains over 0.02, but at
+16000 uncoded IL2P loses 67 frames at 6 dB and the clean K=7 HDLC phase
+case 2, so both rates run at 0.02.
+
+Where the preamble gives the frequency alone (HDLC's flags under
+O-QPSK, and the 16000 preamble at 6 dB and below, whose lines fall under
+0.06), the loop pulls each keying's phase in itself.  A keying whose
+carrier lies near 45 degrees from the loop's phase starts the loop at
+the detector's saddle, and the noise decides which lock it leaves for
+and how soon.  On the channel check's seeds the corrected loop leaves
+some keyings later than the uncorrected one did: on every-phase seed 17
+of uncoded HDLC at 18 dB with every impairment the last frame is lost,
+and on seed 15 of K=7 IL2P at 16000 and 6 dB the fourth keying starts
+53 degrees from the loop, which takes some 70 symbols and a 39 Hz
+frequency swing to reach the far lock, and its frame is lost at 0.015,
+0.02, 0.025, 0.03 and 0.04 alike, decoded at 0.01.  Over seeds 1-200
+that case with the phase impairment loses 4 frames the uncorrected loop
+decoded and gains 16.  Holding a wider loop from each preamble
+measurement to the preamble's end recovers the 1600 frames but costs
+more than it recovers, nearly all at −6 dB, against 0.02 throughout over
+seeds 1-40: 0.03 after every measurement −272 frames; after a
+measurement that gives the frequency alone 0.03 −269 and 0.04 −708
+(timberwolf-z1r.123).  The loop is not held.
+
 The Costas loop has a 4-fold phase ambiguity for QPSK (any 90° rotation
 of the constellation is valid). This is resolved by a known preamble
 or by differential encoding.

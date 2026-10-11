@@ -51,6 +51,29 @@ impl Mode {
             Self::Qpsk | Self::Oqpsk => Constellation::Qpsk,
         }
     }
+
+    fn carrier_bandwidth(self) -> f32 {
+        match self {
+            Self::Bpsk | Self::Qpsk => CARRIER_BANDWIDTH,
+            Self::Oqpsk => OQPSK_CARRIER_BANDWIDTH,
+        }
+    }
+
+    fn carrier_detector_gain(self, rolloff: f32) -> f32 {
+        match self {
+            Self::Bpsk | Self::Qpsk => 1.0,
+            Self::Oqpsk => raised_cosine_half_a_symbol_off(rolloff),
+        }
+    }
+}
+
+fn raised_cosine_half_a_symbol_off(rolloff: f32) -> f32 {
+    use std::f32::consts::{FRAC_2_PI, PI};
+    let denominator = 1.0 - rolloff * rolloff;
+    if denominator.abs() < f32::EPSILON {
+        return FRAC_2_PI * PI / 4.0;
+    }
+    FRAC_2_PI * (PI * rolloff / 2.0).cos() / denominator
 }
 
 /// How far, in radians a symbol, the carrier's frequency measured over a
@@ -77,6 +100,10 @@ const SADDLE_ABOVE: f32 = 0.75;
 const GARDNER_BANDWIDTH: f32 = 0.01;
 
 const DECISION_DIRECTED_BANDWIDTH: f32 = 0.03;
+
+const CARRIER_BANDWIDTH: f32 = 0.04;
+
+const OQPSK_CARRIER_BANDWIDTH: f32 = 0.02;
 
 /// The fewest samples a symbol at which Gardner's detector times BPSK,
 /// QPSK and O-QPSK: at 16000 symbols a second's 3 its midpoint is
@@ -164,7 +191,7 @@ pub struct OqpskDemodBuilder {
     /// RRC filter tap count.
     rrc_taps: usize,
     /// Costas loop bandwidth (normalized).
-    costas_bw: f32,
+    costas_bw: Option<f32>,
     ted_bw: Option<f32>,
     /// The timing detector, else the one the mode and rate choose.
     detector: Option<Detector>,
@@ -180,7 +207,7 @@ impl OqpskDemodBuilder {
             mode: Mode::Qpsk,
             rrc_alpha: 0.25,
             rrc_taps: 65,
-            costas_bw: 0.04,
+            costas_bw: None,
             ted_bw: None,
             detector: None,
             code: coding::Code::None,
@@ -206,7 +233,7 @@ impl OqpskDemodBuilder {
 
     /// Set Costas loop bandwidth.
     pub fn costas_bw(mut self, bw: f32) -> Self {
-        self.costas_bw = bw;
+        self.costas_bw = Some(bw);
         self
     }
 
@@ -244,7 +271,11 @@ impl OqpskDemodBuilder {
                 self.sample_rate,
                 self.rrc_taps,
             ),
-            costas: CostasLoop::new(self.mode.constellation(), self.costas_bw),
+            costas: CostasLoop::new(
+                self.mode.constellation(),
+                self.costas_bw.unwrap_or(self.mode.carrier_bandwidth()),
+                self.mode.carrier_detector_gain(self.rrc_alpha),
+            ),
             preamble: preamble::Preamble::new(sps, self.mode, self.code),
             ted: Timing::new(detector, sps, self.ted_bw),
             mode: self.mode,
