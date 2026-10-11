@@ -134,7 +134,6 @@ impl<'a> BitWriter<'a> {
         }
         self.buf[self.byte_pos] = self.current_byte;
         self.byte_pos += 1;
-        self.current_byte = 0;
         self.bit_pos = 0;
         Ok(())
     }
