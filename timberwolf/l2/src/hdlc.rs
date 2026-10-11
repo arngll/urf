@@ -394,6 +394,29 @@ mod tests {
     }
 
     #[test]
+    fn each_bit_steps_the_decoder_through_a_frame_of_one_stuffed_byte() {
+        let bits = [
+            0, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 0,
+        ];
+        let mut decoder = HdlcDecoder::new();
+        let mut buf = [0u8; 4];
+
+        let steps: Vec<Step> = bits
+            .iter()
+            .map(|&bit| decoder.step(bit == 1, &mut buf).unwrap())
+            .collect();
+
+        let mut expected = vec![Step::Hunting; 7];
+        expected.push(Step::Opened);
+        expected.extend([Step::Data; 5]);
+        expected.push(Step::Stuffed);
+        expected.extend([Step::Data; 7]);
+        expected.push(Step::Closed(1));
+        assert_eq!(steps, expected);
+        assert_eq!(buf[0], 0b1111_1011);
+    }
+
+    #[test]
     fn abort_sequence_returns_error() {
         let mut decoder = HdlcDecoder::new();
         let mut buf = [0u8; 256];
