@@ -40,7 +40,28 @@ specs=$(jq -nc '
 
     {name: "a case with sigma above 0 holds at its own bound",
      input: input({b: base(24; 0.3)}; {b: measured([1, 1, 1, 0])}),
-     want: []}
+     want: []},
+
+    {name: "a header-only wrong frame that moves to an IL2P case allowed none holds",
+     input: input({a: base("il2p"; 24; 0; 1), b: base("il2p"; 24; 0; 0)};
+                  {a: measured("il2p"; [0, 0, 0, 0]; [[], [], [], []]),
+                   b: measured("il2p"; [0, 0, 0, 0]; [[], ["0b01"], [], []])}),
+     want: []},
+
+    {name: "header-only wrong frames above the baseline total over every IL2P case block",
+     input: input({a: base("il2p"; 24; 0; 1), b: base("il2p"; 24; 0; 0)};
+                  {a: measured("il2p"; [0, 0, 0, 0]; [["0b02"], [], [], []]),
+                   b: measured("il2p"; [0, 0, 0, 0]; [[], ["0b01"], [], []])}),
+     want: ["wrong header-only frames: total 2 above 1"]},
+
+    {name: "header-only wrong frames are counted per seed",
+     input: input({a: base("il2p"; 24; 0; 1)};
+                  {a: measured("il2p"; [0, 0, 0, 0]; [["0b01"], ["0b01"], [], []])}),
+     want: ["wrong header-only frames: total 2 above 1"]},
+
+    {name: "an unsent short frame outside IL2P is unexpected",
+     input: input({a: base(24; 0)}; {a: measured("hdlc"; [0, 0, 0, 0]; [["0b01"], [], [], []])}),
+     want: ["a: unexpected frame 0b01"]}
   ]')
 
 report=$(printf '%s\n' "$specs" | jq -c '.[]' | while IFS= read -r spec; do
