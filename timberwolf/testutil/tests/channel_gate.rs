@@ -85,11 +85,74 @@ fn a_loss_at_one_seed_offset_at_another_passes() {
     compare(data, 0, json!([]));
 }
 
+const SENT: [&str; 6] = ["0a01", "0a02", "0a03", "0a04", "0a05", "0a06"];
+
+fn every_seed(lost: [usize; 4]) -> Value {
+    json!(lost.map(|lost| SENT[lost..].to_vec()))
+}
+
+fn wide(minimum: u64, sigma: f64, lost: [usize; 4]) -> Value {
+    let parameters = json!({"snr_db":6,"frequency_hz":0,"drift_ppm":0,"deemphasis":false});
+    json!({
+        "baseline":{"seeds":[1,2,3,4],"cases":{(CASE):{
+            "parameters":parameters,"sent":SENT,"minimum":minimum,"sigma":sigma}}},
+        "current":{"seeds":[1,2,3,4],"cases":{(CASE):{
+            "parameters":parameters,"sent":SENT,"decoded":every_seed(lost)}}}
+    })
+}
+
 #[test]
-fn a_loss_in_a_case_with_no_spread_blocks() {
-    let mut data = input();
-    data["current"]["cases"][CASE]["decoded"] = json!([["01", "02"], []]);
-    compare(data, 2, json!(["qpsk/hdlc/12: count 2 below 3"]));
+fn a_case_with_no_spread_holds_when_it_loses_five() {
+    compare(wide(24, 0.0, [2, 0, 3, 0]), 0, json!([]));
+}
+
+#[test]
+fn a_case_with_no_spread_blocks_when_it_loses_six() {
+    compare(
+        wide(24, 0.0, [2, 1, 3, 0]),
+        2,
+        json!(["qpsk/hdlc/12: count 18 below 19"]),
+    );
+}
+
+#[test]
+fn a_case_that_never_decoded_holds_at_zero() {
+    compare(wide(0, 0.0, [6, 6, 6, 6]), 0, json!([]));
+}
+
+#[test]
+fn a_case_with_no_spread_is_bounded_as_one_whose_seeds_lost_one_frame_once() {
+    let mut data = wide(24, 0.0, [0, 6, 0, 0]);
+    data["baseline"]["cases"]["qpsk/hdlc/18"] = data["baseline"]["cases"][CASE].clone();
+    data["baseline"]["cases"]["qpsk/hdlc/18"]["sigma"] = json!(0.5);
+    data["current"]["cases"]["qpsk/hdlc/18"] = data["current"]["cases"][CASE].clone();
+    data["current"]["cases"]["qpsk/hdlc/18"]["decoded"] = every_seed([0, 0, 6, 0]);
+    compare(
+        data,
+        2,
+        json!([
+            "qpsk/hdlc/12: count 18 below 19",
+            "qpsk/hdlc/18: count 18 below 19",
+            "noisy cases: count 18 below 19"
+        ]),
+    );
+}
+
+#[test]
+fn a_case_with_spread_keeps_its_own_bound() {
+    compare(
+        wide(24, 0.3, [1, 1, 1, 1]),
+        2,
+        json!([
+            "qpsk/hdlc/12: count 20 below 21",
+            "noisy cases: count 20 below 21"
+        ]),
+    );
+}
+
+#[test]
+fn a_case_with_spread_holds_at_its_own_bound() {
+    compare(wide(24, 0.3, [1, 1, 1, 0]), 0, json!([]));
 }
 
 #[test]
@@ -140,7 +203,8 @@ fn a_gain_in_a_case_with_no_spread_does_not_offset_noisy_losses() {
 fn duplicate_decodes_do_not_hide_frame_loss() {
     let mut data = input();
     data["current"]["cases"][CASE]["decoded"] = json!([["01", "01"], ["02"]]);
-    compare(data, 2, json!(["qpsk/hdlc/12: count 2 below 3"]));
+    let (_, report) = report(data);
+    assert_eq!(report["counts"], json!({(CASE):2}));
 }
 
 #[test]
@@ -289,7 +353,7 @@ fn a_wrong_header_only_il2p_frame_within_its_baseline_count_passes() {
 }
 
 #[test]
-fn more_wrong_header_only_il2p_frames_than_the_baseline_block() {
+fn more_wrong_header_only_il2p_frames_than_the_baseline_total_block() {
     let data = il2p(
         Some(1),
         json!([["01", "02", HEADER_ONLY], ["02", HEADER_ONLY]]),
@@ -297,7 +361,7 @@ fn more_wrong_header_only_il2p_frames_than_the_baseline_block() {
     compare(
         data,
         2,
-        json!(["qpsk/il2p/12: wrong header-only frames 2 above 1"]),
+        json!(["wrong header-only frames: total 2 above 1"]),
     );
 }
 
@@ -307,7 +371,7 @@ fn a_baseline_without_a_wrong_count_allows_no_wrong_header_only_frame() {
     compare(
         data,
         2,
-        json!(["qpsk/il2p/12: wrong header-only frames 1 above 0"]),
+        json!(["wrong header-only frames: total 1 above 0"]),
     );
 }
 
@@ -338,4 +402,14 @@ fn a_wrong_frame_does_not_count_toward_its_case() {
     let data = il2p(Some(1), json!([["01", "02", HEADER_ONLY], ["02"]]));
     let (_, report) = report(data);
     assert_eq!(report["counts"], json!({(IL2P_CASE):3}));
+}
+
+#[test]
+fn a_wrong_header_only_frame_that_moves_to_a_case_allowed_none_passes() {
+    let mut data = il2p(Some(1), json!([["01", "02"], ["02"]]));
+    data["baseline"]["cases"]["qpsk/il2p/6"] = data["baseline"]["cases"][IL2P_CASE].clone();
+    data["baseline"]["cases"]["qpsk/il2p/6"]["wrong"] = json!(0);
+    data["current"]["cases"]["qpsk/il2p/6"] = data["current"]["cases"][IL2P_CASE].clone();
+    data["current"]["cases"]["qpsk/il2p/6"]["decoded"] = json!([["01", "02", HEADER_ONLY], ["02"]]);
+    compare(data, 0, json!([]));
 }
