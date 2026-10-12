@@ -232,4 +232,40 @@ mod tests {
             vec![Err(IL2P_CRC)]
         );
     }
+
+    fn k7_keying(every: Option<usize>) -> Vec<SoftSymbol> {
+        let qpsk = crate::channel::Modulation::Psk {
+            mode: Mode::Qpsk,
+            symbol_rate: 16000.0,
+            rrc_alpha: 0.25,
+            coding: coding::Code::ViterbiK7,
+        };
+        let mut bits = framing::preamble(Framing::Hdlc, qpsk, None);
+        bits.extend(framing::frame(UI_FRAME, Framing::Hdlc).unwrap());
+        bits.extend(framing::tail(Framing::Hdlc, qpsk, None));
+        let mut coded = coding::Code::ViterbiK7.encode(&bits);
+        if let Some(every) = every {
+            coded.iter_mut().step_by(every).for_each(|bit| *bit = !*bit);
+        }
+        symbols(&coded, &[])
+    }
+
+    fn heard_k7(symbols: &[SoftSymbol]) -> Vec<Vec<u8>> {
+        let mut path = Path::new(coding::Code::ViterbiK7.decoder(), &[Framing::Hdlc]);
+        let mut events = Vec::new();
+        path.process(symbols, &mut events);
+        events
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Decoded { payload, .. } => Some(payload.to_vec()),
+                Event::Rejected(_) => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_k7_path_takes_a_frame_from_a_codeword_stream_and_none_from_a_stream_that_is_no_codeword() {
+        assert_eq!(heard_k7(&k7_keying(None)), vec![UI_FRAME.to_vec()]);
+        assert_eq!(heard_k7(&k7_keying(Some(8))), Vec::<Vec<u8>>::new());
+    }
 }

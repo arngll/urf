@@ -6,7 +6,7 @@
 
 use proptest::prelude::*;
 
-use super::{Code, SoftSymbol};
+use super::{Code, Decided, SoftSymbol};
 
 /// The Viterbi stream's traceback: the symbols it holds before it
 /// decides the first bit.
@@ -87,5 +87,55 @@ proptest! {
         let decoded = decoder.decode(&symbols);
         let bits: usize = symbols.iter().map(|symbol| usize::from(symbol.num_bits)).sum();
         prop_assert!(decoded.len() <= bits);
+    }
+}
+
+/// `bits` K=7-coded, with every `every`-th coded bit contradicted at full
+/// confidence: no codeword, though the decoder still finds `bits`.
+fn contradicted(bits: &[bool], every: usize) -> Vec<SoftSymbol> {
+    let mut sent = Code::ViterbiK7.encode(bits);
+    sent.iter_mut().step_by(every).for_each(|bit| *bit = !*bit);
+    qpsk(&sent)
+}
+
+fn bits() -> Vec<bool> {
+    (0..600).map(|n| (n * 7 + 3) % 11 < 5).collect()
+}
+
+#[test]
+fn a_k7_path_agrees_with_a_codeword_stream() {
+    let decided = Code::ViterbiK7
+        .decoder()
+        .decide(&qpsk(&Code::ViterbiK7.encode(&bits())));
+    assert!(decided.iter().all(|decided| decided.agreeing));
+}
+
+#[test]
+fn a_k7_path_decodes_a_stream_contradicting_one_coded_bit_in_eight_but_does_not_agree_with_it() {
+    let decided: Vec<Decided> = Code::ViterbiK7.decoder().decide(&contradicted(&bits(), 8));
+    assert_eq!(
+        decided
+            .iter()
+            .map(|decided| decided.value)
+            .collect::<Vec<_>>(),
+        bits()[..decided.len()]
+    );
+    assert!(
+        decided[decided.len() / 2..]
+            .iter()
+            .all(|decided| !decided.agreeing)
+    );
+}
+
+#[test]
+fn the_uncoded_and_ldpc_paths_always_agree() {
+    for code in [Code::None, Code::LdpcTc512] {
+        let sent = code.encode(&bits());
+        assert!(
+            code.decoder()
+                .decide(&qpsk(&sent))
+                .iter()
+                .all(|decided| decided.agreeing)
+        );
     }
 }
