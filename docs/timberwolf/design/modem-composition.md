@@ -157,6 +157,9 @@ deviation sigma of the per-seed counts. With N = 20 seeds and z = 3:
   within its own; a change that only moves noise alignment moves cases both
   ways, and those moves cancel in the sum.
 - Every clean control recovers each transmitted frame at every seed.
+- The IL2P header-only frames decoded that were never sent, totalled over
+  every case, may not rise above the baseline's total of its cases'
+  `wrong`, as `il2p-wire.md` says.
 - No decode is a frame that was not transmitted, and the seed set, case
   set, parameters and transmitted identities match the baseline.
 

@@ -62,7 +62,7 @@ refusing it. Only that frame in that track or case is exempt from the
 malformed, absent-from-reference and unexpected-frame rules; any other frame
 still blocks, and an entry whose frame is no longer decoded blocks too.
 The channel gate names no IL2P header-only frame: it counts them per
-case instead, as `il2p-wire.md` says.
+case and bounds their total instead, as `il2p-wire.md` says.
 
 ## Measured-SNR tracks
 

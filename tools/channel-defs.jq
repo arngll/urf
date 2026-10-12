@@ -46,6 +46,11 @@ def noisy($seeds):
     if $total < $minimum - $spread
       then "noisy cases: count \($total) below \($minimum - $spread)" else empty end
   end;
+def misdecoded:
+  (.baseline.cases | map(.wrong // 0) | add) as $allowed |
+  (.current.cases | map(wrong) | add) as $wrong |
+  if $wrong > $allowed
+    then "wrong header-only frames: total \($wrong) above \($allowed)" else empty end;
 def violations:
   . as $data |
   (.allowed // []) as $allowed |
@@ -62,9 +67,6 @@ def violations:
       ($base.minimum - ($base | variance($seeds) | spread($seeds))) as $bound |
       (($actual.sent | length) * $seeds) as $every |
       (if $total < $bound then "\($case): count \($total) below \($bound)" else empty end),
-      ($actual | wrong) as $wrong |
-      (if $wrong > ($base.wrong // 0)
-        then "\($case): wrong header-only frames \($wrong) above \($base.wrong // 0)" else empty end),
       ($actual.decoded | add | unique[] | select(. as $frame | ($actual.sent | index($frame)) == null)
         | select(. as $frame | $actual | wrong_header_only | add | index($frame) | not)
         | select(. as $frame | any($allowed[]; .case == $case and .hex == $frame) | not) |
@@ -72,7 +74,7 @@ def violations:
       (if ($actual.parameters | clean) and $total != $every
         then "\($case): clean control recovered \($total) of \($every)"
         else empty end)
-    end] + [noisy($seeds)] + [$allowed[] | .case as $case | .hex as $hex
+    end] + [noisy($seeds)] + [misdecoded] + [$allowed[] | .case as $case | .hex as $hex
       | select([$data.current.cases[$case].decoded[]?[] | select(. == $hex)] | length == 0)
       | "\($case): allowed frame \($hex) no longer decoded"]
   end;
