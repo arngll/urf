@@ -34,6 +34,7 @@ def total: counts | add;
 def sigma: counts | (add / length) as $mean |
   map((. - $mean) * (. - $mean)) | add / (length - 1) | sqrt;
 def spread($seeds): z * (2 * $seeds * . | sqrt) | ceil;
+def variance($seeds): if .sigma > 0 then .sigma * .sigma else 1 / $seeds end;
 def clean:
   .snr_db == null and .frequency_hz == 0 and .drift_ppm == 0 and .deemphasis == false;
 def noisy($seeds):
@@ -58,7 +59,7 @@ def violations:
     if $base.parameters != $actual.parameters then "\($case): parameters changed"
     elif ($base.sent | sort) != ($actual.sent | sort) then "\($case): transmitted frames changed"
     else ($actual | total) as $total |
-      ($base.minimum - ($base.sigma * $base.sigma | spread($seeds))) as $bound |
+      ($base.minimum - ($base | variance($seeds) | spread($seeds))) as $bound |
       (($actual.sent | length) * $seeds) as $every |
       (if $total < $bound then "\($case): count \($total) below \($bound)" else empty end),
       ($actual | wrong) as $wrong |

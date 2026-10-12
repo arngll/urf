@@ -149,7 +149,8 @@ of unique decodes over the 20 seeds (the minimum) and the sample standard
 deviation sigma of the per-seed counts. With N = 20 seeds and z = 3:
 
 - A case's total may not fall below minimum - ceil(z sigma sqrt(2N)). A case
-  with sigma 0 is held exactly.
+  with sigma 0 takes sigma^2 = 1/N, so its total may not fall below
+  minimum - ceil(z sqrt(2)) = minimum - 5.
 - Over the cases with sigma > 0, the sum of totals may not fall below the
   sum of minima - ceil(z sqrt(sum of 2N sigma^2)). A real regression moves
   many cases the same way and fails this bound even when each case stays
@@ -187,9 +188,37 @@ over the next N seeds:
   seeds, both directions: the noisy sums move by 10 and 28 frames against
   a bound of 202, and no case fails its own bound.
 
-A case with no spread over the 20 seeds but rare noise is held exactly, so
-a change can block on it without losing anything real. Rebaseline it with
-the evidence, as timberwolf-z1r.42 did for drift/6.
+A sigma of 0 does not say a case has no noise, only that its noise was
+too rare to show in N seeds. N integer counts that are not all equal have
+a sample variance of at least 1/N, reached when one seed counts one frame
+fewer than the rest, so 1/N is the resolution of the estimate, and a case
+with sigma 0 is bounded as a case whose seeds lost one frame once. The
+baselines show it: their smallest sigma above 0 is 1/sqrt(20) = 0.2236,
+and of the 6 dB Viterbi K=7 HDLC cases of qpsk16000, combined and drift
+sit at 119 frames of 120 with that sigma, noise and phase at 120 with
+sigma 0; main loses about 0.5% of those frames over 40 seeds
+(timberwolf-z1r.134). Held exactly, a case with sigma 0 blocked on the one
+frame its neighbours lose by chance.
+
+Modelling a case's lost frames as Poisson, a case whose expected loss over
+the N seeds is 1, the variance the floor takes, loses 6 or more in a
+measurement with probability 5.9e-4, under the one-sided z = 3 tail of
+1.35e-3; the tail stays under it up to an expected loss of 1.17, where the
+baseline's chance of losing none is 0.31. The floor moves no case with
+sigma above 0, since no such case has a variance below 1/N, and leaves the
+sum over the noisy cases as it was. Three other bounds were considered:
+
+- A binomial floor from a stated per-frame loss rate: the rate is a number
+  chosen, not measured, and one rate does not fit profiles whose frames
+  differ in length and coding.
+- A sigma pooled over the noisy cases of the same profile: those cases sit
+  on the waterfall below, and pooled over them sigma is 0.28 to 0.83 frames
+  for the Viterbi K=7 HDLC profiles, a spread of 6 to 16 frames that
+  depends on how many waterfall cases a profile has.
+- Fisher's exact test of the measurement's losses against the baseline's
+  none: given m lost frames in the two together, all m in the measurement
+  has probability 2^-m, so it admits 9 lost frames, almost twice the
+  floor's 5.
 
 Baseline updates require an explicit tools/channel.sh --rebaseline in a
 separate commit.
