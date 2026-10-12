@@ -12,7 +12,7 @@ pub enum Code {
 }
 
 impl Code {
-    pub(super) fn encode(self, bits: &[bool]) -> Vec<bool> {
+    pub(crate) fn encode(self, bits: &[bool]) -> Vec<bool> {
         match self {
             Self::None => bits.to_vec(),
             Self::LdpcTc512 => stream::encode_bits(bits),
@@ -85,16 +85,58 @@ pub enum Decoder {
 pub struct Viterbi {
     stream: Stream,
     pending: Option<f32>,
+    agreement: Agreement,
 }
 
 impl Viterbi {
     fn push(&mut self, llr: f32) -> Option<bool> {
         match self.pending.take() {
-            Some(first) => self.stream.push(first, llr),
+            Some(first) => {
+                let bit = self.stream.push(first, llr);
+                self.agreement
+                    .push(self.stream.gain(), first.abs() + llr.abs());
+                bit
+            }
             None => {
                 self.pending = Some(llr);
                 None
             }
+        }
+    }
+}
+
+const AGREEMENT_STEPS: f32 = 256.0;
+
+const AGREEING_ABOVE: f32 = 0.85;
+
+#[derive(Default)]
+struct Agreement {
+    path: f32,
+    symbols: f32,
+}
+
+impl Agreement {
+    fn push(&mut self, gain: f32, magnitude: f32) {
+        let kept = 1.0 - 1.0 / AGREEMENT_STEPS;
+        self.path = self.path * kept + gain;
+        self.symbols = self.symbols * kept + magnitude;
+    }
+
+    fn agrees(&self) -> bool {
+        self.path > AGREEING_ABOVE * self.symbols
+    }
+}
+
+pub struct Decided {
+    pub value: bool,
+    pub agreeing: bool,
+}
+
+impl Decided {
+    fn agreed(value: bool) -> Self {
+        Self {
+            value,
+            agreeing: true,
         }
     }
 }
@@ -108,17 +150,30 @@ fn hard_bits(symbols: &[SoftSymbol]) -> impl Iterator<Item = bool> + '_ {
 
 impl Decoder {
     pub fn decode(&mut self, symbols: &[SoftSymbol]) -> Vec<bool> {
+        self.decide(symbols)
+            .into_iter()
+            .map(|decided| decided.value)
+            .collect()
+    }
+
+    pub fn decide(&mut self, symbols: &[SoftSymbol]) -> Vec<Decided> {
         match self {
-            Self::None => hard_bits(symbols).collect(),
             Self::Viterbi(decoder) => symbols
                 .iter()
                 .flat_map(|symbol| symbol.llr.into_iter().take(usize::from(symbol.num_bits)))
-                .filter_map(|llr| decoder.push(llr))
+                .filter_map(|llr| {
+                    decoder.push(llr).map(|value| Decided {
+                        value,
+                        agreeing: decoder.agreement.agrees(),
+                    })
+                })
                 .collect(),
+            Self::None => hard_bits(symbols).map(Decided::agreed).collect(),
             Self::Ldpc(decoder) => hard_bits(symbols)
                 .filter_map(|bit| decoder.push(bit))
                 .flatten()
                 .flat_map(|byte| (0..8).rev().map(move |n| byte & (1 << n) != 0))
+                .map(Decided::agreed)
                 .collect(),
         }
     }

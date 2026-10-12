@@ -10,6 +10,7 @@ pub struct Stream {
     survivors: [[u8; NUM_STATES]; DELAY],
     next: usize,
     warmup: usize,
+    gain: f32,
 }
 
 impl Default for Stream {
@@ -22,11 +23,16 @@ impl Default for Stream {
             survivors: [[0; NUM_STATES]; DELAY],
             next: 0,
             warmup: DELAY,
+            gain: 0.0,
         }
     }
 }
 
 impl Stream {
+    pub fn gain(&self) -> f32 {
+        self.gain
+    }
+
     pub fn push(&mut self, llr0: f32, llr1: f32) -> Option<bool> {
         let mut metrics = [f32::NEG_INFINITY; NUM_STATES];
         for (state, (a, b)) in self.trellis.transitions.iter().enumerate() {
@@ -46,6 +52,7 @@ impl Stream {
         }
         let best = metrics[state];
         self.metrics = metrics.map(|metric| metric - best);
+        self.gain = best;
         self.next = (self.next + 1) % DELAY;
         if self.warmup > 0 {
             self.warmup -= 1;

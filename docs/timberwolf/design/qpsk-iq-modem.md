@@ -711,7 +711,46 @@ pair: each rotation feeds two Viterbi decoders, the second paired one
 bit later (`Code::decoders`).
 
 A hypothesis only delivers frames after the existing protocol checks,
-including FCS. The daemon suppresses duplicate valid payloads through its
+including FCS, and a K=7 path only while its decoder agrees with the
+symbols (timberwolf-z1r.136).  The wrong hypotheses decode every keying
+too.  On seed 4 of QPSK 16000's K=7 HDLC phase case on a clean channel,
+the last keying reached hypothesis 0 turned 270 degrees (its decisions
+are the sent symbols under that turn, 445 of 447); a quarter turn of a
+K=7 stream is no codeword, but the Viterbi decoder decodes it all the
+same, to a pseudo-random stream in which the HDLC decoder found flags and
+a 38-byte span whose FCS checked, a 1 in 65536 chance a span.  Which
+stream comes out depends on the decoder's survivor state as the keying
+begins (fed from 200 symbols before it the frame appears, from its first
+symbol it does not), so any change to the loops draws such frames
+elsewhere: over seeds 1-200 of the 999 O-QPSK, QPSK and DSSS cases main
+decodes five, two of them from K=7 paths, and over their K=7 cases the
+corrected loops decode three.
+
+The decoder measures how well its best path fits the symbols as it
+goes: the best path metric's gain at each step against the step's total
+|LLR| is the decided path's agreement with the symbols, weighted by their
+confidence, 1 for a codeword stream on a clean channel.  A stream that
+is no codeword cannot be fitted: over random K=7 data with Gaussian
+noise, a quarter-turned stream scores 0.75-0.79 at Es/N0 10 dB and
+0.82-0.86 at 0 dB, where noise flattens every path, and the codeword
+stream 0.96 and above at 4 dB and 0.85-0.90 at 0 dB, 256-step windows;
+a codeword stream with one coded bit in eight contradicted, which the
+decoder still decodes, scores 0.75.  Each K=7 decoder keeps that
+agreement over a window decaying in 256 steps and says with each bit
+whether its path agrees, above 0.85; a path refuses a frame its
+deframer completes while it does not, and the turned keying above
+scored 0.83 where the genuine frames scored 0.96 and above.  The
+uncoded and LDPC paths always agree.  Over seeds 1-200 of the K=7 cases
+of O-QPSK and QPSK at 1600 and 16000 symbols a second the agreement
+refuses all three wrong K=7 frames and no genuine one; over all 999
+cases the stack then decodes 32213 frames more than main and one wrong
+frame, from an uncoded path (seed 179 of QPSK 16000's uncoded HDLC drift
+case at 6 dB: 0xba 0x03 0x1f, 38 bytes of 0x8b, 0x75, a turned keying's
+repeating fill), where main decodes three such.  Resetting the
+survivor state at a keying's start would only change which turned
+keyings decode to frames, and arbitrating between hypotheses would not
+see a turned keying whose frame no other hypothesis decodes at that
+moment. The daemon suppresses duplicate valid payloads through its
 existing frame emitter. Rejected hypotheses still contribute per-path
 failure observations, like AFSK diversity paths. This requires four PSK
 demodulators per configured PSK receive path, and for O-QPSK eight FEC and

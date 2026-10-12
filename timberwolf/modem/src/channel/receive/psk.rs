@@ -98,12 +98,24 @@ impl Path {
                 }
             }
             fec => {
-                for bit in fec.decode(soft) {
-                    self.frames.push(bit, bit, events);
+                for decided in fec.decide(soft) {
+                    let from = events.len();
+                    self.frames.push(decided.value, decided.value, events);
+                    if !decided.agreeing {
+                        refuse_decoded(events, from);
+                    }
                 }
             }
         }
     }
+}
+
+fn refuse_decoded(events: &mut Vec<Event>, from: usize) {
+    let kept: Vec<Event> = events
+        .drain(from..)
+        .filter(|event| !matches!(event, Event::Decoded { .. }))
+        .collect();
+    events.extend(kept);
 }
 
 struct Ieee {
