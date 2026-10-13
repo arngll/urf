@@ -356,6 +356,179 @@ mod loom_models;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cpal::{DeviceDescription, DeviceDescriptionBuilder, DeviceId, HostId};
+
+    const HOST: HostId = cpal::ALL_HOSTS[0];
+
+    #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+    struct Fake {
+        id: &'static str,
+        name: &'static str,
+    }
+
+    impl std::fmt::Display for Fake {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.name)
+        }
+    }
+
+    struct FakeStream;
+
+    impl StreamTrait for FakeStream {
+        fn play(&self) -> Result<(), cpal::Error> {
+            Ok(())
+        }
+
+        fn pause(&self) -> Result<(), cpal::Error> {
+            Ok(())
+        }
+
+        fn buffer_size(&self) -> Result<cpal::FrameCount, cpal::Error> {
+            Err(cpal::ErrorKind::UnsupportedOperation.into())
+        }
+
+        fn now(&self) -> cpal::StreamInstant {
+            cpal::StreamInstant::ZERO
+        }
+    }
+
+    impl DeviceTrait for Fake {
+        type SupportedInputConfigs = std::vec::IntoIter<cpal::SupportedStreamConfigRange>;
+        type SupportedOutputConfigs = std::vec::IntoIter<cpal::SupportedStreamConfigRange>;
+        type Stream = FakeStream;
+
+        fn description(&self) -> Result<DeviceDescription, cpal::Error> {
+            Ok(DeviceDescriptionBuilder::new(self.name).build())
+        }
+
+        fn id(&self) -> Result<DeviceId, cpal::Error> {
+            Ok(DeviceId::new(HOST, self.id))
+        }
+
+        fn supported_input_configs(&self) -> Result<Self::SupportedInputConfigs, cpal::Error> {
+            Ok(Vec::new().into_iter())
+        }
+
+        fn supported_output_configs(&self) -> Result<Self::SupportedOutputConfigs, cpal::Error> {
+            Ok(Vec::new().into_iter())
+        }
+
+        fn default_input_config(&self) -> Result<cpal::SupportedStreamConfig, cpal::Error> {
+            Err(cpal::ErrorKind::UnsupportedOperation.into())
+        }
+
+        fn default_output_config(&self) -> Result<cpal::SupportedStreamConfig, cpal::Error> {
+            Err(cpal::ErrorKind::UnsupportedOperation.into())
+        }
+
+        fn build_input_stream_raw<D, E>(
+            &self,
+            _: cpal::StreamConfig,
+            _: cpal::SampleFormat,
+            _: D,
+            _: E,
+            _: Option<Duration>,
+        ) -> Result<FakeStream, cpal::Error>
+        where
+            D: FnMut(&cpal::Data, &cpal::InputCallbackInfo) + Send + 'static,
+            E: FnMut(cpal::Error) + Send + 'static,
+        {
+            Err(cpal::ErrorKind::UnsupportedOperation.into())
+        }
+
+        fn build_output_stream_raw<D, E>(
+            &self,
+            _: cpal::StreamConfig,
+            _: cpal::SampleFormat,
+            _: D,
+            _: E,
+            _: Option<Duration>,
+        ) -> Result<FakeStream, cpal::Error>
+        where
+            D: FnMut(&mut cpal::Data, &cpal::OutputCallbackInfo) + Send + 'static,
+            E: FnMut(cpal::Error) + Send + 'static,
+        {
+            Err(cpal::ErrorKind::UnsupportedOperation.into())
+        }
+    }
+
+    struct FakeHost(Vec<Fake>);
+
+    impl HostTrait for FakeHost {
+        type Devices = std::vec::IntoIter<Fake>;
+        type Device = Fake;
+
+        fn is_available() -> bool {
+            true
+        }
+
+        fn devices(&self) -> Result<Self::Devices, cpal::Error> {
+            Ok(self.0.clone().into_iter())
+        }
+
+        fn default_input_device(&self) -> Option<Fake> {
+            self.0.first().cloned()
+        }
+
+        fn default_output_device(&self) -> Option<Fake> {
+            self.0.last().cloned()
+        }
+    }
+
+    const CODEC: Fake = Fake {
+        id: "hw:CARD=1,DEV=0",
+        name: "USB Audio CODEC",
+    };
+    const NAMED_LIKE_AN_ID: Fake = Fake {
+        id: "plughw:CARD=2,DEV=0",
+        name: "hw:CARD=1,DEV=0",
+    };
+    const PULSE: Fake = Fake {
+        id: "pulse",
+        name: "PulseAudio Sound Server",
+    };
+
+    fn host() -> FakeHost {
+        FakeHost(vec![NAMED_LIKE_AN_ID, CODEC, PULSE])
+    }
+
+    #[test]
+    fn a_configured_name_selects_the_device_with_that_id_before_one_described_by_it() {
+        assert_eq!(
+            find_device(&host(), HOST, "hw:CARD=1,DEV=0", DeviceDirection::Input).unwrap(),
+            CODEC
+        );
+    }
+
+    #[test]
+    fn a_configured_name_no_device_has_as_its_id_selects_the_device_it_describes() {
+        assert_eq!(
+            find_device(&host(), HOST, "USB Audio CODEC", DeviceDirection::Output).unwrap(),
+            CODEC
+        );
+    }
+
+    #[test]
+    fn a_configured_name_no_device_has_or_describes_is_not_found() {
+        assert_eq!(
+            find_device(&host(), HOST, "hw:9,0", DeviceDirection::Input)
+                .unwrap_err()
+                .to_string(),
+            "device not found: hw:9,0"
+        );
+    }
+
+    #[test]
+    fn default_selects_the_hosts_default_device_for_the_direction() {
+        assert_eq!(
+            find_device(&host(), HOST, "default", DeviceDirection::Input).unwrap(),
+            NAMED_LIKE_AN_ID
+        );
+        assert_eq!(
+            find_device(&host(), HOST, "default", DeviceDirection::Output).unwrap(),
+            PULSE
+        );
+    }
 
     #[test]
     fn an_output_has_its_queue_and_the_device_buffer_to_play() {
