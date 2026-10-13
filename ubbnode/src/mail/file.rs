@@ -1,5 +1,35 @@
 // SPDX-License-Identifier: ISC
 
+use winnow::ascii::dec_uint;
+use winnow::combinator::{alt, eof, terminated};
+use winnow::error::ContextError;
+use winnow::prelude::*;
+
+/// Sanitize a subject line for use as a filename component.
+fn sanitized(s: &str) -> String {
+    s.chars()
+        .map(
+            |c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '_' },
+        )
+        .take(60)
+        .collect()
+}
+
+/// Build a virtual filename from a message header.
+pub(crate) fn name(hdr: &urf::types::message::Header) -> String {
+    let subj = sanitized(&hdr.subject);
+    format!("{}_{}.txt", hdr.id, if subj.is_empty() { "untitled" } else { &subj })
+}
+
+/// Parse a message ID from a virtual filename like "42_subject.txt".
+pub(crate) fn id(filename: &str) -> Option<urf::types::message::Id> {
+    let mut input = filename;
+    terminated(dec_uint::<_, u32, ContextError>, alt(('_'.void(), eof.void())))
+        .parse_next(&mut input)
+        .ok()
+        .map(urf::types::message::Id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

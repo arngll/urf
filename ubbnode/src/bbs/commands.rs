@@ -518,12 +518,12 @@ fn today_plus(today: jiff::civil::Date, days: i64) -> Result<Evaluated, Diagnost
 }
 
 fn download(bbs: &mut Bbs, file: &str) -> Result<Evaluated, Diagnostic> {
-    let Some(id) = crate::ftp::parse_msg_id(file) else {
+    let Some(id) = crate::mail::file::id(file) else {
         return Ok(Evaluated::text("No such message.\n".to_owned()));
     };
     match bbs.read(id).map_err(|e| store_error(&e))? {
         Read::Message(content) => {
-            let name = crate::ftp::msg_filename(&content.header);
+            let name = crate::mail::file::name(&content.header);
             Ok(Evaluated {
                 value: Some(Value::Text(format!("Sending {name} over DIDADIT.\n"))),
                 control: Control::Transition(Next::Didadit(Transfer::Download { id, name })),

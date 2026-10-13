@@ -20,10 +20,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
-use winnow::ascii::dec_uint;
-use winnow::combinator::{alt, eof, terminated};
-use winnow::error::ContextError;
-use winnow::prelude::*;
 
 use async_trait::async_trait;
 use libunftp::ServerBuilder;
@@ -35,6 +31,7 @@ use unftp_core::auth::{
 };
 use unftp_core::storage::{self, Fileinfo, Metadata, Permissions, StorageBackend};
 
+use crate::mail;
 use crate::store::message;
 
 use urf::types::station;
@@ -226,7 +223,7 @@ pub(crate) fn header_at(
     filed: Filed<'_>,
     operator: Option<&station::Callsign>,
 ) -> Result<urf::types::message::Header, NotServed> {
-    let id = parse_msg_id(filed.file()).ok_or(NotServed::NoSuchFile)?;
+    let id = mail::file::id(filed.file()).ok_or(NotServed::NoSuchFile)?;
     let hdr = messages.get_header(id)?.ok_or(NotServed::NoSuchFile)?;
     let served = match filed {
         Filed::Bulletin { category, .. } => {
@@ -241,31 +238,6 @@ pub(crate) fn header_at(
         return Err(NotServed::NotYours);
     }
     Ok(hdr)
-}
-
-/// Sanitize a subject line for use as a filename component.
-pub(crate) fn sanitize_subject(s: &str) -> String {
-    s.chars()
-        .map(
-            |c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '_' },
-        )
-        .take(60)
-        .collect()
-}
-
-/// Build a virtual filename from a message header.
-pub(crate) fn msg_filename(hdr: &urf::types::message::Header) -> String {
-    let subj = sanitize_subject(&hdr.subject);
-    format!("{}_{}.txt", hdr.id, if subj.is_empty() { "untitled" } else { &subj })
-}
-
-/// Parse a message ID from a virtual filename like "42_subject.txt".
-pub(crate) fn parse_msg_id(filename: &str) -> Option<urf::types::message::Id> {
-    let mut input = filename;
-    terminated(dec_uint::<_, u32, ContextError>, alt(('_'.void(), eof.void())))
-        .parse_next(&mut input)
-        .ok()
-        .map(urf::types::message::Id)
 }
 
 /// Decompose a virtual path into its logical parts.
@@ -407,7 +379,7 @@ impl StorageBackend<User> for Storage {
                 Ok(headers
                     .iter()
                     .map(|hdr| Fileinfo {
-                        path: PathBuf::from(msg_filename(hdr)),
+                        path: PathBuf::from(mail::file::name(hdr)),
                         metadata: Meta::file(hdr.body_length as u64, hdr.created),
                     })
                     .collect())
@@ -426,7 +398,7 @@ impl StorageBackend<User> for Storage {
                 Ok(headers
                     .iter()
                     .map(|hdr| Fileinfo {
-                        path: PathBuf::from(msg_filename(hdr)),
+                        path: PathBuf::from(mail::file::name(hdr)),
                         metadata: Meta::file(hdr.body_length as u64, hdr.created),
                     })
                     .collect())

@@ -271,7 +271,12 @@ and the steps above left pieces behind.  Each is a step here:
     configuration, moves from `beacon` to `config`, which `beacon`
     reads.
 
-Steps 10 to 25 are done (2026-10-13).
+26. **A message's file name is mail's** (urf-knn.17): the name FTP,
+    SFTP and a DIDADIT download give a message, and the message a
+    name stands for, move from `ftp`, a server, to `mail::file`, which
+    `bbs` and the servers both sit above.
+
+Steps 10 to 26 are done (2026-10-13).
 
 ## Where things went
 

@@ -134,7 +134,7 @@ impl SftpSession {
                     vec![File::new(".", Self::dir_attrs()), File::new("..", Self::dir_attrs())];
                 for hdr in &headers {
                     entries.push(File::new(
-                        ftp::msg_filename(hdr),
+                        crate::mail::file::name(hdr),
                         Self::file_attrs(hdr.body_length as u64, hdr.created),
                     ));
                 }
@@ -149,7 +149,7 @@ impl SftpSession {
                     vec![File::new(".", Self::dir_attrs()), File::new("..", Self::dir_attrs())];
                 for hdr in &headers {
                     entries.push(File::new(
-                        ftp::msg_filename(hdr),
+                        crate::mail::file::name(hdr),
                         Self::file_attrs(hdr.body_length as u64, hdr.created),
                     ));
                 }
