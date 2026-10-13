@@ -1,6 +1,6 @@
 # Chat link model
 
-Bead `usrv-6so.189.12`. [`docs/formal/chat_links.tla`](/docs/sessiond/formal/chat_links.tla)
+Bead `usrv-6so.189.12`. [`docs/formal/chat_links.tla`](/docs/ubbnode/formal/chat_links.tla)
 specifies BPQ chat nodes linked in a graph that may have cycles: links
 coming up and going down, users joining and leaving and changing
 topic, the gossip of user, topic and node presence between nodes, and
