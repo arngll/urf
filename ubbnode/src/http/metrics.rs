@@ -9,6 +9,8 @@
 //! never fabricated.
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+use std::time::Duration;
 
 use axum::extract::{Extension, State};
 use axum::http::{StatusCode, header};
@@ -20,7 +22,7 @@ use prometheus_client::registry::Registry;
 /// Session-server metrics registry.
 pub struct Metrics {
     registry: Registry,
-    uptime: Gauge,
+    uptime: Gauge<f64, AtomicU64>,
     sessions: Gauge,
 }
 
@@ -30,16 +32,17 @@ impl Metrics {
         let mut registry = Registry::default();
 
         let uptime = Gauge::default();
-        registry.register(
-            "ubbnode_node_uptime_seconds",
-            "Station uptime in seconds",
-            uptime.clone(),
-        );
+        registry.register("ubbnode_uptime_seconds", "Station uptime in seconds", uptime.clone());
 
         let sessions = Gauge::default();
-        registry.register("ubbnode_node_sessions", "Number of active sessions", sessions.clone());
+        registry.register("ubbnode_sessions", "Number of active sessions", sessions.clone());
 
         Self { registry, uptime, sessions }
+    }
+
+    pub(crate) fn record(&self, uptime: Duration, sessions: usize) {
+        self.uptime.set(uptime.as_secs_f64());
+        self.sessions.set(i64::try_from(sessions).unwrap_or(i64::MAX));
     }
 
     /// Encode the registry in OpenMetrics text format.
@@ -61,10 +64,7 @@ pub(crate) async fn handle_metrics(
     State(state): State<super::HttpState>,
     Extension(metrics): Extension<Arc<Metrics>>,
 ) -> impl IntoResponse {
-    metrics
-        .uptime
-        .set(i64::try_from(state.uptime(state.clock.now()).as_secs()).unwrap_or(i64::MAX));
-    metrics.sessions.set(i64::try_from(state.engine.sessions.view().len()).unwrap_or(i64::MAX));
+    metrics.record(state.uptime(state.clock.now()), state.engine.sessions.view().len());
 
     let body = metrics.encode();
 
