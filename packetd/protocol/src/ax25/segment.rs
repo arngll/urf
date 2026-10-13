@@ -6,6 +6,9 @@
 //!
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
+use std::fmt;
+use std::num::NonZeroU8;
+
 use bytes::Bytes;
 
 use bitfield_struct::bitfield;
@@ -30,8 +33,40 @@ const MAX_SEGMENTS: usize = 128; // 0..127 remaining
 #[derive(PartialEq, Eq)]
 struct SegmentControl {
     #[bits(7)]
-    remaining: u8,
+    remaining: Remaining,
     first: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Remaining(u8);
+
+impl Remaining {
+    const fn from_bits(bits: u8) -> Self {
+        Self(bits & 0x7f)
+    }
+
+    const fn into_bits(self) -> u8 {
+        self.0
+    }
+}
+
+impl fmt::Display for Remaining {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Outstanding(NonZeroU8);
+
+impl Outstanding {
+    fn after(remaining: Remaining) -> Option<Self> {
+        NonZeroU8::new(remaining.0).map(Self)
+    }
+
+    fn next(self) -> Remaining {
+        Remaining(self.0.get() - 1)
+    }
 }
 
 /// Segmentation error.
@@ -46,6 +81,8 @@ pub enum Error {
     /// Continuation received without a preceding first segment.
     #[error("continuation segment without active reassembly")]
     NoActiveReassembly,
+    #[error("segment with {got} remaining where {expected} was due")]
+    OutOfSequence { expected: Remaining, got: Remaining },
     /// A frame ended a unit being put together before its last
     /// segment: a frame that is not a segment, or another first
     /// segment (AX.25 2.2 C6.3.2, error Z).
@@ -98,6 +135,7 @@ struct Reassembly {
     pid: Pid,
     /// What has arrived so far.
     buf: Vec<u8>,
+    awaiting: Outstanding,
 }
 
 impl SegmentSession {
@@ -162,8 +200,9 @@ impl SegmentSession {
         }
 
         let mut segments = Vec::with_capacity(total_segments);
-        let segments_remaining =
-            u8::try_from(total_segments - 1).expect("segments fit the count byte");
+        let segments_remaining = Remaining::from_bits(
+            u8::try_from(total_segments - 1).expect("segments fit the count byte"),
+        );
 
         // First segment: F=1, segments_remaining, original PID, data chunk.
         let first_data = &data[..first_capacity.min(data.len())];
@@ -183,7 +222,9 @@ impl SegmentSession {
         for i in 0..cont_count {
             let end = (offset + cont_capacity).min(data.len());
             let chunk = &data[offset..end];
-            let remaining = u8::try_from(cont_count - 1 - i).expect("segments fit the count byte");
+            let remaining = Remaining::from_bits(
+                u8::try_from(cont_count - 1 - i).expect("segments fit the count byte"),
+            );
             let mut info = Vec::with_capacity(CONTINUATION_OVERHEAD + chunk.len());
             info.push(SegmentControl::new().with_remaining(remaining).into_bits());
             info.extend_from_slice(chunk);
@@ -232,37 +273,65 @@ impl SegmentSession {
     }
 
     /// A first segment: byte 1 is the original PID, the rest is data.
-    fn first(&mut self, remaining: u8, input: &mut Input<'_>) -> ReassembleResult {
+    fn first(&mut self, remaining: Remaining, input: &mut Input<'_>) -> ReassembleResult {
         let Ok(pid) = binary::u8::<_, EmptyError>
             .map(Pid::from_byte)
             .parse_next(input)
         else {
             return ReassembleResult::Error(Error::HeaderTruncated);
         };
-        let reassembly = Reassembly {
+        let Some(awaiting) = Outstanding::after(remaining) else {
+            // Single-segment "segmented" frame (unusual but valid).
+            return ReassembleResult::Reassembled(pid, Bytes::copy_from_slice(input));
+        };
+        self.reassembly = Some(Reassembly {
             pid,
             buf: input.to_vec(),
-        };
-        if remaining == 0 {
-            // Single-segment "segmented" frame (unusual but valid).
-            return ReassembleResult::Reassembled(reassembly.pid, Bytes::from(reassembly.buf));
-        }
-        self.reassembly = Some(reassembly);
+            awaiting,
+        });
         ReassembleResult::Accumulating
     }
 
     /// A continuation segment of the reassembly in progress.
-    fn continuation(&mut self, remaining: u8, input: &Input<'_>) -> ReassembleResult {
-        let Some(mut reassembly) = self.reassembly.take() else {
+    fn continuation(&mut self, remaining: Remaining, input: &Input<'_>) -> ReassembleResult {
+        let Some(reassembly) = self.reassembly.take() else {
             return ReassembleResult::Error(Error::NoActiveReassembly);
         };
-        reassembly.buf.extend_from_slice(input);
-        if remaining == 0 {
-            ReassembleResult::Reassembled(reassembly.pid, Bytes::from(reassembly.buf))
-        } else {
-            self.reassembly = Some(reassembly);
-            ReassembleResult::Accumulating
+        reassembly
+            .continued(remaining, input)
+            .map_or_else(ReassembleResult::Error, |progress| self.hold(progress))
+    }
+
+    fn hold(&mut self, progress: Progress) -> ReassembleResult {
+        match progress {
+            Progress::Whole(pid, data) => ReassembleResult::Reassembled(pid, data),
+            Progress::Partial(reassembly) => {
+                self.reassembly = Some(reassembly);
+                ReassembleResult::Accumulating
+            }
         }
+    }
+}
+
+enum Progress {
+    Whole(Pid, Bytes),
+    Partial(Reassembly),
+}
+
+impl Reassembly {
+    fn continued(mut self, remaining: Remaining, input: &[u8]) -> Result<Progress, Error> {
+        let expected = self.awaiting.next();
+        if remaining != expected {
+            return Err(Error::OutOfSequence {
+                expected,
+                got: remaining,
+            });
+        }
+        self.buf.extend_from_slice(input);
+        Ok(match Outstanding::after(remaining) {
+            None => Progress::Whole(self.pid, Bytes::from(self.buf)),
+            Some(awaiting) => Progress::Partial(Self { awaiting, ..self }),
+        })
     }
 }
 

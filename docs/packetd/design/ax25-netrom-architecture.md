@@ -1439,10 +1439,21 @@ the write over.
 - Non-0x08 PID: pass through (`Data(pid, data)`)
 - PID 0x08 with F=1: start new reassembly (allocate buffer, record
   segment count, extract original PID from first data byte)
-- PID 0x08 with F=0: append to buffer, decrement remaining
+- PID 0x08 with F=0 whose count is one less than the last segment's:
+  append to buffer
 - When remaining reaches 0: deliver `Reassembled(original_pid, data)`
 - A continuation with no first segment, or a truncated header:
   `Error`
+- A continuation whose count is not one less than the last
+  segment's: `Error(OutOfSequence)`, the unit discarded (AX.25 2.2
+  C6.3.2, error Z), as JNOS2's `procdata` and Linux's
+  `ax25_rx_fragment` do
+
+A reassembly in progress is `Reassembly { pid, buf, awaiting }`,
+`awaiting` an `Outstanding`, 1 to 127 segments still to come; one
+awaiting none is delivered, not held.  Each continuation taken
+lowers `awaiting` by one, so a unit is at most 128 segments of at
+most N1 octets each (the link refuses a longer I frame, error O).
 - A frame that is not a segment, or a first segment, while a unit
   is being put together: `Abandoned`, the unit lost and the frame
   then taken as it would have been (AX.25 2.2 C6.3.2, error Z)
