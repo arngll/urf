@@ -13,7 +13,7 @@ everything else: a config with `node_idd` (typo'd key) and
 against the current binaries.  There is also no reference an
 operator can write a config against; the only complete enumeration
 of sections and keys is the parser source.  Both gaps got worse
-with the usrv.kdl/noded.kdl split: the foreign-section rejection
+with the sessiond.kdl/ubbnode.kdl split: the foreign-section rejection
 catches known sections in the wrong file, but a misspelled or
 misplaced unknown key vanishes silently in either.
 
@@ -45,7 +45,7 @@ the recorded known-key set for that section.
 **2. A reference document: `docs/config.md`.**
 
 One page, kept in the repository: every section and key, with type,
-default, which binary consumes it (usrv, noded, or both), and the
+default, which binary consumes it (sessiond, ubbnode, or both), and the
 presence-means-enabled rule stated once.  Hand-written prose,
 drift-guarded by tests:
 
@@ -64,7 +64,7 @@ recommendation.
 
 **3. `--check` on both binaries.**
 
-`usrv --check usrv.kdl` / `noded --check noded.kdl` parses the
+`sessiond --check sessiond.kdl` / `ubbnode --check ubbnode.kdl` parses the
 file, applies strict parsing and the binary's foreign-section
 rejection, prints what would run (or the errors), and exits without
 booting.  For migration after the split and for CI.
@@ -169,7 +169,7 @@ from the configured listeners), `tnc_emu_port { appl_mask }`,
 `security { srp_enable_internode }` (ABTP always uses SRP),
 `aprs { gps_source; save_msgs }`, and `beacons { full_ctext }` (the
 engine sends the connect text at layer two; if it is ever suppressed
-per alias, that is ukza's setting).  Kept, because something reads
+per alias, that is packetd's setting).  Kept, because something reads
 them: `identity { netrom_id }` (the NET/ROM listener) and
 `aprs { icon_file }` (the HTTP icon sheet).  Found while writing the
 reference and deleted the same way: `spawn { timeout }`, which the
@@ -190,8 +190,8 @@ NET/ROM, a chat link without a remote is refused rather than dropped.
 The parse functions that returned plain values return `Result`, and
 the setter macros propagate with `?`.
 
-**`--check` (usrv-1ny.2).**  `usrv --check usrv.kdl` and
-`noded --check noded.kdl` read the file, run the schema audit and the
+**`--check` (usrv-1ny.2).**  `sessiond --check sessiond.kdl` and
+`ubbnode --check ubbnode.kdl` read the file, run the schema audit and the
 value parsing, apply the binary's own foreign-section rejection, and
 then either print one line per thing that would run (the identity,
 the engine, each listener with its bindings, each service with the
@@ -215,7 +215,7 @@ every accepted key as such a path, and the reference must name each
 one (accepted ⊆ documented); every path the reference names must be
 in that inventory (documented ⊆ accepted); and every fenced `kdl`
 example must pass the schema audit and the value parsing, the two
-tagged `kdl usrv` and `kdl noded` by running the binary itself with
+tagged `kdl sessiond` and `kdl ubbnode` by running the binary itself with
 `--check` and comparing what it says would run.  The document is not
 generated, as the 2026-09-03 note above supposed: the drift tests
 give the same no-rot guarantee and the prose stays prose.
@@ -238,7 +238,7 @@ presence is what turns it on) and mail (usrv-88x: one `services {
 mail { … } }` block holds the BBS's settings, its forwarding
 partners, where it answers and its listeners; the top-level `mail`
 section and the flat `smtp`/`pop3`/`nntp`/`imap`/`ftp` spellings
-are gone) are services.  The MQTT bridge (usrv-36t) left for ukza on
+are gone) are services.  The MQTT bridge (usrv-36t) left for packetd on
 2026-09-22 ([service-daemons](service-daemons.md)).  `isp` stays at
 the top level: it is a gateway between
 the BBS and Internet mail providers, not something the station
@@ -265,8 +265,8 @@ and aprsd refuses a `digipeat` block.
 
 ## Which binary reads a key (2026-09-21, usrv-6so.92)
 
-Each key declares who reads it: both binaries, the usrv daemon, or
-noded.  A binary loading its config asks the schema for the keys it
+Each key declares who reads it: both binaries, the sessiond daemon, or
+ubbnode.  A binary loading its config asks the schema for the keys it
 does not read and refuses the file naming each with its line and the
 config it belongs in, in place of the hand-kept lists the two mains
 used to carry.  The declaration is the schema's, so a new key says

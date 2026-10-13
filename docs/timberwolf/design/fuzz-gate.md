@@ -37,7 +37,7 @@ The gRPC boundary's own conversions are prost's total `TryFrom<i32>`
 for the modulation and framing enums, with a reject arm for unknown
 values, so the payload they pass to the transmitter is what `transmit`
 fuzzes. KISS and the AX.25 address parser are not in timberwolf: it
-has no KISS, and ukza fuzzes AX.25.
+has no KISS, and packetd fuzzes AX.25.
 
 The configuration parser is the root package's library target
 (`src/lib.rs`, with the channel access types its configuration names),

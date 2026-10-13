@@ -83,7 +83,7 @@ not silent at either end.
 
 `waitmsgtx` then waits up to twenty half-seconds for `socklen(s,1)`
 to drain before closing, so the refusal reaches the caller ahead of
-the disconnect.  ukza already settles that for us: a session's
+the disconnect.  packetd already settles that for us: a session's
 goodbye waits.
 
 The mailbox has a second flag of its own, `MAttended` (`mboxcmd.c`),
@@ -170,15 +170,15 @@ listening there answers on any of them without knowing which, which
 is `ttylhandle`'s "be they TCP, NET/ROM or AX.25" with the
 `#ifdef`s removed.
 
-So talk is not a mode inside noded.  It is a client of the session
-interface in its own right, the way noded is: it registers a
+So talk is not a mode inside ubbnode.  It is a client of the session
+interface in its own right, the way ubbnode is: it registers a
 listener for the talk address, and `Accept` gives it a stream in
 each direction — what arrived from the network comes to it, what it
 sends goes to the far end.  That is the shape of our own
 `ttylinkd`, and it puts the operator's terminal in the daemon rather
 than in the node, which is where NOS has always had it.
 
-This keeps the node out of it.  noded does not gain a `Service`
+This keeps the node out of it.  ubbnode does not gain a `Service`
 variant, a `Next` variant, or a mode; a station that wants talk runs
 the client, and a station that does not, does not.
 
@@ -291,12 +291,12 @@ surface, and the reference already does.
 
 ## Configuration
 
-Its own file, as usrv and noded have their own, naming the session
+Its own file, as sessiond and ubbnode have their own, naming the session
 interface it is a client of and the addresses it answers at:
 
 ```kdl
 daemon {
-    address unix "/run/ukza/sessions.sock"
+    address unix "/run/packetd/sessions.sock"
 }
 
 talk {
@@ -306,7 +306,7 @@ talk {
     operator {
         address tcp "127.0.0.1" 9030
         callsign "KZ2X"
-        identity "/var/lib/noded/identity.db"
+        identity "/var/lib/ubbnode/identity.db"
     }
 }
 ```

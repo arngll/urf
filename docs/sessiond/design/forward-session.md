@@ -2,7 +2,7 @@
 
 ## Overview
 
-The forward session is usrv's outbound message forwarding system. It
+The forward session is ubbnode's outbound message forwarding system. It
 exchanges FBB-format messages with remote BBS stations on a configurable
 schedule. The architecture separates concerns into four layers:
 

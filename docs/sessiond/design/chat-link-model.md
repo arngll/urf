@@ -6,7 +6,7 @@ coming up and going down, users joining and leaving and changing
 topic, the gossip of user, topic and node presence between nodes, and
 the relay of what users say with duplicate suppression. It is written
 from LinBPQ's chat server, which `services.chat` interoperates with,
-not from `chat::Engine`, so the code can be checked against it. usrv's
+not from `chat::Engine`, so the code can be checked against it. ubbnode's
 behavior appears only as seeded variants. The specification and its
 configurations have an SPDX line only; this document is their prose.
 
@@ -116,7 +116,7 @@ expiries, dials, and user moves (joins, leaves and topic changes).
   state, which follows the `OK` on the circuit, a frame at a time with
   `ReadFrame`.
 - `ReadFrame(n, c)`: the gossip rules above, and with `BreakLoops`,
-  usrv's loop rules (see Breaking loops, below): a node link for a
+  ubbnode's loop rules (see Breaking loops, below): a node link for a
   node already known on another circuit closes, in the same step,
   whichever of those circuits is the later link in callsign order,
   and one for the reader itself closes the circuit it came on. With
@@ -195,7 +195,7 @@ PresenceAgreesWhenQuiet (with `ToldIsHeard`) and ReachesItsTopic in one
 run. The speaker's line goes to both its links, so the node across the
 cycle can hear it twice, and only the duplicate list keeps it from
 being shown twice (`dup_expires`). Presence and delivery hold with
-usrv's loop breaking and told sets, and without them they do not (see
+ubbnode's loop breaking and told sets, and without them they do not (see
 LinBPQ's limitations and Breaking loops, below).
 `chat_links_liveness.cfg` is the same cycle with no moves and three
 dials, and holds EventuallyQuiet, the one property it checks.
@@ -214,11 +214,11 @@ Each other configuration must violate what the manifest names.
 
 | Configuration | Changes | Violates |
 |---|---|---|
-| `flood` | usrv's relay before usrv-6so.189.39 and usrv-6so.189.40: no duplicate check on a frame from a link, and every frame sent or relayed to every link but the one it came on (usrv-6so.189.39, usrv-6so.189.40) | NoMessageShownTwice |
+| `flood` | ubbnode's relay before usrv-6so.189.39 and usrv-6so.189.40: no duplicate check on a frame from a link, and every frame sent or relayed to every link but the one it came on (usrv-6so.189.39, usrv-6so.189.40) | NoMessageShownTwice |
 | `flood_live` | the same, on the cycle with a fourth node hanging off it where the speaker is; that user's join and topic frames go round the cycle for good | EventuallyQuiet |
 | `dup_expires` | duplicate-list entries may expire, once | NoMessageShownTwice |
 | `same_text` | two messages from one user with the same text, on the chain | ReachesItsTopic |
-| `forget_neighbor_only` | usrv's `link_disconnected` before usrv-6so.189.41, on the chain: a lost link forgets only the neighbor's users and tells the others one unlink (usrv-6so.189.41) | PresenceAgreesWhenQuiet |
+| `forget_neighbor_only` | ubbnode's `link_disconnected` before usrv-6so.189.41, on the chain: a lost link forgets only the neighbor's users and tells the others one unlink (usrv-6so.189.41) | PresenceAgreesWhenQuiet |
 | `topic_as_sender` | LinBPQ's `topic_xmit` in `state_tell`, on the chain (see below) | PresenceAgreesWhenQuiet |
 | `cycle_no_break` | `chat_links` without `BreakLoops`: LinBPQ's window | PresenceAgreesWhenQuiet |
 | `cycle_reach_no_break` | `chat_links` without `BreakLoops` | ReachesItsTopic |
@@ -264,15 +264,15 @@ the window before either end hears of the other's node, and then:
 
 Neither shows a message twice or keeps a frame circulating.
 `cycle_no_break` and `cycle_reach_no_break` show this with
-`BreakLoops` off; usrv breaks the cycle instead (below).
+`BreakLoops` off; ubbnode breaks the cycle instead (below).
 
 ## Breaking loops
 
-usrv finds a cycle of links and breaks it (usrv-6so.189.52), as its
+ubbnode finds a cycle of links and breaks it (usrv-6so.189.52), as its
 CONVERS does ([convers](/docs/sessiond/design/convers.md)) and as JNOS2 does
 (`convers.c` 2920-2941), rather than keep LinBPQ's window.
 `BreakLoops` is that behavior. The configurations that show one of
-LinBPQ's or an old usrv's quirks keep it off, so each still shows
+LinBPQ's or an old ubbnode's quirks keep it off, so each still shows
 the one thing it names.
 
 - A cycle shows itself as a node heard of on two circuits: a node
@@ -324,14 +324,14 @@ the one thing it names.
 
 ## What each link was told
 
-LinBPQ, and usrv before usrv-6so.189.52, pass a frame on only when it
+LinBPQ, and ubbnode before usrv-6so.189.52, pass a frame on only when it
 is news, so a node does not know what it has told each link. When
 what it can reach changes, it cannot tell a link what that link must
 now forget. Three repair rules (keeping a user whose node was known
 on another circuit, answering a leave, answering an unlink) each fixed
 one case of that, and each patch moved the failure in `cycle` rather
 than removing it ([chat-link-told](/docs/sessiond/design/chat-link-told.md)).
-With `BreakLoops`, usrv records it instead.
+With `BreakLoops`, ubbnode records it instead.
 
 - Each end of a link holds `told[n][c]`: the nodes it sent a node
   link for, and the users it sent a join for, each with the topic it
@@ -411,31 +411,31 @@ within a group is not explored. The keepalive the callee sends after its state
 is out of scope, as are all keepalives.
 
 Without `BreakLoops` the model keeps the single read. Those
-configurations show LinBPQ's and old usrv's faults, so each must find
+configurations show LinBPQ's and old ubbnode's faults, so each must find
 a violation, and the single read is one of the finer schedules: the
 same frames applied in the same order with nothing between them, their
 relays sent in the same order. A violation found with it is one the
 finer reading has too.
 
-## Where usrv does not follow LinBPQ
+## Where ubbnode does not follow LinBPQ
 
 When both ends of a link call each other at once, each hears the
 other's `*RTL` while its own call waits for `OK`. LinBPQ's newer-wins
 (`rtloginl`, 2616-2640) has each close its own call and answer the
 other's, so both circuits die; its two-minute `makelinks` delay and
 the time its connect scripts take make that rare, and there is no
-tie-break. usrv redials in seconds, so two usrv nodes that started
-together called each other in step for good. usrv breaks the tie by
+tie-break. ubbnode redials in seconds, so two ubbnode nodes that started
+together called each other in step for good. ubbnode breaks the tie by
 chat callsign: of two ends that are both calling, the one whose
 callsign orders first keeps its call and declines the other's, and the
 other yields (`Decline`, and `Replace` from calling only for the end
 that orders after). A linked end still yields to a newer call, as
 LinBPQ does, since its circuit may be dead at the far end.
 
-Against LinBPQ the tie-break does not help: LinBPQ yields to usrv's
-call while usrv, if it orders first, declines LinBPQ's, and the link
-comes up; but if usrv orders after, both yield and both circuits die.
-So usrv also spreads its redials: the delay grows from 5 seconds up to
+Against LinBPQ the tie-break does not help: LinBPQ yields to ubbnode's
+call while ubbnode, if it orders first, declines LinBPQ's, and the link
+comes up; but if ubbnode orders after, both yield and both circuits die.
+So ubbnode also spreads its redials: the delay grows from 5 seconds up to
 5 minutes until a link comes up, reset only by a link that is linked,
 not by a circuit that connects and dies before `OK`, and each delay is
 drawn from a range, so two ends that failed together do not call
@@ -455,7 +455,7 @@ corrupt-frame check; CONVERS.
 
 ## The code
 
-| Model | usrv |
+| Model | ubbnode |
 |---|---|
 | `Dial` | `LinkTask::dial` asks `Engine::may_dial` (`Command::MayDial`), which refuses while the link's node is known, then `connect_link`, and `Engine::link_connected` sends `*RTL` |
 | `Answer`, `Replace`, `Decline` | `ServiceRouter::answer_chat_link` and `Handle::answer` hand a circuit from a configured link's node to its link task; while the task's own call waits for `OK`, `Engine::may_replace` (`Command::MayReplace`) says whether it yields, and the task declines the new circuit if not; otherwise it replaces its circuit, and `Engine::link_answered` runs `link_disconnected` (`link_drop`) on a link that was not idle, then `handle_rtl` refuses a known node (`close_link`) or answers `OK`, `linked` and a keepalive |

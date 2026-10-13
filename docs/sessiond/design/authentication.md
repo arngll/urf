@@ -1,6 +1,6 @@
 # Authentication Architecture
 
-This document describes the authentication architecture for usrv,
+This document describes the authentication architecture for urf,
 replacing the ad-hoc plaintext password system inherited from LinBPQ.
 
 ## History
@@ -62,12 +62,12 @@ role, and the only one so far.  A callsign is granted it by a row,
 
 Argon2id is slow on purpose, and how slow is its work factor: the
 memory it fills, the passes it makes over it, and the lanes it splits
-it into.  noded hashes a new password — the BBS's `PASSWORD`, the mail
+it into.  ubbnode hashes a new password — the BBS's `PASSWORD`, the mail
 admin's user form, `--add-sysop` — at the factor `station.password_hash`
 names, or Argon2's own default (19456 KiB, 2 passes, 1 lane) when it
 names none.  The factor is written into the hash, so checking a
 password costs what hashing it did, in whichever program checks it;
-usrv and ttylinkd only check, and name no factor.  Tests hash at the
+sessiond and ttylinkd only check, and name no factor.  Tests hash at the
 least factor Argon2 allows (8 KiB, 1 pass, 1 lane), so a test waits on
 the event it names and not on seconds of hashing that a loaded machine
 stretches past its deadline (usrv-6so.189.23).
@@ -76,7 +76,7 @@ There is no station sysop password.  A sysop is a user who proves
 themselves and holds the role; nothing about being one is a secret the
 station keeps, and no password appears in the configuration.  The
 first sysop is a row an operator adds before the first start, which
-`noded --add-sysop <callsign>` does.  It writes the whole row — the
+`ubbnode --add-sysop <callsign>` does.  It writes the whole row — the
 password hash, the SRP salt and verifier, and the role — through the
 same code a sysop's own `PASSWORD` uses.  A row with a password and
 no verifier logs in over telnet, SSH and the web but cannot prove
@@ -116,17 +116,17 @@ with a seeded RNG and tokio's paused clock where a test needs them.
 One answer: `is_sysop(call)` is whether the callsign holds the
 `sysop` role.  Every transport asks the same question:
 
-- **Telnet and SSH, in usrv:** a telnet caller gives a callsign, and
+- **Telnet and SSH, in sessiond:** a telnet caller gives a callsign, and
   a callsign that is sysop or has credentials must give a password
   or an SRP-6a proof; an SSH caller authenticates by password or a
-  registered public key.  The logged-in callsign reaches noded as a
+  registered public key.  The logged-in callsign reaches ubbnode as a
   circuit's user, and whether it was checked reaches it as the
   circuit's `authenticated` (see
-  [session-interface.md](session-interface.md)); noded makes the
+  [session-interface.md](session-interface.md)); ubbnode makes the
   session sysop when the caller proved the callsign and it holds the
   role.  A callsign the identity database does not know is admitted
   under the name it typed and proved nothing, so it gets nothing.
-- **Webmail and mail protocols, in noded:** `verify` says
+- **Webmail and mail protocols, in ubbnode:** `verify` says
   `Authenticated { sysop }`.
 - **HTTP Basic (webconfig, editor, terminal, mail admin):** the user
   name is the callsign (empty means the station's); the name and

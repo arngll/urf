@@ -18,7 +18,7 @@ SSH connection: each is a transport, and each presents the same
 `transport::Circuit` to the session layer.  Sessions don't know
 which transport they sit on.  The links and circuits themselves,
 their windows, timers and digipeating, live in the protocol engine
-(ukza) behind the gRPC session interface
+(packetd) behind the gRPC session interface
 ([session-interface.md](session-interface.md)); nothing here sees a
 frame.
 
@@ -72,10 +72,10 @@ a conversation ended from the other side is `Received::Closed`'s
   per-circuit window is the only queue: a `Sender` holds at most
   `circuit::QUEUE` chunks ahead of it, so backpressure is the
   engine's RNR or choke, not a buffer of ours.
-- **The terminals.**  usrv's own telnet and SSH listeners
+- **The terminals.**  sessiond's own telnet and SSH listeners
   (`apps::terminals`) make an in-memory `transport::pair` per
   logged-in caller and offer one end to whoever accepts the listener
-  over the same session interface; noded takes it as any other
+  over the same session interface; ubbnode takes it as any other
   circuit.
 - **Tests** use `transport::pair` directly, or a `Reader` that
   scripts what a session hears.

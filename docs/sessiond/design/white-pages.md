@@ -83,7 +83,7 @@ lookup (`DoWPLookup`, `WPRoutines.c` 1240, called from
 1008-1035) and the lookup of a home BBS when a message is sent
 (`BBSUtilities.c` 5495-5525) never ask it.  LinBPQ also processes the
 updates sent to `WP` whatever `SendWP` says (`BBSUtilities.c` 6395);
-usrv takes them only when it takes part.
+ubbnode takes them only when it takes part.
 
 ## Where it runs
 

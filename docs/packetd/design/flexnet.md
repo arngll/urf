@@ -4,7 +4,7 @@ ukza-6mm.  FlexNet is the packet switch software of the RMNC node
 computers, written in Darmstadt from 1988 (Jost, DK7WJ and Sonnabend,
 DG3FBL), and the standard in Central European packet networks: Germany,
 Austria, Switzerland, and their neighbors.  This note says what is
-known of it, what ukza can do with such a network today, and why ukza
+known of it, what packetd can do with such a network today, and why packetd
 does not speak its routing protocol.
 
 Sources, all in `docs/specs`: the 1990 ARRL CNC paper "FlexNet, the
@@ -79,20 +79,20 @@ to every neighbor, keeping a table of up to 600 destinations, timing
 each link every five minutes, and reproducing the hold-down timing
 exactly enough not to make loops for the nodes that trust it.
 
-## What ukza does
+## What packetd does
 
-ukza uses a FlexNet network the way a user does, and needs nothing new
+packetd uses a FlexNet network the way a user does, and needs nothing new
 for it: a call names the entry and exit nodes as digipeaters (`call
 --via`, `Ax25Endpoint.via`), the network builds the circuit, and the
 answer comes back with the path that reverses it.  A UI frame with
 digipeaters travels the same way, and a FlexNet node passes every PID,
 so NET/ROM and ROSE reach across one as they would across a digipeater.
 
-ukza does not route for a FlexNet network, and will not until the
-internode format is known.  INP3, which ukza does speak, is the same
+packetd does not route for a FlexNet network, and will not until the
+internode format is known.  INP3, which packetd does speak, is the same
 community's answer to the same problem: true runtimes rather than
 surcharged ones, a hop count with a horizon instead of an exponential
 ceiling, and aliases and IP addresses in the routing information
 (`docs/design/ax25-netrom-architecture.md`, INP3).  A FlexNet network
-that wants ukza in its routing has INP3 to meet it on, XNet speaking
+that wants packetd in its routing has INP3 to meet it on, XNet speaking
 both.

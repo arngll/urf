@@ -2,7 +2,7 @@
 
 What ubpq learned the hard way about these protocols, kept here
 because its design documents go with it when the split is done
-(ukza-09m).  Each note says what was found, where ukza stands on it,
+(ukza-09m).  Each note says what was found, where packetd stands on it,
 and what is still worth doing.  Sources are ubpq's
 `docs/design/connected-loop-rewrite.md` and `netrom-protocol.md`,
 and three places in its code.
@@ -37,7 +37,7 @@ of delivery: ubpq's earlier loop accepted a frame into the window
 coming.  Acceptance and delivery were separated: a frame is stored
 at its sequence slot and the session pulls from the head.
 
-**ukza:** the receive window (`seq::ReceiveWindow`) is exactly that
+**packetd:** the receive window (`seq::ReceiveWindow`) is exactly that
 separation; what the session has not taken sits between `read` and
 `vr`, and a full window is RNR.  The link thread's tap for NET/ROM
 and ROSE (`Served::Router`, `Served::Rose`) delivers to the network
@@ -75,7 +75,7 @@ Linux kernel's `net/netrom`:
 * NODES broadcasts travel in UI frames, intercepted by PID before
   the forwarding path.
 
-**ukza:** all of this is how `netrom::transport` and `router` work;
+**packetd:** all of this is how `netrom::transport` and `router` work;
 the L4 resequencing and choke are property-tested in
 `transport.rs`, and the reordering ether (`tests/reorder.rs`) proves
 a circuit's data survives a link that reorders and duplicates.
@@ -99,9 +99,9 @@ Each alias has a configured maximum n; a hop with n above it, N of
 zero, or N greater than n is skipped.  The n-N grammar is a single
 digit each.
 
-**ukza:** `ax25::Path::repeat` repeats only by exact station identity
+**packetd:** `ax25::Path::repeat` repeats only by exact station identity
 (the standard case) and does not know WIDEn-N, which is an APRS
-convention rather than AX.25's.  If ukza ever repeats APRS, the
+convention rather than AX.25's.  If packetd ever repeats APRS, the
 flood and trace rules above are the whole of it; they belong beside
 it on `Path` as pure path rewriting, with the aliases and their
 maximum hops in the port's configuration.
@@ -116,7 +116,7 @@ station is in the set is never evicted when the table is full, so a
 session in progress cannot lose its route to a burst of NODES from
 elsewhere.
 
-**ukza:** `netrom::routing` keeps an active destination through
+**packetd:** `netrom::routing` keeps an active destination through
 eviction and ageing, and the router marks a node active while any
 circuit to it is open, after every circuit effect (ukza-1v7).  The
 count is derived from the router's circuits rather than kept beside
@@ -131,7 +131,7 @@ side had *sent* the connect request, before the CONNECT ACK came
 back.  A caller then wrote into a circuit that did not exist yet,
 and what it wrote was lost or answered with a disconnect.
 
-**ukza:** `netrom::transport::Circuit` says `Indication::Connected`
+**packetd:** `netrom::transport::Circuit` says `Indication::Connected`
 only on the CONNECT ACK (`transport.rs`, `connected` in its tests),
 and the session interface's `Established` follows that; the same
 holds for a ROSE call's CALL ACCEPTED and an AX.25 link's UA.

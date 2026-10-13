@@ -64,7 +64,7 @@ delivered, the sysop is sent a notice naming its number, and the mail
 admin's **unhold** releases it.
 
 BPQMail answered this a second way, with a per-user `F_HOLDMAIL` bit
-in the user record, and usrv stored that bit and held nothing with it
+in the user record, and ubbnode stored that bit and held nothing with it
 (usrv-dy2.10.1, usrv-gac).  The filters are the answer: they say who
 is held in one place an operator can read, they hold by sender and by
 recipient rather than only by recipient, and they are already what

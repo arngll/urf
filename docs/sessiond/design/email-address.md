@@ -38,7 +38,7 @@ rather than propose it (`BBSUtilities.c` 6856-6865).  An email message leaves on
 through the ISP gateway, which sends `RCPT TO: <via>` (`MailTCP.c`
 3070).
 
-usrv does the same.  `Routes::for_message` gives an email destination
+ubbnode does the same.  `Routes::for_message` gives an email destination
 no partner, so it is never proposed in FA, FB or FC and never written
 in a B2 or ABTP header; those stay station addresses.  The ISP gateway
 takes it, and `resolve_outbound_email`
@@ -64,7 +64,7 @@ station, or an email address.  A Winlink B2 message from the internet
 names its sender `From: SMTP:user@domain` (`lzhuf32.c` 1030-1043);
 LinBPQ keeps `SMTP:` as the sender and the address as written in
 `emailfrom`, and a reply goes to `SMTP:` and that address
-(`BBSUtilities.c` 5169-5173).  usrv reads such a sender as an email
+(`BBSUtilities.c` 5169-5173).  ubbnode reads such a sender as an email
 address that keeps its case, stores it as `SMTP:user@domain` in
 `from_call`, and a reply to it is an email destination.  It writes the
 address back in a B2 `From:`, as LinBPQ does (`FBBRoutines.c`
@@ -73,7 +73,7 @@ which holds six characters.
 
 ## The SMTP server
 
-usrv's SMTP server reads a `RCPT TO` address as LinBPQ's does
+ubbnode's SMTP server reads a `RCPT TO` address as LinBPQ's does
 (`MailTCP.c` 1983-1996, 2036-2047), not as its bead
 (usrv-6so.187.125) first put it, which had every address outside this
 BBS's domain be an email destination.  `smtp/user@domain`, the form an

@@ -33,7 +33,7 @@ implementation (`arngll-rust`, `SecInfo`) reads `FCNT`.
 
 AES-OCB (RFC 7253) takes a key, a nonce, associated data *a* and
 plaintext *m*, and gives ciphertext and a tag; the MIC is the tag cut
-to `MICLN` (see below for how ukza reads that).  The nonce is `FULL_SRCADDR` (the source address padded
+to `MICLN` (see below for how packetd reads that).  The nonce is `FULL_SRCADDR` (the source address padded
 with zeros to 8 octets), `SCF`, `FCNT`: 13 octets.  Authenticating
 only (`E` clear), *a* is `FCF || NETID || DSTADDR || SRCADDR || SCF ||
 PAYLOAD` and *m* is empty; encrypting, *a* stops before `PAYLOAD` and

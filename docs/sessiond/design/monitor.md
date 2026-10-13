@@ -2,7 +2,7 @@
 
 usrv-dy2.2.  The monitor shows what a port hears and what it sends.
 Its text was a port of LinBPQ's, string for string; this document says
-what usrv prints instead, and why it is shaped this way.
+what ubbnode prints instead, and why it is shaped this way.
 
 ## A line
 

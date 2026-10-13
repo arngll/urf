@@ -59,15 +59,15 @@ level despite being fundamentally different things.
 ```kdl
 station {
     id "N7LEM"
-    storage "/var/lib/noded"
+    storage "/var/lib/ubbnode"
 }
 daemon {
-    // usrv serves telnet, SSH and a spawn port on TCP.
-    address unix "/run/usrv/sessions.sock"
+    // sessiond serves telnet, SSH and a spawn port on TCP.
+    address unix "/run/sessiond/sessions.sock"
 }
 tnc {
-    // ukza is the protocol engine: the radio side.
-    address unix "/run/ukza/sessions.sock"
+    // packetd is the protocol engine: the radio side.
+    address unix "/run/packetd/sessions.sock"
 }
 services {
     // ── Internet services ──────────────────────────────────────
@@ -81,13 +81,13 @@ services {
 
     ssh {
         address tcp "*" 8022
-        host_key "/var/lib/noded/ssh_host_key"
+        host_key "/var/lib/ubbnode/ssh_host_key"
     }
 
     http {
         address tcp "*" 8080
         address tcp "*" 8443 {
-            tls { cert "/etc/noded/cert.pem"; key "/etc/noded/key.pem" }
+            tls { cert "/etc/ubbnode/cert.pem"; key "/etc/ubbnode/key.pem" }
         }
         rhp_enabled #true
     }
@@ -115,7 +115,7 @@ services {
     bbs {
         address ax25 "N7LEM-1"
         address netrom "LEMBBS" quality=200
-        data_dir "/var/lib/noded/mail"
+        data_dir "/var/lib/ubbnode/mail"
         maint { interval "24h" }
         smtp { address tcp "127.0.0.1" 2525 }
         pop3 { address tcp "127.0.0.1" 1110 }

@@ -178,7 +178,7 @@ Configuration does: a station is a forwarding partner because
 `forward_remote` names it, and `Partners::new` is built from those
 blocks alone.  Nothing asks a user record whether a callsign is a BBS.
 
-BPQMail marked it in the user record too, with `F_BBS`, and usrv
+BPQMail marked it in the user record too, with `F_BBS`, and ubbnode
 stored that bit without reading it (usrv-dy2.10.1, usrv-52f).  It is
 not coming back.  A partner needs an address, a schedule and routes
 before it can be forwarded to, all of which live in its

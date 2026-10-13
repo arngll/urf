@@ -4,7 +4,7 @@ Bead `usrv-6so.189.10`. [`docs/formal/fbb_forward.tla`](/docs/sessiond/formal/fb
 specifies the FBB forwarding exchange between two BBSes: the SID
 exchange, proposal batches, the `FS` answers, the bodies, the turns,
 `FF` and `FQ`, who hangs up, and lost links. It is written from the
-protocol and from usrv's rulings, not from `mail::session`, so the code
+protocol and from ubbnode's rulings, not from `mail::session`, so the code
 can be checked against it. The specification and its configurations
 carry an SPDX line only; this document is their prose.
 
@@ -28,14 +28,14 @@ carry an SPDX line only; this document is their prose.
   the partner "already told us no" (1076-1098); a deferred one is kept
   (1100-1140); the line after the bodies is the receipt (1149-1190);
   answering `FQ` with `FQ` was removed as incorrect (2517-2537).
-- usrv: the partner's turn is the receipt, whoever reads `FQ` hangs up
+- ubbnode: the partner's turn is the receipt, whoever reads `FQ` hangs up
   and whoever said it waits (`HANGUP_WAIT`; usrv-43f, usrv-3nw,
   usrv-qvp); what a session writes reaches the partner before its
   disconnect; [forward-session.md](forward-session.md).
 
-F6FBB's text has the `FQ` sayer disconnect. usrv, LinBPQ ("BPQ will
+F6FBB's text has the `FQ` sayer disconnect. ubbnode, LinBPQ ("BPQ will
 close when it sees FQ", 297-300) and JNOS have the reader do it, and
-the model follows usrv.
+the model follows ubbnode.
 
 ## State
 
@@ -100,7 +100,7 @@ partner's `-`. A refusal settles the message, as LinBPQ and JNOS do.
 | `TurnsAgree` | never both directions carry a turn, and never both sides wait on nothing unless an `FQ` is being answered | `fbb_forward_proposer_takes_turn.cfg`: the proposer also takes the turn after an all-rejecting `FS`, as LinBPQ does only for RMS Express and PAT (466-472) |
 | `NothingAfterFq` | nobody sends a turn after an `FQ` | `fbb_forward_fq_echo.cfg`: `FQ` answered with `FQ` |
 | `EverySessionEnds` | a link that is up goes down | `fbb_forward_nobody_hangs_up.cfg`: the reader stays and the sayer has no timer |
-| `EveryQueuedMessageSettles` | a queued message leaves the queue | `fbb_forward_reject_keeps_queued.cfg`: a refusal leaves the message queued, as usrv does today (usrv-6so.189.31) |
+| `EveryQueuedMessageSettles` | a queued message leaves the queue | `fbb_forward_reject_keeps_queued.cfg`: a refusal leaves the message queued, as ubbnode does today (usrv-6so.189.31) |
 | `AcceptedIsDeliveredOrRetried` | a body in flight ends held by the partner, or queued for another session | `fbb_forward_mark_on_send_live.cfg` |
 
 The liveness properties hold under weak fairness of every action except
@@ -125,7 +125,7 @@ missing (`FBBRoutines.c` 584-597) and checks every BID with
 Neither derives a key from the other fields, and none would do: the
 sender, recipient, address and size of two different messages can
 agree.  `proposal::Message` and `Proposal::Encapsulated` hold a `Bid`,
-not an `Option`; usrv's parser refuses a proposal line short of its BID
+not an `Option`; ubbnode's parser refuses a proposal line short of its BID
 field, and the session ends on it.  A new message (`message::New`)
 made without a BID is given `<number>_<BBS call>` as it is stored, and
 the BID is recorded, as LinBPQ gives its own messages one when they
@@ -137,7 +137,7 @@ this BBS forwarded and is offered back is refused by its BID.
 
 ## Out of scope
 
-Restart offsets (`!offset`, `A`), which usrv answers but never asks
+Restart offsets (`!offset`, `A`), which ubbnode answers but never asks
 for; the body codecs; the `F>` checksum and a proposal line that does
 not parse (usrv-6so.189.38), either of which ends the session as a lost
 link does once the partner's turn has served as the receipt; DIDADIT
@@ -148,7 +148,7 @@ ABTP.
 
 ## The code
 
-| Model | usrv |
+| Model | ubbnode |
 |---|---|
 | `Call` | `apps::forward::task` spawning `run_forward_session`; the callee in `apps::relay` (the SID and `>` greeting) or the BBS's `Next::FbbRelay` into `apps::forward::session::answer` |
 | `ReadSid` | `AwaitingSid::process_line`; `LinePhase::answering` |

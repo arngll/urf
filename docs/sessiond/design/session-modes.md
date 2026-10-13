@@ -306,7 +306,7 @@ The node and the BBS are the two line-oriented modes, and one driver
 runs both: `session::mode::line::LineMode<U: LineUi>`.  The driver
 owns what the two had each written: the prompt, the read with the
 idle timeout (`Timeout`, then the session ends), the goodbye on
-`Response::Disconnect` (`73 de noded`), sending each `Response`, and
+`Response::Disconnect` (`73 de unode`), sending each `Response`, and
 the loop that collects lines after a command asked for them.  The UI
 says what is its own through `LineUi`: its greeting on first entry,
 its prompt, `process_line`, what it wants collected after a line

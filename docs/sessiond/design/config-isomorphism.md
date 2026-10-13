@@ -59,16 +59,16 @@ station {
     ctext "Welcome to N7LEM\r"
     info "A node in a shed"
     locator "FN20xx"
-    storage "/var/lib/noded"
+    storage "/var/lib/ubbnode"
 }
 
 tls {
-    cert_path "/etc/noded/cert.pem"
-    key_path "/etc/noded/key.pem"
+    cert_path "/etc/ubbnode/cert.pem"
+    key_path "/etc/ubbnode/key.pem"
 }
 
 tnc {
-    address unix "/run/ukza/sessions.sock"
+    address unix "/run/packetd/sessions.sock"
 }
 
 // Services: presence means enabled, and every field a service needs
@@ -167,7 +167,7 @@ of partners and housekeeping is a view of the parsed config; changing
 either is an edit to the file and a restart, so no runtime copy can
 drift from what the file says.
 
-`noded` owns the parsed config in `main()` as an `Arc<station::Config>`;
+`ubbnode` owns the parsed config in `main()` as an `Arc<station::Config>`;
 the station view and the command handles share that one copy, and
 everything that runs for the process borrows it.
 

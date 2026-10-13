@@ -11,7 +11,7 @@ document is its rationale.
 Until timberwolf-z1r.40, timberwolf keyed PTT as soon as a transmit
 request reached a channel's TX thread.  It never consulted carrier
 detect, and it had no persistence, slot time or full-duplex setting.
-Nothing upstream arbitrates either: ukza reads the DCD stream only to
+Nothing upstream arbitrates either: packetd reads the DCD stream only to
 pause its link timers.  A station that keys on top of a transmission it
 can hear destroys both.
 

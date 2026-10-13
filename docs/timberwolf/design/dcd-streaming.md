@@ -3,7 +3,7 @@
 ## Problem
 
 Upstream link-layer state machines need real-time carrier-detect status:
-ukza pauses its link timers while the channel is busy, and monitoring
+packetd pauses its link timers while the channel is busy, and monitoring
 clients show channel activity.  Channel access itself, carrier sense
 and p-persistence, belongs to the channel's TX thread, not upstream
 ([channel-access](channel-access.md)).  Today the only

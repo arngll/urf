@@ -22,7 +22,7 @@ quiescence.
 ## Options
 
 1. **A deterministic runtime** (madsim, turmoil).  These replace tokio's
-   scheduler and clock.  ukza's protocol state lives on OS threads that
+   scheduler and clock.  packetd's protocol state lives on OS threads that
    block in `crossbeam_channel::select!`, which no such runtime
    controls; adopting one means moving every thread onto tokio first.
    Rejected: a rewrite of the concurrency model to test it.
@@ -99,7 +99,7 @@ drawn through the same injection the simulation seeds.
 
 ## The channel
 
-The air between the stations is `ukza::fault::Impairments`, the
+The air between the stations is `packetd::fault::Impairments`, the
 `ether` modem's: each frame lost, repeated, and delayed by a seeded
 share of the jitter, so frames overtake one another.  Corruption is
 not passed on: a modem checks the FCS and drops a frame that fails it,

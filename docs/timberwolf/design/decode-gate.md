@@ -57,7 +57,7 @@ In noise a check sometimes passes garbage: a 16-bit FCS collides about once
 in 2^16 frames, and an IL2P header-only frame without the trailing CRC has
 only the header's two-root RS code. `tools/decode-allowed.json` (track, hex)
 and `tools/channel-allowed.json` (case, hex) name each such frame the gates
-have met, with the evidence it is garbage: its length, and ukza's AX.25 parser
+have met, with the evidence it is garbage: its length, and packetd's AX.25 parser
 refusing it. Only that frame in that track or case is exempt from the
 malformed, absent-from-reference and unexpected-frame rules; any other frame
 still blocks, and an entry whose frame is no longer decoded blocks too.

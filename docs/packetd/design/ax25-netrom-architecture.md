@@ -29,7 +29,7 @@ protocols over ARNGLL are deferred.
 | Port topology | Multi-port, static config, protocol-agnostic | Ports are the operator's: numbered and named in config, each on one channel of one modem in the `modem` table |
 | Config format | KDL | Consistent with timberwolf |
 | AX.25 version | v2.2, negotiated by XID before connecting; a tentative SABME where the peer answers the XID with DM; v2.0 where the peer refuses both or ignores the XID | 6.3.2 of the 2017 revision and C5.2; Linux and JNOS2 answer XID with DM and take the SABME at modulo 128 |
-| Workspace | Two crates: `protocol` (lib) + `ukza` (bin) | Functional core / imperative shell |
+| Workspace | Two crates: `protocol` (lib) + `packetd` (bin) | Functional core / imperative shell |
 | Concurrency | OS threads for ports and links; one tokio runtime, owned by `main`, for the modem client and the session server | Simple, debuggable; tonic requires tokio anyway |
 | Digipeat/relay | Pure functions in protocol crate | Stateless frame transformation, per-protocol |
 | Identity | Node callsign + hamaddr, optional per-port override | All protocols on any port |
@@ -41,7 +41,7 @@ protocols over ARNGLL are deferred.
 ### Workspace Layout
 
 ```
-ukza/
+packetd/
 ├── protocol/              # Library crate: pure, sync, no I/O
 │   └── src/
 │       ├── lib.rs         # Top-level frame classifier (classify())
@@ -95,7 +95,7 @@ ukza/
 ```
 
 The session interface's proto is not here: it is the `usession` crate,
-shared with usrv, and usrv's `docs/design/session-interface.md`
+shared with sessiond, and sessiond's `docs/design/session-interface.md`
 governs it.
 
 **What a model is for.**  The models in `docs/formal` are checked
@@ -121,7 +121,7 @@ routing.  The `hamaddr` module is a shared foundation used by ARNGLL
 frames, and later by IPv6-over-ARNGLL address derivation.  Tested
 with unit tests and property tests against known byte sequences.
 
-**`ukza`** — binary crate.  Depends on `protocol`, `usession`,
+**`packetd`** — binary crate.  Depends on `protocol`, `usession`,
 `tonic`, `tokio`, `crossbeam`, `kdl`.  Contains the async modem
 adapter and the session server, the OS threads for ports and links,
 config parsing, and the orchestration logic.
@@ -883,7 +883,7 @@ and is left alone (ukza-831.96.32).  Linux checks the bit in state 1
 too; LinBPQ does not.  Neither model has P or F: every UA and DM in
 them answers a command sent with P set, and a frame with F clear moves
 no state, except the DM that answers an I frame with no link, which
-copies a P ukza never sets and so ends no wait (`DmUnpolled` in
+copies a P packetd never sets and so ends no wait (`DmUnpolled` in
 `ax25_collision.tla`).
 
 Both ends calling at once: the peer's SABM(E) while ours is out is
@@ -933,7 +933,7 @@ Only taking it brings the pair up after a lost SABM(E) with no T1
 expiry (`ax25_collision_adopt_recovers.cfg` finds it;
 `ax25_collision_sdl.cfg` and `ax25_collision_adopt_on_t1.cfg` hold
 `NoQuietRecovery`), and none of the three invents a reset:
-`NoResetWithoutLossOrT1` holds under all three.  Two ukza whose first
+`NoResetWithoutLossOrT1` holds under all three.  Two packetd whose first
 SABME is lost took a full T1 to come up, one's link waiting on the
 other's retry, and come up at once now
 (`two_inp3_neighbors_come_up_when_the_first_sabme_is_lost`, six
@@ -1162,7 +1162,7 @@ and modulo 128, then synchronous transmit -- and its classes are
 0x21 0x00.
 
 Getting these wrong is invisible between two stations that read the
-same table, which is how ukza ran for months with the modulus in the
+same table, which is how packetd ran for months with the modulus in the
 classes field, TEST where modulo 8 belongs and the 16-bit FCS where
 modulo 128 belongs (ukza-7fy.22).  LinBPQ reads the right table and
 answered FRMR, which was read here as LinBPQ being older than v2.2 --
@@ -1604,7 +1604,7 @@ is never under 10 s, which is also what it is before a round trip is
 measured: a far end holds its acknowledgment for up to its own T2
 before sending it alone, and LinBPQ's default for that (L4DELAY) is
 10 s.  None of LinBPQ, Linux or JNOS2 starts a circuit's T1 from the
-routing table, and neither does ukza.
+routing table, and neither does packetd.
 
 A connect request says its node's circuit T1 where that node is LinBPQ
 or Linux: two octets after the fifteen, whole seconds low first, with
@@ -2135,7 +2135,7 @@ indications), and the router owns the timers.  Model:
   (`nr_timer.c:167-176`), JNOS2 on tchoke (`nr4subr.c:250-252`), and
   XNet on BSYDelay (`docs/specs/xnet-manual-v138.pdf`, 4.3.14.3.1),
   each 180 s by default.  The N2 bound on NAK-driven resends in a
-  row is ukza's own choice, against the class of
+  row is packetd's own choice, against the class of
   linux-netdev/mod-orphan PR 8; Linux (`nr_in.c:186-188`,
   `214-216`), LinBPQ (`L4Code.c:2744-2763`) and JNOS2
   (`nr4.c:286-287`, `310-311`) answer every NAK.
@@ -2247,7 +2247,7 @@ the reset came is unacknowledged here and goes again from zero, and
 the far end, its V(R) zeroed too, takes it a second time.  X.25 lets
 a reset lose data in transit instead, and PLP has nothing that tells
 a repeat from a new piece; Linux trades the loss for the repeat, and
-ukza follows Linux.  This is X.25's limit, not a fault to fix here;
+packetd follows Linux.  This is X.25's limit, not a fault to fix here;
 `rose_call.tla` checks the loss and not the repeat.
 REJ, which Linux does not send, is taken as RR plus a resend, and a
 far end that rejects as many times in a row as the modulus has
@@ -2468,7 +2468,7 @@ node {
 }
 
 sessions {
-    unix "/run/ukza/sessions.sock"   // where the session daemon reaches this node
+    unix "/run/packetd/sessions.sock"   // where the session daemon reaches this node
 }
 
 modem "tw" {
@@ -2510,7 +2510,7 @@ port "vhf" {
         netid 4919
         security {           // when the port's frames are secured
             mic 8            // octets of MIC: 4, 8, 12 or 16
-            counter-file "/var/lib/ukza/vhf.counter"
+            counter-file "/var/lib/packetd/vhf.counter"
             key peer="VK2DOT" "000102030405060708090a0b0c0d0e0f"
             key index=1 "ffeeddccbbaa99887766554433221100"
             send-index 1     // seals what no pair key covers
@@ -2576,7 +2576,7 @@ it: timberwolf runs every framing on a channel at once and reports
 with each frame the modulation and framing it was heard with, and a
 port does not care a priori which -- a service listening on a port
 is reached over IL2P and over plain HDLC alike (Dan, 2026-09-15).
-What ukza owes in return is to answer a frame the way it came in,
+What packetd owes in return is to answer a frame the way it came in,
 below.  Parsing refuses a port whose modem is not in the table, a
 modem no port uses, a table with nothing in it, and two ports on the
 same channel of the same modem.  Nothing is checked against the
@@ -2639,7 +2639,7 @@ The adapter is the only thing that sees a modem's receive stream
 die and come back, so it owns that fact: `ModemHandle::connected`
 holds a `watch::Receiver<bool>` per modem, `false` from the moment a
 stream breaks until the next `ReceiveFrames` opens, and the gauge
-`ukza.modem.connected` records the same transitions.  Two things
+`packetd.modem.connected` records the same transitions.  Two things
 follow from it (ukza-rvm, ukza-y09, ukza-y8o):
 
 * **Health.**  `grpc.health.v1` is served on the session interface
@@ -2660,9 +2660,9 @@ follow from it (ukza-rvm, ukza-y09, ukza-y8o):
   and a link's own N2 exhaustion is the honest end for one whose peer
   is really gone.
 
-Gauges beside the counters: `ukza.links.active` (an up-down counter,
+Gauges beside the counters: `packetd.links.active` (an up-down counter,
 by port) moves with `record_link_created`/`record_link_torn_down`,
-and `ukza.port.queue_depth` (by channel) is recorded as the demux
+and `packetd.port.queue_depth` (by channel) is recorded as the demux
 hands a frame to a port's thread.
 
 #### `port`
@@ -3025,7 +3025,7 @@ other way, to the user on the user port.  Linux does neither in the
 kernel: `rose_route_frame` (`net/rose/rose_route.c`) takes only PID
 0x01 frames from neighbors, and `ax25_listen_register(&rose_callsign)`
 (`af_rose.c`) lets only the ROSE callsign accept links, so its user
-access is in userspace.  Both directions are ukza's, applications
+access is in userspace.  Both directions are packetd's, applications
 first, then the user port.
 
 `docs/formal/digipeat.tla` models the decision, checked with TLC: a
@@ -3245,15 +3245,15 @@ channel does, which is the only way a station that speaks AXIP rather
 than this modem -- LinBPQ -- can be put on a channel that loses), and
 `call`, a client of the session
 interface that dials a node, sends a datagram, or prints those heard.
-ukza's own `tests/` run two or three ukza against both, one per
+packetd's own `tests/` run two or three packetd against both, one per
 protocol (`ax25.rs`, `netrom.rs`, `inp3.rs`, `arngll.rs`,
 `rose.rs`), with nothing in the environment: the binaries are
-Cargo's, and the logs are kept under `UKZA_TEST_LOGS` when asked.
+Cargo's, and the logs are kept under `PACKETD_TEST_LOGS` when asked.
 What the tests share -- the child that dies with the test and
 keeps what it said, the ports nothing else holds, the log
-directory, a telnet client, and the ether, ukza and `call`
+directory, a telnet client, and the ether, packetd and `call`
 fixtures a station test stands up -- is the `testkit` crate in
-this workspace, which usrv's live tests use by path as well, so
+this workspace, which sessiond's live tests use by path as well, so
 the two stations' tests ask their processes questions the same
 way (ukza-1nl.64).
 `negotiate.rs` reads what two stations settle on off the wire
@@ -3269,7 +3269,7 @@ What `linbpq.rs` and `digipeat.rs` put to a real LinBPQ, fifteen tests:
 a call each way and the node's answer; a second call, which asks at
 most twice however LinBPQ answers; version negotiation; a NET/ROM
 circuit each way; all five digipeat geometries, LinBPQ repeating for
-ukza and ukza for LinBPQ, cross-port and same-port; a call over a
+packetd and packetd for LinBPQ, cross-port and same-port; a call over a
 channel losing a fifth of what crosses it and delaying the rest, where
 two implementations' retransmission must recover together; two links at
 once, one each way on one port, with separate windows and sequence
@@ -3291,12 +3291,12 @@ configured without a router or ROSE is refused `Unimplemented`, since
 nothing above the link layer could be in service on that station ID
 and the client should hear so at once rather than wait for calls that
 cannot come; a client registering several listeners keeps the rest,
-which is what usrv does.  A listen that is taken is offered the links
-already up with nobody serving them.  usrv's interop tests run ukza
+which is what ubbnode does.  A listen that is taken is offered the links
+already up with nobody serving them.  sessiond's interop tests run packetd
 the same way.  A third, `axudp`, is a modem whose radio is the
 Internet: each channel is one UDP peer, and a frame goes to it as
 LinBPQ and ax25ipd send one, its bytes then a CRC-16/X.25 trailer,
-low byte first, checked and stripped on receipt so ukza sees what
+low byte first, checked and stripped on receipt so packetd sees what
 was on the air; AX.25 and ARNGLL bytes go through alike, which is
 what ARNGLL over UDP means, neither specification defining an
 encapsulation.  A channel's peer may instead be one TCP connection,
@@ -3310,8 +3310,8 @@ being one: each frame is a KISS data frame for TNC port 0, with no
 trailer, and a KISS command or a frame for another port is dropped
 (ukza-831.97).
 
-That shared wire form is what lets `tests/linbpq.rs` put ukza
-against LinBPQ itself, the switch these protocols came from: ukza's
+That shared wire form is what lets `tests/linbpq.rs` put packetd
+against LinBPQ itself, the switch these protocols came from: packetd's
 `axudp` talks to LinBPQ's BPQAXIP port over loopback, so what is
 under test is the protocol rather than the medium.  LinBPQ is not
 built here, so these tests are `#[ignore]`d and `tools/interop.sh`
@@ -3320,8 +3320,8 @@ runs every ignored test in the workspace.  `verify-build.sh` reports
 the rest under `not_run`, so a clean report names what it does not
 cover.  It did not always: the tests skipped themselves and reported
 that they had passed, and one sat broken in the suite for some time
-because nothing ran it (usrv-861).  usrv's live tests, which treat
-`UKZA_BIN` the same way, have a `tools/interop.sh` of their own.
+because nothing ran it (usrv-861).  sessiond's live tests, which treat
+`PACKETD_BIN` the same way, have a `tools/interop.sh` of their own.
 The test generates LinBPQ's `bpq32.cfg` and drives its
 node over its telnet port, which is how an operator would.  It has found, so far: that a caller which waits
 for a banner waits for ever (ukza-7fy.14); that a peer's FRMR to our
@@ -3334,15 +3334,15 @@ command, LinBPQ learning our node from our NODES broadcasts, and a
 NET/ROM circuit placed to it with its greeting coming back down.
 `tests/digipeat.rs` puts three stations in a row and calls from one
 end to the other through the middle, in every arrangement of the
-two implementations: ukza through ukza, LinBPQ through ukza both
-ways round, ukza through ukza to LinBPQ, and LinBPQ through ukza to
-ukza; ukza through LinBPQ is in `linbpq.rs` with the rest of its
+two implementations: packetd through packetd, LinBPQ through packetd both
+ways round, packetd through packetd to LinBPQ, and LinBPQ through packetd to
+packetd; packetd through LinBPQ is in `linbpq.rs` with the rest of its
 configuration.  The two repeat differently, which is the point:
 LinBPQ resolves each destination callsign to its own AXIP peer and
-so reaches both stations from one port, while ukza has a port per
+so reaches both stations from one port, while packetd has a port per
 neighbor and each repeats to the other.
 
-`tests/jnos2.rs` puts ukza against JNOS2 2.0q with VE4KLM's AX.25 2.2
+`tests/jnos2.rs` puts packetd against JNOS2 2.0q with VE4KLM's AX.25 2.2
 work of 2026, gated on `JNOS2_BIN` as LinBPQ's tests are on
 `LINBPQ_BIN`, and `tools/interop.sh` builds it when that is unset.
 The source is `/home/cross/reference/jnos2` (`jnos2-dev` holds only a
@@ -3374,19 +3374,19 @@ AX.25 case into the VARA one.
 
 What the tests found.  JNOS2 answers XID only on a link it already
 has, and places its own calls with SABM and no XID; to an XID from a
-station it has no link with it answers DM.  So ukza's call goes XID,
-DM, SABM, UA and runs at v2.0, and so does JNOS2's call to ukza, which
+station it has no link with it answers DM.  So packetd's call goes XID,
+DM, SABM, UA and runs at v2.0, and so does JNOS2's call to packetd, which
 sends no XID when called; v2.2 is never negotiated between them,
 though JNOS2 takes SABME.  Its PI 6 is `ax25 window`, 2048 octets of
 receive buffer, sent only in answer to an XID on a connected link, so
-ukza never hears it; `xid/tests.rs` holds that ukza would keep its
+packetd never hears it; `xid/tests.rs` holds that packetd would keep its
 own N1, the smaller, and on the air our I fields to JNOS2 are 256.
 Data crosses both ways in full I fields.  A NET/ROM circuit to
 JNOS2's node reaches its mailbox, which over NET/ROM greets at once
-where over AX.25 it waits to be spoken to, and one between two ukza,
+where over AX.25 it waits to be spoken to, and one between two packetd,
 each on a serial port of JNOS2's, crosses its node, which learns
 both from their NODES and says each to the other.  When both ends
-hung up at once, ukza dropped JNOS2's DISC in awaiting release; it
+hung up at once, packetd dropped JNOS2's DISC in awaiting release; it
 now answers it UA, as AX.25 2.2 has it (ukza-831.97, and
 ukza-831.104 for the model).
 
@@ -3614,7 +3614,7 @@ does not count it: it sets `SESSACTIVE` only on an I frame (L2Code.c,
 (lines 1283-1287), so a LinBPQ far end asked for the link again before
 it has had an I frame of ours keeps its numbers, and sends again what
 we had taken, which the session would hear twice.  An RR sent ahead
-of the SABM(E), which is how ukza told the far end it held the link
+of the SABM(E), which is how packetd told the far end it held the link
 until ukza-831.96.78, did not reach LinBPQ's rule, and reached no rule
 at all when it was lost.  So a link asked for again after an FRMR
 asks with SABM(E) only once the peer has acknowledged an I frame of
@@ -3662,7 +3662,7 @@ change from an earlier draft of this document, which had the session
 issue a read that the link thread held on a oneshot until data
 arrived.  Pushing is what `src/session.rs` does, and the reason is
 that a session lives in another process across a streaming interface
-(see usrv's `docs/design/session-interface.md`): a request per frame
+(see sessiond's `docs/design/session-interface.md`): a request per frame
 would cost a round trip per frame, and the link thread would still
 have to hold the pending read, so the oneshot bought nothing that the
 channel's capacity does not already provide.
@@ -4022,7 +4022,7 @@ The link state machine holds all of this behind `LinkContext::dama`,
 and `Link::handle` is the one gate.  The switch tells a port's other
 links when a master polls one of them (`Handle::polled`,
 `Control::Polled`), the master polling the station and not the link.
-Nothing ukza sends ever claims to be a master's, there being no DAMA
+Nothing packetd sends ever claims to be a master's, there being no DAMA
 master here.
 
 **Loop prevention**:
@@ -4114,9 +4114,9 @@ busy.
 
 ### Session Boundary
 
-Sessions live in another process: usrv, the session daemon, with
-its node shell, BBS and services.  The engine serves the session
-interface usrv's `docs/design/session-interface.md` specifies, over
+Sessions live in another process: ubbnode, with its node shell, BBS
+and services.  The engine serves the session
+interface sessiond's `docs/design/session-interface.md` specifies, over
 gRPC (`sessions`, tonic, on the process runtime): `Listen`,
 `CloseListener`, `Accept` and `Connect` for circuits; `SendMsg` and
 `RecvMsg` for datagrams; `Ports`,
@@ -4258,8 +4258,8 @@ publish through `subscribers`, without waiting, and describe a frame
 only when someone is watching.
 
 ```
-ukza ←gRPC (usession)→ usrv (node shell, BBS, services)
-     ←gRPC (usession)→ call (an operator dialling by hand)
+packetd ←gRPC (usession)→ ubbnode (node shell, BBS, services)
+        ←gRPC (usession)→ call (an operator dialling by hand)
 ```
 
 A listener belongs to the client connection that made it.  The
@@ -4301,7 +4301,7 @@ The pump is not the stream's: it runs until the request stream ends,
 however it ends, or the link lets go of it, so it cannot outlive both
 the client and the link, and what the client sent before it went,
 its Disconnect too, reaches the link (ukza-831.99).  A session gone
-from its link means what usrv's circuit_lifecycle.tla has
+from its link means what sessiond's circuit_lifecycle.tla has
 `SessionGone` mean: nothing more is delivered to it, but its link
 comes down only when its requests end as well.  Its reader going
 with the stream stops the delivery; the pump letting go of its
