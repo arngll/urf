@@ -247,10 +247,27 @@ frames but uncoded IL2P at 16000 loses 32 at 6 dB (20 in one case);
 0.02 gains 5409 and no family loses: at 1600 symbols a second uncoded
 IL2P +421, LDPC IL2P +240, K=7 IL2P +453, uncoded FX.25 +703, K=7 FX.25
 +822, at 16000 LDPC FX.25 +414, and no case more than 3 frames worse.
-O-QPSK's carrier loop runs at 0.02 (`Mode::carrier_bandwidth`), BPSK's
-and QPSK's at 0.04.  At 0.015 every 1600 family gains over 0.02, but at
-16000 uncoded IL2P loses 67 frames at 6 dB and the clean K=7 HDLC phase
-case 2, so both rates run at 0.02.
+O-QPSK's carrier loop runs at 0.02 (`Mode::carrier_bandwidth`).  At
+0.015 every 1600 family gains over 0.02, but at 16000 uncoded IL2P
+loses 67 frames at 6 dB and the clean K=7 HDLC phase case 2, so both
+rates run at 0.02.
+
+QPSK's loop, measured over the preamble as O-QPSK's is, runs at 0.02
+too (timberwolf-z1r.122).  Over seeds 1-40 of the 486 QPSK cases,
+against 0.04, retuning beyond 0.04 rad a symbol: 0.03 +1085 frames,
+0.02 +1801, 0.015 +1880, with 0.015 losing a frame on the clean cases
+and more than 0.02 at 6 dB; 0.02 retuning beyond the frequency it pulls
+in within 8 symbols, +1687.  Over seeds 1-200 that gains 8557 frames:
+at 16000 symbols a second K=7 FX.25 +2683, K=7 HDLC +2046, K=7 IL2P
++2293, nearly all at 0 dB; at 1600 uncoded FX.25 +478 and uncoded IL2P
++321, and +1402 at −6 dB.  LDPC HDLC at 1600 loses 35, the one family
+that loses; 6 dB loses 77 frames at 1600 and gains 65 at 16000, and no
+case loses more than 31 (K=7 HDLC at 16000 with the phase at 6 dB).
+Wrong frames are 22 against 23.  On KK4HEJ's QPSK 3600 tracks 0.02
+decodes 1437 frames against 0.04's 1431, and no track fewer; 0.015
+1443, 0.03 1432 with the 5 dB track 2 fewer.  BPSK's loop stays at
+0.04: on KK4HEJ's BPSK 1200 tracks, 850 frames, every narrower loop
+decodes fewer (0.03 848, 0.02 847, 0.015 841) and some track fewer.
 
 Where the preamble gave the frequency alone (HDLC's flags and K=7's
 0xdd fill under O-QPSK, below), the loop pulled each keying's phase in

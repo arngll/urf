@@ -54,8 +54,8 @@ impl Mode {
 
     fn carrier_bandwidth(self) -> f32 {
         match self {
-            Self::Bpsk | Self::Qpsk => CARRIER_BANDWIDTH,
-            Self::Oqpsk => OQPSK_CARRIER_BANDWIDTH,
+            Self::Bpsk => BPSK_CARRIER_BANDWIDTH,
+            Self::Qpsk | Self::Oqpsk => QPSK_CARRIER_BANDWIDTH,
         }
     }
 
@@ -121,9 +121,9 @@ const GARDNER_BANDWIDTH: f32 = 0.01;
 
 const DECISION_DIRECTED_BANDWIDTH: f32 = 0.01;
 
-const CARRIER_BANDWIDTH: f32 = 0.04;
+const BPSK_CARRIER_BANDWIDTH: f32 = 0.04;
 
-const OQPSK_CARRIER_BANDWIDTH: f32 = 0.02;
+const QPSK_CARRIER_BANDWIDTH: f32 = 0.02;
 
 /// The fewest samples a symbol at which Gardner's detector times BPSK,
 /// QPSK and O-QPSK: at 16000 symbols a second's 3 its midpoint is
