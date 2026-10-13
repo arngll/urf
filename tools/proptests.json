@@ -314,20 +314,20 @@
     "round_trip": "ubbnode chat::protocol::tests::properties::link_frame_round_trip",
     "never_panics": "ubbnode chat::protocol::tests::properties::link_arbitrary_input"
   },
-  "ubbnode/src/command/definitions.rs::Definitions": {
-    "decode_only": "command definitions are written by hand in KDL and nothing writes them",
-    "never_panics": "ubbnode command::definitions::properties::any_text_is_definitions_or_is_refused"
-  },
-  "ubbnode/src/command/definitions.rs::ValueType": {
-    "decode_only": "parse reads a value a caller typed; values are not written back as text",
-    "never_panics": "ubbnode command::definitions::properties::any_text_is_a_value_or_is_refused"
-  },
   "ubbnode/src/convers/protocol.rs::Change": {
     "not_a_codec": "read pairs two channels into a change; it reads no bytes"
   },
   "ubbnode/src/convers/protocol.rs::Host": {
     "round_trip": "ubbnode convers::protocol::tests::properties::host_round_trip",
     "never_panics": "ubbnode convers::protocol::tests::properties::host_arbitrary_input"
+  },
+  "ubbnode/src/definitions/mod.rs::Definitions": {
+    "decode_only": "command definitions are written by hand in KDL and nothing writes them",
+    "never_panics": "ubbnode definitions::properties::any_text_is_definitions_or_is_refused"
+  },
+  "ubbnode/src/definitions/mod.rs::ValueType": {
+    "decode_only": "parse reads a value a caller typed; values are not written back as text",
+    "never_panics": "ubbnode definitions::properties::any_text_is_a_value_or_is_refused"
   },
   "ubbnode/src/http/metrics.rs::Metrics": {
     "not_a_codec": "encode writes the Prometheus exposition for a scraper; nothing here reads it"
@@ -484,6 +484,22 @@
   "urf/src/config/mod.rs::Invocation": {
     "not_a_codec": "parse reads the command line a binary was started with, not bytes from a station or a client"
   },
+  "urf/src/config/mod.rs::TimeBand": {
+    "round_trip": "urf config::config_tests::properties::a_time_band_parses_back",
+    "never_panics": "urf config::config_tests::properties::any_text_is_a_time_band_or_is_refused"
+  },
+  "urf/src/config/services.rs::Name": {
+    "round_trip": "urf config::services::tests::properties::a_name_and_a_program_parse_back",
+    "never_panics": "urf config::services::tests::properties::any_text_is_a_name_and_a_program_or_is_refused"
+  },
+  "urf/src/config/services.rs::Program": {
+    "round_trip": "urf config::services::tests::properties::a_name_and_a_program_parse_back",
+    "never_panics": "urf config::services::tests::properties::any_text_is_a_name_and_a_program_or_is_refused"
+  },
+  "urf/src/config/tnc.rs::Address": {
+    "round_trip": "urf config::tnc::tests::properties::an_address_parses_back",
+    "never_panics": "urf config::tnc::tests::properties::any_text_is_an_address_or_is_refused"
+  },
   "urf/src/monitor.rs::Decoder": {
     "decode_only": "the monitor reads the frames the engine reports and writes none",
     "never_panics": "urf monitor::tests::properties::any_frames_are_decoded_or_passed_over"
@@ -508,22 +524,6 @@
   "urf/src/types/arngll/ham_addr.rs::HamAddr": {
     "round_trip": "urf types::arngll::ham_addr::tests::properties::a_callsign_reads_back_from_its_address",
     "never_panics": "urf types::arngll::ham_addr::tests::properties::any_bytes_or_text_are_an_address_or_are_refused"
-  },
-  "urf/src/types/config/mod.rs::TimeBand": {
-    "round_trip": "urf types::config::tests::properties::a_time_band_parses_back",
-    "never_panics": "urf types::config::tests::properties::any_text_is_a_time_band_or_is_refused"
-  },
-  "urf/src/types/config/services.rs::Name": {
-    "round_trip": "urf types::config::services::tests::properties::a_name_and_a_program_parse_back",
-    "never_panics": "urf types::config::services::tests::properties::any_text_is_a_name_and_a_program_or_is_refused"
-  },
-  "urf/src/types/config/services.rs::Program": {
-    "round_trip": "urf types::config::services::tests::properties::a_name_and_a_program_parse_back",
-    "never_panics": "urf types::config::services::tests::properties::any_text_is_a_name_and_a_program_or_is_refused"
-  },
-  "urf/src/types/config/tnc.rs::Address": {
-    "round_trip": "urf types::config::tnc::tests::properties::an_address_parses_back",
-    "never_panics": "urf types::config::tnc::tests::properties::any_text_is_an_address_or_is_refused"
   },
   "urf/src/types/message.rs::Destination": {
     "decode_only": "parse reads a destination as it is typed; a destination is written as its columns, not as one text",
