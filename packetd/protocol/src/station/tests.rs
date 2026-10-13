@@ -323,10 +323,7 @@ fn a_subfield_short_of_seven_bytes_is_too_short_and_a_blank_one_has_no_callsign(
         Err(DecodeError::TooShort)
     );
     let blank = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x60];
-    assert_eq!(
-        WireId::decode(blank),
-        Err(DecodeError::Callsign(callsign::Error::Empty))
-    );
+    assert_eq!(WireId::decode(blank), Err(DecodeError::EmptyCallsign));
 }
 
 #[test]

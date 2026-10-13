@@ -164,12 +164,10 @@ fn error_display_too_short() {
 
 #[test]
 fn error_display_address() {
-    let e = Error::Address(station::DecodeError::Callsign(
-        crate::callsign::Error::Empty,
-    ));
+    let e = Error::Address(station::DecodeError::EmptyCallsign);
     assert_eq!(
         e.to_string(),
-        "NET/ROM address error: invalid callsign in wire bytes: callsign must not be empty"
+        "NET/ROM address error: empty callsign in wire bytes"
     );
 }
 
@@ -182,9 +180,7 @@ fn error_display_unknown_opcode() {
 #[test]
 fn error_source_address_is_some() {
     use std::error::Error as StdError;
-    let e = Error::Address(station::DecodeError::Callsign(
-        crate::callsign::Error::Empty,
-    ));
+    let e = Error::Address(station::DecodeError::EmptyCallsign);
     assert!(e.source().is_some());
 }
 
@@ -248,12 +244,7 @@ fn node_address_empty_callsign() {
     // All spaces shifted: 0x40 = ' ' << 1.
     let bytes: [u8; 7] = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x60];
     let result = NodeAddress::parse(&bytes);
-    assert_eq!(
-        result,
-        Err(station::DecodeError::Callsign(
-            crate::callsign::Error::Empty
-        ))
-    );
+    assert_eq!(result, Err(station::DecodeError::EmptyCallsign));
 }
 
 // --- TransportHeader error paths ---
@@ -453,9 +444,7 @@ fn network_header_bad_origin_address() {
     let result = NetworkHeader::parse(&bytes);
     assert!(matches!(
         result,
-        Err(Error::Address(station::DecodeError::Callsign(
-            crate::callsign::Error::Empty
-        )))
+        Err(Error::Address(station::DecodeError::EmptyCallsign))
     ));
 }
 
@@ -473,9 +462,7 @@ fn network_header_bad_destination_address() {
     let result = NetworkHeader::parse(&bytes);
     assert!(matches!(
         result,
-        Err(Error::Address(station::DecodeError::Callsign(
-            crate::callsign::Error::Empty
-        )))
+        Err(Error::Address(station::DecodeError::EmptyCallsign))
     ));
 }
 
