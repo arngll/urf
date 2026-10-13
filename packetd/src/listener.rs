@@ -2,7 +2,7 @@
 
 //! Who answers an incoming call.
 //!
-//! ukza speaks the protocols; it does not decide what a connection
+//! packetd speaks the protocols; it does not decide what a connection
 //! means.  The session daemon says which callsigns it serves by
 //! registering listeners here, and a call to a callsign nobody is
 //! listening for is refused rather than answered by a node with
@@ -17,7 +17,7 @@
 //! until an `Accept` takes it, and an `Accept` that is given up on
 //! takes nothing: the call stays for the next.
 //!
-//! Design: usrv's `docs/sessiond/design/session-interface.md`, and
+//! Design: sessiond's `docs/sessiond/design/session-interface.md`, and
 //! [ax25-netrom-architecture](/docs/packetd/design/ax25-netrom-architecture.md).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -202,7 +202,7 @@ impl Incoming {
         }
     }
 
-    /// The port it arrived on.  Every call ukza takes came over a
+    /// The port it arrived on.  Every call packetd takes came over a
     /// link, so every one of them has one.
     pub(crate) fn arrived_on(&self) -> port::Id {
         match self {

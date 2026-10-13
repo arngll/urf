@@ -389,7 +389,7 @@ message Established {
   // The port it settled on, by name.  Unset on a circuit that is not
   // bound to one: a NET/ROM or ROSE circuit rides whatever link its
   // next hop is on today, and that is the engine's business, not
-  // usrv's.
+  // urf's.
   optional string port = 3;
   // The distant end.
   Address remote = 4;
