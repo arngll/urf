@@ -9,13 +9,14 @@
 
 use async_trait::async_trait;
 
-use super::stack::{CommandParser, HelpEntry};
-use crate::command::definitions::Binding;
-use crate::command::definitions::Command;
-use crate::command::definitions::Diagnostic;
-use crate::command::definitions::Invocation;
+use super::stack::CommandParser;
 use crate::command::eval::Commands;
 use crate::command::eval::Evaluated;
+use crate::definitions::Binding;
+use crate::definitions::Command;
+use crate::definitions::Diagnostic;
+use crate::definitions::HelpEntry;
+use crate::definitions::Invocation;
 use crate::session::State;
 
 /// Definitions and the command set their operations are bound to.

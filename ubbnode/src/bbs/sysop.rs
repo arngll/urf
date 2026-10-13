@@ -7,20 +7,20 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
-use crate::command::definitions::Binding;
+use crate::definitions::Binding;
 
-use crate::command::definitions::Diagnostic;
+use crate::definitions::Diagnostic;
 
-use crate::command::definitions::Invocation;
+use crate::definitions::Invocation;
 
-use crate::command::definitions::Value;
+use crate::definitions::Value;
 
-use crate::command::definitions::ValueType;
-use crate::command::eval::Bound;
 use crate::command::eval::Commands;
 use crate::command::eval::Evaluated;
-use crate::command::eval::Reads;
-use crate::command::eval::Signature;
+use crate::definitions::ValueType;
+use crate::definitions::bind::Bound;
+use crate::definitions::bind::Reads;
+use crate::definitions::bind::Signature;
 use crate::forward::service::Called;
 use crate::forward::service::ForwardHandle;
 use crate::forward::service::Queued;
@@ -210,7 +210,7 @@ impl Commands for BbsSysopCommands {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command::definitions::Definitions;
+    use crate::definitions::Definitions;
 
     #[test]
     fn the_definitions_are_held_to_the_command_set() {

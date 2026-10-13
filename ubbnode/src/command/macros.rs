@@ -10,12 +10,12 @@
 
 use std::collections::BTreeMap;
 
-use super::definitions::{
+use super::eval::Expansion;
+use crate::definitions::HelpEntry;
+use crate::definitions::read::{self, Defined, Form, Named};
+use crate::definitions::{
     Check, Command, Definitions, Diagnostic, Invocation, Param, Qual, ValueType, is_special_form,
 };
-use super::eval::Expansion;
-use super::read::{self, Defined, Form, Named};
-use crate::command::stack::HelpEntry;
 
 /// A defined macro: the command its call is resolved by, and its body.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,7 +68,7 @@ fn named(name: &str) -> Result<(String, usize), Error> {
     if is_special_form(&name.replace('*', "")) {
         return Err(Error(format!("{name} is a special form")));
     }
-    crate::command::definitions::truncated(name)
+    crate::definitions::truncated(name)
         .ok_or_else(|| Error(format!("{name} needs a * at its least truncation")))
 }
 
@@ -246,8 +246,8 @@ impl Macros {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command::definitions::Value;
-    use crate::command::read::Arg;
+    use crate::definitions::Value;
+    use crate::definitions::read::Arg;
     use urf::types::station;
 
     const OUTER: &str = r#"

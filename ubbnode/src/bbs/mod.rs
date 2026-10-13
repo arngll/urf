@@ -25,23 +25,23 @@ pub(crate) use controller::{Bbs, Composition, Holding, KillResult, Outgoing, Rea
 use std::sync::LazyLock;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::command::definitions::Binding;
+use crate::definitions::Binding;
 
-use crate::command::definitions::Definitions;
+use crate::definitions::Definitions;
 
-use crate::command::definitions::Diagnostic;
+use crate::definitions::Diagnostic;
 
-use crate::command::definitions::Invocation;
+use crate::definitions::Invocation;
 
-use crate::command::definitions::ValueType;
 use crate::command::definitions_parser::DefinitionsParser;
-use crate::command::eval::Bound;
-use crate::command::eval::Reads;
-use crate::command::eval::Signature;
 use crate::command::line::Aside;
 use crate::command::line::Collected;
 use crate::command::line::LineUi;
 use crate::command::stack::CommandStack;
+use crate::definitions::ValueType;
+use crate::definitions::bind::Bound;
+use crate::definitions::bind::Reads;
+use crate::definitions::bind::Signature;
 use crate::mail::fbb::sid;
 use crate::mail::fbb::sid::Offer;
 use crate::node::Response;

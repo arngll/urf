@@ -7,25 +7,25 @@
 //!
 //! Design: [command-definitions](/docs/sessiond/design/command-definitions.md)
 
-use crate::command::definitions::Binding;
+use crate::definitions::Binding;
 use jiff::Timestamp;
 use std::num::NonZeroU16;
 use std::sync::LazyLock;
 
 use super::connect::Target;
 use crate::command::EngineState;
-use crate::command::definitions::Diagnostic;
-use crate::command::definitions::Invocation;
-use crate::command::definitions::Value;
-use crate::command::definitions::ValueType;
-use crate::command::eval::Bound;
 use crate::command::eval::Commands;
 use crate::command::eval::Control;
 use crate::command::eval::Evaluated;
-use crate::command::eval::Reads;
-use crate::command::eval::Signature;
 use crate::command::format::ResponseFormat;
 use crate::commands;
+use crate::definitions::Diagnostic;
+use crate::definitions::Invocation;
+use crate::definitions::Value;
+use crate::definitions::ValueType;
+use crate::definitions::bind::Bound;
+use crate::definitions::bind::Reads;
+use crate::definitions::bind::Signature;
 use crate::session::IdleLimit;
 use crate::session::PortSet;
 use crate::session::State;
@@ -340,9 +340,9 @@ mod tests {
             .try_fold(PortSet::default(), |set, &n| set.with(port::Num::new(n).unwrap()))
             .unwrap()
     }
-    use crate::command::definitions::Definitions;
     use crate::command::definitions_parser::DefinitionsParser;
     use crate::command::stack::CommandStack;
+    use crate::definitions::Definitions;
     use crate::node::text_ui::Response;
     use crate::session::Proven;
     use urf::sessions::Origin;

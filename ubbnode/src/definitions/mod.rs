@@ -14,10 +14,12 @@ use std::fmt::Write as _;
 
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
-use super::read::{Defined, Named};
-use crate::command::stack::HelpEntry;
+use read::{Defined, Named};
 use urf::types::message;
 use urf::types::station;
+
+pub(crate) mod bind;
+pub(crate) mod read;
 
 /// The special forms: reserved words the reader evaluates by its own
 /// rules, which no definition and no macro may take as a name.
@@ -305,7 +307,7 @@ impl<C> Clone for Binding<C> {
     }
 }
 
-impl<C: super::eval::Bound> Binding<C> {
+impl<C: bind::Bound> Binding<C> {
     pub(crate) fn compiled_in(kdl: &str) -> Self {
         Definitions::parse(kdl)
             .expect("checked by their test")
@@ -910,7 +912,7 @@ impl Definitions {
         self.binds.as_deref()
     }
 
-    pub(crate) fn bound<C: super::eval::Bound>(self) -> Result<Binding<C>, BindingError> {
+    pub(crate) fn bound<C: bind::Bound>(self) -> Result<Binding<C>, BindingError> {
         match self.binds() {
             Some(set) if set == C::NAME => {}
             Some(set) => {
@@ -926,8 +928,8 @@ impl Definitions {
     /// names an operation the set has, every parameter and qualifier
     /// an operation reads is declared with that type and optionality,
     /// everything declared is read, and every operation is named.
-    pub(crate) fn aligned_with(&self, signatures: &[super::eval::Signature]) -> Result<(), String> {
-        use super::eval::Reads;
+    pub(crate) fn aligned_with(&self, signatures: &[bind::Signature]) -> Result<(), String> {
+        use bind::Reads;
         struct Declared {
             name: String,
             ty: ValueType,
@@ -1017,7 +1019,7 @@ impl Definitions {
     /// `line` against the commands, read for its literal values
     /// alone: a nested call needs the stack to be worth anything.
     pub(crate) fn resolve(&self, line: &str) -> Result<Invocation<'_>, Diagnostic> {
-        use super::read::{Arg, Form, read};
+        use read::{Arg, Form, read};
         let call = match read(line, self)? {
             Form::Call(call) => call,
             computed => {
@@ -1091,6 +1093,20 @@ impl Defined for Definitions {
             .map(|a| Named::Abbrev(a.to_owned()))
             .or_else(|| Self::command(self, word).cloned().map(Named::Command))
     }
+}
+
+/// A help entry contributed by a command parser.
+///
+/// Help is assembled dynamically from the stack: each parser contributes
+/// entries for the commands it handles, grouped by category.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HelpEntry {
+    /// The command keyword (e.g., `"NODES"`).
+    pub command: String,
+    /// Short description (e.g., `"NET/ROM routing table"`).
+    pub description: String,
+    /// Category for grouping (e.g., `"NET/ROM"`).
+    pub category: String,
 }
 
 #[cfg(test)]

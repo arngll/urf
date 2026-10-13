@@ -34,9 +34,9 @@ use urf::transport::Connector;
 const OWN: &str = include_str!("definitions/ui.kdl");
 
 /// The text UI's own definitions, parsed once for the binary.
-fn own_definitions() -> &'static crate::command::definitions::Definitions {
-    static PARSED: LazyLock<crate::command::definitions::Definitions> = LazyLock::new(|| {
-        crate::command::definitions::Definitions::parse(OWN)
+fn own_definitions() -> &'static crate::definitions::Definitions {
+    static PARSED: LazyLock<crate::definitions::Definitions> = LazyLock::new(|| {
+        crate::definitions::Definitions::parse(OWN)
             .expect("the text UI's definitions are checked by their test")
     });
     &PARSED
@@ -50,16 +50,14 @@ enum UiCommands {
     Password,
 }
 
-const COMMAND: &[crate::command::eval::Reads] = &[crate::command::eval::Reads::optional(
-    "command",
-    crate::command::definitions::ValueType::Word,
-)];
+const COMMAND: &[crate::definitions::bind::Reads] =
+    &[crate::definitions::bind::Reads::optional("command", crate::definitions::ValueType::Word)];
 
-impl crate::command::eval::Bound for UiCommands {
+impl crate::definitions::bind::Bound for UiCommands {
     const NAME: &'static str = "UiCommands";
 
-    fn signatures() -> &'static [crate::command::eval::Signature] {
-        use crate::command::eval::Signature;
+    fn signatures() -> &'static [crate::definitions::bind::Signature] {
+        use crate::definitions::bind::Signature;
         &[
             Signature { operation: "help", params: COMMAND, quals: &[] },
             Signature { operation: "names", params: COMMAND, quals: &[] },
@@ -69,13 +67,13 @@ impl crate::command::eval::Bound for UiCommands {
 
     fn bind(
         operation: &str,
-        bound: &crate::command::definitions::Invocation<'_>,
-    ) -> Result<Self, crate::command::definitions::Diagnostic> {
+        bound: &crate::definitions::Invocation<'_>,
+    ) -> Result<Self, crate::definitions::Diagnostic> {
         match operation {
             "help" => Ok(Self::Help(bound.word_opt("command")?)),
             "names" => Ok(Self::Names(bound.word_opt("command")?)),
             "password" => Ok(Self::Password),
-            other => Err(crate::command::definitions::Diagnostic::Unknown(other.to_owned())),
+            other => Err(crate::definitions::Diagnostic::Unknown(other.to_owned())),
         }
     }
 }
@@ -95,7 +93,7 @@ pub(crate) struct TextUi {
     auth: urf::auth::AuthService,
     sysop: super::sysop_commands::SysopHandles,
     stack: crate::command::stack::CommandStack,
-    own: crate::command::definitions::Definitions,
+    own: crate::definitions::Definitions,
     collect: Option<urf::identity::Token>,
     greeting: Option<String>,
     monitor: broadcast::Sender<MonitorFrame>,
@@ -162,7 +160,7 @@ impl TextUi {
         // (multi-step challenge/response flow).  HELP is handled
         // directly — it needs the full stack to collect help entries
         // from all active parsers.
-        use crate::command::eval::Bound;
+        use crate::definitions::bind::Bound;
         match self.own.resolve(trimmed) {
             Ok(bound) => match UiCommands::bind(&bound.verb.bind, &bound) {
                 Ok(UiCommands::Password) => return self.handle_password(session).await,
@@ -176,7 +174,7 @@ impl TextUi {
                     return vec![Response::Output(format!("{shown}\n"))];
                 }
             },
-            Err(crate::command::definitions::Diagnostic::Unknown(_)) => {}
+            Err(crate::definitions::Diagnostic::Unknown(_)) => {}
             Err(shown) => return vec![Response::Output(format!("{shown}\n"))],
         }
 

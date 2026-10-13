@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use crate::command::definitions::Diagnostic;
-use crate::command::definitions::Invocation;
-use crate::command::definitions::Value;
-use crate::command::definitions::ValueType;
-use crate::command::eval::Bound;
 use crate::command::eval::Commands;
 use crate::command::eval::Control;
 use crate::command::eval::Evaluated;
-use crate::command::eval::Reads;
-use crate::command::eval::Signature;
+use crate::definitions::Diagnostic;
+use crate::definitions::Invocation;
+use crate::definitions::Value;
+use crate::definitions::ValueType;
+use crate::definitions::bind::Bound;
+use crate::definitions::bind::Reads;
+use crate::definitions::bind::Signature;
 use crate::session::Proven;
 use crate::session::mode::Next;
 use async_trait::async_trait;
@@ -35,9 +35,9 @@ fn make_ui_with_auth() -> (TextUi, urf::auth::AuthService) {
     use super::super::node_commands::{NodeCommands, NodeHandles};
     use super::super::service_commands::{CmsCommands, WpCommands, WpHandles};
     use super::super::station_commands::{StationCommands, StationHandles};
-    use crate::command::definitions::Binding;
     use crate::command::definitions_parser::DefinitionsParser;
     use crate::command::stack::CommandStack;
+    use crate::definitions::Binding;
     let node = DefinitionsParser::<NodeCommands>::new(
         Binding::compiled_in(super::super::node_commands::DEFINITIONS),
         NodeHandles {
@@ -186,12 +186,10 @@ async fn help_returns_categorized_output() {
 #[tokio::test]
 async fn the_ui_defines_help_its_question_mark_and_password() {
     assert_eq!(
-        crate::command::definitions::Definitions::parse(OWN)
-            .unwrap()
-            .aligned_with(UiCommands::signatures()),
+        crate::definitions::Definitions::parse(OWN).unwrap().aligned_with(UiCommands::signatures()),
         Ok(())
     );
-    let own = crate::command::definitions::Definitions::parse(OWN).unwrap();
+    let own = crate::definitions::Definitions::parse(OWN).unwrap();
     let names: Vec<&str> = own.commands().iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["HELP", "?", "PASSWORD"]);
     let mut ui = make_ui();
@@ -592,8 +590,8 @@ impl Commands for ReplCommands {
 }
 
 fn repl_ui() -> TextUi {
-    use crate::command::definitions::Binding;
     use crate::command::definitions_parser::DefinitionsParser;
+    use crate::definitions::Binding;
     let mut ui = make_ui();
     let parser = DefinitionsParser::<ReplCommands>::new(Binding::compiled_in(REPL), ());
     ui.stack.push_front(Box::new(parser));

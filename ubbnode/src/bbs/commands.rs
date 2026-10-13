@@ -13,17 +13,17 @@ use std::sync::{Arc, Mutex};
 
 use super::controller::{Bbs, DeliverResult, HomeFrom, Placed, Read, Taken, UnkillResult};
 use super::format;
-use crate::command::definitions::DateSpec;
-use crate::command::definitions::Diagnostic;
-use crate::command::definitions::Invocation;
-use crate::command::definitions::Value;
-use crate::command::definitions::ValueType;
-use crate::command::eval::Bound;
 use crate::command::eval::Commands;
 use crate::command::eval::Control;
 use crate::command::eval::Evaluated;
-use crate::command::eval::Reads;
-use crate::command::eval::Signature;
+use crate::definitions::DateSpec;
+use crate::definitions::Diagnostic;
+use crate::definitions::Invocation;
+use crate::definitions::Value;
+use crate::definitions::ValueType;
+use crate::definitions::bind::Bound;
+use crate::definitions::bind::Reads;
+use crate::definitions::bind::Signature;
 use crate::session::State;
 use crate::session::mode::Next;
 use crate::session::mode::didadit::Transfer;
@@ -794,7 +794,7 @@ impl Commands for BbsCommands {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command::definitions::Definitions;
+    use crate::definitions::Definitions;
 
     const BBS: &str = include_str!("definitions/bbs.kdl");
 

@@ -5,18 +5,16 @@
 //! Defines the structured data types used for query results
 //! (e.g. [`MheardEntry`], [`StatsData`]).
 //!
-//! Reading (input boundary adapter) lives in [`read`];
+//! Reading (input boundary adapter) lives in [`read`](crate::definitions::read);
 //! formatting (output boundary adapter) lives in `crate::command::format`.
 //! This module owns the core data types that both sides share.
 
-pub(crate) mod definitions;
 pub(crate) mod definitions_parser;
 pub(crate) mod error;
 pub(crate) mod eval;
 pub mod format;
 pub(crate) mod line;
 pub(crate) mod macros;
-pub(crate) mod read;
 pub(crate) mod stack;
 
 use urf::types::netrom;

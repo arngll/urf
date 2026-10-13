@@ -9,19 +9,19 @@
 //! Design: [command-definitions](/docs/sessiond/design/command-definitions.md)
 
 use crate::command;
-use crate::command::definitions::Binding;
-use crate::command::definitions::Diagnostic;
-use crate::command::definitions::Invocation;
-use crate::command::definitions::Value;
-use crate::command::definitions::ValueType;
-use crate::command::eval::Bound;
 use crate::command::eval::Commands;
 use crate::command::eval::Control;
 use crate::command::eval::Evaluated;
-use crate::command::eval::Reads;
-use crate::command::eval::Signature;
 use crate::command::format::ResponseFormat;
 use crate::commands;
+use crate::definitions::Binding;
+use crate::definitions::Diagnostic;
+use crate::definitions::Invocation;
+use crate::definitions::Value;
+use crate::definitions::ValueType;
+use crate::definitions::bind::Bound;
+use crate::definitions::bind::Reads;
+use crate::definitions::bind::Signature;
 use crate::session::State;
 use crate::session::mode::Next;
 use async_trait::async_trait;
@@ -413,9 +413,9 @@ async fn status(handles: &AprsHandles) -> command::AprsData {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command::definitions::Definitions;
     use crate::command::definitions_parser::DefinitionsParser;
     use crate::command::stack::CommandStack;
+    use crate::definitions::Definitions;
     use crate::node::text_ui::Response;
     use crate::session::Proven;
 
@@ -483,7 +483,7 @@ mod tests {
 
     #[test]
     fn definitions_that_bind_another_set_are_refused() {
-        use crate::command::definitions::BindingError;
+        use crate::definitions::BindingError;
         let misbound = Definitions::parse(MAIL).unwrap().bound::<ChatCommands>().err();
         assert_eq!(
             misbound,

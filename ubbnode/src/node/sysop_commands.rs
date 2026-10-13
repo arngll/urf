@@ -14,22 +14,22 @@
 //! the old tree's success-printing stubs for those commands were left
 //! behind deliberately.
 
-use crate::command::definitions::Binding;
+use crate::definitions::Binding;
 use std::sync::LazyLock;
 
 use tokio::sync::broadcast;
 
-use crate::command::definitions::Diagnostic;
+use crate::definitions::Diagnostic;
 
-use crate::command::definitions::Invocation;
+use crate::definitions::Invocation;
 
-use crate::command::definitions::ValueType;
-use crate::command::eval::Bound;
 use crate::command::eval::Commands;
 use crate::command::eval::Evaluated;
-use crate::command::eval::Reads;
-use crate::command::eval::Signature;
 use crate::command::format::ResponseFormat;
+use crate::definitions::ValueType;
+use crate::definitions::bind::Bound;
+use crate::definitions::bind::Reads;
+use crate::definitions::bind::Signature;
 use crate::forward::service::ForwardHandle;
 use crate::session::State;
 use async_trait::async_trait;
@@ -172,9 +172,9 @@ impl Commands for SysopCommands {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command::definitions::Definitions;
     use crate::command::definitions_parser::DefinitionsParser;
     use crate::command::stack::CommandStack;
+    use crate::definitions::Definitions;
     use crate::node::text_ui::Response;
     use crate::session::Proven;
     use urf::types::station;

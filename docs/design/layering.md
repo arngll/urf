@@ -315,7 +315,16 @@ and the steps above left pieces behind.  Each is a step here:
     as `urf::backoff` did; `urf::retry::doubling` makes it, so the
     policy has one copy.
 
-Steps 10 to 28 are done (2026-10-13).
+29. **ubbnode's chat engine reads its users' commands from a level
+    below it** (urf-knn.16).  The command language's definitions,
+    its reader and what a set of operations binds (`Bound`,
+    `Signature`, `Reads`) move from `command` to `definitions`, at
+    the bottom level beside `types`, which the chat engine and
+    `command` both use; what evaluates a command against a session
+    (`eval`'s `Control`, `Evaluated`, `Commands`, the stack, macros)
+    stays in `command`.
+
+Steps 10 to 29 are done (2026-10-13).
 
 ## Where things went
 

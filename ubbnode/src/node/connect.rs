@@ -5,7 +5,7 @@
 //! digipeaters after VIA, is an AX.25 link; ten digits, with a
 //! callsign after them or not, is a ROSE circuit.
 
-use crate::command::definitions::Diagnostic;
+use crate::definitions::Diagnostic;
 use urf::types::port;
 use urf::types::rose;
 use urf::types::station;

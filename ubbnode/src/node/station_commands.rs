@@ -11,23 +11,23 @@
 //! Design: [session-interface](/docs/sessiond/design/session-interface.md),
 //! [command-definitions](/docs/sessiond/design/command-definitions.md)
 
-use crate::command::definitions::Binding;
+use crate::definitions::Binding;
 use async_trait::async_trait;
 use std::fmt::Write as _;
 use std::sync::Arc;
 use std::sync::LazyLock;
 
 use crate::command;
-use crate::command::definitions::Diagnostic;
-use crate::command::definitions::Invocation;
-use crate::command::definitions::ValueType;
-use crate::command::eval::Bound;
 use crate::command::eval::Commands;
 use crate::command::eval::Evaluated;
-use crate::command::eval::Reads;
-use crate::command::eval::Signature;
 use crate::command::format::ResponseFormat;
 use crate::commands;
+use crate::definitions::Diagnostic;
+use crate::definitions::Invocation;
+use crate::definitions::ValueType;
+use crate::definitions::bind::Bound;
+use crate::definitions::bind::Reads;
+use crate::definitions::bind::Signature;
 use crate::session::State;
 use urf::transport::Connector;
 use urf::transport::EngineError;
@@ -229,9 +229,9 @@ impl Commands for StationCommands {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command::definitions::Definitions;
     use crate::command::definitions_parser::DefinitionsParser;
     use crate::command::stack::CommandStack;
+    use crate::definitions::Definitions;
     use crate::node::text_ui::Response;
     use crate::session::Proven;
     use bytes::Bytes;

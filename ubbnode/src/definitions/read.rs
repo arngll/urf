@@ -16,7 +16,7 @@ use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::{any, none_of, one_of, take_while};
 
-use super::definitions::{Check, Command, Diagnostic, Param, Value, ValueType};
+use super::{Check, Command, Diagnostic, Param, Value, ValueType};
 
 /// Where a word is looked up: one definitions file, or every one on
 /// a stack.  A word is a command, by its truncation rule, or an
@@ -587,8 +587,8 @@ fn shown(piece: &Piece) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command::definitions::DateSpec;
-    use crate::command::definitions::Definitions;
+    use crate::definitions::DateSpec;
+    use crate::definitions::Definitions;
     use urf::types::station;
 
     const COMMANDS: &str = r#"

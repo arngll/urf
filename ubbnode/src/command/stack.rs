@@ -12,11 +12,6 @@
 use async_trait::async_trait;
 
 use super::line::Response;
-use crate::command::definitions::Command;
-use crate::command::definitions::Diagnostic;
-use crate::command::definitions::Invocation;
-use crate::command::definitions::Value;
-use crate::command::definitions::ValueType;
 use crate::command::eval::BoxFuture;
 use crate::command::eval::Control;
 use crate::command::eval::Evaluated;
@@ -26,12 +21,18 @@ use crate::command::macros::Definition;
 use crate::command::macros::Macro;
 use crate::command::macros::Macros;
 use crate::command::macros::Step;
-use crate::command::read;
-use crate::command::read::Arg;
-use crate::command::read::Call;
-use crate::command::read::Defined;
-use crate::command::read::Form;
-use crate::command::read::Named;
+use crate::definitions::Command;
+use crate::definitions::Diagnostic;
+use crate::definitions::HelpEntry;
+use crate::definitions::Invocation;
+use crate::definitions::Value;
+use crate::definitions::ValueType;
+use crate::definitions::read;
+use crate::definitions::read::Arg;
+use crate::definitions::read::Call;
+use crate::definitions::read::Defined;
+use crate::definitions::read::Form;
+use crate::definitions::read::Named;
 use crate::session;
 
 /// A command parser that can attempt to handle a line of input.
@@ -68,20 +69,6 @@ pub(crate) trait CommandParser: Send {
         let _ = (bound, state);
         None
     }
-}
-
-/// A help entry contributed by a command parser.
-///
-/// Help is assembled dynamically from the stack: each parser contributes
-/// entries for the commands it handles, grouped by category.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct HelpEntry {
-    /// The command keyword (e.g., `"NODES"`).
-    pub command: String,
-    /// Short description (e.g., `"NET/ROM routing table"`).
-    pub description: String,
-    /// Category for grouping (e.g., `"NET/ROM"`).
-    pub category: String,
 }
 
 /// A composed command parser built from a stack of sub-parsers.
@@ -545,14 +532,14 @@ fn format_category(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command::eval::Bound;
     use crate::command::eval::Commands;
-    use crate::command::eval::Reads;
-    use crate::command::eval::Signature;
+    use crate::definitions::bind::Bound;
+    use crate::definitions::bind::Reads;
+    use crate::definitions::bind::Signature;
     use urf::types::station;
 
     use super::super::definitions_parser::DefinitionsParser;
-    use crate::command::definitions::Definitions;
+    use crate::definitions::Definitions;
 
     /// The information commands the stack tests define.
     #[derive(Debug, Clone, PartialEq, Eq)]
