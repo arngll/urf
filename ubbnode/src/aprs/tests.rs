@@ -10,6 +10,14 @@ fn record() -> aprs_api::StationRecord {
     aprs_api::StationRecord { id: "W1AW-9".into(), ..Default::default() }
 }
 
+fn unreadable() -> aprs_api::StationRecord {
+    aprs_api::StationRecord {
+        id: "N0BAD".into(),
+        symbol: Some(aprs_api::Symbol { table: 256, code: u32::from(b'#') }),
+        ..Default::default()
+    }
+}
+
 fn station() -> Station {
     Station::new("W1AW-9", 0)
 }
@@ -22,14 +30,18 @@ impl Aprs for Daemon {
         &self,
         _: Request<aprs_api::StationsRequest>,
     ) -> Result<Response<aprs_api::StationsReply>, Status> {
-        Ok(Response::new(aprs_api::StationsReply { stations: vec![record()] }))
+        Ok(Response::new(aprs_api::StationsReply { stations: vec![unreadable(), record()] }))
     }
 
     async fn station(
         &self,
         request: Request<aprs_api::StationRequest>,
     ) -> Result<Response<aprs_api::StationReply>, Status> {
-        let station = (request.into_inner().call == "W1AW-9").then(record);
+        let station = match request.into_inner().call.as_str() {
+            "W1AW-9" => Some(record()),
+            "N0BAD" => Some(unreadable()),
+            _ => None,
+        };
         Ok(Response::new(aprs_api::StationReply { station }))
     }
 
@@ -79,6 +91,13 @@ async fn the_client_asks_the_daemon_each_question() {
     assert_eq!(client.send_message("N7LEM".into(), "hi".into()).await, Ok("N7LEM hi".into()));
     assert_eq!(client.kill_object("LEMFEST").await, Ok(true));
     assert_eq!(client.kill_object("NOSUCH").await, Ok(false));
+}
+
+#[tokio::test]
+async fn the_client_drops_a_station_it_cannot_read() {
+    let client = serve().await;
+    assert_eq!(client.stations().await, Ok(vec![station()]));
+    assert_eq!(client.station("N0BAD").await, Ok(None));
 }
 
 #[tokio::test]
