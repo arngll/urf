@@ -26,7 +26,7 @@ impl Frame {
             src: *frame.src_id(),
             dst: *frame.dst_id(),
             via: frame.path().hops().collect(),
-            control: *frame.control(),
+            control: frame.control(),
             pid: frame.pid().map(ax25::Pid::to_byte),
             info: frame.info().to_vec(),
         })

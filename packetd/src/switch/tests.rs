@@ -1007,7 +1007,7 @@ fn a_caller_asking_for_v22_of_a_v20_only_station_is_refused_before_anyone_is_off
     let reply = Frame::parse(&raw).expect("valid AX.25 frame");
     assert_eq!(
         reply.control(),
-        &ControlField::U {
+        ControlField::U {
             kind: UnnumberedKind::Dm,
             poll_final: protocol::ax25::frame::PollFinal::Final(Final::Final),
         }

@@ -21,6 +21,9 @@
     "round_trip": "protocol ax25::frame::tests::properties::a_frame_read_to_its_addresses_encodes_as_it_came",
     "never_panics": "protocol ax25::frame::tests::properties::any_bytes_parse_or_are_refused"
   },
+  "packetd/protocol/src/ax25/frame.rs::Body": {
+    "covered_by": "packetd/protocol/src/ax25/frame.rs::Frame"
+  },
   "packetd/protocol/src/ax25/frame.rs::ControlField": {
     "covered_by": "packetd/protocol/src/ax25/frame.rs::Frame"
   },

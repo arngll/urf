@@ -18,6 +18,7 @@ use bytes::Bytes;
 use winnow::combinator::peek;
 use winnow::error::{FromExternalError, ParserError};
 use winnow::prelude::*;
+use winnow::stream::Stream;
 use winnow::{binary, token};
 
 use super::n_n;
@@ -818,12 +819,107 @@ impl Path {
 pub struct Frame {
     /// The address field.
     pub(crate) path: Path,
-    /// Control field (I, S, or U).
-    pub(crate) control: ControlField,
-    /// Protocol identifier (present for I and UI frames).
-    pub(crate) pid: Option<Pid>,
-    /// Information field (may be empty).
-    pub(crate) info: Bytes,
+    pub(crate) body: Body,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Body {
+    I {
+        ns: Seq,
+        nr: Seq,
+        poll: Poll,
+        pid: Pid,
+        info: Bytes,
+    },
+    S {
+        kind: SupervisoryKind,
+        nr: Seq,
+        poll_final: PollFinal,
+        info: Bytes,
+    },
+    U {
+        kind: UnnumberedKind,
+        poll_final: PollFinal,
+        pid: Option<Pid>,
+        info: Bytes,
+    },
+}
+
+impl Body {
+    fn read(control: ControlField, input: &mut Input<'_>) -> Result<Self, Error> {
+        Ok(match control {
+            ControlField::I { ns, nr, poll } => Self::I {
+                ns,
+                nr,
+                poll,
+                pid: Pid::from_byte(binary::u8::<_, Error>.parse_next(input)?),
+                info: rest(input),
+            },
+            ControlField::S {
+                kind,
+                nr,
+                poll_final,
+            } => Self::S {
+                kind,
+                nr,
+                poll_final,
+                info: rest(input),
+            },
+            ControlField::U { kind, poll_final } => Self::U {
+                kind,
+                poll_final,
+                pid: if kind == UnnumberedKind::Ui {
+                    input.next_token().map(Pid::from_byte)
+                } else {
+                    None
+                },
+                info: rest(input),
+            },
+        })
+    }
+
+    fn control(&self) -> ControlField {
+        match *self {
+            Self::I { ns, nr, poll, .. } => ControlField::I { ns, nr, poll },
+            Self::S {
+                kind,
+                nr,
+                poll_final,
+                ..
+            } => ControlField::S {
+                kind,
+                nr,
+                poll_final,
+            },
+            Self::U {
+                kind, poll_final, ..
+            } => ControlField::U { kind, poll_final },
+        }
+    }
+
+    fn pid(&self) -> Option<Pid> {
+        match *self {
+            Self::I { pid, .. } => Some(pid),
+            Self::U { pid, .. } => pid,
+            Self::S { .. } => None,
+        }
+    }
+
+    fn info(&self) -> &Bytes {
+        match self {
+            Self::I { info, .. } | Self::S { info, .. } | Self::U { info, .. } => info,
+        }
+    }
+
+    fn info_mut(&mut self) -> &mut Bytes {
+        match self {
+            Self::I { info, .. } | Self::S { info, .. } | Self::U { info, .. } => info,
+        }
+    }
+}
+
+fn rest(input: &mut Input<'_>) -> Bytes {
+    Bytes::copy_from_slice(input.finish())
 }
 
 impl Frame {
@@ -857,11 +953,11 @@ impl Frame {
     /// Encode the frame back to bytes.
     pub fn encode(&self) -> Bytes {
         let mut out = self.path.encode();
-        out.extend_from_slice(self.control.encode().as_bytes());
-        if let Some(pid) = self.pid {
+        out.extend_from_slice(self.control().encode().as_bytes());
+        if let Some(pid) = self.pid() {
             out.push(pid.to_byte());
         }
-        out.extend_from_slice(&self.info);
+        out.extend_from_slice(self.info());
 
         out.into()
     }
@@ -884,7 +980,7 @@ impl Frame {
         if self.command_response() != CommandResponse::Command {
             return false;
         }
-        match self.control {
+        match self.control() {
             ControlField::I { poll, .. } => poll == Poll::Poll,
             ControlField::S { poll_final, .. } | ControlField::U { poll_final, .. } => {
                 poll_final == PollFinal::Poll(Poll::Poll)
@@ -904,12 +1000,12 @@ impl Frame {
     pub fn command_u(dst: station::Id, src: station::Id, kind: UnnumberedKind, poll: Poll) -> Self {
         Self {
             path: Path::command(dst, src),
-            control: ControlField::U {
+            body: Body::U {
                 kind,
                 poll_final: PollFinal::Poll(poll),
+                pid: None,
+                info: Bytes::new(),
             },
-            pid: None,
-            info: Bytes::new(),
         }
     }
 
@@ -922,18 +1018,18 @@ impl Frame {
     ) -> Self {
         Self {
             path: Path::response(dst, src),
-            control: ControlField::U {
+            body: Body::U {
                 kind,
                 poll_final: PollFinal::Final(final_bit),
+                pid: None,
+                info: Bytes::new(),
             },
-            pid: None,
-            info: Bytes::new(),
         }
     }
 
     /// The P/F bit from the control field.
     pub fn poll_final(&self) -> bool {
-        match self.control {
+        match self.control() {
             ControlField::I { poll, .. } => poll.is_set(),
             ControlField::S { poll_final, .. } | ControlField::U { poll_final, .. } => {
                 poll_final.is_set()
@@ -954,9 +1050,13 @@ impl Frame {
         debug_assert_eq!(ns.modulus(), nr.modulus());
         Self {
             path: Path::command(dst, src),
-            control: ControlField::I { ns, nr, poll },
-            pid: Some(pid),
-            info,
+            body: Body::I {
+                ns,
+                nr,
+                poll,
+                pid,
+                info,
+            },
         }
     }
 
@@ -970,13 +1070,12 @@ impl Frame {
     ) -> Self {
         Self {
             path: Path::response(dst, src),
-            control: ControlField::S {
+            body: Body::S {
                 kind,
                 nr,
                 poll_final: PollFinal::Final(final_bit),
+                info: Bytes::new(),
             },
-            pid: None,
-            info: Bytes::new(),
         }
     }
 
@@ -990,13 +1089,12 @@ impl Frame {
     ) -> Self {
         Self {
             path: Path::command(dst, src),
-            control: ControlField::S {
+            body: Body::S {
                 kind,
                 nr,
                 poll_final: PollFinal::Poll(poll),
+                info: Bytes::new(),
             },
-            pid: None,
-            info: Bytes::new(),
         }
     }
 
@@ -1011,18 +1109,24 @@ impl Frame {
     }
 
     /// The control field.
-    pub fn control(&self) -> &ControlField {
-        &self.control
+    pub fn control(&self) -> ControlField {
+        self.body.control()
     }
 
     /// The PID, on an I or UI frame.
     pub fn pid(&self) -> Option<Pid> {
-        self.pid
+        self.body.pid()
     }
 
     /// The information field payload.
     pub fn info(&self) -> &Bytes {
-        &self.info
+        self.body.info()
+    }
+
+    #[must_use]
+    pub(crate) fn with_info(mut self, info: Bytes) -> Self {
+        *self.body.info_mut() = info;
+        self
     }
 
     /// A UI frame: `info` under `pid`, from `src` to `dst` by way of
@@ -1034,11 +1138,16 @@ impl Frame {
         pid: Pid,
         info: &[u8],
     ) -> Self {
-        let mut frame =
-            Self::command_u(dst, src, UnnumberedKind::Ui, Poll::NoPoll).with_digipeaters(via);
-        frame.pid = Some(pid);
-        frame.info = Bytes::copy_from_slice(info);
-        frame
+        Self {
+            path: Path::command(dst, src),
+            body: Body::U {
+                kind: UnnumberedKind::Ui,
+                poll_final: PollFinal::Poll(Poll::NoPoll),
+                pid: Some(pid),
+                info: Bytes::copy_from_slice(info),
+            },
+        }
+        .with_digipeaters(via)
     }
 
     /// The digipeaters, in order.
@@ -1100,27 +1209,9 @@ fn control(
 
 /// What follows the addresses: the control field, the PID an I or UI
 /// frame carries, and the information.
-fn body(
-    input: &mut Input<'_>,
-    cr: CommandResponse,
-    modulus: Modulus,
-) -> Result<(ControlField, Option<Pid>, Bytes), Error> {
+fn body(input: &mut Input<'_>, cr: CommandResponse, modulus: Modulus) -> Result<Body, Error> {
     let control = control(input, cr, modulus)?;
-    let has_pid = matches!(
-        control,
-        ControlField::I { .. }
-            | ControlField::U {
-                kind: UnnumberedKind::Ui,
-                ..
-            }
-    );
-    let pid = if has_pid && !input.is_empty() {
-        Some(Pid::from_byte(binary::u8::<_, Error>.parse_next(input)?))
-    } else {
-        None
-    };
-    let info = Bytes::copy_from_slice(token::rest::<_, Error>.parse_next(input)?);
-    Ok((control, pid, info))
+    Body::read(control, input)
 }
 
 /// An AX.25 frame parsed to its addresses, the rest held as it came.
@@ -1252,12 +1343,12 @@ impl Addressed {
         let poll_bit = control & !U_TYPE_MASK != 0;
         Some(Frame {
             path: self.path.clone(),
-            control: ControlField::U {
+            body: Body::U {
                 kind: UnnumberedKind::Ui,
                 poll_final: PollFinal::from_bit(poll_bit, self.command_response()),
+                pid: self.rest.get(1).copied().map(Pid::from_byte),
+                info: self.rest.slice(self.rest.len().min(2)..),
             },
-            pid: self.rest.get(1).copied().map(Pid::from_byte),
-            info: self.rest.slice(self.rest.len().min(2)..),
         })
     }
 
@@ -1272,12 +1363,10 @@ impl Addressed {
     /// Read the rest under the link's modulus, giving the whole frame.
     pub fn into_frame(self, modulus: Modulus) -> Result<Frame, Error> {
         let cr = self.command_response();
-        let (control, pid, info) = body(&mut Input::new(&self.rest), cr, modulus)?;
+        let body = body(&mut Input::new(&self.rest), cr, modulus)?;
         Ok(Frame {
             path: self.path,
-            control,
-            pid,
-            info,
+            body,
         })
     }
 }

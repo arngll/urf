@@ -272,8 +272,8 @@ fn retransmit_from_re_queues_to_outbox() {
     let frames = tw.take_frames();
     assert_eq!(frames.len(), 2);
     // Both are I-frames.
-    assert!(matches!(frames[0].control, ControlField::I { .. }));
-    assert!(matches!(frames[1].control, ControlField::I { .. }));
+    assert!(matches!(frames[0].control(), ControlField::I { .. }));
+    assert!(matches!(frames[1].control(), ControlField::I { .. }));
 }
 
 #[test]
@@ -308,7 +308,7 @@ fn a_frame_sent_again_keeps_the_pid_it_was_sent_with() {
     assert_eq!(
         frames
             .iter()
-            .map(|f| (f.pid, f.info.clone()))
+            .map(|f| (f.pid(), f.info().clone()))
             .collect::<std::vec::Vec<_>>(),
         std::vec![
             (Some(Pid::NetRom), Bytes::from_static(b"circuit")),
@@ -320,8 +320,8 @@ fn a_frame_sent_again_keeps_the_pid_it_was_sent_with() {
     tw.retransmit_one(local(), remote(), seq(0), seq(0));
     let frames = tw.take_frames();
     assert_eq!(frames.len(), 1);
-    assert_eq!(frames[0].pid, Some(Pid::NetRom));
-    assert_eq!(frames[0].info, Bytes::from_static(b"circuit"));
+    assert_eq!(frames[0].pid(), Some(Pid::NetRom));
+    assert_eq!(*frames[0].info(), Bytes::from_static(b"circuit"));
 }
 
 #[test]

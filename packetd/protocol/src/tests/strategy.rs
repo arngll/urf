@@ -9,8 +9,8 @@ use proptest::prelude::*;
 
 use crate::arngll::beacon::{Beacon, Caps, MAX_PROTOCOL, MacCommand, Nonce, Param, SignalReport};
 use crate::ax25::frame::{
-    CommandResponse, ControlField, Frame, Modulus, Path, Pid, Poll, PollFinal, SupervisoryKind,
-    UnnumberedKind,
+    Body, CommandResponse, ControlField, Frame, Modulus, Path, Pid, Poll, PollFinal,
+    SupervisoryKind, UnnumberedKind,
 };
 use crate::ax25::xid::{Classes, HdlcOptions, XidParams};
 use crate::callsign::Callsign;
@@ -124,9 +124,9 @@ fn control(modulus: Modulus, cr: CommandResponse) -> impl Strategy<Value = Contr
     ]
 }
 
-/// A frame at `modulus` as the parser gives one back: an I or UI
-/// frame has a PID exactly when anything follows its control field,
-/// and no other frame has one.
+/// A frame at `modulus` as the parser gives one back: an I frame has
+/// a PID, a UI frame has one exactly when anything follows its control
+/// field, and no other frame has one.
 pub(crate) fn frame(modulus: Modulus) -> impl Strategy<Value = Frame> {
     path().prop_flat_map(move |path| {
         let cr = path.command_response();
@@ -138,25 +138,43 @@ pub(crate) fn frame(modulus: Modulus) -> impl Strategy<Value = Frame> {
             any::<bool>(),
         )
             .prop_map(|(path, control, pid, info, bare)| {
-                let has_pid = matches!(
-                    control,
-                    ControlField::I { .. }
-                        | ControlField::U {
-                            kind: UnnumberedKind::Ui,
-                            ..
-                        }
-                );
-                let (pid, info) = match (has_pid, bare) {
-                    (true, true) => (None, Vec::new()),
-                    (true, false) => (Some(Pid::from_byte(pid)), info),
-                    (false, _) => (None, info),
+                let pid = Pid::from_byte(pid);
+                let info = Bytes::from(info);
+                let body = match control {
+                    ControlField::I { ns, nr, poll } => Body::I {
+                        ns,
+                        nr,
+                        poll,
+                        pid,
+                        info,
+                    },
+                    ControlField::S {
+                        kind,
+                        nr,
+                        poll_final,
+                    } => Body::S {
+                        kind,
+                        nr,
+                        poll_final,
+                        info,
+                    },
+                    ControlField::U {
+                        kind: UnnumberedKind::Ui,
+                        poll_final,
+                    } => Body::U {
+                        kind: UnnumberedKind::Ui,
+                        poll_final,
+                        pid: (!bare).then_some(pid),
+                        info: if bare { Bytes::new() } else { info },
+                    },
+                    ControlField::U { kind, poll_final } => Body::U {
+                        kind,
+                        poll_final,
+                        pid: None,
+                        info,
+                    },
                 };
-                Frame {
-                    path,
-                    control,
-                    pid,
-                    info: Bytes::from(info),
-                }
+                Frame { path, body }
             })
     })
 }

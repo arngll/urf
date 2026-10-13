@@ -1153,14 +1153,13 @@ pub(crate) struct IFrame {
 }
 
 impl IFrame {
-    pub(crate) fn new(frame: &Frame, ns: Seq, nr: Seq) -> Self {
+    pub(crate) fn new(ns: Seq, nr: Seq, polled: bool, pid: super::Pid, info: Bytes) -> Self {
         Self {
             ns,
             nr,
-            polled: frame.is_poll(),
-            // I-frames always have a PID; default to NoLayer3 defensively.
-            pid: frame.pid.unwrap_or(super::Pid::NoLayer3),
-            info: frame.info.clone(),
+            polled,
+            pid,
+            info,
         }
     }
 }
@@ -2003,7 +2002,7 @@ impl Connected {
         ctx: &mut LinkContext,
         frame: &Frame,
     ) -> (Connected, WindowEffects) {
-        let modulus = match frame.control {
+        let modulus = match frame.control() {
             ControlField::U {
                 kind: UnnumberedKind::Sabme,
                 ..
@@ -2035,7 +2034,7 @@ impl Connected {
     pub(crate) fn on_xid_command(&mut self, ctx: &mut LinkContext, frame: &Frame) -> WindowEffects {
         let modulus = ctx.params.modulus();
         let our_xid = super::xid::XidParams::from_params(&ctx.params);
-        let peer = super::xid::XidParams::parse(&frame.info).ok();
+        let peer = super::xid::XidParams::parse(frame.info()).ok();
         let agreed = peer
             .as_ref()
             .map(|peer| our_xid.negotiate(peer))
@@ -2061,8 +2060,9 @@ impl Connected {
         if self.windows.untouched() {
             self.apply_negotiated_params(ctx);
         }
-        let mut answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame);
-        answer.info = Bytes::from(super::xid::XidParams::from_params(&ctx.params).encode_answer());
+        let answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame).with_info(Bytes::from(
+            super::xid::XidParams::from_params(&ctx.params).encode_answer(),
+        ));
         self.windows.tx.push(answer);
         WindowEffects {
             indications: peer.as_ref().map_or_else(Vec::new, doubted),
@@ -2675,7 +2675,7 @@ impl Disconnected {
     ) -> (XidAnswered, Effects) {
         ctx.start_over(ctx.configured.modulus());
         let ours = super::xid::XidParams::capabilities(&ctx.params, ctx.version.speaks_v22());
-        let peer = super::xid::XidParams::parse(&frame.info).ok();
+        let peer = super::xid::XidParams::parse(frame.info()).ok();
         let said = match &peer {
             Some(peer) => {
                 ctx.settle(ours.negotiate(peer));
@@ -2687,8 +2687,8 @@ impl Disconnected {
                 ..ours
             },
         };
-        let mut answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame);
-        answer.info = Bytes::from(said.encode_answer());
+        let answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame)
+            .with_info(Bytes::from(said.encode_answer()));
         (
             XidAnswered,
             Effects {
@@ -2727,7 +2727,7 @@ impl Disconnected {
         let effects = Effects {
             transmit,
             indications: vec![Indication::UnitData {
-                data: frame.info.clone(),
+                data: frame.info().clone(),
             }],
             ..Effects::EMPTY
         };
@@ -2924,16 +2924,13 @@ fn asked_again(
 /// The XID command that opens a negotiated call: what this station can
 /// do, rather than what any link is running.
 fn ask_xid(ctx: &LinkContext, order: Order) -> Effects {
-    let mut frame = command_u(ctx, UnnumberedKind::Xid);
-    frame.info = Bytes::from(super::xid::XidParams::command(
-        &ctx.params,
-        ctx.version.speaks_v22(),
-        order,
+    let frame = command_u(ctx, UnnumberedKind::Xid).with_info(Bytes::from(
+        super::xid::XidParams::command(&ctx.params, ctx.version.speaks_v22(), order),
     ));
     // Timed by its own size rather than by a longest frame's: the
     // answer is an XID too, and what the link allows a peer for
     // answering is its response delay.
-    let octets = U_FRAME_OCTETS + u32::try_from(frame.info.len()).unwrap_or(u32::MAX);
+    let octets = U_FRAME_OCTETS + u32::try_from(frame.info().len()).unwrap_or(u32::MAX);
     let wait = ctx.timing.t1_for(octets, ctx.params.resp_delay);
     Effects {
         transmit: vec![frame],
@@ -2972,7 +2969,7 @@ impl XidSent {
         frame: &Frame,
     ) -> ConnectRequestResult {
         let ours = super::xid::XidParams::capabilities(&ctx.params, ctx.version.speaks_v22());
-        let Ok(peer) = super::xid::XidParams::parse(&frame.info) else {
+        let Ok(peer) = super::xid::XidParams::parse(frame.info()) else {
             // An answer we cannot read settles nothing, and 6.3.2's
             // default set is what a station uses when it does not.
             return no_negotiation(ctx);
@@ -3046,15 +3043,15 @@ impl XidSent {
     /// give; ours is still out, and its response is what settles this.
     pub(crate) fn on_xid_command(&self, ctx: &LinkContext, frame: &Frame) -> Effects {
         let ours = super::xid::XidParams::capabilities(&ctx.params, ctx.version.speaks_v22());
-        let said = match super::xid::XidParams::parse(&frame.info) {
+        let said = match super::xid::XidParams::parse(frame.info()) {
             Ok(peer) => super::xid::XidParams::from_params(&ours.negotiate(&peer)),
             Err(_) => super::xid::XidParams {
                 can_compress: false,
                 ..ours
             },
         };
-        let mut answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame);
-        answer.info = Bytes::from(said.encode_answer());
+        let answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame)
+            .with_info(Bytes::from(said.encode_answer()));
         Effects {
             transmit: vec![answer],
             ..Effects::EMPTY
@@ -3353,7 +3350,7 @@ impl AwaitingRelease {
     /// while our DISC is out (C4.3): answered DM, F copying P.  The link
     /// waits on for the answer to its own DISC.
     pub(crate) fn answer(&self, ctx: &LinkContext, frame: &Frame) -> Effects {
-        let answered = match frame.control {
+        let answered = match frame.control() {
             ControlField::U {
                 kind: UnnumberedKind::Sabm | UnnumberedKind::Sabme,
                 ..

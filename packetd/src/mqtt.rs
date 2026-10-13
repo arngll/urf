@@ -191,7 +191,7 @@ fn trace_of(raw: &Bytes, port: String, direction: Direction, at_unix_ms: i64) ->
 /// frame's kind and numbers, `p` or `f` for a poll or final bit, and
 /// the PID and length when there is information.
 fn control_text(frame: &Frame) -> String {
-    let mut out = match *frame.control() {
+    let mut out = match frame.control() {
         ControlField::I { ns, nr, poll } => {
             let mut text = format!("I s{} r{}", ns.value(), nr.value());
             if matches!(poll, Poll::Poll) {

@@ -61,7 +61,7 @@ pub fn unnumbered(seen: &[packet_api::MonitoredFrame]) -> std::vec::Vec<(Unnumbe
         .iter()
         .filter_map(|f| match f.control() {
             ControlField::U { kind, .. } => {
-                Some((*kind, f.command_response() == CommandResponse::Command))
+                Some((kind, f.command_response() == CommandResponse::Command))
             }
             _ => None,
         })

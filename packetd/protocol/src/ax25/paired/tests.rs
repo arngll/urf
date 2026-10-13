@@ -163,7 +163,7 @@ impl End {
             && !self.answers_xid
             && frame.command_response() == CommandResponse::Command
             && matches!(
-                frame.control,
+                frame.control(),
                 ControlField::U {
                     kind: UnnumberedKind::Xid,
                     ..

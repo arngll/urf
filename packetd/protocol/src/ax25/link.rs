@@ -6,6 +6,7 @@
 //!
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
+use super::frame::Body;
 use super::state::{
     Answered, Asked, Asking, AwaitingRelease, Busy, ConnectRequestResult, Connected, Dama,
     Disconnected, Effects, ErrorCode, IFrame, Indication, LinkContext, Released, Reply, Retry,
@@ -390,7 +391,7 @@ impl Link {
         if let ControlField::U {
             kind: UnnumberedKind::Sabm | UnnumberedKind::Sabme,
             ..
-        } = frame.control
+        } = frame.control()
         {
             return Disconnected.refuse_connection(ctx, &frame).1;
         }
@@ -472,7 +473,7 @@ impl Disconnected {
         let s = self;
         match event {
             Event::ConnectRequest => asked(s.on_connect_request(ctx)),
-            Event::FrameReceived(frame) => match frame.control {
+            Event::FrameReceived(frame) => match frame.control() {
                 ControlField::U {
                     kind: UnnumberedKind::Sabm,
                     ..
@@ -580,7 +581,7 @@ impl XidAnswered {
     /// kill timer's, ends it with nothing sent.
     fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
         match event {
-            Event::FrameReceived(frame) => match frame.control {
+            Event::FrameReceived(frame) => match frame.control() {
                 ControlField::U {
                     kind: UnnumberedKind::Sabm,
                     ..
@@ -633,7 +634,7 @@ impl<M: Asked> Asking<M> {
         frame: &Frame,
         stay: fn(Self) -> Link,
     ) -> (Link, Effects) {
-        let ControlField::U { kind, .. } = frame.control else {
+        let ControlField::U { kind, .. } = frame.control() else {
             return (stay(self), Effects::EMPTY);
         };
         match kind {
@@ -685,7 +686,7 @@ impl XidSent {
     fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
         let s = self;
         match event {
-            Event::FrameReceived(frame) => match frame.control {
+            Event::FrameReceived(frame) => match frame.control() {
                 ControlField::U {
                     kind: UnnumberedKind::Xid,
                     ..
@@ -763,7 +764,7 @@ impl AwaitingRelease {
     }
 
     fn dispatch_frame(self, ctx: &mut LinkContext, frame: &Frame) -> (Link, Effects) {
-        match frame.control {
+        match frame.control() {
             ControlField::U {
                 kind: UnnumberedKind::Ua | UnnumberedKind::Dm,
                 ..
@@ -821,16 +822,23 @@ impl Connected {
     fn dispatch(self, ctx: &mut LinkContext, event: Event) -> Transition {
         let mut s = self;
         match event {
-            Event::FrameReceived(frame) => match frame.control {
-                ControlField::I { ns, nr, .. } => {
-                    let out = s.on_i_frame(ctx, IFrame::new(&frame, ns, nr));
+            Event::FrameReceived(frame) => match frame.body {
+                Body::I {
+                    ns,
+                    nr,
+                    pid,
+                    ref info,
+                    ..
+                } => {
+                    let i = IFrame::new(ns, nr, frame.is_poll(), pid, info.clone());
+                    let out = s.on_i_frame(ctx, i);
                     Transition::Up(Up::Connected(s), out)
                 }
-                ControlField::S { kind, nr, .. } => {
+                Body::S { kind, nr, .. } => {
                     let out = s.on_s_frame(ctx, SFrame::new(&frame, kind, nr));
                     Transition::Up(Up::Connected(s), out)
                 }
-                ControlField::U { kind, .. } => unnumbered_on(s, ctx, &frame, kind, Up::Connected),
+                Body::U { kind, .. } => unnumbered_on(s, ctx, &frame, kind, Up::Connected),
             },
             Event::DataRequest(pid, data) => match s.on_data_request(ctx, pid, data) {
                 Ok(out) => Transition::Up(Up::Connected(s), out),
@@ -899,25 +907,33 @@ impl TimerRecovery {
     }
 
     fn dispatch_frame(mut self, ctx: &mut LinkContext, frame: &Frame) -> Transition {
-        match frame.control {
-            ControlField::I { ns, nr, .. } => {
-                let out = self.on_i_frame(ctx, IFrame::new(frame, ns, nr));
+        match frame.body {
+            Body::I {
+                ns,
+                nr,
+                pid,
+                ref info,
+                ..
+            } => {
+                let i = IFrame::new(ns, nr, frame.is_poll(), pid, info.clone());
+                let out = self.on_i_frame(ctx, i);
                 Transition::Up(Up::TimerRecovery(self), out)
             }
-            ControlField::S {
+            Body::S {
                 poll_final,
                 kind,
                 nr,
+                ..
             } if poll_final.is_set() && frame.command_response() == CommandResponse::Response => {
                 answered(self.on_final_response(ctx, kind, nr))
             }
-            ControlField::S { kind, nr, .. } => {
+            Body::S { kind, nr, .. } => {
                 // Any other S-frame during recovery: process the
                 // ack, and answer it if it is the peer's enquiry.
                 let out = self.on_s_frame(ctx, SFrame::new(frame, kind, nr));
                 Transition::Up(Up::TimerRecovery(self), out)
             }
-            ControlField::U { kind, .. } => {
+            Body::U { kind, .. } => {
                 let requeued = self.requeued;
                 let stay = move |inner| Up::TimerRecovery(TimerRecovery { inner, requeued });
                 unnumbered_on(self.inner, ctx, frame, kind, stay)

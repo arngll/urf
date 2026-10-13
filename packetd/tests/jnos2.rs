@@ -345,7 +345,7 @@ fn link_unnumbered(frames: &[Frame], a: &str, b: &str) -> Vec<(UnnumberedKind, b
         .filter(|f| from_to(f, a, b) || from_to(f, b, a))
         .filter_map(|f| match f.control() {
             ControlField::U { kind, .. } => {
-                Some((*kind, f.command_response() == CommandResponse::Command))
+                Some((kind, f.command_response() == CommandResponse::Command))
             }
             _ => None,
         })

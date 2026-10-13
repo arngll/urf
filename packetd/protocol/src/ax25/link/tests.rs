@@ -49,7 +49,7 @@ fn test_ctx() -> LinkContext {
 fn xid_response(ctx: &LinkContext) -> Frame {
     let peer = super::super::xid::XidParams::capabilities(&ctx.params, true);
     let mut frame = Frame::response_u(local_id(), remote_id(), UnnumberedKind::Xid, Final::Final);
-    frame.info = Bytes::from(peer.encode());
+    frame = frame.with_info(Bytes::from(peer.encode()));
     frame
 }
 
@@ -77,7 +77,7 @@ fn negotiated_to_sabme(ctx: &mut LinkContext) -> Link {
     assert!(matches!(link, Link::XidSent(_)));
     let frame = sent_alone(&effects);
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::U {
             kind: UnnumberedKind::Xid,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -90,7 +90,7 @@ fn negotiated_to_sabme(ctx: &mut LinkContext) -> Link {
     assert!(matches!(link, Link::SabmeSent(_)));
     let frame = sent_alone(&effects);
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::U {
             kind: UnnumberedKind::Sabme,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -121,7 +121,7 @@ fn lifecycle_connect_send_disconnect() {
     assert!(matches!(link, Link::Connected(_)));
     let frame = sent_alone(&effects);
     assert!(matches!(
-        frame.control,
+        frame.control(),
         ControlField::I {
             poll: Poll::NoPoll,
             ..
@@ -133,7 +133,7 @@ fn lifecycle_connect_send_disconnect() {
     assert!(matches!(link, Link::Disconnected(_)));
     let frame = sent_alone(&effects);
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::U {
             kind: UnnumberedKind::Ua,
             poll_final: PollFinal::Final(Final::Final),
@@ -185,7 +185,7 @@ fn a_station_that_frmrs_both_xids_gets_a_sabm_after_two() {
     let sent: Vec<_> = [asked, again, then]
         .into_iter()
         .flat_map(|effects| effects.transmit)
-        .map(|frame| match frame.control {
+        .map(|frame| match frame.control() {
             ControlField::U { kind, .. } => Some(kind),
             _ => None,
         })
@@ -207,7 +207,7 @@ fn unnumbered_sent(effects: &Effects) -> Vec<UnnumberedKind> {
     effects
         .transmit
         .iter()
-        .filter_map(|frame| match frame.control {
+        .filter_map(|frame| match frame.control() {
             ControlField::U { kind, .. } => Some(kind),
             _ => None,
         })
@@ -401,7 +401,7 @@ fn a_peers_xid_on_a_link_that_is_up_leaves_this_stations_t2_and_t3() {
     ctx = with_own_timers(ctx);
     let peer = super::super::xid::XidParams::capabilities(&ctx.params, false);
     let mut xid = inbound_command(UnnumberedKind::Xid);
-    xid.info = Bytes::from(peer.encode());
+    xid = xid.with_info(Bytes::from(peer.encode()));
 
     let (link, _effects) = link.handle(&mut ctx, Event::FrameReceived(xid));
 
@@ -430,7 +430,7 @@ fn a_peers_xid_on_a_link_that_is_up_leaves_the_sequence_numbers_alone() {
 
     let peer = super::super::xid::XidParams::capabilities(&ctx.params, false);
     let mut xid = inbound_command(UnnumberedKind::Xid);
-    xid.info = Bytes::from(peer.encode());
+    xid = xid.with_info(Bytes::from(peer.encode()));
     let (link, _effects) = link.handle(&mut ctx, Event::FrameReceived(xid));
 
     // What we owe still names the frame we have: N(R) is 1.
@@ -441,9 +441,9 @@ fn a_peers_xid_on_a_link_that_is_up_leaves_the_sequence_numbers_alone() {
         kind: SupervisoryKind::Rr,
         nr,
         ..
-    } = frames[0].control
+    } = frames[0].control()
     else {
-        panic!("expected an RR, got {:?}", frames[0].control);
+        panic!("expected an RR, got {:?}", frames[0].control());
     };
     assert_eq!(
         nr,
@@ -683,7 +683,7 @@ fn a_copy_of_the_sabm_a_link_answered_does_not_reset_it_within_the_lifetime() {
         effects
             .transmit
             .iter()
-            .map(|frame| frame.control)
+            .map(|frame| frame.control())
             .collect::<Vec<_>>()
     };
     let ua = ControlField::U {
@@ -752,13 +752,13 @@ fn a_copy_of_the_sabm_is_answered_again_after_an_xid_on_the_new_link() {
     let mut peer = super::super::xid::XidParams::capabilities(&ctx.params, false);
     peer.window_size_rx = 2;
     let mut xid = inbound_command(UnnumberedKind::Xid);
-    xid.info = Bytes::from(peer.encode());
+    xid = xid.with_info(Bytes::from(peer.encode()));
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(xid));
     assert_eq!(
         effects
             .transmit
             .iter()
-            .map(|frame| frame.control)
+            .map(|frame| frame.control())
             .collect::<Vec<_>>(),
         vec![ControlField::U {
             kind: UnnumberedKind::Xid,
@@ -823,7 +823,7 @@ fn a_busy_peer_is_asked_again_when_nothing_is_outstanding() {
         effects
             .transmit
             .iter()
-            .map(|f| f.control)
+            .map(|f| f.control())
             .collect::<Vec<_>>(),
         vec![ControlField::S {
             kind: super::super::SupervisoryKind::Rr,
@@ -870,7 +870,7 @@ fn a_t1_with_the_sabme_out_asks_again() {
     let frame = sent_alone(&effects);
     // Retransmits the SABME.
     assert!(matches!(
-        frame.control,
+        frame.control(),
         ControlField::U {
             kind: UnnumberedKind::Sabme | UnnumberedKind::Sabm,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -895,7 +895,7 @@ fn awaiting_release_t1_expired_retry() {
     assert!(matches!(link, Link::AwaitingRelease(_)));
     let frame = sent_alone(&effects);
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::U {
             kind: UnnumberedKind::Disc,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -917,7 +917,7 @@ fn connected_t1_expired_enters_timer_recovery() {
     // Enquiry RR P=1 sent.
     let frame = sent_alone(&effects);
     assert!(matches!(
-        frame.control,
+        frame.control(),
         ControlField::S {
             kind: SupervisoryKind::Rr,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -931,7 +931,7 @@ fn connected_t1_expired_enters_timer_recovery() {
 fn sent_ns(frames: &[Frame]) -> Vec<u8> {
     frames
         .iter()
-        .filter_map(|frame| match frame.control {
+        .filter_map(|frame| match frame.control() {
             ControlField::I { ns, .. } => Some(ns.value()),
             _ => None,
         })
@@ -1000,7 +1000,7 @@ fn connected_t2_expired_sends_rr_when_ack_pending() {
     assert_eq!(frames.len(), 1);
     let frame = &frames[0];
     assert!(matches!(
-        frame.control,
+        frame.control(),
         ControlField::S {
             kind: SupervisoryKind::Rr,
             ..
@@ -1057,7 +1057,7 @@ fn connected_t3_expired_enters_timer_recovery() {
     assert_eq!(frames.len(), 1);
     let frame = &frames[0];
     assert!(matches!(
-        frame.control,
+        frame.control(),
         ControlField::S {
             kind: SupervisoryKind::Rr,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -1077,7 +1077,7 @@ fn enquiries(frames: &[Frame]) -> usize {
         .iter()
         .filter(|frame| {
             matches!(
-                frame.control,
+                frame.control(),
                 ControlField::S {
                     kind: SupervisoryKind::Rr,
                     poll_final: PollFinal::Poll(Poll::Poll),
@@ -1125,7 +1125,7 @@ fn connected_disc_received_disconnects() {
     // UA sent.
     let frame = sent_alone(&effects);
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::U {
             kind: UnnumberedKind::Ua,
             poll_final: PollFinal::Final(Final::Final),
@@ -1172,7 +1172,7 @@ fn connected_sabm_resets_link() {
     assert_eq!(frames.len(), 1);
     let frame = &frames[0];
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::U {
             kind: UnnumberedKind::Ua,
             poll_final: PollFinal::Final(Final::Final),
@@ -1318,8 +1318,11 @@ fn a_disc_with_no_link_is_answered_dm_with_f_copied_from_p() {
 fn a_ui_frame_with_no_link_is_delivered_and_its_poll_answered() {
     let mut ctx = test_ctx();
     let mut ui = inbound_command(UnnumberedKind::Ui);
-    ui.pid = Some(super::super::Pid::NoLayer3);
-    ui.info = bytes::Bytes::from_static(b"hello");
+    let super::super::frame::Body::U { pid, .. } = &mut ui.body else {
+        panic!("not a U frame");
+    };
+    *pid = Some(super::super::Pid::NoLayer3);
+    ui = ui.with_info(bytes::Bytes::from_static(b"hello"));
     let effects = Link::answer_disconnected(&mut ctx, ui);
     assert_eq!(effects.transmit, vec![dm_refusing()]);
     assert_eq!(
@@ -1397,7 +1400,7 @@ fn dm_response() -> Frame {
 
 fn ui_frame(info: &[u8], poll: Poll) -> Frame {
     let mut frame = Frame::command_u(local_id(), remote_id(), UnnumberedKind::Ui, poll);
-    frame.info = Bytes::copy_from_slice(info);
+    frame = frame.with_info(Bytes::copy_from_slice(info));
     frame
 }
 
@@ -1503,7 +1506,7 @@ fn a_peer_that_xids_first_gets_the_lesser_of_the_two_and_its_sabm_makes_the_link
         NonZeroU32::new(1200).unwrap(),
     );
     let mut xid = inbound_command(UnnumberedKind::Xid);
-    xid.info = Bytes::from_static(&LINBPQ_XID);
+    xid = xid.with_info(Bytes::from_static(&LINBPQ_XID));
 
     let (link, effects) =
         Link::Disconnected(Disconnected).handle(&mut ctx, Event::FrameReceived(xid));
@@ -1512,7 +1515,7 @@ fn a_peer_that_xids_first_gets_the_lesser_of_the_two_and_its_sabm_makes_the_link
     let [answer] = &effects.transmit[..] else {
         panic!("an XID response, got {:?}", effects.transmit);
     };
-    let said = super::super::xid::XidParams::parse(&answer.info).expect("our own XID");
+    let said = super::super::xid::XidParams::parse(answer.info()).expect("our own XID");
     assert_eq!(
         (
             said.supports_mod128(),
@@ -1559,7 +1562,7 @@ fn an_xid_command_with_no_link_is_answered_with_what_this_station_can_do() {
         panic!("an XID response, got {:?}", effects.transmit);
     };
     assert_eq!(
-        answer.control,
+        answer.control(),
         ControlField::U {
             kind: UnnumberedKind::Xid,
             poll_final: PollFinal::Final(Final::Final),
@@ -1570,7 +1573,7 @@ fn an_xid_command_with_no_link_is_answered_with_what_this_station_can_do() {
     // What it says is what we would bring to a link, not what the
     // port's defaults happen to run at: this station opens with
     // SABME, so it says modulo 128.
-    let said = super::super::xid::XidParams::parse(&answer.info).expect("our own XID");
+    let said = super::super::xid::XidParams::parse(answer.info()).expect("our own XID");
     assert!(said.supports_mod128(), "we would take a v2.2 link");
     assert_eq!(said.window_size_rx, ctx.params.window_size.get());
     assert_eq!(said.i_field_length_rx, ctx.params.max_info_len);
@@ -1593,7 +1596,7 @@ fn an_xid_command_with_no_link_says_v2_0_where_that_is_all_we_speak() {
     let [answer] = &effects.transmit[..] else {
         panic!("an XID response, got {:?}", effects.transmit);
     };
-    let said = super::super::xid::XidParams::parse(&answer.info).expect("our own XID");
+    let said = super::super::xid::XidParams::parse(answer.info()).expect("our own XID");
     assert!(
         !said.supports_mod128(),
         "a peer we speak v2.0 to is not offered v2.2"
@@ -1681,7 +1684,7 @@ fn disconnected_sabme_received_connects() {
     let frames = effects.transmit;
     assert_eq!(frames.len(), 1);
     assert_eq!(
-        frames[0].control,
+        frames[0].control(),
         ControlField::U {
             kind: UnnumberedKind::Ua,
             poll_final: PollFinal::Final(Final::Final),
@@ -1713,7 +1716,7 @@ fn disconnected_sabm_received_sends_only_the_ua() {
     let frames = effects.transmit;
     assert_eq!(frames.len(), 1);
     assert_eq!(
-        frames[0].control,
+        frames[0].control(),
         ControlField::U {
             kind: UnnumberedKind::Ua,
             poll_final: PollFinal::Final(Final::Final),
@@ -1733,7 +1736,7 @@ fn disconnected_disc_received_sends_dm() {
     // DM response sent.
     let frame = sent_alone(&effects);
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::U {
             kind: UnnumberedKind::Dm,
             poll_final: PollFinal::Final(Final::Final),
@@ -1774,7 +1777,7 @@ fn disconnected_ui_with_poll_sends_dm_response() {
     // P=1 → DM response sent.
     let frame = sent_alone(&effects);
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::U {
             kind: UnnumberedKind::Dm,
             poll_final: PollFinal::Final(Final::Final),
@@ -1801,7 +1804,7 @@ fn awaiting_connection_dm_mod8_disconnects() {
     // SABM fallback command sent.
     let frame = sent_alone(&effects);
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::U {
             kind: UnnumberedKind::Sabm,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -1861,7 +1864,7 @@ fn sent_kinds(effects: &Effects) -> Vec<Option<UnnumberedKind>> {
     effects
         .transmit
         .iter()
-        .map(|frame| match frame.control {
+        .map(|frame| match frame.control() {
             ControlField::U { kind, .. } => Some(kind),
             _ => None,
         })
@@ -2161,12 +2164,13 @@ fn timer_recovery_answers_the_peers_poll_without_ending_its_own() {
     let mut ctx = test_ctx();
     let link = timer_recovery_link(&mut ctx);
 
-    let mut poll = rr_command();
-    poll.control = ControlField::S {
-        kind: super::super::SupervisoryKind::Rr,
-        nr: super::super::Seq::zero(super::super::Modulus::Mod8),
-        poll_final: super::super::PollFinal::Poll(Poll::Poll),
-    };
+    let poll = Frame::command_s(
+        local_id(),
+        remote_id(),
+        super::super::SupervisoryKind::Rr,
+        super::super::Seq::zero(super::super::Modulus::Mod8),
+        Poll::Poll,
+    );
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(poll));
     assert!(matches!(link, Link::TimerRecovery(_)));
     assert!(!effects.transmit.is_empty());
@@ -2188,7 +2192,7 @@ fn a_disconnect_request_while_recovering_sends_disc_as_from_connected() {
     assert!(matches!(link, Link::AwaitingRelease(_)));
     let frame = sent_alone(&effects);
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::U {
             kind: UnnumberedKind::Disc,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -2232,7 +2236,7 @@ fn timer_recovery_disc_received_disconnects() {
     assert!(matches!(link, Link::Disconnected(_)));
     let frame = sent_alone(&effects);
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::U {
             kind: UnnumberedKind::Ua,
             poll_final: PollFinal::Final(Final::Final),
@@ -2286,7 +2290,7 @@ fn timer_recovery_t1_expired_retry() {
     assert!(matches!(link, Link::TimerRecovery(_)));
     let frame = sent_alone(&effects);
     assert!(matches!(
-        frame.control,
+        frame.control(),
         ControlField::S {
             kind: SupervisoryKind::Rr,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -2388,7 +2392,7 @@ fn under_master() -> (Link, LinkContext) {
 fn said(frames: &[Frame]) -> Vec<(ControlField, Vec<u8>)> {
     frames
         .iter()
-        .map(|f| (f.control, f.info.to_vec()))
+        .map(|f| (f.control(), f.info().to_vec()))
         .collect()
 }
 
@@ -2784,14 +2788,14 @@ fn a_dama_port_answers_a_station_it_has_no_link_to() {
     };
     assert!(
         matches!(
-            dm.control,
+            dm.control(),
             ControlField::U {
                 kind: UnnumberedKind::Dm,
                 ..
             }
         ),
         "a DM refuses it: {:?}",
-        dm.control
+        dm.control()
     );
 
     // And a master's frame for a link that has already gone.
@@ -3053,7 +3057,7 @@ fn a_sabm_repeated_before_the_peers_first_i_frame_is_answered_again() {
         panic!("the UA again");
     };
     assert_eq!(
-        ua.control,
+        ua.control(),
         ControlField::U {
             kind: UnnumberedKind::Ua,
             poll_final: PollFinal::Final(Final::Final),
@@ -3228,9 +3232,10 @@ fn a_link_negotiating_answers_each_frame_the_peer_may_send() {
         timers: Timers::start(TimerId::T1, t1),
         ..Effects::EMPTY
     };
-    let mut ours = Frame::response_u(remote_id(), local_id(), UnnumberedKind::Xid, Final::Final);
-    ours.info =
-        Bytes::from(super::super::xid::XidParams::capabilities(&test_ctx().params, true).encode());
+    let ours = Frame::response_u(remote_id(), local_id(), UnnumberedKind::Xid, Final::Final)
+        .with_info(Bytes::from(
+            super::super::xid::XidParams::capabilities(&test_ctx().params, true).encode(),
+        ));
     let answer = Effects {
         transmit: vec![ours],
         ..Effects::EMPTY
@@ -3276,7 +3281,7 @@ fn a_link_that_is_up_or_recovering_answers_an_xid_command_and_not_a_response() {
             effects
                 .transmit
                 .iter()
-                .map(|f| (f.control, f.command_response()))
+                .map(|f| (f.control(), f.command_response()))
                 .collect::<Vec<_>>(),
             vec![(
                 ControlField::U {
@@ -3467,9 +3472,9 @@ fn a_port_that_offers_compression_asks_for_it_and_accepts_it() {
     let mut ctx = compressing();
     let (_, asked) = Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest);
     assert!(
-        asked.transmit[0].info.ends_with(&[0x10, 0x00]),
+        asked.transmit[0].info().ends_with(&[0x10, 0x00]),
         "{:02X?}",
-        asked.transmit[0].info
+        asked.transmit[0].info()
     );
 
     let mut ctx = compressing();
@@ -3477,13 +3482,13 @@ fn a_port_that_offers_compression_asks_for_it_and_accepts_it() {
     let mut offer = LINBPQ_XID.to_vec();
     offer[3] += 2;
     offer.extend_from_slice(&[0x10, 0x00]);
-    xid.info = Bytes::from(offer);
+    xid = xid.with_info(Bytes::from(offer));
     let (_, answered) =
         Link::Disconnected(Disconnected).handle(&mut ctx, Event::FrameReceived(xid));
     assert!(
-        answered.transmit[0].info.ends_with(&[0x11, 0x00]),
+        answered.transmit[0].info().ends_with(&[0x11, 0x00]),
         "{:02X?}",
-        answered.transmit[0].info
+        answered.transmit[0].info()
     );
     assert!(ctx.compression());
 }
@@ -3508,7 +3513,7 @@ fn answered_xid(ctx: &mut LinkContext) -> Link {
 fn an_answered_xid_waits_for_its_sabm_and_nothing_else() {
     let mut ctx = test_ctx();
     let mut ui = inbound_command(UnnumberedKind::Ui);
-    ui.info = Bytes::from_static(b"beacon");
+    ui = ui.with_info(Bytes::from_static(b"beacon"));
     let (link, effects) = answered_xid(&mut ctx).handle(&mut ctx, Event::FrameReceived(ui));
     assert!(matches!(link, Link::XidAnswered(_)), "{link}");
     assert_eq!(
@@ -4122,7 +4127,7 @@ fn after_an_frmr_a_peer_that_heard_only_our_unnumbered_frames_is_heard_once() {
     let unnumbered = again
         .transmit
         .into_iter()
-        .filter(|frame| matches!(frame.control, ControlField::U { .. }))
+        .filter(|frame| matches!(frame.control(), ControlField::U { .. }))
         .collect();
     let (b, a, _, told_a) = exchanged((b, &mut b_ctx), (a, &mut a_ctx), unnumbered);
     told.extend(told_a);

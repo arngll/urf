@@ -896,7 +896,7 @@ fn controls(port_rx: &crossbeam_channel::Receiver<Bytes>) -> Vec<ControlField> {
     let mut fields = Vec::new();
     while let Ok(raw) = port_rx.try_recv() {
         let frame = Frame::parse(&raw).expect("valid AX.25 frame");
-        fields.push(*frame.control());
+        fields.push(frame.control());
     }
     fields
 }
@@ -920,7 +920,7 @@ fn rr(nr: u8) -> ControlField {
     }
 }
 
-fn is_ua(control: &ControlField) -> bool {
+fn is_ua(control: ControlField) -> bool {
     matches!(
         control,
         ControlField::U {
@@ -2316,7 +2316,7 @@ fn a_peer_asking_for_v22_on_a_v20_only_link_ends_it_and_the_session_hears() {
     let reply = sent(&port_rx, "a DM refusing the SABME");
     assert_eq!(
         reply.control(),
-        &protocol::ax25::frame::ControlField::U {
+        protocol::ax25::frame::ControlField::U {
             kind: UnnumberedKind::Dm,
             poll_final: protocol::ax25::frame::PollFinal::Final(
                 protocol::ax25::frame::Final::Final

@@ -525,15 +525,15 @@ fn parse_fig34_no_digi() {
     assert_eq!(frame.path.src.id, station::Id::try_from("N7LEM").unwrap());
     assert!(frame.path.digipeaters.is_empty());
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::I {
             ns: s8(7),
             nr: s8(1),
             poll: Poll::Poll,
         }
     );
-    assert_eq!(frame.pid, Some(Pid::NoLayer3));
-    assert!(frame.info.is_empty());
+    assert_eq!(frame.pid(), Some(Pid::NoLayer3));
+    assert!(frame.info().is_empty());
 }
 
 #[test]
@@ -564,15 +564,15 @@ fn parse_fig38_with_digi() {
         "digipeater H bit must be set"
     );
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::I {
             ns: s8(7),
             nr: s8(1),
             poll: Poll::Poll,
         }
     );
-    assert_eq!(frame.pid, Some(Pid::NoLayer3));
-    assert!(frame.info.is_empty());
+    assert_eq!(frame.pid(), Some(Pid::NoLayer3));
+    assert!(frame.info().is_empty());
 }
 
 // --- Frame::encode roundtrip ---
@@ -601,14 +601,14 @@ const SABM_FRAME: [u8; 15] = [
 fn parse_sabm_no_pid_no_info() {
     let frame = Frame::parse(&SABM_FRAME).unwrap();
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::U {
             kind: UnnumberedKind::Sabm,
             poll_final: PollFinal::Poll(Poll::Poll),
         }
     );
-    assert_eq!(frame.pid, None);
-    assert!(frame.info.is_empty());
+    assert_eq!(frame.pid(), None);
+    assert!(frame.info().is_empty());
 }
 
 #[test]
@@ -631,14 +631,14 @@ const UI_HELLO: [u8; 21] = [
 fn parse_ui_with_info() {
     let frame = Frame::parse(&UI_HELLO).unwrap();
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::U {
             kind: UnnumberedKind::Ui,
             poll_final: PollFinal::Poll(Poll::NoPoll),
         }
     );
-    assert_eq!(frame.pid, Some(Pid::NoLayer3));
-    assert_eq!(&frame.info[..], b"Hello");
+    assert_eq!(frame.pid(), Some(Pid::NoLayer3));
+    assert_eq!(&frame.info()[..], b"Hello");
 }
 
 #[test]
@@ -693,15 +693,15 @@ const RR_FRAME: [u8; 15] = [
 fn parse_s_frame_no_pid() {
     let frame = Frame::parse(&RR_FRAME).unwrap();
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::S {
             kind: SupervisoryKind::Rr,
             nr: s8(0),
             poll_final: PollFinal::Poll(Poll::NoPoll),
         }
     );
-    assert_eq!(frame.pid, None, "S frames must not have PID");
-    assert!(frame.info.is_empty());
+    assert_eq!(frame.pid(), None, "S frames must not have PID");
+    assert!(frame.info().is_empty());
 }
 
 #[test]
@@ -854,17 +854,21 @@ fn parse_mod128_i_frame_two_byte_control() {
             station::Id::try_from("NJ7P").unwrap(),
             station::Id::try_from("N7LEM").unwrap(),
         ),
-        control: i_ctrl,
-        pid: Some(Pid::NoLayer3),
-        info: Bytes::from_static(b"mod128"),
+        body: Body::I {
+            ns: s128(42),
+            nr: s128(99),
+            poll: Poll::Poll,
+            pid: Pid::NoLayer3,
+            info: Bytes::from_static(b"mod128"),
+        },
     };
     let encoded = frame.encode();
 
     // Parse with Mod128 — should recover the 2-byte control field.
     let parsed = Frame::parse_with_modulus(&encoded, Modulus::Mod128).unwrap();
-    assert_eq!(parsed.control, i_ctrl);
-    assert_eq!(parsed.pid, Some(Pid::NoLayer3));
-    assert_eq!(&parsed.info[..], b"mod128");
+    assert_eq!(parsed.control(), i_ctrl);
+    assert_eq!(parsed.pid(), Some(Pid::NoLayer3));
+    assert_eq!(&parsed.info()[..], b"mod128");
 }
 
 #[test]
@@ -872,7 +876,7 @@ fn parse_mod128_u_frame_still_one_byte() {
     // U-frames are always 1-byte control regardless of modulus.
     let frame = Frame::parse_with_modulus(&SABM_FRAME, Modulus::Mod128).unwrap();
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::U {
             kind: UnnumberedKind::Sabm,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -1057,7 +1061,7 @@ fn frame_src_id_returns_source() {
 fn frame_control_accessor() {
     let frame = Frame::parse(&SABM_FRAME).unwrap();
     assert_eq!(
-        *frame.control(),
+        frame.control(),
         ControlField::U {
             kind: UnnumberedKind::Sabm,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -1306,13 +1310,13 @@ fn parse_sabm_frame() {
     assert_eq!(parsed.path.src.id, station::Id::try_from("N7LEM").unwrap());
     assert!(parsed.path.digipeaters.is_empty());
     assert_eq!(
-        parsed.control,
+        parsed.control(),
         ControlField::U {
             kind: UnnumberedKind::Sabm,
             poll_final: PollFinal::Poll(Poll::Poll),
         }
     );
-    assert!(parsed.info.is_empty());
+    assert!(parsed.info().is_empty());
 }
 
 #[test]
@@ -1328,8 +1332,8 @@ fn parse_i_frame_with_info() {
     );
     let bytes = frame.encode();
     let parsed = Frame::parse(&bytes).unwrap();
-    assert_eq!(parsed.pid, Some(Pid::NoLayer3));
-    assert_eq!(&parsed.info[..], b"Hello");
+    assert_eq!(parsed.pid(), Some(Pid::NoLayer3));
+    assert_eq!(&parsed.info()[..], b"Hello");
 }
 
 #[test]
@@ -1890,7 +1894,7 @@ mod properties {
             frame in strategy::modulus().prop_flat_map(strategy::frame),
         ) {
             let is_ui = matches!(
-                frame.control,
+                frame.control(),
                 ControlField::U { kind: UnnumberedKind::Ui, .. }
             );
             let addressed = Addressed::parse(&frame.encode()).unwrap();

@@ -270,11 +270,17 @@ digipeaters as direct fields:
   (end-of-address-chain marker) is handled during frame encoding/
   decoding, not stored per entry.
 - **`Frame`** — destination `WireId` + source `WireId` +
-  digipeaters `Vec<WireId>` + `ControlField` + optional `Pid` +
-  optional info payload.  `CommandResponse` is derived from the
-  `c` fields of destination and source, not stored separately.
-  Encodes/decodes the HDLC extension bit chain per AX.25 sections
-  3.12.1-3.12.5.
+  digipeaters `Vec<WireId>` + a `Body`: what follows the addresses,
+  by frame kind.  `Body::I` holds N(S), N(R), P, a `Pid` and the
+  info; `Body::S` its kind, N(R), P/F and any info; `Body::U` its
+  kind, P/F, a `Pid` if it is a UI frame with one, and the info.  An
+  I frame always has a PID: one with nothing after its control field
+  does not parse (`Error::TooShort`), and a link drops it as it drops
+  any frame it cannot read.  `Frame::control()` gives the
+  `ControlField` the body was read from.  `CommandResponse` is
+  derived from the `c` fields of destination and source, not stored
+  separately.  Encodes/decodes the HDLC extension bit chain per
+  AX.25 sections 3.12.1-3.12.5.
 - **`Modulus`** — `Mod8` or `Mod128`.  Determines sequence number range,
   control field encoding width, and maximum window size.
 - **`Seq`** — sequence number composed with its `Modulus` at construction

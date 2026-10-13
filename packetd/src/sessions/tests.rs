@@ -525,7 +525,7 @@ async fn established(
 }
 
 fn unnumbered(kind: UnnumberedKind) -> impl Fn(&protocol::ax25::Frame) -> bool {
-    move |f| matches!(f.control(), ControlField::U { kind: sent, .. } if *sent == kind)
+    move |f| matches!(f.control(), ControlField::U { kind: sent, .. } if sent == kind)
 }
 
 fn information(f: &protocol::ax25::Frame) -> bool {
@@ -896,7 +896,7 @@ fn sent_during(wire: &crossbeam_channel::Receiver<Bytes>, during: Duration) -> V
     let mut sent = Vec::new();
     while let Ok(raw) = wire.recv_deadline(deadline) {
         let frame = protocol::ax25::Frame::parse(&raw).expect("valid AX.25");
-        sent.push(*frame.control());
+        sent.push(frame.control());
     }
     sent
 }
@@ -1256,7 +1256,7 @@ fn window_sent(engine: &Engine) -> Vec<u8> {
         let ns = Seq::new(n, Modulus::Mod8).unwrap();
         let frame = wait_for(
             &engine.wire,
-            |f| matches!(f.control(), ControlField::I { ns: got, .. } if *got == ns),
+            |f| matches!(f.control(), ControlField::I { ns: got, .. } if got == ns),
         );
         sent.extend_from_slice(frame.info());
     }
@@ -1289,7 +1289,7 @@ fn acknowledging_peer(
                 .expect("the link stopped sending");
             let frame = protocol::ax25::Frame::parse(&raw).expect("valid AX.25");
             if let ControlField::I { ns, .. } = frame.control() {
-                if *ns == next {
+                if ns == next {
                     taken.extend_from_slice(frame.info());
                     next = next.next();
                 }
@@ -1403,7 +1403,7 @@ async fn a_v22_caller_is_answered_and_its_frames_reach_the_application() {
     });
     assert_eq!(
         answer.control(),
-        &ControlField::U {
+        ControlField::U {
             kind: UnnumberedKind::Ua,
             poll_final: protocol::ax25::frame::PollFinal::Final(
                 protocol::ax25::frame::Final::Final
@@ -3415,7 +3415,7 @@ async fn a_dama_slave_port_answers_a_master_only_in_the_turn_it_is_given() {
     let _listener = client.listen(ax25_listen("NJ7P")).await.unwrap();
     engine.switch.route_frame(VHF, &master_sabm("N7LEM"));
     assert_eq!(
-        *on_wire(&engine.wire).control(),
+        on_wire(&engine.wire).control(),
         ControlField::U {
             kind: UnnumberedKind::Ua,
             poll_final: PollFinal::Final(Final::Final),
@@ -3433,7 +3433,7 @@ async fn a_dama_slave_port_answers_a_master_only_in_the_turn_it_is_given() {
 
     engine.switch.route_frame(VHF, &master_poll("N7LEM", 0));
     assert_eq!(
-        *on_wire(&engine.wire).control(),
+        on_wire(&engine.wire).control(),
         ControlField::S {
             kind: SupervisoryKind::Rr,
             nr: Seq::new(1, Modulus::Mod8).unwrap(),
@@ -3471,7 +3471,7 @@ async fn a_poll_on_one_link_gives_the_turn_to_every_link_of_the_port() {
     let mut answered: Vec<(station::Id, ControlField)> = Vec::new();
     for _ in 0..2 {
         let frame = on_wire(&engine.wire);
-        answered.push((*frame.dst_id(), *frame.control()));
+        answered.push((*frame.dst_id(), frame.control()));
     }
     answered.sort_by_key(|(dst, _)| *dst);
     assert_eq!(
@@ -3795,7 +3795,7 @@ async fn a_call_the_peer_refuses_fails_as_refused() {
             ] {
                 wait_for(
                     &wire,
-                    |f| matches!(f.control(), ControlField::U { kind: k, .. } if *k == kind),
+                    |f| matches!(f.control(), ControlField::U { kind: k, .. } if k == kind),
                 );
                 switch.route_frame(
                     VHF,

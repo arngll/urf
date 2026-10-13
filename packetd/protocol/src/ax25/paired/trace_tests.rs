@@ -21,7 +21,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::super::frame::{ControlField, Frame};
+use super::super::frame::{Body, ControlField, Frame};
 use super::super::link::{Event, Link};
 use super::super::state::{Busy, LinkContext};
 
@@ -115,7 +115,7 @@ pub(super) fn event(event: &Event) -> String {
 pub(super) fn received_ns(event: &Event) -> Option<u8> {
     match event {
         Event::FrameReceived(Frame {
-            control: ControlField::I { ns, .. },
+            body: Body::I { ns, .. },
             ..
         }) => Some(ns.value()),
         _ => None,
@@ -125,7 +125,7 @@ pub(super) fn received_ns(event: &Event) -> Option<u8> {
 /// A frame as a trace names it: its kind and numbers, and P or F.
 fn frame(frame: &Frame) -> String {
     let pf = if frame.is_poll() { " P/F" } else { "" };
-    match frame.control {
+    match frame.control() {
         ControlField::I { ns, nr, .. } => format!("I {} {}{pf}", ns.value(), nr.value()),
         ControlField::S { kind, nr, .. } => format!("{kind:?} {}{pf}", nr.value()),
         ControlField::U { kind, .. } => format!("{kind:?}{pf}"),

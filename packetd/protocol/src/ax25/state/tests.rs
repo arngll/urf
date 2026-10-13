@@ -5,6 +5,7 @@
 //! acknowledging and SREJ recovery; the XID exchange that settles the
 //! modulus; and the TLA+ model's traces replayed against the code.
 
+use super::super::frame::Body;
 use super::super::{ControlField, Path, PollFinal, SupervisoryKind, UnnumberedKind};
 use super::*;
 use bytes::Bytes;
@@ -25,16 +26,23 @@ impl Connected {
 
 impl IFrame {
     pub(crate) fn of(frame: &Frame) -> Self {
-        let ControlField::I { ns, nr, .. } = frame.control else {
+        let Body::I {
+            ns,
+            nr,
+            pid,
+            ref info,
+            ..
+        } = frame.body
+        else {
             panic!("not an I-frame");
         };
-        Self::new(frame, ns, nr)
+        Self::new(ns, nr, frame.is_poll(), pid, info.clone())
     }
 }
 
 impl SFrame {
     pub(crate) fn of(frame: &Frame) -> Self {
-        let ControlField::S { kind, nr, .. } = frame.control else {
+        let ControlField::S { kind, nr, .. } = frame.control() else {
             panic!("not an S-frame");
         };
         Self::new(frame, kind, nr)
@@ -147,11 +155,10 @@ fn an_i_frame_with_p_set_is_answered_at_once() {
     let ctx = test_ctx();
     let mut conn = default_connected();
     let mut frame = inbound_i_frame(0, 0, b"a");
-    frame.control = ControlField::I {
-        ns: Seq::new(0, Modulus::Mod8).unwrap(),
-        nr: Seq::new(0, Modulus::Mod8).unwrap(),
-        poll: Poll::Poll,
+    let Body::I { poll, .. } = &mut frame.body else {
+        panic!("not an I-frame");
     };
+    *poll = Poll::Poll;
 
     let _effects = conn.on_i_frame(&ctx, IFrame::of(&frame));
     // The frame is ours, whether or not the session has taken it,
@@ -216,7 +223,7 @@ fn an_i_frame_out_satisfies_the_acknowledgment_t2_was_waiting_to_send() {
     );
     let frames = conn.take_frames();
     assert_eq!(frames.len(), 1);
-    assert!(matches!(frames[0].control, ControlField::I { nr, .. } if nr.value() == 1));
+    assert!(matches!(frames[0].control(), ControlField::I { nr, .. } if nr.value() == 1));
     conn.on_t2_expired(&ctx);
     assert_eq!(conn.take_frames(), vec![]);
 }
@@ -533,12 +540,12 @@ fn inbound_u_frame(kind: UnnumberedKind, poll: bool) -> Frame {
             station::Id::try_from("NJ7P").unwrap(),
             station::Id::try_from("N7LEM").unwrap(),
         ),
-        control: ControlField::U {
+        body: Body::U {
             kind,
             poll_final: PollFinal::Poll(if poll { Poll::Poll } else { Poll::NoPoll }),
+            pid: None,
+            info: Bytes::new(),
         },
-        pid: None,
-        info: Bytes::new(),
     }
 }
 
@@ -548,12 +555,12 @@ fn ui_frame(poll: bool, data: &[u8]) -> Frame {
             station::Id::try_from("NJ7P").unwrap(),
             station::Id::try_from("N7LEM").unwrap(),
         ),
-        control: ControlField::U {
+        body: Body::U {
             kind: UnnumberedKind::Ui,
             poll_final: PollFinal::Poll(if poll { Poll::Poll } else { Poll::NoPoll }),
+            pid: Some(super::super::Pid::NoLayer3),
+            info: Bytes::copy_from_slice(data),
         },
-        pid: Some(super::super::Pid::NoLayer3),
-        info: Bytes::copy_from_slice(data),
     }
 }
 
@@ -586,13 +593,13 @@ fn a_call_to_an_unknown_station_asks_before_it_connects() {
     assert_eq!(frame.path.src.id, ctx.local_id);
     assert!(!frame.path.src.c_or_h);
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::U {
             kind: UnnumberedKind::Xid,
             poll_final: PollFinal::Poll(Poll::Poll),
         }
     );
-    let said = super::super::xid::XidParams::parse(&frame.info).unwrap();
+    let said = super::super::xid::XidParams::parse(frame.info()).unwrap();
     assert!(said.supports_mod128(), "we say we can do modulo 128");
 
     // Waited for as long as an XID and its answer take on this
@@ -624,7 +631,7 @@ fn connect_request_v20_sends_sabm() {
         panic!("expected Send");
     };
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::U {
             kind: UnnumberedKind::Sabm,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -646,7 +653,7 @@ fn connect_request_v20_plus_sends_sabme() {
         panic!("expected Send");
     };
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::U {
             kind: UnnumberedKind::Sabme,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -668,7 +675,7 @@ fn v20_plus_asks_a_station_that_answers_no_xid_nothing() {
         panic!("expected Send");
     };
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::U {
             kind: UnnumberedKind::Sabme,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -716,7 +723,7 @@ fn disconnected_on_sabm() {
     assert!(!ua.path.dst.c_or_h);
     assert!(ua.path.src.c_or_h);
     assert_eq!(
-        ua.control,
+        ua.control(),
         ControlField::U {
             kind: UnnumberedKind::Ua,
             poll_final: PollFinal::Final(Final::Final),
@@ -740,7 +747,7 @@ fn disconnected_on_sabme() {
     let frames = state.windows.tx.take_frames();
     assert_eq!(frames.len(), 1);
     assert_eq!(
-        frames[0].control,
+        frames[0].control(),
         ControlField::U {
             kind: UnnumberedKind::Ua,
             poll_final: PollFinal::Final(Final::Final),
@@ -789,7 +796,7 @@ fn disconnected_on_disc() {
     assert!(!dm.path.dst.c_or_h);
     assert!(dm.path.src.c_or_h);
     assert_eq!(
-        dm.control,
+        dm.control(),
         ControlField::U {
             kind: UnnumberedKind::Dm,
             poll_final: PollFinal::Final(Final::Final),
@@ -807,7 +814,7 @@ fn disconnected_on_disc_p0() {
         panic!("expected Send");
     };
     assert_eq!(
-        dm.control,
+        dm.control(),
         ControlField::U {
             kind: UnnumberedKind::Dm,
             poll_final: PollFinal::Final(Final::NotFinal),
@@ -846,7 +853,7 @@ fn disconnected_on_ui_p1_also_sends_dm() {
         panic!("expected Send");
     };
     assert_eq!(
-        dm.control,
+        dm.control(),
         ControlField::U {
             kind: UnnumberedKind::Dm,
             poll_final: PollFinal::Final(Final::Final),
@@ -979,7 +986,7 @@ fn awaiting_t1_retries_when_under_n2() {
         panic!("expected Send");
     };
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::U {
             kind: UnnumberedKind::Sabme,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -1006,7 +1013,7 @@ fn a_silent_peer_costs_xid_commands_and_then_a_sabm() {
             panic!("expected Send");
         };
         assert_eq!(
-            frame.control,
+            frame.control(),
             ControlField::U {
                 kind: UnnumberedKind::Xid,
                 poll_final: PollFinal::Poll(Poll::Poll),
@@ -1030,7 +1037,7 @@ fn a_silent_peer_costs_xid_commands_and_then_a_sabm() {
         panic!("expected Send");
     };
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::U {
             kind: UnnumberedKind::Sabm,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -1106,7 +1113,7 @@ fn assert_sabm_follows(result: ConnectRequestResult, ctx: &LinkContext) {
         panic!("expected one frame");
     };
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::U {
             kind: UnnumberedKind::Sabm,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -1151,14 +1158,14 @@ fn an_frmr_to_our_xid_asks_once_more_in_linbpqs_order() {
         panic!("one XID");
     };
     assert_eq!(
-        xid.control,
+        xid.control(),
         ControlField::U {
             kind: UnnumberedKind::Xid,
             poll_final: PollFinal::Poll(Poll::Poll),
         }
     );
     assert_eq!(
-        xid.info[..],
+        xid.info()[..],
         [
             0x82, 0x80, 0x00, 0x1B, //
             0x02, 0x02, 0x21, 0x00, //
@@ -1194,7 +1201,7 @@ fn an_xid_response_that_agrees_to_mod_128_makes_the_v2_2_connection() {
         UnnumberedKind::Xid,
         Final::Final,
     );
-    answer.info = Bytes::from(peer.encode());
+    answer = answer.with_info(Bytes::from(peer.encode()));
 
     let ConnectRequestResult::Sabme(next, effects) = XidSent {
         retry_count: 0,
@@ -1209,7 +1216,7 @@ fn an_xid_response_that_agrees_to_mod_128_makes_the_v2_2_connection() {
         panic!("expected Send");
     };
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::U {
             kind: UnnumberedKind::Sabme,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -1229,7 +1236,7 @@ fn an_xid_response_that_asks_for_mod_8_makes_the_v2_0_connection() {
         UnnumberedKind::Xid,
         Final::Final,
     );
-    answer.info = Bytes::from(peer.encode());
+    answer = answer.with_info(Bytes::from(peer.encode()));
 
     let ConnectRequestResult::Sabm(next, _) = XidSent {
         retry_count: 0,
@@ -1290,7 +1297,7 @@ fn awaiting_release_t1_retries() {
         panic!("expected Send");
     };
     assert_eq!(
-        disc.control,
+        disc.control(),
         ControlField::U {
             kind: UnnumberedKind::Disc,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -1323,7 +1330,7 @@ fn awaiting_release_t1_gives_up() {
 /// An I-frame from the peer that polls: it wants an answer now.
 fn poll_i_frame(ns: u8, nr: u8, data: &[u8]) -> Frame {
     let mut frame = inbound_i_frame(ns, nr, data);
-    if let ControlField::I { ref mut poll, .. } = frame.control {
+    if let Body::I { ref mut poll, .. } = frame.body {
         *poll = Poll::Poll;
     }
     frame
@@ -1336,7 +1343,7 @@ fn one_frame(conn: &mut Connected) -> Frame {
 }
 
 fn is_supervisory(frame: &Frame, kind: SupervisoryKind) -> bool {
-    matches!(frame.control, ControlField::S { kind: sent, .. } if sent == kind)
+    matches!(frame.control(), ControlField::S { kind: sent, .. } if sent == kind)
 }
 
 fn inbound_i_frame(ns: u8, nr: u8, data: &[u8]) -> Frame {
@@ -1345,13 +1352,13 @@ fn inbound_i_frame(ns: u8, nr: u8, data: &[u8]) -> Frame {
             station::Id::try_from("NJ7P").unwrap(),
             station::Id::try_from("N7LEM").unwrap(),
         ),
-        control: ControlField::I {
+        body: Body::I {
             ns: Seq::new(ns, Modulus::Mod8).unwrap(),
             nr: Seq::new(nr, Modulus::Mod8).unwrap(),
             poll: Poll::NoPoll,
+            pid: super::super::Pid::NoLayer3,
+            info: Bytes::copy_from_slice(data),
         },
-        pid: Some(super::super::Pid::NoLayer3),
-        info: Bytes::copy_from_slice(data),
     }
 }
 
@@ -1372,14 +1379,14 @@ fn connected_send_i_frame() {
     assert!(frame.path.dst.c_or_h); // command
     assert!(!frame.path.src.c_or_h);
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::I {
             ns: Seq::new(0, Modulus::Mod8).unwrap(),
             nr: Seq::new(0, Modulus::Mod8).unwrap(),
             poll: Poll::NoPoll,
         }
     );
-    assert_eq!(&frame.info[..], b"hello");
+    assert_eq!(&frame.info()[..], b"hello");
 }
 
 #[test]
@@ -1482,7 +1489,7 @@ fn connected_receive_out_of_sequence() {
     // REJ sent with N(R)=V(R)=0.
     let frame = one_frame(&mut conn);
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::S {
             kind: SupervisoryKind::Rej,
             nr: Seq::new(0, Modulus::Mod8).unwrap(),
@@ -1522,7 +1529,7 @@ fn a_window_past_half_the_modulus_files_nothing_ahead_and_a_stale_copy_never_tak
     let frames = conn.take_frames();
     assert_eq!(frames.len(), 1);
     assert_eq!(
-        frames[0].control,
+        frames[0].control(),
         ControlField::S {
             kind: SupervisoryKind::Rej,
             nr: Seq::new(2, Modulus::Mod8).unwrap(),
@@ -1709,7 +1716,7 @@ fn recv_window_out_of_order_buffered_rej() {
     // REJ sent.
     let frame = one_frame(&mut conn);
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::S {
             kind: SupervisoryKind::Rej,
             nr: Seq::zero(Modulus::Mod8),
@@ -1818,11 +1825,10 @@ fn a_polled_copy_below_vr_the_session_has_not_taken_draws_one_rr_final() {
     let _ = conn.take_frames();
 
     let mut copy = inbound_i_frame(0, 0, b"a");
-    copy.control = ControlField::I {
-        ns: Seq::zero(Modulus::Mod8),
-        nr: Seq::zero(Modulus::Mod8),
-        poll: Poll::Poll,
+    let Body::I { poll, .. } = &mut copy.body else {
+        panic!("not an I-frame");
     };
+    *poll = Poll::Poll;
     let _ = conn.on_i_frame(&ctx, IFrame::of(&copy));
     assert_eq!(
         conn.take_frames(),
@@ -1884,7 +1890,7 @@ fn recv_window_below_low_sends_rr() {
     // RR with our current low (== V(R) == 1).
     let frame = one_frame(&mut conn);
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::S {
             kind: SupervisoryKind::Rr,
             nr: Seq::new(1, Modulus::Mod8).unwrap(),
@@ -1978,7 +1984,7 @@ fn a_frame_the_window_holds_is_acknowledged_before_the_session_reads_it() {
     let _ = conn.on_i_frame(&ctx, IFrame::of(&poll_i_frame(1, 0, b"b")));
     let frames = conn.take_frames();
     assert_eq!(
-        frames.last().map(|f| f.control),
+        frames.last().map(|f| f.control()),
         Some(ControlField::S {
             kind: SupervisoryKind::Rr,
             nr: Seq::new(2, Modulus::Mod8).unwrap(),
@@ -2012,7 +2018,7 @@ fn a_window_the_session_has_not_emptied_says_so_with_rnr() {
     conn.on_t2_expired(&ctx);
     let frames = conn.take_frames();
     assert_eq!(
-        frames.last().map(|f| f.control),
+        frames.last().map(|f| f.control()),
         Some(ControlField::S {
             kind: SupervisoryKind::Rnr,
             nr: Seq::new(4, Modulus::Mod8).unwrap(),
@@ -2056,7 +2062,7 @@ fn recv_window_full_at_modulus_half_sends_rnr() {
         "expected RNRs, got {:?}",
         frames
             .iter()
-            .map(|f| f.control)
+            .map(|f| f.control())
             .collect::<std::vec::Vec<_>>()
     );
     assert!(conn.flow.contains(Busy::RX));
@@ -2083,7 +2089,7 @@ fn recv_window_above_window_not_full_sends_rej() {
     assert!(
         is_supervisory(&frame, SupervisoryKind::Rej),
         "expected REJ for above-window frame, got {:?}",
-        frame.control
+        frame.control()
     );
     assert!(
         !conn.flow.contains(Busy::RX),
@@ -2119,7 +2125,7 @@ fn recv_window_above_window_not_full_sends_rej() {
     assert!(
         is_supervisory(&frame2, SupervisoryKind::Rr),
         "stale frame should get RR, got {:?}",
-        frame2.control
+        frame2.control()
     );
 }
 
@@ -2171,7 +2177,7 @@ fn take_rx_data_clears_rx_busy_and_sends_rr() {
     // before: what changed is that there is room again.
     let frame = one_frame(&mut conn);
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::S {
             kind: SupervisoryKind::Rr,
             nr: Seq::new(3, Modulus::Mod8).unwrap(),
@@ -2207,7 +2213,7 @@ fn recv_window_srej_for_newly_revealed_gap() {
 
     let frame = one_frame(&mut conn);
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::S {
             kind: SupervisoryKind::Srej,
             nr: Seq::new(1, Modulus::Mod8).unwrap(),
@@ -2285,7 +2291,7 @@ fn recv_window_srej_large_gap_falls_back_to_rej() {
 
     let frame = one_frame(&mut conn);
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::S {
             kind: SupervisoryKind::Rej,
             nr: Seq::zero(Modulus::Mod8),
@@ -2309,7 +2315,7 @@ fn recv_window_srej_window4_gap_fill() {
     let _effects = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(2, 0, b"c")));
     let frame = one_frame(&mut conn);
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::S {
             kind: SupervisoryKind::Srej,
             nr: Seq::new(1, Modulus::Mod8).unwrap(),
@@ -2333,7 +2339,7 @@ fn recv_window_srej_window4_large_gap_falls_back() {
     let _effects = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(3, 0, b"d")));
     let frame = one_frame(&mut conn);
     assert_eq!(
-        frame.control,
+        frame.control(),
         ControlField::S {
             kind: SupervisoryKind::Rej,
             nr: Seq::zero(Modulus::Mod8),
@@ -2350,13 +2356,12 @@ fn inbound_s_frame(kind: SupervisoryKind, nr: u8, poll: bool) -> Frame {
             station::Id::try_from("NJ7P").unwrap(),
             station::Id::try_from("N7LEM").unwrap(),
         ),
-        control: ControlField::S {
+        body: Body::S {
             kind,
             nr: Seq::new(nr, Modulus::Mod8).unwrap(),
             poll_final: PollFinal::Poll(if poll { Poll::Poll } else { Poll::NoPoll }),
+            info: Bytes::new(),
         },
-        pid: None,
-        info: Bytes::new(),
     }
 }
 
@@ -2497,7 +2502,7 @@ fn a_rej_sends_again_with_t1_started_over_and_t3_stopped() {
     let again: Vec<u8> = conn
         .take_frames()
         .iter()
-        .filter_map(|f| match f.control {
+        .filter_map(|f| match f.control() {
             ControlField::I { ns, .. } => Some(ns.value()),
             _ => None,
         })
@@ -2575,13 +2580,13 @@ fn inbound_i_frame_mod128(ns: u8, nr: u8) -> Frame {
             station::Id::try_from("NJ7P").unwrap(),
             station::Id::try_from("N7LEM").unwrap(),
         ),
-        control: ControlField::I {
+        body: Body::I {
             ns: Seq::new(ns, Modulus::Mod128).unwrap(),
             nr: Seq::new(nr, Modulus::Mod128).unwrap(),
             poll: Poll::NoPoll,
+            pid: super::super::Pid::NoLayer3,
+            info: Bytes::from_static(b"x"),
         },
-        pid: Some(super::super::Pid::NoLayer3),
-        info: Bytes::from_static(b"x"),
     }
 }
 
@@ -2722,7 +2727,7 @@ fn connected_srej_retransmits_one() {
 
     // Verify it's the right frame.
     let frame = one_frame(&mut conn);
-    assert_eq!(&frame.info[..], b"one");
+    assert_eq!(&frame.info()[..], b"one");
 }
 
 // --- Connected disconnect and link reset ---
@@ -2741,7 +2746,7 @@ fn connected_disconnect_request() {
     };
     assert!(disc.path.dst.c_or_h); // command
     assert_eq!(
-        disc.control,
+        disc.control(),
         ControlField::U {
             kind: UnnumberedKind::Disc,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -2769,7 +2774,7 @@ fn connected_on_disc() {
     };
     assert!(!ua.path.dst.c_or_h); // response
     assert_eq!(
-        ua.control,
+        ua.control(),
         ControlField::U {
             kind: UnnumberedKind::Ua,
             poll_final: PollFinal::Final(Final::Final),
@@ -2824,7 +2829,7 @@ fn recovery_with_frames_still_unacknowledged_sends_them_again_from_va() {
         .inner
         .take_frames()
         .iter()
-        .filter_map(|f| match f.control {
+        .filter_map(|f| match f.control() {
             ControlField::I { ns, .. } => Some(ns.value()),
             _ => None,
         })
@@ -2927,7 +2932,7 @@ fn timer_recovery_t1_sends_enquiry() {
     };
     assert!(rr.path.dst.c_or_h); // command
     assert_eq!(
-        rr.control,
+        rr.control(),
         ControlField::S {
             kind: SupervisoryKind::Rr,
             nr: Seq::zero(Modulus::Mod8),
@@ -3179,8 +3184,8 @@ fn peers_s(ctx: &LinkContext, kind: SupervisoryKind, nr: u8) -> Frame {
 fn sent_again(frames: &[Frame]) -> Vec<(u8, &[u8])> {
     frames
         .iter()
-        .filter_map(|f| match f.control {
-            ControlField::I { ns, .. } => Some((ns.value(), &f.info[..])),
+        .filter_map(|f| match f.control() {
+            ControlField::I { ns, .. } => Some((ns.value(), &f.info()[..])),
             _ => None,
         })
         .collect()
@@ -3327,7 +3332,7 @@ fn connected_sabm_while_connected_resets() {
     assert_eq!(frames.len(), 1);
     let ua = &frames[0];
     assert_eq!(
-        ua.control,
+        ua.control(),
         ControlField::U {
             kind: UnnumberedKind::Ua,
             poll_final: PollFinal::Final(Final::Final),
@@ -3388,7 +3393,7 @@ fn a_peers_sabm_at_our_modulus_is_the_link_and_another_modulus_is_refused() {
     assert_eq!(
         frames
             .iter()
-            .map(|f| f.control)
+            .map(|f| f.control())
             .collect::<std::vec::Vec<_>>(),
         std::vec![ControlField::U {
             kind: UnnumberedKind::Ua,
@@ -3407,7 +3412,7 @@ fn a_peers_sabm_at_our_modulus_is_the_link_and_another_modulus_is_refused() {
         panic!("an answer");
     };
     assert_eq!(
-        answer.control,
+        answer.control(),
         ControlField::U {
             kind: UnnumberedKind::Dm,
             poll_final: PollFinal::Final(Final::Final),
@@ -3460,7 +3465,7 @@ fn a_v20_link_that_takes_the_peers_sabm_is_up_at_once() {
     let frames = connected.windows.tx.take_frames();
     assert_eq!(frames.len(), 1);
     assert_eq!(
-        frames[0].control,
+        frames[0].control(),
         ControlField::U {
             kind: UnnumberedKind::Ua,
             poll_final: PollFinal::Final(Final::Final),
@@ -3530,7 +3535,9 @@ fn an_xid_command_is_answered_with_what_both_agree_on() {
         UnnumberedKind::Xid,
         Poll::Poll,
     );
-    xid.info = Bytes::from(super::super::xid::XidParams::from_params(&proposed).encode());
+    xid = xid.with_info(Bytes::from(
+        super::super::xid::XidParams::from_params(&proposed).encode(),
+    ));
 
     assert_eq!(conn.on_xid_command(&mut ctx, &xid), WindowEffects::NONE);
     assert_eq!(ctx.params.window_size.get(), 2, "the smaller window");
@@ -3546,7 +3553,7 @@ fn an_xid_command_is_answered_with_what_both_agree_on() {
         panic!("an XID response");
     };
     assert_eq!(
-        answer.control,
+        answer.control(),
         ControlField::U {
             kind: UnnumberedKind::Xid,
             poll_final: PollFinal::Final(Final::Final),
@@ -3554,7 +3561,7 @@ fn an_xid_command_is_answered_with_what_both_agree_on() {
     );
     assert_eq!(answer.path.src.id, station::Id::try_from("NJ7P").unwrap());
     assert_eq!(answer.path.dst.id, station::Id::try_from("N7LEM").unwrap());
-    let said = super::super::xid::XidParams::parse(&answer.info).unwrap();
+    let said = super::super::xid::XidParams::parse(answer.info()).unwrap();
     assert_eq!(
         said.negotiate(&super::super::xid::XidParams::from_params(&proposed))
             .window_size
@@ -3600,13 +3607,13 @@ fn inbound_i_frame_with_pid(ns: u8, nr: u8, pid: super::super::Pid, data: &[u8])
             station::Id::try_from("NJ7P").unwrap(),
             station::Id::try_from("N7LEM").unwrap(),
         ),
-        control: ControlField::I {
+        body: Body::I {
             ns: Seq::new(ns, Modulus::Mod8).unwrap(),
             nr: Seq::new(nr, Modulus::Mod8).unwrap(),
             poll: Poll::NoPoll,
+            pid,
+            info: Bytes::copy_from_slice(data),
         },
-        pid: Some(pid),
-        info: Bytes::copy_from_slice(data),
     }
 }
 
@@ -3797,13 +3804,13 @@ fn tla_trace3_accumulation_overflow_loses_the_batch() {
                 station::Id::try_from("NJ7P").unwrap(),
                 station::Id::try_from("N7LEM").unwrap(),
             ),
-            control: ControlField::I {
+            body: Body::I {
                 ns: Seq::new(i, Modulus::Mod128).unwrap(),
                 nr: Seq::new(0, Modulus::Mod128).unwrap(),
                 poll: Poll::NoPoll,
+                pid: Pid::CompressedMore,
+                info: Bytes::from(big_payload.clone()),
             },
-            pid: Some(Pid::CompressedMore),
-            info: Bytes::from(big_payload.clone()),
         };
         let _ = conn.on_i_frame(&ctx, IFrame::of(&frame));
     }
@@ -3935,13 +3942,13 @@ fn tx_rx_compression_roundtrip() {
         .expect("should accept data");
     let frames = tx_conn.windows.tx.take_frames();
     assert_eq!(frames.len(), 1);
-    assert_eq!(frames[0].pid, Some(Pid::CompressedFinal));
+    assert_eq!(frames[0].pid(), Some(Pid::CompressedFinal));
 
     // RX side: feed the compressed frame, decompress with CompressSession.
     let rx_ctx = test_ctx();
     let mut rx_conn = default_connected();
     let mut rx_cs = CompressSession::new(true, 256);
-    let rx_frame = inbound_i_frame_with_pid(0, 0, Pid::CompressedFinal, &frames[0].info);
+    let rx_frame = inbound_i_frame_with_pid(0, 0, Pid::CompressedFinal, frames[0].info());
     let _ = rx_conn.on_i_frame(&rx_ctx, IFrame::of(&rx_frame));
     let (rx_pid, rx_data) = rx_conn.take_rx_data(&rx_ctx).expect("slot 0 occupied");
     let result = rx_cs.decompress_inbound(rx_pid, rx_data);
@@ -3967,13 +3974,13 @@ fn inbound_i_frame_128(ns: u8, data: &[u8]) -> Frame {
             station::Id::try_from("NJ7P").unwrap(),
             station::Id::try_from("N7LEM").unwrap(),
         ),
-        control: ControlField::I {
+        body: Body::I {
             ns: Seq::new(ns, Modulus::Mod128).unwrap(),
             nr: Seq::zero(Modulus::Mod128),
             poll: Poll::NoPoll,
+            pid: super::super::Pid::NoLayer3,
+            info: Bytes::copy_from_slice(data),
         },
-        pid: Some(super::super::Pid::NoLayer3),
-        info: Bytes::copy_from_slice(data),
     }
 }
 
@@ -4058,14 +4065,14 @@ fn an_srej_sends_its_frame_again_and_measures_nothing() {
         panic!("the one frame again");
     };
     assert_eq!(
-        again.control,
+        again.control(),
         ControlField::I {
             ns: Seq::zero(Modulus::Mod8),
             nr: Seq::zero(Modulus::Mod8),
             poll: Poll::NoPoll,
         }
     );
-    assert_eq!(&again.info[..], b"x");
+    assert_eq!(&again.info()[..], b"x");
 }
 
 /// The answer to recovery's enquiry that leaves a frame outstanding:
@@ -4100,7 +4107,7 @@ fn an_enquirys_answer_that_leaves_a_frame_outstanding_still_measures_the_channel
     let [ref again] = recovering.inner.take_frames()[..] else {
         panic!("the frame again");
     };
-    assert_eq!(&again.info[..], b"x");
+    assert_eq!(&again.info()[..], b"x");
 }
 
 /// Four ahead at k = 4 is no frame the peer may send yet, and so a
@@ -4192,7 +4199,9 @@ fn xid_response_saying(params: &NegotiatedParams) -> Frame {
         UnnumberedKind::Xid,
         Final::Final,
     );
-    answer.info = Bytes::from(super::super::xid::XidParams::capabilities(params, true).encode());
+    answer = answer.with_info(Bytes::from(
+        super::super::xid::XidParams::capabilities(params, true).encode(),
+    ));
     answer
 }
 
@@ -4235,7 +4244,9 @@ fn an_xid_command_asking_for_another_modulus_gets_the_defaults_at_the_links_own(
         UnnumberedKind::Xid,
         Poll::Poll,
     );
-    xid.info = Bytes::from(super::super::xid::XidParams::from_params(&proposed).encode());
+    xid = xid.with_info(Bytes::from(
+        super::super::xid::XidParams::from_params(&proposed).encode(),
+    ));
 
     assert_eq!(
         conn.on_xid_command(&mut ctx, &xid).indications,
@@ -4259,7 +4270,7 @@ fn an_xid_command_asking_for_another_modulus_gets_the_defaults_at_the_links_own(
     let [answer] = &frames[..] else {
         panic!("an XID response");
     };
-    let said = super::super::xid::XidParams::parse(&answer.info).unwrap();
+    let said = super::super::xid::XidParams::parse(answer.info()).unwrap();
     assert!(said.supports_mod128(), "the answer says modulo 128");
 }
 
@@ -4326,7 +4337,9 @@ fn a_receive_limit_that_is_not_believed_is_told() {
     let mut ctx = ctx_with(NegotiatedParams::defaults_at(Modulus::Mod128));
     let mut conn = Connected::initial(RejectMode::Rej, ctx.params.window_size);
     let mut xid = inbound_u_frame(UnnumberedKind::Xid, true);
-    xid.info = Bytes::from(super::super::xid::XidParams::from_params(&peer).encode());
+    xid = xid.with_info(Bytes::from(
+        super::super::xid::XidParams::from_params(&peer).encode(),
+    ));
     let effects = conn.on_xid_command(&mut ctx, &xid);
     assert_eq!(ctx.params.max_info_len, 256);
     assert_eq!(
@@ -4406,7 +4419,7 @@ fn under_v22_a_station_that_will_not_negotiate_fails_the_call() {
         UnnumberedKind::Xid,
         Final::Final,
     );
-    unreadable.info = Bytes::from_static(&[0x00]);
+    unreadable = unreadable.with_info(Bytes::from_static(&[0x00]));
 
     for result in [
         asked(Order::Figure).on_dm(&mut v22(), &dm),
@@ -4435,7 +4448,9 @@ fn an_xid_crossing_ours_is_answered_with_what_the_two_offers_settle_on() {
     });
     let ctx = test_ctx();
     let mut xid = inbound_u_frame(UnnumberedKind::Xid, true);
-    xid.info = Bytes::from(super::super::xid::XidParams::from_params(&peer).encode());
+    xid = xid.with_info(Bytes::from(
+        super::super::xid::XidParams::from_params(&peer).encode(),
+    ));
     let effects = XidSent {
         retry_count: 0,
         order: Order::Figure,
@@ -4445,14 +4460,14 @@ fn an_xid_crossing_ours_is_answered_with_what_the_two_offers_settle_on() {
         panic!("one answer");
     };
     assert_eq!(
-        answer.control,
+        answer.control(),
         ControlField::U {
             kind: UnnumberedKind::Xid,
             poll_final: PollFinal::Final(Final::Final),
         }
     );
     assert_eq!(
-        answer.info[..],
+        answer.info()[..],
         [
             0x82, 0x80, 0x00, 0x1B, 0x02, 0x02, 0x21, 0x00, 0x03, 0x03, 0x82, 0xA4, 0x02, 0x06,
             0x04, 0x00, 0x00, 0x08, 0x00, 0x08, 0x01, 0x02, 0x09, 0x04, 0x00, 0x00, 0x27, 0x10,

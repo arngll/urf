@@ -301,7 +301,7 @@ impl TransmitWindow {
     /// Sole public entry point — dispatch is internal.
     pub(crate) fn push(&mut self, frame: Frame) {
         use super::frame::ControlField;
-        match &frame.control {
+        match frame.control() {
             ControlField::I { .. } => self.push_iframe(frame),
             ControlField::S { kind, .. } => match kind {
                 SupervisoryKind::Rr => self.push_rr(frame),
@@ -415,7 +415,7 @@ impl TransmitWindow {
 fn is_plain_rr(frame: &Frame) -> bool {
     use super::frame::{ControlField, PollFinal};
     matches!(
-        frame.control,
+        frame.control(),
         ControlField::S {
             kind: SupervisoryKind::Rr,
             poll_final: PollFinal::Final(Final::NotFinal),
@@ -425,7 +425,7 @@ fn is_plain_rr(frame: &Frame) -> bool {
 }
 
 fn iframe_ns(frame: &Frame) -> Option<Seq> {
-    match frame.control {
+    match frame.control() {
         super::frame::ControlField::I { ns, .. } => Some(ns),
         _ => None,
     }
