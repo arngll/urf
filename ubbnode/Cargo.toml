@@ -66,7 +66,7 @@ webpki-roots = "1"
 winnow = "1"
 retrocompressor = "1.0.1"
 wildmatch = "2.6.1"
-lru = "0.12"
+lru = "0.18"
 maidenhead = "0.2"
 axum-extra = { version = "0.12.6", features = ["cookie"] }
 mail-parser = "0.11.9"
