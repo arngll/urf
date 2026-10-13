@@ -178,7 +178,7 @@ fn an_rtt_message_is_linbpqs_236_bytes() {
         last: 20,
         id: 3,
         alias: alias("NODEA"),
-        software: *b"UKZA0001 ",
+        software: *b"PKTD0001 ",
         flags: Flags {
             inp: true,
             max_rtt: Some(90),
@@ -188,7 +188,7 @@ fn an_rtt_message_is_linbpqs_236_bytes() {
     };
     let bytes = message.encode();
     assert_eq!(bytes.len(), RTT_LEN);
-    let mut expected = b"L3RTT:      12345         17         20          3 NODEA  LEVEL3_V2.1 UKZA0001 $M90 $N $H4".to_vec();
+    let mut expected = b"L3RTT:      12345         17         20          3 NODEA  LEVEL3_V2.1 PKTD0001 $M90 $N $H4".to_vec();
     expected.resize(RTT_LEN, b' ');
     assert_eq!(bytes.to_vec(), expected);
     assert_eq!(RttMessage::parse(&bytes).unwrap(), message);
@@ -234,7 +234,7 @@ fn params() -> ProbeParams {
         retries: 2,
         max_rtt: Duration::from_secs(60),
         alias: alias("NJ7P"),
-        software: *b"UKZA0001 ",
+        software: *b"PKTD0001 ",
         flags: Flags {
             inp: true,
             max_rtt: Some(90),
@@ -558,7 +558,7 @@ fn an_rtt_message_says_the_ip_versions_and_skips_a_flag_it_does_not_know() {
         last: 3,
         id: 4,
         alias: alias("NODEA"),
-        software: *b"UKZA0001 ",
+        software: *b"PKTD0001 ",
         flags: Flags {
             ip: Some("4".to_owned()),
             ..Flags::default()
@@ -566,7 +566,7 @@ fn an_rtt_message_says_the_ip_versions_and_skips_a_flag_it_does_not_know() {
     };
     let bytes = message.encode();
     let mut expected =
-        b"L3RTT:          1          2          3          4 NODEA  LEVEL3_V2.1 UKZA0001 $I4"
+        b"L3RTT:          1          2          3          4 NODEA  LEVEL3_V2.1 PKTD0001 $I4"
             .to_vec();
     expected.resize(RTT_LEN, b' ');
     assert_eq!(bytes.to_vec(), expected);

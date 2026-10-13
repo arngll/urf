@@ -1110,7 +1110,7 @@ pub(crate) enum Taken {
 }
 
 /// A connected link's flags and counts, as AX.25's SDL keeps them
-/// and ukza adds to them: all clear when the link comes up.
+/// and packetd adds to them: all clear when the link comes up.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Conditions {
     /// The peer is owed N(R) for what the session has taken.  T2 sends

@@ -143,7 +143,7 @@ fn the_option_bits_are_the_figures_and_unknown_ones_are_kept_as_they_came() {
 
 /// Every bit of the two fields figure 4.5 pins down, checked
 /// against the figure rather than against ourselves.  Getting these
-/// wrong is invisible between two ukza, which read the same table,
+/// wrong is invisible between two packetd, which read the same table,
 /// and is what LinBPQ rejected with FRMR (ukza-7fy.22).
 #[test]
 fn the_negotiable_fields_are_the_bits_figure_4_5_names() {
