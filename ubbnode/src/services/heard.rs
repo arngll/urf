@@ -5,7 +5,7 @@
 use tokio_util::sync::CancellationToken;
 
 use crate::store::mheard;
-use urf::types::config::services::HeardConfig;
+use urf::config::services::HeardConfig;
 
 pub fn spawn(config: &HeardConfig, heard: mheard::Handle, cancel: CancellationToken) {
     let every = config.every;

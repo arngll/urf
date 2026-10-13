@@ -32,7 +32,7 @@ pub(crate) struct TestStation {
     /// Node alias.
     pub my_alias: Option<urf::types::netrom::Alias>,
     /// Node configuration.
-    pub config: Arc<station::Config>,
+    pub config: Arc<urf::config::Config>,
     /// Monitor log ring buffer.
     pub monitor_log: MonitorLog,
     /// Timestamp when the station was started.
@@ -62,7 +62,7 @@ pub(crate) fn spawn_station() -> (TestStation, CancellationToken) {
 
 /// Create a [`TestStation`] from a custom configuration.
 pub(crate) fn spawn_station_with_config(
-    config: station::Config,
+    config: urf::config::Config,
 ) -> (TestStation, CancellationToken) {
     let config = Arc::new(config);
     let crate::store::Stores { profiles, wp, hadr, mheard, messages } =

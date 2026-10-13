@@ -55,7 +55,7 @@ pub struct Stores {
 }
 
 /// Open all station-level data stores.
-pub fn open_stores(config: &station::Config) -> Result<Stores, StoreError> {
+pub fn open_stores(config: &urf::config::Config) -> Result<Stores, StoreError> {
     let paths = Paths {
         profiles: db_path(config, "profiles_node.db")?,
         wp: db_path(config, "wp.db")?,
@@ -158,7 +158,7 @@ pub struct StoreHandles {
 
 #[cfg(test)]
 mod tests {
-    fn in_directory(dir: &std::path::Path) -> urf::types::station::Config {
+    fn in_directory(dir: &std::path::Path) -> urf::config::Config {
         let mut config = urf::test_util::test_config();
         config.storage.sqlite_data_dir = dir.to_path_buf();
         config

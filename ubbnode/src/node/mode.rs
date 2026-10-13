@@ -317,7 +317,7 @@ mod tests {
     async fn a_station_running_the_conference_reaches_it_from_its_own_node_prompt() {
         let (ts, _cancel) = spawn_station();
         let convers = crate::services::convers::spawn(
-            &urf::types::config::ConversConfig::default(),
+            &urf::config::ConversConfig::default(),
             &ts.my_id,
             &ts.connector,
             tokio_util::sync::CancellationToken::new(),

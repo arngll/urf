@@ -28,7 +28,7 @@ use crate::chat::roster::Roster;
 use crate::chat::types::*;
 use crate::command::definitions::{Definitions, Diagnostic, Invocation, ValueType};
 use crate::command::eval::{Bound, Reads, Signature};
-use urf::types::config::services::Address;
+use urf::config::services::Address;
 use urf::types::netrom;
 use urf::types::station;
 
@@ -60,7 +60,7 @@ pub struct Config {
 
 impl Config {
     /// Build from station config and node identity.
-    pub fn from_station_config(config: &urf::types::station::Config, my_id: &station::Id) -> Self {
+    pub fn from_station_config(config: &urf::config::Config, my_id: &station::Id) -> Self {
         let chat_cfg = config.services.as_ref().and_then(|s| s.chat.as_ref());
         let addresses = chat_cfg.map(|c| c.address.as_slice()).unwrap_or_default();
         let call = addresses.iter().find_map(|a| match a {

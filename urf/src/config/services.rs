@@ -27,7 +27,7 @@ use super::{ChatConfig, FingerConfig, HttpConfig, SshConfig, TelnetConfig, Trans
 ///
 /// ```
 /// use std::net::SocketAddr;
-/// use urf::types::config::services::TcpBinding;
+/// use urf::config::services::TcpBinding;
 ///
 /// let binding = TcpBinding {
 ///     addr: "127.0.0.1:8010".parse().unwrap(),
@@ -96,7 +96,7 @@ pub struct NoBindings;
 /// the global `TlsConfig`.
 ///
 /// ```
-/// use urf::types::config::services::TlsConfig;
+/// use urf::config::services::TlsConfig;
 ///
 /// let tls = TlsConfig {
 ///     cert: "/etc/ubbnode/cert.pem".into(),
@@ -118,7 +118,7 @@ pub struct TlsConfig {
 /// (e.g., spawn services and the AGW emulator).
 ///
 /// ```
-/// use urf::types::config::services::{Address, Ports, TcpBinding};
+/// use urf::config::services::{Address, Ports, TcpBinding};
 /// use urf::types::{netrom, station};
 ///
 /// let addrs = vec![
@@ -293,7 +293,7 @@ pub struct AbtpService {
 /// digipeater/NET/ROM router).
 ///
 /// ```
-/// use urf::types::config::services::ServicesConfig;
+/// use urf::config::services::ServicesConfig;
 ///
 /// let cfg = ServicesConfig::default();
 /// assert!(cfg.telnet.is_none());
@@ -381,7 +381,7 @@ mod tests {
         let tcp = Address::Tcp(TcpBinding { addr: "127.0.0.1:8010".parse().unwrap(), tls: None });
         let ax25 = Address::Ax25 {
             id: station::Id::parse("N7LEM-3").unwrap(),
-            ports: crate::types::config::services::Ports::Every,
+            ports: crate::config::services::Ports::Every,
         };
         let nr = Address::Netrom {
             alias: netrom::Alias::parse("WLNK").unwrap(),
@@ -422,15 +422,15 @@ mod tests {
             }),
             http: Some(HttpConfig { tcp: Bindings::one(tcp()), rhp_enabled: true }),
             finger: Some(FingerConfig { tcp: Bindings::one(tcp()) }),
-            bbs: Some(crate::types::config::MailConfig {
-                listeners: crate::types::config::Listeners {
-                    smtp: Some(crate::types::config::SmtpConfig { tcp: Bindings::one(tcp()) }),
+            bbs: Some(crate::config::MailConfig {
+                listeners: crate::config::Listeners {
+                    smtp: Some(crate::config::SmtpConfig { tcp: Bindings::one(tcp()) }),
                     ..Default::default()
                 },
                 ..Default::default()
             }),
             chat: Some(ChatConfig { address: Vec::new(), welcome: "Hello".into(), links: vec![] }),
-            convers: Some(crate::types::config::ConversConfig::default()),
+            convers: Some(crate::config::ConversConfig::default()),
             relay: None,
             gateway: Vec::new(),
             spawn: vec![SpawnServiceConfig {

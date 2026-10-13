@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use urf::types::config::TimeBand;
+use urf::config::TimeBand;
 use urf::types::message;
 
 /// A parsed connect script command.

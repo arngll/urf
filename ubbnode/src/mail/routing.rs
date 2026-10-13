@@ -6,8 +6,8 @@
 
 use crate::store::profile;
 use crate::store::wp;
-use urf::types::config::AtCall;
-use urf::types::config::ForwardRemoteConfig;
+use urf::config::AtCall;
+use urf::config::ForwardRemoteConfig;
 use urf::types::ha::Address;
 use urf::types::message;
 use urf::types::station;

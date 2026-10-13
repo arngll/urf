@@ -711,9 +711,7 @@ async fn a_forwarding_partners_welcome_opens_with_the_sid_it_is_offered() {
 #[tokio::test]
 async fn the_sid_a_forward_session_announces_is_one_we_recognize() {
     let actions = crate::mail::session::AwaitingSid::new_outgoing(
-        &urf::types::config::ForwardRemoteConfig::new(
-            urf::types::station::Id::parse("W1AW").unwrap(),
-        ),
+        &urf::config::ForwardRemoteConfig::new(urf::types::station::Id::parse("W1AW").unwrap()),
         Vec::new(),
     )
     .on_connected();

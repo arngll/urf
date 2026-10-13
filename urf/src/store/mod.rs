@@ -10,12 +10,13 @@ pub mod schema;
 
 pub use error::StoreError;
 
-use crate::types::station;
-
 /// Where the database called `name` lives under the station's
 /// storage, the directory made if it is not there; `:memory:` for
 /// a station that keeps nothing.
-pub fn db_path(config: &station::Config, name: &str) -> Result<std::path::PathBuf, StoreError> {
+pub fn db_path(
+    config: &crate::config::Config,
+    name: &str,
+) -> Result<std::path::PathBuf, StoreError> {
     if config.storage.in_memory() {
         return Ok(std::path::PathBuf::from(":memory:"));
     }
@@ -27,11 +28,12 @@ pub fn db_path(config: &station::Config, name: &str) -> Result<std::path::PathBu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::config::StationConfig;
+    use crate::config::StationConfig;
+    use crate::types::station;
 
-    fn keeping(storage: &std::path::Path) -> station::Config {
+    fn keeping(storage: &std::path::Path) -> crate::config::Config {
         let mut config =
-            station::Config::new(StationConfig::new(station::Id::parse("N7LEM").unwrap()));
+            crate::config::Config::new(StationConfig::new(station::Id::parse("N7LEM").unwrap()));
         config.storage.sqlite_data_dir = storage.to_owned();
         config
     }

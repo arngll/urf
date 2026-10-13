@@ -39,7 +39,7 @@ async fn main() -> anyhow::Result<()> {
     // Parse config before telemetry so config-file settings take effect.
     // Errors go to stderr via anyhow — no logger needed yet.
     let invocation = Invocation::parse(std::env::args().skip(1), "ubbnode.kdl", Owner::Node)?;
-    let sc: Arc<station::Config> = Arc::from(invocation.load()?);
+    let sc: Arc<urf::config::Config> = Arc::from(invocation.load()?);
 
     if let Command::AddSysop(operator) = &invocation.command {
         return add_sysop(&sc, operator);
@@ -96,7 +96,7 @@ async fn shut_down(
     log::info!("Shutdown complete.");
 }
 
-fn start_mail_timer(sc: &station::Config, wiring: &Wiring, cancel: &CancellationToken) {
+fn start_mail_timer(sc: &urf::config::Config, wiring: &Wiring, cancel: &CancellationToken) {
     // Mail maintenance timer.
     if sc.mail().is_some() {
         tokio::spawn(mail_timer::run_mail_timer(
@@ -112,7 +112,7 @@ enum Preflight {
     Done,
 }
 
-fn preflight(invocation: &Invocation, sc: &station::Config) -> anyhow::Result<Preflight> {
+fn preflight(invocation: &Invocation, sc: &urf::config::Config) -> anyhow::Result<Preflight> {
     let answers_on_tcp = sc.services.as_ref().is_some_and(|svc| {
         svc.telnet.is_some()
             || svc.ssh.is_some()
@@ -120,7 +120,7 @@ fn preflight(invocation: &Invocation, sc: &station::Config) -> anyhow::Result<Pr
                 .spawn
                 .iter()
                 .flat_map(|s| s.address.iter())
-                .any(|a| matches!(a, urf::types::config::services::Address::Tcp(_)))
+                .any(|a| matches!(a, urf::config::services::Address::Tcp(_)))
     });
     if answers_on_tcp && sc.daemon.is_none() {
         anyhow::bail!(
@@ -167,7 +167,7 @@ impl Wiring {
 }
 
 fn open_stores(
-    sc: &station::Config,
+    sc: &urf::config::Config,
 ) -> anyhow::Result<(ubbnode::store::Stores, identity::store::Handle)> {
     let identity_db = urf::store::db_path(sc, "identity.db")?;
     let (stores, identities) = std::thread::scope(|scope| {
@@ -178,7 +178,7 @@ fn open_stores(
     Ok((stores?, identities?))
 }
 
-fn wire(sc: &Arc<station::Config>, cancel: &CancellationToken) -> anyhow::Result<Wiring> {
+fn wire(sc: &Arc<urf::config::Config>, cancel: &CancellationToken) -> anyhow::Result<Wiring> {
     let my_id = sc.station.id;
     let my_alias = sc.node_alias().cloned();
     let node_id_str = my_id.to_string();
@@ -327,7 +327,7 @@ fn wire(sc: &Arc<station::Config>, cancel: &CancellationToken) -> anyhow::Result
 // The protocol-engine interface: attached where the operator says
 // the engine is, and honestly unattached when they name none.
 fn attach_engine(
-    sc: &station::Config,
+    sc: &urf::config::Config,
     my_id: &station::Id,
     destinations: &urf::session::Destinations,
     monitor_tx: &tokio::sync::broadcast::Sender<urf::monitor::MonitorFrame>,
@@ -360,7 +360,7 @@ struct Engines {
 }
 
 fn spawn_engines(
-    sc: &station::Config,
+    sc: &urf::config::Config,
     my_id: &station::Id,
     connector: &Arc<dyn urf::transport::Connector>,
     stores: &ubbnode::store::StoreHandles,
@@ -401,7 +401,7 @@ fn spawn_engines(
     Engines { chat, convers, forward }
 }
 
-fn connect_aprs(sc: &station::Config) -> Option<ubbnode::aprs::client::Client> {
+fn connect_aprs(sc: &urf::config::Config) -> Option<ubbnode::aprs::client::Client> {
     sc.aprs().and_then(|aprs| {
         match ubbnode::aprs::client::Client::connect(&aprs.address.to_string()) {
             Ok(client) => {
@@ -417,7 +417,7 @@ fn connect_aprs(sc: &station::Config) -> Option<ubbnode::aprs::client::Client> {
 }
 
 fn spawn_beacons(
-    sc: &station::Config,
+    sc: &urf::config::Config,
     connector: &Arc<dyn urf::transport::Connector>,
     my_id: &station::Id,
     stores: &ubbnode::store::StoreHandles,
@@ -447,28 +447,27 @@ fn spawn_beacons(
 }
 
 async fn start_servers(
-    sc: &station::Config,
+    sc: &urf::config::Config,
     w: &Wiring,
 ) -> anyhow::Result<Vec<tokio::task::JoinHandle<()>>> {
     let mut server_handles: Vec<tokio::task::JoinHandle<()>> = Vec::new();
 
     // A config that names no services gets the station defaults
     // (telnet, SSH, HTTP).
-    let svc = sc
-        .services
-        .clone()
-        .unwrap_or_else(urf::types::config::services::ServicesConfig::station_defaults);
+    let svc =
+        sc.services.clone().unwrap_or_else(urf::config::services::ServicesConfig::station_defaults);
 
     // A binding that names its own certificate serves it; any other
     // serves the station's.
-    let tls_for = |binding: &urf::types::config::services::TcpBinding| -> anyhow::Result<Option<tls::TlsState>> {
-        match &binding.tls {
-            Some(own) => Ok(Some(tls::load_from_pem(&own.cert, &own.key).map_err(|e| {
-                anyhow::anyhow!("TLS configuration error on {}: {e}", binding.addr)
-            })?)),
-            None => Ok(w.tls_state.clone()),
-        }
-    };
+    let tls_for =
+        |binding: &urf::config::services::TcpBinding| -> anyhow::Result<Option<tls::TlsState>> {
+            match &binding.tls {
+                Some(own) => Ok(Some(tls::load_from_pem(&own.cert, &own.key).map_err(|e| {
+                    anyhow::anyhow!("TLS configuration error on {}: {e}", binding.addr)
+                })?)),
+                None => Ok(w.tls_state.clone()),
+            }
+        };
 
     let mail = svc.bbs.as_ref();
     if let Some(cfg) = &svc.http {
@@ -598,10 +597,8 @@ async fn start_servers(
 
 async fn serve<F, Fut>(
     name: &str,
-    bindings: &urf::types::config::services::Bindings,
-    tls_for: &dyn Fn(
-        &urf::types::config::services::TcpBinding,
-    ) -> anyhow::Result<Option<tls::TlsState>>,
+    bindings: &urf::config::services::Bindings,
+    tls_for: &dyn Fn(&urf::config::services::TcpBinding) -> anyhow::Result<Option<tls::TlsState>>,
     handles: &mut Vec<tokio::task::JoinHandle<()>>,
     start: F,
 ) -> anyhow::Result<()>
@@ -622,7 +619,10 @@ where
     Ok(())
 }
 
-fn add_sysop(sc: &station::Config, operator: &urf::types::station::Callsign) -> anyhow::Result<()> {
+fn add_sysop(
+    sc: &urf::config::Config,
+    operator: &urf::types::station::Callsign,
+) -> anyhow::Result<()> {
     let path = urf::store::db_path(sc, "identity.db")?;
     let password = ask_password(&format!("password for {operator}: "))?;
     let store = identity::store::Handle::open(&path)?;

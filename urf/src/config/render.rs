@@ -4,16 +4,14 @@ use std::time::Duration;
 
 use kdl::{KdlDocument, KdlEntry, KdlEntryFormat, KdlNode, KdlValue};
 
-use crate::types::config::services::{
-    Address, Bindings, GatewayCall, Ports, ServicesConfig, TcpBinding,
-};
-use crate::types::config::{
+use crate::config::services::{Address, Bindings, GatewayCall, Ports, ServicesConfig, TcpBinding};
+use crate::config::{
     self, AtCall, FilterResult, ForwardRemoteConfig, ForwardVia, Forwarding, IspConfig,
     LifetimeOverride, MailConfig, Security, Transmit, tnc, ttylinkd,
 };
-use crate::types::{ha, station};
+use crate::types::ha;
 
-pub(crate) fn station_config(cfg: &station::Config) -> String {
+pub(crate) fn station_config(cfg: &crate::config::Config) -> String {
     let mut nodes = vec![station_stanza(cfg)];
     nodes.extend(cfg.netrom.as_ref().map(|n| block("netrom", vec![value("id", n.id.to_string())])));
     nodes.extend(cfg.tls.as_ref().map(tls));
@@ -145,7 +143,7 @@ fn duration_text(d: Duration) -> String {
     format!("PT{}.{:09}S", d.as_secs(), d.subsec_nanos())
 }
 
-fn station_stanza(cfg: &station::Config) -> KdlNode {
+fn station_stanza(cfg: &crate::config::Config) -> KdlNode {
     let station = &cfg.station;
     let mut children = vec![value("id", station.id.to_string())];
     children.extend(station.ctext.as_deref().map(|text| value("ctext", text)));
@@ -188,10 +186,10 @@ fn engine_address(address: &tnc::Address) -> KdlNode {
     node("address", [entry(kind), entry(text)])
 }
 
-fn sessions_address(address: &config::sessions::Address) -> KdlNode {
+fn sessions_address(address: &crate::listen::Listen) -> KdlNode {
     match address {
-        config::sessions::Address::Tcp(addr) => tcp_address(addr),
-        config::sessions::Address::Unix(p) => node("address", [entry("unix"), entry(path(p))]),
+        crate::listen::Listen::Tcp(addr) => tcp_address(addr),
+        crate::listen::Listen::Unix(p) => node("address", [entry("unix"), entry(path(p))]),
     }
 }
 
@@ -262,7 +260,7 @@ fn security(name: &str, s: Security) -> KdlNode {
     )
 }
 
-fn telemetry(t: &config::TelemetryConfig) -> KdlNode {
+fn telemetry(t: &crate::telemetry::TelemetryConfig) -> KdlNode {
     let mut children = Vec::new();
     children.extend(t.otlp_endpoint.as_deref().map(|e| value("otlp_endpoint", e)));
     children.extend(t.service_name.as_deref().map(|n| value("service_name", n)));

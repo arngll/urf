@@ -20,8 +20,8 @@ use std::sync::Arc;
 use super::{Leave, Mode};
 use crate::session::State;
 use async_trait::async_trait;
+use urf::config::services::SpawnServiceConfig;
 use urf::tty::Tty;
-use urf::types::config::services::SpawnServiceConfig;
 
 const EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -128,8 +128,8 @@ mod tests {
     use super::*;
     use crate::session::Proven;
     use crate::session::mock_io::MockIo;
-    use urf::types::config::services::Name;
-    use urf::types::config::services::Program;
+    use urf::config::services::Name;
+    use urf::config::services::Program;
     use urf::types::station;
 
     fn test_state() -> State {

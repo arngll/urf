@@ -14,7 +14,7 @@ use igd_next::aio::tokio::{self as igd_aio, Tokio};
 use igd_next::{PortMappingProtocol, SearchOptions};
 use tokio_util::sync::CancellationToken;
 
-use urf::types::config::services::ServicesConfig;
+use urf::config::services::ServicesConfig;
 use urf::types::port;
 use urf::types::station;
 
@@ -212,10 +212,10 @@ impl Mapped {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::types::config::HttpConfig;
-    use urf::types::config::TelnetConfig;
-    use urf::types::config::services::Bindings;
-    use urf::types::config::services::TcpBinding;
+    use urf::config::HttpConfig;
+    use urf::config::TelnetConfig;
+    use urf::config::services::Bindings;
+    use urf::config::services::TcpBinding;
 
     fn binding(addr: &str) -> TcpBinding {
         TcpBinding { addr: addr.parse().unwrap(), tls: None }
@@ -225,7 +225,7 @@ mod tests {
         ServicesConfig {
             http: Bindings::new(http).map(|tcp| HttpConfig { tcp, rhp_enabled: false }),
             telnet: Bindings::new(telnet)
-                .map(|tcp| TelnetConfig { tcp, transmit: urf::types::config::Transmit::default() }),
+                .map(|tcp| TelnetConfig { tcp, transmit: urf::config::Transmit::default() }),
             ..Default::default()
         }
     }

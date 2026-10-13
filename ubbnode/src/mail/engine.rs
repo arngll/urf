@@ -34,10 +34,10 @@ use crate::mail::sysop::Hold;
 use crate::store::message as message_store;
 use crate::store::profile;
 use crate::store::wp;
+use urf::config::FilterResult;
+use urf::config::ForwardRemoteConfig;
+use urf::config::MailFilterConfig;
 use urf::store::StoreError;
-use urf::types::config::FilterResult;
-use urf::types::config::ForwardRemoteConfig;
-use urf::types::config::MailFilterConfig;
 use urf::types::message;
 use urf::types::station;
 
@@ -111,7 +111,7 @@ impl ForwardEngine {
             local,
             bbs,
             horizon: {
-                let lifetimes = urf::types::config::Lifetimes::default();
+                let lifetimes = urf::config::Lifetimes::default();
                 r_line::Horizon::of(lifetimes.bid, lifetimes.max_age)
             },
             partners,
@@ -121,7 +121,7 @@ impl ForwardEngine {
         }
     }
 
-    pub fn from_station_config(config: &urf::types::station::Config, local: station::Id) -> Self {
+    pub fn from_station_config(config: &urf::config::Config, local: station::Id) -> Self {
         match config.mail() {
             Some(mail) => Self {
                 filters: mail.filters.clone(),

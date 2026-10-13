@@ -712,7 +712,7 @@ fn talking_session(io: &mut MockIo, initial: mode::Next) -> Session {
         cancel.clone(),
     );
     let convers = convers_service::spawn(
-        &urf::types::config::ConversConfig::default(),
+        &urf::config::ConversConfig::default(),
         &id("N7LEM"),
         &connector,
         cancel,

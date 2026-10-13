@@ -10,14 +10,14 @@ use proptest::collection::vec;
 use proptest::option;
 use proptest::prelude::*;
 
-use crate::config::{parse_kdl_station_config, parse_kdl_ttylinkd_config};
-use crate::types::config::services::{
+use crate::config::services::{
     self, Address, Bindings, GatewayCall, Ports, ServicesConfig, TcpBinding,
 };
-use crate::types::config::{
+use crate::config::{
     self as cfg, AtCall, FilterResult, ForwardRemoteConfig, ForwardVia, Forwarding, MailConfig,
     Security, TimeBand, Transmit, tnc, ttylinkd,
 };
+use crate::config::{parse_kdl_station_config, parse_kdl_ttylinkd_config};
 use crate::types::{abtp, ha, message, netrom, port, station};
 
 const SPAN_SECONDS: u64 = 631_107_417_600;
@@ -729,17 +729,17 @@ fn isp() -> BoxedStrategy<cfg::IspConfig> {
         .boxed()
 }
 
-fn station_config() -> BoxedStrategy<station::Config> {
+fn station_config() -> BoxedStrategy<crate::config::Config> {
     let tls = prop_oneof![
         (path(), path()).prop_map(|(cert, key)| cfg::Tls::Pem { cert, key }),
         Just(cfg::Tls::SelfSigned),
     ];
     let sessions = prop_oneof![
-        socket().prop_map(cfg::sessions::Address::Tcp),
-        path().prop_map(cfg::sessions::Address::Unix),
+        socket().prop_map(crate::listen::Listen::Tcp),
+        path().prop_map(crate::listen::Listen::Unix),
     ];
     let telemetry = (option::of(text()), option::of(text()), text()).prop_map(
-        |(otlp_endpoint, service_name, log_filter)| cfg::TelemetryConfig {
+        |(otlp_endpoint, service_name, log_filter)| crate::telemetry::TelemetryConfig {
             otlp_endpoint,
             service_name,
             log_filter,
@@ -759,7 +759,7 @@ fn station_config() -> BoxedStrategy<station::Config> {
     )
         .prop_map(
             |(station, netrom, tls, tnc, sessions, daemon, services, telemetry, storage, isp)| {
-                station::Config {
+                crate::config::Config {
                     station,
                     netrom,
                     tls,

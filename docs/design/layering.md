@@ -61,6 +61,25 @@ From the bottom:
 Within `urf` and within each program, a module depends only on
 modules at or below its own level.  No module imports a program.
 
+`urf`'s levels, from the bottom (`urf/src/lib.rs` declares its
+modules in this order):
+
+1. `types` — the domain's types, which import nothing else of urf.
+2. `kdl`, `listen`, `dial`, `telemetry`, `shutdown`, `backoff`,
+   `sync` — the plumbing, each on its own.
+3. `config` — the station configuration's types and its KDL parser:
+   a station's sessions address is a `listen::Listen`, its telemetry
+   a `telemetry::TelemetryConfig`.
+4. `store`, `identity`, `auth`, `tls`, `serve` — the SQLite actor,
+   who a caller is and logging them in, and the TCP accept loop and
+   TLS.
+5. `circuit`, `transport`, `events`, `session`, `sessions`,
+   `monitor`, `tty` — circuits and the session interface's terms,
+   routing a circuit to a session, monitored frames and the terminal.
+6. `engine` — the attachment to a packet engine.
+
+`test_util` is above them all, for tests.
+
 ## What this does not do
 
 - **Unify `urf::types` with `packetd/protocol`'s station types.**
@@ -276,13 +295,25 @@ and the steps above left pieces behind.  Each is a step here:
     name stands for, move from `ftp`, a server, to `mail::file`, which
     `bbs` and the servers both sit above.
 
-Steps 10 to 26 are done (2026-10-13).
+27. **urf has a written level order** (urf-knn.19), above and in
+    `urf/src/lib.rs`, and `types` no longer reaches up into `listen`,
+    `telemetry` and `identity`: the station configuration's types
+    (`types::config`, and `types::station::Config`, now
+    `config::Config`) move into `config`, which sits above the
+    plumbing they name; `config` reads a password hash's parameters
+    as `argon2::Params` rather than through `identity`; and the
+    aliases `types::config::sessions::Address` and
+    `types::config::TelemetryConfig` go for `listen::Listen` and
+    `telemetry::TelemetryConfig`.
+
+Steps 10 to 27 are done (2026-10-13).
 
 ## Where things went
 
 | Was (sessiond, before) | Is |
 |---|---|
-| `types::{abtp, arngll, config, crypto, duration, email, keys, message, netrom, port, rose, station, time}` | `urf::types::…` |
+| `types::{abtp, arngll, crypto, duration, email, keys, message, netrom, port, rose, station, time}` | `urf::types::…` |
+| `types::config`, `types::station::Config` | `urf::config`, whose `Config` the station's is; `types::config::sessions::Address` is `urf::listen::Listen` |
 | `types::{fwd_history, mheard, user, wp}` | `ubbnode::types::…` |
 | `mail::ha` | `urf::types::ha` |
 | `aprsd::types::Position` | `urf::types::geo::Position` |

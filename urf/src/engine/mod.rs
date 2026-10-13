@@ -42,11 +42,12 @@ use tokio_util::sync::CancellationToken;
 
 use crate::backoff::Backoff;
 use crate::circuit::{Circuit, Sender};
+use crate::config;
 use crate::monitor::MonitorFrame;
 use crate::session::Destinations;
 use crate::sync::RwLock;
 use crate::transport::{self, CircuitId, Connector, Datagram, Endpoint, EngineError};
-use crate::types::{config, netrom, port, station};
+use crate::types::{netrom, port, station};
 
 /// How long to wait before the first attempt to attach again.
 const FIRST_RETRY: Duration = Duration::from_millis(100);
@@ -201,7 +202,7 @@ impl Listeners {
         Self { ax25, netrom, whatever_else: false, telnet: Vec::new(), ssh: Vec::new() }
     }
 
-    pub fn terminals(config: &station::Config) -> Self {
+    pub fn terminals(config: &crate::config::Config) -> Self {
         let absolute = |path: &std::path::Path| {
             std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
         };

@@ -22,7 +22,6 @@ use urf::auth::{AuthService, Config};
 use urf::circuit::{Close, Received, Terminal};
 use urf::identity::{Local, store};
 use urf::test_util::password_hash;
-use urf::types::config::sessions;
 
 type Client = PacketClient<tonic::transport::Channel>;
 
@@ -43,15 +42,14 @@ impl Serving {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("sessiond.sock");
         let cancel = CancellationToken::new();
-        serve(Service::new(auth), &sessions::Address::Unix(socket.clone()), cancel.clone())
+        serve(Service::new(auth), &urf::listen::Listen::Unix(socket.clone()), cancel.clone())
             .await
             .unwrap();
         Self { _dir: dir, socket, cancel }
     }
 
     fn client(&self) -> Client {
-        let channel =
-            urf::engine::dial(&urf::types::config::tnc::Address::Unix(self.socket.clone()));
+        let channel = urf::engine::dial(&urf::config::tnc::Address::Unix(self.socket.clone()));
         PacketClient::new(channel)
     }
 }
@@ -822,12 +820,11 @@ async fn a_server_stopped_lets_go_of_its_socket() {
     std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
     std::fs::write(&socket, b"stale").unwrap();
     let cancel = CancellationToken::new();
-    let address = sessions::Address::Unix(socket.clone());
+    let address = urf::listen::Listen::Unix(socket.clone());
     let serving =
         serve(Service::new(auth_with(&[]).await), &address, cancel.clone()).await.unwrap();
-    let mut client = PacketClient::new(urf::engine::dial(&urf::types::config::tnc::Address::Unix(
-        socket.clone(),
-    )));
+    let mut client =
+        PacketClient::new(urf::engine::dial(&urf::config::tnc::Address::Unix(socket.clone())));
     assert_eq!(client.ports(PortsRequest {}).await.unwrap().into_inner().ports, vec![]);
     drop(client);
     cancel.cancel();
@@ -839,10 +836,13 @@ async fn a_server_stopped_lets_go_of_its_socket() {
 async fn a_server_on_tcp_answers_until_stopped() {
     let address: std::net::SocketAddr = free_address().parse().unwrap();
     let cancel = CancellationToken::new();
-    let serving =
-        serve(Service::new(auth_with(&[]).await), &sessions::Address::Tcp(address), cancel.clone())
-            .await
-            .unwrap();
+    let serving = serve(
+        Service::new(auth_with(&[]).await),
+        &urf::listen::Listen::Tcp(address),
+        cancel.clone(),
+    )
+    .await
+    .unwrap();
     let channel = tonic::transport::Endpoint::from_shared(format!("http://{address}"))
         .unwrap()
         .connect()

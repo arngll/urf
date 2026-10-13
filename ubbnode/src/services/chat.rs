@@ -862,23 +862,21 @@ mod tests {
     }
 
     fn chat_station(node: &str, chat: &str, alias: &str, remote: &str) -> Config {
-        use urf::types::config::services::Address;
-        use urf::types::config::services::Ports;
+        use urf::config::services::Address;
+        use urf::config::services::Ports;
         let id = |text: &str| station::Id::parse(text).unwrap();
-        let mut config =
-            urf::types::station::Config::new(urf::types::config::StationConfig::new(id(node)));
-        config.services.get_or_insert_with(Default::default).chat =
-            Some(urf::types::config::ChatConfig {
-                address: vec![
-                    Address::Ax25 { id: id(chat), ports: Ports::Every },
-                    Address::Netrom {
-                        alias: urf::types::netrom::Alias::parse(alias).unwrap(),
-                        quality: urf::types::netrom::routing::Quality::new(200).unwrap(),
-                    },
-                ],
-                welcome: String::new(),
-                links: vec![urf::types::config::ChatLinkConfig { remote: id(remote), alias: None }],
-            });
+        let mut config = urf::config::Config::new(urf::config::StationConfig::new(id(node)));
+        config.services.get_or_insert_with(Default::default).chat = Some(urf::config::ChatConfig {
+            address: vec![
+                Address::Ax25 { id: id(chat), ports: Ports::Every },
+                Address::Netrom {
+                    alias: urf::types::netrom::Alias::parse(alias).unwrap(),
+                    quality: urf::types::netrom::routing::Quality::new(200).unwrap(),
+                },
+            ],
+            welcome: String::new(),
+            links: vec![urf::config::ChatLinkConfig { remote: id(remote), alias: None }],
+        });
         Config::from_station_config(&config, &id(node))
     }
 

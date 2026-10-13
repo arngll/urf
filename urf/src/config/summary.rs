@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-use crate::types::config::services::{Address, ServicesConfig, TcpBinding};
-use crate::types::config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security};
-use crate::types::station;
+use crate::config::services::{Address, ServicesConfig, TcpBinding};
+use crate::config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security};
 
-pub fn summary(sc: &station::Config) -> Vec<String> {
+pub fn summary(sc: &crate::config::Config) -> Vec<String> {
     let mut out = station_lines(sc);
     if let Some(svc) = &sc.services {
         out.extend(listener_lines(svc));
@@ -30,7 +29,7 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
     out
 }
 
-fn station_lines(sc: &station::Config) -> Vec<String> {
+fn station_lines(sc: &crate::config::Config) -> Vec<String> {
     let mut out = vec![format!("station: {}", sc.station.id)];
     out.push(match &sc.tnc {
         Some(tnc) => format!("tnc: {}", tnc.address),
@@ -43,10 +42,10 @@ fn station_lines(sc: &station::Config) -> Vec<String> {
         out.push(format!("daemon: {}", daemon.address));
     }
     match &sc.tls {
-        Some(crate::types::config::Tls::SelfSigned) => {
+        Some(crate::config::Tls::SelfSigned) => {
             out.push("tls: self-signed certificate".to_string());
         }
-        Some(crate::types::config::Tls::Pem { cert, key }) => {
+        Some(crate::config::Tls::Pem { cert, key }) => {
             out.push(format!("tls: {} with key {}", cert.display(), key.display()));
         }
         None => {}
@@ -55,8 +54,8 @@ fn station_lines(sc: &station::Config) -> Vec<String> {
     out
 }
 
-fn password_hash(params: &crate::identity::Params) -> Option<String> {
-    (*params != crate::identity::Params::DEFAULT).then(|| {
+fn password_hash(params: &argon2::Params) -> Option<String> {
+    (*params != argon2::Params::DEFAULT).then(|| {
         format!(
             "password_hash: memory_kib {}, passes {}, lanes {}",
             params.m_cost(),
@@ -155,7 +154,7 @@ fn program_lines(svc: &ServicesConfig) -> Vec<String> {
     out
 }
 
-fn isp_line(isp: &crate::types::config::IspConfig) -> String {
+fn isp_line(isp: &crate::config::IspConfig) -> String {
     let mut parts = Vec::new();
     if let Some(smtp) = &isp.smtp {
         parts.push(format!("smtp {}:{} ({})", smtp.host, smtp.port, security(smtp.security)));

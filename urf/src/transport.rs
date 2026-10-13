@@ -20,7 +20,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::circuit::Circuit;
-use crate::types::{arngll, config, netrom, port, rose, station};
+use crate::config;
+use crate::types::{arngll, netrom, port, rose, station};
 use bytes::Bytes;
 
 /// Why the engine did not answer: there is none attached, or it

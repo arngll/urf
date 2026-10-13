@@ -2,67 +2,76 @@
 
 //! urf — what every urf program shares.
 //!
-//! Layering: [the crate layering](/docs/design/layering.md).
+//! Layering: [the crate layering](/docs/design/layering.md).  Its
+//! modules form no cycle; from the bottom:
 //!
 //! - [`types`] — the domain's types.
+//! - [`kdl`], [`listen`], [`dial`], [`telemetry`], [`shutdown`],
+//!   [`backoff`] — KDL helpers, serving and dialling a tonic service,
+//!   tracing and signals, and the wait before trying again.
 //! - [`config`] — the station configuration and its KDL parser.
+//! - [`store`] — the SQLite actor every store runs on.
+//! - [`identity`], [`auth`] — who a caller is, and logging them in.
+//! - [`serve`], [`tls`] — the TCP accept loop and TLS.
 //! - [`circuit`] — a circuit as a program holds it.
 //! - [`transport`] — the session interface's terms.
+//! - [`events`] — shared types for event and monitor subsystems.
 //! - [`session`], [`sessions`] — routing a circuit to a session, and
 //!   the table of live sessions.
-//! - [`engine`] — the attachment to a packet engine.
 //! - [`monitor`] — decoding and keeping monitored frames.
 //! - [`tty`] — the terminal line discipline.
-//! - [`identity`], [`auth`] — who a caller is, and logging them in.
-//! - [`store`] — the SQLite actor every store runs on.
-//! - [`serve`], [`tls`] — the TCP accept loop and TLS.
-//! - [`telemetry`], [`shutdown`] — tracing and signals.
+//! - [`engine`] — the attachment to a packet engine.
 
 #![allow(rustdoc::private_intra_doc_links)]
 
-#[cfg(feature = "full")]
-pub mod auth;
+pub mod types;
+
 #[cfg(feature = "full")]
 pub mod backoff;
-#[cfg(feature = "full")]
-pub mod circuit;
-#[cfg(feature = "full")]
-pub mod config;
 #[cfg(feature = "dial")]
 pub mod dial;
-#[cfg(feature = "full")]
-pub mod engine;
-#[cfg(feature = "full")]
-pub mod events;
-#[cfg(feature = "full")]
-pub mod identity;
 #[cfg(feature = "kdl")]
 pub mod kdl;
 #[cfg(feature = "listen")]
 pub mod listen;
-#[cfg(feature = "full")]
-pub mod monitor;
-#[cfg(feature = "full")]
-pub mod serve;
-#[cfg(feature = "full")]
-pub mod session;
-#[cfg(feature = "full")]
-pub mod sessions;
 #[cfg(feature = "shutdown")]
 pub mod shutdown;
-#[cfg(feature = "full")]
-pub mod store;
 #[cfg(feature = "full")]
 mod sync;
 #[cfg(feature = "telemetry")]
 pub mod telemetry;
+
+#[cfg(feature = "full")]
+pub mod config;
+
+#[cfg(feature = "full")]
+pub mod auth;
+#[cfg(feature = "full")]
+pub mod identity;
+#[cfg(feature = "full")]
+pub mod serve;
+#[cfg(feature = "full")]
+pub mod store;
 #[cfg(feature = "full")]
 pub mod tls;
+
+#[cfg(feature = "full")]
+pub mod circuit;
+#[cfg(feature = "full")]
+pub mod events;
+#[cfg(feature = "full")]
+pub mod monitor;
+#[cfg(feature = "full")]
+pub mod session;
+#[cfg(feature = "full")]
+pub mod sessions;
 #[cfg(feature = "full")]
 pub mod transport;
 #[cfg(feature = "full")]
 pub mod tty;
-pub mod types;
+
+#[cfg(feature = "full")]
+pub mod engine;
 
 #[cfg(all(feature = "full", any(test, feature = "test-util")))]
 pub mod test_util;

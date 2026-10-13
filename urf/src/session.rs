@@ -16,8 +16,9 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
+use crate::config;
 use crate::transport::Address;
-use crate::types::{config, netrom, station};
+use crate::types::{netrom, station};
 
 // ── Destinations ─────────────────────────────────────────────────
 
@@ -101,7 +102,7 @@ impl Destinations {
     ///
     /// Two services claiming one station ID is a configuration error:
     /// the station cannot know which the caller wanted.
-    pub fn from_config(config: &station::Config) -> Result<Self, Error> {
+    pub fn from_config(config: &crate::config::Config) -> Result<Self, Error> {
         let mut table = Self::default();
         let Some(services) = &config.services else { return Ok(table) };
 
@@ -257,8 +258,8 @@ impl Destinations {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::config::services::{AbtpService, Address, NodeService, ServicesConfig};
-    use crate::types::config::{
+    use crate::config::services::{AbtpService, Address, NodeService, ServicesConfig};
+    use crate::config::{
         ChatConfig,
         services::{Name, Program, SpawnServiceConfig},
     };
@@ -281,10 +282,7 @@ mod tests {
         let services = config.services.as_mut().unwrap();
         services.bbs.as_mut().unwrap().abtp = Some(AbtpService {
             address: vec![
-                Address::Ax25 {
-                    id: id("N7LEM-5"),
-                    ports: crate::types::config::services::Ports::Every,
-                },
+                Address::Ax25 { id: id("N7LEM-5"), ports: crate::config::services::Ports::Every },
                 Address::Netrom { alias: alias("LEMABT"), quality: quality(200) },
             ],
         });
@@ -298,15 +296,14 @@ mod tests {
 
     /// A station whose BBS, chat and one spawn service each answer
     /// somewhere of their own.
-    fn configured() -> station::Config {
-        let mut config =
-            station::Config::new(crate::types::config::StationConfig::new(id("N7LEM")));
+    fn configured() -> crate::config::Config {
+        let mut config = crate::config::Config::new(crate::config::StationConfig::new(id("N7LEM")));
         config.services = Some(ServicesConfig {
-            bbs: Some(crate::types::config::MailConfig {
+            bbs: Some(crate::config::MailConfig {
                 address: vec![
                     Address::Ax25 {
                         id: id("N7LEM-1"),
-                        ports: crate::types::config::services::Ports::Every,
+                        ports: crate::config::services::Ports::Every,
                     },
                     Address::Netrom { alias: alias("LEMBBS"), quality: quality(200) },
                 ],
@@ -315,7 +312,7 @@ mod tests {
             chat: Some(ChatConfig {
                 address: vec![Address::Ax25 {
                     id: id("N7LEM-4"),
-                    ports: crate::types::config::services::Ports::Every,
+                    ports: crate::config::services::Ports::Every,
                 }],
                 ..ChatConfig::default()
             }),
@@ -325,7 +322,7 @@ mod tests {
                 args: Vec::new(),
                 address: vec![Address::Ax25 {
                     id: id("N7LEM-3"),
-                    ports: crate::types::config::services::Ports::Every,
+                    ports: crate::config::services::Ports::Every,
                 }],
             }],
             ..ServicesConfig::default()
@@ -343,10 +340,7 @@ mod tests {
         config.netrom = Some(config::NetromStation { id: id("N7LEM-3") });
         config.services.as_mut().unwrap().node = Some(NodeService {
             address: vec![
-                Address::Ax25 {
-                    id: id("N7LEM-2"),
-                    ports: crate::types::config::services::Ports::Every,
-                },
+                Address::Ax25 { id: id("N7LEM-2"), ports: crate::config::services::Ports::Every },
                 Address::Netrom { alias: alias("LEMHUB"), quality: quality(200) },
             ],
         });
@@ -386,10 +380,7 @@ mod tests {
     fn a_spawn_port_on_tcp_is_found_by_the_name_its_listener_answers_for() {
         let mut config = configured();
         config.services.as_mut().unwrap().spawn[0].address.push(Address::Tcp(
-            crate::types::config::services::TcpBinding {
-                addr: "[::]:8023".parse().unwrap(),
-                tls: None,
-            },
+            crate::config::services::TcpBinding { addr: "[::]:8023".parse().unwrap(), tls: None },
         ));
         let table = Destinations::from_config(&config).unwrap();
         let socket = |s: &str| crate::transport::Address::Socket(s.parse().unwrap());
@@ -435,8 +426,8 @@ mod tests {
 
     #[test]
     fn a_station_with_no_services_sends_every_caller_to_the_node() {
-        let table = Destinations::from_config(&station::Config::new(
-            crate::types::config::StationConfig::new(id("N7LEM")),
+        let table = Destinations::from_config(&crate::config::Config::new(
+            crate::config::StationConfig::new(id("N7LEM")),
         ))
         .unwrap();
         assert_eq!(table.service_for(&at("N7LEM-1"), None), Service::Node);
@@ -446,10 +437,8 @@ mod tests {
     fn two_services_at_one_station_id_is_a_configuration_error() {
         let mut config = configured();
         let services = config.services.as_mut().unwrap();
-        services.chat.as_mut().unwrap().address = vec![Address::Ax25 {
-            id: id("N7LEM-1"),
-            ports: crate::types::config::services::Ports::Every,
-        }];
+        services.chat.as_mut().unwrap().address =
+            vec![Address::Ax25 { id: id("N7LEM-1"), ports: crate::config::services::Ports::Every }];
 
         let err = Destinations::from_config(&config).unwrap_err();
         assert_eq!(

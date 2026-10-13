@@ -28,12 +28,12 @@ use tokio::sync::{broadcast, mpsc};
 use login::Refused;
 use operators::{Answered as Taken, Operators, Unanswered};
 use urf::circuit::{Circuit, Reader, Received, Terminal};
+use urf::config::ttylinkd::Config;
 use urf::engine::{Attached, Listeners};
 use urf::identity;
 use urf::transport::{Address, Connector, Protocol};
 use urf::transport::{Answered, Info, Router};
 use urf::tty;
-use urf::types::config::ttylinkd::Config;
 use urf::types::station;
 
 /// How much a circuit or a terminal holds before it waits.
@@ -49,8 +49,7 @@ async fn main() -> anyhow::Result<()> {
 
     // The station's one way of setting up logging, so a workspace
     // that unifies features does not end up with two loggers.
-    let _telemetry =
-        urf::telemetry::init("ttylinkd", &urf::types::config::TelemetryConfig::default())?;
+    let _telemetry = urf::telemetry::init("ttylinkd", &urf::telemetry::TelemetryConfig::default())?;
 
     let serving = answer(config).await?;
     tokio::select! {

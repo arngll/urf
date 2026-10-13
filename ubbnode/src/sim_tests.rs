@@ -16,12 +16,12 @@ use tokio_util::sync::CancellationToken;
 use crate::forward::service::ForwardHandle;
 use crate::store::message as message_store;
 use urf::circuit::{self, Circuit, Received, Sender, Sent};
+use urf::config::services::{AbtpService, Address as ServiceAddress, Ports, ServicesConfig};
+use urf::config::{AbtpPartner, AtCall, ForwardRemoteConfig, MailConfig, StationConfig};
 use urf::transport::{
     Address, Answered, CircuitId, Connector, Endpoint, EngineError, Established, Info, Protocol,
     Router,
 };
-use urf::types::config::services::{AbtpService, Address as ServiceAddress, Ports, ServicesConfig};
-use urf::types::config::{AbtpPartner, AtCall, ForwardRemoteConfig, MailConfig, StationConfig};
 use urf::types::message;
 use urf::types::station;
 use urf::types::time::Clock;
@@ -420,7 +420,7 @@ async fn station(
             engine: crate::mail::ForwardEngine::from_station_config(&config, me),
             housekeeping: crate::mail::HousekeepingConfig::default(),
             stores: stores.clone(),
-            autofwd: urf::types::config::AutofwdConfig::default(),
+            autofwd: urf::config::AutofwdConfig::default(),
             maint_interval: None,
             connector: connector.clone(),
             my_id: me,
@@ -447,7 +447,7 @@ fn station_config(
     me: station::Id,
     peer: station::Id,
     forwarding: Forwarding,
-) -> urf::types::station::Config {
+) -> urf::config::Config {
     let mut config = urf::test_util::test_config();
     config.station = StationConfig::new(me);
     config.services = Some(ServicesConfig {
@@ -481,7 +481,7 @@ async fn identity(
 }
 
 fn machinery(
-    config: &Arc<urf::types::station::Config>,
+    config: &Arc<urf::config::Config>,
     clock: Clock,
     connector: Arc<dyn Connector>,
     stores: &crate::store::StoreHandles,

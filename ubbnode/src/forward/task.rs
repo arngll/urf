@@ -43,12 +43,12 @@ use crate::store::message as message_store;
 use crate::store::profile;
 use crate::store::wp;
 use crate::store::wp::logic;
+use urf::config;
+use urf::config::AutofwdConfig;
+use urf::config::ForwardVia;
 use urf::store::StoreError;
 use urf::transport::Connector;
 use urf::transport::Endpoint;
-use urf::types::config;
-use urf::types::config::AutofwdConfig;
-use urf::types::config::ForwardVia;
 use urf::types::message;
 use urf::types::station;
 use urf::types::time::Clock;
@@ -746,7 +746,7 @@ mod tests {
     #[tokio::test]
     async fn a_partner_is_offered_what_its_block_allows() {
         use crate::mail::fbb::sid;
-        use urf::types::config::ForwardRemoteConfig;
+        use urf::config::ForwardRemoteConfig;
         use urf::types::station;
 
         let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
@@ -782,7 +782,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_partner_calling_from_its_base_callsign_is_known_as_its_block() {
-        use urf::types::config::ForwardRemoteConfig;
+        use urf::config::ForwardRemoteConfig;
         use urf::types::station;
 
         let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
@@ -825,7 +825,7 @@ mod tests {
     type Calls = tokio::sync::mpsc::Receiver<(Endpoint, urf::circuit::Circuit)>;
 
     fn answered_task_for(
-        partner: urf::types::config::ForwardRemoteConfig,
+        partner: urf::config::ForwardRemoteConfig,
     ) -> (ForwardHandle, Calls, CancellationToken) {
         let crate::store::Stores { profiles, wp, hadr, mheard, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
@@ -853,7 +853,7 @@ mod tests {
     }
 
     async fn calls_on_the_first_tick(reverse_flag: bool) -> Option<Endpoint> {
-        use urf::types::config::ForwardRemoteConfig;
+        use urf::config::ForwardRemoteConfig;
 
         let (_forward, mut calls, cancel) = answered_task_for(ForwardRemoteConfig {
             fwd_interval: Some(Duration::from_secs(60)),
@@ -867,7 +867,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_partner_is_called_at_once_when_the_sysop_says_so_and_only_once() {
-        use urf::types::config::ForwardRemoteConfig;
+        use urf::config::ForwardRemoteConfig;
 
         let w1aw = station::Id::parse("W1AW").unwrap();
         let (forward, mut calls, cancel) = answered_task_for(ForwardRemoteConfig {
@@ -892,7 +892,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_sysop_queues_messages_for_a_partner_by_hand() {
-        use urf::types::config::ForwardRemoteConfig;
+        use urf::config::ForwardRemoteConfig;
 
         let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
@@ -938,7 +938,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_reroute_sends_what_waited_for_an_old_route_by_the_routes_as_they_are() {
-        use urf::types::config::ForwardRemoteConfig;
+        use urf::config::ForwardRemoteConfig;
 
         let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
@@ -1121,8 +1121,8 @@ mod tests {
 
     fn forwarding_to_ab8pa() -> (ForwardHandle, message_store::Handle, wp::Handle, CancellationToken)
     {
-        use urf::types::config::AtCall;
-        use urf::types::config::ForwardRemoteConfig;
+        use urf::config::AtCall;
+        use urf::config::ForwardRemoteConfig;
 
         let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             crate::store::open_stores(&test_config()).expect("open test stores");
@@ -1254,7 +1254,7 @@ mod tests {
 
     #[tokio::test]
     async fn fwd_confirm_sent_via_forward_handle() {
-        use urf::types::config::ForwardRemoteConfig;
+        use urf::config::ForwardRemoteConfig;
         use urf::types::station;
 
         let crate::store::Stores { profiles, wp, hadr, mheard: _, messages } =

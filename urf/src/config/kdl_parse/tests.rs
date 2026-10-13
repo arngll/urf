@@ -343,7 +343,7 @@ services {
         mail.address,
         vec![config::services::Address::Ax25 {
             id: station::Id::parse("N7LEM-1").unwrap(),
-            ports: crate::types::config::services::Ports::Every
+            ports: crate::config::services::Ports::Every
         }]
     );
     assert_eq!(mail.listeners.smtp.as_ref().unwrap().tcp[0].addr.port(), 2525);
@@ -390,7 +390,7 @@ services {
         vec![
             config::services::Address::Ax25 {
                 id: station::Id::parse("N7LEM-2").unwrap(),
-                ports: crate::types::config::services::Ports::Every
+                ports: crate::config::services::Ports::Every
             },
             config::services::Address::Netrom {
                 alias: crate::types::netrom::Alias::parse("LEMHUB").unwrap(),
@@ -434,7 +434,7 @@ services {
             address: vec![
                 config::services::Address::Ax25 {
                     id: station::Id::parse("N7LEM-2").unwrap(),
-                    ports: crate::types::config::services::Ports::Every
+                    ports: crate::config::services::Ports::Every
                 },
                 config::services::Address::Netrom {
                     alias: crate::types::netrom::Alias::parse("LEMHUB").unwrap(),
@@ -936,7 +936,7 @@ services {
 use crate::config::parse_kdl_station_config;
 
 /// Parse through the auditing entry point.
-fn parse(kdl: &str) -> Result<station::Config, crate::config::ConfigError> {
+fn parse(kdl: &str) -> Result<crate::config::Config, crate::config::ConfigError> {
     let stationed;
     let kdl = if kdl.contains("station") {
         kdl
@@ -948,7 +948,7 @@ fn parse(kdl: &str) -> Result<station::Config, crate::config::ConfigError> {
 }
 
 /// Parse, expecting the file to be accepted.
-fn accept(kdl: &str) -> station::Config {
+fn accept(kdl: &str) -> crate::config::Config {
     parse(kdl).unwrap_or_else(|e| panic!("config should be accepted: {e}"))
 }
 
@@ -1004,13 +1004,13 @@ fn the_sessions_section_says_where_sessiond_serves_the_session_interface() {
     assert_eq!(
         cfg.sessions,
         Some(config::SessionsConfig {
-            address: config::sessions::Address::Unix("/run/sessiond/sessions.sock".into()),
+            address: crate::listen::Listen::Unix("/run/sessiond/sessions.sock".into()),
         })
     );
     let cfg = accept("sessions { address tcp \"127.0.0.1\" 50053 }");
     assert_eq!(
         cfg.sessions.map(|s| s.address),
-        Some(config::sessions::Address::Tcp("127.0.0.1:50053".parse().unwrap()))
+        Some(crate::listen::Listen::Tcp("127.0.0.1:50053".parse().unwrap()))
     );
     assert_eq!(accept("station { id \"N7LEM\" }").sessions, None);
 }
@@ -1216,7 +1216,7 @@ services {
         vec![
             config::services::Address::Ax25 {
                 id: station::Id::parse("N7LEM-3").unwrap(),
-                ports: crate::types::config::services::Ports::Every
+                ports: crate::config::services::Ports::Every
             },
             config::services::Address::Netrom {
                 alias: netrom::Alias::parse("LEMABT").unwrap(),
@@ -1483,7 +1483,7 @@ services {
                 },
                 address: vec![Address::Ax25 {
                     id: id("N7LEM-10"),
-                    ports: crate::types::config::services::Ports::Every
+                    ports: crate::config::services::Ports::Every
                 }],
             },
             GatewayServiceConfig {
@@ -1491,7 +1491,7 @@ services {
                 call: GatewayCall::Netrom { dst: id("DOTNOD") },
                 address: vec![Address::Ax25 {
                     id: id("N7LEM-11"),
-                    ports: crate::types::config::services::Ports::Every
+                    ports: crate::config::services::Ports::Every
                 }],
             },
         ]
@@ -1641,7 +1641,7 @@ fn the_ftp_block_is_parsed_on_its_own() {
 
 #[test]
 fn wp_broadcast_to_names_where_the_white_pages_broadcast_goes() {
-    use crate::types::config::WpAddress;
+    use crate::config::WpAddress;
     use crate::types::message::At;
 
     let config =

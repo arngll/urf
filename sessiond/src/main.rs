@@ -13,9 +13,8 @@ use anyhow::Context as _;
 use urf::config::schema::Owner;
 use urf::config::summary::summary;
 use urf::config::{Command, Invocation};
-use urf::types::station;
 
-fn engine_state(sc: &station::Config) -> String {
+fn engine_state(sc: &urf::config::Config) -> String {
     match &sc.tnc {
         Some(engine) => format!("engine at {}", engine.address),
         None => "protocol engine not attached".to_owned(),
@@ -30,8 +29,8 @@ fn check(invocation: &Invocation) -> anyhow::Result<()> {
 }
 
 async fn serve_sessions(
-    sc: &station::Config,
-    sessions: &urf::types::config::SessionsConfig,
+    sc: &urf::config::Config,
+    sessions: &urf::config::SessionsConfig,
     stop: tokio_util::sync::CancellationToken,
 ) -> anyhow::Result<()> {
     let identities = urf::identity::store::Handle::open(&urf::store::db_path(sc, "identity.db")?)?;
@@ -57,7 +56,7 @@ async fn main() -> anyhow::Result<()> {
         Command::AddSysop(_) => anyhow::bail!("--add-sysop is ubbnode's: ubbnode --add-sysop CALL"),
     };
     let sc = invocation.load()?;
-    let sc: &station::Config = &sc;
+    let sc: &urf::config::Config = &sc;
 
     let _telemetry = urf::telemetry::init("sessiond", &sc.telemetry)?;
 

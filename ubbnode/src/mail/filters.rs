@@ -6,11 +6,11 @@
 
 use wildmatch::WildMatch;
 
-use urf::types::config::FbbFilterConfig;
+use urf::config::FbbFilterConfig;
 
-use urf::types::config::FilterResult;
+use urf::config::FilterResult;
 
-use urf::types::config::MailFilterConfig;
+use urf::config::MailFilterConfig;
 use urf::types::message;
 use urf::types::station;
 

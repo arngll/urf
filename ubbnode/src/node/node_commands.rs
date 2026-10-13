@@ -52,7 +52,7 @@ pub(crate) struct NodeHandles {
     pub connector: std::sync::Arc<dyn urf::transport::Connector>,
     pub my_id: station::Id,
     pub my_alias: Option<urf::types::netrom::Alias>,
-    pub config: std::sync::Arc<station::Config>,
+    pub config: std::sync::Arc<urf::config::Config>,
     pub monitor_log: urf::monitor::MonitorLog,
     pub started_at: Timestamp,
     pub sessions: SessionsView,
@@ -354,7 +354,7 @@ mod tests {
         State::new(id, Proven::Nothing, id)
     }
 
-    fn handles_with(config: station::Config) -> NodeHandles {
+    fn handles_with(config: urf::config::Config) -> NodeHandles {
         let (ts, cancel) = crate::test_helpers::spawn_station_with_config(config);
         std::mem::forget(cancel);
         NodeHandles {
@@ -370,7 +370,7 @@ mod tests {
         }
     }
 
-    fn stack_with(config: station::Config) -> CommandStack {
+    fn stack_with(config: urf::config::Config) -> CommandStack {
         let parser = DefinitionsParser::<NodeCommands>::new(
             Binding::compiled_in(DEFINITIONS),
             handles_with(config),
@@ -632,13 +632,13 @@ mod tests {
         // A service of ours on its own SSID, as a spawn or an
         // attached daemon has.
         config.services.get_or_insert_with(Default::default).spawn =
-            vec![urf::types::config::services::SpawnServiceConfig {
-                name: urf::types::config::services::Name::parse("TTYLINK").unwrap(),
-                program: urf::types::config::services::Program::parse("/nonexistent").unwrap(),
+            vec![urf::config::services::SpawnServiceConfig {
+                name: urf::config::services::Name::parse("TTYLINK").unwrap(),
+                program: urf::config::services::Program::parse("/nonexistent").unwrap(),
                 args: Vec::new(),
-                address: vec![urf::types::config::services::Address::Ax25 {
+                address: vec![urf::config::services::Address::Ax25 {
                     id: id("N7LEM-4"),
-                    ports: urf::types::config::services::Ports::Every,
+                    ports: urf::config::services::Ports::Every,
                 }],
             }];
         let (ts, cancel) = crate::test_helpers::spawn_station_with_config(config);
@@ -700,10 +700,10 @@ mod tests {
         let id = |s: &str| station::Id::parse(s).unwrap();
         let mut config = urf::test_util::test_config();
         config.services.get_or_insert_with(Default::default).node =
-            Some(urf::types::config::services::NodeService {
-                address: vec![urf::types::config::services::Address::Ax25 {
+            Some(urf::config::services::NodeService {
+                address: vec![urf::config::services::Address::Ax25 {
                     id: id("N7LEM-5"),
-                    ports: urf::types::config::services::Ports::Every,
+                    ports: urf::config::services::Ports::Every,
                 }],
             });
         let (ts, cancel) = crate::test_helpers::spawn_station_with_config(config);
@@ -751,10 +751,10 @@ mod tests {
     async fn an_ax25_link_names_the_configured_source_or_the_node() {
         let mut config = urf::test_util::test_config();
         config.services.get_or_insert_with(Default::default).node =
-            Some(urf::types::config::services::NodeService {
-                address: vec![urf::types::config::services::Address::Ax25 {
+            Some(urf::config::services::NodeService {
+                address: vec![urf::config::services::Address::Ax25 {
                     id: station::Id::parse("N7LEM-5").unwrap(),
-                    ports: urf::types::config::services::Ports::Every,
+                    ports: urf::config::services::Ports::Every,
                 }],
             });
         let mut stack = stack_with(config);

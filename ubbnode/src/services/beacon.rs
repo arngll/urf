@@ -7,8 +7,8 @@ use std::sync::Arc;
 use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
+use urf::config::services::BeaconConfig;
 use urf::transport::Connector;
-use urf::types::config::services::BeaconConfig;
 use urf::types::station;
 
 pub fn spawn(

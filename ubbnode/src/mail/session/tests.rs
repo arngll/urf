@@ -1588,7 +1588,7 @@ fn didadit_fallback_no_flag() {
 
 fn mbl_partner(ctrl_z: bool) -> ForwardRemoteConfig {
     ForwardRemoteConfig {
-        forwarding: urf::types::config::Forwarding::Mbl { ctrl_z },
+        forwarding: urf::config::Forwarding::Mbl { ctrl_z },
         ..ForwardRemoteConfig::new(urf::types::station::Id::parse("W1AW").unwrap())
     }
 }

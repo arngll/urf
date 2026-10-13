@@ -31,10 +31,10 @@ use crate::convers::Say;
 use crate::convers::protocol::Host;
 use urf::circuit::Received;
 use urf::circuit::lines;
+use urf::config::ConversConfig;
 use urf::transport::Connector;
 use urf::transport::Endpoint;
 use urf::transport::EngineError;
-use urf::types::config::ConversConfig;
 use urf::types::station;
 use urf::types::time::Clock;
 

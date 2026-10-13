@@ -42,6 +42,7 @@ use urf::monitor::MonitorFrame;
 use crate::mail::fbb::sid::SidFlags;
 use jiff::Timestamp;
 use tokio::sync::broadcast;
+use urf::config;
 use urf::monitor::MonitorLog;
 use urf::sessions::Placed;
 use urf::sessions::Sessions;
@@ -49,7 +50,6 @@ use urf::transport::Address;
 use urf::transport::Connector;
 use urf::transport::Endpoint;
 use urf::transport::EngineError;
-use urf::types::config;
 use urf::types::keys::SessionKey;
 use urf::types::station;
 
@@ -327,7 +327,7 @@ impl AppModes {
 pub struct StationView {
     pub my_id: station::Id,
     pub my_alias: Option<urf::types::netrom::Alias>,
-    pub config: Arc<station::Config>,
+    pub config: Arc<urf::config::Config>,
     pub monitor_log: MonitorLog,
     pub started_at: Timestamp,
 }
@@ -338,7 +338,7 @@ impl StationView {
     /// A BBS with no callsign of its own is reached through the node, so
     /// the node's callsign names it.
     pub(crate) fn bbs_id(&self) -> &station::Id {
-        use urf::types::config::services::Address;
+        use urf::config::services::Address;
         self.config
             .services
             .as_ref()
@@ -655,11 +655,11 @@ mod tests {
     use crate::session::Proven;
     use crate::session::mock_io::MockIo;
     use crate::test_helpers::spawn_station;
+    use urf::config::services::Name;
+    use urf::config::services::Program;
+    use urf::config::services::SpawnServiceConfig;
     use urf::sessions::Origin;
     use urf::sessions::SessionRecord;
-    use urf::types::config::services::Name;
-    use urf::types::config::services::Program;
-    use urf::types::config::services::SpawnServiceConfig;
 
     #[test]
     fn b_and_bye_in_any_case_go_back_to_the_node_and_nothing_else_does() {

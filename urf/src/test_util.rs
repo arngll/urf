@@ -36,24 +36,24 @@ pub fn seeded_identity(seed: u64) -> crate::identity::Local {
     )
 }
 
-/// Build a minimal [`station::Config`] with in-memory SQLite databases.
+/// Build a minimal [`crate::config::Config`] with in-memory SQLite databases.
 ///
 /// SQLite stores use `:memory:` for speed and to avoid stray WAL
 /// files.  `mail_data_dir` retains its default (`./mail`) but nothing
 /// writes there when mail is disabled (the default).  Tests that
 /// exercise mail file I/O should set `mail_data_dir` to a
 /// `TempDir`-backed path.
-pub fn test_config() -> station::Config {
-    let mut sc = station::Config::new(crate::types::config::StationConfig::new(test_call()));
+pub fn test_config() -> crate::config::Config {
+    let mut sc = crate::config::Config::new(crate::config::StationConfig::new(test_call()));
     sc.storage.sqlite_data_dir = ":memory:".into();
     sc
 }
 
-/// Build a [`station::Config`] with mail (BBS) enabled.
-pub fn test_config_with_bbs() -> station::Config {
+/// Build a [`crate::config::Config`] with mail (BBS) enabled.
+pub fn test_config_with_bbs() -> crate::config::Config {
     let mut config = test_config();
     config.services.get_or_insert_with(Default::default).bbs =
-        Some(crate::types::config::MailConfig::default());
+        Some(crate::config::MailConfig::default());
     config
 }
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Parses a [`KdlDocument`] into a [`station::Config`].
+//! Parses a [`KdlDocument`] into a [`crate::config::Config`].
 //!
 //! Each config section is handled by a dedicated struct and
 //! corresponding parse function, that builds up that section's
@@ -21,8 +21,8 @@ use std::time::Duration;
 
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
-use crate::types::config;
-use crate::types::config::{
+use crate::config;
+use crate::config::{
     ChatLinkConfig, FbbFilterConfig, FilterResult, ForwardRemoteConfig, ForwardVia, IspConfig,
     LifetimeOverride, MailConfig, RelayConfig,
 };
@@ -209,8 +209,8 @@ fn parse_station_id(doc: &KdlDocument) -> Result<station::Id, ConfigError> {
     kdl_station_id(doc, "id")?.ok_or_else(|| ConfigError::Missing("station.id".to_string()))
 }
 
-fn parse_password_hash(station: &KdlDocument) -> Result<crate::identity::Params, ConfigError> {
-    use crate::identity::Params;
+fn parse_password_hash(station: &KdlDocument) -> Result<argon2::Params, ConfigError> {
+    use argon2::Params;
     let Some(doc) = kdl_children(station, "password_hash") else {
         return Ok(Params::DEFAULT);
     };
@@ -265,8 +265,10 @@ fn parse_convers_config(doc: &KdlDocument) -> Result<config::ConversConfig, Conf
     })
 }
 
-fn parse_telemetry_config(doc: &KdlDocument) -> Result<config::TelemetryConfig, ConfigError> {
-    let mut cfg = config::TelemetryConfig {
+fn parse_telemetry_config(
+    doc: &KdlDocument,
+) -> Result<crate::telemetry::TelemetryConfig, ConfigError> {
+    let mut cfg = crate::telemetry::TelemetryConfig {
         otlp_endpoint: kdl_str(doc, "otlp_endpoint")?,
         service_name: kdl_str(doc, "service_name")?,
         ..Default::default()
@@ -1128,16 +1130,18 @@ fn parse_services(doc: &KdlDocument) -> Result<config::services::ServicesConfig,
 }
 
 // ---------------------------------------------------------------------------
-// Top-level station::Config parser
+// Top-level crate::config::Config parser
 // ---------------------------------------------------------------------------
 
-/// Parse a [`KdlDocument`] into a [`station::Config`].
-pub(crate) fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, ConfigError> {
+/// Parse a [`KdlDocument`] into a [`crate::config::Config`].
+pub(crate) fn parse_station_config(
+    doc: &KdlDocument,
+) -> Result<crate::config::Config, ConfigError> {
     let Some(station_doc) = kdl_children(doc, "station") else {
         return Err(ConfigError::Missing("station.id".to_string()));
     };
     let station = parse_station_stanza(station_doc)?;
-    let mut cfg = station::Config {
+    let mut cfg = crate::config::Config {
         station,
         netrom: kdl_children(doc, "netrom")
             .map(|d| {
@@ -1168,9 +1172,9 @@ pub(crate) fn parse_station_config(doc: &KdlDocument) -> Result<station::Config,
         let address = match kind {
             "unix" => {
                 let path = node.get(1).and_then(KdlValue::as_string).unwrap_or_default();
-                config::sessions::Address::Unix(path.into())
+                crate::listen::Listen::Unix(path.into())
             }
-            _ => config::sessions::Address::Tcp(parse_tcp_binding_node(node)?.addr),
+            _ => crate::listen::Listen::Tcp(parse_tcp_binding_node(node)?.addr),
         };
         cfg.sessions = Some(config::SessionsConfig { address });
     }

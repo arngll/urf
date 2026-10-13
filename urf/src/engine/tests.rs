@@ -26,9 +26,9 @@ use tonic::{Request, Response, Status};
 
 use super::*;
 use crate::circuit::{self, Circuit, Received};
+use crate::config::services::{Address as ServiceAddress, ServicesConfig};
 use crate::transport as engine_seam;
 use crate::transport::{Answered, Info, Router};
-use crate::types::config::services::{Address as ServiceAddress, ServicesConfig};
 
 /// What the engine greets a caller with, so a test can tell the
 /// engine's bytes from its own.
@@ -591,13 +591,13 @@ fn a_call_to(dst: &str) -> Endpoint {
 
 /// N7LEM, whose BBS answers at N7LEM-1 and advertises LEMBBS.
 fn destinations() -> Destinations {
-    let mut config = station::Config::new(crate::types::config::StationConfig::new(id("N7LEM")));
+    let mut config = crate::config::Config::new(crate::config::StationConfig::new(id("N7LEM")));
     config.services = Some(ServicesConfig {
-        bbs: Some(crate::types::config::MailConfig {
+        bbs: Some(crate::config::MailConfig {
             address: vec![
                 ServiceAddress::Ax25 {
                     id: id("N7LEM-1"),
-                    ports: crate::types::config::services::Ports::Every,
+                    ports: crate::config::services::Ports::Every,
                 },
                 ServiceAddress::Netrom {
                     alias: netrom::Alias::parse("LEMBBS").expect("an alias"),
@@ -637,15 +637,12 @@ fn offering(names: &[&str]) -> BTreeMap<port::Num, engine_seam::Port> {
 
 #[test]
 fn a_service_that_answers_on_some_ports_is_listened_for_on_those_alone() {
-    let mut config = station::Config::new(crate::types::config::StationConfig::new(id("N7LEM")));
+    let mut config = crate::config::Config::new(crate::config::StationConfig::new(id("N7LEM")));
     config.services = Some(ServicesConfig {
-        bbs: Some(crate::types::config::MailConfig {
+        bbs: Some(crate::config::MailConfig {
             address: vec![ServiceAddress::Ax25 {
                 id: id("N7LEM-1"),
-                ports: crate::types::config::services::Ports::Only(vec![
-                    "vhf0".into(),
-                    "udp0".into(),
-                ]),
+                ports: crate::config::services::Ports::Only(vec!["vhf0".into(), "udp0".into()]),
             }],
             ..Default::default()
         }),
@@ -1553,29 +1550,29 @@ async fn attaching(sessions: Interface, backoff: &mut Backoff) -> Box<tonic::Sta
 
 #[test]
 fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
-    use crate::types::config::services::{
+    use crate::config::services::{
         Bindings, Name, Program, SpawnServiceConfig, TcpBinding, TlsConfig,
     };
-    use crate::types::config::{SshConfig, TelnetConfig};
+    use crate::config::{SshConfig, TelnetConfig};
     let binding = |addr: &str, tls: Option<(&str, &str)>| TcpBinding {
         addr: addr.parse().unwrap(),
         tls: tls.map(|(cert, key)| TlsConfig { cert: cert.into(), key: key.into() }),
     };
-    let mut config = station::Config::new(crate::types::config::StationConfig::new(id("N7LEM")));
+    let mut config = crate::config::Config::new(crate::config::StationConfig::new(id("N7LEM")));
     config.services = Some(ServicesConfig {
-        bbs: Some(crate::types::config::MailConfig { srp: true, ..Default::default() }),
+        bbs: Some(crate::config::MailConfig { srp: true, ..Default::default() }),
         telnet: Some(TelnetConfig {
             tcp: Bindings::new(vec![
                 binding("127.0.0.1:8010", None),
                 binding("[::]:8443", Some(("/etc/usrv/cert.pem", "/etc/usrv/key.pem"))),
             ])
             .unwrap(),
-            transmit: crate::types::config::Transmit::default(),
+            transmit: crate::config::Transmit::default(),
         }),
         ssh: Some(SshConfig {
             tcp: Bindings::new(vec![binding("127.0.0.1:8022", None)]).unwrap(),
             host_key: Some("/etc/usrv/ssh_host_key".into()),
-            transmit: crate::types::config::Transmit::default(),
+            transmit: crate::config::Transmit::default(),
         }),
         spawn: vec![SpawnServiceConfig {
             name: Name::parse("WX").unwrap(),
@@ -1584,7 +1581,7 @@ fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
             address: vec![
                 ServiceAddress::Ax25 {
                     id: id("N7LEM-4"),
-                    ports: crate::types::config::services::Ports::Every,
+                    ports: crate::config::services::Ports::Every,
                 },
                 ServiceAddress::Tcp(binding("[::]:8023", None)),
             ],
@@ -1623,7 +1620,7 @@ fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
         ]
     );
 
-    config.tls = Some(crate::types::config::Tls::SelfSigned);
+    config.tls = Some(crate::config::Tls::SelfSigned);
     config.services.as_mut().unwrap().bbs.as_mut().unwrap().srp = false;
     let requests = Listeners::terminals(&config).requests(&offering(&[]));
     assert_eq!(

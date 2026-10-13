@@ -38,10 +38,10 @@ use urf::circuit::Circuit;
 use urf::circuit::Loss;
 use urf::circuit::Received;
 use urf::circuit::Reset;
+use urf::config::ForwardRemoteConfig;
+use urf::config::Forwarding;
 use urf::transport::Connector;
 use urf::transport::Endpoint;
-use urf::types::config::ForwardRemoteConfig;
-use urf::types::config::Forwarding;
 use urf::types::message;
 use urf::types::station;
 

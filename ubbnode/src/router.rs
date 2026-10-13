@@ -69,9 +69,7 @@ impl ServiceRouter {
             .config
             .services
             .as_ref()
-            .map_or_else(urf::types::config::Transmit::default, |services| {
-                services.transmit_at(listener)
-            })
+            .map_or_else(urf::config::Transmit::default, |services| services.transmit_at(listener))
             .allows(listener)
     }
 }
@@ -196,8 +194,8 @@ fn mode_for(
     protocol: Protocol,
     station: &crate::session::mode::StationView,
 ) -> Next {
+    use urf::config::services::GatewayCall;
     use urf::transport::Endpoint;
-    use urf::types::config::services::GatewayCall;
     match service {
         Service::Node => Next::Node,
         Service::Bbs => Next::Bbs,
@@ -415,13 +413,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_caller_reaching_a_gateway_is_joined_to_the_call_it_places() {
-        use urf::types::config::services::Address as Reached;
-        use urf::types::config::services::GatewayCall;
-        use urf::types::config::services::GatewayServiceConfig;
+        use urf::config::services::Address as Reached;
+        use urf::config::services::GatewayCall;
+        use urf::config::services::GatewayServiceConfig;
         let id = |s: &str| station::Id::parse(s).unwrap();
         let mut config = urf::test_util::test_config();
         config.services.get_or_insert_with(Default::default).gateway = vec![GatewayServiceConfig {
-            name: urf::types::config::services::Name::parse("RMS").unwrap(),
+            name: urf::config::services::Name::parse("RMS").unwrap(),
             call: GatewayCall::Ax25 {
                 port: "hf0".into(),
                 dst: id("GB7XYZ-10"),
@@ -429,7 +427,7 @@ mod tests {
             },
             address: vec![Reached::Ax25 {
                 id: id("N7LEM-10"),
-                ports: urf::types::config::services::Ports::Every,
+                ports: urf::config::services::Ports::Every,
             }],
         }];
         let (mut ts, _cancel) = crate::test_helpers::spawn_station_with_config(config);
@@ -461,10 +459,10 @@ mod tests {
         assert_eq!(heard_until(&mut far, b"Connected\r").await, b"Connected\r");
     }
 
-    fn chat_at_n7lem_4() -> urf::types::station::Config {
-        use urf::types::config::ChatConfig;
-        use urf::types::config::services::Address as Reached;
-        use urf::types::config::services::Ports;
+    fn chat_at_n7lem_4() -> urf::config::Config {
+        use urf::config::ChatConfig;
+        use urf::config::services::Address as Reached;
+        use urf::config::services::Ports;
         let mut config = urf::test_util::test_config();
         config.services.get_or_insert_with(Default::default).chat = Some(ChatConfig {
             address: vec![Reached::Ax25 {
@@ -629,7 +627,7 @@ mod terminal_tests {
             protocol,
             port: None,
             circuit: CircuitId(11),
-            service: Some(urf::types::config::services::Name::parse(service).unwrap()),
+            service: Some(urf::config::services::Name::parse(service).unwrap()),
         }
     }
 
@@ -804,12 +802,12 @@ mod terminal_tests {
     async fn a_spawn_port_runs_its_program_over_a_terminal_circuit() {
         let mut config = urf::test_util::test_config();
         config.services.get_or_insert_with(Default::default).spawn =
-            vec![urf::types::config::services::SpawnServiceConfig {
-                name: urf::types::config::services::Name::parse("ECHO").unwrap(),
-                program: urf::types::config::services::Program::parse("/bin/cat").unwrap(),
+            vec![urf::config::services::SpawnServiceConfig {
+                name: urf::config::services::Name::parse("ECHO").unwrap(),
+                program: urf::config::services::Program::parse("/bin/cat").unwrap(),
                 args: Vec::new(),
-                address: vec![urf::types::config::services::Address::Tcp(
-                    urf::types::config::services::TcpBinding {
+                address: vec![urf::config::services::Address::Tcp(
+                    urf::config::services::TcpBinding {
                         addr: "127.0.0.1:8023".parse().unwrap(),
                         tls: None,
                     },

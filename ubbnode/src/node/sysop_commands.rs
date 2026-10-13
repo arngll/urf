@@ -34,7 +34,6 @@ use crate::forward::service::ForwardHandle;
 use crate::session::State;
 use async_trait::async_trait;
 use urf::monitor::MonitorFrame;
-use urf::types::station;
 
 /// The sysop's commands, as definitions.
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/sysop.kdl");
@@ -49,7 +48,7 @@ pub(crate) fn definitions() -> &'static Binding<SysopCommands> {
 /// What the sysop's commands run against.
 #[derive(Clone)]
 pub(crate) struct SysopHandles {
-    pub config: std::sync::Arc<station::Config>,
+    pub config: std::sync::Arc<urf::config::Config>,
     pub sessions: urf::sessions::SessionsView,
     pub hadr: crate::store::hadr::Handle,
     pub monitor_tx: broadcast::Sender<MonitorFrame>,
@@ -178,13 +177,14 @@ mod tests {
     use crate::command::stack::CommandStack;
     use crate::node::text_ui::Response;
     use crate::session::Proven;
+    use urf::types::station;
 
     fn test_state() -> State {
         let id = station::Id::parse("N7LEM").unwrap();
         State::new(id, Proven::Nothing, id)
     }
 
-    fn sysop_stack() -> (CommandStack, std::sync::Arc<station::Config>) {
+    fn sysop_stack() -> (CommandStack, std::sync::Arc<urf::config::Config>) {
         sysop_stack_over(urf::sessions::Sessions::new()).0
     }
 
@@ -192,7 +192,7 @@ mod tests {
     /// can put a session in it and see what reaches one.
     fn sysop_stack_over(
         sessions: urf::sessions::Sessions,
-    ) -> ((CommandStack, std::sync::Arc<station::Config>), urf::sessions::Sessions) {
+    ) -> ((CommandStack, std::sync::Arc<urf::config::Config>), urf::sessions::Sessions) {
         let config = urf::test_util::test_config();
         let config = std::sync::Arc::new(config);
         let hadr = crate::store::open_stores(&config).expect("open test stores").hadr;

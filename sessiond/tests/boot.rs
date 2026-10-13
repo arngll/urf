@@ -293,7 +293,7 @@ sessions {{
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let channel = urf::engine::dial(&urf::types::config::tnc::Address::Unix(socket.clone()));
+        let channel = urf::engine::dial(&urf::config::tnc::Address::Unix(socket.clone()));
         let mut client = packet_api::packet_client::PacketClient::new(channel);
         let listener = client
             .listen(packet_api::ListenRequest {

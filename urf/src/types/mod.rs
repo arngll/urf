@@ -9,8 +9,6 @@ pub mod abtp;
 pub mod aprs;
 pub mod arngll;
 #[cfg(feature = "full")]
-pub mod config;
-#[cfg(feature = "full")]
 pub mod crypto;
 #[cfg(feature = "full")]
 pub mod duration;

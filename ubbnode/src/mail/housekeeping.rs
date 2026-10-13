@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use crate::mail::sysop;
 use jiff::{SignedDuration, Timestamp};
-use urf::types::config::LifetimeOverride;
+use urf::config::LifetimeOverride;
 use urf::types::message;
 
 /// Configuration for housekeeping lifetimes.
@@ -54,7 +54,7 @@ impl HousekeepingConfig {
     /// Build housekeeping configuration from station config.
     ///
     /// Returns `None` if `mail` is `None` (BBS disabled).
-    pub fn from_station_config(config: &urf::types::station::Config) -> Option<Self> {
+    pub fn from_station_config(config: &urf::config::Config) -> Option<Self> {
         let m = config.mail()?;
         Some(Self {
             personal: days(m.lifetimes.personal),

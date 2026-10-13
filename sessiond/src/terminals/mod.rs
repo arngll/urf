@@ -26,7 +26,6 @@ use tonic::{Request, Response, Status, Streaming};
 use urf::auth::AuthService;
 use urf::circuit::{self, Circuit, Received, Sender};
 use urf::transport::Protocol;
-use urf::types::config::sessions;
 use urf::types::station;
 
 use crate::sync::{AtomicU64, Mutex, MutexGuard};
@@ -571,15 +570,12 @@ impl<IO: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for Accepted<IO> {
 
 pub async fn serve(
     service: Service,
-    address: &sessions::Address,
+    address: &urf::listen::Listen,
     cancel: CancellationToken,
 ) -> std::io::Result<JoinHandle<()>> {
     let server =
         tonic::transport::Server::builder().add_service(PacketServer::new(service.clone()));
-    let listen = match address {
-        sessions::Address::Tcp(addr) => urf::listen::Listen::Tcp(*addr),
-        sessions::Address::Unix(path) => urf::listen::Listen::Unix(path.clone()),
-    };
+    let listen = address.clone();
     let bound = urf::listen::bind(&listen).await?;
     let incoming = service.incoming(bound.incoming());
     let handle = tokio::spawn(async move {

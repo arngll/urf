@@ -5,7 +5,7 @@ use crate::mail::housekeeping::PacketLogs;
 use crate::store::message as message_store;
 use jiff::SignedDuration;
 use tempfile::TempDir;
-use urf::types::config::TimeBand;
+use urf::config::TimeBand;
 use urf::types::station;
 
 fn id(s: &str) -> station::Id {
@@ -960,7 +960,7 @@ fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
     let mut engine = ForwardEngine::new(Vec::new(), id("N7LEM"));
     engine.filters = MailFilterConfig {
         rej_from: vec!["W1AW".into()],
-        fbb_filters: vec![urf::types::config::FbbFilterConfig {
+        fbb_filters: vec![urf::config::FbbFilterConfig {
             action: FilterResult::Reject,
             msg_type: Some(message::Type::Bulletin),
             min_len: Some(5000),

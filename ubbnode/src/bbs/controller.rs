@@ -18,8 +18,8 @@ use crate::store::profile;
 use crate::types::user;
 use crate::types::wp;
 use jiff::Timestamp;
+use urf::config::FilterResult;
 use urf::store::StoreError;
-use urf::types::config::FilterResult;
 use urf::types::message;
 use urf::types::station;
 use urf::types::time::Clock;
@@ -795,7 +795,7 @@ pub(crate) mod tests_support {
             operator: None,
             data_dir: std::path::PathBuf::new(),
             otp_keyphrase: None,
-            filters: urf::types::config::MailFilterConfig::default(),
+            filters: urf::config::MailFilterConfig::default(),
             session_timeout: std::time::Duration::from_secs(300),
             sysop: crate::mail::sysop::Address::default(),
             password_hash: password_hash(),
@@ -813,9 +813,9 @@ pub(crate) mod tests_support {
         wp: &crate::store::wp::Handle,
         hadr: &crate::store::hadr::Handle,
     ) -> ForwardHandle {
-        let remote = urf::types::config::ForwardRemoteConfig {
+        let remote = urf::config::ForwardRemoteConfig {
             to_calls: vec!["W1AW".into()],
-            ..urf::types::config::ForwardRemoteConfig::new(
+            ..urf::config::ForwardRemoteConfig::new(
                 urf::types::station::Id::try_from("W1AW").unwrap(),
             )
         };
@@ -834,7 +834,7 @@ pub(crate) mod tests_support {
                     hadr: hadr.clone(),
                     mheard: crate::test_helpers::make_mheard(),
                 },
-                autofwd: urf::types::config::AutofwdConfig::default(),
+                autofwd: urf::config::AutofwdConfig::default(),
                 maint_interval: None,
                 connector: std::sync::Arc::new(urf::transport::Unattached),
                 my_id: urf::types::station::Id::try_from("N7LEM").unwrap(),

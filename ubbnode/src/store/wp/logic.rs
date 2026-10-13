@@ -8,7 +8,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::types::wp;
 
-use urf::types::config;
+use urf::config;
 
 use urf::types::message;
 
@@ -417,7 +417,7 @@ mod tests {
     }
     #[test]
     fn a_broadcast_is_a_bulletin_titled_wp_update() {
-        let to: urf::types::config::WpAddress = "WP@W1AW".parse().unwrap();
+        let to: urf::config::WpAddress = "WP@W1AW".parse().unwrap();
         let from = station::Id::parse("N7LEM").unwrap();
         let body = "On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n".to_owned();
 

@@ -34,9 +34,9 @@ use crate::protocol::didadit::block::InfoFields;
 use crate::protocol::didadit::block::TooLarge;
 use crate::protocol::didadit::session::Action as DidaditAction;
 use crate::protocol::didadit::session::DidaditSession;
-use urf::types::config::DEFAULT_MAX_FBB_BLOCK_SIZE;
-use urf::types::config::ForwardRemoteConfig;
-use urf::types::config::Forwarding;
+use urf::config::DEFAULT_MAX_FBB_BLOCK_SIZE;
+use urf::config::ForwardRemoteConfig;
+use urf::config::Forwarding;
 use urf::types::message;
 
 // ---------------------------------------------------------------------------

@@ -18,8 +18,8 @@ impl Config {
     }
 }
 
-impl From<&crate::types::station::Config> for Config {
-    fn from(sc: &crate::types::station::Config) -> Self {
+impl From<&crate::config::Config> for Config {
+    fn from(sc: &crate::config::Config) -> Self {
         Self { node_id: sc.station.id }
     }
 }
@@ -179,8 +179,8 @@ mod tests {
         assert!(auth.is_sysop(&who("kz2x")));
     }
 
-    fn station_named(id: &str) -> crate::types::station::Config {
-        crate::types::station::Config::new(crate::types::config::StationConfig::new(
+    fn station_named(id: &str) -> crate::config::Config {
+        crate::config::Config::new(crate::config::StationConfig::new(
             station::Id::parse(id).unwrap(),
         ))
     }

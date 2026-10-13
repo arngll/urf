@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use urf::types::config::MailFilterConfig;
+use urf::config::MailFilterConfig;
 
 /// Configuration for the BBS subsystem.
 ///
@@ -48,7 +48,7 @@ impl BbsConfig {
     /// Build BBS configuration from station config.
     ///
     /// Returns `None` if `mail` is `None` (BBS disabled).
-    pub fn from_station_config(config: &urf::types::station::Config) -> Option<Self> {
+    pub fn from_station_config(config: &urf::config::Config) -> Option<Self> {
         let mail = config.mail()?;
         Some(Self {
             data_dir: mail.data_dir.clone(),
