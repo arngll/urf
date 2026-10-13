@@ -20,7 +20,7 @@ tokio.workspace = true
 tokio-stream.workspace = true
 clap.workspace = true
 tracing.workspace = true
-urf = { path = "../urf", default-features = false, features = ["telemetry", "shutdown"] }
+urf = { path = "../urf", default-features = false, features = ["telemetry", "shutdown", "listen"] }
 anyhow.workspace = true
 opentelemetry.workspace = true
 opentelemetry_sdk.workspace = true

@@ -106,6 +106,19 @@ fn build_router(
     Ok(server.add_service(modem_api::modem_server::ModemServer::new(svc)))
 }
 
+fn listen_of(addr: &ListenAddr) -> Result<urf::listen::Listen> {
+    Ok(match addr {
+        ListenAddr::Tcp { host, port } => {
+            let port = match port {
+                Port::Number(n) => n.to_string(),
+                Port::Service(name) => name.clone(),
+            };
+            urf::listen::Listen::Tcp(resolve_tcp(host, &port)?)
+        }
+        ListenAddr::Unix(path) => urf::listen::Listen::Unix(path.clone()),
+    })
+}
+
 /// Resolve a host and port/service name to a socket address via getaddrinfo.
 fn resolve_tcp(host: &str, port: &str) -> Result<std::net::SocketAddr> {
     use dns_lookup::getaddrinfo;
@@ -400,48 +413,19 @@ async fn main() -> Result<()> {
     let mut futures: Vec<tokio::task::JoinHandle<Result<()>>> = Vec::new();
 
     for addr in &cfg.server.listen {
-        match addr {
-            ListenAddr::Tcp { host, port } => {
-                let port_str = match port {
-                    Port::Number(n) => n.to_string(),
-                    Port::Service(name) => name.clone(),
-                };
-                let socket_addr = resolve_tcp(host, &port_str)?;
+        let listen = listen_of(addr)?;
+        let bound = urf::listen::bind(&listen)
+            .await
+            .with_context(|| format!("binding {listen}"))?;
 
-                tracing::info!("listening on tcp://{}", socket_addr);
+        tracing::info!("listening on {}", listen);
 
-                let router =
-                    build_router(frame_tx.clone(), Arc::clone(&channels), &cfg.server.tls)?;
-                futures.push(tokio::spawn(async move {
-                    router.serve(socket_addr).await.context("TCP server failed")
-                }));
-            }
-            ListenAddr::Unix(path) => {
-                if path.exists() {
-                    std::fs::remove_file(path)
-                        .with_context(|| format!("removing stale socket: {}", path.display()))?;
-                }
-                if let Some(parent) = path.parent() {
-                    std::fs::create_dir_all(parent)
-                        .with_context(|| format!("creating socket dir: {}", parent.display()))?;
-                }
-
-                let uds = tokio::net::UnixListener::bind(path)
-                    .with_context(|| format!("binding unix socket: {}", path.display()))?;
-                let stream = tokio_stream::wrappers::UnixListenerStream::new(uds);
-
-                tracing::info!("listening on unix://{}", path.display());
-
-                let router =
-                    build_router(frame_tx.clone(), Arc::clone(&channels), &cfg.server.tls)?;
-                futures.push(tokio::spawn(async move {
-                    router
-                        .serve_with_incoming(stream)
-                        .await
-                        .context("UDS server failed")
-                }));
-            }
-        }
+        let router = build_router(frame_tx.clone(), Arc::clone(&channels), &cfg.server.tls)?;
+        futures.push(tokio::spawn(async move {
+            urf::listen::serve(bound.incoming(), router)
+                .await
+                .with_context(|| format!("server on {listen} failed"))
+        }));
     }
 
     if futures.is_empty() {

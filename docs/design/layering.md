@@ -242,7 +242,14 @@ and the steps above left pieces behind.  Each is a step here:
     packetd and timberwolf each built, and their copies go.  Each
     keeps its own instruments.
 
-Steps 10 to 21 are done (2026-10-13).
+22. **timberwolf binds through `urf::listen`** (urf-knn.14), taking the
+    `listen` feature, in place of binding its Unix socket by hand.
+    `urf::listen` needed nothing more: timberwolf resolves a named
+    port to an address before binding, as its config reader is its
+    own, and tonic applies the router's TLS to the connections a bound
+    listener accepts, TCP or Unix, as it did before.
+
+Steps 10 to 22 are done (2026-10-13).
 
 ## Where things went
 
