@@ -327,7 +327,7 @@ fn reserve(file: &Path, reservation: u32) -> io::Result<()> {
     File::open(dir)?.sync_all()
 }
 
-#[cfg(all(test, ukza_loom))]
+#[cfg(all(test, packetd_loom))]
 mod loom_models;
 
 #[cfg(test)]

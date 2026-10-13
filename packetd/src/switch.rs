@@ -1999,7 +1999,7 @@ impl LinkThreads {
     }
 }
 
-#[cfg(all(test, ukza_loom))]
+#[cfg(all(test, packetd_loom))]
 mod loom_models;
 
 #[cfg(test)]

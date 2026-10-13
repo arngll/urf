@@ -1,7 +1,7 @@
 {
   "packetd": {
     "cfg": [
-      "ukza_loom"
+      "packetd_loom"
     ],
     "models": [
       "packetd::bin/packetd acks::loom_models::forgetting_one_sender_never_loses_another",

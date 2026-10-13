@@ -208,7 +208,10 @@ and the steps above left pieces behind.  Each is a step here:
 15. **packetd's prost is a dev-dependency** (urf-knn.6): only its
     tests use it, since the modem interface's code is `proto/modem`'s.
 
-Steps 10 to 15 are done (2026-10-13).
+16. **packetd's loom cfg is `packetd_loom`** (urf-knn.27), as urf's
+    and ubbnode's are `urf_loom` and `ubbnode_loom`.
+
+Steps 10 to 16 are done (2026-10-13).
 
 ## Where things went
 

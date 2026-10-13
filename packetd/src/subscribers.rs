@@ -95,7 +95,7 @@ impl<F: Wants<T>, T: Clone> Subscribers<F, T> {
     }
 }
 
-#[cfg(all(test, ukza_loom))]
+#[cfg(all(test, packetd_loom))]
 mod loom_models;
 
 #[cfg(test)]

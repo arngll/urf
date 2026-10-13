@@ -4,11 +4,11 @@
 # tools/loom.json lists them by crate, with the cfgs the crate's build
 # needs to swap loom's primitives in for std's:
 #
-#   {"packetd": {"cfg": ["ukza_loom"],
+#   {"packetd": {"cfg": ["packetd_loom"],
 #                "models": ["packetd::bin/packetd acks::loom_models::...", ...]}}
 #
 # packetd's src/sync.rs gives its models loom's primitives under
-# `--cfg ukza_loom`.  A model is named as nextest names it, "BINARY
+# `--cfg packetd_loom`.  A model is named as nextest names it, "BINARY
 # TEST".  Loom runs on every crate loom.json names and every crate
 # whose src/ holds a `loom_models` module, or on the crates `-p CRATE`
 # (repeatable) names; each crate is built with its own cfgs added to

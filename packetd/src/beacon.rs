@@ -145,7 +145,7 @@ pub(crate) fn backoff(request: u16, ours: HamAddr) -> Duration {
     Duration::from_millis(u64::from(spread))
 }
 
-#[cfg(all(test, ukza_loom))]
+#[cfg(all(test, packetd_loom))]
 mod loom_models;
 
 #[cfg(test)]
