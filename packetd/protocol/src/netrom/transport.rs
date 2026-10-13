@@ -254,6 +254,40 @@ impl Effects {
 // The circuit
 // ---------------------------------------------------------------------------
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FarNode {
+    node: station::Id,
+    speaking: Option<station::Id>,
+}
+
+impl FarNode {
+    fn asking(node: station::Id) -> Self {
+        Self {
+            node,
+            speaking: Some(node),
+        }
+    }
+
+    fn asked(node: station::Id) -> Self {
+        Self {
+            node,
+            speaking: None,
+        }
+    }
+
+    fn knows(self, origin: station::Id) -> bool {
+        origin == self.node || self.speaking == Some(origin)
+    }
+
+    fn hears(&mut self, origin: station::Id, opcode: Opcode) -> bool {
+        let acknowledged_by_the_node = opcode == Opcode::ConnectAck && origin == self.node;
+        if self.speaking.is_none() && !acknowledged_by_the_node {
+            self.speaking = Some(origin);
+        }
+        self.knows(origin)
+    }
+}
+
 /// Where the circuit is, and what only that place knows: the far
 /// end's name for the circuit once it has said, and our request
 /// while it is the thing being sent.
@@ -299,7 +333,7 @@ struct Held {
 pub struct Circuit {
     local: CircuitId,
     /// The node at the far end.
-    remote_node: station::Id,
+    far: FarNode,
     state: State,
     params: Params,
     /// The window in force once connected.
@@ -356,12 +390,12 @@ fn receiving(window: Window) -> ReceiveWindow<Mod256, Held> {
 }
 
 impl Circuit {
-    fn new(local: CircuitId, remote_node: station::Id, state: State, params: Params) -> Self {
+    fn new(local: CircuitId, far: FarNode, state: State, params: Params) -> Self {
         let rtt = JacobsonKarels::new(params.max_rto);
         let unmeasured_rto = params.min_rto;
         Self {
             local,
-            remote_node,
+            far,
             state,
             window: params.window,
             reseq: receiving(params.window),
@@ -398,7 +432,12 @@ impl Circuit {
             node: origin,
             t1: Some(CircuitT1::whole_seconds(params.min_rto)),
         };
-        let mut circuit = Self::new(local, node, State::AwaitingAck { request }, params);
+        let mut circuit = Self::new(
+            local,
+            FarNode::asked(node),
+            State::AwaitingAck { request },
+            params,
+        );
         let mut effects = Effects::default();
         circuit.send_request(&mut effects, &request);
         circuit.start_t1(&mut effects);
@@ -420,7 +459,7 @@ impl Circuit {
         let unmeasured_rto = far_ends_t1(request).unwrap_or(params.min_rto);
         let mut circuit = Self::new(
             local,
-            node,
+            FarNode::asking(node),
             State::AwaitingAccept { remote, proposed },
             params,
         );
@@ -460,7 +499,7 @@ impl Circuit {
 
     /// The node at the far end.
     pub fn remote_node(&self) -> station::Id {
-        self.remote_node
+        self.far.node
     }
 
     /// Gone: a `Closed` indication was given.
@@ -1140,7 +1179,9 @@ impl Circuits {
             },
             _ => named,
         };
-        match self.drive(local, |c| c.on_frame(now, header, info)) {
+        match self.drive_from(origin, header.opcode(), local, |c| {
+            c.on_frame(now, header, info)
+        }) {
             Some(effects) => Demuxed::On(local, effects),
             None => Demuxed::Unknown {
                 named,
@@ -1169,7 +1210,7 @@ impl Circuits {
         let again = self
             .circuits
             .values()
-            .find(|c| c.remote_node == origin && c.remote() == Some(named) && !c.is_closed())
+            .find(|c| c.far.knows(origin) && c.remote() == Some(named) && !c.is_closed())
             .map(Circuit::local);
         if let Some(local) = again {
             return ControlFlow::Continue(local);
@@ -1201,9 +1242,7 @@ impl Circuits {
         let local = self
             .circuits
             .values()
-            .find(|c| {
-                c.remote_node == origin && (c.named_by_reset(named) || c.named_by_reset(pair))
-            })
+            .find(|c| c.far.knows(origin) && (c.named_by_reset(named) || c.named_by_reset(pair)))
             .map(Circuit::local);
         match local.and_then(|local| Some((local, self.drive(local, Circuit::on_reset)?))) {
             Some((local, effects)) => Demuxed::On(local, effects),
@@ -1212,6 +1251,19 @@ impl Circuits {
                 answer: None,
             },
         }
+    }
+
+    fn drive_from(
+        &mut self,
+        origin: station::Id,
+        opcode: Opcode,
+        local: CircuitId,
+        act: impl FnOnce(&mut Circuit) -> Effects,
+    ) -> Option<Effects> {
+        if !self.circuits.get_mut(&local)?.far.hears(origin, opcode) {
+            return None;
+        }
+        self.drive(local, act)
     }
 
     /// Do something with a circuit, and forget it if that closed it.

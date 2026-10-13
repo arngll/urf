@@ -2044,7 +2044,34 @@ indications), and the router owns the timers.  Model:
   choked with data queued (ukza-831.96.59).
 - **`Circuits`** finds a frame's circuit by our index and id, a
   connect request's by the origin node and the requester's pair, and
-  forgets a circuit that closed.  A new request comes back as
+  forgets a circuit that closed.  A frame drives the circuit it names
+  only from the circuit's far node (ukza-831.119); from any other node
+  it is answered with a reset, as a frame for a name we do not hold,
+  and the circuit is as it was.  Each circuit keeps a `FarNode`: the
+  node its frames go to, and the node its far end speaks from.  A
+  circuit the far end asked for is spoken for by the node that asked,
+  from the start; LinBPQ, Linux and packetd send every frame of such a
+  circuit from the node the request came from.  A circuit we asked
+  for is spoken for by the node dialled and by the node the far end
+  first speaks from other than by the dialled node's connect
+  acknowledgment.  That second node is LinBPQ's legitimate case: it
+  acknowledges a circuit to one of its application callsigns from that
+  callsign, its `SendConACK` swapping the request's addresses
+  (`L4Code.c:1757-1787`), but sets the circuit's own callsign to its
+  node's (`SETUPNEWCIRCUIT`, `L4Code.c:2029`) and sends every later
+  frame from it (`L4Code.c:332`, `483`, `1547`, `2781`); packetd
+  likewise answers a circuit dialled at an application callsign from
+  its node's callsign, acknowledgment included.  Nothing on the wire
+  ties that node to the callsign dialled before it speaks, so until
+  then the first node to name the circuit is taken for it; after, no
+  third node is heard.  A reset or a repeated connect request finds a
+  circuit only from a node it already knows.  The network header's
+  origin is not authenticated, so this keeps a circuit from cross-talk
+  and from frames other nodes send it in error, not from a forger.
+  LinBPQ finds a circuit by its index and id alone
+  (`L4Code.c:2231-2240`), and Linux's `nr_find_socket` likewise
+  (`af_netrom.c:165-180`); checking the origin as well refuses
+  nothing either sends on a circuit of its own.  A new request comes back as
   `Demuxed::Asked`, not as an indication, with the node, user and
   window it asks for; the router offers it to the listeners on the
   port it was heard on, and accepts or refuses it in the same step, so
