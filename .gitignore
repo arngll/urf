@@ -5,6 +5,8 @@
 # Dolt database files (added by bd init)
 .dolt/
 *.db
+*.db-shm
+*.db-wal
 
 # Beads jolt cache
 .beads/jolt/
@@ -12,6 +14,8 @@
 # Reference PDFs (large binary files)
 /docs/packetd/*.pdf
 !/docs/packetd/netrom1.pdf
+
+/timberwolf/testdata/audio
 
 # Serena MCP
 .serena/

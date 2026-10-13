@@ -216,7 +216,12 @@ and the steps above left pieces behind.  Each is a step here:
     still linked `docs/design/…` paths the merge had moved under
     `docs/packetd/`, `docs/timberwolf/` and `docs/sessiond/`.
 
-Steps 10 to 17 are done (2026-10-13).
+18. **One `.gitignore`** (urf-knn.24): the five the crates brought
+    from their repositories repeated the root's or named paths that
+    moved; what they still kept out (timberwolf's test audio, SQLite's
+    `-shm` and `-wal` files) is in the root's.
+
+Steps 10 to 18 are done (2026-10-13).
 
 ## Where things went
 
