@@ -106,7 +106,7 @@ partner's `-`. A refusal settles the message, as LinBPQ and JNOS do.
 The liveness properties hold under weak fairness of every action except
 the faults. TLC names a violated liveness property only as "Temporal
 properties were violated", so each liveness variant checks the one
-property it breaks (see [quality-gates.md](quality-gates.md)).
+property it breaks (see [quality-gates.md](../../sessiond/design/quality-gates.md)).
 
 `fbb_forward.cfg` checks all of them with three messages one way and
 two the other, batches of two, a refusing filter, and up to two lost

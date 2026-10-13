@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Design: [r-lines](/docs/sessiond/design/r-lines.md)
+//! Design: [r-lines](/docs/ubbnode/design/r-lines.md)
 
 use jiff::Timestamp;
 use winnow::ascii::digit1;

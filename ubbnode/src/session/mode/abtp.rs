@@ -2,7 +2,7 @@
 
 //! ABTP session mode.
 //!
-//! Design: [abtp-wiring](/docs/sessiond/design/abtp-wiring.md)
+//! Design: [abtp-wiring](/docs/ubbnode/design/abtp-wiring.md)
 //!
 //! Handles inbound ABTP connections.  An ABTP session uses raw binary
 //! transport with COBS framing and HMAC-SHA256 authenticated frames.

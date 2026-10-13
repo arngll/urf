@@ -111,7 +111,7 @@ partner's callsign without its SSID, which is what the partner's
 `at_calls` name it by.
 
 **An email destination** (`SMTP:user@domain`) goes to no partner: the
-ISP gateway takes it.  See [email-address](email-address.md).
+ISP gateway takes it.  See [email-address](../../sessiond/design/email-address.md).
 
 ## Examples
 

@@ -2,7 +2,7 @@
 
 //! FBB relay session mode — mail offered to us over a session.
 //!
-//! Design: [forward-session](/docs/sessiond/design/forward-session.md)
+//! Design: [forward-session](/docs/ubbnode/design/forward-session.md)
 //!
 //! A forwarding partner announces itself by sending a SID as the first
 //! line it writes.  The BBS sees that and transitions here, so by the
