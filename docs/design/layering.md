@@ -42,8 +42,18 @@ From the bottom:
    | `urf::telemetry`, `urf::shutdown` | Tracing/OTLP setup and signal handling | `sessiond::{telemetry, shutdown}` |
    | `urf::test_util` | Fixtures for tests in any crate (feature `test-util`) | `sessiond::test_util` |
 
-2. **Programs**, each depending on `urf` and never on another
-   program:
+   Beside `urf`, at the same level, **`urf-protocol`**
+   (`urf/protocol`): the packet-radio frame types more than one
+   program holds, and nothing that reads or writes them: AX.25's
+   control field, its modulus, sequence numbers, P/F bits, and PID.
+   The codecs and state machines over them (AX.25, NET/ROM, ROSE and
+   ARNGLL) stay in packetd's `protocol` crate, which is packetd's.
+   A tool that decodes frames for testing, as `timberwolf/testutil`'s
+   `decode` checks a frame is well formed, may use `protocol`; a
+   program may not.
+
+2. **Programs**, each depending on `urf` and `urf-protocol` and never
+   on another program:
    - **`sessiond`** — the session daemon, a binary: it terminates
      telnet and SSH and offers their circuits on the session
      interface (`terminals`, `telnet`).
@@ -324,7 +334,16 @@ and the steps above left pieces behind.  Each is a step here:
     (`eval`'s `Control`, `Evaluated`, `Commands`, the stack, macros)
     stays in `command`.
 
-Steps 10 to 29 are done (2026-10-13).
+30. **The frame types programs share are `urf-protocol`'s**
+    (urf-knn.3).  AX.25's `ControlField`, `SupervisoryKind`,
+    `UnnumberedKind`, `Modulus`, `Poll`, `Final`, `PollFinal` and `Pid`,
+    and `Seq` with its `Modulo`, move from packetd's `protocol` to
+    `urf/protocol`.  What reads and writes them stays: the control
+    field's codec is `protocol`'s `decode_control_mod8`,
+    `decode_control_mod128` and `encode_control`, and the P/F bit of a
+    frame by its command/response bits `poll_final`.
+
+Steps 10 to 30 are done (2026-10-13).
 
 ## Where things went
 

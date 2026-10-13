@@ -14,9 +14,10 @@ use super::state::{
     TimerRecovery, Timers, WindowEffects, Windows, XidAnswered, XidSent, XidSentT1Result,
     unasked_ua,
 };
-use super::{CommandResponse, ControlField, Frame, SupervisoryKind, UnnumberedKind};
+use super::{CommandResponse, Frame};
 use crate::timers::TimerChange;
 use bytes::Bytes;
+use urf_protocol::ax25::{ControlField, SupervisoryKind, UnnumberedKind};
 
 /// The link a DAMA master stopped polling or answering: it is gone,
 /// as one whose peer fell silent or stayed busy through N2 tries is,
@@ -112,7 +113,7 @@ pub enum Event {
     /// Upper layer requests disconnect.
     DisconnectRequest,
     /// Upper layer wants to send data with the given PID.
-    DataRequest(super::Pid, Bytes),
+    DataRequest(urf_protocol::ax25::Pid, Bytes),
     /// A frame was received from the radio port.
     FrameReceived(Frame),
     /// T1 timer expired.
@@ -178,7 +179,10 @@ impl Link {
     ///
     /// None while the link is not up or the head of its receive window
     /// is empty.
-    pub fn take_rx_data(&mut self, ctx: &LinkContext) -> Option<(super::Pid, Bytes, Effects)> {
+    pub fn take_rx_data(
+        &mut self,
+        ctx: &LinkContext,
+    ) -> Option<(urf_protocol::ax25::Pid, Bytes, Effects)> {
         let (pid, data) = self.connected_mut()?.take_rx_data(ctx)?;
         let effects = Effects {
             transmit: self.unheld_frames(ctx),
@@ -586,14 +590,15 @@ impl XidAnswered {
                     kind: UnnumberedKind::Sabm,
                     ..
                 } => {
-                    let (next, out) = self.on_sabm(ctx, &frame, super::Modulus::Mod8);
+                    let (next, out) = self.on_sabm(ctx, &frame, urf_protocol::ax25::Modulus::Mod8);
                     (Link::Connected(next), out.into())
                 }
                 ControlField::U {
                     kind: UnnumberedKind::Sabme,
                     ..
                 } if ctx.version.speaks_v22() => {
-                    let (next, out) = self.on_sabm(ctx, &frame, super::Modulus::Mod128);
+                    let (next, out) =
+                        self.on_sabm(ctx, &frame, urf_protocol::ax25::Modulus::Mod128);
                     (Link::Connected(next), out.into())
                 }
                 ControlField::U {
@@ -1042,7 +1047,7 @@ fn unanswered(link: Link, event: Event) -> (Link, Effects) {
 /// A piece this state cannot take, handed back to the caller to offer
 /// again: the link is not up, or its window is full or
 /// the peer busy.
-fn handed_back(pid: super::Pid, data: Bytes) -> WindowEffects {
+fn handed_back(pid: urf_protocol::ax25::Pid, data: Bytes) -> WindowEffects {
     WindowEffects {
         indications: vec![Indication::DataRequestRejected { pid, data }],
         ..WindowEffects::NONE

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use crossbeam_channel::Receiver;
-use protocol::ax25::Pid;
+use urf_protocol::ax25::Pid;
 
 use crate::session::{self, Attachment, Received, Request};
 

@@ -1258,7 +1258,7 @@ impl Rose {
                 warn!(%dst, ?cause, "ROSE: no neighbor can take the call");
                 if let Some(called) = placing.user_called {
                     let _ = attachment.deliver(Received::Data {
-                        pid: protocol::ax25::Pid::NoLayer3,
+                        pid: urf_protocol::ax25::Pid::NoLayer3,
                         data: failure(called, cause),
                     });
                 }

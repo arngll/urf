@@ -9,13 +9,14 @@ use std::num::NonZeroU32;
 use bytes::Bytes;
 use proptest::prelude::*;
 
-use super::frame::{Frame, Modulus, Seq, SupervisoryKind};
+use super::frame::Frame;
 use super::state::{
     Answered, Busy, Connected, Disconnected, IFrame, LinkContext, NegotiatedParams, RejectMode,
     Retry, SFrame, TimerRecovery, WindowSize,
 };
-use super::{Final, Pid, Poll};
 use urf::types::station;
+use urf_protocol::ax25::{Final, Pid, Poll};
+use urf_protocol::ax25::{Modulus, Seq, SupervisoryKind};
 
 fn test_id(call: &str) -> station::Id {
     station::Id::try_from(call).unwrap()

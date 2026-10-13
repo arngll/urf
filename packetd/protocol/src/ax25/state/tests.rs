@@ -5,10 +5,11 @@
 //! acknowledging and SREJ recovery; the XID exchange that settles the
 //! modulus; and the TLA+ model's traces replayed against the code.
 
+use super::super::Path;
 use super::super::frame::Body;
-use super::super::{ControlField, Path, PollFinal, SupervisoryKind, UnnumberedKind};
 use super::*;
 use bytes::Bytes;
+use urf_protocol::ax25::{ControlField, PollFinal, SupervisoryKind, UnnumberedKind};
 
 use crate::timers::TimerChange;
 
@@ -215,7 +216,11 @@ fn an_i_frame_out_satisfies_the_acknowledgment_t2_was_waiting_to_send() {
     assert!(conn.conditions.ack_pending);
 
     let _ = conn
-        .on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"x"))
+        .on_data_request(
+            &ctx,
+            urf_protocol::ax25::Pid::NoLayer3,
+            Bytes::from_static(b"x"),
+        )
         .expect("room to send");
     assert!(
         !conn.conditions.ack_pending,
@@ -558,7 +563,7 @@ fn ui_frame(poll: bool, data: &[u8]) -> Frame {
         body: Body::U {
             kind: UnnumberedKind::Ui,
             poll_final: PollFinal::Poll(if poll { Poll::Poll } else { Poll::NoPoll }),
-            pid: Some(super::super::Pid::NoLayer3),
+            pid: Some(urf_protocol::ax25::Pid::NoLayer3),
             info: Bytes::copy_from_slice(data),
         },
     }
@@ -1356,7 +1361,7 @@ fn inbound_i_frame(ns: u8, nr: u8, data: &[u8]) -> Frame {
             ns: Seq::new(ns, Modulus::Mod8).unwrap(),
             nr: Seq::new(nr, Modulus::Mod8).unwrap(),
             poll: Poll::NoPoll,
-            pid: super::super::Pid::NoLayer3,
+            pid: urf_protocol::ax25::Pid::NoLayer3,
             info: Bytes::copy_from_slice(data),
         },
     }
@@ -1369,7 +1374,7 @@ fn connected_send_i_frame() {
     let _effects = conn
         .on_data_request(
             &ctx,
-            super::super::Pid::NoLayer3,
+            urf_protocol::ax25::Pid::NoLayer3,
             Bytes::from_static(b"hello"),
         )
         .unwrap();
@@ -1395,14 +1400,14 @@ fn connected_send_increments_vs() {
     let mut conn = default_connected();
     let _ = conn.on_data_request(
         &ctx,
-        super::super::Pid::NoLayer3,
+        urf_protocol::ax25::Pid::NoLayer3,
         Bytes::from_static(b"first"),
     );
     assert_eq!(conn.vs().value(), 1);
 
     let _ = conn.on_data_request(
         &ctx,
-        super::super::Pid::NoLayer3,
+        urf_protocol::ax25::Pid::NoLayer3,
         Bytes::from_static(b"second"),
     );
     assert_eq!(conn.vs().value(), 2);
@@ -1415,7 +1420,7 @@ fn connected_send_starts_t1() {
     let effects = conn
         .on_data_request(
             &ctx,
-            super::super::Pid::NoLayer3,
+            urf_protocol::ax25::Pid::NoLayer3,
             Bytes::from_static(b"data"),
         )
         .unwrap();
@@ -1434,7 +1439,7 @@ fn connected_send_window_full() {
     assert!(
         conn.on_data_request(
             &ctx,
-            super::super::Pid::NoLayer3,
+            urf_protocol::ax25::Pid::NoLayer3,
             Bytes::from_static(b"one")
         )
         .is_ok()
@@ -1442,7 +1447,7 @@ fn connected_send_window_full() {
     assert!(
         conn.on_data_request(
             &ctx,
-            super::super::Pid::NoLayer3,
+            urf_protocol::ax25::Pid::NoLayer3,
             Bytes::from_static(b"two")
         )
         .is_ok()
@@ -1452,7 +1457,7 @@ fn connected_send_window_full() {
     assert!(
         conn.on_data_request(
             &ctx,
-            super::super::Pid::NoLayer3,
+            urf_protocol::ax25::Pid::NoLayer3,
             Bytes::from_static(b"three")
         )
         .is_err()
@@ -1574,8 +1579,16 @@ fn connected_receive_updates_va() {
     let mut conn = default_connected();
 
     // Send two frames so V(S)=2.
-    let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"a"));
-    let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"b"));
+    let _ = conn.on_data_request(
+        &ctx,
+        urf_protocol::ax25::Pid::NoLayer3,
+        Bytes::from_static(b"a"),
+    );
+    let _ = conn.on_data_request(
+        &ctx,
+        urf_protocol::ax25::Pid::NoLayer3,
+        Bytes::from_static(b"b"),
+    );
     assert_eq!(conn.vs().value(), 2);
     assert_eq!(conn.va().value(), 0);
 
@@ -1592,9 +1605,21 @@ fn connected_receive_updates_va() {
 fn connected_rr_drains_pending() {
     let ctx = test_ctx();
     let mut conn = default_connected();
-    let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"a"));
-    let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"b"));
-    let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"c"));
+    let _ = conn.on_data_request(
+        &ctx,
+        urf_protocol::ax25::Pid::NoLayer3,
+        Bytes::from_static(b"a"),
+    );
+    let _ = conn.on_data_request(
+        &ctx,
+        urf_protocol::ax25::Pid::NoLayer3,
+        Bytes::from_static(b"b"),
+    );
+    let _ = conn.on_data_request(
+        &ctx,
+        urf_protocol::ax25::Pid::NoLayer3,
+        Bytes::from_static(b"c"),
+    );
     assert_eq!(conn.windows.tx.outstanding() as usize, 3);
 
     // RR N(R)=2 — acks frames 0 and 1, frame 2 still pending.
@@ -1617,7 +1642,11 @@ fn pending_ns_derived_from_position() {
     // Send 4 frames: N(S) = 0, 1, 2, 3.
     for msg in [b"a", b"b", b"c", b"d"] {
         let _ = conn
-            .on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(msg))
+            .on_data_request(
+                &ctx,
+                urf_protocol::ax25::Pid::NoLayer3,
+                Bytes::from_static(msg),
+            )
             .unwrap();
     }
     assert_eq!(conn.windows.tx.outstanding() as usize, 4);
@@ -1649,7 +1678,7 @@ fn i_frame_exceeding_max_info_len_error_o() {
         IFrame::of(&inbound_i_frame_with_pid(
             0,
             0,
-            super::super::Pid::NoLayer3,
+            urf_protocol::ax25::Pid::NoLayer3,
             &oversized,
         )),
     );
@@ -2372,7 +2401,11 @@ fn connected_rr_advances_va() {
 
     // Send 3 frames: V(S)=3, V(A)=0.
     for i in 0..3 {
-        let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from(vec![i]));
+        let _ = conn.on_data_request(
+            &ctx,
+            urf_protocol::ax25::Pid::NoLayer3,
+            Bytes::from(vec![i]),
+        );
     }
     assert_eq!(conn.vs().value(), 3);
 
@@ -2393,8 +2426,16 @@ fn connected_rr_all_acked_stops_t1() {
     let mut conn = default_connected();
 
     // Send 2 frames.
-    let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"a"));
-    let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"b"));
+    let _ = conn.on_data_request(
+        &ctx,
+        urf_protocol::ax25::Pid::NoLayer3,
+        Bytes::from_static(b"a"),
+    );
+    let _ = conn.on_data_request(
+        &ctx,
+        urf_protocol::ax25::Pid::NoLayer3,
+        Bytes::from_static(b"b"),
+    );
 
     // RR N(R)=2 → all acked, T1 stopped and T3 started.
     let effects = conn.on_s_frame(
@@ -2410,7 +2451,11 @@ fn connected_rnr_sets_tx_busy() {
     let ctx = test_ctx();
     let mut conn = default_connected();
 
-    let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"a"));
+    let _ = conn.on_data_request(
+        &ctx,
+        urf_protocol::ax25::Pid::NoLayer3,
+        Bytes::from_static(b"a"),
+    );
     let _ = conn.on_s_frame(
         &ctx,
         SFrame::of(&inbound_s_frame(SupervisoryKind::Rnr, 1, false)),
@@ -2419,8 +2464,12 @@ fn connected_rnr_sets_tx_busy() {
     assert!(conn.flow.contains(Busy::TX));
     // Can't send while peer is busy.
     assert!(
-        conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"b"))
-            .is_err()
+        conn.on_data_request(
+            &ctx,
+            urf_protocol::ax25::Pid::NoLayer3,
+            Bytes::from_static(b"b")
+        )
+        .is_err()
     );
 }
 
@@ -2431,7 +2480,7 @@ fn sent(ctx: &LinkContext, count: u8) -> Connected {
     let mut conn = default_connected();
     for i in 0..count {
         let _ = conn
-            .on_data_request(ctx, super::super::Pid::NoLayer3, Bytes::from(vec![i]))
+            .on_data_request(ctx, urf_protocol::ax25::Pid::NoLayer3, Bytes::from(vec![i]))
             .expect("room");
     }
     conn.take_frames();
@@ -2515,7 +2564,11 @@ fn the_first_frame_out_starts_t1_and_stops_t3() {
     let ctx = test_ctx();
     let mut conn = default_connected();
     let effects = conn
-        .on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"x"))
+        .on_data_request(
+            &ctx,
+            urf_protocol::ax25::Pid::NoLayer3,
+            Bytes::from_static(b"x"),
+        )
         .expect("room");
     assert_eq!(
         effects.timers,
@@ -2584,7 +2637,7 @@ fn inbound_i_frame_mod128(ns: u8, nr: u8) -> Frame {
             ns: Seq::new(ns, Modulus::Mod128).unwrap(),
             nr: Seq::new(nr, Modulus::Mod128).unwrap(),
             poll: Poll::NoPoll,
-            pid: super::super::Pid::NoLayer3,
+            pid: urf_protocol::ax25::Pid::NoLayer3,
             info: Bytes::from_static(b"x"),
         },
     }
@@ -2617,17 +2670,17 @@ fn connected_rej_retransmits() {
     // Send 3 frames: N(S) = 0, 1, 2.
     let _ = conn.on_data_request(
         &ctx,
-        super::super::Pid::NoLayer3,
+        urf_protocol::ax25::Pid::NoLayer3,
         Bytes::from_static(b"zero"),
     );
     let _ = conn.on_data_request(
         &ctx,
-        super::super::Pid::NoLayer3,
+        urf_protocol::ax25::Pid::NoLayer3,
         Bytes::from_static(b"one"),
     );
     let _ = conn.on_data_request(
         &ctx,
-        super::super::Pid::NoLayer3,
+        urf_protocol::ax25::Pid::NoLayer3,
         Bytes::from_static(b"two"),
     );
     assert_eq!(conn.vs().value(), 3);
@@ -2664,7 +2717,7 @@ fn a_peer_that_rejects_every_burst_is_answered_at_once_only_n2_times() {
     for text in [&b"zero"[..], b"one", b"two"] {
         let _ = conn.on_data_request(
             &ctx,
-            super::super::Pid::NoLayer3,
+            urf_protocol::ax25::Pid::NoLayer3,
             Bytes::copy_from_slice(text),
         );
     }
@@ -2702,17 +2755,17 @@ fn connected_srej_retransmits_one() {
     // Send 3 frames.
     let _ = conn.on_data_request(
         &ctx,
-        super::super::Pid::NoLayer3,
+        urf_protocol::ax25::Pid::NoLayer3,
         Bytes::from_static(b"zero"),
     );
     let _ = conn.on_data_request(
         &ctx,
-        super::super::Pid::NoLayer3,
+        urf_protocol::ax25::Pid::NoLayer3,
         Bytes::from_static(b"one"),
     );
     let _ = conn.on_data_request(
         &ctx,
-        super::super::Pid::NoLayer3,
+        urf_protocol::ax25::Pid::NoLayer3,
         Bytes::from_static(b"two"),
     );
 
@@ -2804,7 +2857,7 @@ fn recovery_with_frames_still_unacknowledged_sends_them_again_from_va() {
         let _ = conn
             .on_data_request(
                 &ctx,
-                super::super::Pid::NoLayer3,
+                urf_protocol::ax25::Pid::NoLayer3,
                 Bytes::copy_from_slice(text),
             )
             .expect("room");
@@ -2839,7 +2892,11 @@ fn recovery_with_frames_still_unacknowledged_sends_them_again_from_va() {
     // Everything acknowledged: nothing goes, T1 stops, T3 watches.
     let mut conn = default_connected();
     let _ = conn
-        .on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"x"))
+        .on_data_request(
+            &ctx,
+            urf_protocol::ax25::Pid::NoLayer3,
+            Bytes::from_static(b"x"),
+        )
         .expect("room");
     conn.windows.tx.take_frames();
     let tr = TimerRecovery {
@@ -2886,7 +2943,7 @@ fn recovering_with_three_out(ctx: &LinkContext, retries: u8) -> TimerRecovery {
         let _ = conn
             .on_data_request(
                 ctx,
-                super::super::Pid::NoLayer3,
+                urf_protocol::ax25::Pid::NoLayer3,
                 Bytes::copy_from_slice(text),
             )
             .expect("room");
@@ -3036,7 +3093,7 @@ fn timer_recovery_final_response_recovers() {
     // Send a frame so V(S)=1, V(A)=0.
     let _ = conn.on_data_request(
         &ctx,
-        super::super::Pid::NoLayer3,
+        urf_protocol::ax25::Pid::NoLayer3,
         Bytes::from_static(b"test"),
     );
 
@@ -3092,8 +3149,16 @@ fn timer_recovery_partial_ack_does_not_stop_t1() {
     let ctx = test_ctx();
     let mut conn = default_connected();
 
-    let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"a"));
-    let _ = conn.on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"b"));
+    let _ = conn.on_data_request(
+        &ctx,
+        urf_protocol::ax25::Pid::NoLayer3,
+        Bytes::from_static(b"a"),
+    );
+    let _ = conn.on_data_request(
+        &ctx,
+        urf_protocol::ax25::Pid::NoLayer3,
+        Bytes::from_static(b"b"),
+    );
     // V(S)=2, V(A)=0.
 
     let tr = TimerRecovery {
@@ -3122,7 +3187,7 @@ fn timer_recovery_rnr_final_sets_tx_busy() {
     let mut conn = default_connected();
     let _ = conn.on_data_request(
         &ctx,
-        super::super::Pid::NoLayer3,
+        urf_protocol::ax25::Pid::NoLayer3,
         Bytes::from_static(b"data"),
     );
     // V(S)=1, V(A)=0.
@@ -3153,7 +3218,11 @@ fn t1_polls_a_peer_whose_final_rnr_acknowledged_everything() {
     let ctx = test_ctx();
     let mut conn = default_connected();
     let _ = conn
-        .on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"x"))
+        .on_data_request(
+            &ctx,
+            urf_protocol::ax25::Pid::NoLayer3,
+            Bytes::from_static(b"x"),
+        )
         .expect("room");
     conn.windows.tx.take_frames();
     let (connected, _) = TimerRecovery {
@@ -3281,7 +3350,7 @@ fn a_final_rnr_with_frames_unacknowledged_sends_nothing_to_the_busy_peer() {
         let _ = conn
             .on_data_request(
                 &ctx,
-                super::super::Pid::NoLayer3,
+                urf_protocol::ax25::Pid::NoLayer3,
                 Bytes::copy_from_slice(text),
             )
             .expect("room");
@@ -3313,7 +3382,7 @@ fn connected_sabm_while_connected_resets() {
     // Advance sequence state.
     let _ = conn.on_data_request(
         &ctx,
-        super::super::Pid::NoLayer3,
+        urf_protocol::ax25::Pid::NoLayer3,
         Bytes::from_static(b"data"),
     );
     assert_eq!(conn.vs().value(), 1);
@@ -3595,13 +3664,13 @@ fn modulus_derived_from_seq() {
 // ================================================================
 
 fn compressed_no_layer3(data: &[u8]) -> Vec<u8> {
-    let mut plaintext = vec![super::super::Pid::NoLayer3.to_byte()];
+    let mut plaintext = vec![urf_protocol::ax25::Pid::NoLayer3.to_byte()];
     plaintext.extend_from_slice(data);
     super::super::compress::compress(&plaintext).expect("repetitive data should compress")
 }
 
 /// Build an inbound I-frame with a specific PID.
-fn inbound_i_frame_with_pid(ns: u8, nr: u8, pid: super::super::Pid, data: &[u8]) -> Frame {
+fn inbound_i_frame_with_pid(ns: u8, nr: u8, pid: urf_protocol::ax25::Pid, data: &[u8]) -> Frame {
     Frame {
         path: Path::command(
             station::Id::try_from("NJ7P").unwrap(),
@@ -3632,8 +3701,8 @@ fn inbound_i_frame_with_pid(ns: u8, nr: u8, pid: super::super::Pid, data: &[u8])
 #[test]
 // Derived from TLA+ model trace.
 fn tla_trace1_compressed_batch_delivery() {
-    use super::super::Pid;
     use super::super::compress::{CompressSession, DecompressResult};
+    use urf_protocol::ax25::Pid;
 
     let ctx = test_ctx();
     let mut conn = default_connected();
@@ -3681,8 +3750,8 @@ fn tla_trace1_compressed_batch_delivery() {
 #[test]
 // Derived from TLA+ model trace.
 fn tla_trace1b_single_frame_compressed() {
-    use super::super::Pid;
     use super::super::compress::{CompressSession, DecompressResult};
+    use urf_protocol::ax25::Pid;
 
     let ctx = test_ctx();
     let mut conn = default_connected();
@@ -3723,8 +3792,8 @@ fn tla_trace1b_single_frame_compressed() {
 #[test]
 // Derived from TLA+ model trace.
 fn tla_trace2_interleaving_loses_the_batch() {
-    use super::super::Pid;
     use super::super::compress::{CompressSession, DecompressResult, Error as CompressError};
+    use urf_protocol::ax25::Pid;
 
     let ctx = test_ctx();
     let mut conn = default_connected();
@@ -3782,8 +3851,8 @@ fn tla_trace2_interleaving_loses_the_batch() {
 #[test]
 // Derived from TLA+ model trace.
 fn tla_trace3_accumulation_overflow_loses_the_batch() {
-    use super::super::Pid;
     use super::super::compress::{CompressSession, DecompressResult, Error as CompressError};
+    use urf_protocol::ax25::Pid;
 
     let mut ctx = test_ctx();
     // Allow large I-frames so Error O doesn't reject them first.
@@ -3852,8 +3921,8 @@ fn tla_trace3_accumulation_overflow_loses_the_batch() {
 #[test]
 // Derived in part from a TLA+ model trace.
 fn tla_trace5_gap_mid_batch_srej_recovery() {
-    use super::super::Pid;
     use super::super::compress::{CompressSession, DecompressResult};
+    use urf_protocol::ax25::Pid;
 
     let ctx = test_ctx();
     let mut conn = default_connected();
@@ -3916,8 +3985,8 @@ fn tla_trace5_gap_mid_batch_srej_recovery() {
 /// RX side: take_rx_data delivers raw frame, CompressSession decompresses.
 #[test]
 fn tx_rx_compression_roundtrip() {
-    use super::super::Pid;
     use super::super::compress::{CompressSession, DecompressResult};
+    use urf_protocol::ax25::Pid;
 
     let original =
         Bytes::from_static(b"hello world hello world hello world hello world hello world!!");
@@ -3978,7 +4047,7 @@ fn inbound_i_frame_128(ns: u8, data: &[u8]) -> Frame {
             ns: Seq::new(ns, Modulus::Mod128).unwrap(),
             nr: Seq::zero(Modulus::Mod128),
             poll: Poll::NoPoll,
-            pid: super::super::Pid::NoLayer3,
+            pid: urf_protocol::ax25::Pid::NoLayer3,
             info: Bytes::copy_from_slice(data),
         },
     }
@@ -4011,7 +4080,10 @@ fn an_i_frame_of_exactly_n1_octets_is_taken() {
     );
     assert_eq!(
         conn.windows.rx.take_next(),
-        Some((super::super::Pid::NoLayer3, Bytes::from(vec![0xAA; 256])))
+        Some((
+            urf_protocol::ax25::Pid::NoLayer3,
+            Bytes::from(vec![0xAA; 256])
+        ))
     );
 }
 
@@ -4022,7 +4094,11 @@ fn an_i_frame_acknowledging_the_timed_frame_ends_its_round_trip() {
     let ctx = test_ctx();
     let mut conn = default_connected();
     let effects = conn
-        .on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"x"))
+        .on_data_request(
+            &ctx,
+            urf_protocol::ax25::Pid::NoLayer3,
+            Bytes::from_static(b"x"),
+        )
         .expect("room to send");
     assert_eq!(effects.round_trip, RoundTrip::Begin);
 
@@ -4046,7 +4122,11 @@ fn an_srej_sends_its_frame_again_and_measures_nothing() {
     let ctx = test_ctx();
     let mut conn = Connected::initial(RejectMode::Srej, WindowSize::new(4, Modulus::Mod8).unwrap());
     let _ = conn
-        .on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"x"))
+        .on_data_request(
+            &ctx,
+            urf_protocol::ax25::Pid::NoLayer3,
+            Bytes::from_static(b"x"),
+        )
         .expect("room to send");
     let _ = conn.take_frames();
 
@@ -4084,7 +4164,11 @@ fn an_enquirys_answer_that_leaves_a_frame_outstanding_still_measures_the_channel
     let ctx = test_ctx();
     let mut conn = default_connected();
     let _ = conn
-        .on_data_request(&ctx, super::super::Pid::NoLayer3, Bytes::from_static(b"x"))
+        .on_data_request(
+            &ctx,
+            urf_protocol::ax25::Pid::NoLayer3,
+            Bytes::from_static(b"x"),
+        )
         .expect("room to send");
     let _ = conn.take_frames();
     let (mut recovering, effects) = conn.on_t1_expired(&ctx);
@@ -4170,11 +4254,11 @@ fn the_next_frames_pid_is_told_before_it_is_taken() {
         IFrame::of(&inbound_i_frame_with_pid(
             0,
             0,
-            super::super::Pid::NetRom,
+            urf_protocol::ax25::Pid::NetRom,
             b"n",
         )),
     );
-    assert_eq!(conn.next_rx_pid(), Some(super::super::Pid::NetRom));
+    assert_eq!(conn.next_rx_pid(), Some(urf_protocol::ax25::Pid::NetRom));
     let _ = conn.take_rx_data(&ctx).expect("the frame");
     assert_eq!(conn.next_rx_pid(), None);
 }
@@ -4385,7 +4469,10 @@ fn an_xid_after_a_wrap_keeps_a_frame_not_yet_taken() {
 
     assert_eq!(
         conn.take_rx_data(&ctx),
-        Some((super::super::Pid::NoLayer3, Bytes::from_static(b"unread")))
+        Some((
+            urf_protocol::ax25::Pid::NoLayer3,
+            Bytes::from_static(b"unread")
+        ))
     );
 }
 

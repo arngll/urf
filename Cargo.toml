@@ -4,6 +4,7 @@
 [workspace]
 members = [
   "urf",
+  "urf/protocol",
   "proto/aprs",
   "proto/modem",
   "proto/packet",
@@ -122,6 +123,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["e
 unftp-core = "0.1"
 unicode-width = "0.2"
 urf = { path = "urf" }
+urf-protocol = { path = "urf/protocol" }
 weather-api = { path = "proto/weather", package = "weather" }
 webpki-roots = "1"
 wildmatch = "2.6.1"

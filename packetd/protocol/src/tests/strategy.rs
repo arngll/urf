@@ -8,10 +8,7 @@ use bytes::Bytes;
 use proptest::prelude::*;
 
 use crate::arngll::beacon::{Beacon, Caps, MAX_PROTOCOL, MacCommand, Nonce, Param, SignalReport};
-use crate::ax25::frame::{
-    Body, CommandResponse, ControlField, Frame, Modulus, Path, Pid, Poll, PollFinal,
-    SupervisoryKind, UnnumberedKind,
-};
+use crate::ax25::frame::{Body, CommandResponse, Frame, Path};
 use crate::ax25::xid::{Classes, HdlcOptions, XidParams};
 use crate::netrom::frame::Frame as NetRomFrame;
 use crate::netrom::header::{
@@ -21,7 +18,7 @@ use crate::netrom::inp3::{Flags, Rif, Rip, RipOption, RttMessage, TargetTime};
 use crate::netrom::routing::{Nodes, NodesEntry};
 use crate::rose::facility::{Facilities, Failed, MAX_DIGIS, Party};
 use crate::rose::packet::{Cause, Lci, Packet, PacketBody};
-use crate::seq::{Mod8, Seq};
+use crate::seq::Mod8;
 use crate::station::WireId;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
@@ -29,6 +26,8 @@ use urf::types::rose::Address;
 use urf::types::rose::Digit;
 use urf::types::station::Callsign;
 use urf::types::station::{Id, Ssid};
+use urf_protocol::ax25::{ControlField, Modulus, Pid, Poll, SupervisoryKind, UnnumberedKind};
+use urf_protocol::seq::Seq;
 
 /// Proptest's case count for every codec property.
 pub(crate) const CASES: u32 = 1024;
@@ -77,7 +76,7 @@ pub(crate) fn path() -> impl Strategy<Value = Path> {
 }
 
 fn seq(modulus: Modulus) -> impl Strategy<Value = Seq<Modulus>> {
-    (0..modulus.value()).prop_map(move |value| Seq { value, modulus })
+    (0..modulus.value()).prop_map(move |value| Seq::wrapping(value, modulus))
 }
 
 fn supervisory_kind() -> impl Strategy<Value = SupervisoryKind> {
@@ -118,12 +117,12 @@ fn control(modulus: Modulus, cr: CommandResponse) -> impl Strategy<Value = Contr
             ControlField::S {
                 kind,
                 nr,
-                poll_final: PollFinal::from_bit(bit, cr),
+                poll_final: crate::ax25::frame::poll_final(bit, cr),
             }
         }),
         (unnumbered_kind(), any::<bool>()).prop_map(move |(kind, bit)| ControlField::U {
             kind,
-            poll_final: PollFinal::from_bit(bit, cr),
+            poll_final: crate::ax25::frame::poll_final(bit, cr),
         }),
     ]
 }
@@ -383,10 +382,7 @@ fn lci() -> impl Strategy<Value = Lci> {
 }
 
 fn three_bits() -> impl Strategy<Value = Seq<Mod8>> {
-    (0u8..8).prop_map(|value| Seq {
-        value,
-        modulus: Mod8,
-    })
+    (0u8..8).prop_map(|value| Seq::wrapping(value, Mod8))
 }
 
 /// Any packet body, as the parser gives one back.

@@ -19,9 +19,10 @@ use std::time::Duration;
 
 use bytes::Bytes;
 
-use super::frame::{Final, Frame, Modulus, Pid, Poll, Seq, SupervisoryKind, UnnumberedKind};
+use super::frame::Frame;
 use crate::seq::Unacknowledged;
 use urf::types::station;
+use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind, UnnumberedKind};
 
 /// What the frame lifetime guard counts: frames acknowledged in this
 /// epoch and the one before, each a lifetime long, and whether the
@@ -300,7 +301,7 @@ impl TransmitWindow {
     ///
     /// Sole public entry point — dispatch is internal.
     pub(crate) fn push(&mut self, frame: Frame) {
-        use super::frame::ControlField;
+        use urf_protocol::ax25::ControlField;
         match frame.control() {
             ControlField::I { .. } => self.push_iframe(frame),
             ControlField::S { kind, .. } => match kind {
@@ -413,7 +414,7 @@ impl TransmitWindow {
 /// much, but says nothing of the poll, so the answer stands
 /// (ukza-aqi.23, ukza-831.96.40).
 fn is_plain_rr(frame: &Frame) -> bool {
-    use super::frame::{ControlField, PollFinal};
+    use urf_protocol::ax25::{ControlField, PollFinal};
     matches!(
         frame.control(),
         ControlField::S {
@@ -426,7 +427,7 @@ fn is_plain_rr(frame: &Frame) -> bool {
 
 fn iframe_ns(frame: &Frame) -> Option<Seq> {
     match frame.control() {
-        super::frame::ControlField::I { ns, .. } => Some(ns),
+        urf_protocol::ax25::ControlField::I { ns, .. } => Some(ns),
         _ => None,
     }
 }

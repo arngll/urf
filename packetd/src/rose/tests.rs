@@ -376,7 +376,7 @@ fn shutdown_clears_a_call_and_tells_its_session() {
     assert_eq!(
         link.requests().try_recv(),
         Ok(crate::session::Request::Data {
-            pid: protocol::ax25::Pid::X25Plp,
+            pid: urf_protocol::ax25::Pid::X25Plp,
             data: bytes::Bytes::from(
                 Packet {
                     lci: lci(1),
@@ -580,8 +580,8 @@ fn a_call_back_on_its_own_paired_channel_is_refused_and_the_pairing_kept() {
     let data = Packet {
         lci: lci(7),
         body: PacketBody::Data {
-            ns: protocol::seq::Seq::zero(protocol::seq::Mod8),
-            nr: protocol::seq::Seq::zero(protocol::seq::Mod8),
+            ns: urf_protocol::seq::Seq::zero(protocol::seq::Mod8),
+            nr: urf_protocol::seq::Seq::zero(protocol::seq::Mod8),
             q: false,
             more: false,
             data: bytes::Bytes::from_static(b"73"),
@@ -737,7 +737,7 @@ fn a_call_cleared_while_data_is_kept_hands_it_out_before_closed() {
     }
     let mut wanted = vec![crate::session::Received::Connected];
     wanted.extend(pieces.iter().map(|piece| crate::session::Received::Data {
-        pid: protocol::ax25::Pid::NoLayer3,
+        pid: urf_protocol::ax25::Pid::NoLayer3,
         data: bytes::Bytes::from_static(piece),
     }));
     wanted.push(crate::session::Received::Closed(
@@ -891,8 +891,8 @@ fn a_switched_call_refused_by_the_network_goes_to_the_next_alternative() {
     let data = on(
         lci(7),
         PacketBody::Data {
-            ns: protocol::seq::Seq::zero(protocol::seq::Mod8),
-            nr: protocol::seq::Seq::zero(protocol::seq::Mod8),
+            ns: urf_protocol::seq::Seq::zero(protocol::seq::Mod8),
+            nr: urf_protocol::seq::Seq::zero(protocol::seq::Mod8),
             q: false,
             more: false,
             data: bytes::Bytes::from_static(b"73"),
@@ -1227,14 +1227,14 @@ fn asked_of_the_link(link: &crate::session::Attachment) -> Vec<crate::session::R
 
 fn text(data: &str) -> crate::session::Request {
     crate::session::Request::Data {
-        pid: protocol::ax25::Pid::NoLayer3,
+        pid: urf_protocol::ax25::Pid::NoLayer3,
         data: bytes::Bytes::copy_from_slice(data.as_bytes()),
         paclen: None,
     }
 }
 
 fn data(ns: u8, nr: u8, piece: &'static [u8]) -> PacketBody {
-    let seq = |n| protocol::seq::Seq::new(n, protocol::seq::Mod8).expect("a number");
+    let seq = |n| urf_protocol::seq::Seq::new(n, protocol::seq::Mod8).expect("a number");
     PacketBody::Data {
         ns: seq(ns),
         nr: seq(nr),
@@ -1280,7 +1280,7 @@ fn a_users_link_is_spliced_to_the_call_it_asks_for() {
 
     link.deliver(crate::session::Received::Connected).unwrap();
     link.deliver(crate::session::Received::Data {
-        pid: protocol::ax25::Pid::NoLayer3,
+        pid: urf_protocol::ax25::Pid::NoLayer3,
         data: bytes::Bytes::from_static(b"hi"),
     })
     .unwrap();
@@ -1348,7 +1348,7 @@ fn a_user_that_hangs_up_is_cleared_after_what_it_wrote() {
     let link = user_calls(&mut rose, &["651002"]);
     let _ = r.heard();
     link.deliver(crate::session::Received::Data {
-        pid: protocol::ax25::Pid::NoLayer3,
+        pid: urf_protocol::ax25::Pid::NoLayer3,
         data: bytes::Bytes::from_static(b"hi"),
     })
     .unwrap();
@@ -1363,7 +1363,7 @@ fn a_user_that_hangs_up_is_cleared_after_what_it_wrote() {
         &on(
             lci(1),
             PacketBody::Rr {
-                nr: protocol::seq::Seq::new(1, protocol::seq::Mod8).unwrap(),
+                nr: urf_protocol::seq::Seq::new(1, protocol::seq::Mod8).unwrap(),
             },
         ),
     );
@@ -1481,7 +1481,7 @@ fn a_call_no_listener_takes_is_put_through_to_the_user_on_the_user_port() {
     settle(&mut rose);
     assert_eq!(r.heard(), vec![on(lci(1), PacketBody::CallAccepted)]);
     link.deliver(crate::session::Received::Data {
-        pid: protocol::ax25::Pid::NoLayer3,
+        pid: urf_protocol::ax25::Pid::NoLayer3,
         data: bytes::Bytes::from_static(b"hi"),
     })
     .unwrap();

@@ -5,14 +5,16 @@
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-use super::super::Modulus;
 use super::super::state::{
     Effects, Indication, NegotiatedParams, RoundTrip, TimerId, Timers, Version, WindowEffects,
 };
-use super::super::{ControlField, Final, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind};
 use super::*;
 use crate::timers::TimerChange;
 use urf::types::station;
+use urf_protocol::ax25::Modulus;
+use urf_protocol::ax25::{
+    ControlField, Final, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
+};
 
 // Test station IDs: peer sends to us.
 const LOCAL: &str = "NJ7P";
@@ -116,7 +118,10 @@ fn lifecycle_connect_send_disconnect() {
     // 4. Send data → I-frame transmitted via tx_window.
     let (link, effects) = link.handle(
         &mut ctx,
-        Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"hello")),
+        Event::DataRequest(
+            urf_protocol::ax25::Pid::NoLayer3,
+            Bytes::from_static(b"hello"),
+        ),
     );
     assert!(matches!(link, Link::Connected(_)));
     let frame = sent_alone(&effects);
@@ -462,7 +467,7 @@ fn inbound_i(ns: u8, nr: u8, data: &'static [u8]) -> Frame {
         Seq::new(ns, Modulus::Mod8).unwrap(),
         Seq::new(nr, Modulus::Mod8).unwrap(),
         Poll::NoPoll,
-        super::super::Pid::NoLayer3,
+        urf_protocol::ax25::Pid::NoLayer3,
         Bytes::from(data),
     )
 }
@@ -478,7 +483,10 @@ fn rr(nr: u8) -> Frame {
 }
 
 fn send(link: Link, ctx: &mut LinkContext) -> (Link, Effects) {
-    let data = Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"line"));
+    let data = Event::DataRequest(
+        urf_protocol::ax25::Pid::NoLayer3,
+        Bytes::from_static(b"line"),
+    );
     link.handle(ctx, data)
 }
 
@@ -807,8 +815,8 @@ fn a_busy_peer_is_asked_again_when_nothing_is_outstanding() {
     let rnr = Frame::response_s(
         local_id(),
         remote_id(),
-        super::super::SupervisoryKind::Rnr,
-        super::super::Seq::zero(super::super::Modulus::Mod8),
+        urf_protocol::ax25::SupervisoryKind::Rnr,
+        urf_protocol::ax25::Seq::zero(urf_protocol::ax25::Modulus::Mod8),
         Final::NotFinal,
     );
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(rnr));
@@ -826,8 +834,8 @@ fn a_busy_peer_is_asked_again_when_nothing_is_outstanding() {
             .map(|f| f.control())
             .collect::<Vec<_>>(),
         vec![ControlField::S {
-            kind: super::super::SupervisoryKind::Rr,
-            nr: super::super::Seq::zero(super::super::Modulus::Mod8),
+            kind: urf_protocol::ax25::SupervisoryKind::Rr,
+            nr: urf_protocol::ax25::Seq::zero(urf_protocol::ax25::Modulus::Mod8),
             poll_final: PollFinal::Poll(Poll::Poll),
         }]
     );
@@ -1024,7 +1032,7 @@ fn t2_acknowledges_what_arrived_in_timer_recovery() {
         zero,
         zero,
         Poll::NoPoll,
-        super::super::Pid::NoLayer3,
+        urf_protocol::ax25::Pid::NoLayer3,
         Bytes::from_static(b"data"),
     );
     let (link, _) = link.handle(&mut ctx, Event::FrameReceived(i_frame));
@@ -1150,7 +1158,10 @@ fn connected_sabm_resets_link() {
     // Send data to advance state.
     let (link, _effects) = link.handle(
         &mut ctx,
-        Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"before")),
+        Event::DataRequest(
+            urf_protocol::ax25::Pid::NoLayer3,
+            Bytes::from_static(b"before"),
+        ),
     );
     assert!(matches!(link, Link::Connected(_)));
 
@@ -1321,7 +1332,7 @@ fn a_ui_frame_with_no_link_is_delivered_and_its_poll_answered() {
     let super::super::frame::Body::U { pid, .. } = &mut ui.body else {
         panic!("not a U frame");
     };
-    *pid = Some(super::super::Pid::NoLayer3);
+    *pid = Some(urf_protocol::ax25::Pid::NoLayer3);
     ui = ui.with_info(bytes::Bytes::from_static(b"hello"));
     let effects = Link::answer_disconnected(&mut ctx, ui);
     assert_eq!(effects.transmit, vec![dm_refusing()]);
@@ -1408,8 +1419,8 @@ fn rr_response(final_bit: Final) -> Frame {
     Frame::response_s(
         local_id(),
         remote_id(),
-        super::super::SupervisoryKind::Rr,
-        super::super::Seq::zero(super::super::Modulus::Mod8),
+        urf_protocol::ax25::SupervisoryKind::Rr,
+        urf_protocol::ax25::Seq::zero(urf_protocol::ax25::Modulus::Mod8),
         final_bit,
     )
 }
@@ -1418,8 +1429,8 @@ fn rr_command() -> Frame {
     Frame::command_s(
         local_id(),
         remote_id(),
-        super::super::SupervisoryKind::Rr,
-        super::super::Seq::zero(super::super::Modulus::Mod8),
+        urf_protocol::ax25::SupervisoryKind::Rr,
+        urf_protocol::ax25::Seq::zero(urf_protocol::ax25::Modulus::Mod8),
         Poll::NoPoll,
     )
 }
@@ -1470,7 +1481,7 @@ fn a_recovering_link_hands_back_data_for_a_busy_peer() {
     assert_eq!(
         effects.indications,
         vec![Indication::DataRequestRejected {
-            pid: super::super::Pid::NoLayer3,
+            pid: urf_protocol::ax25::Pid::NoLayer3,
             data: Bytes::from_static(b"one"),
         }]
     );
@@ -1975,7 +1986,7 @@ fn a_link_being_released_answers_the_peers_commands_and_stays() {
         Seq::zero(Modulus::Mod8),
         Seq::zero(Modulus::Mod8),
         Poll::Poll,
-        super::super::Pid::NoLayer3,
+        urf_protocol::ax25::Pid::NoLayer3,
         Bytes::from_static(b"late"),
     );
     for (frame, answer) in [
@@ -2036,7 +2047,10 @@ fn connected_s_frame_rr_processes_ack() {
     // Send data to have an outstanding I-frame.
     let (link, _effects) = link.handle(
         &mut ctx,
-        Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"test")),
+        Event::DataRequest(
+            urf_protocol::ax25::Pid::NoLayer3,
+            Bytes::from_static(b"test"),
+        ),
     );
     assert!(matches!(link, Link::Connected(_)));
 
@@ -2076,8 +2090,8 @@ fn connected_data_request_rejected_when_peer_busy() {
     let rnr = Frame::command_s(
         station::Id::try_from("NJ7P").unwrap(),
         station::Id::try_from("N7LEM").unwrap(),
-        super::super::SupervisoryKind::Rnr,
-        super::super::Seq::zero(super::super::Modulus::Mod8),
+        urf_protocol::ax25::SupervisoryKind::Rnr,
+        urf_protocol::ax25::Seq::zero(urf_protocol::ax25::Modulus::Mod8),
         Poll::NoPoll,
     );
     let (link, _effects) = link.handle(&mut ctx, Event::FrameReceived(rnr));
@@ -2086,13 +2100,16 @@ fn connected_data_request_rejected_when_peer_busy() {
     // DataRequest when peer is busy → rejected.
     let (link, effects) = link.handle(
         &mut ctx,
-        Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"rejected")),
+        Event::DataRequest(
+            urf_protocol::ax25::Pid::NoLayer3,
+            Bytes::from_static(b"rejected"),
+        ),
     );
     assert!(matches!(link, Link::Connected(_)));
     assert_eq!(
         effects.indications,
         vec![Indication::DataRequestRejected {
-            pid: super::super::Pid::NoLayer3,
+            pid: urf_protocol::ax25::Pid::NoLayer3,
             data: Bytes::from_static(b"rejected"),
         }]
     );
@@ -2167,8 +2184,8 @@ fn timer_recovery_answers_the_peers_poll_without_ending_its_own() {
     let poll = Frame::command_s(
         local_id(),
         remote_id(),
-        super::super::SupervisoryKind::Rr,
-        super::super::Seq::zero(super::super::Modulus::Mod8),
+        urf_protocol::ax25::SupervisoryKind::Rr,
+        urf_protocol::ax25::Seq::zero(urf_protocol::ax25::Modulus::Mod8),
         Poll::Poll,
     );
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(poll));
@@ -2177,8 +2194,8 @@ fn timer_recovery_answers_the_peers_poll_without_ending_its_own() {
     let answer = Frame::response_s(
         remote_id(),
         local_id(),
-        super::super::SupervisoryKind::Rr,
-        super::super::Seq::zero(super::super::Modulus::Mod8),
+        urf_protocol::ax25::SupervisoryKind::Rr,
+        urf_protocol::ax25::Seq::zero(urf_protocol::ax25::Modulus::Mod8),
         Final::Final,
     );
     assert_eq!(effects.transmit, vec![answer]);
@@ -2312,7 +2329,7 @@ fn event_display_shows_variant() {
     assert_eq!(Event::ConnectRequest.to_string(), "ConnectRequest");
     assert_eq!(Event::T1Expired.to_string(), "T1Expired");
     assert_eq!(
-        Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"x")).to_string(),
+        Event::DataRequest(urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(b"x")).to_string(),
         "DataRequest"
     );
 }
@@ -2397,7 +2414,7 @@ fn said(frames: &[Frame]) -> Vec<(ControlField, Vec<u8>)> {
 }
 
 fn data(text: &'static [u8]) -> Event {
-    Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(text))
+    Event::DataRequest(urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(text))
 }
 
 /// What the answer to a master's poll says: an RR with F set,
@@ -2554,7 +2571,7 @@ fn masters_text(ns: u8, text: &'static [u8]) -> Frame {
         Seq::new(ns, Modulus::Mod8).unwrap(),
         Seq::zero(Modulus::Mod8),
         Poll::NoPoll,
-        super::super::Pid::NoLayer3,
+        urf_protocol::ax25::Pid::NoLayer3,
         Bytes::from_static(text),
     ))
 }
@@ -2572,7 +2589,7 @@ fn a_frame_the_session_takes_under_a_master_waits_for_the_turn() {
     assert_eq!(
         taken,
         Some((
-            super::super::Pid::NoLayer3,
+            urf_protocol::ax25::Pid::NoLayer3,
             Bytes::from_static(b"a"),
             Effects::EMPTY
         ))
@@ -2655,7 +2672,7 @@ fn a_frame_the_session_takes_off_dama_withdraws_the_rnr_at_once() {
             Seq::new(ns, Modulus::Mod8).unwrap(),
             Seq::zero(Modulus::Mod8),
             Poll::NoPoll,
-            super::super::Pid::NoLayer3,
+            urf_protocol::ax25::Pid::NoLayer3,
             Bytes::from_static(b"x"),
         );
         let (next, _) = link.handle(&mut ctx, Event::FrameReceived(frame));
@@ -2890,7 +2907,7 @@ fn a_peers_disc_does_not_drop_what_it_sent_first() {
         effects.indications,
         vec![
             Indication::Data {
-                pid: super::super::Pid::NoLayer3,
+                pid: urf_protocol::ax25::Pid::NoLayer3,
                 data: Bytes::from_static(b"the last thing said"),
             },
             Indication::Disconnect {
@@ -2919,7 +2936,7 @@ fn a_link_that_gives_up_hands_out_what_the_master_sent() {
         Seq::zero(Modulus::Mod8),
         Seq::zero(Modulus::Mod8),
         Poll::Poll,
-        super::super::Pid::NoLayer3,
+        urf_protocol::ax25::Pid::NoLayer3,
         Bytes::from_static(b"last word"),
     ));
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(last));
@@ -2928,7 +2945,7 @@ fn a_link_that_gives_up_hands_out_what_the_master_sent() {
         effects.indications,
         vec![
             Indication::Data {
-                pid: super::super::Pid::NoLayer3,
+                pid: urf_protocol::ax25::Pid::NoLayer3,
                 data: Bytes::from_static(b"last word"),
             },
             Indication::Error {
@@ -2972,7 +2989,7 @@ fn a_link_and_an_event_display_as_their_state_and_kind() {
 fn handed_back() -> Effects {
     Effects {
         indications: vec![Indication::DataRequestRejected {
-            pid: super::super::Pid::NoLayer3,
+            pid: urf_protocol::ax25::Pid::NoLayer3,
             data: Bytes::from_static(b"line"),
         }],
         ..Effects::EMPTY
@@ -3538,13 +3555,13 @@ fn an_answered_xid_waits_for_its_sabm_and_nothing_else() {
 
     let (link, effects) = answered_xid(&mut ctx).handle(
         &mut ctx,
-        Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"x")),
+        Event::DataRequest(urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(b"x")),
     );
     assert!(matches!(link, Link::XidAnswered(_)), "{link}");
     assert_eq!(
         effects.indications,
         vec![Indication::DataRequestRejected {
-            pid: super::super::Pid::NoLayer3,
+            pid: urf_protocol::ax25::Pid::NoLayer3,
             data: Bytes::from_static(b"x"),
         }]
     );
@@ -3852,7 +3869,7 @@ fn an_frmr_hands_out_what_the_peer_sent_before_the_link_is_asked_for_again() {
         effects.indications,
         vec![
             Indication::Data {
-                pid: super::super::Pid::NoLayer3,
+                pid: urf_protocol::ax25::Pid::NoLayer3,
                 data: Bytes::from_static(b"data"),
             },
             Indication::Error {
@@ -3879,7 +3896,7 @@ fn a_link_asked_for_again_after_an_frmr_is_up_on_the_ua() {
 /// What `first_i_frame` hands the session when the link it arrived on goes.
 fn unread() -> Indication {
     Indication::Data {
-        pid: super::super::Pid::NoLayer3,
+        pid: urf_protocol::ax25::Pid::NoLayer3,
         data: Bytes::from_static(b"data"),
     }
 }
@@ -3996,7 +4013,10 @@ fn an_nr_outside_the_window_is_reported_and_dropped_and_the_link_stays_up() {
     let (pid, data, _) = link.take_rx_data(&ctx).expect("data flows");
     assert_eq!(
         (pid, data),
-        (super::super::Pid::NoLayer3, Bytes::from_static(b"data"))
+        (
+            urf_protocol::ax25::Pid::NoLayer3,
+            Bytes::from_static(b"data")
+        )
     );
 }
 
@@ -4061,7 +4081,10 @@ fn b_has_sent_one() -> (Link, LinkContext, Link, LinkContext) {
     );
     let (b, first) = b.handle(
         &mut b_ctx,
-        Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"one")),
+        Event::DataRequest(
+            urf_protocol::ax25::Pid::NoLayer3,
+            Bytes::from_static(b"one"),
+        ),
     );
     let (a, _, _) = carry(a, &mut a_ctx, first.transmit);
     (a, a_ctx, b, b_ctx)
@@ -4070,7 +4093,7 @@ fn b_has_sent_one() -> (Link, LinkContext, Link, LinkContext) {
 /// `text` as the session hears it.
 fn heard(text: &'static [u8]) -> Indication {
     Indication::Data {
-        pid: super::super::Pid::NoLayer3,
+        pid: urf_protocol::ax25::Pid::NoLayer3,
         data: Bytes::from_static(text),
     }
 }
@@ -4105,13 +4128,19 @@ fn a_link_asked_for_again_after_an_frmr_is_started_over_at_the_far_end() {
 
     let (_, second) = b.handle(
         &mut b_ctx,
-        Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"two")),
+        Event::DataRequest(
+            urf_protocol::ax25::Pid::NoLayer3,
+            Bytes::from_static(b"two"),
+        ),
     );
     let (mut a, _, _) = carry(a, &mut a_ctx, second.transmit);
     let (pid, data, _) = a.take_rx_data(&a_ctx).expect("B's next frame reaches A");
     assert_eq!(
         (pid, data),
-        (super::super::Pid::NoLayer3, Bytes::from_static(b"two"))
+        (
+            urf_protocol::ax25::Pid::NoLayer3,
+            Bytes::from_static(b"two")
+        )
     );
 }
 
@@ -4133,7 +4162,10 @@ fn after_an_frmr_a_peer_that_heard_only_our_unnumbered_frames_is_heard_once() {
     told.extend(told_a);
     let (b, second) = b.handle(
         &mut b_ctx,
-        Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"two")),
+        Event::DataRequest(
+            urf_protocol::ax25::Pid::NoLayer3,
+            Bytes::from_static(b"two"),
+        ),
     );
     let (mut a, _, told_a, _) = exchanged((a, &mut a_ctx), (b, &mut b_ctx), second.transmit);
     told.extend(told_a);
@@ -4291,7 +4323,7 @@ fn called_v20(ctx: &mut LinkContext) -> Link {
 fn frmred(link: Link, ctx: &mut LinkContext, text: &'static [u8]) -> (Link, Effects) {
     let (link, _) = link.handle(
         ctx,
-        Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(text)),
+        Event::DataRequest(urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(text)),
     );
     link.handle(ctx, Event::FrameReceived(frmr_response()))
 }
@@ -4334,7 +4366,10 @@ fn a_peer_that_took_a_frame_on_the_new_link_is_asked_for_again_on_its_next_frmr(
     let (link, _) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
     let (link, _) = link.handle(
         &mut ctx,
-        Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"two")),
+        Event::DataRequest(
+            urf_protocol::ax25::Pid::NoLayer3,
+            Bytes::from_static(b"two"),
+        ),
     );
     let (link, _) = link.handle(&mut ctx, Event::FrameReceived(rr(1)));
     let (link, _) = frmred(link, &mut ctx, b"three");
@@ -4487,7 +4522,10 @@ fn recovering(ctx: &mut LinkContext) -> TimerRecovery {
 fn a_connected_link_given_data_stays_up_with_the_frame_in_its_window() {
     let mut ctx = test_ctx();
     let s = connected(&mut ctx);
-    let data = Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"line"));
+    let data = Event::DataRequest(
+        urf_protocol::ax25::Pid::NoLayer3,
+        Bytes::from_static(b"line"),
+    );
 
     let Transition::Up(Up::Connected(mut s), effects) = s.dispatch(&mut ctx, data) else {
         panic!("the link stays connected");

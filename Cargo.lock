@@ -2926,6 +2926,7 @@ dependencies = [
  "tonic",
  "tracing",
  "urf",
+ "urf-protocol",
 ]
 
 [[package]]
@@ -4029,6 +4030,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "urf",
+ "urf-protocol",
 ]
 
 [[package]]
@@ -4573,6 +4575,7 @@ dependencies = [
  "strum",
  "thiserror 2.0.21",
  "urf",
+ "urf-protocol",
  "winnow 1.0.4",
 ]
 
@@ -6808,6 +6811,14 @@ dependencies = [
  "tracing-subscriber",
  "unicode-width 0.2.2",
  "winnow 1.0.4",
+]
+
+[[package]]
+name = "urf-protocol"
+version = "0.1.0"
+dependencies = [
+ "num_enum",
+ "strum",
 ]
 
 [[package]]

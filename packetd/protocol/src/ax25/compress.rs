@@ -89,8 +89,8 @@ fn inflate_piece(inflate: &mut Decompress, data: &[u8], out: &mut Vec<u8>) -> Re
 // CompressSession — compression layer above the state machine
 // =========================================================================
 
-use super::frame::Pid;
 use bytes::Bytes;
+use urf_protocol::ax25::Pid;
 
 /// Maximum accumulated compressed fragments before overflow.
 const MAX_ACCUMULATE: usize = 65536;

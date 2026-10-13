@@ -77,10 +77,10 @@ const WINDOW: u32 = 16 * 1024;
 use tonic::{Request, Response, Status, Streaming};
 use tracing::{debug, info, warn};
 
-use protocol::ax25::Pid;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
 use urf::types::station;
+use urf_protocol::ax25::Pid;
 
 use crate::listener::{self, Address, Kind, Ports};
 use crate::port;
@@ -620,11 +620,11 @@ fn wire_frame_protocol(protocol: crate::monitor::Protocol) -> packet_api::FrameP
     }
 }
 
-fn wire_modulus(modulus: Option<protocol::ax25::Modulus>) -> packet_api::Modulus {
+fn wire_modulus(modulus: Option<urf_protocol::ax25::Modulus>) -> packet_api::Modulus {
     match modulus {
         None => packet_api::Modulus::Unspecified,
-        Some(protocol::ax25::Modulus::Mod8) => packet_api::Modulus::Mod8,
-        Some(protocol::ax25::Modulus::Mod128) => packet_api::Modulus::Mod128,
+        Some(urf_protocol::ax25::Modulus::Mod8) => packet_api::Modulus::Mod8,
+        Some(urf_protocol::ax25::Modulus::Mod128) => packet_api::Modulus::Mod128,
     }
 }
 

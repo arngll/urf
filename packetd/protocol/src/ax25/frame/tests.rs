@@ -24,7 +24,7 @@ fn s128(v: u8) -> Seq {
 #[test]
 fn decode_i_frame_0x3e() {
     assert_eq!(
-        ControlField::decode_mod8(0x3E, CommandResponse::Command),
+        decode_control_mod8(0x3E, CommandResponse::Command),
         Ok(ControlField::I {
             ns: s8(7),
             nr: s8(1),
@@ -37,7 +37,7 @@ fn decode_i_frame_0x3e() {
 #[test]
 fn decode_s_rr_0x01() {
     assert_eq!(
-        ControlField::decode_mod8(0x01, CommandResponse::Command),
+        decode_control_mod8(0x01, CommandResponse::Command),
         Ok(ControlField::S {
             kind: SupervisoryKind::Rr,
             nr: s8(0),
@@ -50,7 +50,7 @@ fn decode_s_rr_0x01() {
 #[test]
 fn decode_s_rnr_0x05() {
     assert_eq!(
-        ControlField::decode_mod8(0x05, CommandResponse::Command),
+        decode_control_mod8(0x05, CommandResponse::Command),
         Ok(ControlField::S {
             kind: SupervisoryKind::Rnr,
             nr: s8(0),
@@ -63,7 +63,7 @@ fn decode_s_rnr_0x05() {
 #[test]
 fn decode_s_rej_0x09() {
     assert_eq!(
-        ControlField::decode_mod8(0x09, CommandResponse::Command),
+        decode_control_mod8(0x09, CommandResponse::Command),
         Ok(ControlField::S {
             kind: SupervisoryKind::Rej,
             nr: s8(0),
@@ -76,7 +76,7 @@ fn decode_s_rej_0x09() {
 #[test]
 fn decode_s_srej_0x0d() {
     assert_eq!(
-        ControlField::decode_mod8(0x0D, CommandResponse::Command),
+        decode_control_mod8(0x0D, CommandResponse::Command),
         Ok(ControlField::S {
             kind: SupervisoryKind::Srej,
             nr: s8(0),
@@ -89,7 +89,7 @@ fn decode_s_srej_0x0d() {
 #[test]
 fn decode_u_sabm_0x2f() {
     assert_eq!(
-        ControlField::decode_mod8(0x2F, CommandResponse::Command),
+        decode_control_mod8(0x2F, CommandResponse::Command),
         Ok(ControlField::U {
             kind: UnnumberedKind::Sabm,
             poll_final: PollFinal::Poll(Poll::NoPoll),
@@ -101,7 +101,7 @@ fn decode_u_sabm_0x2f() {
 #[test]
 fn decode_u_sabm_with_poll_0x3f() {
     assert_eq!(
-        ControlField::decode_mod8(0x3F, CommandResponse::Command),
+        decode_control_mod8(0x3F, CommandResponse::Command),
         Ok(ControlField::U {
             kind: UnnumberedKind::Sabm,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -113,7 +113,7 @@ fn decode_u_sabm_with_poll_0x3f() {
 #[test]
 fn decode_u_sabme_0x6f() {
     assert_eq!(
-        ControlField::decode_mod8(0x6F, CommandResponse::Command),
+        decode_control_mod8(0x6F, CommandResponse::Command),
         Ok(ControlField::U {
             kind: UnnumberedKind::Sabme,
             poll_final: PollFinal::Poll(Poll::NoPoll),
@@ -125,7 +125,7 @@ fn decode_u_sabme_0x6f() {
 #[test]
 fn decode_u_sabme_with_poll_0x7f() {
     assert_eq!(
-        ControlField::decode_mod8(0x7F, CommandResponse::Command),
+        decode_control_mod8(0x7F, CommandResponse::Command),
         Ok(ControlField::U {
             kind: UnnumberedKind::Sabme,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -137,7 +137,7 @@ fn decode_u_sabme_with_poll_0x7f() {
 #[test]
 fn decode_u_disc_0x43() {
     assert_eq!(
-        ControlField::decode_mod8(0x43, CommandResponse::Command),
+        decode_control_mod8(0x43, CommandResponse::Command),
         Ok(ControlField::U {
             kind: UnnumberedKind::Disc,
             poll_final: PollFinal::Poll(Poll::NoPoll),
@@ -149,7 +149,7 @@ fn decode_u_disc_0x43() {
 #[test]
 fn decode_u_disc_with_poll_0x53() {
     assert_eq!(
-        ControlField::decode_mod8(0x53, CommandResponse::Command),
+        decode_control_mod8(0x53, CommandResponse::Command),
         Ok(ControlField::U {
             kind: UnnumberedKind::Disc,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -161,7 +161,7 @@ fn decode_u_disc_with_poll_0x53() {
 #[test]
 fn decode_u_dm_0x0f() {
     assert_eq!(
-        ControlField::decode_mod8(0x0F, CommandResponse::Command),
+        decode_control_mod8(0x0F, CommandResponse::Command),
         Ok(ControlField::U {
             kind: UnnumberedKind::Dm,
             poll_final: PollFinal::Poll(Poll::NoPoll),
@@ -173,7 +173,7 @@ fn decode_u_dm_0x0f() {
 #[test]
 fn decode_u_dm_with_final_0x1f() {
     assert_eq!(
-        ControlField::decode_mod8(0x1F, CommandResponse::Command),
+        decode_control_mod8(0x1F, CommandResponse::Command),
         Ok(ControlField::U {
             kind: UnnumberedKind::Dm,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -185,7 +185,7 @@ fn decode_u_dm_with_final_0x1f() {
 #[test]
 fn decode_u_ua_0x63() {
     assert_eq!(
-        ControlField::decode_mod8(0x63, CommandResponse::Command),
+        decode_control_mod8(0x63, CommandResponse::Command),
         Ok(ControlField::U {
             kind: UnnumberedKind::Ua,
             poll_final: PollFinal::Poll(Poll::NoPoll),
@@ -197,7 +197,7 @@ fn decode_u_ua_0x63() {
 #[test]
 fn decode_u_ua_with_final_0x73() {
     assert_eq!(
-        ControlField::decode_mod8(0x73, CommandResponse::Command),
+        decode_control_mod8(0x73, CommandResponse::Command),
         Ok(ControlField::U {
             kind: UnnumberedKind::Ua,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -209,7 +209,7 @@ fn decode_u_ua_with_final_0x73() {
 #[test]
 fn decode_u_ui_0x03() {
     assert_eq!(
-        ControlField::decode_mod8(0x03, CommandResponse::Command),
+        decode_control_mod8(0x03, CommandResponse::Command),
         Ok(ControlField::U {
             kind: UnnumberedKind::Ui,
             poll_final: PollFinal::Poll(Poll::NoPoll),
@@ -221,7 +221,7 @@ fn decode_u_ui_0x03() {
 #[test]
 fn decode_u_xid_0xaf() {
     assert_eq!(
-        ControlField::decode_mod8(0xAF, CommandResponse::Command),
+        decode_control_mod8(0xAF, CommandResponse::Command),
         Ok(ControlField::U {
             kind: UnnumberedKind::Xid,
             poll_final: PollFinal::Poll(Poll::NoPoll),
@@ -233,7 +233,7 @@ fn decode_u_xid_0xaf() {
 #[test]
 fn decode_u_xid_with_poll_0xbf() {
     assert_eq!(
-        ControlField::decode_mod8(0xBF, CommandResponse::Command),
+        decode_control_mod8(0xBF, CommandResponse::Command),
         Ok(ControlField::U {
             kind: UnnumberedKind::Xid,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -245,7 +245,7 @@ fn decode_u_xid_with_poll_0xbf() {
 #[test]
 fn decode_u_test_0xe3() {
     assert_eq!(
-        ControlField::decode_mod8(0xE3, CommandResponse::Command),
+        decode_control_mod8(0xE3, CommandResponse::Command),
         Ok(ControlField::U {
             kind: UnnumberedKind::Test,
             poll_final: PollFinal::Poll(Poll::NoPoll),
@@ -257,7 +257,7 @@ fn decode_u_test_0xe3() {
 #[test]
 fn decode_u_test_with_poll_0xf3() {
     assert_eq!(
-        ControlField::decode_mod8(0xF3, CommandResponse::Command),
+        decode_control_mod8(0xF3, CommandResponse::Command),
         Ok(ControlField::U {
             kind: UnnumberedKind::Test,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -269,7 +269,7 @@ fn decode_u_test_with_poll_0xf3() {
 #[test]
 fn decode_u_frmr_0x87() {
     assert_eq!(
-        ControlField::decode_mod8(0x87, CommandResponse::Command),
+        decode_control_mod8(0x87, CommandResponse::Command),
         Ok(ControlField::U {
             kind: UnnumberedKind::Frmr,
             poll_final: PollFinal::Poll(Poll::NoPoll),
@@ -281,7 +281,7 @@ fn decode_u_frmr_0x87() {
 #[test]
 fn decode_u_frmr_with_final_0x97() {
     assert_eq!(
-        ControlField::decode_mod8(0x97, CommandResponse::Command),
+        decode_control_mod8(0x97, CommandResponse::Command),
         Ok(ControlField::U {
             kind: UnnumberedKind::Frmr,
             poll_final: PollFinal::Poll(Poll::Poll),
@@ -292,9 +292,9 @@ fn decode_u_frmr_with_final_0x97() {
 // --- ControlField encode (mod-8): roundtrip decode→encode == original byte ---
 
 fn roundtrip(byte: u8) {
-    let cf = ControlField::decode_mod8(byte, CommandResponse::Command).expect("valid test byte");
+    let cf = decode_control_mod8(byte, CommandResponse::Command).expect("valid test byte");
     assert_eq!(
-        cf.encode(),
+        encode_control(&cf),
         ControlBytes::One(byte),
         "roundtrip failed for 0x{byte:02X}"
     );
@@ -784,7 +784,7 @@ fn decode_mod128_i_frame() {
     // N(S)=42, P=1, N(R)=99.
     // Byte 0: 42 << 1 = 84 (0x54), bit 0 = 0.
     // Byte 1: 99 << 1 | 1 = 199 (0xC7).
-    let cf = ControlField::decode_mod128([0x54, 0xC7], CommandResponse::Command).unwrap();
+    let cf = decode_control_mod128([0x54, 0xC7], CommandResponse::Command).unwrap();
     assert_eq!(
         cf,
         ControlField::I {
@@ -800,7 +800,7 @@ fn decode_mod128_s_frame_rr() {
     // RR: SS=00, P/F=0, N(R)=50.
     // Byte 0: (00 << 2) | 01 = 0x01.
     // Byte 1: 50 << 1 | 0 = 100 (0x64).
-    let cf = ControlField::decode_mod128([0x01, 0x64], CommandResponse::Command).unwrap();
+    let cf = decode_control_mod128([0x01, 0x64], CommandResponse::Command).unwrap();
     assert_eq!(
         cf,
         ControlField::S {
@@ -818,10 +818,10 @@ fn encode_mod128_i_frame_roundtrip() {
         nr: s128(99),
         poll: Poll::Poll,
     };
-    let ControlBytes::Two(encoded) = cf.encode() else {
+    let ControlBytes::Two(encoded) = encode_control(&cf) else {
         panic!("two bytes at modulo 128");
     };
-    let decoded = ControlField::decode_mod128(encoded, CommandResponse::Command).unwrap();
+    let decoded = decode_control_mod128(encoded, CommandResponse::Command).unwrap();
     assert_eq!(decoded, cf);
 }
 
@@ -832,10 +832,10 @@ fn encode_mod128_s_frame_roundtrip() {
         nr: s128(100),
         poll_final: PollFinal::Poll(Poll::Poll),
     };
-    let ControlBytes::Two(encoded) = cf.encode() else {
+    let ControlBytes::Two(encoded) = encode_control(&cf) else {
         panic!("two bytes at modulo 128");
     };
-    let decoded = ControlField::decode_mod128(encoded, CommandResponse::Command).unwrap();
+    let decoded = decode_control_mod128(encoded, CommandResponse::Command).unwrap();
     assert_eq!(decoded, cf);
 }
 
@@ -1253,9 +1253,9 @@ fn a_control_field_is_one_byte_at_modulo_8_two_at_modulo_128_and_a_u_frame_one_a
         nr,
         poll: Poll::Poll,
     };
-    assert_eq!(i(s8(1), s8(2)).encode(), ControlBytes::One(0x52));
+    assert_eq!(encode_control(&i(s8(1), s8(2))), ControlBytes::One(0x52));
     assert_eq!(
-        i(s128(42), s128(99)).encode(),
+        encode_control(&i(s128(42), s128(99))),
         ControlBytes::Two([0x54, 0xC7])
     );
     let s = |nr| ControlField::S {
@@ -1263,15 +1263,18 @@ fn a_control_field_is_one_byte_at_modulo_8_two_at_modulo_128_and_a_u_frame_one_a
         nr,
         poll_final: PollFinal::Poll(Poll::Poll),
     };
-    assert_eq!(s(s8(5)).encode(), ControlBytes::One(0xBD));
-    assert_eq!(s(s128(100)).encode(), ControlBytes::Two([0x0D, 0xC9]));
+    assert_eq!(encode_control(&s(s8(5))), ControlBytes::One(0xBD));
+    assert_eq!(
+        encode_control(&s(s128(100))),
+        ControlBytes::Two([0x0D, 0xC9])
+    );
     let u = ControlField::U {
         kind: UnnumberedKind::Sabm,
         poll_final: PollFinal::Poll(Poll::Poll),
     };
-    assert_eq!(u.encode(), ControlBytes::One(0x3F));
-    assert_eq!(u.encode().as_bytes(), &[0x3F]);
-    assert_eq!(s(s128(100)).encode().as_bytes(), &[0x0D, 0xC9]);
+    assert_eq!(encode_control(&u), ControlBytes::One(0x3F));
+    assert_eq!(encode_control(&u).as_bytes(), &[0x3F]);
+    assert_eq!(encode_control(&s(s128(100))).as_bytes(), &[0x0D, 0xC9]);
 }
 
 // --- From impls for Error ---
@@ -1808,9 +1811,9 @@ const U_KINDS: [u8; 9] = [0x03, 0x0F, 0x2F, 0x43, 0x63, 0x6F, 0x87, 0xAF, 0xE3];
 fn every_mod8_control_byte_that_decodes_encodes_back_to_itself() {
     for cr in EVERY_COMMAND_RESPONSE {
         for byte in 0..=u8::MAX {
-            if let Ok(control) = ControlField::decode_mod8(byte, cr) {
+            if let Ok(control) = decode_control_mod8(byte, cr) {
                 assert_eq!(
-                    control.encode(),
+                    encode_control(&control),
                     ControlBytes::One(byte),
                     "{byte:#04X} {cr:?}"
                 );
@@ -1825,7 +1828,7 @@ fn a_mod8_control_byte_is_refused_exactly_when_it_is_a_u_frame_of_no_known_kind(
         for byte in 0..=u8::MAX {
             let unknown = byte & 0x03 == 0x03 && !U_KINDS.contains(&(byte & 0xEF));
             assert_eq!(
-                ControlField::decode_mod8(byte, cr).is_err(),
+                decode_control_mod8(byte, cr).is_err(),
                 unknown,
                 "{byte:#04X} {cr:?}"
             );
@@ -1839,7 +1842,7 @@ fn a_mod8_control_byte_is_refused_exactly_when_it_is_a_u_frame_of_no_known_kind(
 fn every_mod128_control_field_that_decodes_encodes_to_bytes_that_decode_back_to_it() {
     for cr in EVERY_COMMAND_RESPONSE {
         for (bytes, control) in every_two_bytes()
-            .filter_map(|bytes| Some((bytes, ControlField::decode_mod128(bytes, cr).ok()?)))
+            .filter_map(|bytes| Some((bytes, decode_control_mod128(bytes, cr).ok()?)))
         {
             assert_eq!(
                 decoded_again(control, cr),
@@ -1858,9 +1861,9 @@ fn decoded_again(
     control: ControlField,
     cr: CommandResponse,
 ) -> Result<ControlField, ControlDecodeError> {
-    match control.encode() {
-        ControlBytes::One(byte) => ControlField::decode_mod8(byte, cr),
-        ControlBytes::Two(bytes) => ControlField::decode_mod128(bytes, cr),
+    match encode_control(&control) {
+        ControlBytes::One(byte) => decode_control_mod8(byte, cr),
+        ControlBytes::Two(bytes) => decode_control_mod128(bytes, cr),
     }
 }
 
@@ -2132,7 +2135,7 @@ fn a_bad_digipeater_address_is_a_bad_address_not_an_unterminated_chain() {
 #[test]
 fn decode_mod128_reads_a_u_frame_from_its_first_byte() {
     assert_eq!(
-        ControlField::decode_mod128([0x3F, 0x00], CommandResponse::Command),
+        decode_control_mod128([0x3F, 0x00], CommandResponse::Command),
         Ok(ControlField::U {
             kind: UnnumberedKind::Sabm,
             poll_final: PollFinal::Poll(Poll::Poll),

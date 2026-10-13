@@ -24,15 +24,21 @@
   "packetd/protocol/src/ax25/frame.rs::Body": {
     "covered_by": "packetd/protocol/src/ax25/frame.rs::Frame"
   },
-  "packetd/protocol/src/ax25/frame.rs::ControlField": {
-    "covered_by": "packetd/protocol/src/ax25/frame.rs::Frame"
-  },
   "packetd/protocol/src/ax25/frame.rs::Frame": {
     "round_trip": "protocol ax25::frame::tests::properties::a_frame_parses_back_at_its_modulus",
     "never_panics": "protocol ax25::frame::tests::properties::any_bytes_parse_or_are_refused"
   },
   "packetd/protocol/src/ax25/frame.rs::Path": {
     "covered_by": "packetd/protocol/src/ax25/frame.rs::Addressed"
+  },
+  "packetd/protocol/src/ax25/frame.rs::decode_control_mod128": {
+    "covered_by": "packetd/protocol/src/ax25/frame.rs::Frame"
+  },
+  "packetd/protocol/src/ax25/frame.rs::decode_control_mod8": {
+    "covered_by": "packetd/protocol/src/ax25/frame.rs::Frame"
+  },
+  "packetd/protocol/src/ax25/frame.rs::encode_control": {
+    "covered_by": "packetd/protocol/src/ax25/frame.rs::Frame"
   },
   "packetd/protocol/src/ax25/xid.rs::XidParams": {
     "round_trip": "protocol ax25::xid::tests::properties::xid_parameters_parse_back",

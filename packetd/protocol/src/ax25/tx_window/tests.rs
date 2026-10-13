@@ -6,6 +6,7 @@ use super::*;
 use crate::ax25::frame::*;
 use proptest::prelude::*;
 use urf::types::station;
+use urf_protocol::ax25::ControlField;
 
 const LIFETIME: Duration = Duration::from_secs(30);
 

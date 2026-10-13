@@ -651,14 +651,14 @@ fn an_ack_short_of_the_timed_frame_measures_nothing() {
 #[test]
 fn sequence_numbers_wrap() {
     let mut c = connected(windowed(2));
-    c.unacked.skip_to(Seq::wire(255));
+    c.unacked.skip_to(crate::seq::wire(255));
     let _ = c.send(t0(), Bytes::from_static(b"a"));
     let effects = c.send(t0(), Bytes::from_static(b"b"));
     assert_eq!(sent(&effects), vec![(0, 0, Opcode::Information, &b"b"[..])]);
     assert_eq!(c.outstanding(), 2);
     let _ = c.on_frame(t0(), &iack(1), Bytes::new());
     assert_eq!(c.outstanding(), 0);
-    assert_eq!(c.unacked.va(), Seq::wire(1));
+    assert_eq!(c.unacked.va(), crate::seq::wire(1));
 }
 
 #[test]
@@ -846,7 +846,7 @@ fn a_frame_that_arrives_twice_is_delivered_once_wherever_its_copies_land() {
         assert_eq!(effects.transmit[0].header.rx_seq(), 2);
         assert!(!effects.transmit[0].header.nak());
     }
-    assert_eq!(c.reseq.vr(), Seq::wire(2));
+    assert_eq!(c.reseq.vr(), crate::seq::wire(2));
     assert_eq!(c.reseq.occupancy(), 0);
 }
 

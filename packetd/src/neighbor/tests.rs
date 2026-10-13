@@ -74,7 +74,7 @@ async fn what_is_queued_goes_down_the_link_once_it_is_up() {
     assert_eq!(links.queued(via()), 0, "adopted links are up already");
     assert!(matches!(
         attachment.requests().try_recv(),
-        Ok(Request::Data { pid: protocol::ax25::Pid::NetRom, data, .. }) if &data[..] == b"one"
+        Ok(Request::Data { pid: urf_protocol::ax25::Pid::NetRom, data, .. }) if &data[..] == b"one"
     ));
 
     // A link gone is found gone by the flush.
@@ -171,7 +171,7 @@ fn a_link_the_neighbor_places_while_ours_is_placed_is_ours_up_with_what_was_queu
     assert!(!links.flush(via()));
     assert!(matches!(
         attachment.requests().try_recv(),
-        Ok(Request::Data { pid: protocol::ax25::Pid::X25Plp, data, .. }) if &data[..] == b"one"
+        Ok(Request::Data { pid: urf_protocol::ax25::Pid::X25Plp, data, .. }) if &data[..] == b"one"
     ));
 }
 
@@ -182,7 +182,7 @@ fn polling_passes_over_data_resets_and_losses() {
     adopt(&mut links, via(), session, 0);
     for received in [
         Received::Data {
-            pid: protocol::ax25::Pid::NetRom,
+            pid: urf_protocol::ax25::Pid::NetRom,
             data: Bytes::from_static(b"heard"),
         },
         Received::Reset(Reset::Remote),

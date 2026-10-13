@@ -2,8 +2,8 @@
 
 use std::collections::VecDeque;
 
-use protocol::ax25::{ControlField, UnnumberedKind};
 use urf::types::station;
+use urf_protocol::ax25::{ControlField, UnnumberedKind};
 
 use crate::config::Streams;
 use crate::engine;

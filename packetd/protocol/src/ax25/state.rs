@@ -10,12 +10,15 @@ use std::marker::PhantomData;
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
+use super::Frame;
 use super::xid::Order;
-use super::{ControlField, Final, Frame, Modulus, Poll, Seq, SupervisoryKind, UnnumberedKind};
 use crate::timers::TimerChange;
 use bitflags::bitflags;
 use bytes::Bytes;
 use urf::types::station;
+use urf_protocol::ax25::{
+    ControlField, Final, Modulus, Poll, Seq, SupervisoryKind, UnnumberedKind,
+};
 
 // ---------------------------------------------------------------------------
 // RejectMode
@@ -212,7 +215,7 @@ pub enum Indication {
     /// (ukza-6tc.6).
     Data {
         /// The protocol id of the information.
-        pid: super::Pid,
+        pid: urf_protocol::ax25::Pid,
         /// The information.
         data: Bytes,
     },
@@ -226,7 +229,7 @@ pub enum Indication {
     /// the caller, PID and all, to offer again.
     DataRequestRejected {
         /// The piece's protocol id.
-        pid: super::Pid,
+        pid: urf_protocol::ax25::Pid,
         /// The piece.
         data: Bytes,
     },
@@ -989,7 +992,7 @@ bitflags! {
 #[derive(Debug, Clone)]
 pub(crate) struct Windows {
     /// Receive-side resequencing buffer for I-frames.
-    pub(crate) rx: crate::seq::ReceiveWindow<Modulus, (super::Pid, Bytes)>,
+    pub(crate) rx: crate::seq::ReceiveWindow<Modulus, (urf_protocol::ax25::Pid, Bytes)>,
     /// Transmit window: the unacknowledged pieces and the output queue.
     pub(crate) tx: super::tx_window::TransmitWindow,
 }
@@ -1148,12 +1151,18 @@ pub(crate) struct IFrame {
     ns: Seq,
     nr: Seq,
     polled: bool,
-    pid: super::Pid,
+    pid: urf_protocol::ax25::Pid,
     info: Bytes,
 }
 
 impl IFrame {
-    pub(crate) fn new(ns: Seq, nr: Seq, polled: bool, pid: super::Pid, info: Bytes) -> Self {
+    pub(crate) fn new(
+        ns: Seq,
+        nr: Seq,
+        polled: bool,
+        pid: urf_protocol::ax25::Pid,
+        info: Bytes,
+    ) -> Self {
         Self {
             ns,
             nr,
@@ -1236,7 +1245,7 @@ impl Connected {
 
     /// The PID of the next deliverable frame, if there is one, so the
     /// caller can take it only when whoever it is for has room.
-    pub fn next_rx_pid(&self) -> Option<super::Pid> {
+    pub fn next_rx_pid(&self) -> Option<urf_protocol::ax25::Pid> {
         self.windows.rx.peek().map(|(pid, _)| *pid)
     }
 
@@ -1250,7 +1259,10 @@ impl Connected {
     /// nothing to the peer -- except where the buffer was full and
     /// this made room, which is the RNR withdrawn: an RR at the same
     /// N(R), queued in the window, tells the peer it may send again.
-    pub(crate) fn take_rx_data(&mut self, ctx: &LinkContext) -> Option<(super::Pid, Bytes)> {
+    pub(crate) fn take_rx_data(
+        &mut self,
+        ctx: &LinkContext,
+    ) -> Option<(urf_protocol::ax25::Pid, Bytes)> {
         let taken = self.windows.rx.take_next()?;
         if self.flow.contains(Busy::RX) && !self.windows.rx.is_full() {
             self.flow.remove(Busy::RX);
@@ -1413,7 +1425,7 @@ impl Connected {
     pub(crate) fn on_data_request(
         &mut self,
         ctx: &LinkContext,
-        pid: super::Pid,
+        pid: urf_protocol::ax25::Pid,
         data: Bytes,
     ) -> Result<WindowEffects, Bytes> {
         // A caller holds its data until the answer settles the window
@@ -2258,7 +2270,7 @@ impl TimerRecovery {
     pub(crate) fn on_data_request(
         &mut self,
         ctx: &LinkContext,
-        pid: super::Pid,
+        pid: urf_protocol::ax25::Pid,
         data: Bytes,
     ) -> Result<WindowEffects, Bytes> {
         let timed = self.inner.conditions.timed;

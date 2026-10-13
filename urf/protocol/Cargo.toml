@@ -1,0 +1,11 @@
+[package]
+name = "urf-protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The packet-radio frame types urf's programs share"
+
+[dependencies]
+num_enum.workspace = true
+strum.workspace = true

@@ -9,8 +9,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use packet_api::packet_client::PacketClient;
-use protocol::ax25::{CommandResponse, ControlField, Frame, Modulus, UnnumberedKind};
+use protocol::ax25::{CommandResponse, Frame};
 use tokio_stream::StreamExt;
+use urf_protocol::ax25::{ControlField, Modulus, UnnumberedKind};
 
 pub use urf::dial;
 

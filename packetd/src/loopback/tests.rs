@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use protocol::ax25::Pid;
 use urf::types::station;
+use urf_protocol::ax25::Pid;
 
 use super::*;
 use crate::listener::{Address, Calls, Kind, Ports};

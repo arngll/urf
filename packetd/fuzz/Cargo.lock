@@ -392,6 +392,7 @@ dependencies = [
  "libfuzzer-sys",
  "protocol",
  "urf",
+ "urf-protocol",
 ]
 
 [[package]]
@@ -433,6 +434,7 @@ dependencies = [
  "strum",
  "thiserror",
  "urf",
+ "urf-protocol",
  "winnow",
 ]
 
@@ -716,6 +718,14 @@ dependencies = [
  "strum",
  "thiserror",
  "winnow",
+]
+
+[[package]]
+name = "urf-protocol"
+version = "0.1.0"
+dependencies = [
+ "num_enum",
+ "strum",
 ]
 
 [[package]]

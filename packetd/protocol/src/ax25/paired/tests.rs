@@ -17,12 +17,13 @@ use std::num::NonZeroU32;
 use bytes::Bytes;
 use proptest::prelude::*;
 
-use super::frame::{CommandResponse, ControlField, Final, Frame, Pid, UnnumberedKind};
+use super::frame::{CommandResponse, Frame};
 use super::link::{Event, Link};
 use super::state::{Disconnected, Effects, Indication, LinkContext, NegotiatedParams, Version};
 use crate::tests::strategy;
 use crate::timers::TimerChange;
 use urf::types::station;
+use urf_protocol::ax25::{ControlField, Final, Pid, UnnumberedKind};
 
 #[path = "trace_tests.rs"]
 mod trace;
@@ -49,7 +50,7 @@ fn v20() -> Station {
 fn v22() -> Station {
     Station {
         version: Version::V22,
-        params: NegotiatedParams::defaults_at(super::frame::Modulus::Mod128),
+        params: NegotiatedParams::defaults_at(urf_protocol::ax25::Modulus::Mod128),
         answers_xid: true,
     }
 }
@@ -568,7 +569,7 @@ proptest! {
 /// refused: no link is made, and nothing arrives.
 #[test]
 fn a_clean_channel_opens_the_link_each_pairing_should() {
-    use super::frame::Modulus::{Mod8, Mod128};
+    use urf_protocol::ax25::Modulus::{Mod8, Mod128};
     for (ours, theirs, modulus) in [
         (v20(), v20(), Some(Mod8)),
         (v22(), v22(), Some(Mod128)),

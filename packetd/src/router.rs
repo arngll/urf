@@ -44,7 +44,6 @@ use std::num::{NonZeroU8, NonZeroUsize};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use protocol::ax25::Pid;
 use protocol::netrom::frame::Frame;
 use protocol::netrom::header::{self, NetworkHeader, Opcode, TransportHeader};
 use protocol::netrom::inp3::{
@@ -60,6 +59,7 @@ use tracing::{debug, info, warn};
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
 use urf::types::station;
+use urf_protocol::ax25::Pid;
 
 use crate::config::{Inp3Config, NetromConfig, PortNetrom};
 use crate::datagram::{Addressing, Datagram};
@@ -900,7 +900,7 @@ impl Router {
         let Addressing::Ax25 { src, dst, pid, .. } = &heard.addressing else {
             return;
         };
-        if *dst != self.nodes_call || *pid != protocol::ax25::Pid::NetRom {
+        if *dst != self.nodes_call || *pid != urf_protocol::ax25::Pid::NetRom {
             return;
         }
         let Some(policy) = self.policy(heard.port) else {

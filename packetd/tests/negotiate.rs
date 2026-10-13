@@ -11,7 +11,7 @@
 
 use std::time::Duration;
 
-use protocol::ax25::{ControlField, Modulus, UnnumberedKind};
+use urf_protocol::ax25::{ControlField, Modulus, UnnumberedKind};
 
 mod support;
 use support::{
@@ -31,7 +31,7 @@ fn station_with(callsign: &str, modem: &Address, extra: &str) -> Station {
 fn text_at(seen: &[packet_api::MonitoredFrame], modulus: Modulus) -> bool {
     parsed(seen, modulus).iter().any(|f| {
         matches!(f.control(), ControlField::I { .. })
-            && f.pid() == Some(protocol::ax25::Pid::NoLayer3)
+            && f.pid() == Some(urf_protocol::ax25::Pid::NoLayer3)
             && f.info().as_ref() == b"hello from the caller\r"
     })
 }

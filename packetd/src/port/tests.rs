@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use crate::config::Ax25Params;
 
-use protocol::ax25::frame::UnnumberedKind;
 use urf::types::station;
+use urf_protocol::ax25::UnnumberedKind;
 
 impl Mac {
     /// A Mac on modem `tw`, channel `2m`, at 1200 baud with a 600 s
@@ -569,7 +569,7 @@ fn sabm(dst: &str, src: &str) -> Bytes {
         test_id(dst),
         test_id(src),
         UnnumberedKind::Sabm,
-        protocol::ax25::Poll::Poll,
+        urf_protocol::ax25::Poll::Poll,
     )
     .encode()
 }
@@ -844,7 +844,7 @@ fn run_loop_processes_frame_from_channel() {
         test_id("VK3XX-1"),
         test_id("N7LEM"),
         UnnumberedKind::Sabm,
-        protocol::ax25::Poll::Poll,
+        urf_protocol::ax25::Poll::Poll,
     );
     let raw = sabm.encode();
 

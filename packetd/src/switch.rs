@@ -16,13 +16,13 @@ use bytes::Bytes;
 use crossbeam_channel::Sender;
 use tracing::warn;
 
-use protocol::ax25::Modulus;
-use protocol::ax25::frame::UnnumberedKind;
 use protocol::ax25::link::Link;
 use protocol::ax25::state::LinkContext;
 use protocol::netrom::routing::Via;
 use protocol::rose::access::is_address_field;
 use urf::types::station;
+use urf_protocol::ax25::Modulus;
+use urf_protocol::ax25::UnnumberedKind;
 
 use crate::listener::Listeners;
 use crate::port;
@@ -126,10 +126,10 @@ impl Owner {
     pub(crate) const ALL: [Self; 2] = [Self::Netrom, Self::Rose];
 
     /// The owner whose frames `pid` marks, if either's.
-    pub(crate) fn of(pid: protocol::ax25::Pid) -> Option<Self> {
+    pub(crate) fn of(pid: urf_protocol::ax25::Pid) -> Option<Self> {
         match pid {
-            protocol::ax25::Pid::NetRom => Some(Self::Netrom),
-            protocol::ax25::Pid::X25Plp => Some(Self::Rose),
+            urf_protocol::ax25::Pid::NetRom => Some(Self::Netrom),
+            urf_protocol::ax25::Pid::X25Plp => Some(Self::Rose),
             _ => None,
         }
     }
@@ -140,10 +140,10 @@ impl Owner {
     }
 
     /// The PID its frames go out under.
-    pub(crate) fn pid(self) -> protocol::ax25::Pid {
+    pub(crate) fn pid(self) -> urf_protocol::ax25::Pid {
         match self {
-            Self::Netrom => protocol::ax25::Pid::NetRom,
-            Self::Rose => protocol::ax25::Pid::X25Plp,
+            Self::Netrom => urf_protocol::ax25::Pid::NetRom,
+            Self::Rose => urf_protocol::ax25::Pid::X25Plp,
         }
     }
 

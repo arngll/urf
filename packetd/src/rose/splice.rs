@@ -16,7 +16,7 @@
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md), rose.
 
 use bytes::Bytes;
-use protocol::ax25::Pid;
+use urf_protocol::ax25::Pid;
 
 use super::CallKey;
 use crate::session::{self, NotTaken, Received};

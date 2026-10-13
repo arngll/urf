@@ -8,9 +8,9 @@ use bytes::Bytes;
 use proptest::prelude::*;
 
 use super::compress::{CompressSession, DecompressResult};
-use super::frame::Pid;
 use super::segment::{Error, ReassembleResult, SegmentSession};
 use crate::tests::strategy;
+use urf_protocol::ax25::Pid;
 
 /// Data a session might send: random bytes, which do not compress,
 /// and runs of a short pattern, which do.

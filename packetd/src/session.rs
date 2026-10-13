@@ -41,7 +41,7 @@ use std::num::NonZeroU16;
 
 use bytes::Bytes;
 
-use protocol::ax25::Pid;
+use urf_protocol::ax25::Pid;
 
 /// How many messages a link may have in flight toward its session.
 ///

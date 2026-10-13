@@ -4,12 +4,12 @@
 
 use super::*;
 use crate::port;
-use protocol::ax25::ControlField;
-use protocol::ax25::Final;
 use protocol::ax25::Frame;
-use protocol::ax25::Modulus;
 use std::time::Duration;
 use urf::types::arngll::HamAddr;
+use urf_protocol::ax25::ControlField;
+use urf_protocol::ax25::Final;
+use urf_protocol::ax25::Modulus;
 
 impl Handle {
     /// Create a new switch handle with the default link limit.
@@ -314,8 +314,8 @@ fn queue_sabm(link_tx: &crossbeam_channel::Sender<protocol::ax25::Addressed>) {
     let sabm = Frame::command_u(
         test_id("NJ7P"),
         test_id("N7LEM"),
-        protocol::ax25::frame::UnnumberedKind::Sabm,
-        protocol::ax25::Poll::Poll,
+        urf_protocol::ax25::UnnumberedKind::Sabm,
+        urf_protocol::ax25::Poll::Poll,
     );
     link_tx
         .send(protocol::ax25::Addressed::parse(&sabm.encode()).unwrap())
@@ -354,8 +354,8 @@ fn management_new_link_spawns_thread() {
     assert!(
         matches!(
             response.control(),
-            protocol::ax25::frame::ControlField::U {
-                kind: protocol::ax25::frame::UnnumberedKind::Ua,
+            urf_protocol::ax25::ControlField::U {
+                kind: urf_protocol::ax25::UnnumberedKind::Ua,
                 ..
             }
         ),
@@ -493,8 +493,8 @@ fn dispatch_rejects_at_max_links() {
     let sabm1 = Frame::command_u(
         test_id("NJ7P"),
         test_id("N7LEM"),
-        protocol::ax25::frame::UnnumberedKind::Sabm,
-        protocol::ax25::Poll::Poll,
+        urf_protocol::ax25::UnnumberedKind::Sabm,
+        urf_protocol::ax25::Poll::Poll,
     );
     handle.route_frame(VHF, &sabm1.encode());
     assert_eq!(handle.link_count(), 1, "first link should be created");
@@ -503,8 +503,8 @@ fn dispatch_rejects_at_max_links() {
     let sabm2 = Frame::command_u(
         test_id("NJ7P"),
         test_id("VK3XX"),
-        protocol::ax25::frame::UnnumberedKind::Sabm,
-        protocol::ax25::Poll::Poll,
+        urf_protocol::ax25::UnnumberedKind::Sabm,
+        urf_protocol::ax25::Poll::Poll,
     );
     handle.route_frame(VHF, &sabm2.encode());
     assert_eq!(
@@ -526,8 +526,8 @@ fn dispatch_max_links_zero_rejects_all() {
     let sabm = Frame::command_u(
         test_id("NJ7P"),
         test_id("N7LEM"),
-        protocol::ax25::frame::UnnumberedKind::Sabm,
-        protocol::ax25::Poll::Poll,
+        urf_protocol::ax25::UnnumberedKind::Sabm,
+        urf_protocol::ax25::Poll::Poll,
     );
     handle.route_frame(VHF, &sabm.encode());
     assert_eq!(
@@ -778,8 +778,8 @@ fn route_frame_ax25_for_us_creates_link() {
     let sabm = Frame::command_u(
         test_id("NJ7P"),
         test_id("N7LEM"),
-        protocol::ax25::frame::UnnumberedKind::Sabm,
-        protocol::ax25::Poll::Poll,
+        urf_protocol::ax25::UnnumberedKind::Sabm,
+        urf_protocol::ax25::Poll::Poll,
     );
     let raw = sabm.encode();
     handle.route_frame(VHF, &raw);
@@ -804,8 +804,8 @@ fn route_frame_ax25_not_for_us_ignored() {
     let frame = Frame::command_u(
         test_id("OTHER"),
         test_id("N7LEM"),
-        protocol::ax25::frame::UnnumberedKind::Sabm,
-        protocol::ax25::Poll::Poll,
+        urf_protocol::ax25::UnnumberedKind::Sabm,
+        urf_protocol::ax25::Poll::Poll,
     );
     let raw = frame.encode();
     handle.route_frame(VHF, &raw);
@@ -828,8 +828,8 @@ fn route_frame_ax25_digipeat_retransmits() {
     let frame = Frame::command_u(
         test_id("VK3XX"),
         test_id("N7LEM"),
-        protocol::ax25::frame::UnnumberedKind::Ui,
-        protocol::ax25::Poll::NoPoll,
+        urf_protocol::ax25::UnnumberedKind::Ui,
+        urf_protocol::ax25::Poll::NoPoll,
     )
     .with_digipeaters(&[test_id("RELAY")]);
     let raw = frame.encode();
@@ -867,8 +867,8 @@ fn a_port_that_repeats_to_another_sends_the_frame_out_that_one() {
     let frame = Frame::command_u(
         test_id("VK3XX"),
         test_id("N7LEM"),
-        protocol::ax25::frame::UnnumberedKind::Ui,
-        protocol::ax25::Poll::NoPoll,
+        urf_protocol::ax25::UnnumberedKind::Ui,
+        urf_protocol::ax25::Poll::NoPoll,
     )
     .with_digipeaters(&[test_id("RELAY")]);
     handle.route_frame(VHF, &frame.encode());
@@ -893,10 +893,10 @@ fn a_digipeated_v22_frame_goes_out_byte_for_byte_with_only_the_h_bit_set() {
     let frame = Frame::command_i(
         test_id("VK3XX"),
         test_id("N7LEM"),
-        protocol::ax25::Seq::new(5, Modulus::Mod128).unwrap(),
-        protocol::ax25::Seq::new(3, Modulus::Mod128).unwrap(),
-        protocol::ax25::Poll::NoPoll,
-        protocol::ax25::Pid::NoLayer3,
+        urf_protocol::ax25::Seq::new(5, Modulus::Mod128).unwrap(),
+        urf_protocol::ax25::Seq::new(3, Modulus::Mod128).unwrap(),
+        urf_protocol::ax25::Poll::NoPoll,
+        urf_protocol::ax25::Pid::NoLayer3,
         Bytes::from_static(b"payload"),
     )
     .with_digipeaters(&[test_id("RELAY")]);
@@ -927,8 +927,8 @@ fn a_node_that_does_netrom_answers_a_sabm_to_its_own_callsign_with_no_listener()
         Frame::command_u(
             test_id(dialled),
             test_id("N7LEM"),
-            protocol::ax25::frame::UnnumberedKind::Sabm,
-            protocol::ax25::Poll::Poll,
+            urf_protocol::ax25::UnnumberedKind::Sabm,
+            urf_protocol::ax25::Poll::Poll,
         )
     };
     // The port's own callsign: a link is built for whatever the
@@ -960,8 +960,8 @@ fn a_call_to_a_callsign_nobody_serves_is_refused() {
     let sabm = Frame::command_u(
         test_id("NJ7P"),
         test_id("N7LEM"),
-        protocol::ax25::frame::UnnumberedKind::Sabm,
-        protocol::ax25::Poll::Poll,
+        urf_protocol::ax25::UnnumberedKind::Sabm,
+        urf_protocol::ax25::Poll::Poll,
     );
     handle.route_frame(VHF, &sabm.encode());
 
@@ -996,7 +996,7 @@ fn a_caller_asking_for_v22_of_a_v20_only_station_is_refused_before_anyone_is_off
         test_id("NJ7P"),
         test_id("N7LEM"),
         UnnumberedKind::Sabme,
-        protocol::ax25::Poll::Poll,
+        urf_protocol::ax25::Poll::Poll,
     );
     handle.route_frame(VHF, &sabme.encode());
 
@@ -1009,7 +1009,7 @@ fn a_caller_asking_for_v22_of_a_v20_only_station_is_refused_before_anyone_is_off
         reply.control(),
         ControlField::U {
             kind: UnnumberedKind::Dm,
-            poll_final: protocol::ax25::frame::PollFinal::Final(Final::Final),
+            poll_final: urf_protocol::ax25::PollFinal::Final(Final::Final),
         }
     );
     assert!(port_rx.try_recv().is_err(), "and nothing else");
@@ -1037,8 +1037,8 @@ fn a_disc_for_a_link_that_does_not_exist_gets_dm_and_builds_nothing() {
     let disc = Frame::command_u(
         test_id("NJ7P"),
         test_id("N7LEM"),
-        protocol::ax25::frame::UnnumberedKind::Disc,
-        protocol::ax25::Poll::Poll,
+        urf_protocol::ax25::UnnumberedKind::Disc,
+        urf_protocol::ax25::Poll::Poll,
     );
     handle.route_frame(VHF, &disc.encode());
 
@@ -1068,8 +1068,8 @@ fn a_disc_without_p_for_a_link_that_does_not_exist_gets_dm_without_f() {
     let disc = Frame::command_u(
         test_id("NJ7P"),
         test_id("N7LEM"),
-        protocol::ax25::frame::UnnumberedKind::Disc,
-        protocol::ax25::Poll::NoPoll,
+        urf_protocol::ax25::UnnumberedKind::Disc,
+        urf_protocol::ax25::Poll::NoPoll,
     );
     handle.route_frame(VHF, &disc.encode());
 
@@ -1095,8 +1095,8 @@ fn a_call_nobody_serves_is_refused_with_f_copied_from_p() {
     let sabm = Frame::command_u(
         test_id("NJ7P"),
         test_id("N7LEM"),
-        protocol::ax25::frame::UnnumberedKind::Sabm,
-        protocol::ax25::Poll::NoPoll,
+        urf_protocol::ax25::UnnumberedKind::Sabm,
+        urf_protocol::ax25::Poll::NoPoll,
     );
     handle.route_frame(VHF, &sabm.encode());
 
@@ -1129,8 +1129,8 @@ fn a_ui_frame_belongs_to_no_link() {
     let sabm = Frame::command_u(
         test_id("NJ7P"),
         test_id("N7LEM"),
-        protocol::ax25::frame::UnnumberedKind::Sabm,
-        protocol::ax25::Poll::Poll,
+        urf_protocol::ax25::UnnumberedKind::Sabm,
+        urf_protocol::ax25::Poll::Poll,
     );
     handle.route_frame(VHF, &sabm.encode());
     let frame_rx = match mgmt_rx.try_recv().expect("a NewLink for the call") {
@@ -1144,8 +1144,8 @@ fn a_ui_frame_belongs_to_no_link() {
     let ui = Frame::command_u(
         test_id("NJ7P"),
         test_id("N7LEM"),
-        protocol::ax25::frame::UnnumberedKind::Ui,
-        protocol::ax25::Poll::NoPoll,
+        urf_protocol::ax25::UnnumberedKind::Ui,
+        urf_protocol::ax25::Poll::NoPoll,
     );
     handle.route_frame(VHF, &ui.encode());
     assert!(frame_rx.try_recv().is_err(), "a UI frame is not the link's");
@@ -1159,8 +1159,8 @@ fn a_ui_frame_belongs_to_no_link() {
     let ui = Frame::command_u(
         test_id("NJ7P"),
         test_id("W1AW"),
-        protocol::ax25::frame::UnnumberedKind::Ui,
-        protocol::ax25::Poll::Poll,
+        urf_protocol::ax25::UnnumberedKind::Ui,
+        urf_protocol::ax25::Poll::Poll,
     );
     handle.route_frame(VHF, &ui.encode());
     assert_eq!(handle.link_count(), 1, "a UI frame builds no link");
@@ -1259,8 +1259,8 @@ fn a_call_to_an_alias_is_keyed_and_offered_as_the_alias() {
     let sabm = Frame::command_u(
         test_id("RELAY"),
         test_id("N7LEM"),
-        protocol::ax25::frame::UnnumberedKind::Sabm,
-        protocol::ax25::Poll::Poll,
+        urf_protocol::ax25::UnnumberedKind::Sabm,
+        urf_protocol::ax25::Poll::Poll,
     );
     handle.route_frame(VHF, &sabm.encode());
 
@@ -1339,8 +1339,8 @@ fn two_ports_sharing_a_callsign_each_answer_to_it_and_a_call_arrives_on_the_port
     let sabm = Frame::command_u(
         test_id("NJ7P"),
         test_id("N7LEM"),
-        protocol::ax25::frame::UnnumberedKind::Sabm,
-        protocol::ax25::Poll::Poll,
+        urf_protocol::ax25::UnnumberedKind::Sabm,
+        urf_protocol::ax25::Poll::Poll,
     );
     handle.route_frame(two, &sabm.encode());
     match mgmt_rx.try_recv().expect("a NewLink") {
@@ -1378,8 +1378,8 @@ fn a_link_to_the_node_is_the_network_layers_from_a_neighbor_and_greeted_from_any
         let sabm = Frame::command_u(
             test_id("NJ7P"),
             test_id(caller),
-            protocol::ax25::frame::UnnumberedKind::Sabm,
-            protocol::ax25::Poll::Poll,
+            urf_protocol::ax25::UnnumberedKind::Sabm,
+            urf_protocol::ax25::Poll::Poll,
         );
         handle.route_frame(VHF, &sabm.encode());
         match mgmt_rx.try_recv().expect("a NewLink") {
@@ -1407,8 +1407,8 @@ fn the_answers_to_a_call_placed_for_an_operator_reach_its_link() {
     let sabm = Frame::command_u(
         test_id("KZ2X"),
         test_id("W1AW"),
-        protocol::ax25::frame::UnnumberedKind::Sabm,
-        protocol::ax25::Poll::Poll,
+        urf_protocol::ax25::UnnumberedKind::Sabm,
+        urf_protocol::ax25::Poll::Poll,
     );
     handle.route_frame(VHF, &sabm.encode());
     assert!(mgmt_rx.try_recv().is_err(), "no link is built for it");
@@ -1430,8 +1430,8 @@ fn the_answers_to_a_call_placed_for_an_operator_reach_its_link() {
     let ua = Frame::response_u(
         test_id("KZ2X"),
         test_id("W1AW"),
-        protocol::ax25::frame::UnnumberedKind::Ua,
-        protocol::ax25::frame::Final::Final,
+        urf_protocol::ax25::UnnumberedKind::Ua,
+        urf_protocol::ax25::Final::Final,
     );
     handle.route_frame(VHF, &ua.encode());
     assert_eq!(
@@ -1524,8 +1524,8 @@ fn route_frame_ax25_digipeat_self_test_no_retransmit() {
     let frame = Frame::command_u(
         test_id("NJ7P"),
         test_id("NJ7P"),
-        protocol::ax25::frame::UnnumberedKind::Sabm,
-        protocol::ax25::Poll::Poll,
+        urf_protocol::ax25::UnnumberedKind::Sabm,
+        urf_protocol::ax25::Poll::Poll,
     )
     .with_digipeaters(&[test_id("RELAY")]);
     let raw = frame.encode();
@@ -1553,8 +1553,8 @@ fn route_frame_ax25_consecutive_hops_no_intermediate_transmit() {
     let frame = Frame::command_u(
         test_id("VK3XX"),
         test_id("N7LEM"),
-        protocol::ax25::frame::UnnumberedKind::Ui,
-        protocol::ax25::Poll::NoPoll,
+        urf_protocol::ax25::UnnumberedKind::Ui,
+        urf_protocol::ax25::Poll::NoPoll,
     )
     .with_digipeaters(&[test_id("RELAY"), test_id("WIDE"), test_id("OTHER")]);
     let raw = frame.encode();
@@ -1586,8 +1586,8 @@ fn route_frame_ax25_existing_link_routes_frame() {
     let frame = Frame::command_u(
         test_id("NJ7P"),
         test_id("N7LEM"),
-        protocol::ax25::frame::UnnumberedKind::Sabm,
-        protocol::ax25::Poll::Poll,
+        urf_protocol::ax25::UnnumberedKind::Sabm,
+        urf_protocol::ax25::Poll::Poll,
     );
     let raw = frame.encode();
     handle.route_frame(VHF, &raw);
@@ -1835,8 +1835,8 @@ fn route_frame_unknown_port_no_panic() {
     let sabm = Frame::command_u(
         test_id("NJ7P"),
         test_id("N7LEM"),
-        protocol::ax25::frame::UnnumberedKind::Sabm,
-        protocol::ax25::Poll::Poll,
+        urf_protocol::ax25::UnnumberedKind::Sabm,
+        urf_protocol::ax25::Poll::Poll,
     );
     handle.route_frame(UHF, &sabm.encode());
     assert!(handle.has_no_links());
@@ -1901,7 +1901,7 @@ fn check_one_hop(
     dst_name: &str,
     digi_name: &str,
 ) {
-    use protocol::ax25::frame::UnnumberedKind;
+    use urf_protocol::ax25::UnnumberedKind;
 
     let dst = test_id(dst_name);
     let digi = test_id(digi_name);
@@ -1911,7 +1911,7 @@ fn check_one_hop(
         dst,
         test_id("N7LEM"),
         UnnumberedKind::Ui,
-        protocol::ax25::Poll::NoPoll,
+        urf_protocol::ax25::Poll::NoPoll,
     )
     .with_digipeaters(&[digi]);
     let raw = frame.encode();
@@ -1970,8 +1970,8 @@ fn routing_cross_port_retransmit() {
     let frame = Frame::command_u(
         test_id("OTHER"),
         test_id("N7LEM"),
-        protocol::ax25::frame::UnnumberedKind::Ui,
-        protocol::ax25::Poll::NoPoll,
+        urf_protocol::ax25::UnnumberedKind::Ui,
+        urf_protocol::ax25::Poll::NoPoll,
     )
     .with_digipeaters(&[test_id("VK3XX")]);
 
@@ -1994,8 +1994,8 @@ fn a_frame_repeated_through_hops_on_two_ports_leaves_by_the_last_hops_port() {
     let frame = Frame::command_u(
         test_id("OTHER"),
         test_id("N7LEM"),
-        protocol::ax25::frame::UnnumberedKind::Ui,
-        protocol::ax25::Poll::NoPoll,
+        urf_protocol::ax25::UnnumberedKind::Ui,
+        urf_protocol::ax25::Poll::NoPoll,
     )
     .with_digipeaters(&[test_id("NJ7P"), test_id("VK3XX")]);
     let raw = frame.encode();
@@ -2015,15 +2015,15 @@ fn a_frame_repeated_through_hops_on_two_ports_leaves_by_the_last_hops_port() {
 #[test]
 fn a_port_repeats_only_the_frames_its_digipeat_setting_allows() {
     use crate::config::Digipeat;
-    use protocol::ax25::frame::UnnumberedKind::{Sabm, Ui};
+    use urf_protocol::ax25::UnnumberedKind::{Sabm, Ui};
 
     let via_relay = |kind, poll| {
         Frame::command_u(test_id("VK3XX"), test_id("N7LEM"), kind, poll)
             .with_digipeaters(&[test_id("RELAY")])
             .encode()
     };
-    let ui = via_relay(Ui, protocol::ax25::Poll::NoPoll);
-    let sabm = via_relay(Sabm, protocol::ax25::Poll::Poll);
+    let ui = via_relay(Ui, urf_protocol::ax25::Poll::NoPoll);
+    let sabm = via_relay(Sabm, urf_protocol::ax25::Poll::Poll);
     for (digipeat, kind, raw, repeated) in [
         (Digipeat::Off, "UI", &ui, false),
         (Digipeat::UiOnly, "UI", &ui, true),
@@ -2099,7 +2099,7 @@ fn user_sabm(via: &[&str]) -> Frame {
         test_id("VE7APU"),
         test_id("W1AW"),
         UnnumberedKind::Sabm,
-        protocol::ax25::Poll::Poll,
+        urf_protocol::ax25::Poll::Poll,
     )
     .with_digipeaters(&test_ids(via))
 }
@@ -2233,7 +2233,7 @@ fn a_ui_frame_to_an_address_is_neither_repeated_nor_a_link() {
         test_id("VE7APU"),
         test_id("W1AW"),
         &test_ids(&["NJ7P", "201478"]),
-        protocol::ax25::Pid::NoLayer3,
+        urf_protocol::ax25::Pid::NoLayer3,
         b"hi",
     );
     handle.route_frame(VHF, &ui.encode());
@@ -2256,7 +2256,7 @@ fn the_users_later_frames_reach_its_link() {
         test_id("VE7APU"),
         test_id("W1AW"),
         UnnumberedKind::Disc,
-        protocol::ax25::Poll::Poll,
+        urf_protocol::ax25::Poll::Poll,
     )
     .with_digipeaters(&test_ids(&["NJ7P", "201478"]));
     handle.route_frame(VHF, &disc.encode());
@@ -2339,7 +2339,7 @@ fn aprs_ui(via: &str, info: &[u8]) -> Bytes {
         test_id("APRS"),
         test_id("N7LEM"),
         &[],
-        protocol::ax25::Pid::NoLayer3,
+        urf_protocol::ax25::Pid::NoLayer3,
         info,
     );
     frame.along(&n_n_hops(via));
@@ -2432,7 +2432,7 @@ fn only_a_ui_frame_on_a_port_repeating_ui_frames_passes_an_n_n_alias() {
         test_id("APRS"),
         test_id("N7LEM"),
         UnnumberedKind::Sabm,
-        protocol::ax25::Poll::Poll,
+        urf_protocol::ax25::Poll::Poll,
     )
     .with_digipeaters(&[test_id("WIDE2-2")])
     .encode();
@@ -2596,7 +2596,7 @@ fn a_ui_frame_passed_by_an_n_n_alias_is_heard_by_the_path_it_came_with() {
             src: test_id("N7LEM"),
             dst: test_id("APRS"),
             via: test_ids(&["W1AW", "WIDE2-1"]),
-            pid: protocol::ax25::Pid::NoLayer3,
+            pid: urf_protocol::ax25::Pid::NoLayer3,
         }
     );
     assert_eq!(
@@ -2717,7 +2717,7 @@ fn n_n_frame(via: &str, ui: bool, info: &[u8]) -> Bytes {
         test_id("APRS"),
         test_id("N7LEM"),
         UnnumberedKind::Sabm,
-        protocol::ax25::Poll::Poll,
+        urf_protocol::ax25::Poll::Poll,
     );
     frame.along(&n_n_hops(via));
     frame.encode()

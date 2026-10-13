@@ -18,9 +18,9 @@ use winnow::error::{EmptyError, ParserError};
 use winnow::prelude::*;
 use winnow::{binary, token};
 
-use super::Modulus;
 use super::state::{Compression, NegotiatedParams, RejectMode, WindowSize};
 use crate::wire::Input;
+use urf_protocol::ax25::Modulus;
 
 // Wire format constants.
 const FORMAT_IDENTIFIER: u8 = 0x82; // ISO 8885

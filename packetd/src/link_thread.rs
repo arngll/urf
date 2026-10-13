@@ -11,14 +11,15 @@ use std::time::{Duration, Instant};
 use tracing::{debug, info, trace, warn};
 
 use bytes::Bytes;
+use protocol::ax25::Addressed;
 use protocol::ax25::compress::{self, CompressSession, DecompressResult};
 use protocol::ax25::link::{Event, Link};
 use protocol::ax25::segment::{self, ReassembleResult, SegmentSession};
 use protocol::ax25::state::{
     Disconnected, Effects, ErrorCode, Fatal, Indication, LinkContext, RoundTrip, TimerId,
 };
-use protocol::ax25::{Addressed, Modulus, Pid};
 use protocol::timers::TimerChange;
+use urf_protocol::ax25::{Modulus, Pid};
 
 use crate::deadlines::Deadlines;
 use crate::session;

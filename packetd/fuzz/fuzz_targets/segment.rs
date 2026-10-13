@@ -4,8 +4,8 @@
 
 use bytes::Bytes;
 use libfuzzer_sys::fuzz_target;
-use protocol::ax25::frame::Pid;
 use protocol::ax25::segment::SegmentSession;
+use urf_protocol::ax25::Pid;
 
 fuzz_target!(|data: &[u8]| {
     let mut session = SegmentSession::new();

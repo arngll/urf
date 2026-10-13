@@ -33,7 +33,8 @@ use bytes::Bytes;
 
 use super::facility::Facilities;
 use super::packet::{Cause, Lci, Packet, PacketBody};
-use crate::seq::{Mod8, Seq, Unacknowledged};
+use crate::seq::{Mod8, Unacknowledged};
+use urf_protocol::seq::Seq;
 
 /// Modulo-8 sequence numbers.
 const MODULUS: u8 = 8;

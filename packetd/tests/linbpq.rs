@@ -264,7 +264,7 @@ packetd:
     let u = unnumbered(&seen);
     let xids = u
         .iter()
-        .filter(|&&(kind, command)| kind == protocol::ax25::UnnumberedKind::Xid && command)
+        .filter(|&&(kind, command)| kind == urf_protocol::ax25::UnnumberedKind::Xid && command)
         .count();
     assert!(
         xids > 0 && xids <= 2,
@@ -272,7 +272,7 @@ packetd:
     );
     assert!(
         u.iter()
-            .any(|(kind, _)| *kind == protocol::ax25::UnnumberedKind::Sabm),
+            .any(|(kind, _)| *kind == urf_protocol::ax25::UnnumberedKind::Sabm),
         "and the SABM that follows is what makes the link: {u:?}"
     );
 }
@@ -325,19 +325,19 @@ fn linbpq_frmrs_our_xid_and_takes_the_one_in_its_own_order() {
     assert_eq!(
         u.iter().take(6).copied().collect::<std::vec::Vec<_>>(),
         std::vec![
-            (protocol::ax25::UnnumberedKind::Xid, true),
-            (protocol::ax25::UnnumberedKind::Frmr, false),
-            (protocol::ax25::UnnumberedKind::Xid, true),
-            (protocol::ax25::UnnumberedKind::Xid, false),
-            (protocol::ax25::UnnumberedKind::Sabm, true),
-            (protocol::ax25::UnnumberedKind::Ua, false),
+            (urf_protocol::ax25::UnnumberedKind::Xid, true),
+            (urf_protocol::ax25::UnnumberedKind::Frmr, false),
+            (urf_protocol::ax25::UnnumberedKind::Xid, true),
+            (urf_protocol::ax25::UnnumberedKind::Xid, false),
+            (urf_protocol::ax25::UnnumberedKind::Sabm, true),
+            (urf_protocol::ax25::UnnumberedKind::Ua, false),
         ],
         "XID, FRMR, XID, XID, SABM, UA is what LinBPQ gives: {u:?}\npacketd:\n{}",
         tail(&pair.dir.join("packetd.log"))
     );
     assert!(
         !u.iter()
-            .any(|(kind, _)| *kind == protocol::ax25::UnnumberedKind::Sabme),
+            .any(|(kind, _)| *kind == urf_protocol::ax25::UnnumberedKind::Sabme),
         "no SABME went out for LinBPQ to refuse: {u:?}"
     );
 }
@@ -482,14 +482,14 @@ fn bulk_to_linbpq_fills_the_window_over_and_over() {
             air.push(frame);
         }
     });
-    let read = support::parsed(&air, protocol::ax25::Modulus::Mod8);
+    let read = support::parsed(&air, urf_protocol::ax25::Modulus::Mod8);
     let i_frames = read
         .iter()
-        .filter(|f| matches!(f.control(), protocol::ax25::ControlField::I { .. }))
+        .filter(|f| matches!(f.control(), urf_protocol::ax25::ControlField::I { .. }))
         .count();
     let acks = read
         .iter()
-        .filter(|f| matches!(f.control(), protocol::ax25::ControlField::S { .. }))
+        .filter(|f| matches!(f.control(), urf_protocol::ax25::ControlField::S { .. }))
         .count();
     const WINDOW: usize = 7;
     assert!(

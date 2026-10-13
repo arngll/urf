@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use crate::ax25::frame::Modulus;
+use urf_protocol::ax25::Modulus;
 
 impl<M: Modulo, T> Unacknowledged<M, T> {
     /// Start counting from `seq`, for a test that wants the wrap.
@@ -34,16 +34,16 @@ fn seq8(value: u8) -> Seq<Mod8> {
 fn a_number_wraps_at_its_modulus() {
     assert_eq!(seq8(7).next(), seq8(0));
     assert_eq!(seq8(6).advance(3), seq8(1));
-    assert_eq!(Seq::wire(255).next(), Seq::wire(0));
+    assert_eq!(crate::seq::wire(255).next(), crate::seq::wire(0));
     assert_eq!(Seq::<Mod8>::at(8), None);
-    assert_eq!(Seq::<Mod256>::at(255), Some(Seq::wire(255)));
+    assert_eq!(Seq::<Mod256>::at(255), Some(crate::seq::wire(255)));
 }
 
 #[test]
 fn distance_counts_forward_from_the_other_number() {
     assert_eq!(seq8(1).distance_from(seq8(6)), 3);
     assert_eq!(seq8(6).distance_from(seq8(1)), 5);
-    assert_eq!(Seq::wire(2).distance_from(Seq::wire(250)), 8);
+    assert_eq!(crate::seq::wire(2).distance_from(crate::seq::wire(250)), 8);
 }
 
 #[test]
@@ -145,8 +145,8 @@ fn advancing<M: Modulo>(modulus: M) {
     for seq in every(modulus) {
         for n in 0..=u8::MAX {
             assert_eq!(
-                u16::from(seq.advance(n).value),
-                (u16::from(seq.value) + u16::from(n)) % modulus.count(),
+                u16::from(seq.advance(n).value()),
+                (u16::from(seq.value()) + u16::from(n)) % modulus.count(),
                 "{seq:?} + {n}"
             );
         }
@@ -172,11 +172,11 @@ fn in_window<M: Modulo>(modulus: M) {
         let mut reached = vec![false; usize::from(modulus.count())];
         let mut vs = va;
         loop {
-            reached[usize::from(vs.value)] = true;
+            reached[usize::from(vs.value())] = true;
             for n in every(modulus) {
                 assert_eq!(
                     n.in_window(va, vs),
-                    reached[usize::from(n.value)],
+                    reached[usize::from(n.value())],
                     "{n:?} in [{va:?}, {vs:?}]"
                 );
             }

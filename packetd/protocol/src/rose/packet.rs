@@ -18,8 +18,9 @@ use winnow::error::ParserError;
 use winnow::prelude::*;
 use winnow::{binary, token};
 
-use crate::seq::{Mod8, Seq};
+use crate::seq::Mod8;
 use crate::wire::{self, Input};
+use urf_protocol::seq::Seq;
 
 // Wire constants (from Linux kernel include/net/rose.h).
 const ADDR_LEN: usize = 5;
@@ -93,11 +94,8 @@ struct SupervisoryByte {
 }
 
 /// A three-bit field is a number modulo 8.
-const fn three_bits(value: u8) -> Seq<Mod8> {
-    Seq {
-        value,
-        modulus: Mod8,
-    }
+fn three_bits(value: u8) -> Seq<Mod8> {
+    Seq::wrapping(value, Mod8)
 }
 
 /// 12-bit Logical Channel Identifier.

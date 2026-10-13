@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use protocol::ax25::Pid;
-use protocol::ax25::frame::UnnumberedKind;
+use urf_protocol::ax25::Pid;
+use urf_protocol::ax25::UnnumberedKind;
 
 fn id(call: &str) -> station::Id {
     station::Id::try_from(call).unwrap()

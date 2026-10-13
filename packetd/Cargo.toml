@@ -10,6 +10,7 @@ description = "urf packet radio protocol daemon"
 thiserror.workspace = true
 hex = "0.4"
 protocol = { path = "protocol" }
+urf-protocol.workspace = true
 packet-api = { workspace = true }
 modem-api = { workspace = true }
 async-stream = "0.3"

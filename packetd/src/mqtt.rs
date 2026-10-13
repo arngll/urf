@@ -19,12 +19,13 @@ use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use protocol::ax25::frame::{ControlField, Final, Poll, PollFinal};
-use protocol::ax25::{Addressed, Frame, Modulus};
+use protocol::ax25::{Addressed, Frame};
 use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
 use serde::Serialize;
 use tracing::{debug, info, warn};
 use urf::types::station;
+use urf_protocol::ax25::Modulus;
+use urf_protocol::ax25::{ControlField, Final, Poll, PollFinal};
 
 use crate::config::MqttConfig;
 use crate::listener::Ports;

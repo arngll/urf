@@ -27,8 +27,5 @@ mod paired;
 #[cfg(test)]
 mod property_tests;
 
-pub use frame::{
-    Addressed, CommandResponse, ControlField, Error, Final, Frame, Modulus, Path, Pid, Poll,
-    PollFinal, Seq, SupervisoryKind, UnnumberedKind,
-};
+pub use frame::{Addressed, CommandResponse, Error, Frame, Path};
 pub use state::Version;

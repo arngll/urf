@@ -365,8 +365,8 @@ fn a_frame_is_shown_at_its_links_modulus() {
         &Frame::command_u(
             station::Id::try_from("W1AW").expect("a callsign"),
             station::Id::try_from("N7LEM").expect("a callsign"),
-            protocol::ax25::UnnumberedKind::Sabm,
-            protocol::ax25::Poll::Poll,
+            urf_protocol::ax25::UnnumberedKind::Sabm,
+            urf_protocol::ax25::Poll::Poll,
         )
         .encode(),
     )

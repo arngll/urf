@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-use protocol::ax25::{self, ControlField, UnnumberedKind};
+use protocol::ax25;
 use urf::types::station;
+use urf_protocol::ax25::{ControlField, UnnumberedKind};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Frame {
@@ -16,9 +17,9 @@ pub(crate) struct Frame {
 impl Frame {
     pub(crate) fn heard(heard: &packet_api::MonitoredFrame) -> Result<Self, ax25::Error> {
         let modulus = match packet_api::Modulus::try_from(heard.modulus) {
-            Ok(packet_api::Modulus::Mod128) => ax25::Modulus::Mod128,
+            Ok(packet_api::Modulus::Mod128) => urf_protocol::ax25::Modulus::Mod128,
             Ok(packet_api::Modulus::Mod8 | packet_api::Modulus::Unspecified) | Err(_) => {
-                ax25::Modulus::Mod8
+                urf_protocol::ax25::Modulus::Mod8
             }
         };
         let frame = ax25::Frame::parse_with_modulus(&heard.frame, modulus)?;
@@ -27,7 +28,7 @@ impl Frame {
             dst: *frame.dst_id(),
             via: frame.path().hops().collect(),
             control: frame.control(),
-            pid: frame.pid().map(ax25::Pid::to_byte),
+            pid: frame.pid().map(urf_protocol::ax25::Pid::to_byte),
             info: frame.info().to_vec(),
         })
     }
@@ -43,7 +44,7 @@ impl Frame {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use protocol::ax25::{Pid, Poll, Seq};
+    use urf_protocol::ax25::{Pid, Poll, Seq};
 
     pub(crate) fn id(s: &str) -> station::Id {
         station::Id::try_from(s).unwrap()
@@ -68,11 +69,11 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn i(src: &str, dst: &str, ns: u8, nr: u8, info: &[u8]) -> Vec<u8> {
-        i_under(ax25::Modulus::Mod8, src, dst, ns, nr, info)
+        i_under(urf_protocol::ax25::Modulus::Mod8, src, dst, ns, nr, info)
     }
 
     pub(crate) fn i_under(
-        modulus: ax25::Modulus,
+        modulus: urf_protocol::ax25::Modulus,
         src: &str,
         dst: &str,
         ns: u8,
@@ -113,16 +114,17 @@ pub(crate) mod tests {
 
     #[test]
     fn a_frame_is_read_under_the_modulus_the_engine_says_and_under_8_where_it_does_not_say() {
-        let raw = i_under(ax25::Modulus::Mod128, "KZ2X", "W1AW", 100, 5, b"good morning");
+        let raw =
+            i_under(urf_protocol::ax25::Modulus::Mod128, "KZ2X", "W1AW", 100, 5, b"good morning");
         let frame = Frame::heard(&monitored(raw.clone(), packet_api::Modulus::Mod128)).unwrap();
-        let seq = |n| Seq::new(n, ax25::Modulus::Mod128).unwrap();
+        let seq = |n| Seq::new(n, urf_protocol::ax25::Modulus::Mod128).unwrap();
         assert_eq!(frame.control, ControlField::I { ns: seq(100), nr: seq(5), poll: Poll::NoPoll });
         assert_eq!((frame.pid, frame.info.as_slice()), (Some(0xF0), &b"good morning"[..]));
 
         let raw = i("KZ2X", "W1AW", 2, 5, b"good morning");
         for modulus in [packet_api::Modulus::Mod8, packet_api::Modulus::Unspecified] {
             let frame = Frame::heard(&monitored(raw.clone(), modulus)).unwrap();
-            let seq = |n| Seq::new(n, ax25::Modulus::Mod8).unwrap();
+            let seq = |n| Seq::new(n, urf_protocol::ax25::Modulus::Mod8).unwrap();
             assert_eq!(
                 frame.control,
                 ControlField::I { ns: seq(2), nr: seq(5), poll: Poll::NoPoll }

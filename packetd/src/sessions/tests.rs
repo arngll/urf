@@ -23,10 +23,10 @@ async fn served(service: Service) -> String {
     address
 }
 
-use protocol::ax25::frame::{
+use urf::types::arngll::HamAddr;
+use urf_protocol::ax25::{
     ControlField, Final, Modulus, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
 };
-use urf::types::arngll::HamAddr;
 
 use packet_api::packet_client::PacketClient;
 
@@ -1403,9 +1403,7 @@ async fn a_v22_caller_is_answered_and_its_frames_reach_the_application() {
         answer.control(),
         ControlField::U {
             kind: UnnumberedKind::Ua,
-            poll_final: protocol::ax25::frame::PollFinal::Final(
-                protocol::ax25::frame::Final::Final
-            ),
+            poll_final: urf_protocol::ax25::PollFinal::Final(urf_protocol::ax25::Final::Final),
         },
         "a SABME is answered UA, not refused"
     );
@@ -1695,7 +1693,7 @@ async fn a_placed_call_has_its_i_frames_cut_to_the_paclen_its_endpoint_names() {
                     id("NJ7P"),
                     id("N7LEM"),
                     UnnumberedKind::Ua,
-                    protocol::ax25::frame::Final::Final,
+                    urf_protocol::ax25::Final::Final,
                 )
                 .encode(),
             );
@@ -2674,7 +2672,7 @@ fn x121(digits: &str) -> packet_api::Address {
 }
 
 fn call_request_parties(frame: &protocol::ax25::Frame) -> Option<(station::Id, station::Id)> {
-    if frame.pid() != Some(protocol::ax25::Pid::X25Plp) {
+    if frame.pid() != Some(urf_protocol::ax25::Pid::X25Plp) {
         return None;
     }
     let packet = protocol::rose::packet::Packet::parse(frame.info()).ok()?;
@@ -3919,7 +3917,7 @@ async fn a_call_the_peer_refuses_fails_as_refused() {
                         id("NJ7P"),
                         id("W1AW"),
                         UnnumberedKind::Dm,
-                        protocol::ax25::frame::Final::Final,
+                        urf_protocol::ax25::Final::Final,
                     )
                     .encode(),
                 );
@@ -3982,7 +3980,7 @@ async fn a_client_that_says_disconnect_hears_close() {
             id("NJ7P"),
             id("N7LEM"),
             UnnumberedKind::Ua,
-            protocol::ax25::frame::Final::Final,
+            urf_protocol::ax25::Final::Final,
         )
         .encode(),
     );

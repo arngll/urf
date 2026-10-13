@@ -10,14 +10,13 @@ use std::time::Duration;
 use crate::session::UP_CAPACITY;
 use bytes::Bytes;
 use protocol::ax25::Frame;
-use protocol::ax25::frame::UnnumberedKind;
+use protocol::ax25::Version;
 use protocol::ax25::state::{Mod8Window, NegotiatedParams, Timers};
-use protocol::ax25::{
-    ControlField, Final, Modulus, Poll, PollFinal, Seq, SupervisoryKind, Version,
-};
 use protocol::timers::TimerChange;
 use urf::types::arngll::HamAddr;
 use urf::types::station;
+use urf_protocol::ax25::UnnumberedKind;
+use urf_protocol::ax25::{ControlField, Final, Modulus, Poll, PollFinal, Seq, SupervisoryKind};
 
 use super::*;
 use crate::port;
@@ -366,8 +365,8 @@ fn link_thread_timer_fires() {
     assert!(
         matches!(
             response.control(),
-            protocol::ax25::frame::ControlField::S {
-                kind: protocol::ax25::frame::SupervisoryKind::Rr,
+            urf_protocol::ax25::ControlField::S {
+                kind: urf_protocol::ax25::SupervisoryKind::Rr,
                 ..
             }
         ),
@@ -393,7 +392,7 @@ fn link_thread_graceful_shutdown_sends_disc() {
     assert!(
         matches!(
             response.control(),
-            protocol::ax25::frame::ControlField::U {
+            urf_protocol::ax25::ControlField::U {
                 kind: UnnumberedKind::Disc,
                 ..
             }
@@ -556,7 +555,7 @@ fn fire_expired_timers_only_fires_due() {
     assert!(
         matches!(
             response.control(),
-            protocol::ax25::frame::ControlField::S { .. }
+            urf_protocol::ax25::ControlField::S { .. }
         ),
         "expected supervisory frame from T1 expiry, got {:?}",
         response.control()
@@ -848,7 +847,7 @@ fn link_lifecycle_connect_disconnect() {
 // -----------------------------------------------------------------
 
 use crate::session::{self, Closed, Received, Reset};
-use protocol::ax25::Pid;
+use urf_protocol::ax25::Pid;
 
 /// A link with a session attached, not yet connected.
 fn test_link_thread_with_session() -> (
@@ -2316,11 +2315,9 @@ fn a_peer_asking_for_v22_on_a_v20_only_link_ends_it_and_the_session_hears() {
     let reply = sent(&port_rx, "a DM refusing the SABME");
     assert_eq!(
         reply.control(),
-        protocol::ax25::frame::ControlField::U {
+        urf_protocol::ax25::ControlField::U {
             kind: UnnumberedKind::Dm,
-            poll_final: protocol::ax25::frame::PollFinal::Final(
-                protocol::ax25::frame::Final::Final
-            ),
+            poll_final: urf_protocol::ax25::PollFinal::Final(urf_protocol::ax25::Final::Final),
         }
     );
     assert_eq!(
@@ -2742,10 +2739,7 @@ fn i_frame_info(port_rx: &crossbeam_channel::Receiver<Bytes>) -> Vec<u8> {
     let mut sent: Vec<u8> = Vec::new();
     while let Ok(raw) = port_rx.try_recv() {
         let frame = Frame::parse(&raw).expect("valid AX.25 frame");
-        if matches!(
-            frame.control(),
-            protocol::ax25::frame::ControlField::I { .. }
-        ) {
+        if matches!(frame.control(), urf_protocol::ax25::ControlField::I { .. }) {
             sent.extend_from_slice(frame.info().as_ref());
         }
     }
@@ -2813,7 +2807,7 @@ fn a_writer_that_outruns_the_link_is_made_to_wait() {
             test_id("N7LEM"),
             SupervisoryKind::Rr,
             Seq::new(4, Modulus::Mod8).unwrap(),
-            protocol::ax25::frame::Final::NotFinal,
+            urf_protocol::ax25::Final::NotFinal,
         ),
     );
     settle(&mut lt, &sent, 14);
@@ -2860,7 +2854,7 @@ fn a_users_link_is_answered_as_though_from_its_destination() {
         test_id("W1AW"),
         test_id("VE7APU"),
         UnnumberedKind::Ua,
-        protocol::ax25::Final::Final,
+        urf_protocol::ax25::Final::Final,
     );
     ua.along(&[(test_id("201478"), true), (test_id("NJ7P"), true)]);
     assert_eq!(

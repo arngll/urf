@@ -21,9 +21,10 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::super::frame::{Body, ControlField, Frame};
+use super::super::frame::{Body, Frame};
 use super::super::link::{Event, Link};
 use super::super::state::{Busy, LinkContext};
+use urf_protocol::ax25::ControlField;
 
 /// How many runs of this process have asked to record.
 static RUNS: AtomicUsize = AtomicUsize::new(0);

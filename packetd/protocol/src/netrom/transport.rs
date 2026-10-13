@@ -52,9 +52,10 @@ use bytes::Bytes;
 
 use super::header::{CircuitT1, ConnectAckInfo, ConnectRequestInfo, Opcode, TransportHeader};
 use crate::ax25::timer::JacobsonKarels;
-use crate::seq::{Mod256, ReceiveWindow, Seq, Unacknowledged};
+use crate::seq::{Mod256, ReceiveWindow, Unacknowledged};
 use crate::timers::TimerChange;
 use urf::types::station;
+use urf_protocol::seq::Seq;
 
 // ---------------------------------------------------------------------------
 // Names and parameters
@@ -949,7 +950,7 @@ impl Circuit {
         choke: bool,
     ) {
         let va = self.unacked.va();
-        let Ok(count) = self.unacked.acknowledge(Seq::wire(nr)) else {
+        let Ok(count) = self.unacked.acknowledge(crate::seq::wire(nr)) else {
             // Not an acknowledgment of anything we sent.
             return;
         };
@@ -997,7 +998,7 @@ impl Circuit {
         more_follows: bool,
         data: Bytes,
     ) {
-        let seq = Seq::wire(seq);
+        let seq = crate::seq::wire(seq);
         if !self.reseq.in_window(seq) {
             // Behind us: our acknowledgment was lost.
             self.send_ack(effects, remote, false);

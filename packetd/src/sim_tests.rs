@@ -24,10 +24,11 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use packetd::fault::{Impairments, draw};
-use protocol::ax25::{Addressed, Frame, Modulus, Pid};
+use protocol::ax25::{Addressed, Frame};
 use protocol::netrom::routing::Via;
 use urf::types::arngll::HamAddr;
 use urf::types::station;
+use urf_protocol::ax25::{Modulus, Pid};
 
 use crate::config::{NetromConfig, PortNetrom, StaticRoute};
 use crate::link_thread::{LinkThread, Woke};

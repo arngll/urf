@@ -13,8 +13,9 @@
 use std::collections::BTreeSet;
 
 use bytes::Bytes;
-use protocol::ax25::{Addressed, Modulus, Pid};
+use protocol::ax25::Addressed;
 use urf::types::station;
+use urf_protocol::ax25::{Modulus, Pid};
 
 use crate::listener::Ports;
 use crate::port;

@@ -20,7 +20,8 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use protocol::ax25::{CommandResponse, ControlField, Frame, Modulus, UnnumberedKind};
+use protocol::ax25::{CommandResponse, Frame};
+use urf_protocol::ax25::{ControlField, Modulus, UnnumberedKind};
 
 mod support;
 use support::{

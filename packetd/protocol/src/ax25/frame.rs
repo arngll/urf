@@ -26,6 +26,9 @@ use super::preempt::Preempt;
 use crate::station::{DecodeError, WireId};
 use crate::wire::{self, Input};
 use urf::types::station;
+use urf_protocol::ax25::{
+    ControlField, Final, Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
+};
 
 // ---------------------------------------------------------------------------
 // ControlDecodeError
@@ -39,222 +42,14 @@ pub enum ControlDecodeError {
     UnknownUFrame(u8),
 }
 
-// ---------------------------------------------------------------------------
-// Seq
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Modulus
-// ---------------------------------------------------------------------------
-
-/// The operational modulus of an AX.25 link.
-///
-/// Determines sequence number range and control field encoding:
-/// - `Mod8`: 3-bit sequence numbers (0–7), single-byte control field (v2.0).
-/// - `Mod128`: 7-bit sequence numbers (0–127), two-byte control field (v2.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Modulus {
-    /// Modulo-8 operation (AX.25 v2.0).
-    Mod8,
-    /// Modulo-128 operation (AX.25 v2.2).
-    Mod128,
-}
-
-impl Modulus {
-    /// The numeric modulus value: 8 or 128.
-    pub fn value(self) -> u8 {
-        match self {
-            Self::Mod8 => 8,
-            Self::Mod128 => 128,
+/// Build the P/F bit from a raw bool and command/response context.
+pub(crate) fn poll_final(set: bool, cr: CommandResponse) -> PollFinal {
+    match cr {
+        CommandResponse::Command | CommandResponse::OldVersion => {
+            PollFinal::Poll(if set { Poll::Poll } else { Poll::NoPoll })
         }
+        CommandResponse::Response => PollFinal::Final(Final::from_bit(set)),
     }
-
-    /// Maximum window size for this modulus: 7 or 127.
-    pub const fn max_window(self) -> u8 {
-        match self {
-            Self::Mod8 => 7,
-            Self::Mod128 => 127,
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Poll / Final
-// ---------------------------------------------------------------------------
-
-/// The P bit on a command frame: are we demanding a response?
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Poll {
-    /// P=1: demanding a response with F=1.
-    Poll,
-    /// P=0: no response demanded.
-    NoPoll,
-}
-
-impl Poll {
-    pub(crate) fn is_set(self) -> bool {
-        matches!(self, Self::Poll)
-    }
-}
-
-/// The F bit on a response frame: are we answering a demand?
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Final {
-    /// F=1: this is the response to a Poll.
-    Final,
-    /// F=0: unsolicited response.
-    NotFinal,
-}
-
-impl Final {
-    pub(crate) fn is_set(self) -> bool {
-        matches!(self, Self::Final)
-    }
-
-    /// Convert a raw P/F bit (e.g. from an incoming frame) to Final.
-    pub(crate) fn from_bit(set: bool) -> Self {
-        if set { Self::Final } else { Self::NotFinal }
-    }
-}
-
-/// The P/F bit, typed by command/response context.
-///
-/// Preserves the semantic distinction between Poll (command) and
-/// Final (response) that the raw bool erases.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PollFinal {
-    /// Command frame: P bit.
-    Poll(Poll),
-    /// Response frame: F bit.
-    Final(Final),
-}
-
-impl PollFinal {
-    /// True if the P or F bit is set.
-    pub fn is_set(self) -> bool {
-        match self {
-            Self::Poll(p) => p.is_set(),
-            Self::Final(f) => f.is_set(),
-        }
-    }
-
-    /// Build from a raw bool and command/response context.
-    pub(crate) fn from_bit(set: bool, cr: CommandResponse) -> Self {
-        match cr {
-            CommandResponse::Command | CommandResponse::OldVersion => {
-                Self::Poll(if set { Poll::Poll } else { Poll::NoPoll })
-            }
-            CommandResponse::Response => Self::Final(Final::from_bit(set)),
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Seq
-// ---------------------------------------------------------------------------
-
-/// An AX.25 sequence number, composed with its modulus.
-///
-/// The modulus determines the valid range and wrapping behavior:
-/// - Mod-8: values 0-7, used in single-byte control fields (v2.0).
-/// - Mod-128: values 0-127, used in two-byte control fields (v2.2).
-pub type Seq = crate::seq::Seq<Modulus>;
-
-impl crate::seq::Modulo for Modulus {
-    fn count(self) -> u16 {
-        u16::from(self.value())
-    }
-}
-
-// ---------------------------------------------------------------------------
-// SupervisoryKind
-// ---------------------------------------------------------------------------
-
-/// The supervisory-frame sub-type, encoded in bits 2–3 of S-frame control bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
-#[strum(serialize_all = "UPPERCASE")]
-#[repr(u8)]
-pub enum SupervisoryKind {
-    /// Receive Ready (SS = 00).
-    Rr,
-    /// Receive Not Ready (SS = 01).
-    Rnr,
-    /// Reject (SS = 10).
-    Rej,
-    /// Selective Reject (SS = 11).
-    Srej,
-}
-
-// ---------------------------------------------------------------------------
-// UnnumberedKind
-// ---------------------------------------------------------------------------
-
-/// The unnumbered-frame sub-type, encoded in the M-bits of U-frame control bytes.
-///
-/// The M-bits occupy positions 7–5 and 3–2 (5 bits total), with bit 4 being
-/// the P/F bit; each variant is its control byte with bit 4 clear.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::FromRepr)]
-#[strum(serialize_all = "UPPERCASE")]
-#[repr(u8)]
-pub enum UnnumberedKind {
-    /// Set Asynchronous Balanced Mode (SABM).
-    Sabm = 0x2F,
-    /// Set Asynchronous Balanced Mode Extended (SABME).
-    Sabme = 0x6F,
-    /// Disconnect (DISC).
-    Disc = 0x43,
-    /// Disconnected Mode (DM).
-    Dm = 0x0F,
-    /// Unnumbered Acknowledgment (UA).
-    Ua = 0x63,
-    /// Frame Reject (FRMR).
-    Frmr = 0x87,
-    /// Unnumbered Information (UI).
-    Ui = 0x03,
-    /// Exchange Identification (XID).
-    Xid = 0xAF,
-    /// Test (TEST).
-    Test = 0xE3,
-}
-
-// ---------------------------------------------------------------------------
-// ControlField
-// ---------------------------------------------------------------------------
-
-/// An AX.25 control field, parsed from one byte (mod-8) or two bytes (mod-128).
-///
-/// The three frame classes are:
-/// - `I` — Information frame (bit 0 = 0).
-/// - `S` — Supervisory frame (bit 0 = 1, bit 1 = 0).
-/// - `U` — Unnumbered frame (bits 0–1 = 11).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ControlField {
-    /// Information frame: has sequence numbers and a poll bit.
-    /// I-frames are always commands, so the P/F bit is always Poll.
-    I {
-        /// Send sequence number N(S).
-        ns: Seq,
-        /// Receive sequence number N(R).
-        nr: Seq,
-        /// Poll bit — I-frames are always commands.
-        poll: Poll,
-    },
-    /// Supervisory frame: flow control and acknowledgment.
-    S {
-        /// Sub-type (RR/RNR/REJ/SREJ), from bits 2–3.
-        kind: SupervisoryKind,
-        /// Receive sequence number N(R).
-        nr: Seq,
-        /// Poll/Final bit (bit 4), typed by command/response context.
-        poll_final: PollFinal,
-    },
-    /// Unnumbered frame: connection management and UI.
-    U {
-        /// Sub-type, from the 5 M-bits (bits 7–5 and 3–2).
-        kind: UnnumberedKind,
-        /// Poll/Final bit (bit 4), typed by command/response context.
-        poll_final: PollFinal,
-    },
 }
 
 /// A control field on the wire: one byte, or two for an I or S frame
@@ -353,213 +148,135 @@ pub(crate) struct SControlMod128B0 {
     __: u8, // bits 4-7: unused
 }
 
-impl ControlField {
-    /// Decode a single byte as a mod-8 control field.
-    pub(crate) fn decode_mod8(byte: u8, cr: CommandResponse) -> Result<Self, ControlDecodeError> {
-        if byte & 0x01 == 0 {
-            // I frame: bit 0 = 0.
-            let ctl = IControlMod8::from_bits(byte);
-            debug_assert_eq!(ctl.i_marker(), 0);
-            let ns = Seq {
-                value: ctl.ns(),
-                modulus: Modulus::Mod8,
-            };
-            let nr = Seq {
-                value: ctl.nr(),
-                modulus: Modulus::Mod8,
-            };
-            let poll = if ctl.poll() { Poll::Poll } else { Poll::NoPoll };
-            Ok(ControlField::I { ns, nr, poll })
-        } else if byte & 0x03 == 0x01 {
-            // S frame: bits 0-1 = 01.
-            let ctl = SControlMod8::from_bits(byte);
-            debug_assert_eq!(ctl.s_marker(), 1);
-            let kind = supervisory_from_ss(ctl.ss());
-            let nr = Seq {
-                value: ctl.nr(),
-                modulus: Modulus::Mod8,
-            };
-            Ok(ControlField::S {
-                kind,
-                nr,
-                poll_final: PollFinal::from_bit(ctl.poll_final(), cr),
-            })
-        } else {
-            // U frame: bits 0-1 = 11.  M-bits are scattered, use lookup.
-            let pf_bit = (byte >> 4) & 1 == 1;
-            let kind_byte = byte & U_TYPE_MASK;
-            let kind = UnnumberedKind::from_repr(kind_byte)
-                .ok_or(ControlDecodeError::UnknownUFrame(byte))?;
-            Ok(ControlField::U {
-                kind,
-                poll_final: PollFinal::from_bit(pf_bit, cr),
-            })
-        }
+/// Decode a single byte as a mod-8 control field.
+pub(crate) fn decode_control_mod8(
+    byte: u8,
+    cr: CommandResponse,
+) -> Result<ControlField, ControlDecodeError> {
+    if byte & 0x01 == 0 {
+        // I frame: bit 0 = 0.
+        let ctl = IControlMod8::from_bits(byte);
+        debug_assert_eq!(ctl.i_marker(), 0);
+        let ns = Seq::wrapping(ctl.ns(), Modulus::Mod8);
+        let nr = Seq::wrapping(ctl.nr(), Modulus::Mod8);
+        let poll = if ctl.poll() { Poll::Poll } else { Poll::NoPoll };
+        Ok(ControlField::I { ns, nr, poll })
+    } else if byte & 0x03 == 0x01 {
+        // S frame: bits 0-1 = 01.
+        let ctl = SControlMod8::from_bits(byte);
+        debug_assert_eq!(ctl.s_marker(), 1);
+        let kind = supervisory_from_ss(ctl.ss());
+        let nr = Seq::wrapping(ctl.nr(), Modulus::Mod8);
+        Ok(ControlField::S {
+            kind,
+            nr,
+            poll_final: poll_final(ctl.poll_final(), cr),
+        })
+    } else {
+        // U frame: bits 0-1 = 11.  M-bits are scattered, use lookup.
+        let pf_bit = (byte >> 4) & 1 == 1;
+        let kind_byte = byte & U_TYPE_MASK;
+        let kind =
+            UnnumberedKind::from_repr(kind_byte).ok_or(ControlDecodeError::UnknownUFrame(byte))?;
+        Ok(ControlField::U {
+            kind,
+            poll_final: poll_final(pf_bit, cr),
+        })
     }
+}
 
-    /// The bytes on the wire: two for an I or S frame at modulo 128,
-    /// whose sequence numbers are seven bits wide, and one otherwise.
-    /// A U frame has no sequence numbers and is one byte at either
-    /// modulus.
-    pub fn encode(&self) -> ControlBytes {
-        match self {
-            ControlField::I { ns, nr, poll } => match ns.modulus() {
-                Modulus::Mod8 => ControlBytes::One(
-                    IControlMod8::new()
-                        .with_ns(ns.value)
-                        .with_poll(poll.is_set())
-                        .with_nr(nr.value)
-                        .into_bits(),
-                ),
-                Modulus::Mod128 => ControlBytes::Two([
-                    IControlMod128B0::new().with_ns(ns.value).into_bits(),
-                    ControlMod128B1::new()
-                        .with_poll_final(poll.is_set())
-                        .with_nr(nr.value)
-                        .into_bits(),
-                ]),
-            },
-            ControlField::S {
-                kind,
-                nr,
-                poll_final,
-            } => match nr.modulus() {
-                Modulus::Mod8 => ControlBytes::One(
-                    SControlMod8::new()
-                        .with_s_marker(1)
-                        .with_ss(*kind as u8)
-                        .with_poll_final(poll_final.is_set())
-                        .with_nr(nr.value)
-                        .into_bits(),
-                ),
-                Modulus::Mod128 => ControlBytes::Two([
-                    SControlMod128B0::new()
-                        .with_s_marker(1)
-                        .with_ss(*kind as u8)
-                        .into_bits(),
-                    ControlMod128B1::new()
-                        .with_poll_final(poll_final.is_set())
-                        .with_nr(nr.value)
-                        .into_bits(),
-                ]),
-            },
-            ControlField::U { kind, poll_final } => {
-                let base = *kind as u8;
-                ControlBytes::One(if poll_final.is_set() {
-                    base | 0x10
-                } else {
-                    base
-                })
-            }
-        }
-    }
-
-    /// Decode two bytes as a mod-128 control field.
-    ///
-    /// U-frames are always 1 byte — use `decode_mod8` for those.
-    pub(crate) fn decode_mod128(
-        bytes: [u8; 2],
-        cr: CommandResponse,
-    ) -> Result<Self, ControlDecodeError> {
-        if bytes[0] & 0x01 == 0 {
-            // I frame.
-            let b0 = IControlMod128B0::from_bits(bytes[0]);
-            debug_assert_eq!(b0.i_marker(), 0);
-            let b1 = ControlMod128B1::from_bits(bytes[1]);
-            let ns = Seq {
-                value: b0.ns(),
-                modulus: Modulus::Mod128,
-            };
-            let nr = Seq {
-                value: b1.nr(),
-                modulus: Modulus::Mod128,
-            };
-            let poll = if b1.poll_final() {
-                Poll::Poll
+/// The bytes on the wire: two for an I or S frame at modulo 128,
+/// whose sequence numbers are seven bits wide, and one otherwise.
+/// A U frame has no sequence numbers and is one byte at either
+/// modulus.
+pub fn encode_control(control: &ControlField) -> ControlBytes {
+    match control {
+        ControlField::I { ns, nr, poll } => match ns.modulus() {
+            Modulus::Mod8 => ControlBytes::One(
+                IControlMod8::new()
+                    .with_ns(ns.value())
+                    .with_poll(poll.is_set())
+                    .with_nr(nr.value())
+                    .into_bits(),
+            ),
+            Modulus::Mod128 => ControlBytes::Two([
+                IControlMod128B0::new().with_ns(ns.value()).into_bits(),
+                ControlMod128B1::new()
+                    .with_poll_final(poll.is_set())
+                    .with_nr(nr.value())
+                    .into_bits(),
+            ]),
+        },
+        ControlField::S {
+            kind,
+            nr,
+            poll_final,
+        } => match nr.modulus() {
+            Modulus::Mod8 => ControlBytes::One(
+                SControlMod8::new()
+                    .with_s_marker(1)
+                    .with_ss(*kind as u8)
+                    .with_poll_final(poll_final.is_set())
+                    .with_nr(nr.value())
+                    .into_bits(),
+            ),
+            Modulus::Mod128 => ControlBytes::Two([
+                SControlMod128B0::new()
+                    .with_s_marker(1)
+                    .with_ss(*kind as u8)
+                    .into_bits(),
+                ControlMod128B1::new()
+                    .with_poll_final(poll_final.is_set())
+                    .with_nr(nr.value())
+                    .into_bits(),
+            ]),
+        },
+        ControlField::U { kind, poll_final } => {
+            let base = *kind as u8;
+            ControlBytes::One(if poll_final.is_set() {
+                base | 0x10
             } else {
-                Poll::NoPoll
-            };
-            Ok(ControlField::I { ns, nr, poll })
-        } else if bytes[0] & 0x03 == 0x01 {
-            // S frame.
-            let b0 = SControlMod128B0::from_bits(bytes[0]);
-            debug_assert_eq!(b0.s_marker(), 1);
-            let b1 = ControlMod128B1::from_bits(bytes[1]);
-            let kind = supervisory_from_ss(b0.ss());
-            let nr = Seq {
-                value: b1.nr(),
-                modulus: Modulus::Mod128,
-            };
-            Ok(ControlField::S {
-                kind,
-                nr,
-                poll_final: PollFinal::from_bit(b1.poll_final(), cr),
+                base
             })
-        } else {
-            // U-frames are 1 byte — decode byte 0 for robustness.
-            Self::decode_mod8(bytes[0], cr)
         }
     }
 }
 
-// ---------------------------------------------------------------------------
-// Pid
-// ---------------------------------------------------------------------------
-
-/// Protocol-identifier octet of I and UI frames (AX.25 spec figure 3.2),
-/// each variant its byte and `Other` the rest.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, num_enum::IntoPrimitive, num_enum::FromPrimitive)]
-#[repr(u8)]
-pub enum Pid {
-    /// ISO 8208 / CCITT X.25 PLP (0x01).
-    X25Plp = 0x01,
-    /// Compressed TCP/IP, RFC 1144 (0x06).
-    CompressedTcpIp = 0x06,
-    /// Uncompressed TCP/IP, RFC 1144 (0x07).
-    UncompressedTcpIp = 0x07,
-    /// Segmentation Fragment (0x08).
-    SegmentationFragment = 0x08,
-    /// TEXNET (0xC3).
-    Texnet = 0xC3,
-    /// Link Quality Protocol (0xC4).
-    LinkQuality = 0xC4,
-    /// Appletalk (0xCA).
-    Appletalk = 0xCA,
-    /// Appletalk ARP (0xCB).
-    AppletalkArp = 0xCB,
-    /// ARPA Internet Protocol (0xCC).
-    ArpaInternet = 0xCC,
-    /// ARPA Address Resolution (0xCD).
-    ArpaAddress = 0xCD,
-    /// FlexNet (0xCE).
-    FlexNet = 0xCE,
-    /// NET/ROM (0xCF).
-    NetRom = 0xCF,
-    /// No Layer 3 Protocol (0xF0).
-    NoLayer3 = 0xF0,
-    /// Last or only fragment of a compressed batch (0xF1).
-    CompressedFinal = 0xF1,
-    /// Intermediate compressed fragment (0xF2).
-    CompressedMore = 0xF2,
-    /// Escape — the next byte holds further layer-3 info (0xFF).
-    Escape = 0xFF,
-    /// An unrecognised PID value.  The discriminant is a placeholder
-    /// the catch-all never reads; the byte is the field.
-    #[num_enum(catch_all)]
-    Other(u8) = 0x00,
-}
-
-impl Pid {
-    /// Decode a byte as a PID.
-    /// Decode a byte as a PID.
-    pub fn from_byte(b: u8) -> Self {
-        Self::from(b)
-    }
-
-    /// Encode as a byte.
-    /// Encode as a byte.
-    pub fn to_byte(self) -> u8 {
-        u8::from(self)
+/// Decode two bytes as a mod-128 control field.
+///
+/// U-frames are always 1 byte — use `decode_control_mod8` for those.
+pub(crate) fn decode_control_mod128(
+    bytes: [u8; 2],
+    cr: CommandResponse,
+) -> Result<ControlField, ControlDecodeError> {
+    if bytes[0] & 0x01 == 0 {
+        // I frame.
+        let b0 = IControlMod128B0::from_bits(bytes[0]);
+        debug_assert_eq!(b0.i_marker(), 0);
+        let b1 = ControlMod128B1::from_bits(bytes[1]);
+        let ns = Seq::wrapping(b0.ns(), Modulus::Mod128);
+        let nr = Seq::wrapping(b1.nr(), Modulus::Mod128);
+        let poll = if b1.poll_final() {
+            Poll::Poll
+        } else {
+            Poll::NoPoll
+        };
+        Ok(ControlField::I { ns, nr, poll })
+    } else if bytes[0] & 0x03 == 0x01 {
+        // S frame.
+        let b0 = SControlMod128B0::from_bits(bytes[0]);
+        debug_assert_eq!(b0.s_marker(), 1);
+        let b1 = ControlMod128B1::from_bits(bytes[1]);
+        let kind = supervisory_from_ss(b0.ss());
+        let nr = Seq::wrapping(b1.nr(), Modulus::Mod128);
+        Ok(ControlField::S {
+            kind,
+            nr,
+            poll_final: poll_final(b1.poll_final(), cr),
+        })
+    } else {
+        // U-frames are 1 byte — decode byte 0 for robustness.
+        decode_control_mod8(bytes[0], cr)
     }
 }
 
@@ -954,7 +671,7 @@ impl Frame {
     /// Encode the frame back to bytes.
     pub fn encode(&self) -> Bytes {
         let mut out = self.path.encode();
-        out.extend_from_slice(self.control().encode().as_bytes());
+        out.extend_from_slice(encode_control(&self.control()).as_bytes());
         if let Some(pid) = self.pid() {
             out.push(pid.to_byte());
         }
@@ -1202,10 +919,10 @@ fn control(
 ) -> Result<ControlField, Error> {
     let first = binary::u8::<_, Error>.parse_next(input)?;
     if first & 0x03 == 0x03 || modulus == Modulus::Mod8 {
-        return Ok(ControlField::decode_mod8(first, cr)?);
+        return Ok(decode_control_mod8(first, cr)?);
     }
     let second = binary::u8::<_, Error>.parse_next(input)?;
-    Ok(ControlField::decode_mod128([first, second], cr)?)
+    Ok(decode_control_mod128([first, second], cr)?)
 }
 
 /// What follows the addresses: the control field, the PID an I or UI
@@ -1259,7 +976,7 @@ impl Addressed {
             rest: Bytes::copy_from_slice(rest),
         };
         if first & 0x03 == 0x03 {
-            ControlField::decode_mod8(first, addressed.command_response())?;
+            decode_control_mod8(first, addressed.command_response())?;
         }
         Ok(addressed)
     }
@@ -1346,7 +1063,7 @@ impl Addressed {
             path: self.path.clone(),
             body: Body::U {
                 kind: UnnumberedKind::Ui,
-                poll_final: PollFinal::from_bit(poll_bit, self.command_response()),
+                poll_final: poll_final(poll_bit, self.command_response()),
                 pid: self.rest.get(1).copied().map(Pid::from_byte),
                 info: self.rest.slice(self.rest.len().min(2)..),
             },
