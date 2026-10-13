@@ -640,10 +640,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_metrics_ok() {
-        let (status, body) = get("/metrics").await;
+    async fn metrics_reports_uptime_at_the_http_clock_in_seconds() {
+        let (ts, _cancel) = crate::test_helpers::spawn_station();
+        let mut state = state_for(&ts);
+        state.station.started_at = jiff::Timestamp::constant(1_699_999_939, 750_000_000);
+        let app = build_router(state, std::sync::Arc::new(super::metrics::Metrics::new()));
+        let (status, body, _) = get_from(&app, "/metrics").await;
         assert_eq!(status, StatusCode::OK);
-        assert!(body.contains("ubbnode_node_uptime_seconds"), "should contain uptime gauge");
-        assert!(body.contains("ubbnode_node_sessions"), "should contain sessions gauge");
+        assert_eq!(
+            body,
+            "# HELP ubbnode_uptime_seconds Station uptime in seconds.\n\
+             # TYPE ubbnode_uptime_seconds gauge\n\
+             ubbnode_uptime_seconds 60.25\n\
+             # HELP ubbnode_sessions Number of active sessions.\n\
+             # TYPE ubbnode_sessions gauge\n\
+             ubbnode_sessions 0\n\
+             # EOF\n"
+        );
     }
 }

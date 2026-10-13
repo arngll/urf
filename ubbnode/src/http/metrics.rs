@@ -78,23 +78,23 @@ pub(crate) async fn handle_metrics(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
-    fn metrics_registry_encodes() {
+    fn uptime_is_exported_in_fractional_seconds_beside_the_session_count() {
         let metrics = Metrics::new();
-        let encoded = metrics.encode();
-        assert!(encoded.contains("ubbnode_node_uptime_seconds"));
-        assert!(encoded.contains("ubbnode_node_sessions"));
-    }
-
-    #[test]
-    fn gauges_update() {
-        let metrics = Metrics::new();
-        metrics.uptime.set(120);
-        metrics.sessions.set(3);
-        let encoded = metrics.encode();
-        assert!(encoded.contains("ubbnode_node_uptime_seconds 120"));
-        assert!(encoded.contains("ubbnode_node_sessions 3"));
+        metrics.record(Duration::from_millis(90_500), 3);
+        assert_eq!(
+            metrics.encode(),
+            "# HELP ubbnode_uptime_seconds Station uptime in seconds.\n\
+             # TYPE ubbnode_uptime_seconds gauge\n\
+             ubbnode_uptime_seconds 90.5\n\
+             # HELP ubbnode_sessions Number of active sessions.\n\
+             # TYPE ubbnode_sessions gauge\n\
+             ubbnode_sessions 3\n\
+             # EOF\n"
+        );
     }
 }
