@@ -2,7 +2,7 @@
 
 DRAFT for owner review (urf-e5u, 2026-10-13; revised the same day
 for the owner's decisions, recorded in 12.1).  A sockets-like gRPC
-interface to a packet radio protocol engine: AX.25, NET/ROM, ROSE
+interface to a packet radio protocol implementation: AX.25, NET/ROM, ROSE
 and ARNGLL.  It replaces `service Packet` in
 `proto/packet/proto/packet.proto`, whose rules are in
 [session-interface.md](../../sessiond/design/session-interface.md).
@@ -11,7 +11,7 @@ change together.
 
 The interface is meant to be published: another group writing a
 node, a BBS, an APRS client or a TNC emulator should be able to
-implement a client or an engine from this document and the proto
+implement a client or a server from this document and the proto
 alone.  Sections 1 to 5 are the case for the change and the model.
 Sections 6 to 9 are the interface.  Sections 10 to 12 are urf's
 examples, migration, and what is decided and still open.
@@ -59,7 +59,7 @@ The owner also directed (2026-10-13) that:
   unrepresentable as far as protobuf allows, and every constraint
   protobuf cannot express is a normative rule written down here;
 - a circuit is a server-side object, named by an opaque descriptor
-  the engine issues, and live until it is explicitly disconnected or
+  the implementation issues, and live until it is explicitly disconnected or
   reaped (5.1).
 
 The owner's other decisions on the first draft are in 12.1.
@@ -87,7 +87,7 @@ Two programs serve it:
 
 | Client | RPCs | What it relies on |
 |---|---|---|
-| urf attachment (`urf/src/engine/mod.rs`, `circuit.rs`), used by ubbnode and ttylinkd | Ports, Listen, Accept, Dial, Hangup, SendMsg, RecvMsg, Monitor (frames only), Routes, Status | The first engine message on a circuit is `Established` or `Failed`.  A circuit ends with `Close`; bare EOF is engine failure (`circuit.rs:222-225`).  Status is a 30 s heartbeat (`mod.rs:805-810`).  It keeps 4 Accepts outstanding per listener (`mod.rs:88`).  It reconnects with backoff from 100 ms to 30 s (`mod.rs:568-589`) and re-Listens on every attachment. |
+| urf attachment (`urf/src/engine/mod.rs`, `circuit.rs`), used by ubbnode and ttylinkd | Ports, Listen, Accept, Dial, Hangup, SendMsg, RecvMsg, Monitor (frames only), Routes, Status | packetd's first message on a circuit is `Established` or `Failed`.  A circuit ends with `Close`; bare EOF means packetd failed (`circuit.rs:222-225`).  Status is a 30 s heartbeat (`mod.rs:805-810`).  It keeps 4 Accepts outstanding per listener (`mod.rs:88`).  It reconnects with backoff from 100 ms to 30 s (`mod.rs:568-589`) and re-Listens on every attachment. |
 | ubbnode (`ubbnode/src/main.rs:296-354`) | Through the attachment: two of them, one to packetd and one to sessiond | Dial for node CONNECT, chat and CONVERS links, relay, forwarding, ABTP and RHP.  SendMsg for beacons.  Routes for NODES and ROUTES.  Status for LINKS and the web pages.  Monitor for the monitor and MHEARD.  Ports, cached, for PORTS. |
 | RHP (`ubbnode/src/rhp/handler.rs`) | Dial, through `Connector` | Opens AX.25 calls for WhatsPac.  `connect().await` runs inside the WebSocket loop (`handler.rs:155`), so one slow call stalls every other handle on that socket. |
 | ttylinkd (`ttylinkd/src/main.rs:78-82`) | Listen, Accept, Hangup, and the attachment's Monitor, RecvMsg and Status | Inbound AX.25 talk sessions. |
@@ -106,7 +106,7 @@ frames.  No client sets `paclen` or `report_outstanding` on a Take.
 
 - **A circuit has four endings, and they differ.**  `pump_into_link`
   (`packetd/src/sessions.rs:863-899`) handles them like this:
-  - The client sends `Disconnect`: graceful.  The engine then holds
+  - The client sends `Disconnect`: graceful.  packetd then holds
     the stream until the client ends it.
   - The client ends its request stream: graceful.
   - The request stream fails: returns without `disconnect()` (:894),
@@ -123,7 +123,7 @@ frames.  No client sets `paclen` or `report_outstanding` on a Take.
 - **A Dial cannot be abandoned.**  `placed()` waits on the session's
   first message without watching the request stream
   (`sessions.rs:1604`).  A client that gives up during a two-minute
-  AX.25 retry sequence still gets a link, which the engine then
+  AX.25 retry sequence still gets a link, which packetd then
   takes down.  The far end sees a connect and an immediate
   disconnect.
 - **Listener lifetime is a number, not an object.**
@@ -153,7 +153,7 @@ frames.  No client sets `paclen` or `report_outstanding` on a Take.
     (`aprsd/src/task.rs:287-294`), so APRS is deaf after a packetd
     restart.
   - Neither kissemud nor aprsd reconnects at all.
-- **Engine restarts are invisible.**  Circuit ids restart at 1
+- **packetd restarts are invisible.**  Circuit ids restart at 1
   (session-interface.md, IdsNeverConfused).  The only liveness
   check is urf's 30 s Status poll.
 
@@ -167,7 +167,7 @@ frames.  No client sets `paclen` or `report_outstanding` on a Take.
 - **Reasons are not what the protocol said.**  `failure_of`
   (`sessions.rs:389-404`) maps:
   - a clean close before connect to `REFUSED`;
-  - engine shutdown to `UNSPECIFIED` with a detail string.
+  - packetd's shutdown to `UNSPECIFIED` with a detail string.
 
   A ROSE clear's cause and diagnostic bytes are not carried at all.
   `CloseReason` has five values for every protocol (`packet.proto:271-278`).
@@ -181,11 +181,11 @@ frames.  No client sets `paclen` or `report_outstanding` on a Take.
 ### 3.3 Backpressure
 
 - **The circuit path is right in packetd.**
-  - Engine to client: the up channel is `UP_CAPACITY` (8) plus two
+  - packetd to client: the up channel is `UP_CAPACITY` (8) plus two
     reserved slots (`packetd/src/session.rs:51,186`).  When it is
     full, the link leaves I frames unacknowledged, and the far end
     sees RNR.
-  - Client to engine: a bounded channel of `DOWN_CAPACITY` (8)
+  - Client to packetd: a bounded channel of `DOWN_CAPACITY` (8)
     (`session.rs:57`), behind a 16 KiB HTTP/2 stream window
     (`sessions.rs:75,1862-1866`).
 - **It is not the API's.**  The window is a server setting, not a
@@ -442,6 +442,34 @@ Source: `/home/cross/reference/jnos2/2.0q`.
 7. **Never succeed early.**  RHP's `open` succeeds before the call
    connects, and AGW announces DISCONNECTED before the link drops.
 
+### 4.5 Node and interface callsigns
+
+Where each system gets the callsigns it answers to, and what it does
+with a call to one of them:
+
+| | Linux | LinBPQ | JNOS2 |
+|---|---|---|---|
+| Where callsigns come from | Per device: an AX.25 port's address by SIOCSIFHWADDR (kissattach, `ifconfig hw ax25`; `drivers/net/hamradio/mkiss.c:343-349`); nr0's by nrattach (`net/netrom/nr_dev.c:98-117`); rose0's X.121 address by rsattach; one ROSE L2 callsign by SIOCRSSL2CALL (`net/rose/af_rose.c:1427-1434`).  No node callsign exists. | Configuration: NODECALL, NODEALIAS, NETROMCALL (default NODECALL), PORTCALL and PORTALIAS, APPLICATION lines with APPLCALL, APPLALIAS and APPLQUAL (`config.c:299-400,3160-3235`; `cMain.c:747-810`).  At run time only SetApplCall, SetApplAlias and SetApplQual (`Bpq32.c:3827-3880`). | Commands: `ax25 mycall`, `ax25 bbscall`, `ax25 ttycall`, `ax25 alias` (= `netrom alias`), `ifconfig linkaddress`, `netrom call` (`ax25cmd.c:236-262,1616-1710`; `nrcmd.c:919-950`; `iface.c:263-285`). |
+| Which calls are "for us" | A device address, or a callsign on the listen list.  Bringing nr0 up adds its callsign on every port (`nr_dev.c:119-129`); SIOCRSSL2CALL adds the ROSE L2 callsign (`ax25_iface.c:101-187`). | NETROMCALL, port call and alias, NODECALL, NODEALIAS, then each APPLCALL and alias permitted on the port (`L2Code.c:400-489`). | The alias, the NET/ROM call on a NET/ROM port, the interface address, the BBS call, the TTY call (`ax25.c:836-891`). |
+| SABM for none of them | Ignored; no DM (`ax25_in.c:372`). | Ignored, or digipeated if the next digipeater is one of ours (`L2Code.c:311-345,493-524`). | Ignored, or digipeated (`ax25.c:780-805,891-897`). |
+| SABM for one of them, nothing listening | Accepted with no socket behind it (`ax25_in.c:375-410`). | UA and CTEXT; the first text frame starts the node prompt (`L2Code.c:1302ff`). | UA (`lapb.c:111-121`). |
+| I frames on that link | By PID: 0xCF to NET/ROM, 0x01 to ROSE; text with no socket is acknowledged and dropped (`ax25_in.c:136-148`). | The first 0xCF frame makes the link an inter-node link for good, ends any user session on it, and text on it is then discarded (`L4Code.c:1394-1450`). | By PID: 0xCF to NET/ROM whatever the link; text starts a mailbox session on that same link (`lapb.c:670-690`; `socket.c:2404-2433`). |
+| Inter-node links out | ROSE: from the L2 callsign, else the port's address (`net/rose/rose_link.c:96-126`).  NET/ROM: not surveyed. | From NETROMCALL (`L2Code.c:1868-1950`). | From the NET/ROM call (`nr3.c:219-225`). |
+| NET/ROM alias | Userspace (netromd); the kernel holds none for itself. | NODEALIAS and APPLALIAS, in NODES. | `Nralias`, in NODES (`nr3.c:632,744`). |
+
+What they share:
+- Every callsign a station answers for comes from an explicit act of
+  configuration.
+- A frame for a callsign the station does not own is ignored, never
+  answered with DM.
+- Inter-node traffic is dispatched by PID, not by the callsign the
+  link was made to.
+
+They differ on text arriving on an inter-node link.  Linux drops it,
+LinBPQ discards it once the link has carried NET/ROM, and JNOS2
+serves it.  Section 6.11 follows JNOS2, as session-wiring.md
+requires.
+
 ## 5. The model
 
 ### 5.1 Decided: server-side objects named by descriptors
@@ -467,9 +495,9 @@ The interface is therefore built on server-side objects:
 - **bind**: a held claim to a source address on a port, for
   datagrams and raw frames.
 
-The engine owns each object and hands its client an opaque
+The implementation owns each object and hands its client an opaque
 **descriptor** that names it.  Each object lives until its client
-ends it explicitly or the engine reaps it by the rules in 6.5.
+ends it explicitly or the implementation reaps it by the rules in 6.5.
 Unary RPCs create and end objects.  Data and events flow on streams
 that **attach** to a descriptor.  Ending a stream detaches; it does
 not end the object.
@@ -478,7 +506,7 @@ Rejected:
 
 - **Option A, a socket is a stream.**  It ties the circuit's
   lifetime to a gRPC call.  The owner wants the circuit to be the
-  engine's object, live until it is disconnected or reaped.
+  implementation's object, live until it is disconnected or reaped.
 - **Option C, one multiplexed stream per client.**  This is the
   AGWPE and RHP shape.  It reimplements HTTP/2's per-stream flow
   control as in-band credits.  session-interface.md rejected it for
@@ -492,16 +520,16 @@ follows:
 | Goal | How |
 |---|---|
 | Idempotent close | `Disconnect`, `Abort` and `Close` succeed on any genuine descriptor of the caller, whatever the object's state and even once it is forgotten (6.4). |
-| No stale or forged names | Descriptors are unforgeable, never reused, and name their engine instance (6.1). |
+| No stale or forged names | Descriptors are unforgeable, never reused, and name their instance (6.1). |
 | Typed errors | gRPC status with a typed `ErrorReason` for misuse (6.2).  Typed protocol outcomes as events. |
 | Backpressure | One attachment per circuit, with HTTP/2 windows.  A detached circuit holds the far end in RNR or choke and loses nothing (6.6). |
-| Engine restart detection | Every descriptor names its instance.  `Info.instance` and `STALE_INSTANCE` (6.7). |
+| Restart detection | Every descriptor names its instance.  `Info.instance` and `STALE_INSTANCE` (6.10). |
 | Owner gone | A client that no connection acts for is reaped after a grace period, and its objects with it (6.5). |
 
-### 5.3 Open: does a descriptor survive a client reconnect?
+### 5.3 Decided: descriptors survive a reconnect for a grace period
 
 A client is registered (6.3).  A connection acts for one client.
-When a client's last connection is lost, the engine keeps the
+When a client's last connection is lost, the implementation keeps the
 client and its objects for a **grace period**.  A new connection
 that presents the client's descriptor within that period resumes
 it, and its circuits are attached again.  When the grace period
@@ -514,7 +542,7 @@ the design is the same either way.
   session-interface.md has it today ("No circuit resumption").
 - Pro: the far end is never held in RNR by a client that is gone.
 - Pro: there is no question of what was delivered across the gap.
-- Con: a brief connection loss between a client and the engine
+- Con: a brief connection loss between a client and the implementation
   drops every caller, even though the client process and its
   session state are intact.  This includes an HTTP/2 GOAWAY, a
   proxy restart or a missed keepalive.
@@ -528,28 +556,31 @@ the design is the same either way.
   caller "the node restarted".
 - Con: received data in flight on a lost attachment may have been
   acknowledged to the far end but not read by the client.  The
-  engine cannot replay it without keeping a copy.  This design
+  implementation cannot replay it without keeping a copy.  This design
   counts bytes instead: the client says on attach how much it has
-  read, and the engine reports the exact shortfall as `Loss`
+  read, and the implementation reports the exact shortfall as `Loss`
   (6.6, F6).  It does not replay.
 - Con: writes in flight are reported the same way.  `Attached`
-  says how many bytes the engine has accepted, so the client can
+  says how many bytes the implementation has accepted, so the client can
   resend from there if it kept a copy.
 - Con: for up to G, the far end is held busy by a client that may
   never return.
 
-**Recommendation: a grace period, short by default** (30 s,
-engine-configured, reported in `RegisterReply.grace`).  The common
-failure is a connection blip between two live processes, and losing
-every caller to it is the worse outcome.  A process restart without
-a persisted client descriptor costs the far end at most G of busy
-before an orderly disconnect.  An engine configured with grace 0
-gives today's behaviour.  This is open question 1.
+**Decided: a grace period** (owner, 2026-10-13).  It is configured
+by the implementation, 30 s by default, and reported in
+`RegisterReply.grace`.  Loss in the gap is reported exactly, by
+counted bytes, and nothing is replayed.  The common failure is a
+connection blip between two live processes, and losing every caller
+to it is the worse outcome.  A process restart without a persisted
+client descriptor costs the far end at most the grace period of busy
+before an orderly disconnect.  An implementation configured with
+grace 0 gives the old behaviour.
 
 ## 6. Rules of the interface
 
-These are normative.  "Engine" is the server; "client" is the
-registered program that holds objects (6.3).
+These are normative.  **The implementation** is any server of
+`packet.v1`; packetd is urf's.  A **client** is a registered
+program that holds objects (6.3).
 
 ### 6.1 Types and descriptors
 
@@ -563,7 +594,7 @@ packages' messages.  No message carries a protocol tag beside
 loosely typed fields.
 
 **T2. Callsign.**  1 to 6 characters from `A`-`Z` and `0`-`9`.  A
-client sends upper case.  An engine folds lower case to upper on
+client sends upper case.  An implementation folds lower case to upper on
 receipt and always sends upper case.
 
 **T3. SSID.**  0 to 15.
@@ -581,24 +612,24 @@ separator.
 address.
 
 **T7. AX.25 PID.**  0 to 255.  A circuit or a UI datagram may not
-use a PID the engine itself owns: 0x01 (ROSE), 0x08 (segmentation
+use a PID the implementation itself owns: 0x01 (ROSE), 0x08 (segmentation
 fragment) or 0xCF (NET/ROM).  A raw frame (6.8) may use any PID.
 
 **T8. Port name.**  1 to 32 characters from `A`-`Z`, `a`-`z`,
 `0`-`9`, `-` and `_`.  Port names are case-sensitive.  `Ports` lists
-them in the engine's order.
+them in the implementation's order.
 
 **T9. Enums.**  Every enum's zero value is `*_UNSPECIFIED`.  An
-engine never sends it.  A request that leaves a required enum
+implementation never sends it.  A request that leaves a required enum
 unspecified is `INVALID_ARGUMENT`.  A client that reads zero or an
 unknown value in an event treats the field as "not known to this
-client".  It does not treat it as an error, so that an engine can
+client".  It does not treat it as an error, so that an implementation can
 add values without breaking clients.
 
 **T10. Boundary validation.**  A message that violates T2 to T8, or
 a range stated in the proto, is `INVALID_ARGUMENT`.  The status
 carries a `google.rpc.BadRequest` naming the field path.  Inside
-engine and client, values are parsed types; nothing downstream
+the implementation and the client, values are parsed types; nothing downstream
 re-checks them.
 
 **D1. Descriptors are typed.**  There is one message per kind:
@@ -606,18 +637,18 @@ re-checks them.
 bytes of at most 64, so a listener's descriptor cannot be passed
 where a circuit's is expected.
 
-**D2. Descriptors are unforgeable.**  An engine issues descriptors
-that a client cannot construct.  An engine-keyed MAC over an object
-number is one way to do this.  A descriptor the engine did not
+**D2. Descriptors are unforgeable.**  An implementation issues descriptors
+that a client cannot construct.  A MAC keyed by the implementation over an object
+number is one way to do this.  A descriptor the implementation did not
 issue, or that belongs to another client, is `NOT_FOUND`
 (`UNKNOWN_DESCRIPTOR`).  The two cases are not told apart.
 
-**D3. Descriptors are never reused** within an engine instance.  An
-engine can therefore tell "an object I issued and have since
+**D3. Descriptors are never reused** within an instance.  An
+implementation can therefore tell "an object I issued and have since
 forgotten" from "never issued".
 
 **D4. Descriptors name their instance.**  A descriptor from another
-engine instance is `FAILED_PRECONDITION` (`STALE_INSTANCE`), except
+instance is `FAILED_PRECONDITION` (`STALE_INSTANCE`), except
 where 6.4 makes the operation succeed.
 
 **D5. Numbers are not descriptors.**  Each object also has a
@@ -639,9 +670,9 @@ prefix:
 | `NOT_FOUND` | `UNKNOWN_DESCRIPTOR` |
 | `ALREADY_EXISTS` | `IN_USE` (6.9), `ALIAS_IN_USE` |
 | `UNIMPLEMENTED` | `PROTOCOL_NOT_OFFERED`, `TYPE_NOT_OFFERED` |
-| `RESOURCE_EXHAUSTED` | `ENGINE_FULL` |
-| `UNAVAILABLE` | `ENGINE_STOPPING` |
-| `ABORTED` | `REPLACED`: a newer `Attach`, `Calls` or `Datagram` for the same object took over (F2) |
+| `RESOURCE_EXHAUSTED` | `NO_ROOM` |
+| `UNAVAILABLE` | `STOPPING` |
+| `ABORTED` | `REPLACED`: a newer `Attach`, `Calls` or `Datagram` for the same object took over (F2).  `CONFIGURATION_CHANGED` (6.11, I1) |
 
 Everything the protocol or the radio network says is a typed event
 on the circuit, never a status.
@@ -654,10 +685,10 @@ resets and losses are `oneof`s over protocol-specific messages
 - NET/ROM: choke on CONNECT ACK, timeout.
 - ROSE: the CLEAR's cause and diagnostic bytes.
 
-The engine's own conditions are a separate `Local` arm, so they are
+The implementation's own conditions are a separate `Local` arm, so they are
 never blamed on a station that was never asked.  They are: no
-route, no such port, engine full, already linked, aborted, idle,
-owner gone, port down, engine stopping, hold expired, refused by
+route, no such port, no room, already linked, aborted, idle,
+owner gone, port down, stopping, hold expired, refused by
 us, and listener closed.
 
 **E3. No detail strings carry meaning.**  Events have no free-text
@@ -666,7 +697,7 @@ fields.  Text belongs in gRPC status messages and logs.
 ### 6.3 Clients
 
 **C1. Register.**  A program calls `Register` before anything else.
-It gets back a `Client` descriptor, the engine's `instance` and the
+It gets back a `Client` descriptor, the implementation's `instance` and the
 grace period.  Every other RPC on a connection that has not
 registered is `FAILED_PRECONDITION` (`NOT_REGISTERED`).
 
@@ -693,16 +724,16 @@ A circuit is in one of five states:
 | `CONNECTING` | Our call is placed and unanswered. | `Connect` |
 | `HELD` | A far end's call is waiting for our answer (6.7). | An incoming call to a listener |
 | `ESTABLISHED` | Data flows. | AX.25 UA received or sent; NET/ROM CONNECT ACK without choke, received or sent; ROSE CALL CONNECTED received or CALL ACCEPTED sent |
-| `CLOSING` | An orderly disconnect is draining. | `Disconnect`, idle, owner gone, engine stopping |
+| `CLOSING` | An orderly disconnect is draining. | `Disconnect`, idle, owner gone, stopping |
 | `CLOSED` | Over, with a typed cause. | Any end |
 
 **L1. Connect.**  `Connect` returns a `Circuit` descriptor at once,
 in `CONNECTING`.  The outcome is an event: `Established` or
-`ConnectFailed`.  The engine sends `Established` only when the
+`ConnectFailed`.  The implementation sends `Established` only when the
 protocol has connected.
 
 **L2. Disconnect (orderly).**
-- On an `ESTABLISHED` circuit, the engine:
+- On an `ESTABLISHED` circuit, the implementation:
   1. sends everything the client wrote before the `Disconnect`;
   2. waits for the far end to acknowledge it, bounded by the
      protocol's retries (AX.25 T1 x N2);
@@ -721,7 +752,7 @@ None of AX.25, NET/ROM or ROSE has a protocol half-close.  An
 orderly disconnect therefore ends the circuit after a drain; it is
 not a one-way close.
 
-**L3. Abort.**  The engine discards what is queued and disconnects
+**L3. Abort.**  The implementation discards what is queued and disconnects
 at once:
 - AX.25: DISC, without waiting for acknowledgment.
 - NET/ROM: DISCONNECT REQUEST.
@@ -732,7 +763,7 @@ circuit, `Abort` cuts the drain short.  On a `CLOSED` circuit it
 does nothing and succeeds.
 
 **L4. Abandon.**  `Disconnect` or `Abort` on a `CONNECTING` circuit
-stops the engine retrying, and sends whatever ends the attempt:
+stops the implementation retrying, and sends whatever ends the attempt:
 - AX.25: DISC, if a SABM went out.
 - NET/ROM: DISCONNECT REQUEST.
 - ROSE: CLEAR REQUEST.
@@ -742,25 +773,25 @@ The far end never sees a completed connect.  This fixes urf-e5u.5.
 **L5. Ordered with data.**  `Disconnect` and `Abort` exist both as
 unary RPCs and as messages on the circuit's attachment.  On the
 attachment they are ordered after the data written before them.
-The unary form applies after the data the engine has already
+The unary form applies after the data the implementation has already
 accepted, so a client that writes on an attachment ends it on the
 attachment too.
 
 **L6. Idempotent.**  `Disconnect`, `Abort` and `Close` succeed on
 any descriptor the caller genuinely holds, in any state.  This
-includes one the engine has forgotten (D3) and one from another
+includes one the implementation has forgotten (D3) and one from another
 instance, since neither names anything live.  The reply says what
-the engine found: the state, `FORGOTTEN` or `STALE_INSTANCE`.
+the implementation found: the state, `FORGOTTEN` or `STALE_INSTANCE`.
 
 **L7. The cause is kept.**  A `CLOSED` circuit remains until its
 `Closed` event has been delivered on an attachment and that
 attachment has ended.  If that does not happen, it remains for the
-engine's retention period (`RegisterReply.retention`, default
+implementation's retention period (`RegisterReply.retention`, default
 5 min).  It is then forgotten.
 
 **L8. Nothing after `Closed`.**  `Closed` is the last event on an
-attachment, and the engine then ends the stream `OK`.  Data the far
-end sent before its disconnect, and that the engine acknowledged,
+attachment, and the implementation then ends the stream `OK`.  Data the far
+end sent before its disconnect, and that the implementation acknowledged,
 is delivered before `Closed`.
 
 **L9. Resets and losses are told.**  Every reset and every loss is
@@ -769,7 +800,7 @@ while the client has no room for the first collapse into one.
 
 ### 6.5 Reaping
 
-The engine ends an object without its client's request only for
+The implementation ends an object without its client's request only for
 these reasons.  Each reason is reported.
 
 **Circuit, by the protocol**, to `CLOSED` with the protocol's
@@ -780,7 +811,7 @@ cause:
   transmissions unacknowledged, ROSE T1 to T3;
 - an FRMR the link cannot recover from.
 
-**Circuit, by the engine**, with `Local`:
+**Circuit, by the implementation**, with `Local`:
 - `PORT_DOWN`: the port beneath an AX.25 link failed.  This is
   abortive, since nothing can be sent.
 - `IDLE`: no I frame or data in either direction for the circuit's
@@ -789,7 +820,7 @@ cause:
   held in RNR because nobody reads counts as idle.
 - `OWNER_GONE`: the client was reaped.  This is an orderly
   disconnect: what the client wrote is delivered.
-- `ENGINE_STOPPING`: orderly, bounded by the engine's shutdown time.
+- `STOPPING`: orderly, bounded by the implementation's shutdown time.
 
 **Held call**, to `CLOSED`:
 - the hold expired (6.7, A4);
@@ -800,7 +831,7 @@ cause:
 **Forgotten circuit**: by L7.
 
 **Listener and bind**: closed when their client is reaped, or the
-engine stops.
+implementation stops.
 
 **Client**:
 - `Unregister`;
@@ -816,10 +847,10 @@ lives, lives until it is disconnected or the protocol ends it.
 
 **F1. Attach.**  `Attach` is a bidirectional call.  Its first
 client message names a circuit and says how many bytes the client
-has read from it before.  The engine answers `Attached`, carrying:
+has read from it before.  The implementation answers `Attached`, carrying:
 - the state;
 - the protocol's `Established` details, if established;
-- how many bytes of the client's data the engine has accepted.
+- how many bytes of the client's data the implementation has accepted.
 
 Then come the events the client has not yet read, in order.  A
 first message of any other kind is `FAILED_PRECONDITION`
@@ -828,13 +859,13 @@ first message of any other kind is `FAILED_PRECONDITION`
 **F2. One attachment.**  A circuit has at most one attachment.  A
 new `Attach` from its client replaces the old one, which ends
 `ABORTED` (`REPLACED`).  The same holds for a listener's `Calls`
-and a bind's `Datagram`.  Writes on the old stream that the engine had not
+and a bind's `Datagram`.  Writes on the old stream that the implementation had not
 accepted are discarded.  `Attached.accepted` tells the client how
 much was accepted.
 
 **F3. Detaching is not disconnecting.**  When an attachment ends,
 by cancellation, by half-close or with its connection, the circuit
-is untouched.  The engine keeps receiving into its window, then
+is untouched.  The implementation keeps receiving into its window, then
 holds the far end with AX.25 RNR or the NET/ROM choke flag.  It
 never drops data.
 
@@ -842,22 +873,22 @@ never drops data.
 far end, as in F3.
 
 **F5. Send direction.**  When the protocol's send window and the
-engine's queue are full, the engine stops reading the attachment,
+implementation's queue are full, the implementation stops reading the attachment,
 and the client's writes block on HTTP/2.
 
 **F6. Counted bytes.**
-- The engine counts the bytes it has put on each circuit's
+- The implementation counts the bytes it has put on each circuit's
   attachments.
 - On `Attach`, if the client's `read` count is less than that, the
-  engine reports `Loss{Local.DETACHED, bytes}` with the shortfall
+  implementation reports `Loss{Local.DETACHED, bytes}` with the shortfall
   before any new data.
-- `Attached.accepted` lets the client resend what the engine did
+- `Attached.accepted` lets the client resend what the implementation did
   not take.
 
 **F7. The window.**  Each end sets the HTTP/2 stream window it
 receives into.  Neither end queues beyond it on the other's behalf,
-beyond a fixed small count of messages the engine publishes in
-`Info.max_queued` (default 8).  The engine's default window is
+beyond a fixed small count of messages the implementation publishes in
+`Info.max_queued` (default 8).  The implementation's default window is
 16 KiB.  A client should use the same order, since 1 MiB is over
 two hours at 1200 baud queued where no session sees it.
 
@@ -872,7 +903,7 @@ A connection that misses one is lost.
 
 ### 6.7 Listeners and screening
 
-Screening is the only mode (owner, 2026-10-13).  The engine
+Screening is the only mode (owner, 2026-10-13).  The implementation
 confirms no incoming call until a client has accepted it.
 
 **A1. Listen.**  `Listen` names an address, by protocol.  It returns
@@ -880,13 +911,13 @@ a `Listener` descriptor and holds that address under 6.9.
 - An AX.25 listener may name ports.
 - A NET/ROM listener names the aliases it advertises.
 
-There is one NET/ROM listener per callsign, engine-wide.  An alias
+There is one NET/ROM listener per callsign, across the implementation.  An alias
 is advertised for one callsign at a time, so a second
 advertisement of it for another callsign is `ALREADY_EXISTS`
 (`ALIAS_IN_USE`).
 
 **A2. Hold.**  When a call arrives for an address with a live
-listener, the engine holds it unanswered and offers it on the
+listener, the implementation holds it unanswered and offers it on the
 listener's `Calls` stream as a `HELD` circuit:
 - AX.25: a SABM or SABME, with no UA sent.
 - NET/ROM: a CONNECT REQUEST, with no CONNECT ACK sent.
@@ -911,7 +942,7 @@ not new ones.
 ran out, `WRONG_STATE` otherwise.
 
 **A4. Hold timeout.**  A held call that is neither accepted nor
-refused within the listener's hold time is refused by the engine.
+refused within the listener's hold time is refused by the implementation.
 The far end sees exactly what it would see if nobody listened:
 - AX.25: DM.  A TNC shows `*** BUSY fm <call>`.
 - NET/ROM: CONNECT ACK with the choke flag.  LinBPQ shows "Busy
@@ -920,16 +951,21 @@ The far end sees exactly what it would see if nobody listened:
   diagnostic 120, as Linux sends for no listener
   (`af_rose.c:1079-1083`).
 
-The hold time is the listener's `hold` option, within the engine's
-bounds.  The defaults are AX.25 5 s, NET/ROM 30 s and ROSE 60 s.
+The hold time is the listener's `hold` option.  The defaults are
+AX.25 5 s, NET/ROM 30 s and ROSE 60 s (owner, 2026-10-13).  A
+listener may ask for a longer hold, up to a maximum the
+implementation is configured with.  A request beyond it is granted
+the maximum, and `ListenReply.hold` says what was granted.
 Each is shorter than a typical caller's retry span (AX.25 T1 x N2,
 NET/ROM's connect timeout, ROSE T1 of 200 s in Linux).  A caller
 therefore gets a refusal rather than giving up first.  An AX.25
 caller retransmits its SABM during the hold, and the UA answers the
 latest one.
 
-**A5. No listener.**  A call for an address with no live listener is
-refused at once, as in A4.  A full backlog (`backlog` held calls)
+**A5. No listener.**  A call for an address the implementation
+answers for (6.11, S3) with no live listener is refused at once, as
+in A4.  A call for an address it does not answer for is not its
+business, and is ignored (6.11, S4).  A full backlog (`backlog` held calls)
 refuses further calls the same way, and the `Calls` stream reports
 `Refused` with the caller's typed addresses.
 
@@ -985,15 +1021,18 @@ for AX.25, the PIDs.  On it the client:
 Ending a `Datagram` stream does not release the bind.
 
 **B3. Raw frames.**  A raw frame is an `ax25.Frame`: any control
-field, any PID, any digipeater H bits.  Its source must be the bound
-address, or the stream ends `INVALID_ARGUMENT` (`SOURCE_NOT_BOUND`)
-and the bind is kept.  The engine sends it on the bound port as
+field, any PID, any digipeater H bits.  The bound address must be
+the frame's source, or a digipeater in its path with H set (owner,
+2026-10-13).  The second lets a client digipeat: it repeats another
+station's frame with itself marked as having repeated it.  Any other
+raw frame ends the stream `INVALID_ARGUMENT` (`SOURCE_NOT_BOUND`),
+and the bind is kept.  The implementation sends it on the bound port as
 given, with no link state.  A raw frame may therefore confuse a far
 end's link.  That is the client's responsibility, as with Linux's
 SOCK_RAW.
 
 **B4. Sent.**  Each send carries a client sequence number, and the
-engine answers `Sent{sequence, outcome}` once the frame is handed to
+implementation answers `Sent{sequence, outcome}` once the frame is handed to
 the port.  For an ARNGLL send asking for an acknowledgment, the
 answer comes once an acknowledgment arrives or the tries run out.
 An acknowledgment that never came is `Sent` with `acknowledged`
@@ -1006,11 +1045,11 @@ with any destination and PID 0xF0.  It sends `UiFrame`s and
 receives every APRS frame on the port, whatever its destination.
 It never needs raw frames.  Raw frames are for clients that build
 frames themselves: a KISS pass-through, or a client digipeater
-(open question 4).
+(B3).
 
 ### 6.9 Address in use
 
-Any callsign may be used.  The engine refuses only an address that
+Any callsign may be used.  The implementation refuses only an address that
 another client already holds (owner, 2026-10-13).
 
 **U1. What is held.**
@@ -1019,13 +1058,15 @@ another client already holds (owner, 2026-10-13).
 | AX.25 bind | (port, address) |
 | AX.25 listener | (port, address) for each named port, or for every port if none is named |
 | AX.25 circuit | (port, local address), for its lifetime |
-| NET/ROM listener | its callsign, engine-wide |
+| NET/ROM listener | its callsign, across the implementation |
 | ROSE listener | its (X.121 address, callsign) |
 | ARNGLL bind | (port, address) |
 
 A wildcard listener holds nothing.  A NET/ROM or ROSE circuit holds
 nothing: its user callsign is a field of the protocol, not a source
-address on a port.
+address on a port.  The station identity (6.11) is no client's and
+conflicts with nothing: a client listens on the node callsign to
+serve the node, and binds it to send the node's beacons.
 
 **U2. Conflict.**  A `Bind`, `Listen` or `Connect` that would hold
 what a *different* client holds is `ALREADY_EXISTS` (`IN_USE`).  A
@@ -1041,19 +1082,102 @@ closed or reaped, a listener likewise, a circuit when it is
 ### 6.10 Restarts
 
 **R1. Instance.**  `Info.instance` and `RegisterReply.instance` are
-16 random bytes chosen at each engine start.  Every descriptor names
+16 random bytes chosen at each start of the implementation.  Every descriptor names
 its instance (D4).
 
-**R2. Engine restart.**
+**R2. Restart of the implementation.**
 - Every call fails `UNAVAILABLE`.
 - On reconnect, `Register` with the old client descriptor is
   `STALE_INSTANCE`.
 - The client registers anew.  Every object it held is gone, and its
-  handles report `Closed{Local.ENGINE_LOST}`.
+  handles report `Closed{Local.RESTARTED}`.
 
 **R3. Client restart.**  The old client is reaped after the grace
 period (5.3), unless the program resumes it with a persisted
 descriptor.
+
+### 6.11 Station identity
+
+The implementation knows no callsign of its own (owner,
+2026-10-13).  Every address it answers for, sends from or relays
+for comes from one of three operations:
+
+| Operation | Gives it | Lasts |
+|---|---|---|
+| `Listen` | An address to answer calls to (6.7). | As long as the listener. |
+| `Bind` | An address to send from and receive for, on a port (6.8). | As long as the bind. |
+| `Configure` | The station's identity for its own protocol work: the NET/ROM node, the ROSE L2 callsign and X.121 addresses, the ARNGLL station address, per-port digipeat addresses, and locked neighbours. | Until replaced, or until the implementation restarts. |
+
+Until `Configure` is called, the implementation runs no NET/ROM or
+ROSE, sends no NODES broadcast and repeats nothing.  Parameters that
+name no address (timers, broadcast intervals, link limits) are the
+implementation's own configuration.
+
+**I1. Configure is declarative.**  `Configure` takes the whole
+identity and replaces the one in force.  Sending the same identity
+again changes nothing.  The reply carries a `generation`, and a
+request may name the generation it expects.  If another `Configure`
+came between, the request fails `ABORTED`
+(`CONFIGURATION_CHANGED`), so two writers cannot overwrite each
+other unseen.  `Configuration` reads the identity in force.
+
+**I2. The identity is the station's.**  It belongs to no client, is
+not reaped with one, and does not conflict with any hold (6.9).
+
+**I3. Dispatching a SABM or SABME**, by its destination, in this
+order:
+
+- **S1. A layer 3 link.**  The destination is the configured NET/ROM
+  node callsign or ROSE L2 callsign, and the caller is a neighbour:
+  locked by `Configure`, or learned from NODES or INP3.  The
+  implementation answers UA itself, without holding the call.  The
+  link is its own, for layer 3, as Linux's listen list makes such a
+  link the kernel's.
+- **S2. A listener.**  A live listener matches the destination (A8).
+  The call is held and offered (A2).
+- **S3. Answered for, with no listener.**  The destination is one
+  the implementation answers for: in the identity, held by a bind,
+  or matched by a listener on another port.  The call is refused at
+  once (A5).
+- **S4. Anything else is not ours.**  The frame is ignored, unless
+  its next unrepeated digipeater is a digipeat address configured
+  for that port, in which case it is repeated.  No DM is sent, as in
+  Linux, LinBPQ and JNOS2: on a shared channel, most calls are
+  between other stations.
+
+**I4. I frames are dispatched by PID on every link**, as in Linux and
+JNOS2:
+- 0xCF goes to NET/ROM and 0x01 to ROSE, whoever accepted the link.
+- 0x08 segments are reassembled first.
+- Any other PID goes to the link's text circuit.
+
+A link carries at most one text circuit and any number of layer 3
+circuits.  session-wiring.md requires this, and NET/ROM's choke
+flag exists for it.
+
+**I5. Text on a layer 3 link.**  A link accepted under S1 has no text
+circuit.  The first I frame with a text PID is offered to the
+AX.25 listener on that callsign, if there is one, as a held circuit
+that rides the link (`ax25.Caller.on_layer3_link`):
+- `Accept` sends nothing on the air, since the link is up.
+- `Refuse`, the hold timeout, or no listener discard the text, and
+  the `Objects` counts say how much.  The link stays up for layer 3.
+
+**I6. Layer 3 on a text link.**  NET/ROM or ROSE frames that arrive
+on a link accepted under S2 go to layer 3.  The text circuit is
+untouched.  LinBPQ instead ends the user's session the first time
+NET/ROM appears on its link.
+
+**I7. A shared link ends when nothing uses it.**  A text circuit that
+ends by `Disconnect` while layer 3 still uses its link closes as
+`ax25.Closed.SHUTDOWN` once its data is acknowledged, and no DISC is
+sent.  The implementation sends DISC when neither a text circuit nor
+layer 3 uses the link.  A far end's DISC or DM ends the text circuit
+and every layer 3 circuit on the link.
+
+**I8. Links out.**  The implementation's own links to neighbours,
+and the NET/ROM and ROSE frames it originates, are from the
+configured node callsign and ROSE L2 callsign.
 
 ## 7. The service
 
@@ -1099,6 +1223,8 @@ service Packet {
 }
 
 service Station {
+  rpc Configure     (ConfigureRequest)     returns (ConfigureReply);  // 6.11
+  rpc Configuration (ConfigurationRequest) returns (ConfigureReply);
   rpc Info    (InfoRequest)    returns (InfoReply);
   rpc Ports   (PortsRequest)   returns (PortsReply);
   rpc Routes  (RoutesRequest)  returns (RoutesReply);
@@ -1126,9 +1252,10 @@ enum ErrorReason {                // google.rpc.ErrorInfo.reason (E1)
   ERROR_REASON_ALIAS_IN_USE = 10;
   ERROR_REASON_PROTOCOL_NOT_OFFERED = 11;
   ERROR_REASON_TYPE_NOT_OFFERED = 12;
-  ERROR_REASON_ENGINE_FULL = 13;
-  ERROR_REASON_ENGINE_STOPPING = 14;
+  ERROR_REASON_NO_ROOM = 13;
+  ERROR_REASON_STOPPING = 14;
   ERROR_REASON_REPLACED = 15;
+  ERROR_REASON_CONFIGURATION_CHANGED = 16;
 }
 
 // ---- Clients --------------------------------------------------------
@@ -1203,7 +1330,7 @@ message SetOptionsReply {
   Options effective = 1;
 }
 
-// What the engine found (L6).
+// What the implementation found (L6).
 message Found {
   oneof found {
     State state = 1;
@@ -1253,25 +1380,25 @@ message Established {
   }
 }
 
-// What this engine did or could not do, as opposed to what the far
+// What the implementation did or could not do, as opposed to what the far
 // end said.
 message Local {
   enum Reason {
     REASON_UNSPECIFIED = 0;
     REASON_NO_ROUTE = 1;
     REASON_NO_SUCH_PORT = 2;
-    REASON_ENGINE_FULL = 3;
-    REASON_ALREADY_LINKED = 4;    // this engine already has that link, with a circuit on it
+    REASON_NO_ROOM = 3;
+    REASON_ALREADY_LINKED = 4;    // the implementation already has that link, with a circuit on it
     REASON_ABORTED = 5;           // L3
     REASON_IDLE = 6;              // 6.5
     REASON_OWNER_GONE = 7;        // 6.5
     REASON_PORT_DOWN = 8;
-    REASON_ENGINE_STOPPING = 9;
+    REASON_STOPPING = 9;
     REASON_HOLD_EXPIRED = 10;     // A4
     REASON_REFUSED_BY_US = 11;    // A3
     REASON_LISTENER_CLOSED = 12;  // A6
     REASON_DETACHED = 13;         // F6, in Loss only
-    REASON_ENGINE_LOST = 14;      // R2, client-side only
+    REASON_RESTARTED = 14;      // R2, client-side only
   }
   Reason reason = 1;
 }
@@ -1343,7 +1470,7 @@ message ListenRequest {
     rose.Listen rose = 4;
   }
   optional uint32 backlog = 5;              // held calls, 1-1024
-  optional google.protobuf.Duration hold = 6;  // A4, within the engine's bounds
+  optional google.protobuf.Duration hold = 6;  // A4, within the implementation's bounds
 }
 
 message ListenReply {
@@ -1543,11 +1670,32 @@ message MonitorEvent {
 
 // ---- Station --------------------------------------------------------
 
+// The station identity (6.11).  Each part unset runs none of it.
+message ConfigureRequest {
+  optional uint64 expected_generation = 1;   // I1
+  optional netrom.Node netrom = 2;
+  optional rose.Node rose = 3;
+  optional arngll.Address arngll = 4;
+  repeated PortIdentity ports = 5;
+}
+
+message PortIdentity {
+  string port = 1;                           // T8
+  repeated ax25.Address digipeat = 2;        // addresses repeated for (S4)
+}
+
+message ConfigurationRequest {}
+
+message ConfigureReply {
+  uint64 generation = 1;
+  ConfigureRequest identity = 2;             // in force; expected_generation unset
+}
+
 message InfoRequest {}
 
 message InfoReply {
   bytes instance = 1;             // R1
-  string engine = 2;              // product name and version, for logs
+  string software = 2;            // product name and version, for logs
   bool ax25 = 3;                  // the protocols offered
   bool netrom = 4;
   bool rose = 5;
@@ -1559,13 +1707,12 @@ message InfoReply {
 message PortsRequest {}
 
 message Port {
-  string name = 1;                         // T8
-  repeated ax25.Address answers_as = 2;    // the engine's own callsigns on it
-  string description = 3;                  // open question 2
+  string name = 1;                // T8
+  string description = 2;         // 12.3
 }
 
 message PortsReply {
-  repeated Port ports = 1;        // in the engine's configured order
+  repeated Port ports = 1;        // in the implementation's configured order
 }
 
 message RoutesRequest {}
@@ -1684,7 +1831,7 @@ message Connect {
   Address destination = 1;
   Address source = 2;              // held under 6.9
   repeated Address via = 3;        // 0-8, in order; part of the address
-  optional string port = 4;        // T8; unset lets the engine choose
+  optional string port = 4;        // T8; unset lets the implementation choose
   Options options = 5;
 }
 
@@ -1700,6 +1847,7 @@ message Caller {
   repeated Address via = 3;        // the reply path, already reversed
   string port = 4;
   Version version = 5;             // SABM: 2.0; SABME: 2.2
+  bool on_layer3_link = 6;         // text on a layer 3 link (6.11, I5)
 }
 
 message Established {
@@ -1846,13 +1994,13 @@ message Frame {
 Rules that protobuf cannot express:
 - `via` has at most 8 entries.
 - On a `Connect`, each `via` address is a digipeater the operator
-  chose.  It is not a route, and the engine does not change it.
+  chose.  It is not a route, and the implementation does not change it.
 - `Options` values outside the stated ranges are `INVALID_ARGUMENT`.
   A `window` above 7 with `version` 2.0 is also `INVALID_ARGUMENT`.
 - `Effective` is what the link settled on.  It may differ from what
   was asked: XID negotiates down, and a v2.0 far end refuses SABME.
 - On a monitored frame, `modulus` is `MODULUS_UNSPECIFIED` when the
-  engine has no link to say which applies.  On a raw send it is
+  implementation has no link to say which applies.  On a raw send it is
   required for I and S frames.
 - A monitored frame whose control or address field does not decode
   is `Undecodable`, with `raw`.
@@ -1864,7 +2012,7 @@ Rules that protobuf cannot express:
 
 INP3 is a NET/ROM routing method, not an address family (owner,
 2026-10-13).  There is one NET/ROM listener per callsign, and its
-aliases are advertised by whichever routing the engine runs.  A
+aliases are advertised by whichever routing the implementation runs.  A
 route says how it was learned (`Destination.learned`).
 
 ```proto
@@ -1888,6 +2036,19 @@ message Alias {
 message Advertisement {
   Alias alias = 1;
   uint32 quality = 2;   // 1-255
+}
+
+// The NET/ROM node this station is (6.11).
+message Node {
+  packet.v1.ax25.Address callsign = 1;  // its links, origin and NODES
+  optional Alias alias = 2;             // NODEALIAS; unset advertises none for itself
+  repeated LockedNeighbour neighbours = 3;
+}
+
+message LockedNeighbour {
+  packet.v1.ax25.Address node = 1;
+  string port = 2;
+  uint32 quality = 3;   // 0-255
 }
 
 message Options {
@@ -2052,6 +2213,12 @@ message Address {
   string number = 2;   // T5: 6 digits
 }
 
+// The ROSE node this station is (6.11).
+message Node {
+  packet.v1.ax25.Address callsign = 1;  // its L2 links (SIOCRSSL2CALL in Linux)
+  repeated Address addresses = 2;       // the X.121 addresses it answers for
+}
+
 // The calling or called station: the X.121 address and the callsign,
 // as a ROSE CALL REQUEST's facilities carry them.
 message Station {
@@ -2204,14 +2371,14 @@ Today `urf::engine` exposes `Attached` behind the `Connector` trait
 (`urf/src/transport.rs:221-256`), and circuits are
 `urf::circuit::Circuit`.  The new client, `urf::packet`, is a set of
 handles.  Each wraps the channel to a task that owns the
-corresponding engine object and its stream:
+corresponding object in packetd and its stream:
 
 ```rust
 #[derive(Clone)]
-pub struct Engine { /* command channel to the client task */ }
+pub struct Handle { /* command channel to the client task */ }
 
-impl Engine {
-    pub async fn register(address: &dial::Address) -> Result<Engine, Error>;
+impl Handle {
+    pub async fn register(address: &dial::Address) -> Result<Handle, Error>;
     pub fn instance(&self) -> Instance;
     pub async fn connect(&self, to: connect::Request) -> Result<Circuit, Error>;
     pub async fn listen(&self, on: listen::Request) -> Result<Listener, Error>;
@@ -2265,7 +2432,7 @@ impl Bind {
   (`station::Id`, `netrom::Alias`, `rose::Address`, `port::Name`).
   The proto types never leave `urf::packet`, and conversion is
   `TryFrom` at the boundary (T10).
-- **The client task.**  `Engine` owns registration.  It keeps the
+- **The client task.**  `Handle` owns registration.  It keeps the
   connection, resumes the client after a connection loss (C3), and
   tells every handle when it has.
   - Each `Circuit` re-attaches, passing its `read` count, and
@@ -2274,17 +2441,17 @@ impl Bind {
   - Each `Listener` re-opens `Calls`.
   - Each `Bind` re-opens `Datagram`.
   - A `Monitor` resubscribes.
-- **Engine restarts.**  On `STALE_INSTANCE` the task registers anew.
-  Each `Circuit` ends as `Closed::EngineLost`.  Each `Listener` and
+- **packetd restarts.**  On `STALE_INSTANCE` the task registers anew.
+  Each `Circuit` ends as `Closed::Restarted`.  Each `Listener` and
   `Bind` re-creates its object with the same request and keeps the
   same handle, so ttylinkd, aprsd and kissemud see a log line and
   nothing else.  This fixes urf-e5u.1, .3 and .4 structurally.
 - **Cancellation.**  `connect` returns a `Circuit` in `CONNECTING`,
   and dropping it abandons the call (L4).  RHP can open calls
   concurrently instead of awaiting one in its WebSocket loop.
-- **No trait.**  A station with no engine configured holds no
-  `Engine`.  The places that call `Unattached` today take
-  `Option<Engine>`, and the `Connector` trait retires.
+- **No trait.**  A station with no packetd configured holds no
+  `Handle`.  The places that call `Unattached` today take
+  `Option<Handle>`, and the `Connector` trait retires.
 
 ## 10. Worked examples
 
@@ -2293,22 +2460,21 @@ impl Bind {
 The operator types `C 2 W1AW VIA K1ABC`.
 
 1. The node resolves port 2 to `port::Name("vhf")`.
-2. It calls `engine.connect(connect::Request::Ax25 { destination:
+2. It calls `packet.connect(connect::Request::Ax25 { destination:
    w1aw, source: user.flipped(), via: vec![k1abc], port: Some(vhf),
    .. })`.
 3. Wire:
    1. `Connect` returns a circuit descriptor in `CONNECTING`.
    2. The handle opens `Attach{circuit, read: 0}` and gets
       `Attached{CONNECTING}`.
-   3. The engine sends SABM or SABME and gets UA.
+   3. packetd sends SABM or SABME and gets UA.
    4. `CircuitEvent{established{ax25{..., effective{V2_2, MOD_128,
       window 32, n1 256}}}}` arrives.
 4. The node relays bytes both ways.
-5. W1AW sends DISC.  The engine delivers what it had acknowledged,
+5. W1AW sends DISC.  packetd delivers what it had acknowledged,
    then `closed{ax25{DISCONNECTED}}`.
 6. If the operator aborts during step 3, the node drops the
-   `Circuit`.  Its task sends `Disconnect` on the attachment, the
-   engine stops retrying SABM and sends DISC, and the far end never
+   `Circuit`.  Its task sends `Disconnect` on the attachment, packetd stops retrying SABM and sends DISC, and the far end never
    sees a completed connect (L4).
 7. If another client already holds `vhf` and the user's flipped
    call, `connect` fails `ALREADY_EXISTS` (`IN_USE`), and the node
@@ -2316,30 +2482,32 @@ The operator types `C 2 W1AW VIA K1ABC`.
 
 ### 10.2 ubbnode: answering NET/ROM, and a restart
 
-At start, for the node service (`address { netrom "LEMHUB"
-quality=200 }`), ubbnode calls `engine.listen(Netrom { address:
-node_call, advertise: [LEMHUB/200] })`.  The engine holds the
+At start, ubbnode sends `Configure` with the station's NET/ROM node
+(callsign, alias, locked neighbours), its ROSE node and its
+digipeat addresses, from the station configuration.  packetd begins
+NODES broadcasts.  Then, for the node service (`address { netrom "LEMHUB"
+quality=200 }`), ubbnode calls `packet.listen(Netrom { address:
+node_call, advertise: [LEMHUB/200] })`.  packetd holds the
 callsign, advertises LEMHUB and returns `ListenReply{hold 30 s}`.
 
-1. GB7XYZ sends a CONNECT REQUEST for user G4ABC.  The engine holds
+1. GB7XYZ sends a CONNECT REQUEST for user G4ABC.  packetd holds
    it and sends `Held{circuit, caller{netrom{remote{node GB7XYZ,
    user G4ABC}}}}` on `Calls`.
 2. The router resolves the service and calls `held.accept(..)`.
-   The engine sends CONNECT ACK, and the circuit is `ESTABLISHED`.
+   packetd sends CONNECT ACK, and the circuit is `ESTABLISHED`.
 3. If the router cannot serve G4ABC, it calls `held.refuse(..)`, and
    GB7XYZ gets CONNECT ACK with choke.  If ubbnode is too slow, the
    hold expires after 30 s with the same answer.
 4. **Connection loss**, with a grace period (5.3).  If ubbnode's
    connection to packetd drops for 5 s, the circuit stays
-   `ESTABLISHED`, and G4ABC is held choked.  With grace 0, the
-   circuit ends as `OWNER_GONE` instead.  The `Engine` task reconnects and resumes the client, and
-   the circuit re-attaches.  If 300 bytes were in flight and lost,
+   `ESTABLISHED`, and G4ABC is held choked.  The `Handle` task
+   reconnects and resumes the client, and the circuit re-attaches.  If 300 bytes were in flight and lost,
    `Loss{DETACHED, 300}` arrives, and the session tells G4ABC.
 5. **Process restart.**  If ubbnode itself restarts, the old client
    is reaped after the grace period.  Its circuits get an orderly
    disconnect as `OWNER_GONE`, and the new process listens again.
-6. **Engine restart.**  If packetd restarts, the `Engine` task gets
-   `STALE_INSTANCE`.  Every session reads `Closed::EngineLost`, and
+6. **packetd restart.**  If packetd restarts, the `Handle` task gets
+   `STALE_INSTANCE`.  Every session reads `Closed::Restarted`, and
    the `Listener` handle listens again.
 
 ### 10.3 ubbnode: BBS forwarding over a typed failure
@@ -2355,7 +2523,7 @@ The forward task connects to GB7ABC over NET/ROM.
 ### 10.4 ttylinkd
 
 ```rust
-let mut talk = engine.listen(listen::Request::Ax25 { address: Some(talk_call), ports: vec![], .. }).await?;
+let mut talk = packet.listen(listen::Request::Ax25 { address: Some(talk_call), ports: vec![], .. }).await?;
 loop {
     let held = talk.next().await;
     let circuit = held.accept(Options::default()).await?;
@@ -2369,7 +2537,7 @@ log line.
 ### 10.5 aprsd
 
 ```rust
-let mut aprs = engine.bind(bind::Request::Ax25 { port: vhf, address: n7lem_10 }).await?;
+let mut aprs = packet.bind(bind::Request::Ax25 { port: vhf, address: n7lem_10 }).await?;
 ```
 
 The bind's `Datagram` filter is any destination, PID 0xF0.
@@ -2399,7 +2567,7 @@ The bind's `Datagram` filter is any destination, PID 0xF0.
 - `PACLEN`, `MAXFRAME`, `FRACK` and `RETRY` set `ax25::Options`
   paclen, window, T1 and N2.  They apply to the next connect, and
   to a live circuit through `set` where the protocol allows.
-- `MONITOR ON` is `engine.monitor(ports: [port], frames: true)`.
+- `MONITOR ON` is `packet.monitor(ports: [port], frames: true)`.
   The emulator formats from `ax25::Frame` instead of decoding
   bytes.
 - `UNPROTO` text is `Send::Ui` on the bind.
@@ -2407,7 +2575,7 @@ The bind's `Datagram` filter is any destination, PID 0xF0.
 
 ### 10.7 RHP for WhatsPac
 
-- `open` is `engine.connect(ax25)`.  The reply goes out with the
+- `open` is `packet.connect(ax25)`.  The reply goes out with the
   circuit's number as the RHP handle once `established()` resolves,
   in a task per handle.  It is never awaited in the WebSocket loop.
 - `close` is `circuit.disconnect()`.  The RHP `close` push follows
@@ -2418,7 +2586,7 @@ The bind's `Datagram` filter is any destination, PID 0xF0.
 ### 10.8 `call`
 
 ```
-call --engine unix:/run/packetd.sock ax25 W1AW --via K1ABC --port vhf
+call --packetd unix:/run/packetd.sock ax25 W1AW --via K1ABC --port vhf
 ```
 
 `call` registers, connects, prints `Established.effective`, and
@@ -2450,7 +2618,7 @@ servers: there are now two interfaces, each with one server.
 
 Each step is one bead-sized task under urf-e5u.  Each is test-first,
 and each leaves the workspace building with its tests passing.  The
-old service stays until step 15, and packetd serves both
+old service stays until step 17, and packetd serves both
 meanwhile.  urf-e5u.1 to .6 fix today's defects on the old API in
 the meantime.
 
@@ -2477,44 +2645,55 @@ the meantime.
    the address-in-use table (6.9) and reaping (6.5), with
    `Register`, `Unregister`, `Close`, `Info` and `Objects`.  No
    protocol yet.
-6. **packetd serves `Monitor`**, with decoded `ax25::Frame`,
+6. **packetd's identity by `Configure`** (6.11).  The node callsign,
+   alias and HAM-64 address, port callsigns, `netrom.callsign` and
+   digipeat aliases leave packetd's KDL configuration
+   (`packetd/src/config.rs:197-209,295-310,459-468`).  Timers and
+   intervals stay.  This step also covers:
+   - `Configure` and `Configuration`;
+   - dispatch by S1 to S4, including ignoring calls that are not
+     ours;
+   - PID dispatch and shared links (I4 to I7);
+   - ubbnode sending `Configure` at start, from the station
+     configuration.
+7. **packetd serves `Monitor`**, with decoded `ax25::Frame`,
    `netrom::Packet` and `rose::Packet`, `heard`, and `Dropped`.
    Frame decoding moves out of `urf::monitor` into packetd.
-7. **packetd serves `Bind` and `Datagram`**: AX.25 UI, raw frames
+8. **packetd serves `Bind` and `Datagram`**: AX.25 UI, raw frames
    and ARNGLL, with `Sent` and `Dropped`.
-8. **packetd holds AX.25 calls.**  The switch and link thread hold a
+9. **packetd holds AX.25 calls.**  The switch and link thread hold a
    SABM or SABME unanswered for a listener, treat its
    retransmissions as the same call, and answer on accept, refusal
-   or hold expiry (A2 to A5).  Today the engine sends UA first and
+   or hold expiry (A2 to A5).  Today packetd sends UA first and
    offers after.
-9. **packetd serves `Listen`, `Calls`, `Accept` and `Refuse` for
+10. **packetd serves `Listen`, `Calls`, `Accept` and `Refuse` for
    AX.25.**
-10. **packetd serves `Connect`, `Attach`, `SetOptions`, `Disconnect`
+11. **packetd serves `Connect`, `Attach`, `SetOptions`, `Disconnect`
     and `Abort` for AX.25.**  This includes STREAM and SEQPACKET,
     `Effective`, typed outcomes, abandon, counted bytes, the
     keepalive, the stream window and `max_concurrent_streams`.
-11. **NET/ROM on v1.**  INP3 as a routing method, one listener per
+12. **NET/ROM on v1.**  INP3 as a routing method, one listener per
     callsign, aliases advertised for one callsign, and CONNECT
     REQUEST held.
-12. **ROSE on v1.**  CALL REQUEST held, and `Cleared` with cause and
+13. **ROSE on v1.**  CALL REQUEST held, and `Cleared` with cause and
     diagnostic.
-13. **The urf handle** (`urf::packet`, section 9): resume,
+14. **The urf handle** (`urf::packet`, section 9): resume,
     re-attach, re-listen, rebind and resubscribe, with
-    `Option<Engine>` in place of `Connector`.
-14. **The terminal interface.**  sessiond's telnet and SSH move
+    `Option<Handle>` in place of `Connector`.
+15. **The terminal interface.**  sessiond's telnet and SSH move
     from the packet API to `proto/terminal` (10.9), with its own
     design note.  The urf handle offers its sessions to ubbnode's
     router as in 10.9.
-15. **Clients move to the handle, one bead each:**
+16. **Clients move to the handle, one bead each:**
     - aprsd;
     - kissemud;
     - ttylinkd;
     - ubbnode's sessions and router;
     - ubbnode's RHP;
     - `call`.
-16. **Remove the old API.**  Remove `service Packet` v0, its
+17. **Remove the old API.**  Remove `service Packet` v0, its
     messages, `urf::engine`'s `Attached` and the `Connector` trait.
-17. **Retire session-interface.md** (owner, 2026-10-13).
+18. **Retire session-interface.md** (owner, 2026-10-13).
     - Move what still governs urf's own use (routing a circuit to a
       service, which callsign a placed link uses) to
       session-wiring.md.
@@ -2529,42 +2708,35 @@ the meantime.
 | Question | Decision |
 |---|---|
 | Socket model | Server-side objects named by opaque descriptors; live until disconnected or reaped (5.1). |
+| Reconnect | Descriptors survive for a grace period, configurable and 30 s by default; loss in the gap is reported exactly, with no replay (5.3). |
 | Package naming | Per-protocol packages: `packet.v1.ax25.Address`. |
 | Telnet and SSH | Leave the published API for `proto/terminal`, an interface between our programs that sessiond serves (10.9). |
 | INP3 | A NET/ROM routing method; one NET/ROM listener per callsign (8.2). |
 | AX.25 socket types | STREAM and SEQPACKET both in v1. |
-| Screening | Always on; held until accepted or refused, with a hold timeout (6.7). |
-| Raw transmit | In v1, after a bind on the port, with the bound source (6.8). |
+| Screening | Always on; held until accepted or refused (6.7). |
+| Hold times | AX.25 5 s, NET/ROM 30 s, ROSE 60 s; a listener may ask for longer, up to a configured maximum (A4). |
+| Retention | A closed circuit's cause is kept 5 min (L7). |
+| Raw transmit | In v1, after a bind on the port; the bound address is the source or a repeated digipeater (B3). |
 | Source callsigns | Any callsign; refused only when another client holds it (6.9). |
+| Station callsigns | The implementation knows none of its own; each comes from `Listen`, `Bind` or `Configure` (6.11). |
 | Monitor `heard` | Kept. |
-| session-interface.md | Retired when the migration is done (step 17). |
 | Closing a listener | Never drops a live connection (A6, from urf-e5u.2). |
+| session-interface.md | Retired when the migration is done (step 18). |
+| Terminology | "The implementation" is any server of `packet.v1`; "packetd" is ours (6). |
 
-### 12.2 Still open
+### 12.2 For review
 
-1. **Descriptor survival across a client reconnect** (5.3).  Is the
-   recommendation right: a grace period, 30 s by default and
-   engine-configured, with counted-byte loss reporting and no
-   replay?  Or grace 0, where every object ends with its
-   connection?
-2. **Port description.**  `modem` and `channel` are timberwolf's
+1. **Station identity (6.11), proposed from the survey in 4.5.**
+   These are new in this revision, for the owner's review:
+   - `Configure` as a declarative, station-owned identity;
+   - dispatch S1 to S4, with calls that are not ours ignored rather
+     than refused;
+   - text on layer 3 links offered to the node's listener (I5);
+   - shared links that end when nothing uses them (I7).
+
+### 12.3 Still open
+
+1. **Port description.**  `modem` and `channel` are timberwolf's
    terms.  Should they become the free-text `Port.description`, or
-   should the published API drop them and urf read them from its
-   own configuration?
-3. **The engine's own callsigns.**  An AX.25 call to the callsign an
-   engine uses for its NET/ROM or ROSE links carries the engine's
-   layer 3.  Should listening on or binding that callsign be
-   refused?  If not, how do text frames on such a link reach a
-   listener while 6.7 holds every call?  session-wiring.md requires
-   that text frames on a link that also carries NET/ROM circuits
-   reach the right place.
-4. **Raw frames and digipeating.**  B3 requires the bound address as
-   a raw frame's source.  A client digipeater sends frames with
-   someone else's source and its own address in the path, with H
-   set.  Should B3 also allow the bound address as a repeated
-   digipeater?
-5. **Hold time defaults** (A4): AX.25 5 s, NET/ROM 30 s, ROSE 60 s.
-   May a listener ask for more than the engine's default, up to an
-   engine bound?
-6. **Retention** (L7): is 5 min the right default for keeping a
-   closed circuit's cause?
+   should the published API drop them, with urf reading them from
+   its own configuration?
