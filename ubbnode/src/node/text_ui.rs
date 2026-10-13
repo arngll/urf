@@ -2,7 +2,7 @@
 
 //! Node text UI: sans-IO command dispatch layer.
 //!
-//! Design: [node-mvc](/docs/design/node-mvc.md)
+//! Design: [composable-commands](/docs/ubbnode/design/composable-commands.md)
 //!
 //! [`TextUi`] holds decomposed handles (for sysop authentication)
 //! and a [`CommandStack`](crate::command::stack::CommandStack) of composable

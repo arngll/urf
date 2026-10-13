@@ -2,7 +2,7 @@
 
 //! Node command dispatch.
 //!
-//! Design: [node-mvc](/docs/design/node-mvc.md)
+//! Design: [composable-commands](/docs/ubbnode/design/composable-commands.md)
 //!
 //! Composable parsers handle command dispatch directly — each parser
 //! holds the specific handles it needs.  [`TextUi`] wraps the parser
