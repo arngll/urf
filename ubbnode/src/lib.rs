@@ -26,6 +26,7 @@
 #![allow(rustdoc::private_intra_doc_links)]
 
 // The node's own types, its stores, and the ABTP and DIDADIT protocols.
+pub mod aprs;
 pub mod protocol;
 pub mod store;
 pub mod types;

@@ -81,10 +81,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_station_record_survives_the_wire() {
+    fn a_station_is_the_record_the_daemon_serves() {
         let st = Station {
             id: "W1AW-9".into(),
-            pos: Some(Position::new(42.0, -72.0)),
+            pos: Some(Position { lat: 42.0, lon: -72.0, ambiguity: 1 }),
             symbol: Some(Symbol::new(b'/', b'#')),
             course_speed: Some(CourseSpeed { course: 90, speed: 12.5 }),
             altitude: Some(120.0),
@@ -93,8 +93,26 @@ mod tests {
             last_heard: 1_800_000_000,
             packet_count: 3,
             last_port: "vhf0".into(),
-            position_history: [(1_800_000_000, Position::new(42.0, -72.0))].into(),
+            position_history: [(1_799_999_000, Position::new(41.0, -71.0))].into(),
         };
-        assert_eq!(Station::from(pb::StationRecord::from(&st)), st);
+        assert_eq!(
+            aprs_api::StationRecord::from(&st),
+            aprs_api::StationRecord {
+                id: "W1AW-9".into(),
+                position: Some(aprs_api::Position { lat: 42.0, lon: -72.0, ambiguity: 1 }),
+                symbol: Some(aprs_api::Symbol { table: u32::from(b'/'), code: u32::from(b'#') }),
+                course_speed: Some(aprs_api::CourseSpeed { course: 90, speed: 12.5 }),
+                altitude: Some(120.0),
+                last_comment: "hi".into(),
+                status: "ok".into(),
+                last_heard: 1_800_000_000,
+                packet_count: 3,
+                last_port: "vhf0".into(),
+                history: vec![aprs_api::Fix {
+                    at: 1_799_999_000,
+                    position: Some(aprs_api::Position { lat: 41.0, lon: -71.0, ambiguity: 0 }),
+                }],
+            }
+        );
     }
 }
