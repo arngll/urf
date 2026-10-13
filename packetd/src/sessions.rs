@@ -2,7 +2,7 @@
 
 //! Serving sessions to the session daemon.
 //!
-//! ukza is the server and the session daemon the client.  `Listen`
+//! packetd is the server and the session daemon the client.  `Listen`
 //! creates a listener, `Accept` takes one and returns connections, and
 //! `Connect` places a call.  Each circuit is a stream of its own, so
 //! one busy circuit does not stop the rest.
@@ -14,7 +14,7 @@
 //! connection is seen where it is certain, in the drop of the socket
 //! hyper held for it.
 //!
-//! Design: usrv's `docs/sessiond/design/session-interface.md`.
+//! Design: sessiond's `docs/sessiond/design/session-interface.md`.
 //!
 //! # Backpressure
 //!
@@ -221,7 +221,7 @@ impl Service {
     }
 }
 
-/// The session interface, as ukza serves it.
+/// The session interface, as packetd serves it.
 ///
 /// Cloned per connection by tonic, so the state is behind one `Arc`
 /// rather than the whole service being wrapped in one -- the service
@@ -695,7 +695,7 @@ impl Service {
             packet_api::listen_request::Listen::Telnet(_)
             | packet_api::listen_request::Listen::Ssh(_) => {
                 return Err(Status::unimplemented(
-                    "ukza speaks the radio protocols; telnet and SSH are usrv's to serve",
+                    "packetd speaks the radio protocols; telnet and SSH are sessiond's to serve",
                 ));
             }
         };
@@ -895,7 +895,7 @@ fn loss_reason(why: session::Loss) -> packet_api::LossReason {
 /// reads a reset as the end of the body, so a reset is too.  A stream
 /// that breaks is a client gone without a word: the pump lets go of
 /// the link, which is what the link hears, and it comes down at once
-/// (the model's SessionGone in usrv's circuit_lifecycle.tla).
+/// (the model's SessionGone in sessiond's circuit_lifecycle.tla).
 fn pump_into_link<S>(mut requests: S, writer: session::Writer) -> tokio::task::JoinHandle<()>
 where
     S: Stream<Item = Result<FromClient, Status>> + Send + Unpin + 'static,

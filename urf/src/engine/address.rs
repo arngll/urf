@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: ISC
 
-//! The session interface's addresses, in usrv's terms.
+//! The session interface's addresses, in urf's terms.
 //!
 //! Design: [session-interface](/docs/sessiond/design/session-interface.md)
 //!
 //! The interface addresses a station as a callsign string and an
 //! SSID integer, which is the widest thing a proto3 message can say.
-//! usrv addresses one as a [`station::Id`], which is proof that the
+//! urf addresses one as a [`station::Id`], which is proof that the
 //! callsign is a callsign and the SSID is in range.  Every conversion
 //! between the two lives here, so the rest of the client works in
-//! parsed types and the rest of usrv never sees a wire message.
+//! parsed types and the rest of urf never sees a wire message.
 //!
-//! The conversions into usrv's types are fallible because the engine
-//! can say things usrv cannot name: an SSID above fifteen, an X.121
+//! The conversions into urf's types are fallible because the engine
+//! can say things urf cannot name: an SSID above fifteen, an X.121
 //! number where a session vocabulary has only callsigns.
 
 use std::collections::BTreeMap;
@@ -32,7 +32,7 @@ use crate::transport::{self, CircuitId, Datagram, EngineError};
 use crate::types::netrom::{self, routing};
 use crate::types::{arngll, port, rose, station};
 
-/// Why something the engine said cannot be named in usrv's terms.
+/// Why something the engine said cannot be named in urf's terms.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum Error {
     /// A field the interface requires the engine to set was not set.
@@ -68,7 +68,7 @@ pub enum Error {
     NotAHam { address: String, source: arngll::Error },
     #[error("\"{0}\" is not a socket address")]
     NotASocket(String),
-    #[error("the engine named a time usrv cannot represent: {0}")]
+    #[error("the engine named a time urf cannot represent: {0}")]
     Time(i64),
 }
 
@@ -312,9 +312,9 @@ impl TryFrom<&MonitoredFrame> for MonitorFrame {
     }
 }
 
-/// The engine's status, as usrv reads it.
+/// The engine's status, as urf reads it.
 ///
-/// An entry usrv cannot name is dropped with a warning, as in
+/// An entry urf cannot name is dropped with a warning, as in
 /// [`tables`].
 pub(crate) fn status(reply: &StatusReply) -> transport::Status {
     transport::Status { listeners: kept(&reply.listeners), circuits: kept(&reply.circuits) }
@@ -325,7 +325,7 @@ fn kept<'a, W, T: TryFrom<&'a W, Error = Error>>(wire: &'a [W]) -> Vec<T> {
         .filter_map(|entry| match T::try_from(entry) {
             Ok(parsed) => Some(parsed),
             Err(e) => {
-                log::warn!("the engine reported something usrv cannot name: {e}");
+                log::warn!("the engine reported something urf cannot name: {e}");
                 None
             }
         })
@@ -383,9 +383,9 @@ impl TryFrom<&Neighbor> for routing::Neighbor {
     }
 }
 
-/// The engine's routing tables, as usrv reads them.
+/// The engine's routing tables, as urf reads them.
 ///
-/// An entry usrv cannot name is dropped with a warning rather than
+/// An entry urf cannot name is dropped with a warning rather than
 /// failing the whole reply, as a port is in [`offered`].
 pub(crate) fn tables(reply: &RoutesReply) -> routing::Tables {
     routing::Tables { destinations: kept(&reply.destinations), neighbors: kept(&reply.neighbors) }
@@ -474,11 +474,11 @@ impl TryFrom<&Established> for Info {
     }
 }
 
-/// The ports the engine offers, as usrv numbers them.
+/// The ports the engine offers, as urf numbers them.
 ///
-/// A port past the last usrv can number is dropped with a warning
+/// A port past the last urf can number is dropped with a warning
 /// rather than failing the whole reply: the operator can still use
-/// the ports usrv can name.
+/// the ports urf can name.
 pub(crate) fn offered(reply: &PortsReply) -> BTreeMap<port::Num, transport::Port> {
     reply
         .ports
@@ -486,7 +486,7 @@ pub(crate) fn offered(reply: &PortsReply) -> BTreeMap<port::Num, transport::Port
         .enumerate()
         .filter_map(|(at, p)| {
             let Some(num) = u16::try_from(at + 1).ok().and_then(port::Num::new) else {
-                log::warn!("{:?} is past the last port usrv can number", p.name);
+                log::warn!("{:?} is past the last port urf can number", p.name);
                 return None;
             };
             let station = match p.station.as_ref().map(station::Id::try_from) {

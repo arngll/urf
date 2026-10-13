@@ -899,7 +899,7 @@ fn sent_during(wire: &crossbeam_channel::Receiver<Bytes>, during: Duration) -> V
     sent
 }
 
-/// A client that hangs up and at once lets go of its circuit, as usrv
+/// A client that hangs up and at once lets go of its circuit, as urf
 /// does, keeps its goodbye: what it wrote reaches the peer before the
 /// DISC (ukza-831.99).
 #[tokio::test(flavor = "multi_thread")]

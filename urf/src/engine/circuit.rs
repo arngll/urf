@@ -45,7 +45,7 @@ pub(crate) const QUEUE: usize = 4;
 pub(crate) trait FromClient: Send + 'static {
     /// Bytes for the far end.
     fn data(bytes: Bytes) -> Self;
-    /// usrv is done with the circuit.
+    /// urf is done with the circuit.
     fn disconnect() -> Self;
     fn binary(binary: bool) -> Self;
 }
@@ -161,7 +161,7 @@ pub(crate) struct Stream {
     /// The engine's half of the stream, read where the session reads.
     from_engine: mpsc::Receiver<Result<FromEngine, Status>>,
     asks: mpsc::Sender<()>,
-    /// Set when usrv is done with the circuit.
+    /// Set when urf is done with the circuit.
     closed: CancellationToken,
 }
 

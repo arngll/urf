@@ -5,7 +5,7 @@
 //!
 //! [`Double`] implements `Sessions` in the test process and reports
 //! everything it heard, so these tests say what the client puts on
-//! the wire and what it does with the answers, without needing ukza.
+//! the wire and what it does with the answers, without needing packetd.
 
 use std::collections::VecDeque;
 use std::ops::ControlFlow;
@@ -1434,7 +1434,7 @@ async fn listeners_lost_with_the_connection_are_registered_again() {
     let (double, mut overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
     // One refused accept is what losing the connection looks like
-    // from here: the listeners are gone and nothing usrv holds says
+    // from here: the listeners are gone and nothing urf holds says
     // so until it asks.
     double.refusing_accepts(1);
     let engine = attach(double).await;

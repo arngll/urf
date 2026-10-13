@@ -4,10 +4,10 @@
 //!
 //! Design: [session-interface](/docs/sessiond/design/session-interface.md)
 //!
-//! [`crate::transport::Connector`] declares what usrv asks of
+//! [`crate::transport::Connector`] declares what urf asks of
 //! the protocol engine; [`crate::transport::Unattached`] is the
 //! answer when there is no engine.  [`Attached`] is the other answer:
-//! a client of ukza's `Sessions` service, which opens circuits
+//! a client of packetd's `Sessions` service, which opens circuits
 //! outbound, sends datagrams, reports the engine's ports, and — once
 //! [`Connector::listen`] hands it a router — registers listeners and
 //! answers the circuits they accept.
@@ -18,7 +18,7 @@
 //! call but starting the whole attachment again.
 //!
 //! The wire messages stay at this boundary: `address` converts them
-//! to and from usrv's parsed types, `circuit` moves one circuit's
+//! to and from urf's parsed types, `circuit` moves one circuit's
 //! bytes, and nothing outside this module names a `packet_api` message.
 
 pub(crate) mod address;
@@ -88,7 +88,7 @@ type Interface = PacketClient<tonic::transport::Channel>;
 
 /// How many accepts to keep outstanding on each listener.
 ///
-/// More than one, so a caller does not wait for usrv to notice that
+/// More than one, so a caller does not wait for urf to notice that
 /// the last accept was taken; few, because the engine's own backlog
 /// is what holds callers and each of these is a stream of its own.
 const OUTSTANDING_ACCEPTS: usize = 4;
@@ -118,9 +118,9 @@ pub(crate) struct Ssh {
 
 /// Where the station answers callers.
 ///
-/// The engine holds a listener for each of these on usrv's behalf.
+/// The engine holds a listener for each of these on urf's behalf.
 /// Built from the station's identity and the services it configures,
-/// because usrv holds the service configuration and so is the half
+/// because urf holds the service configuration and so is the half
 /// that says what to listen for.
 #[derive(Debug, Clone, Default)]
 pub struct Listeners {
@@ -566,7 +566,7 @@ struct Feeds {
     datagrams: broadcast::Sender<Datagram>,
 }
 
-/// Hold the attachment to the engine for as long as usrv runs.
+/// Hold the attachment to the engine for as long as urf runs.
 ///
 /// Losing the connection loses the engine's listeners with it, so
 /// each attachment starts over rather than resuming: read the ports,
@@ -594,7 +594,7 @@ async fn run(
         .await;
 }
 
-/// One attachment: what usrv does with the engine while it is there.
+/// One attachment: what urf does with the engine while it is there.
 ///
 /// Returns when the attachment is over, having closed whatever
 /// listeners it opened.  Closing them is what keeps a failure that
@@ -649,7 +649,7 @@ async fn hang_up(sessions: &mut Interface, registered: Vec<u64>) {
 ///
 /// Each listener keeps [`OUTSTANDING_ACCEPTS`] accepts waiting on it,
 /// and each is replaced as it is taken, so a caller never waits for
-/// usrv to come back round.
+/// urf to come back round.
 async fn answer(
     sessions: &mut Interface,
     requests: Vec<Wanted>,
@@ -880,7 +880,7 @@ async fn take(
 
 /// Hand an accepted circuit to the router.
 ///
-/// A circuit usrv cannot name is ended rather than answered: the
+/// A circuit urf cannot name is ended rather than answered: the
 /// caller gets a disconnect instead of a session that has nobody to
 /// address.
 async fn arrived(
