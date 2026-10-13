@@ -203,7 +203,9 @@ async fn established(
 ) -> Result<Circuit, Error> {
     let remote = match stream.message().await?.and_then(|m| m.message) {
         Some(from_engine::Message::Established(e)) => match e.remote.and_then(|a| a.address) {
-            Some(packet_api::address::Address::Station(station)) => id_of(&station)?,
+            Some(packet_api::address::Address::Station(station)) => {
+                station::Id::try_from(&station)?
+            }
             other => {
                 return Err(Error::Failed(format!("the far end is not a station: {other:?}")));
             }
@@ -297,15 +299,16 @@ fn take(listener: u64, paclen: Option<Paclen>) -> Inbound {
     }
 }
 
+impl From<urf::types::station::WireError> for Error {
+    fn from(e: urf::types::station::WireError) -> Self {
+        Self::Failed(e.to_string())
+    }
+}
+
 impl From<tonic::Status> for Error {
     fn from(status: tonic::Status) -> Self {
         Self::Refused(status.message().to_owned())
     }
-}
-
-fn id_of(station: &Station) -> Result<station::Id, Error> {
-    let text = format!("{}-{}", station.callsign, station.ssid);
-    station::Id::try_from(text.as_str()).map_err(|e| Error::Failed(format!("{text}: {e}")))
 }
 
 impl fmt::Debug for Uplink {

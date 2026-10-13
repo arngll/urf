@@ -201,7 +201,11 @@ and the steps above left pieces behind.  Each is a step here:
     `urf::dial`, `urf::listen` and `packet_api::Station::from`, and the
     conversion's tests are urf's.
 
-Steps 10 to 13 are done (2026-10-13).
+14. **kissemud takes urf's station conversion** (urf-knn.10) in
+    place of formatting a `packet_api::Station` as text and parsing
+    it.
+
+Steps 10 to 14 are done (2026-10-13).
 
 ## Where things went
 
