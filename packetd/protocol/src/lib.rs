@@ -14,9 +14,6 @@
     clippy::needless_pass_by_value
 )]
 
-pub mod callsign;
-pub use callsign::Callsign;
-
 pub mod station;
 pub mod timers;
 pub(crate) mod wire;
@@ -28,7 +25,6 @@ pub mod rose;
 pub mod seq;
 
 pub mod fcs;
-pub mod hamaddr;
 
 // ---------------------------------------------------------------------------
 // Frame classifier

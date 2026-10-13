@@ -9,7 +9,7 @@
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
 use crate::arngll::frame::{Direction, FrameInfo, FrameType};
-use crate::hamaddr::HamAddr;
+use urf::types::arngll::HamAddr;
 
 /// Relay a frame if its relay address matches one of our addresses and
 /// the direction bit indicates it is heading toward the relay (not yet relayed).

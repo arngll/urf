@@ -33,11 +33,12 @@ use winnow::prelude::*;
 use winnow::stream::Stream;
 use winnow::{binary, token};
 
-use crate::station;
+use crate::station::DecodeError;
 use crate::wire::{self, Input};
+use urf::types::station;
 
 use super::header::NodeAddress;
-use super::routing::Alias;
+use urf::types::netrom::Alias;
 
 // ---------------------------------------------------------------------------
 // Target time
@@ -282,7 +283,7 @@ fn rip(input: &mut Input<'_>) -> Result<Rip, Error> {
     let (node, hops, ticks) = (token::take(7usize), binary::u8, binary::be_u16)
         .parse_next(input)
         .map_err(|_: Error| Error::Truncated(at))?;
-    let node = NodeAddress::parser::<station::DecodeError>(&mut Input::new(node))
+    let node = NodeAddress::parser::<DecodeError>(&mut Input::new(node))
         .map_err(|_| Error::Callsign(at))?
         .id();
     let mut options = Vec::new();

@@ -169,7 +169,7 @@ fn main() -> anyhow::Result<()> {
 
     let modem_specs = modem_adapter::specs(&config);
     let mut modem = modem_adapter::start(runtime.handle(), &modem_specs)?;
-    let node_id = protocol::station::Id::from(config.node.callsign);
+    let node_id = urf::types::station::Id::from(config.node.callsign);
     let ports = ports_of(&config, &mut modem, node_id)?;
 
     // Management channel for switch commands (NewLink, LinkDown).
@@ -252,7 +252,7 @@ struct PortSetup<'a> {
 fn ports_of<'a>(
     config: &'a config::Config,
     modem: &mut modem_adapter::ModemHandle,
-    node_id: protocol::station::Id,
+    node_id: urf::types::station::Id,
 ) -> anyhow::Result<Vec<PortSetup<'a>>> {
     let mut ports = Vec::new();
     for (name, handle) in modem.ports.drain() {
@@ -287,7 +287,7 @@ fn ports_of<'a>(
 fn switch_over(
     config: &config::Config,
     ports: &[PortSetup<'_>],
-    node_id: protocol::station::Id,
+    node_id: urf::types::station::Id,
     mgmt_tx: crossbeam_channel::Sender<switch::Command>,
     netrom_tap_tx: crossbeam_channel::Sender<switch::Tapped>,
     rose_tap_tx: crossbeam_channel::Sender<switch::Tapped>,
@@ -321,7 +321,7 @@ type Layer<H> = Option<(H, std::thread::JoinHandle<()>)>;
 fn router_of(
     config: &config::Config,
     switch: &switch::Handle,
-    node_id: protocol::station::Id,
+    node_id: urf::types::station::Id,
     tap: crossbeam_channel::Receiver<switch::Tapped>,
 ) -> anyhow::Result<Layer<router::Handle>> {
     let Some(netrom) = &config.netrom else {
@@ -345,7 +345,7 @@ fn router_of(
 fn rose_of(
     config: &config::Config,
     switch: &switch::Handle,
-    node_id: protocol::station::Id,
+    node_id: urf::types::station::Id,
     tap: crossbeam_channel::Receiver<switch::Tapped>,
     users: crossbeam_channel::Receiver<switch::UserLink>,
 ) -> anyhow::Result<Layer<rose::Handle>> {

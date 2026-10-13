@@ -4,7 +4,7 @@
 
 use std::num::NonZeroUsize;
 
-use protocol::station;
+use urf::types::station;
 
 use super::{Address, Kind, Listeners, Ports};
 

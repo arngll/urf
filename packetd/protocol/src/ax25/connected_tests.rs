@@ -15,7 +15,7 @@ use super::state::{
     Retry, SFrame, TimerRecovery, WindowSize,
 };
 use super::{Final, Pid, Poll};
-use crate::station;
+use urf::types::station;
 
 fn test_id(call: &str) -> station::Id {
     station::Id::try_from(call).unwrap()

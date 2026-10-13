@@ -12,21 +12,8 @@ use bitfield_struct::bitfield;
 
 use winnow::error::{FromExternalError, ParserError};
 
-use crate::callsign::{self, Callsign};
 use crate::wire::{self, Input};
-
-// ---------------------------------------------------------------------------
-// Ssid
-// ---------------------------------------------------------------------------
-
-pub use urf::types::station::Ssid;
-
-// ---------------------------------------------------------------------------
-// Id
-// ---------------------------------------------------------------------------
-
-pub use urf::types::station::Error as ParseError;
-pub use urf::types::station::Id;
+use urf::types::station::{Callsign, Id, Ssid};
 
 // ---------------------------------------------------------------------------
 // Shared shifted-ASCII decode
@@ -57,7 +44,7 @@ pub(crate) fn subfield<'a, E: wire::Error<'a, DecodeError>>(
         }
     }
     let Ok(call) = Callsign::from_ascii(&call[..len]) else {
-        let error = DecodeError::Callsign(callsign::Error::Empty);
+        let error = DecodeError::EmptyCallsign;
         return Err(E::from_external_error(input, error));
     };
     Ok((call, SsidByte::from_bits(bytes[6])))
@@ -80,8 +67,8 @@ pub enum DecodeError {
         raw: u8,
     },
     /// The callsign portion was not valid.
-    #[error("invalid callsign in wire bytes: {0}")]
-    Callsign(#[from] callsign::Error),
+    #[error("empty callsign in wire bytes")]
+    EmptyCallsign,
     /// Fewer than seven bytes, where a subfield is parsed on its own.
     #[error("address subfield shorter than seven bytes")]
     TooShort,

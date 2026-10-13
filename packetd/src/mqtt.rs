@@ -21,10 +21,10 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use protocol::ax25::frame::{ControlField, Final, Poll, PollFinal};
 use protocol::ax25::{Addressed, Frame, Modulus};
-use protocol::station;
 use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
 use serde::Serialize;
 use tracing::{debug, info, warn};
+use urf::types::station;
 
 use crate::config::MqttConfig;
 use crate::listener::Ports;

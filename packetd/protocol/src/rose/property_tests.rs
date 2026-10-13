@@ -6,10 +6,10 @@
 use proptest::prelude::*;
 
 use super::access::{self, Access};
-use super::address::RoseAddress;
 use super::facility::{Facilities, Failed};
 use super::packet::Packet;
 use crate::tests::strategy;
+use urf::types::rose::Address;
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
@@ -31,7 +31,7 @@ proptest! {
         fields in prop::collection::vec(
             prop_oneof![
                 strategy::id(),
-                "[0-9]{1,6}".prop_map(|digits| crate::station::Id::try_from(digits.as_str())
+                "[0-9]{1,6}".prop_map(|digits| urf::types::station::Id::try_from(digits.as_str())
                     .expect("digits are a callsign")),
             ],
             0..6,
@@ -45,7 +45,7 @@ proptest! {
 
     #[test]
     fn an_address_reads_back_as_it_displays(address in strategy::rose_address()) {
-        prop_assert_eq!(RoseAddress::parse_str(&address.digits()), Ok(address));
+        prop_assert_eq!(Address::parse_str(&address.digits()), Ok(address));
     }
 
     #[test]
@@ -76,7 +76,7 @@ proptest! {
         if let Ok((facilities, _)) = Facilities::parse(&bytes) {
             let _ = format!("{facilities:?}");
         }
-        if let Ok(address) = RoseAddress::parse_str(&text) {
+        if let Ok(address) = Address::parse_str(&text) {
             let _ = format!("{address} {address:?}");
         }
     }

@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 
 use bytes::Bytes;
 use protocol::ax25::{Addressed, Modulus, Pid};
-use protocol::station;
+use urf::types::station;
 
 use crate::listener::Ports;
 use crate::port;

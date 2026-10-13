@@ -164,7 +164,7 @@ fn error_display_too_short() {
 
 #[test]
 fn error_display_address() {
-    let e = Error::Address(station::DecodeError::EmptyCallsign);
+    let e = Error::Address(DecodeError::EmptyCallsign);
     assert_eq!(
         e.to_string(),
         "NET/ROM address error: empty callsign in wire bytes"
@@ -180,7 +180,7 @@ fn error_display_unknown_opcode() {
 #[test]
 fn error_source_address_is_some() {
     use std::error::Error as StdError;
-    let e = Error::Address(station::DecodeError::EmptyCallsign);
+    let e = Error::Address(DecodeError::EmptyCallsign);
     assert!(e.source().is_some());
 }
 
@@ -233,10 +233,7 @@ fn node_address_invalid_char() {
     // Byte with odd value in first position: 0x01 >> 1 = 0x00 (NUL), invalid.
     let bytes: [u8; 7] = [0x01, 0x40, 0x40, 0x40, 0x40, 0x40, 0x60];
     let result = NodeAddress::parse(&bytes);
-    assert!(matches!(
-        result,
-        Err(station::DecodeError::InvalidChar { .. })
-    ));
+    assert!(matches!(result, Err(DecodeError::InvalidChar { .. })));
 }
 
 #[test]
@@ -244,7 +241,7 @@ fn node_address_empty_callsign() {
     // All spaces shifted: 0x40 = ' ' << 1.
     let bytes: [u8; 7] = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x60];
     let result = NodeAddress::parse(&bytes);
-    assert_eq!(result, Err(station::DecodeError::EmptyCallsign));
+    assert_eq!(result, Err(DecodeError::EmptyCallsign));
 }
 
 // --- TransportHeader error paths ---
@@ -444,7 +441,7 @@ fn network_header_bad_origin_address() {
     let result = NetworkHeader::parse(&bytes);
     assert!(matches!(
         result,
-        Err(Error::Address(station::DecodeError::EmptyCallsign))
+        Err(Error::Address(DecodeError::EmptyCallsign))
     ));
 }
 
@@ -462,7 +459,7 @@ fn network_header_bad_destination_address() {
     let result = NetworkHeader::parse(&bytes);
     assert!(matches!(
         result,
-        Err(Error::Address(station::DecodeError::EmptyCallsign))
+        Err(Error::Address(DecodeError::EmptyCallsign))
     ));
 }
 
@@ -525,7 +522,7 @@ fn a_network_header_says_how_long_the_short_input_was_and_where_a_bad_byte_lies(
     bytes[7 + 2] = 0x01;
     assert_eq!(
         NetworkHeader::parse(&bytes),
-        Err(Error::Address(station::DecodeError::InvalidChar {
+        Err(Error::Address(DecodeError::InvalidChar {
             byte_index: 2,
             raw: 0x01
         }))

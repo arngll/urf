@@ -19,8 +19,8 @@ use winnow::error::{FromExternalError, ParserError};
 use winnow::prelude::*;
 use winnow::{binary, token};
 
-use crate::hamaddr::{self, HamAddr};
 use crate::wire::{self, Input};
+use urf::types::arngll::{HamAddr, HamAddrError};
 
 // ---------------------------------------------------------------------------
 // FCF bitfield types
@@ -634,8 +634,8 @@ impl<'a> ParserError<Input<'a>> for Error {
     }
 }
 
-impl<'a> FromExternalError<Input<'a>, hamaddr::Error> for Error {
-    fn from_external_error(_: &Input<'a>, _: hamaddr::Error) -> Self {
+impl<'a> FromExternalError<Input<'a>, HamAddrError> for Error {
+    fn from_external_error(_: &Input<'a>, _: HamAddrError) -> Self {
         Self::InvalidAddress
     }
 }

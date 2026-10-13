@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use protocol::ax25::{self, ControlField, UnnumberedKind};
-use protocol::station;
+use urf::types::station;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Frame {

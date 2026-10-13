@@ -30,7 +30,7 @@ async fn place_rose_call(
 ) {
     let mut client = client_at(sessions).await;
     let (to_engine, from_us) = tokio::sync::mpsc::channel(8);
-    let address = protocol::rose::address::RoseAddress::parse_str(dst).unwrap();
+    let address = urf::types::rose::Address::parse_str(dst).unwrap();
     to_engine
         .send(packet_api::Outbound {
             message: Some(packet_api::outbound::Message::Endpoint(

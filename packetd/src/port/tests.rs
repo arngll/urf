@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::config::Ax25Params;
 
 use protocol::ax25::frame::UnnumberedKind;
-use protocol::station;
+use urf::types::station;
 
 impl Mac {
     /// A Mac on modem `tw`, channel `2m`, at 1200 baud with a 600 s

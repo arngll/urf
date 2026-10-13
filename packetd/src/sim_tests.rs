@@ -25,10 +25,9 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use packetd::fault::{Impairments, draw};
 use protocol::ax25::{Addressed, Frame, Modulus, Pid};
-use protocol::hamaddr::HamAddr;
 use protocol::netrom::routing::Via;
-use protocol::rose::address::RoseAddress;
-use protocol::station;
+use urf::types::arngll::HamAddr;
+use urf::types::station;
 
 use crate::config::{NetromConfig, PortNetrom, StaticRoute};
 use crate::link_thread::{LinkThread, Woke};
@@ -403,12 +402,12 @@ const X121: [(&str, &str); 3] = [
 ];
 
 /// The ROSE address of `call`, one of the run's stations.
-fn x121(call: &str) -> RoseAddress {
+fn x121(call: &str) -> urf::types::rose::Address {
     let (_, digits) = X121
         .iter()
         .find(|(station, _)| *station == call)
         .expect("a station of the run");
-    RoseAddress::parse_str(digits).expect("an address")
+    urf::types::rose::Address::parse_str(digits).expect("an address")
 }
 
 /// A ROSE station's routes: the station whose address each is for,
@@ -489,11 +488,11 @@ fn netrom_setup(
     neighbor: &str,
     tap: crossbeam_channel::Receiver<switch::Tapped>,
 ) -> router::Setup {
-    let quality = |q| protocol::netrom::routing::Quality::new(q).expect("a quality");
+    let quality = |q| urf::types::netrom::routing::Quality::new(q).expect("a quality");
     router::Setup {
         switch: switch.clone(),
         node,
-        alias: protocol::netrom::routing::Alias::BLANK,
+        alias: urf::types::netrom::Alias::BLANK,
         config: NetromConfig {
             callsign: None,
             quality: quality(192),

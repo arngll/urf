@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use protocol::station;
+use urf::types::station;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Path {

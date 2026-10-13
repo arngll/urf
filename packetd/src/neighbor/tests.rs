@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::session::{Loss, Request, Reset};
-use protocol::station;
+use urf::types::station;
 
 fn via() -> Via<port::Id> {
     Via {

@@ -83,7 +83,7 @@ pub fn bins() -> testkit::packetd::Bins {
 
 /// The station `call` names, as the session interface carries it.
 pub fn station(call: &str) -> packet_api::Station {
-    packet_api::Station::from(protocol::station::Id::try_from(call).unwrap())
+    packet_api::Station::from(urf::types::station::Id::try_from(call).unwrap())
 }
 
 /// A listener the node at `sessions` has taken, its first circuit

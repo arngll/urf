@@ -12,9 +12,10 @@
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md), rose.
 
-use crate::station;
+use urf::types::station;
 
-use super::address::{Digit, RoseAddress};
+use urf::types::rose::Address;
+use urf::types::rose::Digit;
 
 /// A call a user asks for by digipeater path: the address called, its
 /// DNIC when the user named one, and the digipeaters on the called
@@ -79,9 +80,9 @@ impl Access {
 
     /// The address called, at a switch whose own address is `home`: a
     /// national field alone is in `home`'s network.
-    pub fn address(&self, home: RoseAddress) -> RoseAddress {
+    pub fn address(&self, home: Address) -> Address {
         let dnic = self.dnic.unwrap_or_else(|| home.dnic_digits());
-        RoseAddress::from_parts(dnic, self.national)
+        Address::from_parts(dnic, self.national)
     }
 }
 
@@ -89,7 +90,7 @@ impl Access {
 /// `address`: its national field, after its DNIC field when that is
 /// not `home`'s, as a switch inserts it for a caller from another
 /// network (W2VY, Addressing).
-pub fn fields(address: RoseAddress, home: RoseAddress) -> Vec<station::Id> {
+pub fn fields(address: Address, home: Address) -> Vec<station::Id> {
     let digits = address.digits();
     let (dnic, national) = digits.split_at(4);
     let field = |digits: &str| station::Id::try_from(digits).expect("digits are a callsign");

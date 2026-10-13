@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use super::*;
 use crate::ax25::frame::*;
-use crate::station;
 use proptest::prelude::*;
+use urf::types::station;
 
 const LIFETIME: Duration = Duration::from_secs(30);
 

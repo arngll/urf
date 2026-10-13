@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use urf::types::station;
 
 pub(crate) mod strategy;
 
@@ -43,8 +44,8 @@ fn classify_too_short() {
 #[test]
 fn classify_arngll_v0_not_misclassified_as_ax25() {
     let arngll_v0 = arngll::FrameInfo::data(
-        hamaddr::HamAddr::try_from_callsign("X1X").unwrap(),
-        hamaddr::HamAddr::try_from_callsign("N6DRC").unwrap(),
+        urf::types::arngll::HamAddr::try_from_callsign("X1X").unwrap(),
+        urf::types::arngll::HamAddr::try_from_callsign("N6DRC").unwrap(),
         None,
     );
     let bytes = arngll_v0.to_vec(b"test");
@@ -75,8 +76,8 @@ fn odd_second_octet_prefers_arngll_when_both_parsers_accept() {
         frame_type: arngll::FrameType::Ack,
         ack_requested: false,
         network_id: None,
-        dst: hamaddr::HamAddr::EMPTY,
-        src: hamaddr::HamAddr::try_from_callsign("OX1").unwrap(),
+        dst: urf::types::arngll::HamAddr::EMPTY,
+        src: urf::types::arngll::HamAddr::try_from_callsign("OX1").unwrap(),
         relay: None,
         security: None,
         ack_crc: 0x946E,

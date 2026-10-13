@@ -10,15 +10,15 @@ fn ids(calls: &[&str]) -> Vec<station::Id> {
     calls.iter().map(|call| id(call)).collect()
 }
 
-fn address(digits: &str) -> RoseAddress {
-    RoseAddress::parse_str(digits).expect("an address")
+fn address(digits: &str) -> Address {
+    Address::parse_str(digits).expect("an address")
 }
 
 const HOME: &str = "3100555001";
 
 /// What `fields` call, at a switch at [`HOME`]: the address, and the
 /// digipeaters on the called side.
-fn called(fields: &[&str]) -> Result<(RoseAddress, Vec<station::Id>), Error> {
+fn called(fields: &[&str]) -> Result<(Address, Vec<station::Id>), Error> {
     Access::parse(&ids(fields)).map(|access| (access.address(address(HOME)), access.digis))
 }
 

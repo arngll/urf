@@ -11,6 +11,7 @@ cargo-fuzz = true
 bytes = "1"
 libfuzzer-sys = "0.4"
 protocol = { path = "../protocol" }
+urf = { path = "../../urf", default-features = false }
 
 # The fuzzers build with a nightly toolchain and sanitizer flags of
 # their own, so they are a workspace apart from the daemon's.

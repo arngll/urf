@@ -11,10 +11,10 @@ use packet_api::{
     Ax25Endpoint, Endpoint, FromEngine, Inbound, Outbound, Station, endpoint, from_engine, inbound,
     outbound,
 };
-use protocol::station;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::Channel;
+use urf::types::station;
 
 use crate::path::Path;
 use crate::tnc::Paclen;

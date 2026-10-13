@@ -26,7 +26,7 @@ async fn served(service: Service) -> String {
 use protocol::ax25::frame::{
     ControlField, Final, Modulus, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
 };
-use protocol::hamaddr::HamAddr;
+use urf::types::arngll::HamAddr;
 
 use packet_api::packet_client::PacketClient;
 
@@ -247,7 +247,7 @@ async fn rose_engine(call: &str, address: &str, routes: Vec<(&str, &str)>) -> En
     for (prefix, via) in routes {
         let padded = format!("{prefix:0<10}");
         table.add(
-            protocol::rose::address::RoseAddress::parse_str(&padded).unwrap(),
+            urf::types::rose::Address::parse_str(&padded).unwrap(),
             protocol::rose::route::Mask::new(prefix.len() as u8).unwrap(),
             protocol::netrom::routing::Via {
                 id: id(via),
@@ -257,7 +257,7 @@ async fn rose_engine(call: &str, address: &str, routes: Vec<(&str, &str)>) -> En
     }
     let (rose, _thread) = crate::rose::start(crate::rose::Setup {
         switch: switch.clone(),
-        address: protocol::rose::address::RoseAddress::parse_str(address).unwrap(),
+        address: urf::types::rose::Address::parse_str(address).unwrap(),
         node: id(call),
         routes: table,
         params: protocol::rose::state::Params::default(),
@@ -315,7 +315,7 @@ async fn netrom_engine_with(
     let (router, _thread) = crate::router::start(crate::router::Setup {
         switch: switch.clone(),
         node: id(call),
-        alias: protocol::netrom::routing::Alias::BLANK,
+        alias: urf::types::netrom::Alias::BLANK,
         config: crate::config::NetromConfig {
             callsign: None,
             quality: Quality::new(200).unwrap(),

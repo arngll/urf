@@ -12,10 +12,10 @@ use std::time::Duration;
 
 use super::xid::Order;
 use super::{ControlField, Final, Frame, Modulus, Poll, Seq, SupervisoryKind, UnnumberedKind};
-use crate::station;
 use crate::timers::TimerChange;
 use bitflags::bitflags;
 use bytes::Bytes;
+use urf::types::station;
 
 // ---------------------------------------------------------------------------
 // RejectMode

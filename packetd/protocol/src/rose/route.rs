@@ -10,7 +10,7 @@
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
-use super::address::RoseAddress;
+use urf::types::rose::Address;
 
 /// How many digits of a prefix a route matches on: none, for a
 /// route that takes everything, to all ten of an X.121 address.
@@ -34,7 +34,7 @@ impl Mask {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route<N> {
     /// The address prefix.
-    pub prefix: RoseAddress,
+    pub prefix: Address,
     /// How many digits of the prefix count.
     pub mask: Mask,
     /// The neighbors that reach them.
@@ -57,7 +57,7 @@ impl<N: PartialEq> Routes<N> {
     /// Reach `prefix` under `mask` digits through `neighbor`; a
     /// route already there for that prefix and mask gains the
     /// neighbor, after those it has.
-    pub fn add(&mut self, prefix: RoseAddress, mask: Mask, neighbor: N) {
+    pub fn add(&mut self, prefix: Address, mask: Mask, neighbor: N) {
         if let Some(route) = self.routes.iter_mut().find(|r| {
             r.mask == mask
                 && r.prefix.nibbles()[..mask.digits()] == prefix.nibbles()[..mask.digits()]
@@ -80,7 +80,7 @@ impl<N: PartialEq> Routes<N> {
 
     /// The neighbors `address` is reached through, best route first,
     /// each in the order given.
-    pub fn neighbors_for(&self, address: &RoseAddress) -> impl Iterator<Item = &N> {
+    pub fn neighbors_for(&self, address: &Address) -> impl Iterator<Item = &N> {
         let digits = address.nibbles();
         self.routes
             .iter()

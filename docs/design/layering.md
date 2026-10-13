@@ -224,7 +224,16 @@ and the steps above left pieces behind.  Each is a step here:
 19. **packetd's fuzz crate is `packetd-fuzz`** (urf-knn.26), not
     `ukza-fuzz`; ubbnode's fuzz lock lost `aprsd` with step 11.
 
-Steps 10 to 19 are done (2026-10-13).
+20. **packetd's `protocol` names urf's station types by urf's
+    paths** (urf-knn.8).  Its re-exports at step 8's old paths go
+    (`station::{Id, Ssid, ParseError}`, `Callsign`, `hamaddr`,
+    `rose::address`, `netrom::routing::{Alias, Quality,
+    InvalidAlias}`), and every import names `urf::types`.  Its own
+    `callsign::Error` goes with them: the one callsign error the wire
+    decoder can meet is a subfield of spaces, which is
+    `station::DecodeError::EmptyCallsign`.
+
+Steps 10 to 20 are done (2026-10-13).
 
 ## Where things went
 

@@ -130,29 +130,29 @@ struct Args {
 
 /// A station as the operator typed it, checked before it goes on
 /// the wire.
-fn station(text: &str) -> Result<Station, protocol::station::ParseError> {
-    Ok(packet_api::Station::from(protocol::station::Id::try_from(
-        text,
-    )?))
+fn station(text: &str) -> Result<Station, urf::types::station::Error> {
+    Ok(packet_api::Station::from(
+        urf::types::station::Id::try_from(text)?,
+    ))
 }
 
 /// The digipeaters as the operator typed them, in the order a frame
 /// visits them.
-fn digipeaters(texts: &[String]) -> Result<Vec<Station>, protocol::station::ParseError> {
+fn digipeaters(texts: &[String]) -> Result<Vec<Station>, urf::types::station::Error> {
     texts.iter().map(|text| station(text)).collect()
 }
 
 /// An X.121 address as the operator typed it, ten digits.
-fn x121(text: &str) -> Result<packet_api::X121, protocol::rose::address::ParseError> {
-    let address = protocol::rose::address::RoseAddress::parse_str(text)?;
+fn x121(text: &str) -> Result<packet_api::X121, urf::types::rose::ParseError> {
+    let address = urf::types::rose::Address::parse_str(text)?;
     Ok(packet_api::X121 {
         address: address.digits(),
     })
 }
 
 /// A HAM-64 address as the operator typed it, checked the same way.
-fn ham(text: &str) -> Result<packet_api::HamAddress, protocol::hamaddr::Error> {
-    let address = protocol::hamaddr::HamAddr::try_from_callsign(text)?;
+fn ham(text: &str) -> Result<packet_api::HamAddress, urf::types::arngll::HamAddrError> {
+    let address = urf::types::arngll::HamAddr::try_from_callsign(text)?;
     Ok(packet_api::HamAddress {
         address: address.to_callsign(),
     })
@@ -245,11 +245,11 @@ enum Refused {
     #[error("ARNGLL has no connected mode: use --msg or --recv")]
     ArngllNotConnected,
     #[error("{0}")]
-    Station(#[from] protocol::station::ParseError),
+    Station(#[from] urf::types::station::Error),
     #[error("{0}")]
-    X121(#[from] protocol::rose::address::ParseError),
+    X121(#[from] urf::types::rose::ParseError),
     #[error("{0}")]
-    Ham(#[from] protocol::hamaddr::Error),
+    Ham(#[from] urf::types::arngll::HamAddrError),
 }
 
 impl Args {

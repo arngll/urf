@@ -14,8 +14,8 @@ use std::collections::BTreeSet;
 use bytes::Bytes;
 use protocol::arngll::Direction;
 use protocol::ax25::Pid;
-use protocol::hamaddr::HamAddr;
-use protocol::station;
+use urf::types::arngll::HamAddr;
+use urf::types::station;
 
 use crate::listener::Ports;
 use crate::port;

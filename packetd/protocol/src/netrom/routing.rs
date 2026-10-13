@@ -47,8 +47,11 @@ use winnow::error::{FromExternalError, ParserError};
 use winnow::prelude::*;
 use winnow::{binary, token};
 
-use crate::station;
+use crate::station::DecodeError;
 use crate::wire::{self, Input};
+use urf::types::netrom::routing::Quality;
+use urf::types::netrom::{Alias, InvalidAlias};
+use urf::types::station;
 
 use super::frame::Frame;
 use super::header::NodeAddress;
@@ -68,14 +71,6 @@ const NODES_PREFIX_LEN: usize = 7;
 
 /// The byte that says a PID 0xCF UI frame is a NODES broadcast.
 const NODES_SIGNATURE: u8 = 0xFF;
-
-// ---------------------------------------------------------------------------
-// Quality and alias
-// ---------------------------------------------------------------------------
-
-pub use urf::types::netrom::routing::Quality;
-
-pub use urf::types::netrom::{Alias, InvalidAlias};
 
 // ---------------------------------------------------------------------------
 // The NODES broadcast
@@ -157,7 +152,7 @@ fn alias(input: &mut Input<'_>) -> Result<Option<Alias>, NodesError> {
 fn node(input: &mut Input<'_>) -> Result<Option<station::Id>, NodesError> {
     token::take(7usize)
         .map(|bytes| {
-            NodeAddress::parser::<station::DecodeError>(&mut Input::new(bytes))
+            NodeAddress::parser::<DecodeError>(&mut Input::new(bytes))
                 .ok()
                 .map(|node| node.id())
         })

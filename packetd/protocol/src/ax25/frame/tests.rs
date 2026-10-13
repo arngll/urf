@@ -984,7 +984,7 @@ fn frame_error_display_too_short() {
 
 #[test]
 fn frame_error_display_address() {
-    let e = Error::Address(station::DecodeError::InvalidChar {
+    let e = Error::Address(DecodeError::InvalidChar {
         byte_index: 2,
         raw: 0x01,
     });
@@ -1015,7 +1015,7 @@ fn frame_error_display_control() {
 #[test]
 fn frame_error_source_address() {
     use std::error::Error as StdError;
-    let e = Error::Address(station::DecodeError::InvalidChar {
+    let e = Error::Address(DecodeError::InvalidChar {
         byte_index: 0,
         raw: 0x01,
     });
@@ -1278,7 +1278,7 @@ fn a_control_field_is_one_byte_at_modulo_8_two_at_modulo_128_and_a_u_frame_one_a
 
 #[test]
 fn error_from_decode_error() {
-    let de = station::DecodeError::InvalidChar {
+    let de = DecodeError::InvalidChar {
         byte_index: 0,
         raw: 0x01,
     };
@@ -2003,7 +2003,7 @@ mod properties {
             kind in prop_oneof![Just(n_n::Kind::Trace), Just(n_n::Kind::Flood)],
         ) {
             let ours = station::Id::try_from("VK3XX-1").unwrap();
-            let call = crate::callsign::Callsign::new(&format!("{name}{digit}")).unwrap();
+            let call = urf::types::station::Callsign::new(&format!("{name}{digit}")).unwrap();
             let hop = station::Id::new(call, left);
             let after = &after[..after.len().min(7 - repeated.len())];
             let before_hop = repeated.iter().map(|&id| WireId::new(id, true));
@@ -2122,7 +2122,7 @@ fn a_bad_digipeater_address_is_a_bad_address_not_an_unterminated_chain() {
     bytes[21] = 0x03;
     assert_eq!(
         Frame::parse(&bytes),
-        Err(Error::Address(station::DecodeError::InvalidChar {
+        Err(Error::Address(DecodeError::InvalidChar {
             byte_index: 0,
             raw: 0x01,
         }))

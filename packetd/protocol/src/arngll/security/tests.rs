@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::arngll::{Direction, KeyId, MicLen, Security};
-use crate::hamaddr::HamAddr;
+use urf::types::arngll::HamAddr;
 
 fn addr(call: &str) -> HamAddr {
     HamAddr::try_from_callsign(call).unwrap()

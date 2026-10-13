@@ -38,7 +38,7 @@ fn two_senders_never_take_the_same_counter() {
 fn a_frame_heard_twice_at_once_is_taken_once() {
     use protocol::arngll::FrameInfo;
     use protocol::arngll::security::Key;
-    use protocol::hamaddr::HamAddr;
+    use urf::types::arngll::HamAddr;
 
     use super::NotHeard;
 

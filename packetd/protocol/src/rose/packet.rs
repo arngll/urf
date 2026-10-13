@@ -12,7 +12,7 @@ use bitfield_struct::bitfield;
 use bytes::Bytes;
 use std::fmt;
 
-use super::address::RoseAddress;
+use urf::types::rose::Address;
 use winnow::combinator::preceded;
 use winnow::error::ParserError;
 use winnow::prelude::*;
@@ -233,9 +233,9 @@ pub enum PacketBody {
     /// Call Request: establish a virtual call.
     CallRequest {
         /// The called address.
-        dest: RoseAddress,
+        dest: Address,
         /// The caller's address.
-        src: RoseAddress,
+        src: Address,
         /// Raw facilities bytes (parsed separately if needed).
         facilities: Bytes,
     },
@@ -386,8 +386,8 @@ fn call_request(input: &mut Input<'_>) -> Result<PacketBody, Error> {
         return Err(Error::AddressLengths(lengths));
     }
     Ok(PacketBody::CallRequest {
-        dest: RoseAddress::from_bytes(dest).map_err(|_| Error::BadAddress)?,
-        src: RoseAddress::from_bytes(src).map_err(|_| Error::BadAddress)?,
+        dest: Address::from_bytes(dest).map_err(|_| Error::BadAddress)?,
+        src: Address::from_bytes(src).map_err(|_| Error::BadAddress)?,
         facilities: Bytes::copy_from_slice(facilities),
     })
 }

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use protocol::rose::facility::{Facilities, Failed, Party};
 
-use super::{Cause, Lci, Packet, PacketBody, RoseAddress, refused_here, station};
+use super::{Address, Cause, Lci, Packet, PacketBody, refused_here, station};
 
 impl super::Rose {
     /// What is ready now, without waiting.
@@ -34,7 +34,7 @@ fn setup_at(
     let (tap_tx, tap) = crossbeam_channel::unbounded();
     let setup = super::Setup {
         switch: switch.clone(),
-        address: RoseAddress::parse_str(address).expect("an address"),
+        address: Address::parse_str(address).expect("an address"),
         node,
         routes: protocol::rose::route::Routes::default(),
         params: protocol::rose::state::Params::default(),
@@ -66,7 +66,7 @@ fn a_call_to_our_own_address_is_served_over_the_loopback() {
     let (mut rose, switch) = rose_at(here);
     let (_listener, calls) = switch.listeners().register(
         crate::listener::Kind::Rose,
-        crate::listener::Address::X121(RoseAddress::parse_str(here).expect("an address")),
+        crate::listener::Address::X121(Address::parse_str(here).expect("an address")),
         crate::listener::Ports::Every,
         std::num::NonZeroUsize::new(4).unwrap(),
     );
@@ -74,7 +74,7 @@ fn a_call_to_our_own_address_is_served_over_the_loopback() {
     let (attachment, mut caller) = crate::session::attach();
     let user = station::Id::try_from("N7LEM").expect("a station");
     rose.connect(
-        RoseAddress::parse_str(here).expect("an address"),
+        Address::parse_str(here).expect("an address"),
         user,
         station::Id::try_from("NJ7P-3").expect("a station"),
         attachment,
@@ -87,7 +87,7 @@ fn a_call_to_our_own_address_is_served_over_the_loopback() {
         panic!("a ROSE call over the loopback is a Rose");
     };
     assert_eq!(port, crate::port::LOCAL, "it arrived on the loopback");
-    assert_eq!(called, RoseAddress::parse_str(here).expect("an address"));
+    assert_eq!(called, Address::parse_str(here).expect("an address"));
 
     // And the caller is connected, not refused.
     let connected = testkit::polled(std::time::Duration::from_secs(5), || caller.try_recv())
@@ -102,7 +102,7 @@ fn a_call_to_our_own_address_is_served_over_the_loopback() {
 fn a_refusal_says_the_call_failed_at_this_node() {
     let at = Failed {
         call: station::Id::try_from("NJ7P-3").expect("a station"),
-        address: RoseAddress::parse_str("2043651001").expect("an address"),
+        address: Address::parse_str("2043651001").expect("an address"),
     };
     let packet = refused_here(
         Lci::try_from(9).expect("a channel"),
@@ -132,8 +132,8 @@ const HERE: &str = "2043651001";
 const THERE: &str = "2043651002";
 const HEARD_WITHIN: Duration = Duration::from_secs(5);
 
-fn address(digits: &str) -> RoseAddress {
-    RoseAddress::parse_str(digits).expect("an address")
+fn address(digits: &str) -> Address {
+    Address::parse_str(digits).expect("an address")
 }
 
 fn lci(n: u16) -> Lci {

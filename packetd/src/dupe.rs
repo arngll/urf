@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use protocol::station;
+use urf::types::station;
 
 use crate::sync::Mutex;
 

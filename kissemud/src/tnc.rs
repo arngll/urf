@@ -3,7 +3,7 @@
 use std::fmt;
 use std::num::NonZeroU16;
 
-use protocol::station;
+use urf::types::station;
 
 use crate::engine;
 use crate::monitor;

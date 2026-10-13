@@ -391,6 +391,7 @@ dependencies = [
  "bytes",
  "libfuzzer-sys",
  "protocol",
+ "urf",
 ]
 
 [[package]]

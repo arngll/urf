@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 
 use protocol::ax25::{ControlField, UnnumberedKind};
-use protocol::station;
+use urf::types::station;
 
 use crate::config::Streams;
 use crate::engine;

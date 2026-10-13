@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 
-use crate::hamaddr::HamAddr;
+use urf::types::arngll::HamAddr;
 
 /// The next counter each peer may use.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

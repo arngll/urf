@@ -761,18 +761,18 @@ fn assert_full_port_policies(vhf: &PortConfig, uhf: &PortConfig) {
 }
 
 fn assert_full_rose(rose: &RoseConfig) {
-    assert_eq!(rose.address, RoseAddress::parse_str("2080931214").unwrap());
+    assert_eq!(rose.address, Address::parse_str("2080931214").unwrap());
     assert_eq!(
         rose.routes,
         vec![
             RoseRoute {
-                prefix: RoseAddress::parse_str("2080000000").unwrap(),
+                prefix: Address::parse_str("2080000000").unwrap(),
                 mask: Mask::new(4).unwrap(),
                 neighbor: station::Id::try_from("VK2RZA").unwrap(),
                 port: port::Id::num(1),
             },
             RoseRoute {
-                prefix: RoseAddress::parse_str("3020123456").unwrap(),
+                prefix: Address::parse_str("3020123456").unwrap(),
                 mask: Mask::new(6).unwrap(),
                 neighbor: station::Id::try_from("VK3ABC").unwrap(),
                 port: port::Id::num(2),
@@ -1838,7 +1838,7 @@ fn the_rose_routes_make_a_route_table_longest_mask_first() {
         routes.iter().cloned().collect::<Vec<_>>(),
         vec![
             protocol::rose::route::Route {
-                prefix: RoseAddress::parse_str("3020123456").unwrap(),
+                prefix: Address::parse_str("3020123456").unwrap(),
                 mask: Mask::new(6).unwrap(),
                 neighbors: vec![protocol::netrom::routing::Via {
                     id: station::Id::try_from("VK3ABC").unwrap(),
@@ -1846,7 +1846,7 @@ fn the_rose_routes_make_a_route_table_longest_mask_first() {
                 }],
             },
             protocol::rose::route::Route {
-                prefix: RoseAddress::parse_str("2080000000").unwrap(),
+                prefix: Address::parse_str("2080000000").unwrap(),
                 mask: Mask::new(4).unwrap(),
                 neighbors: vec![protocol::netrom::routing::Via {
                     id: station::Id::try_from("VK2RZA").unwrap(),
@@ -2308,8 +2308,8 @@ fn a_rose_switch_covers_the_addresses_it_lists() {
     assert_eq!(
         coverage("    coverage \"2080931215\" \"2080931216\"\n"),
         vec![
-            RoseAddress::parse_str("2080931215").unwrap(),
-            RoseAddress::parse_str("2080931216").unwrap()
+            Address::parse_str("2080931215").unwrap(),
+            Address::parse_str("2080931216").unwrap()
         ]
     );
     assert_eq!(

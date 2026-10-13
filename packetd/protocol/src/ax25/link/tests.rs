@@ -11,8 +11,8 @@ use super::super::state::{
 };
 use super::super::{ControlField, Final, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind};
 use super::*;
-use crate::station;
 use crate::timers::TimerChange;
+use urf::types::station;
 
 // Test station IDs: peer sends to us.
 const LOCAL: &str = "NJ7P";

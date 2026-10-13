@@ -21,7 +21,7 @@ use bytes::Bytes;
 
 use super::frame::{Final, Frame, Modulus, Pid, Poll, Seq, SupervisoryKind, UnnumberedKind};
 use crate::seq::Unacknowledged;
-use crate::station;
+use urf::types::station;
 
 /// What the frame lifetime guard counts: frames acknowledged in this
 /// epoch and the one before, each a lifetime long, and whether the

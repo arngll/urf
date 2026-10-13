@@ -13,18 +13,22 @@ use crate::ax25::frame::{
     SupervisoryKind, UnnumberedKind,
 };
 use crate::ax25::xid::{Classes, HdlcOptions, XidParams};
-use crate::callsign::Callsign;
 use crate::netrom::frame::Frame as NetRomFrame;
 use crate::netrom::header::{
     CircuitT1, ConnectRequestInfo, NetworkHeader, NodeAddress, Opcode, TransportHeader,
 };
 use crate::netrom::inp3::{Flags, Rif, Rip, RipOption, RttMessage, TargetTime};
-use crate::netrom::routing::{Alias, Nodes, NodesEntry, Quality};
-use crate::rose::address::{Digit, RoseAddress};
+use crate::netrom::routing::{Nodes, NodesEntry};
 use crate::rose::facility::{Facilities, Failed, MAX_DIGIS, Party};
 use crate::rose::packet::{Cause, Lci, Packet, PacketBody};
 use crate::seq::{Mod8, Seq};
-use crate::station::{Id, Ssid, WireId};
+use crate::station::WireId;
+use urf::types::netrom::Alias;
+use urf::types::netrom::routing::Quality;
+use urf::types::rose::Address;
+use urf::types::rose::Digit;
+use urf::types::station::Callsign;
+use urf::types::station::{Id, Ssid};
 
 /// Proptest's case count for every codec property.
 pub(crate) const CASES: u32 = 1024;
@@ -368,9 +372,9 @@ pub(crate) fn rtt_message() -> impl Strategy<Value = RttMessage> {
 }
 
 /// Ten decimal digits.
-pub(crate) fn rose_address() -> impl Strategy<Value = RoseAddress> {
+pub(crate) fn rose_address() -> impl Strategy<Value = Address> {
     prop::array::uniform10(0u8..10).prop_map(|digits| {
-        RoseAddress::from_nibbles(digits.map(|d| Digit::try_from(d).expect("under ten")))
+        Address::from_nibbles(digits.map(|d| Digit::try_from(d).expect("under ten")))
     })
 }
 

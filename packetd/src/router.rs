@@ -51,14 +51,15 @@ use protocol::netrom::inp3::{
     self, Flags, Measured, Probe, ProbeParams, Rif, RttMessage, TargetTime,
 };
 use protocol::netrom::routing::{
-    Alias, Hop, Inp3Params, Nodes, Peer, Port as PortPolicy, Quality, Routed, Table, Telling, Via,
-    inp3_quality,
+    Hop, Inp3Params, Nodes, Peer, Port as PortPolicy, Routed, Table, Telling, Via, inp3_quality,
 };
 use protocol::netrom::transport::{
     self, Asked, Circuit, CircuitId, Circuits, Demuxed, Effects, Indication,
 };
-use protocol::station;
 use tracing::{debug, info, warn};
+use urf::types::netrom::Alias;
+use urf::types::netrom::routing::Quality;
+use urf::types::station;
 
 use crate::config::{Inp3Config, NetromConfig, PortNetrom};
 use crate::datagram::{Addressing, Datagram};

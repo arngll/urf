@@ -15,9 +15,9 @@ use protocol::ax25::state::{Mod8Window, NegotiatedParams, Timers};
 use protocol::ax25::{
     ControlField, Final, Modulus, Poll, PollFinal, Seq, SupervisoryKind, Version,
 };
-use protocol::hamaddr::HamAddr;
-use protocol::station;
 use protocol::timers::TimerChange;
+use urf::types::arngll::HamAddr;
+use urf::types::station;
 
 use super::*;
 use crate::port;

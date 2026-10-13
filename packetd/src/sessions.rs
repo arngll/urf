@@ -78,8 +78,9 @@ use tonic::{Request, Response, Status, Streaming};
 use tracing::{debug, info, warn};
 
 use protocol::ax25::Pid;
-use protocol::netrom::routing::{Alias, Quality};
-use protocol::station;
+use urf::types::netrom::Alias;
+use urf::types::netrom::routing::Quality;
+use urf::types::station;
 
 use crate::listener::{self, Address, Kind, Ports};
 use crate::port;
@@ -88,8 +89,7 @@ use crate::router;
 use crate::session::{self, Received};
 use crate::switch;
 use advertised::{Advertised, Advertisement, Change};
-use protocol::hamaddr::HamAddr;
-use protocol::rose::address::RoseAddress;
+use urf::types::arngll::HamAddr;
 
 use packet_api::packet_server::Packet;
 use packet_api::{
@@ -605,8 +605,8 @@ fn ax25_call(ax25: &packet_api::Ax25Endpoint) -> Result<(station::Id, station::I
 }
 
 /// Parse an X.121 address from the wire, saying which field was wrong.
-fn x121_of(x: &packet_api::X121, field: &str) -> Result<RoseAddress, Status> {
-    RoseAddress::parse_str(&x.address)
+fn x121_of(x: &packet_api::X121, field: &str) -> Result<urf::types::rose::Address, Status> {
+    urf::types::rose::Address::parse_str(&x.address)
         .map_err(|e| Status::invalid_argument(format!("{field}: {e}")))
 }
 

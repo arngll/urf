@@ -8,8 +8,8 @@ use protocol::ax25::ControlField;
 use protocol::ax25::Final;
 use protocol::ax25::Frame;
 use protocol::ax25::Modulus;
-use protocol::hamaddr::HamAddr;
 use std::time::Duration;
+use urf::types::arngll::HamAddr;
 
 impl Handle {
     /// Create a new switch handle with the default link limit.
@@ -2107,8 +2107,8 @@ fn user_sabm(via: &[&str]) -> Frame {
 /// W1AW's link to VE7APU, as the switch keys it.
 const USER_KEY: fn() -> LinkKey = || (test_id("W1AW"), test_id("VE7APU"));
 
-fn rose_address(digits: &str) -> protocol::rose::address::RoseAddress {
-    protocol::rose::address::RoseAddress::parse_str(digits).expect("an address")
+fn rose_address(digits: &str) -> urf::types::rose::Address {
+    urf::types::rose::Address::parse_str(digits).expect("an address")
 }
 
 /// The link management was asked to build.

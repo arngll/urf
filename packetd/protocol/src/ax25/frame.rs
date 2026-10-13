@@ -23,8 +23,9 @@ use winnow::{binary, token};
 
 use super::n_n;
 use super::preempt::Preempt;
-use crate::station::{self, WireId};
+use crate::station::{DecodeError, WireId};
 use crate::wire::{self, Input};
+use urf::types::station;
 
 // ---------------------------------------------------------------------------
 // ControlDecodeError
@@ -575,7 +576,7 @@ pub enum Error {
     TooShort(usize),
     /// An address subfield could not be decoded.
     #[error("address decode error: {0}")]
-    Address(#[from] station::DecodeError),
+    Address(#[from] DecodeError),
     /// The extension bit was never set — the address chain has no terminator.
     #[error("address chain has no extension-bit terminator")]
     UnterminatedAddressChain,
@@ -1186,8 +1187,8 @@ impl<'a> ParserError<Input<'a>> for Error {
     }
 }
 
-impl<'a> FromExternalError<Input<'a>, station::DecodeError> for Error {
-    fn from_external_error(_: &Input<'a>, error: station::DecodeError) -> Self {
+impl<'a> FromExternalError<Input<'a>, DecodeError> for Error {
+    fn from_external_error(_: &Input<'a>, error: DecodeError) -> Self {
         Self::Address(error)
     }
 }

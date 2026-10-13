@@ -38,14 +38,14 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use protocol::netrom::routing::Via;
 use protocol::rose::access;
-use protocol::rose::address::RoseAddress;
 use protocol::rose::facility::{Facilities, Failed, Party};
 use protocol::rose::neighbor::{MaxCalls, Neighbor};
 use protocol::rose::packet::{Cause, Lci, Packet, PacketBody};
 use protocol::rose::route::Routes;
 use protocol::rose::state::{self, Call, Closed, Indication};
-use protocol::station;
 use tracing::{debug, info, warn};
+use urf::types::rose::Address;
+use urf::types::station;
 
 use crate::listener::Incoming;
 use crate::neighbor::Links;
@@ -84,7 +84,7 @@ pub(crate) struct Handle {
 
 pub(crate) enum Command {
     Connect {
-        dst: RoseAddress,
+        dst: Address,
         user: station::Id,
         called: station::Id,
         session: Attachment,
@@ -101,7 +101,7 @@ impl Handle {
     /// `Connected`, or `Closed` with why not.
     pub(crate) fn connect(
         &self,
-        dst: RoseAddress,
+        dst: Address,
         user: station::Id,
         called: station::Id,
     ) -> Result<session::Session, NoRose> {
@@ -127,7 +127,7 @@ impl Handle {
 pub(crate) struct Setup {
     pub(crate) switch: switch::Handle,
     /// This node's X.121 address.
-    pub(crate) address: RoseAddress,
+    pub(crate) address: Address,
     /// This node's callsign, which a clear says the call failed at.
     pub(crate) node: station::Id,
     pub(crate) routes: Routes<Via<port::Id>>,
@@ -140,7 +140,7 @@ pub(crate) struct Setup {
     /// a call it places.
     pub(crate) random: fn() -> u8,
     /// The addresses this switch takes as its own besides `address`.
-    pub(crate) coverage: Vec<RoseAddress>,
+    pub(crate) coverage: Vec<Address>,
     /// The port calls for this switch no listener takes are put through
     /// to its users on, if any.
     pub(crate) user_port: Option<port::Id>,
@@ -218,7 +218,7 @@ struct Transit {
     /// On the side toward the neighbor a call was sent on to, until
     /// it accepts: what to ask the next alternative should it refuse.
     attempt: Option<Attempt>,
-    calling_address: RoseAddress,
+    calling_address: Address,
     calling_call: station::Id,
     called_call: station::Id,
     rand: Option<u16>,
@@ -248,7 +248,7 @@ impl Clearing {
 /// its CALL REQUEST said, and the neighbors left to try, in order.
 #[derive(Debug, Clone)]
 struct Attempt {
-    dest: RoseAddress,
+    dest: Address,
     facilities: Bytes,
     alternatives: VecDeque<Via<port::Id>>,
 }
@@ -257,7 +257,7 @@ impl Transit {
     /// Whether a CALL REQUEST from `src` saying `facilities` is the
     /// call this pairing was made for: the same calling address,
     /// callsigns and random number (Linux `rose_same_call`).
-    fn same_call(&self, src: &RoseAddress, facilities: &Facilities) -> bool {
+    fn same_call(&self, src: &Address, facilities: &Facilities) -> bool {
         self.rand == facilities.rand
             && self.calling_address == *src
             && self.calling_call == facilities.calling.call
@@ -320,7 +320,7 @@ impl Serving<CallKey> for Rose {
 
 pub(crate) struct Rose {
     switch: switch::Handle,
-    address: RoseAddress,
+    address: Address,
     node: station::Id,
     routes: Routes<Via<port::Id>>,
     params: state::Params,
@@ -332,7 +332,7 @@ pub(crate) struct Rose {
     /// until the link comes up.
     out_of_order: BTreeMap<Via<port::Id>, Instant>,
     tap: crossbeam_channel::Receiver<Tapped>,
-    coverage: Vec<RoseAddress>,
+    coverage: Vec<Address>,
     user_port: Option<port::Id>,
     users: crossbeam_channel::Receiver<switch::UserLink>,
     /// Users' links spliced to their calls, until both sides end.
@@ -860,7 +860,7 @@ impl Rose {
 
     /// A CALL REQUEST on a free channel: for us, offered to the
     /// listeners; for anyone else, switched through.
-    fn on_call_request(&mut self, key: CallKey, dest: RoseAddress, src: RoseAddress, raw: Bytes) {
+    fn on_call_request(&mut self, key: CallKey, dest: Address, src: Address, raw: Bytes) {
         let (via, lci) = key;
         let facilities = match Facilities::parse(&raw) {
             Ok((facilities, _)) => facilities,
@@ -906,7 +906,7 @@ impl Rose {
     /// Whether a call for `address` is this switch's to take: its own
     /// address, or one it covers, which it takes as its own (W2VY,
     /// "The ROSE X.25 Packet Switch", COVERAGE).
-    fn takes_calls_for(&self, address: RoseAddress) -> bool {
+    fn takes_calls_for(&self, address: Address) -> bool {
         address == self.address || self.coverage.contains(&address)
     }
 
@@ -978,8 +978,8 @@ impl Rose {
     fn switch_call(
         &mut self,
         key: CallKey,
-        dest: RoseAddress,
-        src: RoseAddress,
+        dest: Address,
+        src: Address,
         facilities: &Facilities,
         raw: Bytes,
     ) {
@@ -1042,11 +1042,7 @@ impl Rose {
 
     /// The neighbors the routes name for `dest`, best first and each
     /// once, but `from`, the neighbor a switched call came from.
-    fn alternatives(
-        &self,
-        dest: &RoseAddress,
-        from: Option<Via<port::Id>>,
-    ) -> VecDeque<Via<port::Id>> {
+    fn alternatives(&self, dest: &Address, from: Option<Via<port::Id>>) -> VecDeque<Via<port::Id>> {
         let mut alternatives = VecDeque::new();
         for next in self.routes.neighbors_for(dest).copied() {
             if Some(next) != from && !alternatives.contains(&next) {
@@ -1172,7 +1168,7 @@ impl Rose {
     /// from this node under `user`.
     fn connect(
         &mut self,
-        dst: RoseAddress,
+        dst: Address,
         user: station::Id,
         called: station::Id,
         attachment: Attachment,
@@ -1300,13 +1296,13 @@ impl Rose {
     /// and a call that found one would go out only to come straight
     /// back.  This node's own address is its own to know; anything else
     /// it is called, the switch knows.
-    fn serves(&self, dst: RoseAddress) -> bool {
+    fn serves(&self, dst: Address) -> bool {
         dst == self.address || self.switch.answers_at(crate::listener::Address::X121(dst))
     }
 
     /// Hand a call from `user` to `dst`, an address served here, to the
     /// listeners over the loopback.
-    fn over_the_loopback(&self, dst: RoseAddress, user: station::Id, attachment: Attachment) {
+    fn over_the_loopback(&self, dst: Address, user: station::Id, attachment: Attachment) {
         info!(%dst, %user, "ROSE: a call to this node, over the loopback");
         let here = self.address;
         crate::loopback::hand_over(&self.switch, attachment, dst, |session| {

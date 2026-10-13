@@ -6,8 +6,8 @@ fn id(s: &str) -> station::Id {
     station::Id::try_from(s).unwrap()
 }
 
-fn x121(s: &str) -> RoseAddress {
-    RoseAddress::parse_str(s).unwrap()
+fn x121(s: &str) -> Address {
+    Address::parse_str(s).unwrap()
 }
 
 fn plain() -> Facilities {

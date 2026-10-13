@@ -19,8 +19,8 @@ use lru::LruCache;
 use tracing::{info, warn};
 
 use protocol::ax25::state::NegotiatedParams;
-use protocol::hamaddr::HamAddr;
-use protocol::station;
+use urf::types::arngll::HamAddr;
+use urf::types::station;
 
 use crate::config::{Digipeat, Framing, Medium, Modulation, PortArngll, PortConfig};
 use crate::modem_adapter::{PortHandle, TransmitRequest};

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-use crate::callsign::Callsign;
-use crate::station::{self, Ssid};
+use urf::types::station::Callsign;
+use urf::types::station::{self, Ssid};
 
 pub const MAX_HOPS: u8 = 7;
 
@@ -23,7 +23,7 @@ pub struct Alias {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     #[error("{0}")]
-    Name(#[from] station::ParseError),
+    Name(#[from] station::Error),
     #[error("{0} leaves no room for n: an n-N alias is at most 5 characters")]
     TooLong(String),
     #[error("{0} hops is out of range (1..={MAX_HOPS})")]

@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use protocol::arngll::beacon::{Beacon, Caps, Nonce, Param};
 use protocol::arngll::{FrameInfo, FrameType, NetworkId};
-use protocol::hamaddr::HamAddr;
+use urf::types::arngll::HamAddr;
 
 use crate::config::PortArngll;
 use crate::sync::{Mutex, MutexGuard};

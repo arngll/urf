@@ -7,9 +7,9 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use protocol::Callsign;
-use protocol::hamaddr::HamAddr;
-use protocol::station;
+use urf::types::arngll::HamAddr;
+use urf::types::station;
+use urf::types::station::Callsign;
 
 fuzz_target!(|data: &[u8]| {
     if let Ok(address) = HamAddr::parse(data) {

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use crate::rose::address::RoseAddress;
+use urf::types::rose::Address;
 
 fn seq(value: u8) -> Seq<Mod8> {
     Seq::at(value).unwrap()
 }
 use crate::rose::facility::Party;
-use crate::station;
+use urf::types::station;
 
 fn id(s: &str) -> station::Id {
     station::Id::try_from(s).unwrap()
@@ -16,12 +16,12 @@ fn id(s: &str) -> station::Id {
 fn facilities() -> Facilities {
     Facilities {
         called: Party {
-            address: RoseAddress::parse_str("2080931214").unwrap(),
+            address: Address::parse_str("2080931214").unwrap(),
             call: id("VK2DOT"),
             digis: vec![],
         },
         calling: Party {
-            address: RoseAddress::parse_str("2080123456").unwrap(),
+            address: Address::parse_str("2080123456").unwrap(),
             call: id("N7LEM"),
             digis: vec![],
         },

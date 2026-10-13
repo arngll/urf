@@ -9,15 +9,16 @@ use std::fmt;
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
-use protocol::Callsign;
 use protocol::ax25::state::Mod8Window;
-use protocol::hamaddr::HamAddr;
-use protocol::netrom::routing::{Alias, Quality};
 use protocol::netrom::transport::Window;
-use protocol::rose::address::RoseAddress;
 use protocol::rose::neighbor::MaxCalls;
 use protocol::rose::route::Mask;
-use protocol::station;
+use urf::types::arngll::HamAddr;
+use urf::types::netrom::Alias;
+use urf::types::netrom::routing::Quality;
+use urf::types::rose::Address;
+use urf::types::station;
+use urf::types::station::Callsign;
 
 use crate::port;
 
@@ -494,7 +495,7 @@ pub(crate) struct NetromConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RoseConfig {
     /// This node's X.121 address.
-    pub(crate) address: RoseAddress,
+    pub(crate) address: Address,
     /// The static routes, in the order given.
     pub(crate) routes: Vec<RoseRoute>,
     /// The call's timers and window.
@@ -504,7 +505,7 @@ pub(crate) struct RoseConfig {
     /// How long a neighbor that cannot be reached is passed over.
     pub(crate) out_of_order: Duration,
     /// The addresses this switch takes as its own besides `address`.
-    pub(crate) coverage: Vec<RoseAddress>,
+    pub(crate) coverage: Vec<Address>,
     /// The port calls for this switch that no listener takes are put
     /// through to its users on, if any.
     pub(crate) user_port: Option<port::Id>,
@@ -514,7 +515,7 @@ pub(crate) struct RoseConfig {
 /// prefix's are reached through `neighbor` on `port`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RoseRoute {
-    pub(crate) prefix: RoseAddress,
+    pub(crate) prefix: Address,
     pub(crate) mask: Mask,
     pub(crate) neighbor: station::Id,
     pub(crate) port: port::Id,
@@ -1847,7 +1848,7 @@ fn port_named(
 
 /// The addresses a ROSE switch covers besides its own, `coverage`'s
 /// arguments, each a whole X.121 address.
-fn parse_coverage(children: &kdl::KdlDocument) -> Result<Vec<RoseAddress>, ConfigError> {
+fn parse_coverage(children: &kdl::KdlDocument) -> Result<Vec<Address>, ConfigError> {
     let Some(node) = children.get("coverage") else {
         return Ok(vec![]);
     };
@@ -1857,7 +1858,7 @@ fn parse_coverage(children: &kdl::KdlDocument) -> Result<Vec<RoseAddress>, Confi
         .map(|entry| {
             let written = entry.value().to_string();
             let digits = entry.value().as_string().unwrap_or(&written);
-            RoseAddress::parse_str(digits).map_err(|e| ConfigError::InvalidValue {
+            Address::parse_str(digits).map_err(|e| ConfigError::InvalidValue {
                 node: "rose".into(),
                 field: "coverage",
                 value: digits.to_owned(),
@@ -1892,7 +1893,7 @@ fn parse_rose(
     };
     let children = children(node, "rose")?;
     let address_str = require_str_arg(children, "rose", "address")?;
-    let address = RoseAddress::parse_str(address_str).map_err(|e| ConfigError::InvalidValue {
+    let address = Address::parse_str(address_str).map_err(|e| ConfigError::InvalidValue {
         node: "rose".into(),
         field: "address",
         value: address_str.to_owned(),
@@ -1967,7 +1968,7 @@ fn parse_rose_route(
         .ok()
         .and_then(Mask::new)
         .filter(|mask| mask.digits() > 0)
-        .zip(RoseAddress::parse_str(&format!("{prefix_str:0<10}")).ok());
+        .zip(Address::parse_str(&format!("{prefix_str:0<10}")).ok());
     let Some((digits, prefix)) = parsed else {
         return Err(ConfigError::InvalidValue {
             node: "rose route".into(),

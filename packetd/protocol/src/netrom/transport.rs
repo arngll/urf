@@ -53,8 +53,8 @@ use bytes::Bytes;
 use super::header::{CircuitT1, ConnectAckInfo, ConnectRequestInfo, Opcode, TransportHeader};
 use crate::ax25::timer::JacobsonKarels;
 use crate::seq::{Mod256, ReceiveWindow, Seq, Unacknowledged};
-use crate::station;
 use crate::timers::TimerChange;
+use urf::types::station;
 
 // ---------------------------------------------------------------------------
 // Names and parameters

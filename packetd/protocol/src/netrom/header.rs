@@ -26,8 +26,9 @@ use winnow::combinator::seq;
 use winnow::error::{FromExternalError, ParserError};
 use winnow::prelude::*;
 
-use crate::station::{self, Ssid};
+use crate::station::{DecodeError, WireId, subfield};
 use crate::wire::{self, Input};
+use urf::types::station::{self, Ssid};
 
 // ---------------------------------------------------------------------------
 // NodeAddress
@@ -46,10 +47,10 @@ pub struct NodeAddress {
 impl NodeAddress {
     /// The seven bytes of a node address, as every NET/ROM parser
     /// reads them: shortness is the caller's to say.
-    pub(crate) fn parser<'a, E: wire::Error<'a, station::DecodeError>>(
+    pub(crate) fn parser<'a, E: wire::Error<'a, DecodeError>>(
         input: &mut Input<'a>,
     ) -> Result<Self, E> {
-        let (call, sb) = station::subfield(input)?;
+        let (call, sb) = subfield(input)?;
         Ok(NodeAddress {
             id: station::Id::new(call, Ssid::try_from(sb.ssid()).unwrap_or_default()),
         })
@@ -58,14 +59,14 @@ impl NodeAddress {
     /// Parse 7 bytes as a NET/ROM node address.
     ///
     /// Same shifted-ASCII decoding as AX.25, but ignores the extension bit.
-    pub fn parse(bytes: &[u8; 7]) -> Result<Self, station::DecodeError> {
+    pub fn parse(bytes: &[u8; 7]) -> Result<Self, DecodeError> {
         Self::parser(&mut Input::new(bytes.as_slice()))
     }
 
     /// Encode to 7 bytes: the station as AX.25 writes it, with the
     /// command bit and the extension bit clear.
     pub fn encode(&self) -> [u8; 7] {
-        station::WireId::new(self.id, false).encode(false)
+        WireId::new(self.id, false).encode(false)
     }
 
     /// The station identity.
@@ -530,7 +531,7 @@ pub enum Error {
     TooShort(usize),
     /// Node address decode failure.
     #[error("NET/ROM address error: {0}")]
-    Address(#[source] station::DecodeError),
+    Address(#[source] DecodeError),
     /// Unknown transport opcode.
     #[error("unknown NET/ROM opcode: 0x{0:02X}")]
     UnknownOpcode(u8),
@@ -560,8 +561,8 @@ impl<'a> ParserError<Input<'a>> for Error {
     }
 }
 
-impl<'a> FromExternalError<Input<'a>, station::DecodeError> for Error {
-    fn from_external_error(_: &Input<'a>, error: station::DecodeError) -> Self {
+impl<'a> FromExternalError<Input<'a>, DecodeError> for Error {
+    fn from_external_error(_: &Input<'a>, error: DecodeError) -> Self {
         Self::Address(error)
     }
 }

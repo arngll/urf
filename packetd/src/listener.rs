@@ -24,8 +24,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-use protocol::rose::address::RoseAddress;
-use protocol::station;
+use urf::types::rose;
+use urf::types::station;
 
 use crate::port;
 use crate::session::Session;
@@ -92,9 +92,9 @@ pub(crate) enum Incoming {
         /// The port its packets arrived on.
         port: port::Id,
         /// What was dialled: this node's address.
-        called: RoseAddress,
+        called: rose::Address,
         /// The calling node's address.
-        calling: RoseAddress,
+        calling: rose::Address,
         /// The operator calling, from the facilities.
         user: station::Id,
         /// The session's end of the call.
@@ -239,7 +239,7 @@ pub(crate) enum Address {
     /// One callsign.
     Station(station::Id),
     /// One X.121 address (ROSE).
-    X121(RoseAddress),
+    X121(rose::Address),
     /// Whatever is dialled: how a station that serves everything says
     /// so once instead of enumerating.
     Any,

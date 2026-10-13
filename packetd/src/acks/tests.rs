@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use protocol::hamaddr::HamAddr;
+use urf::types::arngll::HamAddr;
 
 use super::*;
 

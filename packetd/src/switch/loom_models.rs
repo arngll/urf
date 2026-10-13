@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use protocol::station;
+use urf::types::station;
 
 use super::{Handle, InsertOutcome, LinkEntry, LinkKey};
 use crate::port;

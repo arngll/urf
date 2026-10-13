@@ -24,9 +24,10 @@ use winnow::error::{FromExternalError, ParserError};
 use winnow::prelude::*;
 use winnow::{binary, token};
 
-use super::address::{self, RoseAddress};
-use crate::station::{self, WireId};
+use crate::station::{DecodeError, WireId};
 use crate::wire::{self, Input};
+use urf::types::rose::Address;
+use urf::types::station;
 
 const NATIONAL: u8 = 0x00;
 const CCITT: u8 = 0x0F;
@@ -69,7 +70,7 @@ pub struct Facilities {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Party {
     /// Its X.121 address.
-    pub address: RoseAddress,
+    pub address: Address,
     /// Its AX.25 callsign.
     pub call: station::Id,
     /// The digipeaters between it and the ROSE node.
@@ -82,7 +83,7 @@ pub struct Failed {
     /// The callsign of the station the call failed at.
     pub call: station::Id,
     /// Its address.
-    pub address: RoseAddress,
+    pub address: Address,
 }
 
 /// Why bytes are not a facilities block.
@@ -125,14 +126,14 @@ impl<'a> ParserError<Input<'a>> for Error {
     }
 }
 
-impl<'a> FromExternalError<Input<'a>, station::DecodeError> for Error {
-    fn from_external_error(_: &Input<'a>, _: station::DecodeError) -> Self {
+impl<'a> FromExternalError<Input<'a>, DecodeError> for Error {
+    fn from_external_error(_: &Input<'a>, _: DecodeError) -> Self {
         Self::BadDigis
     }
 }
 
-impl<'a> FromExternalError<Input<'a>, address::ParseError> for Error {
-    fn from_external_error(_: &Input<'a>, _: address::ParseError) -> Self {
+impl<'a> FromExternalError<Input<'a>, urf::types::rose::ParseError> for Error {
+    fn from_external_error(_: &Input<'a>, _: urf::types::rose::ParseError) -> Self {
         Self::BadAddress
     }
 }
@@ -145,7 +146,7 @@ struct National {
     called_digis: Vec<station::Id>,
     listed: bool,
     fail_call: Option<station::Id>,
-    fail_address: Option<RoseAddress>,
+    fail_address: Option<Address>,
 }
 
 impl Facilities {
@@ -156,8 +157,8 @@ impl Facilities {
         let block = block(&mut input)?;
         let after: &[u8] = *input;
         let mut national = National::default();
-        let mut called: Option<(RoseAddress, station::Id)> = None;
-        let mut calling: Option<(RoseAddress, station::Id)> = None;
+        let mut called: Option<(Address, station::Id)> = None;
+        let mut calling: Option<(Address, station::Id)> = None;
         items(block, |family, code, value| {
             match family {
                 NATIONAL => national.item(code, value)?,
@@ -394,7 +395,7 @@ fn item<'a>(family: u8) -> impl Parser<Input<'a>, (u8, &'a [u8]), Error> {
 
 /// A NSAP item's value: one byte Linux writes and does not read, the
 /// four-byte wrapper, the BCD address, then the callsign.
-fn nsap(value: &[u8]) -> Result<(RoseAddress, station::Id), Error> {
+fn nsap(value: &[u8]) -> Result<(Address, station::Id), Error> {
     let (address, text) =
         preceded(token::take(5usize), (address, token::rest)).parse_next(&mut Input::new(value))?;
     let text = std::str::from_utf8(text)
@@ -414,9 +415,9 @@ fn put_nsap(out: &mut Vec<u8>, code: u8, party: &Party) {
 }
 
 /// Five BCD bytes as an address.
-fn address(input: &mut Input<'_>) -> Result<RoseAddress, Error> {
+fn address(input: &mut Input<'_>) -> Result<Address, Error> {
     wire::array::<5, _>
-        .try_map(RoseAddress::from_bytes)
+        .try_map(Address::from_bytes)
         .parse_next(input)
 }
 

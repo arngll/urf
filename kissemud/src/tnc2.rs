@@ -10,7 +10,7 @@ use crate::engine;
 use crate::monitor;
 use crate::path::Path;
 use crate::tnc::{Action, FrontEnd, Paclen};
-use protocol::station;
+use urf::types::station;
 
 /// TNC operating mode.
 #[derive(Debug, Clone, PartialEq, Eq)]

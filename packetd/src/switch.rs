@@ -22,7 +22,7 @@ use protocol::ax25::link::Link;
 use protocol::ax25::state::LinkContext;
 use protocol::netrom::routing::Via;
 use protocol::rose::access::is_address_field;
-use protocol::station;
+use urf::types::station;
 
 use crate::listener::Listeners;
 use crate::port;
@@ -1188,7 +1188,7 @@ impl Handle {
         &self,
         port_id: port::Id,
         mac: &port::Mac,
-        peer: protocol::hamaddr::HamAddr,
+        peer: urf::types::arngll::HamAddr,
     ) {
         let Some(nonce) = mac.ask_for_beacon(peer, Instant::now()) else {
             return;
@@ -1220,7 +1220,7 @@ impl Handle {
         raw: &[u8],
     ) {
         use protocol::arngll::FrameType;
-        use protocol::hamaddr::Kind;
+        use urf::types::arngll::Kind;
         let payload = match mac.hear_arngll(info, payload, raw) {
             Ok(payload) => payload,
             Err(refused) => {

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use protocol::ax25::Pid;
-use protocol::station;
+use urf::types::station;
 
 use super::*;
 use crate::listener::{Address, Calls, Kind, Ports};
