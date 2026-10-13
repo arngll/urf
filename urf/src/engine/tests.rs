@@ -1305,6 +1305,7 @@ async fn a_frame_the_engine_monitors_reaches_the_monitor() {
             transmitted: false,
             protocol: packet_api::FrameProtocol::Ax25 as i32,
             modulus: packet_api::Modulus::Unspecified as i32,
+            ..Default::default()
         })),
     }]);
     let (monitor, mut heard_by_urf) = broadcast::channel(16);

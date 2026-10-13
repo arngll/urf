@@ -6,6 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 description = "The packet-radio frame types urf's programs share"
 
+[features]
+packet-api = ["dep:packet-api", "dep:thiserror"]
+
 [dependencies]
 num_enum.workspace = true
+packet-api = { workspace = true, optional = true }
 strum.workspace = true
+thiserror = { workspace = true, optional = true }

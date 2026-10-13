@@ -585,6 +585,64 @@ message MonitoredFrame {
   bool transmitted = 7;  // true if we sent it
   FrameProtocol protocol = 8;
   Modulus modulus = 9;
+  Ax25Control control = 10;
+  optional uint32 pid = 11;
+  bytes info = 12;
+  repeated bool via_repeated = 13;
+}
+
+message Ax25Control {
+  oneof frame {
+    InformationControl information = 1;
+    SupervisoryControl supervisory = 2;
+    UnnumberedControl unnumbered = 3;
+  }
+}
+
+message InformationControl {
+  uint32 ns = 1;
+  uint32 nr = 2;
+  bool poll = 3;
+}
+
+message SupervisoryControl {
+  SupervisoryKind kind = 1;
+  uint32 nr = 2;
+  PollFinal poll_final = 3;
+}
+
+message UnnumberedControl {
+  UnnumberedKind kind = 1;
+  PollFinal poll_final = 2;
+}
+
+enum SupervisoryKind {
+  SUPERVISORY_KIND_UNSPECIFIED = 0;
+  SUPERVISORY_KIND_RR = 1;
+  SUPERVISORY_KIND_RNR = 2;
+  SUPERVISORY_KIND_REJ = 3;
+  SUPERVISORY_KIND_SREJ = 4;
+}
+
+enum UnnumberedKind {
+  UNNUMBERED_KIND_UNSPECIFIED = 0;
+  UNNUMBERED_KIND_SABM = 1;
+  UNNUMBERED_KIND_SABME = 2;
+  UNNUMBERED_KIND_DISC = 3;
+  UNNUMBERED_KIND_DM = 4;
+  UNNUMBERED_KIND_UA = 5;
+  UNNUMBERED_KIND_FRMR = 6;
+  UNNUMBERED_KIND_UI = 7;
+  UNNUMBERED_KIND_XID = 8;
+  UNNUMBERED_KIND_TEST = 9;
+}
+
+enum PollFinal {
+  POLL_FINAL_UNSPECIFIED = 0;
+  POLL_FINAL_POLL = 1;
+  POLL_FINAL_NO_POLL = 2;
+  POLL_FINAL_FINAL = 3;
+  POLL_FINAL_NOT_FINAL = 4;
 }
 
 message Event {

@@ -44,62 +44,83 @@ impl Frame {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use urf_protocol::ax25::{Pid, Poll, Seq};
+    use urf_protocol::ax25::{Modulus, Pid, Poll, PollFinal, Seq};
 
     pub(crate) fn id(s: &str) -> station::Id {
         station::Id::try_from(s).unwrap()
     }
 
-    pub(crate) fn ui(src: &str, dst: &str, via: &[(&str, bool)], info: &[u8]) -> Vec<u8> {
-        let hops: Vec<_> = via.iter().map(|&(call, repeated)| (id(call), repeated)).collect();
-        let mut frame = ax25::Frame::ui(id(dst), id(src), &[], Pid::NoLayer3, info);
-        frame.along(&hops);
-        frame.encode().to_vec()
-    }
-
-    pub(crate) fn monitored(
-        raw: Vec<u8>,
-        modulus: packet_api::Modulus,
+    fn monitored(
+        src: &str,
+        dst: &str,
+        via: &[(&str, bool)],
+        control: ControlField,
+        pid: Option<Pid>,
+        info: &[u8],
     ) -> packet_api::MonitoredFrame {
-        packet_api::MonitoredFrame { frame: raw, modulus: modulus as i32, ..Default::default() }
+        packet_api::MonitoredFrame {
+            src: Some(packet_api::Station::from(id(src))),
+            dst: Some(packet_api::Station::from(id(dst))),
+            via: via.iter().map(|&(call, _)| packet_api::Station::from(id(call))).collect(),
+            via_repeated: via.iter().map(|&(_, repeated)| repeated).collect(),
+            control: Some(control.into()),
+            pid: pid.map(|pid| u32::from(pid.to_byte())),
+            info: info.to_vec(),
+            ..Default::default()
+        }
     }
 
-    pub(crate) fn heard(raw: Vec<u8>) -> Frame {
-        Frame::heard(&monitored(raw, packet_api::Modulus::Unspecified)).unwrap()
+    pub(crate) fn ui(
+        src: &str,
+        dst: &str,
+        via: &[(&str, bool)],
+        info: &[u8],
+    ) -> packet_api::MonitoredFrame {
+        let control =
+            ControlField::U { kind: UnnumberedKind::Ui, poll_final: PollFinal::Poll(Poll::NoPoll) };
+        monitored(src, dst, via, control, Some(Pid::NoLayer3), info)
     }
 
-    pub(crate) fn i(src: &str, dst: &str, ns: u8, nr: u8, info: &[u8]) -> Vec<u8> {
-        i_under(urf_protocol::ax25::Modulus::Mod8, src, dst, ns, nr, info)
+    pub(crate) fn heard(frame: packet_api::MonitoredFrame) -> Frame {
+        Frame::heard(&frame).unwrap()
     }
 
-    pub(crate) fn i_under(
-        modulus: urf_protocol::ax25::Modulus,
+    pub(crate) fn i(
         src: &str,
         dst: &str,
         ns: u8,
         nr: u8,
         info: &[u8],
-    ) -> Vec<u8> {
-        let seq = |n| Seq::new(n, modulus).unwrap();
-        ax25::Frame::command_i(
-            id(dst),
-            id(src),
-            seq(ns),
-            seq(nr),
-            Poll::NoPoll,
-            Pid::NoLayer3,
-            info.to_vec().into(),
-        )
-        .encode()
-        .to_vec()
+    ) -> packet_api::MonitoredFrame {
+        i_under(Modulus::Mod8, src, dst, ns, nr, info)
     }
 
-    pub(crate) fn sabm(src: &str, dst: &str) -> Vec<u8> {
-        ax25::Frame::command_u(id(dst), id(src), UnnumberedKind::Sabm, Poll::Poll).encode().to_vec()
+    pub(crate) fn i_under(
+        modulus: Modulus,
+        src: &str,
+        dst: &str,
+        ns: u8,
+        nr: u8,
+        info: &[u8],
+    ) -> packet_api::MonitoredFrame {
+        let seq = |n| Seq::new(n, modulus).unwrap();
+        let control = ControlField::I { ns: seq(ns), nr: seq(nr), poll: Poll::NoPoll };
+        let mut frame = monitored(src, dst, &[], control, Some(Pid::NoLayer3), info);
+        frame.modulus = match modulus {
+            Modulus::Mod8 => packet_api::Modulus::Mod8,
+            Modulus::Mod128 => packet_api::Modulus::Mod128,
+        } as i32;
+        frame
+    }
+
+    pub(crate) fn sabm(src: &str, dst: &str) -> packet_api::MonitoredFrame {
+        let control =
+            ControlField::U { kind: UnnumberedKind::Sabm, poll_final: PollFinal::Poll(Poll::Poll) };
+        monitored(src, dst, &[], control, None, &[])
     }
 
     #[test]
-    fn a_monitored_frame_is_decoded_from_its_bytes() {
+    fn a_monitored_frame_is_what_the_engine_read_of_it() {
         let frame = heard(ui("W1AW", "APRS", &[("RELAY", true), ("WIDE2-1", false)], b"hi"));
         assert_eq!(frame.src, id("W1AW"));
         assert_eq!(frame.dst, id("APRS"));
@@ -109,27 +130,40 @@ pub(crate) mod tests {
         assert_eq!(frame.info, b"hi");
         let frame = heard(sabm("KZ2X", "W1AW"));
         assert_eq!((frame.pid, frame.info), (None, vec![]));
-        assert!(Frame::heard(&monitored(b"\x01\x02".to_vec(), packet_api::Modulus::Mod8)).is_err());
     }
 
     #[test]
-    fn a_frame_is_read_under_the_modulus_the_engine_says_and_under_8_where_it_does_not_say() {
-        let raw =
-            i_under(urf_protocol::ax25::Modulus::Mod128, "KZ2X", "W1AW", 100, 5, b"good morning");
-        let frame = Frame::heard(&monitored(raw.clone(), packet_api::Modulus::Mod128)).unwrap();
-        let seq = |n| Seq::new(n, urf_protocol::ax25::Modulus::Mod128).unwrap();
+    fn a_frame_the_engine_did_not_read_as_ax25_is_not_monitored() {
+        let mut arngll = ui("W1AW", "APRS", &[], b"hi");
+        arngll.control = None;
+        assert_eq!(
+            Frame::heard(&arngll).unwrap_err().to_string(),
+            "a frame with no AX.25 control field"
+        );
+        let mut unaddressed = ui("W1AW", "APRS", &[], b"hi");
+        unaddressed.src = None;
+        assert_eq!(Frame::heard(&unaddressed).unwrap_err().to_string(), "a frame with no source");
+        let mut uneven = ui("W1AW", "APRS", &[("RELAY", true)], b"hi");
+        uneven.via_repeated.clear();
+        assert_eq!(
+            Frame::heard(&uneven).unwrap_err().to_string(),
+            "1 digipeaters and 0 repeated bits"
+        );
+    }
+
+    #[test]
+    fn a_frame_is_numbered_under_the_modulus_the_engine_says_and_under_8_where_it_does_not_say() {
+        let frame = heard(i_under(Modulus::Mod128, "KZ2X", "W1AW", 100, 5, b"good morning"));
+        let seq = |n| Seq::new(n, Modulus::Mod128).unwrap();
         assert_eq!(frame.control, ControlField::I { ns: seq(100), nr: seq(5), poll: Poll::NoPoll });
         assert_eq!((frame.pid, frame.info.as_slice()), (Some(0xF0), &b"good morning"[..]));
 
-        let raw = i("KZ2X", "W1AW", 2, 5, b"good morning");
-        for modulus in [packet_api::Modulus::Mod8, packet_api::Modulus::Unspecified] {
-            let frame = Frame::heard(&monitored(raw.clone(), modulus)).unwrap();
-            let seq = |n| Seq::new(n, urf_protocol::ax25::Modulus::Mod8).unwrap();
-            assert_eq!(
-                frame.control,
-                ControlField::I { ns: seq(2), nr: seq(5), poll: Poll::NoPoll }
-            );
-            assert_eq!(frame.info, b"good morning");
-        }
+        let mut unsaid = i("KZ2X", "W1AW", 2, 5, b"good morning");
+        unsaid.modulus = packet_api::Modulus::Unspecified as i32;
+        let seq = |n| Seq::new(n, Modulus::Mod8).unwrap();
+        assert_eq!(
+            heard(unsaid).control,
+            ControlField::I { ns: seq(2), nr: seq(5), poll: Poll::NoPoll }
+        );
     }
 }

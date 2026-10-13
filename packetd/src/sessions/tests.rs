@@ -3653,6 +3653,17 @@ async fn a_watcher_sees_frames_received_and_transmitted_and_stations_heard() {
             transmitted: false,
             protocol: packet_api::FrameProtocol::Ax25 as i32,
             modulus: packet_api::Modulus::Unspecified as i32,
+            control: Some(packet_api::Ax25Control {
+                frame: Some(packet_api::ax25_control::Frame::Unnumbered(
+                    packet_api::UnnumberedControl {
+                        kind: packet_api::UnnumberedKind::Ui as i32,
+                        poll_final: packet_api::PollFinal::NoPoll as i32,
+                    }
+                )),
+            }),
+            pid: Some(0xF0),
+            info: b"x".to_vec(),
+            via_repeated: vec![true],
         }
     );
     let h = heard_station(&mut watching).await;
