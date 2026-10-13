@@ -1549,7 +1549,7 @@ async fn attaching(sessions: Interface, backoff: &mut ExponentialBackoff) -> Box
 }
 
 #[test]
-fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
+fn ubbnode_listens_on_sessiond_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
     use crate::config::services::{
         Bindings, Name, Program, SpawnServiceConfig, TcpBinding, TlsConfig,
     };

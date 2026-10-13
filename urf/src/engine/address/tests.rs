@@ -298,7 +298,7 @@ fn a_circuit_that_names_no_caller_is_an_error() {
 }
 
 #[test]
-fn the_routing_tables_read_back_in_usrvs_terms_and_drop_what_they_cannot_name() {
+fn the_routing_tables_read_back_in_urfs_terms_and_drop_what_they_cannot_name() {
     let reply = RoutesReply {
         destinations: vec![
             packet_api::Destination {
@@ -427,7 +427,7 @@ fn every_address_family_the_engine_names_has_a_parsed_form() {
 }
 
 #[test]
-fn the_engines_status_reads_back_in_usrvs_terms_and_drops_what_it_cannot_name() {
+fn the_engines_status_reads_back_in_urfs_terms_and_drops_what_it_cannot_name() {
     let reply = StatusReply {
         listeners: vec![
             packet_api::ListenerStatus {
