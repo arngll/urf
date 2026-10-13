@@ -1,5 +1,64 @@
 // SPDX-License-Identifier: ISC
 
+use std::time::Duration;
+
+use packet_api::RecvMsgRequest;
+use packet_api::packet_client::PacketClient;
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+use tonic::Status;
+use tonic::transport::Channel;
+use urf::backoff::Backoff;
+
+use crate::task::{Gone, Handle};
+
+pub(crate) const FIRST_RETRY: Duration = Duration::from_millis(100);
+pub(crate) const LONGEST_RETRY: Duration = Duration::from_secs(30);
+
+pub(crate) fn spawn(
+    sessions: PacketClient<Channel>,
+    request: RecvMsgRequest,
+    handle: Handle,
+    backoff: Backoff,
+    cancel: CancellationToken,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        cancel.run_until_cancelled(hear(sessions, request, handle, backoff)).await;
+    })
+}
+
+async fn hear(
+    mut sessions: PacketClient<Channel>,
+    request: RecvMsgRequest,
+    handle: Handle,
+    mut backoff: Backoff,
+) {
+    while let Ok(status) = subscribe(&mut sessions, &request, &handle, &mut backoff).await {
+        tracing::warn!("APRS hears nothing until the engine is back: {}", status.message());
+        tokio::time::sleep(backoff.wait()).await;
+    }
+}
+
+async fn subscribe(
+    sessions: &mut PacketClient<Channel>,
+    request: &RecvMsgRequest,
+    handle: &Handle,
+    backoff: &mut Backoff,
+) -> Result<Status, Gone> {
+    let mut messages = match sessions.recv_msg(request.clone()).await {
+        Ok(reply) => reply.into_inner(),
+        Err(status) => return Ok(status),
+    };
+    backoff.reset();
+    loop {
+        match messages.message().await {
+            Ok(Some(message)) => handle.heard(message).await?,
+            Ok(None) => return Ok(Status::unavailable("the engine ended the stream")),
+            Err(status) => return Ok(status),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -84,8 +143,7 @@ mod tests {
         let served = serve(&at, first);
         let (mut commands, _cancel) = hear(&at);
         assert_eq!(next_heard(&mut commands).await, from("N7LEM"));
-        served.abort();
-        let _ = served.await;
+        drop(served);
         let (second, mut asked) = Engine::new(&["vhf"], [Subscription::Holds(from("W1AW"))]);
         let _served = serve(&at, second);
         assert_eq!(next_heard(&mut commands).await, from("W1AW"));

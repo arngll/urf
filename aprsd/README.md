@@ -59,7 +59,12 @@ aprs {
 }
 ```
 
-`daemon.address` is ukza's `sessions.address`.  `serve.address` is
+`daemon.address` is ukza's `sessions.address`.  aprsd waits for the
+engine when it starts, asking for its ports until it answers.  When the
+engine ends the stream of frames aprsd hears, or goes away, aprsd
+subscribes again, as it does after a restart of the engine; it retries
+after 100 ms, doubling the wait to at most 30 s, and starts over from
+100 ms once the engine answers.  `serve.address` is
 where noded reaches this daemon.  Under `aprs`: `id` is the station
 APRS transmits as; `dest` the tocall (default `APBPQR`); `ports` the
 engine ports it hears and sends on, every port when none are named;

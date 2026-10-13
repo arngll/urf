@@ -10,9 +10,9 @@ use std::time::Duration;
 use aprsd::engine::{Action, Engine};
 use packet_api::packet_client::PacketClient;
 use tokio::sync::{mpsc, oneshot};
-use tokio_stream::StreamExt;
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Channel;
+use urf::backoff::Backoff;
 use urf::types::aprs::Station;
 use weather_api::weather_client::WeatherClient;
 
@@ -32,6 +32,7 @@ pub(crate) enum Command {
     Weather { report: aprsd::types::WeatherReport, wanted: aprsd::engine::WeatherFor },
     Fix(aprsd::gps::Fix),
     IsLine(String),
+    Heard(packet_api::Message),
 }
 
 /// The task's handle: what the gRPC service and the IGate ask of it.
@@ -88,6 +89,10 @@ impl Handle {
         self.tx.send(Command::Fix(fix)).await.map_err(|_| Gone)
     }
 
+    pub(crate) async fn heard(&self, message: packet_api::Message) -> Result<(), Gone> {
+        self.tx.send(Command::Heard(message)).await.map_err(|_| Gone)
+    }
+
     /// Lines from APRS-IS go in through the same mailbox.
     pub(crate) fn is_lines(&self) -> mpsc::Sender<String> {
         let (tx, mut rx) = mpsc::channel::<String>(COMMANDS);
@@ -114,9 +119,16 @@ pub(crate) fn spawn(
     cancel: CancellationToken,
 ) -> Handle {
     let (tx, rx) = mpsc::channel(COMMANDS);
-    let outlets = Outlets { sessions, aprs_is_tx, weather, mailbox: tx.clone() };
+    let handle = Handle { tx: tx.clone(), killed };
+    let request = packet_api::RecvMsgRequest {
+        protocols: vec![packet_api::Datagram::Ax25Ui as i32],
+        ports: engine.config().ports.clone(),
+    };
+    let backoff = Backoff::new(crate::heard::FIRST_RETRY, crate::heard::LONGEST_RETRY);
+    crate::heard::spawn(sessions.clone(), request, handle.clone(), backoff, cancel.clone());
+    let outlets = Outlets { sessions, aprs_is_tx, weather, mailbox: tx };
     tokio::spawn(run(engine, outlets, rx, cancel));
-    Handle { tx, killed }
+    handle
 }
 
 struct Outlets {
@@ -157,6 +169,25 @@ fn text_of(station: &Option<packet_api::Station>) -> String {
         Some(s) => format!("{}-{}", s.callsign, s.ssid),
         None => String::new(),
     }
+}
+
+fn hear(engine: &mut Engine, message: packet_api::Message) -> Vec<Action> {
+    let Some(packet_api::message::Addressing::Ax25(ax25)) = message.addressing else {
+        return Vec::new();
+    };
+    if ax25.pid.unwrap_or(0xF0) != 0xF0 {
+        return Vec::new();
+    }
+    let path: Vec<String> = ax25.via.iter().map(|s| text_of(&Some(s.clone()))).collect();
+    let when = u64::try_from(message.at_unix_ms.div_euclid(1000)).unwrap_or_default();
+    engine.process_rf_frame(
+        &text_of(&ax25.src),
+        &text_of(&ax25.dst),
+        &path,
+        &message.payload,
+        &message.port,
+        when,
+    )
 }
 
 async fn dispatch(actions: Vec<Action>, src: &str, dst: &str, outlets: &mut Outlets) {
@@ -211,20 +242,6 @@ async fn run(
     mut commands: mpsc::Receiver<Command>,
     cancel: CancellationToken,
 ) {
-    let mut heard = match outlets
-        .sessions
-        .recv_msg(packet_api::RecvMsgRequest {
-            protocols: vec![packet_api::Datagram::Ax25Ui as i32],
-            ports: engine.config().ports.clone(),
-        })
-        .await
-    {
-        Ok(stream) => Some(stream.into_inner()),
-        Err(e) => {
-            tracing::error!("APRS hears nothing: the engine refused RecvMsg: {}", e.message());
-            None
-        }
-    };
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     tick.tick().await;
 
@@ -262,35 +279,16 @@ async fn run(
                     let actions = engine.process_is_packet(&line, unix_now());
                     dispatch(actions, &src, &dst, &mut outlets).await;
                 }
+                Command::Heard(message) => {
+                    let actions = hear(&mut engine, message);
+                    dispatch(actions, &src, &dst, &mut outlets).await;
+                }
             },
 
             _ = tick.tick() => {
                 let actions = engine.tick(unix_now());
                 dispatch(actions, &src, &dst, &mut outlets).await;
             }
-
-            message = async { heard.as_mut().unwrap().next().await }, if heard.is_some() => match message {
-                Some(Ok(msg)) => {
-                    let Some(packet_api::message::Addressing::Ax25(ax25)) = msg.addressing else { continue };
-                    if ax25.pid.unwrap_or(0xF0) != 0xF0 {
-                        continue;
-                    }
-                    let path: Vec<String> = ax25.via.iter().map(|s| text_of(&Some(s.clone()))).collect();
-                    let when = u64::try_from(msg.at_unix_ms.div_euclid(1000)).unwrap_or_default();
-                    let actions = engine.process_rf_frame(
-                        &text_of(&ax25.src), &text_of(&ax25.dst), &path, &msg.payload, &msg.port, when,
-                    );
-                    dispatch(actions, &src, &dst, &mut outlets).await;
-                }
-                Some(Err(e)) => {
-                    tracing::warn!("APRS hears nothing more: {}", e.message());
-                    heard = None;
-                }
-                None => {
-                    tracing::warn!("APRS hears nothing more: the engine ended the stream");
-                    heard = None;
-                }
-            },
         }
     }
 }

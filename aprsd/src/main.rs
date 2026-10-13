@@ -17,6 +17,7 @@ use aprsd::engine::Engine;
 use packet_api::packet_client::PacketClient;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
+use urf::backoff::Backoff;
 use weather_api::weather_client::WeatherClient;
 
 fn main() -> anyhow::Result<()> {
@@ -32,27 +33,17 @@ fn main() -> anyhow::Result<()> {
     })
 }
 
-/// A client of the engine at `address`: `unix:/path`, or the URL of
-/// its TCP listener.
-async fn dial(
-    address: &str,
-) -> Result<PacketClient<tonic::transport::Channel>, tonic::transport::Error> {
-    let channel = urf::dial::dial(address).await?;
-    Ok(PacketClient::new(channel))
-}
-
 async fn offered_ports(
     sessions: &mut PacketClient<tonic::transport::Channel>,
-) -> anyhow::Result<Vec<String>> {
-    Ok(sessions
-        .ports(packet_api::PortsRequest {})
-        .await
-        .context("asking the engine for its ports")?
-        .into_inner()
-        .ports
-        .into_iter()
-        .map(|p| p.name)
-        .collect())
+    mut backoff: Backoff,
+) -> Vec<String> {
+    loop {
+        match sessions.ports(packet_api::PortsRequest {}).await {
+            Ok(reply) => return reply.into_inner().ports.into_iter().map(|p| p.name).collect(),
+            Err(status) => tracing::warn!("the engine is out of reach: {}", status.message()),
+        }
+        tokio::time::sleep(backoff.wait()).await;
+    }
 }
 
 fn forget_killed(aprs: &mut AprsConfig) -> anyhow::Result<()> {
@@ -94,10 +85,11 @@ fn weather_client(
 }
 
 async fn run(mut config: Daemon) -> anyhow::Result<()> {
-    let mut sessions = dial(&config.engine)
-        .await
+    let channel = urf::dial::dial_lazy(&config.engine)
         .with_context(|| format!("reaching the engine at {}", config.engine))?;
-    let offered = offered_ports(&mut sessions).await?;
+    let mut sessions = PacketClient::new(channel);
+    let offered =
+        offered_ports(&mut sessions, Backoff::new(heard::FIRST_RETRY, heard::LONGEST_RETRY)).await;
     forget_killed(&mut config.aprs)?;
     let engine = Engine::for_service(&config.aprs, &offered);
     tracing::info!(
@@ -159,14 +151,14 @@ mod tests {
     async fn the_ports_of_an_engine_not_there_at_first_are_asked_for_once_it_is() {
         let dir = tempfile::tempdir().unwrap();
         let at = dir.path().join("packetd.sock");
-        let mut sessions = PacketClient::new(
-            urf::dial::dial_lazy(&format!("unix:{}", at.display())).unwrap(),
-        );
+        let mut sessions =
+            PacketClient::new(urf::dial::dial_lazy(&format!("unix:{}", at.display())).unwrap());
         let backoff = Backoff::new(Duration::from_millis(10), Duration::from_millis(20));
-        let (offered, _served) = tokio::join!(super::offered_ports(&mut sessions, backoff), async {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            serve(&at, Engine::new(&["vhf", "uhf"], []).0)
-        });
+        let (offered, _served) =
+            tokio::join!(super::offered_ports(&mut sessions, backoff), async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                serve(&at, Engine::new(&["vhf", "uhf"], []).0)
+            });
         assert_eq!(offered, ["vhf", "uhf"]);
     }
 }
