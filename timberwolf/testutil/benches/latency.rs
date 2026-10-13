@@ -10,7 +10,9 @@
 //!
 //! Run with:  cargo bench -p testutil --bench latency
 
-use criterion::{Criterion, black_box, criterion_group, criterion_main};
+use std::hint::black_box;
+
+use criterion::{Criterion, criterion_group, criterion_main};
 
 use twl2::hdlc::HdlcDecoder;
 use twl2::hdlc_encode::hdlc_encode;

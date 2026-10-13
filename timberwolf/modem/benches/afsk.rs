@@ -8,8 +8,9 @@
 //! Run with:  cargo bench -p twmodem --bench afsk
 
 use std::f32::consts::PI;
+use std::hint::black_box;
 
-use criterion::{Criterion, black_box, criterion_group, criterion_main};
+use criterion::{Criterion, criterion_group, criterion_main};
 
 use twmodem::afsk::{Afsk1200DemodBuilder, DiscriminatorType};
 use twmodem::pipeline::{Pipeline, afsk_diversity_specs};

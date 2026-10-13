@@ -6,7 +6,9 @@
 //!
 //! Run with:  cargo bench -p twmodem --bench g3ruh
 
-use criterion::{Criterion, black_box, criterion_group, criterion_main};
+use std::hint::black_box;
+
+use criterion::{Criterion, criterion_group, criterion_main};
 
 use twmodem::g3ruh::rrc_filter::RrcFilter;
 use twmodem::g3ruh::{G3ruh9600Demod, G3ruh9600DemodBuilder};

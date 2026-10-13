@@ -14,10 +14,11 @@
 //! Run with:  cargo bench -p testutil --bench telemetry
 
 use std::collections::HashMap;
+use std::hint::black_box;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use criterion::{Criterion, black_box, criterion_group, criterion_main};
+use criterion::{Criterion, criterion_group, criterion_main};
 
 // ---------- Minimal telemetry state (mirrors daemon's ChannelTelemetry) ----------
 
