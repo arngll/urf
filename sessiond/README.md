@@ -47,25 +47,27 @@ report every error, and otherwise print what would run.
 The design documents say why the code is the way it is; read them
 before changing what they govern.
 
-* `docs/design/session-daemon.md`: the split into a session daemon
+* `docs/sessiond/design/session-daemon.md`: the split into a session daemon
   and an application, and the interface between them.
-* `docs/design/session-interface.md` and `session-wiring.md`: how a
+* `docs/sessiond/design/session-interface.md` and `session-wiring.md`: how a
   circuit reaches a session, and how a session reaches the engine.
-* `docs/design/session-modes.md`, `tty.md`, `command-definitions.md`
-  and `composable-commands.md`: what a session is, its terminal, and
+* `docs/ubbnode/design/session-modes.md`, `docs/sessiond/design/tty.md`,
+  `docs/ubbnode/design/command-definitions.md` and
+  `composable-commands.md`: what a session is, its terminal, and
   its command language.
-* `docs/design/bbs-mvc.md`, `mail-routing.md`, `mail-filters.md`,
+* `docs/ubbnode/design/bbs-mvc.md`, `mail-routing.md`, `mail-filters.md`,
   `forward-session.md`, `abtp-wiring.md` and `white-pages.md`: the
   BBS and its mail.
-* `docs/design/authentication.md`: identities, roles and the ways in.
-* `docs/design/services-config.md`, `config-schema.md` and
+* `docs/sessiond/design/authentication.md`: identities, roles and the ways in.
+* `docs/sessiond/design/services-config.md`, `config-schema.md` and
   `config-isomorphism.md`: the configuration model.
-* `docs/design/keyboard-to-keyboard.md`: ttylinkd.
-* `docs/design/service-daemons.md`: why APRS and the TNC emulator
+* `docs/sessiond/design/keyboard-to-keyboard.md`: ttylinkd.
+* `docs/sessiond/design/service-daemons.md`: why APRS and the TNC emulator
   live beside this repository, and MQTT monitoring in packetd.
-* `docs/design/monitor.md`, `convers.md`, `chat-link-tasks.md`,
-  `http-terminal.md`: the monitor, convers, chat and the web terminal.
-* `docs/design/scope.md`, `extraction.md`, `salvage-audit.md`,
+* `docs/sessiond/design/monitor.md`, `docs/ubbnode/design/convers.md`,
+  `chat-link-tasks.md`, `http-terminal.md`: the monitor, convers, chat
+  and the web terminal.
+* `docs/sessiond/design/scope.md`, `extraction.md`, `salvage-audit.md`,
   `onair-audit.md`: what is in scope, and where the code came from.
 
 ## License
