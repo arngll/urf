@@ -595,19 +595,6 @@ impl Router {
         }
         let frame = match Frame::parse(&tapped.data) {
             Ok(frame) => frame,
-            // Worth an operator's attention rather than a debug line:
-            // the neighbor is speaking NET/ROM and waiting, and the
-            // only answer it would otherwise get is a timeout.
-            Err(header::Error::ServiceByNumber { service }) => {
-                warn!(
-                    from = %via.id, port = %via.port, service,
-                    "a neighbor asked for a NET/ROM service by number \
-                     (LinBPQ's CREQX); this station addresses a service \
-                     by callsign"
-                );
-                crate::metrics::record_frame_dropped("netrom_service_by_number");
-                return;
-            }
             Err(e) => {
                 debug!(from = %via.id, port = %via.port, error = %e, "not a NET/ROM frame");
                 return;
@@ -622,7 +609,7 @@ impl Router {
             self.table.learn(origin, via, policy);
         }
         match self.table.route(frame) {
-            Routed::Local(frame) => self.on_local(via.port, frame),
+            Routed::Local(frame) => self.on_local(via.port, &frame),
             Routed::Forward { via: next, frame } => {
                 self.send_via(next, Bytes::from(frame.encode()));
             }
@@ -680,7 +667,7 @@ impl Router {
     /// what it tells us before ours is measured is taken; the
     /// measurement moves what was learned meanwhile.
     fn on_rtt(&mut self, via: Via<port::Id>, frame: Frame) {
-        let message = match RttMessage::parse(&frame.info) {
+        let message = match RttMessage::parse(frame.info()) {
             Ok(message) => message,
             Err(e) => {
                 debug!(from = %via.id, error = %e, "RTT message that does not parse");
@@ -749,11 +736,11 @@ impl Router {
 
     /// Our RTT message to a neighbor: an Information frame to L3RTT.
     fn send_rtt(&mut self, via: Via<port::Id>, message: &RttMessage) {
-        let frame = Frame {
-            network: NetworkHeader::new(self.node.into(), inp3::l3rtt().into(), inp3::RTT_TTL),
-            transport: TransportHeader::new(0, 0, 0, 0, Opcode::Information),
-            info: Bytes::copy_from_slice(&message.encode()),
-        };
+        let frame = Frame::new(
+            NetworkHeader::new(self.node.into(), inp3::l3rtt().into(), inp3::RTT_TTL),
+            &TransportHeader::new(0, 0, 0, 0, Opcode::Information),
+            &message.encode(),
+        );
         self.send_via(via, Bytes::from(frame.encode()));
     }
 
@@ -838,12 +825,15 @@ impl Router {
     }
 
     /// A frame for this node: to its circuit.
-    fn on_local(&mut self, port: port::Id, frame: Frame) {
+    fn on_local(&mut self, port: port::Id, frame: &Frame) {
         let origin = frame.network.origin().id();
         let dialled = frame.network.destination().id();
-        let demuxed =
-            self.circuits
-                .on_frame(self.now, origin, &frame.transport, frame.info, &self.params);
+        let Some((transport, info)) = transport_of(port, origin, frame) else {
+            return;
+        };
+        let demuxed = self
+            .circuits
+            .on_frame(self.now, origin, &transport, info, &self.params);
         self.demuxed(port, origin, dialled, demuxed);
     }
 
@@ -885,11 +875,11 @@ impl Router {
         let Some(transport) = answer else {
             return;
         };
-        let frame = Frame {
-            network: NetworkHeader::new(dialled.into(), origin.into(), self.ttl),
-            transport,
-            info: Bytes::new(),
-        };
+        let frame = Frame::new(
+            NetworkHeader::new(dialled.into(), origin.into(), self.ttl),
+            &transport,
+            &[],
+        );
         self.send_to(origin, &frame);
     }
 
@@ -1071,11 +1061,11 @@ impl Router {
             indications = effects.indications.len(), "circuit effects"
         );
         for out in effects.transmit {
-            let frame = Frame {
-                network: NetworkHeader::new(self.node.into(), remote.into(), self.ttl),
-                transport: out.header,
-                info: out.info,
-            };
+            let frame = Frame::new(
+                NetworkHeader::new(self.node.into(), remote.into(), self.ttl),
+                &out.header,
+                &out.info,
+            );
             self.send_to(remote, &frame);
         }
         self.timers.change(Timer::T1(id), effects.timers.t1, now);
@@ -1339,6 +1329,33 @@ fn peer_of(probe: &Probe, transport: u32) -> Peer {
             .neighbor()
             .and_then(|a| a.flags.max_rtt)
             .map(|secs| TargetTime::from_duration(Duration::from_secs(u64::from(secs)))),
+    }
+}
+
+fn transport_of(
+    port: port::Id,
+    origin: station::Id,
+    frame: &Frame,
+) -> Option<(TransportHeader, Bytes)> {
+    match frame.transport() {
+        Ok(read) => Some(read),
+        // Worth an operator's attention rather than a debug line:
+        // the neighbor is speaking NET/ROM and waiting, and the
+        // only answer it would otherwise get is a timeout.
+        Err(header::Error::ServiceByNumber { service }) => {
+            warn!(
+                from = %origin, %port, service,
+                "a node asked for a NET/ROM service by number \
+                 (LinBPQ's CREQX); this station addresses a service \
+                 by callsign"
+            );
+            crate::metrics::record_frame_dropped("netrom_service_by_number");
+            None
+        }
+        Err(e) => {
+            debug!(from = %origin, %port, error = %e, "not a NET/ROM transport header");
+            None
+        }
     }
 }
 

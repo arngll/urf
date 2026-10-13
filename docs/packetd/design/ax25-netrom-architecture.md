@@ -1824,6 +1824,23 @@ Additional fields per opcode, in the info payload:
 
 Types mirror the wire format with `TryFrom<&[u8]>` and `encode()`.
 
+#### `netrom::frame`
+
+`Frame` is the layer-3 frame: the network header and, unread, the
+transport header and what follows it (ukza-831.121).  `parse` reads
+the network header and takes the rest whole, refusing a frame of
+fewer than 20 bytes; `encode` writes it back byte for byte, and
+`forwarded` changes only the TTL.  Routing needs nothing more, so a
+transit node forwards a frame whatever its transport header says,
+LinBPQ's CREQX (opcode 8) or an opcode a later implementation adds,
+as LinBPQ (`L4Code.c:156-160`, `227`) and Linux (`nr_route_frame`)
+route on the network header alone.  `transport()` reads the transport
+header and the information, and only the router's `on_local`, for a
+frame that is ours, calls it; a CREQX for us is where the operator is
+told a node asked for a service by number.  `info()` is what follows
+the transport header, unread, which is where an L3RTT frame's message
+is.  `Frame::new(network, &transport, info)` builds a frame we send.
+
 #### `netrom::routing`
 
 The routing table, sans-IO and generic over the daemon's port key
