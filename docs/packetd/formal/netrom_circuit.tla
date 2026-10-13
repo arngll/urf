@@ -69,7 +69,7 @@
 \*     (nr4subr.c:250-252; Nr4choketime, 180 s, nr4.c:42), and XNet
 \*     on BSYDelay (docs/specs/xnet-manual-v138.pdf, 4.3.14.3.1).
 \*   - At most N2 NAK-driven resends in a row without progress
-\*     (PeerAck) is ukza's own choice, against the class of
+\*     (PeerAck) is packetd's own choice, against the class of
 \*     linux-netdev/mod-orphan PR 8.  Linux (nr_in.c:186-188,
 \*     214-216), LinBPQ (L4Code.c:2744-2763) and JNOS2 (nr4.c:286-287,
 \*     310-311) answer every NAK.

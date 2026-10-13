@@ -25,7 +25,7 @@
 \*     on_peer_dm, on_xid_command, and the reading of an I frame.
 \* The code says with types what this says with the state Asking and
 \* the variables attempt and trial: which request is out.  Version is the
-\* operator's word for the peer, per station; two ukza are Auto.
+\* operator's word for the peer, per station; two packetd are Auto.
 \*
 \* What the specification says, and where the model follows something
 \* else:
@@ -137,7 +137,7 @@
 \* and F out.  A UA or DM with F clear is not an answer (C4.2, C4.6):
 \* error D or nothing, and the request stays out (ukza-831.96.32).
 \* The DM that answers an I frame with no link copies its P, which
-\* ukza never sets on one, so it is DmUnpolled and ends no wait; a
+\* packetd never sets on one, so it is DmUnpolled and ends no wait; a
 \* link that is up takes it as the peer's DM all the same.
 \*
 \* Counters make the cost visible: t1s is every T1 expiry, resets is
@@ -276,7 +276,7 @@ Lesser(y, m) == IF m = 128 /\ Capability(y) = 128 THEN 128 ELSE 8
 Sabm(m) == [kind |-> "Sabm", m |-> m, age |-> 0, pre |-> {}]
 Ua == [kind |-> "Ua", m |-> 0, age |-> 0, pre |-> {}]
 Dm == [kind |-> "Dm", m |-> 0, age |-> 0, pre |-> {}]
-\* The DM that answers an I frame: F copies P, which ukza never sets on
+\* The DM that answers an I frame: F copies P, which packetd never sets on
 \* one (answer_dm, tx_window.rs), so it ends no wait.
 DmUnpolled == [kind |-> "DmUnpolled", m |-> 0, age |-> 0, pre |-> {}]
 XidCmd(m) == [kind |-> "XidCmd", m |-> m, age |-> 0, pre |-> {}]
