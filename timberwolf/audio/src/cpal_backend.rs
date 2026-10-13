@@ -52,11 +52,16 @@ impl AudioBackend for CpalBackend {
         device_id: &str,
         config: &StreamConfig,
     ) -> Result<Box<dyn AudioInput>, BackendError> {
-        let device = find_device(&self.host, device_id, DeviceDirection::Input)?;
+        let device = find_device(
+            &self.host,
+            self.host.id(),
+            device_id,
+            DeviceDirection::Input,
+        )?;
 
         let stream_config = cpal::StreamConfig {
             channels: config.channels,
-            sample_rate: cpal::SampleRate(config.sample_rate),
+            sample_rate: config.sample_rate,
             buffer_size: cpal::BufferSize::Default,
         };
 
@@ -69,7 +74,7 @@ impl AudioBackend for CpalBackend {
 
         let stream = device
             .build_input_stream(
-                &stream_config,
+                stream_config,
                 move |data: &[f32], _: &cpal::InputCallbackInfo| {
                     if let Ok(mut p) = prod_cb.try_lock() {
                         p.push_slice(data);
@@ -99,11 +104,16 @@ impl AudioBackend for CpalBackend {
         device_id: &str,
         config: &StreamConfig,
     ) -> Result<Box<dyn AudioOutput>, BackendError> {
-        let device = find_device(&self.host, device_id, DeviceDirection::Output)?;
+        let device = find_device(
+            &self.host,
+            self.host.id(),
+            device_id,
+            DeviceDirection::Output,
+        )?;
 
         let stream_config = cpal::StreamConfig {
             channels: config.channels,
-            sample_rate: cpal::SampleRate(config.sample_rate),
+            sample_rate: config.sample_rate,
             buffer_size: cpal::BufferSize::Default,
         };
 
@@ -120,7 +130,7 @@ impl AudioBackend for CpalBackend {
 
         let stream = device
             .build_output_stream(
-                &stream_config,
+                stream_config,
                 move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
                     if let Ok(mut c) = cons_cb.try_lock() {
                         let now = sounding_cb.started.elapsed();
@@ -148,23 +158,22 @@ impl AudioBackend for CpalBackend {
     }
 
     fn list_devices(&self) -> Vec<DeviceInfo> {
-        let mut devices = Vec::new();
-
-        if let Ok(iter) = self.host.devices() {
-            for dev in iter {
-                let name = dev.name().unwrap_or_default();
-                let is_input = dev.default_input_config().is_ok();
-                let is_output = dev.default_output_config().is_ok();
-                devices.push(DeviceInfo {
-                    id: name.clone(),
-                    name,
-                    is_input,
-                    is_output,
-                });
-            }
-        }
-
-        devices
+        self.host
+            .devices()
+            .into_iter()
+            .flatten()
+            .filter_map(|dev| {
+                Some(DeviceInfo {
+                    id: dev.id().ok()?.id().to_owned(),
+                    name: dev
+                        .description()
+                        .map(|d| d.name().to_owned())
+                        .unwrap_or_default(),
+                    is_input: dev.supports_input(),
+                    is_output: dev.supports_output(),
+                })
+            })
+            .collect()
     }
 }
 
@@ -267,10 +276,7 @@ fn remaining(queue: &impl Queued, sounding: &Sounding, now: Duration) -> Duratio
 /// How far behind the callback the device plays what it is given.
 fn latency(info: &cpal::OutputCallbackInfo) -> Duration {
     let stamp = info.timestamp();
-    stamp
-        .playback
-        .duration_since(&stamp.callback)
-        .unwrap_or_default()
+    stamp.playback.saturating_duration_since(stamp.callback)
 }
 
 /// How long an output takes to finish playing: the samples still
@@ -331,22 +337,40 @@ enum DeviceDirection {
 
 /// Find a device by name.  "default" returns the host's default device
 /// for the requested direction.
-fn find_device(
-    host: &cpal::Host,
+fn find_device<H: HostTrait>(
+    host: &H,
+    host_id: cpal::HostId,
     id: &str,
     direction: DeviceDirection,
-) -> Result<cpal::Device, BackendError> {
-    if id == "default" {
-        return match direction {
-            DeviceDirection::Input => host.default_input_device(),
-            DeviceDirection::Output => host.default_output_device(),
-        }
-        .ok_or_else(|| BackendError::DeviceNotFound("no default device".into()));
+) -> Result<H::Device, BackendError> {
+    match id {
+        "default" => default_device(host, direction),
+        _ => named_device(host, host_id, id),
     }
+}
 
+fn default_device<H: HostTrait>(
+    host: &H,
+    direction: DeviceDirection,
+) -> Result<H::Device, BackendError> {
+    match direction {
+        DeviceDirection::Input => host.default_input_device(),
+        DeviceDirection::Output => host.default_output_device(),
+    }
+    .ok_or_else(|| BackendError::DeviceNotFound("no default device".into()))
+}
+
+fn named_device<H: HostTrait>(
+    host: &H,
+    host_id: cpal::HostId,
+    id: &str,
+) -> Result<H::Device, BackendError> {
+    if let Some(device) = host.device_by_id(&cpal::DeviceId::new(host_id, id)) {
+        return Ok(device);
+    }
     host.devices()
         .map_err(|e| BackendError::Other(e.to_string()))?
-        .find(|d| d.name().map(|n| n == id).unwrap_or(false))
+        .find(|d| d.description().is_ok_and(|desc| desc.name() == id))
         .ok_or_else(|| BackendError::DeviceNotFound(id.into()))
 }
 

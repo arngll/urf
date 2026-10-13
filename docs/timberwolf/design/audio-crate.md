@@ -215,13 +215,25 @@ channel "uhf-9600" {
 }
 ```
 
+`audio-in` and `audio-out` name a device the way cpal's host does.
+`"default"` is the host's default input or output device.  Any other
+name is first taken as the host's device id (`HostTrait::device_by_id`):
+on ALSA that is a PCM name, and cpal accepts the numeric form
+(`"hw:1,0"`, `"plughw:1,0"`) as well as the one `aplay -L` lists
+(`"hw:CARD=CODEC,DEV=0"`).  A name no device has as its id selects the
+first device whose description (`DeviceTrait::description`) gives that
+name, such as `"USB Audio CODEC"`.  A name that matches neither fails
+to open with `DeviceNotFound`.  cpal 0.18 no longer has
+`DeviceTrait::name`; `list_devices` reports each device's id, which
+`audio-in` and `audio-out` accept, and its description's name.
+
 ## Dependencies
 
 ```toml
 [dependencies]
 twmodem = { path = "../modem" }
 twl2 = { path = "../l2" }
-cpal = "0.15"
+cpal = "0.18"
 ringbuf = "0.4"
 tokio = { version = "1", features = ["sync", "rt"] }
 ```
