@@ -64,18 +64,18 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
+    use backoff::ExponentialBackoff;
     use packet_api::packet_client::PacketClient;
     use tokio::sync::mpsc;
     use tokio_util::sync::CancellationToken;
-    use urf::backoff::Backoff;
 
     use crate::fake_packetd::{Engine, Subscription, serve};
     use crate::task::Command;
 
     const PATIENCE: Duration = Duration::from_secs(10);
 
-    fn quick() -> Backoff {
-        Backoff::new(Duration::from_millis(10), Duration::from_millis(20))
+    fn quick() -> ExponentialBackoff {
+        urf::retry::doubling(Duration::from_millis(10), Duration::from_millis(20))
     }
 
     fn client(at: &Path) -> PacketClient<tonic::transport::Channel> {

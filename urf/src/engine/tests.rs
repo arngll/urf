@@ -13,6 +13,7 @@ use std::pin::Pin;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use backoff::backoff::Backoff as _;
 use futures_util::{Stream, StreamExt};
 use packet_api::packet_server::{Packet, PacketServer};
 use packet_api::{
@@ -1478,17 +1479,17 @@ async fn an_engine_lost_after_it_answered_is_tried_again_soonest() {
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
     double.refusing_accepts(u64::MAX);
     let sessions = PacketClient::new(dial(&serve(double).await));
-    let mut backoff = Backoff::new(FIRST_RETRY, LONGEST_RETRY);
-    backoff.wait();
-    backoff.wait();
+    let mut backoff = retrying();
+    backoff.next_backoff();
+    backoff.next_backoff();
 
     let lost = attaching(sessions.clone(), &mut backoff).await;
     assert_eq!(lost.code(), tonic::Code::Unavailable);
-    assert_eq!(backoff.wait(), FIRST_RETRY);
+    assert_eq!(backoff.next_backoff(), Some(FIRST_RETRY));
 
     let lost = attaching(sessions, &mut backoff).await;
     assert_eq!(lost.code(), tonic::Code::Unavailable);
-    assert_eq!(backoff.wait(), FIRST_RETRY);
+    assert_eq!(backoff.next_backoff(), Some(FIRST_RETRY));
 }
 
 #[tokio::test]
@@ -1499,15 +1500,15 @@ async fn an_engine_that_never_answers_is_tried_again_ever_later() {
     let address =
         config::tnc::Address::parse(&format!("http://{address}")).expect("a well-formed address");
     let sessions = PacketClient::new(dial(&address));
-    let mut backoff = Backoff::new(FIRST_RETRY, LONGEST_RETRY);
+    let mut backoff = retrying();
 
     let lost = attaching(sessions.clone(), &mut backoff).await;
     assert_eq!(lost.code(), tonic::Code::Unavailable);
-    assert_eq!(backoff.wait(), FIRST_RETRY);
+    assert_eq!(backoff.next_backoff(), Some(FIRST_RETRY));
 
     let lost = attaching(sessions, &mut backoff).await;
     assert_eq!(lost.code(), tonic::Code::Unavailable);
-    assert_eq!(backoff.wait(), FIRST_RETRY * 2);
+    assert_eq!(backoff.next_backoff(), Some(FIRST_RETRY * 2));
 }
 
 #[tokio::test]
@@ -1516,7 +1517,7 @@ async fn a_monitor_the_engine_fails_to_give_ends_the_attachment() {
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
     double.failing_the_monitor(Status::unavailable("the monitor is down"));
     let sessions = PacketClient::new(dial(&serve(double).await));
-    let mut backoff = Backoff::new(FIRST_RETRY, LONGEST_RETRY);
+    let mut backoff = retrying();
 
     let lost = attaching(sessions, &mut backoff).await;
     assert_eq!((lost.code(), lost.message()), (tonic::Code::Unavailable, "the monitor is down"));
@@ -1528,7 +1529,7 @@ async fn datagrams_the_engine_fails_to_give_end_the_attachment() {
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
     double.failing_to_receive(Status::unavailable("the datagram feed is down"));
     let sessions = PacketClient::new(dial(&serve(double).await));
-    let mut backoff = Backoff::new(FIRST_RETRY, LONGEST_RETRY);
+    let mut backoff = retrying();
 
     let lost = attaching(sessions, &mut backoff).await;
     assert_eq!(
@@ -1537,7 +1538,7 @@ async fn datagrams_the_engine_fails_to_give_end_the_attachment() {
     );
 }
 
-async fn attaching(sessions: Interface, backoff: &mut Backoff) -> Box<tonic::Status> {
+async fn attaching(sessions: Interface, backoff: &mut ExponentialBackoff) -> Box<tonic::Status> {
     let (monitor, _) = broadcast::channel(16);
     let (datagrams, _) = broadcast::channel(16);
     let feeds = Feeds { monitor, datagrams };

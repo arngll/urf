@@ -34,6 +34,8 @@ pub mod dial;
 pub mod kdl;
 #[cfg(feature = "listen")]
 pub mod listen;
+#[cfg(feature = "full")]
+pub mod retry;
 #[cfg(feature = "shutdown")]
 pub mod shutdown;
 #[cfg(feature = "full")]

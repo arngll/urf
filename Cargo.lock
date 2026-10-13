@@ -6762,6 +6762,7 @@ dependencies = [
  "aprs",
  "argon2",
  "async-trait",
+ "backoff",
  "bitflags 2.13.2",
  "bytes",
  "futures-util",
