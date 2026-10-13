@@ -1,13 +1,13 @@
 // KZ2X — the protocol engine.
 //
-// ukza owns the links: AX.25 on each port, NET/ROM and INP3 between
+// packetd owns the links: AX.25 on each port, NET/ROM and INP3 between
 // nodes, ROSE where an X.121 number is called, and the session
-// interface usrv and noded reach it over.  It knows nothing about
-// axpad, ttylinkd or APRS; those are noded's, and they arrive here
-// as circuits addressed to the callsigns noded listens for.
+// interface sessiond and ubbnode reach it over.  It knows nothing about
+// axpad, ttylinkd or APRS; those are ubbnode's, and they arrive here
+// as circuits addressed to the callsigns ubbnode listens for.
 //
 // A port has no callsign of its own: the station is KZ2X, and that
-// is what ukza puts on a frame it originates.  The post gives each
+// is what packetd puts on a frame it originates.  The post gives each
 // port one because axports is the kernel AX.25 interface list, where
 // an interface needs an address the way a NIC needs a MAC.
 //
@@ -20,7 +20,7 @@ node {
 }
 
 sessions {
-    address unix "/run/ukza/sessions.sock"
+    address unix "/run/packetd/sessions.sock"
 }
 
 // The radio, over timberwolf's socket: one modem, two channels.
@@ -57,7 +57,7 @@ port "vhf0" {
     quality 200
 }
 
-// 144.390.  noded's APRS service beacons and igates here, and the
+// 144.390.  ubbnode's APRS service beacons and igates here, and the
 // port digipeats;
 // nothing answers a connect, so its quality is the floor.
 port "vhf1" {

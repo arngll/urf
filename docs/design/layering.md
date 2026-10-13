@@ -67,7 +67,8 @@ modules at or below its own level.  No module imports a program.
   That needs decisions about case folding and the NET/ROM alias
   alphabet, and it changes packetd; it comes after this.  When it
   does, `urf`'s heavier modules go behind features so that the
-  sans-IO protocol crate can take `urf::types` alone.
+  sans-IO protocol crate can take `urf::types` alone.  Steps 8 and
+  9 have since done it (2026-10-07).
 - **Split the station configuration by program.**  One KDL schema
   configures every daemon today (`config::schema::Owner` says whose
   each node is), so it stays one module in `urf`, carrying the mail
@@ -111,12 +112,15 @@ and the 11 live interop tests.  The crates `urf`, `ubbnode` and
 Where the work went past the plan:
 
 - **noded is `ubbnode`.**  The package, library and binary take the
-  directory's name.  Text that names the program `noded` is
-  unchanged, because changing it changes what other stations and
-  operators see: the FBB SID (`[noded-…]`), the R: line, the chat
-  link version, the default configuration file (`noded.kdl`), the
-  SMTP EHLO name, the telemetry service name, and log messages.
-  That is the owner's decision.
+  directory's name.  Text that names a program by its old name,
+  `noded`, `usrv`, `ukza`, `uaprsd` or `utncemud`, names it
+  `ubbnode`, `sessiond`, `packetd`, `aprsd` or `kissemud`: the
+  default configuration files (`ubbnode.kdl`, `sessiond.kdl`), the
+  telemetry service and metric names, error and log messages, and
+  the NNTP greeting (urf-knn.30, the owner's decision of
+  2026-10-13).  What other stations see names ubbnode by its mode:
+  the FBB SID (`[ubb-…]`), the R: line and the SMTP EHLO name say
+  `ubb`, the chat link version `unode` (urf-bb2).
 - **Step 5 broke cycles, not only upward imports.**  Nineteen of
   noded's modules imported one another in a loop, and urf had two
   small ones.  Each item that closed a loop moved to the level that
