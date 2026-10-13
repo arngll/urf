@@ -294,17 +294,17 @@ mod tests {
     #[tokio::test]
     async fn a_row_one_program_writes_is_the_row_another_reads() {
         let store = store::Handle::in_memory();
-        let noded = Local::new(store.clone());
-        noded.set_password(&password_hash(), &who("N7LEM"), "s3cret").await.unwrap();
-        noded.grant(&who("N7LEM"), Role::Sysop).unwrap();
+        let ubbnode = Local::new(store.clone());
+        ubbnode.set_password(&password_hash(), &who("N7LEM"), "s3cret").await.unwrap();
+        ubbnode.grant(&who("N7LEM"), Role::Sysop).unwrap();
 
-        let usrv = Local::new(store.clone());
+        let sessiond = Local::new(store.clone());
         assert_eq!(
-            usrv.verify(&who("N7LEM"), "s3cret").await.unwrap(),
+            sessiond.verify(&who("N7LEM"), "s3cret").await.unwrap(),
             Verified::Authenticated { sysop: true }
         );
-        assert_eq!(usrv.verify(&who("N7LEM"), "wrong").await.unwrap(), Verified::Failed);
-        assert!(usrv.srp_challenge(&who("N7LEM")).unwrap().is_some());
+        assert_eq!(sessiond.verify(&who("N7LEM"), "wrong").await.unwrap(), Verified::Failed);
+        assert!(sessiond.srp_challenge(&who("N7LEM")).unwrap().is_some());
     }
 
     #[tokio::test]

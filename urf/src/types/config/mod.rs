@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Configuration data types for the noded node.
+//! Configuration data types for the ubbnode node.
 //!
 //! The sub-configs a station's configuration is composed of.  The
 //! root type that holds them is [`station::Config`].

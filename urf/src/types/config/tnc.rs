@@ -111,9 +111,9 @@ mod tests {
 
     #[test]
     fn an_address_may_be_a_socket_path() {
-        let address = Address::parse("unix:/run/ukza/sessions.sock").unwrap();
-        assert_eq!(address, Address::Unix("/run/ukza/sessions.sock".into()));
-        assert_eq!(address.to_string(), "unix:/run/ukza/sessions.sock");
+        let address = Address::parse("unix:/run/packetd/sessions.sock").unwrap();
+        assert_eq!(address, Address::Unix("/run/packetd/sessions.sock".into()));
+        assert_eq!(address.to_string(), "unix:/run/packetd/sessions.sock");
     }
 
     mod properties {

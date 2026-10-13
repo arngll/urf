@@ -99,8 +99,8 @@ pub struct NoBindings;
 /// use urf::types::config::services::TlsConfig;
 ///
 /// let tls = TlsConfig {
-///     cert: "/etc/noded/cert.pem".into(),
-///     key: "/etc/noded/key.pem".into(),
+///     cert: "/etc/ubbnode/cert.pem".into(),
+///     key: "/etc/ubbnode/key.pem".into(),
 /// };
 /// assert!(tls.cert.ends_with("cert.pem"));
 /// ```
@@ -368,8 +368,8 @@ mod tests {
         let binding = TcpBinding {
             addr: "[::1]:8443".parse().unwrap(),
             tls: Some(TlsConfig {
-                cert: "/etc/noded/cert.pem".into(),
-                key: "/etc/noded/key.pem".into(),
+                cert: "/etc/ubbnode/cert.pem".into(),
+                key: "/etc/ubbnode/key.pem".into(),
             }),
         };
         assert_eq!(binding.addr.port(), 8443);
@@ -456,8 +456,8 @@ mod tests {
                 TcpBinding {
                     addr: "0.0.0.0:8443".parse().unwrap(),
                     tls: Some(TlsConfig {
-                        cert: "/etc/noded/cert.pem".into(),
-                        key: "/etc/noded/key.pem".into(),
+                        cert: "/etc/ubbnode/cert.pem".into(),
+                        key: "/etc/ubbnode/key.pem".into(),
                     }),
                 },
             ])

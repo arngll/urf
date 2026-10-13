@@ -76,7 +76,7 @@ pub struct Args {
     pub properties: &'static [&'static str],
 }
 
-/// Which binary reads a key: both, the usrv daemon, or noded.
+/// Which binary reads a key: both, the sessiond daemon, or ubbnode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Owner {
     Either,
@@ -535,7 +535,7 @@ pub(crate) fn misplaced(source: &str, root: &KdlDocument, here: Owner) -> Vec<St
             let elsewhere = match (here, key.owner) {
                 (Owner::Either, _) | (_, Owner::Either) => None,
                 (Owner::Daemon, Owner::Daemon) | (Owner::Node, Owner::Node) => None,
-                (_, Owner::Daemon) => Some("the usrv daemon's config (usrv.kdl)"),
+                (_, Owner::Daemon) => Some("the sessiond daemon's config (sessiond.kdl)"),
                 (_, Owner::Node) => Some("ubbnode's config (ubbnode.kdl)"),
             };
             if let Some(elsewhere) = elsewhere {

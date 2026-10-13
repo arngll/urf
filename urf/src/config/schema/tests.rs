@@ -51,13 +51,15 @@ fn each_binary_refuses_the_keys_the_other_reads_and_says_where_they_go() {
     );
     assert_eq!(
         misplaced(kdl, &doc, Owner::Node),
-        ["line 5: sessions at the top level belongs in the sessiond daemon's config (sessiond.kdl)",]
+        [
+            "line 5: sessions at the top level belongs in the sessiond daemon's config (sessiond.kdl)",
+        ]
     );
     assert_eq!(misplaced(kdl, &doc, Owner::Either), Vec::<String>::new());
 }
 
 #[test]
-fn the_password_hash_work_factor_belongs_to_noded() {
+fn the_password_hash_work_factor_belongs_to_ubbnode() {
     let kdl = "station {\n    id \"N7LEM\"\n    password_hash {\n        passes 3\n    }\n}\n";
     let doc: KdlDocument = kdl.parse().unwrap();
     assert_eq!(
@@ -293,7 +295,7 @@ services {
     }
 }
 tnc {
-    address unix "/run/ukza/sessions.sock"
+    address unix "/run/packetd/sessions.sock"
 }
 "#
         ),
@@ -385,14 +387,17 @@ fn config_the_binary_sets_itself_is_not_accepted() {
             "line 1: unknown key \"timeout\" in services > spawn",
         ),
         (
-            "station { config_file_path \"/etc/noded.kdl\" }",
+            "station { config_file_path \"/etc/ubbnode.kdl\" }",
             "line 1: unknown key \"config_file_path\" in station",
         ),
-        ("station { data_dir \"/var/lib/noded\" }", "line 1: unknown key \"data_dir\" in station"),
+        (
+            "station { data_dir \"/var/lib/ubbnode\" }",
+            "line 1: unknown key \"data_dir\" in station",
+        ),
     ] {
         assert_eq!(report(kdl), refusal(problem), "{kdl}");
     }
-    assert_eq!(report("station { storage \"/var/lib/noded/db\" }"), None);
+    assert_eq!(report("station { storage \"/var/lib/ubbnode/db\" }"), None);
 }
 
 #[test]

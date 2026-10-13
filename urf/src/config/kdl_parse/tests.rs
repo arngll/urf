@@ -139,7 +139,7 @@ fn ssh_host_key_parses() {
 services {
     ssh {
         address tcp "127.0.0.1" 8022
-        host_key "/etc/usrv/ssh_host_key"
+        host_key "/etc/sessiond/ssh_host_key"
     }
 }
 station { id "N7LEM" }
@@ -148,7 +148,7 @@ station { id "N7LEM" }
     .unwrap();
     let cfg = parse_station_config(&doc).unwrap();
     let ssh = cfg.services.unwrap().ssh.unwrap();
-    assert_eq!(ssh.host_key.as_deref(), Some(std::path::Path::new("/etc/usrv/ssh_host_key")));
+    assert_eq!(ssh.host_key.as_deref(), Some(std::path::Path::new("/etc/sessiond/ssh_host_key")));
 }
 
 #[test]
@@ -171,8 +171,8 @@ station {
     id "N7LEM"
 }
 tls {
-    cert_path "/etc/noded/cert.pem"
-    key_path "/etc/noded/key.pem"
+    cert_path "/etc/ubbnode/cert.pem"
+    key_path "/etc/ubbnode/key.pem"
 }
 "#
     .parse()
@@ -181,14 +181,14 @@ tls {
     assert_eq!(
         cfg.tls,
         Some(config::Tls::Pem {
-            cert: "/etc/noded/cert.pem".into(),
-            key: "/etc/noded/key.pem".into()
+            cert: "/etc/ubbnode/cert.pem".into(),
+            key: "/etc/ubbnode/key.pem".into()
         })
     );
     assert_eq!(accept("tls { auto_cert #true }").tls, Some(config::Tls::SelfSigned));
     assert_eq!(accept("station { id \"N7LEM\" }").tls, None);
     assert_eq!(
-        parse("tls { cert_path \"/etc/noded/cert.pem\" }").unwrap_err().to_string(),
+        parse("tls { cert_path \"/etc/ubbnode/cert.pem\" }").unwrap_err().to_string(),
         "missing required parameter: tls.key_path"
     );
     assert_eq!(
@@ -224,7 +224,7 @@ station {
     ctext "Welcome\r"
     info "A node in a shed"
     locator "FN20xx"
-    storage "/var/lib/noded"
+    storage "/var/lib/ubbnode"
 }
 "#
     .parse()
@@ -242,7 +242,7 @@ station {
             max_data_wait: std::time::Duration::from_millis(20),
         }
     );
-    assert_eq!(cfg.storage.sqlite_data_dir, std::path::Path::new("/var/lib/noded"));
+    assert_eq!(cfg.storage.sqlite_data_dir, std::path::Path::new("/var/lib/ubbnode"));
 }
 
 #[test]
@@ -358,7 +358,7 @@ station {
     id "N7LEM"
 }
 tnc {
-    address unix "/run/ukza/sessions.sock"
+    address unix "/run/packetd/sessions.sock"
 }
 services {
     telnet {
@@ -375,7 +375,7 @@ services {
     );
     assert_eq!(
         cfg.tnc.unwrap().address,
-        config::tnc::Address::Unix("/run/ukza/sessions.sock".into())
+        config::tnc::Address::Unix("/run/packetd/sessions.sock".into())
     );
     let svc = cfg.services.unwrap();
     let telnet = svc.telnet.unwrap();
@@ -882,7 +882,7 @@ station {
 telemetry {
     otlp_endpoint "http://localhost:4317"
     service_name "n7lem-node"
-    log_filter "usrv=debug,tower=warn"
+    log_filter "sessiond=debug,tower=warn"
 }
 services {
     telnet {
@@ -916,7 +916,7 @@ services {
     assert_eq!(chat.welcome, "Welcome to chat!");
     assert_eq!(sc.telemetry.otlp_endpoint.as_deref(), Some("http://localhost:4317"));
     assert_eq!(sc.telemetry.service_name.as_deref(), Some("n7lem-node"));
-    assert_eq!(sc.telemetry.log_filter, "usrv=debug,tower=warn");
+    assert_eq!(sc.telemetry.log_filter, "sessiond=debug,tower=warn");
     assert_eq!(sc.storage.sqlite_data_dir, std::path::Path::new("./data/db"));
     let mail = sc.mail().expect("mail should be Some");
     assert_eq!(mail.lifetimes.personal, 60);
@@ -954,16 +954,16 @@ fn accept(kdl: &str) -> station::Config {
 
 #[test]
 fn ssh_host_key_without_a_binding_is_accepted() {
-    accept("services { ssh { host_key \"/etc/usrv/hk\" } }");
+    accept("services { ssh { host_key \"/etc/sessiond/hk\" } }");
 }
 
 #[test]
 fn the_daemon_section_names_the_session_daemon_that_serves_telnet_and_ssh() {
-    let cfg = accept("daemon { address unix \"/run/usrv/sessions.sock\" }");
+    let cfg = accept("daemon { address unix \"/run/sessiond/sessions.sock\" }");
     assert_eq!(
         cfg.daemon,
         Some(config::DaemonConfig {
-            address: config::tnc::Address::Unix("/run/usrv/sessions.sock".into()),
+            address: config::tnc::Address::Unix("/run/sessiond/sessions.sock".into()),
         })
     );
     assert_eq!(accept("station { id \"N7LEM\" }").daemon, None);
@@ -999,12 +999,12 @@ fn a_spawn_service_may_answer_on_a_tcp_port() {
 }
 
 #[test]
-fn the_sessions_section_says_where_usrv_serves_the_session_interface() {
-    let cfg = accept("sessions { address unix \"/run/usrv/sessions.sock\" }");
+fn the_sessions_section_says_where_sessiond_serves_the_session_interface() {
+    let cfg = accept("sessions { address unix \"/run/sessiond/sessions.sock\" }");
     assert_eq!(
         cfg.sessions,
         Some(config::SessionsConfig {
-            address: config::sessions::Address::Unix("/run/usrv/sessions.sock".into()),
+            address: config::sessions::Address::Unix("/run/sessiond/sessions.sock".into()),
         })
     );
     let cfg = accept("sessions { address tcp \"127.0.0.1\" 50053 }");

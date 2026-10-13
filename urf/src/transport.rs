@@ -6,7 +6,7 @@
 //!
 //! The session server never touches a frame.  Everything below the
 //! session layer — AX.25 links, NET/ROM circuits, digipeating,
-//! timers — lives in the protocol engine (ukza) on the far side of
+//! timers — lives in the protocol engine (packetd) on the far side of
 //! this seam.  [`Connector`] is the control plane: opening outbound
 //! connections and sending unnumbered data.  Per-connection byte
 //! flow uses [`crate::circuit::Circuit`].
@@ -214,7 +214,7 @@ impl std::fmt::Display for Endpoint {
 
 /// Control-plane interface to the protocol engine.
 ///
-/// The gRPC client to ukza implements this.  Test doubles implement
+/// The gRPC client to packetd implements this.  Test doubles implement
 /// it over in-memory channels (see
 /// [`crate::circuit::pair`]).
 #[async_trait::async_trait]
@@ -256,7 +256,7 @@ pub trait Connector: Send + Sync {
 }
 
 /// A port the engine offers: the operator's name for it, the number
-/// usrv gave it, the callsign it answers on, and the modem and
+/// urf gave it, the callsign it answers on, and the modem and
 /// channel it is on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Port {

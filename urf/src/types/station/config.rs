@@ -9,7 +9,7 @@ use crate::types::config::{
 
 /// Hierarchical station configuration.
 ///
-/// The canonical configuration type for the noded node, parsed from KDL
+/// The canonical configuration type for the ubbnode node, parsed from KDL
 /// by `crate::config`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
@@ -24,8 +24,8 @@ pub struct Config {
     /// All services offered by this station.
     ///
     /// `None` means the configuration named no services; the binary
-    /// decides what that means (noded applies
-    /// [`ServicesConfig::station_defaults`](crate::types::config::services::ServicesConfig::station_defaults); the usrv
+    /// decides what that means (ubbnode applies
+    /// [`ServicesConfig::station_defaults`](crate::types::config::services::ServicesConfig::station_defaults); the sessiond
     /// daemon rejects configured services).
     pub services: Option<config::services::ServicesConfig>,
     /// OpenTelemetry and logging.
@@ -96,7 +96,7 @@ mod config_tests {
         let sc = Config::new(StationConfig::new(Id::parse("N7LEM").unwrap()));
         assert_eq!(sc.station.id.to_string(), "N7LEM");
         // A config that names no services stays honest: the binary
-        // decides what "no services" means (noded applies the
+        // decides what "no services" means (ubbnode applies the
         // station defaults; the daemon requires the absence).
         assert!(sc.services.is_none());
         assert!(sc.telemetry.otlp_endpoint.is_none());

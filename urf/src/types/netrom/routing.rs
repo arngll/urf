@@ -4,7 +4,7 @@
 //!
 //! [`Quality`] is the route-quality newtype used for display and
 //! configuration.  NODES broadcast parsing/encoding lives in the
-//! protocol engine (ukza), not here.
+//! protocol engine (packetd), not here.
 
 #[cfg(feature = "full")]
 use crate::types::{netrom::Alias, port, station};

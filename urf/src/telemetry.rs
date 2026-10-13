@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Telemetry initialization, shared by the usrv and noded binaries.
+//! Telemetry initialization, shared by the sessiond and ubbnode binaries.
 //!
 //! Sets up a `tracing` subscriber pipeline that replaces `env_logger`.
 //! A [`tracing_log::LogTracer`] bridges existing `log` macro call sites
@@ -48,7 +48,7 @@ pub struct TelemetryConfig {
     ///
     /// Override: `OTEL_SERVICE_NAME`.
     pub service_name: Option<String>,
-    /// Tracing filter directive (e.g. `"info"`, `"usrv=debug,tower=warn"`).
+    /// Tracing filter directive (e.g. `"info"`, `"sessiond=debug,tower=warn"`).
     ///
     /// Override: `RUST_LOG`.
     pub log_filter: String,
@@ -163,7 +163,7 @@ pub fn init(binary: &str, config: &TelemetryConfig) -> Result<TelemetryGuard, Te
             .with_batch_exporter(span_exporter)
             .build();
 
-        let tracer = tracer_provider.tracer("usrv");
+        let tracer = tracer_provider.tracer(binary.to_owned());
         let otel_trace_layer = tracing_opentelemetry::layer().with_tracer(tracer);
 
         // Log exporter via OTLP/gRPC
@@ -240,8 +240,8 @@ mod tests {
 
     #[test]
     fn invalid_rust_log_warns_and_falls_back_to_config() {
-        let (directives, warnings) = choose_filter(Some("no%such=filter=x"), "usrv=debug");
-        assert_eq!(directives, "usrv=debug");
+        let (directives, warnings) = choose_filter(Some("no%such=filter=x"), "sessiond=debug");
+        assert_eq!(directives, "sessiond=debug");
         assert_eq!(
             warnings,
             vec!["RUST_LOG \"no%such=filter=x\" is not a valid filter; ignoring it".to_string()]

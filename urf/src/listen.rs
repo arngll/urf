@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 //! Where a service is served: a TCP address, or a Unix domain socket
-//! for a client on the same host.  The modem binaries listen for ukza
-//! this way, and ukza serves the session interface this way.
+//! for a client on the same host.  The modem binaries listen for packetd
+//! this way, and packetd serves the session interface this way.
 
 use std::io;
 use std::net::SocketAddr;

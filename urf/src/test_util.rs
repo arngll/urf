@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Shared test utilities for the usrv workspace.
+//! Shared test utilities for the urf workspace.
 //!
 //! Provides common configuration builders and callsign helpers used
 //! across crate test suites.  This crate should only ever appear as a

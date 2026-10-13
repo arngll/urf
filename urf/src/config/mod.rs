@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! KDL configuration support for the noded packet node.
+//! KDL configuration support for the ubbnode packet node.
 //!
 //! [`parse_kdl_station_config_for`] is the primary entry point, parsing a KDL
 //! string into a [`station::Config`].
@@ -170,12 +170,12 @@ mod tests {
     use crate::types::config::{services, tnc, ttylinkd};
     use crate::types::station;
 
-    const TTYLINKD: &str = "daemon {\n    address unix \"/run/ukza/sessions.sock\"\n}\ntalk {\n    address ax25 \"KZ2X-4\"\n    operator {\n        address tcp \"127.0.0.1\" 9030\n        callsign \"KZ2X\"\n        callsign \"n7lem\"\n        identity \"/var/lib/noded/identity.db\"\n    }\n}\n";
+    const TTYLINKD: &str = "daemon {\n    address unix \"/run/packetd/sessions.sock\"\n}\ntalk {\n    address ax25 \"KZ2X-4\"\n    operator {\n        address tcp \"127.0.0.1\" 9030\n        callsign \"KZ2X\"\n        callsign \"n7lem\"\n        identity \"/var/lib/ubbnode/identity.db\"\n    }\n}\n";
 
     #[test]
     fn a_ttylinkd_names_the_daemon_where_it_answers_and_where_an_operator_sits() {
         let config = parse_kdl_ttylinkd_config(TTYLINKD).unwrap();
-        assert_eq!(config.daemon, tnc::Address::Unix("/run/ukza/sessions.sock".into()));
+        assert_eq!(config.daemon, tnc::Address::Unix("/run/packetd/sessions.sock".into()));
         assert_eq!(
             config.talk,
             ttylinkd::Talk {
@@ -189,7 +189,7 @@ mod tests {
                         station::Callsign::new("KZ2X").unwrap(),
                         station::Callsign::new("N7LEM").unwrap(),
                     ],
-                    identity: "/var/lib/noded/identity.db".into(),
+                    identity: "/var/lib/ubbnode/identity.db".into(),
                 },
                 at_once: std::num::NonZeroUsize::MIN,
                 busy: "The operator is busy.  Please leave mail.".into(),
@@ -244,7 +244,7 @@ mod tests {
             "invalid value for talk.operator.callsign: 'KZ2X-2' (invalid character in callsign: -)"
         );
         assert_eq!(
-            refused(&TTYLINKD.replace("        identity \"/var/lib/noded/identity.db\"\n", "")),
+            refused(&TTYLINKD.replace("        identity \"/var/lib/ubbnode/identity.db\"\n", "")),
             "missing required parameter: talk.operator.identity"
         );
         assert_eq!(
@@ -262,7 +262,7 @@ mod tests {
         assert_eq!(
             refused(
                 &TTYLINKD
-                    .replace("    operator {\n        address tcp \"127.0.0.1\" 9030\n        callsign \"KZ2X\"\n        callsign \"n7lem\"\n        identity \"/var/lib/noded/identity.db\"\n    }\n", "")
+                    .replace("    operator {\n        address tcp \"127.0.0.1\" 9030\n        callsign \"KZ2X\"\n        callsign \"n7lem\"\n        identity \"/var/lib/ubbnode/identity.db\"\n    }\n", "")
             ),
             "missing required parameter: talk.operator"
         );
@@ -281,17 +281,24 @@ mod tests {
     #[test]
     fn an_invocation_is_a_command_and_a_path_in_either_order() {
         let parse = |a: &[&str]| {
-            Invocation::parse(a.iter().map(ToString::to_string), "usrv.kdl", schema::Owner::Either)
-                .map(|i| (i.command, i.config_path))
-                .map_err(|e| e.to_string())
+            Invocation::parse(
+                a.iter().map(ToString::to_string),
+                "sessiond.kdl",
+                schema::Owner::Either,
+            )
+            .map(|i| (i.command, i.config_path))
+            .map_err(|e| e.to_string())
         };
-        assert_eq!(parse(&[]), Ok((Command::Run, "usrv.kdl".to_owned())));
+        assert_eq!(parse(&[]), Ok((Command::Run, "sessiond.kdl".to_owned())));
         assert_eq!(parse(&["site.kdl"]), Ok((Command::Run, "site.kdl".to_owned())));
         assert_eq!(parse(&["--check", "site.kdl"]), Ok((Command::Check, "site.kdl".to_owned())));
         assert_eq!(parse(&["site.kdl", "--check"]), Ok((Command::Check, "site.kdl".to_owned())));
         assert_eq!(
             parse(&["--add-sysop", "n7lem"]),
-            Ok((Command::AddSysop(station::Callsign::of("N7LEM").unwrap()), "usrv.kdl".to_owned()))
+            Ok((
+                Command::AddSysop(station::Callsign::of("N7LEM").unwrap()),
+                "sessiond.kdl".to_owned()
+            ))
         );
         assert_eq!(
             parse(&["--add-sysop"]),
