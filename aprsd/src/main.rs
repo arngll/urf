@@ -3,7 +3,10 @@
 //! aprsd — APRS on ukza's session interface: an IGate,
 //! beacons and messaging, serving what it hears to noded.
 
+#[cfg(test)]
+mod fake_packetd;
 mod gps_feed;
+mod heard;
 mod is_client;
 mod serve;
 mod task;
@@ -141,4 +144,29 @@ async fn run(mut config: Daemon) -> anyhow::Result<()> {
     tracing::info!("shutdown signal received");
     cancel.cancel();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use packet_api::packet_client::PacketClient;
+    use urf::backoff::Backoff;
+
+    use crate::fake_packetd::{Engine, serve};
+
+    #[tokio::test]
+    async fn the_ports_of_an_engine_not_there_at_first_are_asked_for_once_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("packetd.sock");
+        let mut sessions = PacketClient::new(
+            urf::dial::dial_lazy(&format!("unix:{}", at.display())).unwrap(),
+        );
+        let backoff = Backoff::new(Duration::from_millis(10), Duration::from_millis(20));
+        let (offered, _served) = tokio::join!(super::offered_ports(&mut sessions, backoff), async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            serve(&at, Engine::new(&["vhf", "uhf"], []).0)
+        });
+        assert_eq!(offered, ["vhf", "uhf"]);
+    }
 }
