@@ -1,9 +1,21 @@
 // SPDX-License-Identifier: ISC
 
+use std::time::Duration;
+
+use backoff::{ExponentialBackoff, ExponentialBackoffBuilder};
+
+pub fn doubling(first: Duration, longest: Duration) -> ExponentialBackoff {
+    ExponentialBackoffBuilder::new()
+        .with_initial_interval(first)
+        .with_max_interval(longest)
+        .with_multiplier(2.0)
+        .with_randomization_factor(0.0)
+        .with_max_elapsed_time(None)
+        .build()
+}
+
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use backoff::backoff::Backoff as _;
 
     use super::*;

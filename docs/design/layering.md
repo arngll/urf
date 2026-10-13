@@ -33,7 +33,7 @@ From the bottom:
    | `urf::circuit` | A circuit as a program holds it: the in-memory pair, `Sender`, `Received` | `sessiond::protocol::transport` |
    | `urf::transport` | The session interface's terms: `Address`, `Protocol`, `Endpoint`, `Connector` | `sessiond::core::transport` |
    | `urf::session`, `urf::sessions` | Routing a circuit to a session, and the table of live sessions | `sessiond::core::{session, sessions}` |
-   | `urf::engine` | The gRPC attachment to a packet engine, and its backoff | `sessiond::core::{engine, backoff, events}` |
+   | `urf::engine` | The gRPC attachment to a packet engine | `sessiond::core::{engine, events}`; `core::backoff` gave way to the `backoff` crate (step 28) |
    | `urf::monitor` | Decoding and keeping monitored frames | `sessiond::core::monitor`, less the MHEARD updater |
    | `urf::tty` | The terminal line discipline | `sessiond::apps::tty` |
    | `urf::identity`, `urf::auth` | Who a caller is, and logging them in | `sessiond::identity`, `sessiond::apps::auth` |
@@ -65,7 +65,7 @@ modules at or below its own level.  No module imports a program.
 modules in this order):
 
 1. `types` — the domain's types, which import nothing else of urf.
-2. `kdl`, `listen`, `dial`, `telemetry`, `shutdown`, `backoff`,
+2. `kdl`, `listen`, `dial`, `retry`, `telemetry`, `shutdown`,
    `sync` — the plumbing, each on its own.
 3. `config` — the station configuration's types and its KDL parser:
    a station's sessions address is a `listen::Listen`, its telemetry
@@ -306,7 +306,16 @@ and the steps above left pieces behind.  Each is a step here:
     `types::config::TelemetryConfig` go for `listen::Listen` and
     `telemetry::TelemetryConfig`.
 
-Steps 10 to 27 are done (2026-10-13).
+28. **One backoff: the `backoff` crate** (urf-knn.15).  `urf::backoff`
+    goes; urf's engine attachment, aprsd's feed of what it hears and
+    its wait for the engine's ports, and ubbnode's chat links retry
+    on the crate's `ExponentialBackoff`, as packetd's modem adapter
+    and aprsd's APRS-IS client already did.  Theirs doubles without
+    jitter, from a first wait to a longest, and starts over on reset,
+    as `urf::backoff` did; `urf::retry::doubling` makes it, so the
+    policy has one copy.
+
+Steps 10 to 28 are done (2026-10-13).
 
 ## Where things went
 
@@ -323,7 +332,8 @@ Steps 10 to 27 are done (2026-10-13).
 | `core::transport`; `core::session::{Info, Answered, Router}` | `urf::transport` |
 | `core::session` (the rest: `Destinations`, `Service`) | `urf::session` |
 | `core::sessions`; `core::transport::spawn_event_shim` | `urf::sessions` |
-| `core::{engine, backoff, events}` | `urf::…` |
+| `core::{engine, events}` | `urf::…` |
+| `core::backoff` | the `backoff` crate's `ExponentialBackoff`, made by `urf::retry::doubling` |
 | `core::monitor` | `urf::monitor`, but `spawn_mheard_updater` is `ubbnode::services::mheard` |
 | `core::services` | `ubbnode::services`, but `services::forward` is `ubbnode::forward::service` |
 | `store::{actor, error, schema}`, `store::db_path` | `urf::store` |

@@ -13,7 +13,6 @@ use packet_api::packet_client::PacketClient;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Channel;
-use urf::backoff::Backoff;
 use urf::types::aprs::Station;
 use urf::types::station::Id;
 use weather_api::weather_client::WeatherClient;
@@ -126,7 +125,7 @@ pub(crate) fn spawn(
         protocols: vec![packet_api::Datagram::Ax25Ui as i32],
         ports: engine.config().ports.clone(),
     };
-    let backoff = Backoff::new(crate::heard::FIRST_RETRY, crate::heard::LONGEST_RETRY);
+    let backoff = urf::retry::doubling(crate::heard::FIRST_RETRY, crate::heard::LONGEST_RETRY);
     crate::heard::spawn(sessions.clone(), request, handle.clone(), backoff, cancel.clone());
     let outlets = Outlets { sessions, aprs_is_tx, weather, mailbox: tx };
     tokio::spawn(run(engine, outlets, rx, cancel));

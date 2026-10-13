@@ -28,6 +28,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use backoff::ExponentialBackoff;
+use backoff::backoff::Backoff as _;
 use bytes::Bytes;
 use packet_api::packet_client::PacketClient;
 use packet_api::{
@@ -40,7 +42,6 @@ use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
-use crate::backoff::Backoff;
 use crate::circuit::{Circuit, Sender};
 use crate::config;
 use crate::monitor::MonitorFrame;
@@ -54,6 +55,10 @@ const FIRST_RETRY: Duration = Duration::from_millis(100);
 
 /// The longest wait between attempts to attach.
 const LONGEST_RETRY: Duration = Duration::from_secs(30);
+
+fn retrying() -> ExponentialBackoff {
+    crate::retry::doubling(FIRST_RETRY, LONGEST_RETRY)
+}
 
 /// How long to wait for the engine to answer a new connection.
 ///
@@ -575,7 +580,7 @@ async fn run(
     mut router: watch::Receiver<Option<Arc<dyn transport::Router>>>,
     detached: CancellationToken,
 ) {
-    let mut backoff = Backoff::new(FIRST_RETRY, LONGEST_RETRY);
+    let mut backoff = retrying();
     detached
         .run_until_cancelled(async {
             loop {
@@ -583,7 +588,7 @@ async fn run(
                     attach(sessions.clone(), &listeners, &feeds, &ports, &mut router, &mut backoff)
                         .await;
                 log::warn!("the protocol engine is out of reach: {}", status.message());
-                tokio::time::sleep(backoff.wait()).await;
+                tokio::time::sleep(backoff.next_backoff().unwrap_or(backoff.max_interval)).await;
             }
         })
         .await;
@@ -601,7 +606,7 @@ async fn attach(
     feeds: &Feeds,
     ports: &Ports,
     router: &mut watch::Receiver<Option<Arc<dyn transport::Router>>>,
-    backoff: &mut Backoff,
+    backoff: &mut ExponentialBackoff,
 ) -> Box<tonic::Status> {
     let reply = match sessions.ports(PortsRequest {}).await {
         Ok(reply) => reply,

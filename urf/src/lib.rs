@@ -6,9 +6,9 @@
 //! modules form no cycle; from the bottom:
 //!
 //! - [`types`] — the domain's types.
-//! - [`kdl`], [`listen`], [`dial`], [`telemetry`], [`shutdown`],
-//!   [`backoff`] — KDL helpers, serving and dialling a tonic service,
-//!   tracing and signals, and the wait before trying again.
+//! - [`kdl`], [`listen`], [`dial`], [`retry`], [`telemetry`],
+//!   [`shutdown`] — KDL helpers, serving and dialling a tonic service,
+//!   the wait before trying again, tracing and signals.
 //! - [`config`] — the station configuration and its KDL parser.
 //! - [`store`] — the SQLite actor every store runs on.
 //! - [`identity`], [`auth`] — who a caller is, and logging them in.
@@ -26,8 +26,6 @@
 
 pub mod types;
 
-#[cfg(feature = "full")]
-pub mod backoff;
 #[cfg(feature = "dial")]
 pub mod dial;
 #[cfg(feature = "kdl")]

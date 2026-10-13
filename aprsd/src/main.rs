@@ -14,10 +14,11 @@ mod task;
 use anyhow::Context;
 use aprsd::config::{AprsConfig, AprsWeather, Daemon};
 use aprsd::engine::Engine;
+use backoff::ExponentialBackoff;
+use backoff::backoff::Backoff as _;
 use packet_api::packet_client::PacketClient;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
-use urf::backoff::Backoff;
 use weather_api::weather_client::WeatherClient;
 
 fn main() -> anyhow::Result<()> {
@@ -35,14 +36,14 @@ fn main() -> anyhow::Result<()> {
 
 async fn offered_ports(
     sessions: &mut PacketClient<tonic::transport::Channel>,
-    mut backoff: Backoff,
+    mut backoff: ExponentialBackoff,
 ) -> Vec<String> {
     loop {
         match sessions.ports(packet_api::PortsRequest {}).await {
             Ok(reply) => return reply.into_inner().ports.into_iter().map(|p| p.name).collect(),
             Err(status) => tracing::warn!("the engine is out of reach: {}", status.message()),
         }
-        tokio::time::sleep(backoff.wait()).await;
+        tokio::time::sleep(backoff.next_backoff().unwrap_or(backoff.max_interval)).await;
     }
 }
 
@@ -88,8 +89,11 @@ async fn run(mut config: Daemon) -> anyhow::Result<()> {
     let channel = urf::dial::dial_lazy(&config.engine)
         .with_context(|| format!("reaching the engine at {}", config.engine))?;
     let mut sessions = PacketClient::new(channel);
-    let offered =
-        offered_ports(&mut sessions, Backoff::new(heard::FIRST_RETRY, heard::LONGEST_RETRY)).await;
+    let offered = offered_ports(
+        &mut sessions,
+        urf::retry::doubling(heard::FIRST_RETRY, heard::LONGEST_RETRY),
+    )
+    .await;
     forget_killed(&mut config.aprs)?;
     let engine = Engine::for_service(&config.aprs, &offered);
     tracing::info!(
