@@ -1,8 +1,8 @@
 # Configuration reference
-`usrv` reads `usrv.kdl` and `ubbnode` reads `ubbnode.kdl`, or the path
+`sessiond` reads `sessiond.kdl` and `ubbnode` reads `ubbnode.kdl`, or the path
 given on the command line.  Both files use the same schema; each
 binary refuses the sections it does not run.  `ttylinkd` reads its
-own file, described last.  `usrv --check` and
+own file, described last.  `sessiond --check` and
 `ubbnode --check` read a file, report every error in it, and otherwise
 print what would run.
 
@@ -11,12 +11,12 @@ present in the file; leaving the section out turns it off.
 
 ## A daemon's config
 
-```kdl usrv
+```kdl sessiond
 station {
     id "N7LEM"
 }
 sessions {
-    address unix "/run/usrv/sessions.sock"
+    address unix "/run/sessiond/sessions.sock"
 }
 tnc {
     address url "http://127.0.0.1:9100"
@@ -40,7 +40,7 @@ netrom {
     id "N7LEM-3"
 }
 daemon {
-    address unix "/run/usrv/sessions.sock"
+    address unix "/run/sessiond/sessions.sock"
 }
 tnc {
     address url "http://127.0.0.1:9100"
@@ -92,7 +92,7 @@ services {
 
 ```kdl ttylinkd
 daemon {
-    address unix "/run/ukza/sessions.sock"
+    address unix "/run/packetd/sessions.sock"
 }
 talk {
     address ax25 "KZ2X-4"
@@ -115,7 +115,7 @@ the path it is first reached on, and the other places name it.
 
 An `address` names its kind first: `address tcp "127.0.0.1" 8010`,
 `address ax25 "N7LEM-1"`, `address netrom "LEMBBS" quality=200`,
-`address unix "/run/ukza/sessions.sock"`, `address url
+`address unix "/run/packetd/sessions.sock"`, `address url
 "http://host:port"`.  Which kinds a section takes is listed with it.
 
 Value types: a *string* is quoted; a *station ID* is a string such as
@@ -134,7 +134,7 @@ services {
 }
 ```
 
-A section's table says which binary reads it: usrv, ubbnode, or both.
+A section's table says which binary reads it: sessiond, ubbnode, or both.
 Each binary refuses a section the other one reads.
 
 ## `station` (both)
@@ -155,12 +155,12 @@ Each binary refuses a section the other one reads.
 
 ## `tnc` (both)
 
-Present, the binary attaches to the protocol engine, ukza, which is
+Present, the binary attaches to the protocol engine, packetd, which is
 to the station what a TNC was; absent, it runs unattached.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `tnc.address` | `unix "/path"` or `url "http://host:port"` | required | ukza's session interface: a socket on this host, or an endpoint elsewhere. |
+| `tnc.address` | `unix "/path"` or `url "http://host:port"` | required | packetd's session interface: a socket on this host, or an endpoint elsewhere. |
 
 ## `netrom` (ubbnode)
 
@@ -170,10 +170,10 @@ asking for `KZPAD` gets whichever service claimed it.
 
 The node answers NET/ROM circuits at `netrom.id`, or at `station.id`
 when there is no `netrom` block, advertised under the node service's
-`address netrom` alias.  ukza names the node in NODES by its own NET/ROM
+`address netrom` alias.  packetd names the node in NODES by its own NET/ROM
 callsign and announces it only while something answers there (ukza-4y8),
 so the two must agree: a node at the station callsign needs nothing more
-in ukza, and a node at another ID, say `AB8PA-3`, needs ukza's `netrom`
+in packetd, and a node at another ID, say `AB8PA-3`, needs packetd's `netrom`
 block `callsign "AB8PA-3"` and its NET/ROM ports named `AB8PA-3`.  The
 station callsign is then never advertised, since nothing answers it over
 NET/ROM (usrv-6so.227).
@@ -194,17 +194,17 @@ The certificate listeners present when they name none of their own.
 
 ## `daemon` (ubbnode, ttylinkd)
 
-Present, ubbnode listens on the session daemon, usrv, for what it
+Present, ubbnode listens on the session daemon, sessiond, for what it
 answers over TCP: each `services.telnet` binding, each
-`services.ssh` binding, and each spawn service's `address tcp`.  usrv
+`services.ssh` binding, and each spawn service's `address tcp`.  sessiond
 binds those addresses, speaks telnet and SSH there, logs callers in
 against `identity.db`, and hands each logged-in caller to ubbnode as a
-circuit, the way ukza hands it a radio caller.  ubbnode refuses a
+circuit, the way packetd hands it a radio caller.  ubbnode refuses a
 telnet or SSH binding, or a spawn port on TCP, without it.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `daemon.address` | `unix "/path"` or `url "http://host:port"` | required | usrv's session interface: its `sessions.address`.  For a ttylinkd, the session interface it answers calls through: ukza's `sessions.address`, or usrv's. |
+| `daemon.address` | `unix "/path"` or `url "http://host:port"` | required | sessiond's session interface: its `sessions.address`.  For a ttylinkd, the session interface it answers calls through: packetd's `sessions.address`, or sessiond's. |
 
 ## `talk` (ttylinkd)
 
@@ -230,16 +230,16 @@ advertises the first `ax25` address, so the block names one.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `telemetry.otlp_endpoint` | string | none | An OpenTelemetry collector to export to. |
-| `telemetry.service_name` | string | the binary's name (`usrv` or `ubbnode`) | The service name reported to the collector. |
+| `telemetry.service_name` | string | the binary's name (`sessiond` or `ubbnode`) | The service name reported to the collector. |
 | `telemetry.log_filter` | string | `"info"` | The log filter, in `tracing` directive syntax. |
 
-## `sessions` (usrv)
+## `sessions` (sessiond)
 
-Where usrv serves the session interface for the terminal protocols,
-telnet and SSH, which it speaks for the application the way ukza
+Where sessiond serves the session interface for the terminal protocols,
+telnet and SSH, which it speaks for the application the way packetd
 speaks the radio protocols.  ubbnode names this address in its
 `daemon` section and listens there for its telnet and SSH bindings.
-usrv authenticates those callers against `identity.db` under
+sessiond authenticates those callers against `identity.db` under
 `station.storage`, the same file ubbnode opens.
 
 | Key | Type | Default | Meaning |
@@ -255,14 +255,14 @@ read the same way when `services` does not also have it.
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `services.node` | block | The node's command interface: where it answers besides the station ID. |
-| `services.telnet` | block | Telnet bindings, which usrv serves for ubbnode (see `daemon`); the listener keys below. |
-| `services.ssh` | block | SSH bindings, which usrv serves for ubbnode (see `daemon`). |
+| `services.telnet` | block | Telnet bindings, which sessiond serves for ubbnode (see `daemon`); the listener keys below. |
+| `services.ssh` | block | SSH bindings, which sessiond serves for ubbnode (see `daemon`). |
 | `services.http` | block | The web interface. |
 | `services.finger` | block | A finger listener; the listener keys. |
 | `services.finger.address` | `tcp "host" port`, repeats | As `services.telnet.address`.  Every service that only listens takes it. |
 | `services.chat` | block | The chat server. |
 | `services.convers` | block | The CONVERS conference. |
-| `services.aprs` | block | The APRS daemon, uaprsd, that the node's APRS pages and commands read. |
+| `services.aprs` | block | The APRS daemon, aprsd, that the node's APRS pages and commands read. |
 | `services.upnp` | block | Map the HTTP and telnet listeners through the router by UPnP; the block is empty. |
 | `services.bbs` | block | The BBS: its settings, where it answers, and its listeners. |
 | `services.relay` | block | The FBB relay port. |
@@ -295,7 +295,7 @@ Every listening service takes these.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `services.ssh.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`. |
-| `services.ssh.host_key` | path | `ssh_host_key` under `station.storage` | The host key usrv presents; generated when the file does not exist. |
+| `services.ssh.host_key` | path | `ssh_host_key` under `station.storage` | The host key sessiond presents; generated when the file does not exist. |
 | `services.ssh.transmit` | `"anyone"`, `"local"` or `"proved"` | `"local"` | As `services.telnet.transmit`.  An SSH caller authenticates in the handshake either way, so this bears only on a listener reached without one. |
 
 ### `services.http`
@@ -332,9 +332,9 @@ lines may repeat.
 | Form | Meaning |
 | --- | --- |
 | `address ax25 "N7LEM-1"` | Answer AX.25 calls to this station ID. |
-| `address ax25 "N7LEM-1" ports="vhf0,udp0"` | Answer AX.25 calls to this station ID on those ports only, named as ukza names them, as LinBPQ's PERMITTEDAPPLS keeps a service off a port; a call on another port is not answered at all. |
+| `address ax25 "N7LEM-1" ports="vhf0,udp0"` | Answer AX.25 calls to this station ID on those ports only, named as packetd names them, as LinBPQ's PERMITTEDAPPLS keeps a service off a port; a call on another port is not answered at all. |
 | `address netrom "LEMBBS" quality=200` | Answer NET/ROM calls to this alias, advertised at this quality (1–255). |
-| `address tcp "host" port` | Answer telnet here, through usrv (see `daemon`); a `tls` block as under `services.telnet.address`.  A spawn service answering here is a spawn port. |
+| `address tcp "host" port` | Answer telnet here, through sessiond (see `daemon`); a `tls` block as under `services.telnet.address`.  A spawn service answering here is a spawn port. |
 
 ### `services.bbs`
 
@@ -361,7 +361,7 @@ and its listeners.  Present, the BBS runs.
 | `services.bbs.maint.packet_log_days` | integer | none | Each maintenance run deletes the packet logs (`PacketLog_YYYY-MM-DD.log` in `storage.data_dir`, written by the sysop's monitor-to-file command) older than this many days.  Absent, they are kept.  Zero is refused. |
 | `services.bbs.beacon` | block | none | Send the FBB mail beacons on UI frames; below. |
 | `services.bbs.beacon.every` | duration | required | How often.  Zero is refused: to send none, leave the `beacon` block out. |
-| `services.bbs.beacon.port` | strings | every port | The ports to send on, by the names ukza gives them. |
+| `services.bbs.beacon.port` | strings | every port | The ports to send on, by the names packetd gives them. |
 | `services.bbs.beacon.headers` | bool | `#true` | Send the header beacon, addressed to `FBB`: one line per bulletin stored since the last beacon, ended by a line naming the last message number and `!!`.  Nothing is sent while no bulletin has arrived. |
 | `services.bbs.beacon.mail_for` | bool | `#true` | Send the mail-for beacon, addressed to `MAIL`: `Mail for:` and the callsigns with unread personal mail here.  Nothing is sent while nobody has any. |
 | `services.bbs.lifetime_from` | list of blocks | none | Lifetime overrides by sender. |
@@ -410,7 +410,7 @@ and its listeners.  Present, the BBS runs.
 | `services.bbs.forward_remote.hierarchical_address` | string | `""` | The partner's hierarchical address, such as `W1AW.CT.USA.NA`.  One the routing tables cannot read is refused. |
 | `services.bbs.forward_remote.fwd_times` | list of strings | none | Bands of the day, `HHMM-HHMM` in UTC, when the timer may call; a band may pass midnight. |
 | `services.bbs.forward_remote.connect_script` | list of strings | none | The connect script, one line per string: `TIMES`, `C`, `ELSE DELAY`, `PAUSE`, `MSGTYPE`, `SKIPCON`, `SKIPPROMPT`, `TEXTFORWARDING`, `INTERLOCK`, `IDLETIME`, `NEEDLF` as LinBPQ spells them, and anything else sent as typed (forward-session.md). |
-| `services.bbs.forward_remote.ax25` | `port=` and `via=` | NET/ROM | Call on this AX.25 port, named as ukza names it, through `via="A,B"`; `port=` is required.  Absent, the partner is reached by NET/ROM. |
+| `services.bbs.forward_remote.ax25` | `port=` and `via=` | NET/ROM | Call on this AX.25 port, named as packetd names it, through `via="A,B"`; `port=` is required.  Absent, the partner is reached by NET/ROM. |
 | `services.bbs.forward_remote.abtp` | `password=` and `id=` | FBB | Forward by ABTP: the shared password, and the station ID to dial when it is not `id`. |
 
 ### `services.bbs.filters`
@@ -448,12 +448,12 @@ and its listeners.  Present, the BBS runs.
 ### `services.aprs`
 
 APRS itself, the digipeater, the IGate, the beacon and the station
-database, is uaprsd's, configured in its own file; ubbnode reads the
+database, is aprsd's, configured in its own file; ubbnode reads the
 database for its `APRS` command and its web pages.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.aprs.address` | `unix "/path"` or `url "http://host:port"` | required | Where uaprsd serves ubbnode: its `serve.address`. |
+| `services.aprs.address` | `unix "/path"` or `url "http://host:port"` | required | Where aprsd serves ubbnode: its `serve.address`. |
 | `services.aprs.icon_file` | path | none | The symbol icon sheet the web map uses. |
 
 ### `services.relay`
@@ -491,7 +491,7 @@ services {
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.beacons.beacon` | text, and properties | none, repeats | One beacon, its text the node's own argument.  `to=` is the destination it is addressed to, such as `ID` or `BEACON`, and is required; `every=` is how often, and is required.  `from=` is the station ID it is transmitted as, `station.id` when absent; `via=` names digipeaters, comma separated; `port=` names the ports to send on, comma separated, by the names ukza gives them, every port when absent; `name=` is what the logs call it. |
+| `services.beacons.beacon` | text, and properties | none, repeats | One beacon, its text the node's own argument.  `to=` is the destination it is addressed to, such as `ID` or `BEACON`, and is required; `every=` is how often, and is required.  `from=` is the station ID it is transmitted as, `station.id` when absent; `via=` names digipeaters, comma separated; `port=` names the ports to send on, comma separated, by the names packetd gives them, every port when absent; `name=` is what the logs call it. |
 
 ### `services.heard`
 
