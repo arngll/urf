@@ -73,10 +73,10 @@ mime_guess = "2"
 modem-api = { path = "proto/modem", package = "modem" }
 nectar = "0.4"
 num_enum = "0.7"
-opentelemetry = { version = "0.31", features = ["metrics"] }
-opentelemetry-appender-tracing = "0.31"
-opentelemetry-otlp = { version = "0.31", features = ["grpc-tonic", "trace", "metrics", "logs"] }
-opentelemetry_sdk = { version = "0.31", features = ["rt-tokio", "metrics", "logs"] }
+opentelemetry = { version = "0.33", features = ["metrics"] }
+opentelemetry-appender-tracing = "0.33"
+opentelemetry-otlp = { version = "0.33", features = ["grpc-tonic", "trace", "metrics", "logs"] }
+opentelemetry_sdk = { version = "0.33", features = ["rt-tokio", "metrics", "logs"] }
 packet-api = { path = "proto/packet", package = "packet" }
 percent-encoding = "2"
 prometheus-client = "0.24"
@@ -114,7 +114,7 @@ tower-http = { version = "0.7", features = ["compression-gzip", "compression-def
 tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
 tracing-log = "0.2"
-tracing-opentelemetry = "0.32"
+tracing-opentelemetry = "0.34"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "registry", "fmt", "std"] }
 unftp-core = "0.1"
 unicode-width = "0.2"
