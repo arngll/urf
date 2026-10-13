@@ -89,7 +89,7 @@ rcgen = "0.14"
 retrocompressor = "1.0.1"
 rusqlite = { version = "0.40", features = ["bundled"] }
 russh = "0.64"
-russh-sftp = "2.1"
+russh-sftp = "3.0"
 rustix = { version = "1", features = ["fs", "process", "pty", "termios"] }
 rustls = "0.23"
 rustls-pki-types = { version = "1", features = ["std"] }

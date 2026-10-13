@@ -44,7 +44,7 @@ prometheus-client = "0.25"
 rcgen = "0.14"
 rusqlite = { version = "0.40", features = ["bundled"] }
 russh = { workspace = true }
-russh-sftp = "2.1"
+russh-sftp = "3.0"
 rustls = "0.23"
 rustls-pki-types = { version = "1", features = ["std"] }
 serde = { version = "1", features = ["derive"] }
