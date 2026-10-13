@@ -37,6 +37,25 @@ pub struct CourseSpeed {
     pub speed: f64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("station {id}: {fault}")]
+pub struct Unreadable {
+    pub id: String,
+    pub fault: Fault,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Fault {
+    #[error("symbol table {0} is not a byte")]
+    SymbolTable(u32),
+    #[error("symbol code {0} is not a byte")]
+    SymbolCode(u32),
+    #[error("course {0} is over 65535")]
+    Course(u32),
+    #[error("position ambiguity {0} is over 255")]
+    Ambiguity(u32),
+}
+
 /// A tracked APRS station.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Station {

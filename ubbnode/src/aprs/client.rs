@@ -20,6 +20,10 @@ pub struct Client {
     inner: AprsClient<Channel>,
 }
 
+fn readable(record: pb::StationRecord) -> Option<Station> {
+    Station::try_from(record).inspect_err(|e| log::warn!("APRS daemon: {e}")).ok()
+}
+
 impl Client {
     /// A client of the daemon at `address`: `unix:/path`, or the URL
     /// of its TCP listener.  The connection is made on the first call.
@@ -30,7 +34,7 @@ impl Client {
     /// Every station heard, the most recently heard first.
     pub async fn stations(&self) -> Result<Vec<Station>, Gone> {
         let reply = self.inner.clone().stations(pb::StationsRequest {}).await.map_err(|_| Gone)?;
-        Ok(reply.into_inner().stations.into_iter().map(Station::from).collect())
+        Ok(reply.into_inner().stations.into_iter().filter_map(readable).collect())
     }
 
     pub async fn station(&self, call: &str) -> Result<Option<Station>, Gone> {
@@ -40,7 +44,7 @@ impl Client {
             .station(pb::StationRequest { call: call.to_owned() })
             .await
             .map_err(|_| Gone)?;
-        Ok(reply.into_inner().station.map(Station::from))
+        Ok(reply.into_inner().station.and_then(readable))
     }
 
     pub async fn messages_pending(&self) -> Result<usize, Gone> {

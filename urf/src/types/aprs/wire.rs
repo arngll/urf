@@ -2,7 +2,7 @@
 
 use aprs_api as pb;
 
-use super::{CourseSpeed, Station, Symbol};
+use super::{CourseSpeed, Fault, Station, Symbol, Unreadable};
 use crate::types::geo::Position;
 
 impl From<&Station> for pb::StationRecord {
@@ -36,42 +36,60 @@ fn to_wire(p: &Position) -> pb::Position {
     pb::Position { lat: p.lat, lon: p.lon, ambiguity: u32::from(p.ambiguity) }
 }
 
-fn from_wire(p: pb::Position) -> Position {
-    Position { lat: p.lat, lon: p.lon, ambiguity: u8::try_from(p.ambiguity).unwrap_or(u8::MAX) }
+fn from_wire(p: pb::Position) -> Result<Position, Fault> {
+    let ambiguity = u8::try_from(p.ambiguity).map_err(|_| Fault::Ambiguity(p.ambiguity))?;
+    Ok(Position { lat: p.lat, lon: p.lon, ambiguity })
 }
 
-impl From<pb::StationRecord> for Station {
-    fn from(r: pb::StationRecord) -> Self {
-        Self {
+fn symbol_from_wire(s: pb::Symbol) -> Result<Symbol, Fault> {
+    let table = u8::try_from(s.table).map_err(|_| Fault::SymbolTable(s.table))?;
+    let code = u8::try_from(s.code).map_err(|_| Fault::SymbolCode(s.code))?;
+    Ok(Symbol { table, code })
+}
+
+fn course_speed_from_wire(cs: pb::CourseSpeed) -> Result<CourseSpeed, Fault> {
+    let course = u16::try_from(cs.course).map_err(|_| Fault::Course(cs.course))?;
+    Ok(CourseSpeed { course, speed: cs.speed })
+}
+
+fn fix_from_wire(fix: pb::Fix) -> Option<Result<(u64, Position), Fault>> {
+    fix.position.map(|p| from_wire(p).map(|p| (fix.at, p)))
+}
+
+impl TryFrom<pb::StationRecord> for Station {
+    type Error = Unreadable;
+
+    fn try_from(r: pb::StationRecord) -> Result<Self, Unreadable> {
+        let unreadable = |fault| Unreadable { id: r.id.clone(), fault };
+        let pos = r.position.map(from_wire).transpose().map_err(unreadable)?;
+        let symbol = r.symbol.map(symbol_from_wire).transpose().map_err(unreadable)?;
+        let course_speed =
+            r.course_speed.map(course_speed_from_wire).transpose().map_err(unreadable)?;
+        let position_history = r
+            .history
+            .into_iter()
+            .filter_map(fix_from_wire)
+            .collect::<Result<_, _>>()
+            .map_err(unreadable)?;
+        Ok(Self {
             id: r.id,
-            pos: r.position.map(from_wire),
-            symbol: r.symbol.map(|s| Symbol {
-                table: u8::try_from(s.table).unwrap_or(b'/'),
-                code: u8::try_from(s.code).unwrap_or(b'/'),
-            }),
-            course_speed: r.course_speed.map(|cs| CourseSpeed {
-                course: u16::try_from(cs.course).unwrap_or(0),
-                speed: cs.speed,
-            }),
+            pos,
+            symbol,
+            course_speed,
             altitude: r.altitude,
             last_comment: r.last_comment,
             status: r.status,
             last_heard: r.last_heard,
             packet_count: r.packet_count,
             last_port: r.last_port,
-            position_history: r
-                .history
-                .into_iter()
-                .filter_map(|fix| fix.position.map(|p| (fix.at, from_wire(p))))
-                .collect(),
-        }
+            position_history,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::aprs::{Fault, Unreadable};
 
     #[test]
     fn a_station_is_the_record_the_daemon_serves() {
