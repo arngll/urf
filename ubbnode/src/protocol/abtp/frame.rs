@@ -15,7 +15,7 @@
 //! └───────┴─────┴─────┴──────┴─────┴──────┴─────┴─────────┴──────┘
 //! ```
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use winnow::binary::{be_u16, u8 as byte};
 use winnow::combinator::repeat;

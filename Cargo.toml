@@ -54,7 +54,7 @@ form_urlencoded = "1"
 futures = "0.3"
 futures-util = "0.3"
 hex = "0.4"
-hmac = "0.12"
+hmac = "0.13"
 http = "1"
 humantime = "2"
 hyper-util = { version = "0.1", features = ["tokio"] }
@@ -70,7 +70,7 @@ lru = "0.18"
 mail-builder = "1.0.0"
 mail-parser = "0.11.9"
 maud = { version = "0.27", features = ["axum"] }
-md-5 = "0.10"
+md-5 = "0.11"
 mime_guess = "2"
 modem-api = { path = "proto/modem", package = "modem" }
 nectar = "0.4"
