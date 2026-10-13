@@ -217,8 +217,8 @@ Every phase lands gate-green with the station fully functional.
    skeleton: its own config file, telemetry, the protocol-engine
    interface (`Connector`, still `Unattached`), and signal
    handling — it opens **no stores**.  The station runs
-   as two processes; the config splits into `usrv.kdl` and
-   `noded.kdl`; each binary rejects sections belonging to the other
+   as two processes; the config splits into `sessiond.kdl` and
+   `ubbnode.kdl`; each binary rejects sections belonging to the other
    at parse time.  No user-visible behavior changes.  The naming
    rulings above land here.
    The original phase 2 (listeners plus still-linked modes in the
@@ -247,7 +247,7 @@ Every phase lands gate-green with the station fully functional.
    * noded names what it answers, as it names callsigns to ukza:
      `services.telnet` and `services.ssh` bindings, and a spawn
      service's `address tcp`, become `TelnetListen` and `SshListen`
-     requests on the daemon named by noded.kdl's `daemon` section.
+     requests on the daemon named by ubbnode.kdl's `daemon` section.
    * usrv binds the address when asked, speaks telnet or SSH there,
      and authenticates the caller against `identity.db`, which it
      opens directly (phase 3).  A caller who has logged in is offered
