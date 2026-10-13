@@ -300,8 +300,8 @@ pub(crate) fn handle(tx: mpsc::Sender<Command>) -> Handle {
 
 #[cfg(test)]
 mod tests {
-    use super::wire;
     use super::{Command, Handle, WeatherClient};
+    use super::{stations, wire};
 
     struct Conditions(weather_api::Report);
 
@@ -402,5 +402,29 @@ mod tests {
         for text in ["", "N7LEM-16", "TOOLONG1", "WIDE1-1-1"] {
             assert_eq!(wire(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn a_heard_frame_names_its_stations_and_one_that_is_not_a_station_is_an_error() {
+        let station =
+            |callsign: &str, ssid| packet_api::Station { callsign: callsign.into(), ssid };
+        let ax25 = |src, via| packet_api::Ax25Datagram {
+            src,
+            dst: Some(station("APRS", 0)),
+            via,
+            pid: Some(0xF0),
+        };
+        assert_eq!(
+            stations(&ax25(Some(station("N7LEM", 9)), vec![station("WIDE1", 1)])).unwrap(),
+            ("N7LEM-9".to_owned(), "APRS".to_owned(), vec!["WIDE1-1".to_owned()])
+        );
+        assert_eq!(
+            stations(&ax25(Some(station("N7LEM", 16)), vec![])).unwrap_err().to_string(),
+            "SSID 16 is out of range (0-15)"
+        );
+        assert_eq!(
+            stations(&ax25(None, vec![])).unwrap_err().to_string(),
+            "an AX.25 datagram with no source"
+        );
     }
 }

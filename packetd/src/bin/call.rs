@@ -576,3 +576,7 @@ async fn deliver(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "call/tests.rs"]
+mod tests;
