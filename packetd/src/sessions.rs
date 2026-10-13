@@ -47,6 +47,8 @@
 // a choice available here.
 #![allow(clippy::result_large_err)]
 
+mod advertised;
+
 use std::collections::BTreeMap;
 use std::num::{NonZeroU16, NonZeroUsize};
 use std::pin::Pin;

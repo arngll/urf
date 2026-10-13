@@ -2543,6 +2543,118 @@ async fn a_netrom_call_to_an_alias_reaches_the_application_advertised_under_it()
     assert_eq!(e.remote, Some(wire_address(Address::Station(id("LEMCHT")))));
 }
 
+fn inp3_listen(call: &str, advertise: Vec<packet_api::Advertisement>) -> ListenRequest {
+    ListenRequest {
+        listen: Some(packet_api::listen_request::Listen::Inp3(
+            packet_api::Inp3Listen {
+                station: Some(packet_api::Station::from(id(call))),
+                advertise,
+            },
+        )),
+        backlog: None,
+    }
+}
+
+fn lemcht(d: &packet_api::Destination) -> bool {
+    d.station == Some(packet_api::Station::from(id("N7LEM-2")))
+        && d.alias.as_ref().map(|a| a.alias.as_str()) == Some("LEMCHT")
+}
+
+/// B calls LEMCHT, and A's `listener` takes the circuit.
+async fn lemcht_called(
+    on_a: &mut PacketClient<tonic::transport::Channel>,
+    on_b: &mut PacketClient<tonic::transport::Channel>,
+    listener: u64,
+) -> (
+    tokio::sync::mpsc::Sender<packet_api::Outbound>,
+    tonic::Streaming<packet_api::FromEngine>,
+    tokio::sync::mpsc::Sender<Inbound>,
+    tonic::Streaming<packet_api::FromEngine>,
+) {
+    learned(on_b, "LEMCHT", lemcht).await;
+    let (to_b, mut placed) = dialing(on_b, netrom_endpoint("LEMCHT", "VK2DOT-5"), 4).await;
+    let (to_a, mut taken) = taking(on_a, listener).await;
+    let e = established_on(&mut taken, "the circuit should be taken", "A").await;
+    assert_eq!(e.local, Some(wire_address(Address::Station(id("N7LEM-2")))));
+    established_on(&mut placed, "the circuit should come up", "B").await;
+    (to_b, placed, to_a, taken)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_alias_two_listeners_advertise_stays_advertised_when_one_closes() {
+    let mut a = netrom_engine("N7LEM").await;
+    let mut b = netrom_engine("VK2DOT").await;
+    wire_together(&mut a, &mut b);
+    let mut on_a = client(&a).await;
+    let mut on_b = client(&b).await;
+
+    let netrom = listening(
+        &mut on_a,
+        netrom_listen("N7LEM-2", vec![advertised("LEMCHT", 255)]),
+    )
+    .await;
+    let inp3 = listening(
+        &mut on_a,
+        inp3_listen("N7LEM-2", vec![advertised("LEMCHT", 255)]),
+    )
+    .await;
+    on_a.hangup(CloseRequest { listener: inp3 }).await.unwrap();
+
+    lemcht_called(&mut on_a, &mut on_b, netrom).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_gone_does_not_withdraw_what_a_later_connection_advertises() {
+    let mut a = netrom_engine("N7LEM").await;
+    let mut b = netrom_engine("VK2DOT").await;
+    wire_together(&mut a, &mut b);
+    let mut on_b = client(&b).await;
+
+    let mut before = client(&a).await;
+    listening(
+        &mut before,
+        netrom_listen("N7LEM-2", vec![advertised("LEMCHT", 255)]),
+    )
+    .await;
+    let mut after = client(&a).await;
+    let listener = listening(
+        &mut after,
+        netrom_listen("N7LEM-2", vec![advertised("LEMCHT", 255)]),
+    )
+    .await;
+    let registered = a.switch.listeners().len();
+    drop(before);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while a.switch.listeners().len() != registered - 1 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the first connection's listener never closed"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    lemcht_called(&mut after, &mut on_b, listener).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_established_netrom_circuit_outlives_its_listener() {
+    let mut a = netrom_engine("N7LEM").await;
+    let mut b = netrom_engine("VK2DOT").await;
+    wire_together(&mut a, &mut b);
+    let mut on_a = client(&a).await;
+    let mut on_b = client(&b).await;
+
+    let listener = listening(
+        &mut on_a,
+        netrom_listen("N7LEM-2", vec![advertised("LEMCHT", 255)]),
+    )
+    .await;
+    let (to_b, mut placed, to_a, mut taken) = lemcht_called(&mut on_a, &mut on_b, listener).await;
+    on_a.hangup(CloseRequest { listener }).await.unwrap();
+
+    data_both_ways(&to_b, &mut taken, &to_a, &mut placed).await;
+}
+
 fn rose_endpoint(dst: &str, user: &str, called: Option<&str>) -> packet_api::endpoint::Endpoint {
     packet_api::endpoint::Endpoint::Rose(packet_api::RoseEndpoint {
         dst: Some(packet_api::X121 {
