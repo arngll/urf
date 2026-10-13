@@ -477,7 +477,7 @@ async fn usrv_speaks_no_radio_protocol_and_reports_no_ports() {
     assert_eq!(refused.code(), tonic::Code::Unimplemented);
     assert_eq!(
         refused.message(),
-        "usrv speaks telnet and SSH; the radio protocols are ukza's to serve"
+        "sessiond speaks telnet and SSH; the radio protocols are packetd's to serve"
     );
     let ports = client.ports(PortsRequest {}).await.unwrap().into_inner();
     assert_eq!(ports.ports, vec![]);
@@ -485,7 +485,7 @@ async fn usrv_speaks_no_radio_protocol_and_reports_no_ports() {
     let refused =
         client.dial(ReceiverStream::new(requests)).await.expect_err("usrv opens no circuits");
     assert_eq!(refused.code(), tonic::Code::Unimplemented);
-    assert_eq!(refused.message(), "usrv answers callers; outbound circuits are ukza's to open");
+    assert_eq!(refused.message(), "sessiond answers callers; outbound circuits are packetd's to open");
 }
 
 #[tokio::test]

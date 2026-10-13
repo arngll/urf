@@ -135,7 +135,7 @@ services {
     assert!(!output.status.success(), "noded must refuse telnet it cannot serve");
     assert!(
         String::from_utf8_lossy(&output.stderr).contains(
-            "configures telnet, SSH or a spawn port on TCP, which usrv serves; name usrv in a daemon section"
+            "configures telnet, SSH or a spawn port on TCP, which sessiond serves; name sessiond in a daemon section"
         ),
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
@@ -164,7 +164,7 @@ sessions {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(
         stderr,
-        "Error: Failed to parse config: configuration has sections another binary reads:\n  line 5: sessions at the top level belongs in the usrv daemon's config (usrv.kdl)\n"
+        "Error: Failed to parse config: configuration has sections another binary reads:\n  line 5: sessions at the top level belongs in the sessiond daemon's config (sessiond.kdl)\n"
     );
 }
 
@@ -426,7 +426,7 @@ fn check_reports_a_daemon_section_and_fails() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(
         stderr,
-        "Error: Failed to parse config: configuration has sections another binary reads:\n  line 4: sessions at the top level belongs in the usrv daemon's config (usrv.kdl)\n"
+        "Error: Failed to parse config: configuration has sections another binary reads:\n  line 4: sessions at the top level belongs in the sessiond daemon's config (sessiond.kdl)\n"
     );
 }
 
@@ -444,7 +444,7 @@ fn the_reference_config_passes_check() {
         [
             "station: N7LEM",
             "tnc: http://127.0.0.1:9100",
-            "daemon: unix:/run/usrv/sessions.sock",
+            "daemon: unix:/run/sessiond/sessions.sock",
             "tls: self-signed certificate",
             "node: answers at LEM (quality 200)",
             "telnet: 127.0.0.1:8010",

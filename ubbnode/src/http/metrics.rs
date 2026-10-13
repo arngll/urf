@@ -80,8 +80,8 @@ mod tests {
     fn metrics_registry_encodes() {
         let metrics = Metrics::new();
         let encoded = metrics.encode();
-        assert!(encoded.contains("usrv_node_uptime_seconds"));
-        assert!(encoded.contains("usrv_node_sessions"));
+        assert!(encoded.contains("ubbnode_node_uptime_seconds"));
+        assert!(encoded.contains("ubbnode_node_sessions"));
     }
 
     #[test]
@@ -90,7 +90,7 @@ mod tests {
         metrics.uptime.set(120);
         metrics.sessions.set(3);
         let encoded = metrics.encode();
-        assert!(encoded.contains("usrv_node_uptime_seconds 120"));
-        assert!(encoded.contains("usrv_node_sessions 3"));
+        assert!(encoded.contains("ubbnode_node_uptime_seconds 120"));
+        assert!(encoded.contains("ubbnode_node_sessions 3"));
     }
 }

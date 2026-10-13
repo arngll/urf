@@ -643,7 +643,7 @@ mod tests {
     async fn get_metrics_ok() {
         let (status, body) = get("/metrics").await;
         assert_eq!(status, StatusCode::OK);
-        assert!(body.contains("usrv_node_uptime_seconds"), "should contain uptime gauge");
-        assert!(body.contains("usrv_node_sessions"), "should contain sessions gauge");
+        assert!(body.contains("ubbnode_node_uptime_seconds"), "should contain uptime gauge");
+        assert!(body.contains("ubbnode_node_sessions"), "should contain sessions gauge");
     }
 }

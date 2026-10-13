@@ -408,7 +408,7 @@ mod tests {
     #[test]
     fn the_greeting_names_the_node_and_mode_reader_answers_200() {
         let mut session = Session::new(station::Id::parse("N7LEM").unwrap());
-        assert_eq!(session.on_connect(), reply("200 N7LEM noded NNTP Service Ready (posting ok)"));
+        assert_eq!(session.on_connect(), reply("200 N7LEM ubbnode NNTP Service Ready (posting ok)"));
         assert_eq!(session.process_line("MODE READER", NOW), reply("200 N7LEM reader mode"));
         assert_eq!(session.process_line("MODE STREAM", NOW), reply("501 Unknown MODE"));
     }

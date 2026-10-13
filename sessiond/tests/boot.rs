@@ -50,7 +50,7 @@ station {
     );
 
     let mut child = spawn_usrv(&config);
-    child.says("usrv daemon up", Duration::from_secs(10));
+    child.says("sessiond daemon up", Duration::from_secs(10));
     assert!(child.try_wait().is_none(), "daemon exited after reporting up");
 
     child.sigterm();
@@ -100,7 +100,7 @@ fn daemon_stops_gracefully_when_signaled_while_it_reads_its_config() {
         (
             Some(0),
             &[
-                "usrv daemon up: N7LEM — protocol engine not attached",
+                "sessiond daemon up: N7LEM — protocol engine not attached",
                 "Shutdown signal received",
                 "Shutdown complete."
             ][..]
@@ -134,7 +134,7 @@ tnc {{
     );
 
     let mut child = spawn_usrv(&config);
-    child.says("usrv daemon up: N7LEM — engine at http://127.0.0.1:", Duration::from_secs(10));
+    child.says("sessiond daemon up: N7LEM — engine at http://127.0.0.1:", Duration::from_secs(10));
     assert!(child.try_wait().is_none(), "daemon exited after reporting up");
 
     child.sigterm();
@@ -253,7 +253,7 @@ fn check_reports_a_bad_config_and_fails() {
 #[test]
 fn the_reference_config_passes_check() {
     let dir = tempfile::tempdir().unwrap();
-    let examples = urf::config::reference::examples("usrv");
+    let examples = urf::config::reference::examples("sessiond");
     assert_eq!(examples.len(), 1);
     let config = write_config(dir.path(), &examples[0]);
 
@@ -261,7 +261,7 @@ fn the_reference_config_passes_check() {
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "station: N7LEM\ntnc: http://127.0.0.1:9100\nsessions: unix /run/usrv/sessions.sock\n"
+        "station: N7LEM\ntnc: http://127.0.0.1:9100\nsessions: unix /run/sessiond/sessions.sock\n"
     );
 }
 
@@ -285,7 +285,7 @@ sessions {{
         ),
     );
     let child = spawn_usrv(&config);
-    child.says("usrv daemon up", Duration::from_secs(10));
+    child.says("sessiond daemon up", Duration::from_secs(10));
     assert!(socket.exists(), "the daemon serves the session interface on {}", socket.display());
 
     let telnet =

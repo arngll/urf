@@ -44,7 +44,7 @@ aprs {{
         &dir.join("aprsd.log"),
         &[("RUST_LOG", "debug")],
     );
-    aprsd.says("aprsd is serving noded", Duration::from_secs(10));
+    aprsd.says("aprsd is serving ubbnode", Duration::from_secs(10));
 
     let sent = Command::new(bins.call())
         .args([

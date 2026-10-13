@@ -51,7 +51,7 @@ fn each_binary_refuses_the_keys_the_other_reads_and_says_where_they_go() {
     );
     assert_eq!(
         misplaced(kdl, &doc, Owner::Node),
-        ["line 5: sessions at the top level belongs in the usrv daemon's config (usrv.kdl)",]
+        ["line 5: sessions at the top level belongs in the sessiond daemon's config (sessiond.kdl)",]
     );
     assert_eq!(misplaced(kdl, &doc, Owner::Either), Vec::<String>::new());
 }
