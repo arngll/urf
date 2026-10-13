@@ -1318,8 +1318,8 @@ mod tests {
             cancel: cancel.clone(),
             answered: mpsc::channel(1).1,
             force_reconnect: Arc::clone(force),
-            backoff: urf::retry::doubling(RETRY_BASE, RETRY_CAP),
-            looped: urf::retry::doubling(LOOPED_FIRST, LOOPED_AT_MOST),
+            backoff: urf::retry::Backoff::doubling(RETRY_BASE, RETRY_CAP),
+            looped: urf::retry::Backoff::doubling(LOOPED_FIRST, LOOPED_AT_MOST),
             linked_at: None,
             rng: rand::SeedableRng::seed_from_u64(7),
         }

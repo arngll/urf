@@ -156,7 +156,8 @@ mod tests {
         let at = dir.path().join("packetd.sock");
         let mut sessions =
             PacketClient::new(urf::dial::dial_lazy(&format!("unix:{}", at.display())).unwrap());
-        let backoff = urf::retry::doubling(Duration::from_millis(10), Duration::from_millis(20));
+        let backoff =
+            urf::retry::Backoff::doubling(Duration::from_millis(10), Duration::from_millis(20));
         let (offered, _served) =
             tokio::join!(super::offered_ports(&mut sessions, backoff), async {
                 tokio::time::sleep(Duration::from_millis(50)).await;

@@ -115,20 +115,20 @@ fn demux_accepts_max_size_frame() {
 // --- Backoff ---
 
 #[test]
-fn a_retry_waits_between_a_tenth_of_a_second_and_the_cap_and_starts_over_on_reset() {
+fn a_retry_waits_from_a_tenth_of_a_second_to_twice_the_cap_and_starts_over_on_reset() {
     let max = Duration::from_secs(5);
     let mut b = retrying(max);
-    let first = wait_of(&mut b);
+    let first = b.wait();
     assert!(
-        (Duration::from_millis(50)..=Duration::from_millis(150)).contains(&first),
-        "a tenth of a second, give or take the jitter: {first:?}"
+        (Duration::from_millis(100)..Duration::from_millis(200)).contains(&first),
+        "a tenth of a second and up to as much again: {first:?}"
     );
     for _ in 0..20 {
-        assert!(wait_of(&mut b) <= max + max / 2, "never more than the cap and its jitter");
+        assert!(b.wait() < max * 2, "never twice the cap");
     }
-    assert!(wait_of(&mut b) >= max / 2, "at the cap, give or take the jitter");
+    assert!(b.wait() >= max, "at the cap, and up to as much again");
     b.reset();
-    assert!(wait_of(&mut b) <= Duration::from_millis(150), "starts over");
+    assert!(b.wait() < Duration::from_millis(200), "starts over");
 }
 
 // --- TransmitRequest ---

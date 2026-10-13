@@ -16,25 +16,40 @@ pub fn doubling(first: Duration, longest: Duration) -> ExponentialBackoff {
 
 #[cfg(test)]
 mod tests {
-    use backoff::backoff::Backoff as _;
+    use std::time::Duration;
 
     use super::*;
 
+    const MS: Duration = Duration::from_millis(1);
+
     #[test]
     fn the_wait_doubles_until_it_reaches_its_longest() {
-        let mut backoff = doubling(Duration::from_millis(100), Duration::from_millis(400));
-        assert_eq!(backoff.next_backoff(), Some(Duration::from_millis(100)));
-        assert_eq!(backoff.next_backoff(), Some(Duration::from_millis(200)));
-        assert_eq!(backoff.next_backoff(), Some(Duration::from_millis(400)));
-        assert_eq!(backoff.next_backoff(), Some(Duration::from_millis(400)));
+        let mut backoff = Backoff::doubling(MS * 100, MS * 400);
+        assert_eq!(
+            [backoff.wait(), backoff.wait(), backoff.wait(), backoff.wait()],
+            [MS * 100, MS * 200, MS * 400, MS * 400]
+        );
     }
 
     #[test]
     fn an_attachment_that_succeeded_starts_the_wait_over() {
-        let mut backoff = doubling(Duration::from_millis(100), Duration::from_millis(400));
-        backoff.next_backoff();
-        backoff.next_backoff();
+        let mut backoff = Backoff::doubling(MS * 100, MS * 400);
+        backoff.wait();
+        backoff.wait();
         backoff.reset();
-        assert_eq!(backoff.next_backoff(), Some(Duration::from_millis(100)));
+        assert_eq!(backoff.wait(), MS * 100);
+    }
+
+    #[test]
+    fn a_spread_wait_is_the_doubled_one_and_up_to_as_much_again() {
+        for _ in 0..1024 {
+            let mut backoff = Backoff::spread(MS * 100, MS * 400);
+            for doubled in [MS * 100, MS * 200, MS * 400, MS * 400] {
+                let wait = backoff.wait();
+                assert!(doubled <= wait && wait < doubled * 2, "{wait:?} from {doubled:?}");
+            }
+            backoff.reset();
+            assert!(backoff.wait() < MS * 200);
+        }
     }
 }

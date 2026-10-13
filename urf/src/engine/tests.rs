@@ -1480,16 +1480,16 @@ async fn an_engine_lost_after_it_answered_is_tried_again_soonest() {
     double.refusing_accepts(u64::MAX);
     let sessions = PacketClient::new(dial(&serve(double).await));
     let mut backoff = retrying();
-    backoff.next_backoff();
-    backoff.next_backoff();
+    backoff.wait();
+    backoff.wait();
 
     let lost = attaching(sessions.clone(), &mut backoff).await;
     assert_eq!(lost.code(), tonic::Code::Unavailable);
-    assert_eq!(backoff.next_backoff(), Some(FIRST_RETRY));
+    assert_eq!(backoff.wait(), FIRST_RETRY);
 
     let lost = attaching(sessions, &mut backoff).await;
     assert_eq!(lost.code(), tonic::Code::Unavailable);
-    assert_eq!(backoff.next_backoff(), Some(FIRST_RETRY));
+    assert_eq!(backoff.wait(), FIRST_RETRY);
 }
 
 #[tokio::test]
@@ -1504,11 +1504,11 @@ async fn an_engine_that_never_answers_is_tried_again_ever_later() {
 
     let lost = attaching(sessions.clone(), &mut backoff).await;
     assert_eq!(lost.code(), tonic::Code::Unavailable);
-    assert_eq!(backoff.next_backoff(), Some(FIRST_RETRY));
+    assert_eq!(backoff.wait(), FIRST_RETRY);
 
     let lost = attaching(sessions, &mut backoff).await;
     assert_eq!(lost.code(), tonic::Code::Unavailable);
-    assert_eq!(backoff.next_backoff(), Some(FIRST_RETRY * 2));
+    assert_eq!(backoff.wait(), FIRST_RETRY * 2);
 }
 
 #[tokio::test]
@@ -1538,7 +1538,7 @@ async fn datagrams_the_engine_fails_to_give_end_the_attachment() {
     );
 }
 
-async fn attaching(sessions: Interface, backoff: &mut ExponentialBackoff) -> Box<tonic::Status> {
+async fn attaching(sessions: Interface, backoff: &mut Backoff) -> Box<tonic::Status> {
     let (monitor, _) = broadcast::channel(16);
     let (datagrams, _) = broadcast::channel(16);
     let feeds = Feeds { monitor, datagrams };
