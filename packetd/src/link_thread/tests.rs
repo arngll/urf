@@ -1886,6 +1886,27 @@ fn a_first_segment_while_reassembling_is_read_after_the_lost_unit() {
     assert!(matches!(peer.lt.link, Link::Connected(_)));
 }
 
+#[test]
+fn an_i_frame_with_no_pid_is_dropped_and_the_unit_being_reassembled_completes() {
+    let mut peer = Peer::connected(false);
+    let (data, pieces) = segments_of(b'w');
+    assert_eq!(peer.sends(&pieces[..1]), vec![]);
+    let whole =
+        peer_i_frames(&[(Pid::NoLayer3, Bytes::new())], peer.ns, Modulus::Mod128)[0].encode();
+    let bare = Addressed::parse(&whole[..whole.len() - 1]).unwrap();
+    peer.frame_tx.0.send(bare).unwrap();
+    assert!(peer.lt.process_one());
+    assert_eq!(peer.session.try_recv(), None);
+    assert_eq!(controls(&peer.port_rx), vec![]);
+    assert_eq!(
+        peer.sends(&pieces[1..]),
+        vec![Received::Data {
+            pid: Pid::NoLayer3,
+            data
+        }]
+    );
+}
+
 /// An I-frame from N7LEM with `pid` and `info` as sequence `ns`.
 fn i_frame_with(ns: u8, pid: Pid, info: &[u8]) -> Frame {
     Frame::command_i(

@@ -2158,3 +2158,26 @@ fn an_addressed_frame_is_preempted_as_its_path_is() {
     assert!(addressed.preempt(&[id("VK3XX-1")], id("VK3XX-1"), Preempt::Drop));
     assert_eq!(addressed.digipeaters(), [id("VK3XX-1")]);
 }
+
+#[test]
+fn an_i_frame_with_no_pid_is_refused() {
+    let bytes = v22_i_frame().encode();
+    let bare = &bytes[..16];
+    assert_eq!(
+        Addressed::parse(bare).unwrap().into_frame(Modulus::Mod128),
+        Err(Error::TooShort(2)),
+    );
+    assert_eq!(
+        Frame::parse_with_modulus(bare, Modulus::Mod128),
+        Err(Error::TooShort(16)),
+    );
+}
+
+#[test]
+fn an_i_frame_carries_its_pid() {
+    let frame = Frame::parse_with_modulus(&v22_i_frame().encode(), Modulus::Mod128).unwrap();
+    let Body::I { pid, .. } = frame.body else {
+        panic!("an I frame: {frame:?}");
+    };
+    assert_eq!(pid, Pid::NoLayer3);
+}
