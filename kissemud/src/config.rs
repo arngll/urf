@@ -86,8 +86,14 @@ pub(crate) enum Error {
     Invalid { key: String, value: String, reason: String },
 }
 
+impl From<urf::kdl::Invalid> for Error {
+    fn from(invalid: urf::kdl::Invalid) -> Self {
+        Self::Invalid { key: invalid.key, value: invalid.value, reason: invalid.reason }
+    }
+}
+
 fn invalid(key: &str, value: impl fmt::Display, reason: &str) -> Error {
-    Error::Invalid { key: key.to_owned(), value: value.to_string(), reason: reason.to_owned() }
+    urf::kdl::invalid(key, value, reason).into()
 }
 
 /// The first argument of the child `key` of `block`, as text.
@@ -105,19 +111,7 @@ impl Config {
             .ok_or_else(|| Error::Missing("daemon".into()))?;
         let address =
             daemon.get("address").ok_or_else(|| Error::Missing("daemon.address".into()))?;
-        let kind = address.get(0).and_then(|v| v.as_string()).unwrap_or_default();
-        let value = address.get(1).and_then(|v| v.as_string()).unwrap_or_default();
-        let daemon = match kind {
-            "unix" if !value.is_empty() => format!("unix:{value}"),
-            "url" if !value.is_empty() => value.to_owned(),
-            _ => {
-                return Err(invalid(
-                    "daemon.address",
-                    kind,
-                    "expected unix \"/path\" or url \"http://host:port\"",
-                ));
-            }
-        };
+        let daemon = urf::kdl::service_address(address, "daemon.address")?;
         let ports = doc
             .nodes()
             .iter()

@@ -249,7 +249,15 @@ and the steps above left pieces behind.  Each is a step here:
     own, and tonic applies the router's TLS to the connections a bound
     listener accepts, TCP or Unix, as it did before.
 
-Steps 10 to 22 are done (2026-10-13).
+23. **One parser for a service's address** (urf-knn.12):
+    `urf::kdl::service_address` reads `unix "/path"` or
+    `url "http://host:port"` as the text `urf::dial` dials, for aprsd
+    and kissemud, whose copies go; kissemud takes the `kdl` feature.
+    urf's own station configuration keeps reading the same grammar
+    into `config::tnc::Address`, which takes `unix ""` and reads any
+    kind but `unix` as a URL, behavior its round-trip properties hold.
+
+Steps 10 to 23 are done (2026-10-13).
 
 ## Where things went
 

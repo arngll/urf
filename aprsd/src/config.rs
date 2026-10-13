@@ -572,13 +572,7 @@ fn peer(block: &kdl::KdlDocument, label: &str) -> Result<(String, u16), ConfigEr
 fn service_address(block: &kdl::KdlDocument, label: &str) -> Result<String, ConfigError> {
     let key = format!("{label}.address");
     let address = node(block, "address").ok_or_else(|| ConfigError::Missing(key.clone()))?;
-    let kind = address.get(0).and_then(|v| v.as_string()).unwrap_or_default();
-    let value = address.get(1).and_then(|v| v.as_string()).unwrap_or_default();
-    match kind {
-        "unix" if !value.is_empty() => Ok(format!("unix:{value}")),
-        "url" if !value.is_empty() => Ok(value.to_owned()),
-        _ => Err(invalid(&key, kind, "expected unix \"/path\" or url \"http://host:port\"")),
-    }
+    Ok(urf::kdl::service_address(address, &key)?)
 }
 
 fn gps(block: &kdl::KdlDocument) -> Result<Option<AprsGps>, ConfigError> {

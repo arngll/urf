@@ -143,6 +143,16 @@ pub fn duration_of(key: &str, s: &str) -> Result<Duration, Invalid> {
     duration_text(s).ok_or_else(|| invalid(key, s, "not a duration such as \"24h\" or \"90m\""))
 }
 
+pub fn service_address(node: &KdlNode, key: &str) -> Result<String, Invalid> {
+    let kind = node.get(0).and_then(KdlValue::as_string).unwrap_or_default();
+    let value = node.get(1).and_then(KdlValue::as_string).unwrap_or_default();
+    match kind {
+        "unix" if !value.is_empty() => Ok(format!("unix:{value}")),
+        "url" if !value.is_empty() => Ok(value.to_owned()),
+        _ => Err(invalid(key, kind, "expected unix \"/path\" or url \"http://host:port\"")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
