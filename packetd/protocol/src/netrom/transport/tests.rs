@@ -1962,9 +1962,13 @@ mod paired {
 
 /// Our circuit to N7LEM, made: its far end is REMOTE.
 fn made(circuits: &mut Circuits) -> CircuitId {
-    let ours = opened(circuits, "N7LEM");
+    made_by(circuits, "N7LEM", "N7LEM")
+}
+
+fn made_by(circuits: &mut Circuits, dialled: &str, answering: &str) -> CircuitId {
+    let ours = opened(circuits, dialled);
     let ack = hdr(ours, REMOTE.index, REMOTE.id, Opcode::ConnectAck);
-    let Demuxed::On(_, effects) = heard(circuits, "N7LEM", &ack, Bytes::from_static(&[4])) else {
+    let Demuxed::On(_, effects) = heard(circuits, answering, &ack, Bytes::from_static(&[4])) else {
         panic!("our circuit");
     };
     assert!(matches!(
@@ -2094,4 +2098,90 @@ fn a_closed_circuit_refuses_nothing_and_a_refusal_to_it_ends_nothing() {
     .with_flags(false, false, true);
     assert_eq!(c.on_frame(t0(), &choked, Bytes::new()), Effects::default());
     assert!(c.is_closed());
+}
+
+fn strangers(named: CircuitId) -> Vec<(TransportHeader, Bytes)> {
+    vec![
+        (
+            hdr(named, 0, 0, Opcode::Information),
+            Bytes::from_static(b"not yours"),
+        ),
+        (hdr(named, 0, 0, Opcode::InformationAck), Bytes::new()),
+        (hdr(named, 0, 0, Opcode::DisconnectRequest), Bytes::new()),
+        (hdr(named, 0, 0, Opcode::DisconnectAck), Bytes::new()),
+        (
+            hdr(named, 0, 0, Opcode::ConnectAck).with_flags(false, false, true),
+            Bytes::new(),
+        ),
+    ]
+}
+
+fn deaf_to(circuits: &mut Circuits, from: &str, named: CircuitId) {
+    for (header, info) in strangers(named) {
+        assert_eq!(
+            heard(circuits, from, &header, info),
+            Demuxed::Unknown {
+                named,
+                answer: Some(reset(named)),
+            },
+            "{:?} from {from}",
+            header.opcode()
+        );
+        assert!(circuits.get(named).expect("still held").is_connected());
+    }
+}
+
+fn delivered(circuits: &mut Circuits, from: &str, named: CircuitId, seq: u8) -> Vec<u8> {
+    let header = hdr(named, seq, 0, Opcode::Information);
+    let Demuxed::On(local, effects) = heard(circuits, from, &header, Bytes::from_static(b"hi"))
+    else {
+        panic!("{from} drives {named}");
+    };
+    assert_eq!(local, named);
+    data(&effects).concat()
+}
+
+#[test]
+fn a_circuit_asked_for_hears_only_the_node_that_asked() {
+    let mut circuits = Circuits::default();
+    let (header, info) = request(4);
+    let info = Bytes::copy_from_slice(&info.encode());
+    let Demuxed::Asked(theirs, _) = heard(&mut circuits, "N7LEM", &header, info) else {
+        panic!("a new circuit");
+    };
+    let _ = circuits.drive(theirs, Circuit::accept);
+    deaf_to(&mut circuits, "W1AW", theirs);
+    assert_eq!(delivered(&mut circuits, "N7LEM", theirs, 0), b"hi");
+}
+
+#[test]
+fn a_circuit_we_asked_for_hears_the_node_dialled_and_once_it_speaks_only_it() {
+    let mut circuits = Circuits::default();
+    let ours = made(&mut circuits);
+    assert_eq!(delivered(&mut circuits, "N7LEM", ours, 0), b"hi");
+    deaf_to(&mut circuits, "W1AW", ours);
+    assert_eq!(delivered(&mut circuits, "N7LEM", ours, 1), b"hi");
+}
+
+#[test]
+fn a_linbpq_application_answers_from_its_callsign_and_speaks_from_its_node() {
+    let mut circuits = Circuits::default();
+    let ours = made_by(&mut circuits, "N7LEM-7", "N7LEM-7");
+    assert_eq!(delivered(&mut circuits, "N7LEM", ours, 0), b"hi");
+    assert_eq!(delivered(&mut circuits, "N7LEM-7", ours, 1), b"hi");
+    deaf_to(&mut circuits, "W1AW", ours);
+    assert_eq!(delivered(&mut circuits, "N7LEM", ours, 2), b"hi");
+    assert_eq!(
+        circuits.get(ours).expect("held").remote_node(),
+        id("N7LEM-7")
+    );
+}
+
+#[test]
+fn an_acknowledgment_from_a_node_other_than_dialled_fixes_that_node() {
+    let mut circuits = Circuits::default();
+    let ours = made_by(&mut circuits, "N7LEM-7", "N7LEM");
+    deaf_to(&mut circuits, "W1AW", ours);
+    assert_eq!(delivered(&mut circuits, "N7LEM", ours, 0), b"hi");
+    assert_eq!(delivered(&mut circuits, "N7LEM-7", ours, 1), b"hi");
 }
