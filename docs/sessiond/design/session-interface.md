@@ -6,6 +6,10 @@ DRAFT for owner review.  The interface between usrv and ukza:
 the semantics it must preserve are in
 [session-wiring.md](session-wiring.md).
 
+A replacement is proposed in
+[packet-api.md](../../packetd/design/packet-api.md) (DRAFT,
+urf-e5u).  Until it is approved, this document governs.
+
 ## Problem
 
 usrv and ukza are each half-built against an interface that does not
