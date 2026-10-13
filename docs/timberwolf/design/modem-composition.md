@@ -228,7 +228,10 @@ Baseline updates require an explicit tools/channel.sh --rebaseline in a
 separate commit. `--rebaseline` prints the comparison with the old baseline
 and writes the measured baseline whether or not that comparison blocks, so
 an approved change to a count that blocks goes through the tool
-(timberwolf-z1r.138).
+(timberwolf-z1r.138). It never lowers a minimum: each case's minimum is
+the larger of the old baseline's minimum and the measured total, and a case
+new to the baseline takes its measured total. Sigma and the wrong count are
+written as measured (timberwolf-z1r.141).
 
 ## Every-phase run
 
