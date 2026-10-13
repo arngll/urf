@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-//! Shared test helpers for the apps modules.
 #![allow(dead_code)] // Not all helpers are used by every test module.
 
 use std::sync::Arc;

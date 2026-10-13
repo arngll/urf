@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-//! Entry point for the sessiond session daemon.
-//!
 //! Design: [session-daemon](/docs/sessiond/design/session-daemon.md)
 
 mod sync;
