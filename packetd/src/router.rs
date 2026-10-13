@@ -126,9 +126,12 @@ pub(crate) enum Routing {
     Inp3,
 }
 
-/// No way to the node: the circuit was not placed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct NoRoute;
+pub(crate) enum NotPlaced {
+    /// No way to the node: the circuit was not placed.
+    NoRoute,
+    Full,
+}
 
 pub(crate) enum Command {
     /// A circuit to `node` for `user`; what becomes of it is said on
@@ -137,7 +140,7 @@ pub(crate) enum Command {
         node: station::Id,
         user: station::Id,
         session: Attachment,
-        routing: tokio::sync::oneshot::Sender<Result<Routing, NoRoute>>,
+        routing: tokio::sync::oneshot::Sender<Result<Routing, NotPlaced>>,
     },
     Advertise {
         callsign: station::Id,
@@ -199,7 +202,7 @@ impl Handle {
     ) -> Result<
         (
             session::Session,
-            tokio::sync::oneshot::Receiver<Result<Routing, NoRoute>>,
+            tokio::sync::oneshot::Receiver<Result<Routing, NotPlaced>>,
         ),
         NoRouter,
     > {
@@ -855,7 +858,7 @@ impl Router {
         match demuxed {
             Demuxed::Asked(id, asked) => self.asked(id, port, dialled, asked),
             Demuxed::On(id, effects) => self.apply(id, origin, effects),
-            Demuxed::Unknown { named, reset } => self.unknown(origin, dialled, named, reset),
+            Demuxed::Unknown { named, answer } => self.unknown(origin, dialled, named, answer),
         }
     }
 
@@ -869,17 +872,17 @@ impl Router {
     }
 
     /// A frame from `origin` named `named`, no circuit of ours: it is
-    /// told so, when there is a reset to tell it with, from what it
+    /// told so, when there is an answer to tell it with, from what it
     /// dialled, back the way frames to it go.
     fn unknown(
         &mut self,
         origin: station::Id,
         dialled: station::Id,
         named: CircuitId,
-        reset: Option<TransportHeader>,
+        answer: Option<TransportHeader>,
     ) {
-        debug!(from = %origin, circuit = %named, "frame for no circuit of ours");
-        let Some(transport) = reset else {
+        debug!(from = %origin, circuit = %named, ?answer, "frame for no circuit of ours");
+        let Some(transport) = answer else {
             return;
         };
         let frame = Frame {
@@ -962,16 +965,21 @@ impl Router {
                 }
                 let Some(hop) = self.table.hop(node) else {
                     info!(%node, %user, "no route for a circuit");
-                    let _ = routing.send(Err(NoRoute));
+                    let _ = routing.send(Err(NotPlaced::NoRoute));
+                    return;
+                };
+                let Ok((id, effects)) =
+                    self.circuits
+                        .connect(node, user, self.node, self.params.clone())
+                else {
+                    warn!(%node, %user, "every NET/ROM circuit name is in use");
+                    let _ = routing.send(Err(NotPlaced::Full));
                     return;
                 };
                 let _ = routing.send(Ok(match hop {
                     Hop::Inp3(_) => Routing::Inp3,
                     Hop::Netrom(_) => Routing::Netrom,
                 }));
-                let (id, effects) =
-                    self.circuits
-                        .connect(node, user, self.node, self.params.clone());
                 self.served.insert(id, Served::new(session));
                 info!(circuit = %id, %node, %user, "circuit requested");
                 self.apply(id, node, effects);

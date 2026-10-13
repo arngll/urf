@@ -41,6 +41,7 @@
 //!
 //! Model: docs/formal/netrom_circuit.tla.
 
+use std::collections::btree_map::{Entry, VacantEntry};
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::num::NonZeroUsize;
@@ -82,6 +83,11 @@ impl fmt::Display for CircuitId {
     }
 }
 
+const NAMES: usize = 256 * 255;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Full;
+
 /// Names circuits, each unlike the last: the index goes round, the id
 /// goes round skipping zero, which on the wire means no circuit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,8 +106,12 @@ impl Default for Allocator {
 }
 
 impl Allocator {
+    pub(crate) fn candidates(&mut self) -> impl Iterator<Item = CircuitId> + '_ {
+        std::iter::repeat_with(|| self.advance()).take(NAMES)
+    }
+
     /// The next name.
-    pub fn allocate(&mut self) -> CircuitId {
+    fn advance(&mut self) -> CircuitId {
         let named = CircuitId::new(self.next_index, self.next_id);
         self.next_index = self.next_index.wrapping_add(1);
         self.next_id = match self.next_id.wrapping_add(1) {
@@ -1049,6 +1059,11 @@ fn reset(pair: CircuitId) -> TransportHeader {
     TransportHeader::new(pair.index, pair.id, pair.index, pair.id, Opcode::Reset)
 }
 
+fn refusal(pair: CircuitId) -> TransportHeader {
+    TransportHeader::new(pair.index, pair.id, 0, 0, Opcode::ConnectAck)
+        .with_flags(false, false, true)
+}
+
 /// A node's circuits, by our name for each.
 #[derive(Debug, Clone, Default)]
 pub struct Circuits {
@@ -1066,12 +1081,13 @@ pub enum Demuxed {
     On(CircuitId, Effects),
     /// No circuit answers to the name: the far end is told so with a
     /// reset naming it, unless what it sent was a reset, which is never
-    /// answered, or a connect request that does not parse.
+    /// answered, or a connect request, refused when every name is in
+    /// use and not answered when it does not parse.
     Unknown {
         /// The circuit the frame named.
         named: CircuitId,
         /// What goes back to the far end.
-        reset: Option<TransportHeader>,
+        answer: Option<TransportHeader>,
     },
 }
 
@@ -1083,11 +1099,25 @@ impl Circuits {
         user: station::Id,
         origin: station::Id,
         params: Params,
-    ) -> (CircuitId, Effects) {
-        let local = self.names.allocate();
+    ) -> Result<(CircuitId, Effects), Full> {
+        let Some(vacant) = self.vacant() else {
+            return Err(Full);
+        };
+        let local = *vacant.key();
         let (circuit, effects) = Circuit::connect(local, node, user, origin, params);
-        self.circuits.insert(local, circuit);
-        (local, effects)
+        vacant.insert(circuit);
+        Ok((local, effects))
+    }
+
+    fn vacant(&mut self) -> Option<VacantEntry<'_, CircuitId, Circuit>> {
+        let name = self
+            .names
+            .candidates()
+            .find(|name| !self.circuits.contains_key(name))?;
+        match self.circuits.entry(name) {
+            Entry::Vacant(vacant) => Some(vacant),
+            Entry::Occupied(_) => None,
+        }
     }
 
     /// A frame from `origin`: to the circuit it names, or to a new one
@@ -1114,7 +1144,7 @@ impl Circuits {
             Some(effects) => Demuxed::On(local, effects),
             None => Demuxed::Unknown {
                 named,
-                reset: Some(reset(named)),
+                answer: Some(reset(named)),
             },
         }
     }
@@ -1131,7 +1161,10 @@ impl Circuits {
         params: &Params,
     ) -> ControlFlow<Demuxed, CircuitId> {
         let Ok(request) = ConnectRequestInfo::parse(info) else {
-            return ControlFlow::Break(Demuxed::Unknown { named, reset: None });
+            return ControlFlow::Break(Demuxed::Unknown {
+                named,
+                answer: None,
+            });
         };
         let again = self
             .circuits
@@ -1141,9 +1174,15 @@ impl Circuits {
         if let Some(local) = again {
             return ControlFlow::Continue(local);
         }
-        let local = self.names.allocate();
+        let Some(vacant) = self.vacant() else {
+            return ControlFlow::Break(Demuxed::Unknown {
+                named,
+                answer: Some(refusal(named)),
+            });
+        };
+        let local = *vacant.key();
         let (circuit, asked) = Circuit::answer(local, origin, header, &request, params.clone());
-        self.circuits.insert(local, circuit);
+        vacant.insert(circuit);
         ControlFlow::Break(Demuxed::Asked(local, asked))
     }
 
@@ -1168,7 +1207,10 @@ impl Circuits {
             .map(Circuit::local);
         match local.and_then(|local| Some((local, self.drive(local, Circuit::on_reset)?))) {
             Some((local, effects)) => Demuxed::On(local, effects),
-            None => Demuxed::Unknown { named, reset: None },
+            None => Demuxed::Unknown {
+                named,
+                answer: None,
+            },
         }
     }
 

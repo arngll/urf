@@ -1956,7 +1956,24 @@ indications), and the router owns the timers.  Model:
   of an index from the next, and `Allocator` skips id zero, which on
   the wire means no circuit.  Every frame names the far end's pair;
   a connect request names the requester's, and the acknowledgment
-  answers with the acceptor's in its sequence bytes.
+  answers with the acceptor's in its sequence bytes.  A name is never
+  given to a circuit while another holds it (ukza-831.120).  The
+  allocator is only a cursor: the index goes round 0-255 and the id
+  1-255 in step, which visits each of the lcm(256, 255) = 65280 names
+  once before it repeats.  Whether a name is free is the table's to
+  say, so `Circuits` alone opens a circuit: it walks the names from
+  the cursor to the first that no circuit holds and makes the circuit
+  under it through the map's `VacantEntry`, which cannot replace one.
+  With every name held, `Circuits::connect` is `Err(Full)`, which the
+  router answers `NotPlaced::Full` and the session interface
+  `FAILURE_REASON_ENGINE_FULL`, and a connect request that is not a
+  repeat of one we hold is answered with a connect acknowledgment
+  with choke naming the requester's pair, as LinBPQ's `SendConNAK`
+  (`L4Code.c:1934-1940`) and Linux's `nr_transmit_refusal`
+  (`af_netrom.c:966-972`) answer one they have no room for.  Linux
+  finds a free name the same way (`nr_find_next_circuit`,
+  `af_netrom.c:211-230`), but looks for ever when none is; LinBPQ
+  names a circuit by a free slot of its table (`L4Code.c:1642`).
 - **States.**  AwaitingAck (our request is out), AwaitingAccept (the
   far end's request waits on the session's `accept` or `refuse`),
   Connected, AwaitingDisconnectAck, Closed.  The circuit is gone

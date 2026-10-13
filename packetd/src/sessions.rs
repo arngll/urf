@@ -403,6 +403,16 @@ fn failure_of(why: session::Closed) -> (FailureReason, &'static str) {
     }
 }
 
+fn not_placed(why: router::NotPlaced, node: station::Id) -> (FailureReason, String) {
+    match why {
+        router::NotPlaced::NoRoute => (FailureReason::NoRoute, format!("no route to {node}")),
+        router::NotPlaced::Full => (
+            FailureReason::EngineFull,
+            "every NET/ROM circuit name is in use".to_string(),
+        ),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Wire types in, parsed types out
 // ---------------------------------------------------------------------------
@@ -1558,11 +1568,9 @@ impl Service {
         let protocol = match routed.await {
             Ok(Ok(router::Routing::Inp3)) => Kind::Inp3,
             Ok(Ok(router::Routing::Netrom)) => Kind::Netrom,
-            Ok(Err(router::NoRoute)) => {
-                return Ok(refused(
-                    FailureReason::NoRoute,
-                    format!("no route to {dst}"),
-                ));
+            Ok(Err(why)) => {
+                let (reason, detail) = not_placed(why, dst);
+                return Ok(refused(reason, detail));
             }
             Err(_) => return Ok(refused(FailureReason::Unspecified, "the router is gone")),
         };
