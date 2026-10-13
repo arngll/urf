@@ -2,7 +2,7 @@
 
 //! Who is in the conference, and what it wants said.
 //!
-//! Design: [convers](/docs/sessiond/design/convers.md)
+//! Design: [convers](/docs/ubbnode/design/convers.md)
 
 use super::protocol::{Channel, Host, Name};
 

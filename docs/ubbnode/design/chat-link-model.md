@@ -269,7 +269,7 @@ Neither shows a message twice or keeps a frame circulating.
 ## Breaking loops
 
 ubbnode finds a cycle of links and breaks it (usrv-6so.189.52), as its
-CONVERS does ([convers](/docs/sessiond/design/convers.md)) and as JNOS2 does
+CONVERS does ([convers](/docs/ubbnode/design/convers.md)) and as JNOS2 does
 (`convers.c` 2920-2941), rather than keep LinBPQ's window.
 `BreakLoops` is that behavior. The configurations that show one of
 LinBPQ's or an old ubbnode's quirks keep it off, so each still shows
@@ -315,7 +315,7 @@ the one thing it names.
   closed a link as a loop, or dropped it on `OK` because its node
   became known meanwhile, waits a minute before asking, then twice
   as long each time up to ten minutes, as CONVERS does
-  ([chat-link-tasks](/docs/sessiond/design/chat-link-tasks.md)); an end that
+  ([chat-link-tasks](/docs/ubbnode/design/chat-link-tasks.md)); an end that
   only saw its link close waits the usual 5 seconds. A triangle
   configured on purpose settles with one link down, or two if its
   links came up at once, until the node cut off calls back.
@@ -330,7 +330,7 @@ what it can reach changes, it cannot tell a link what that link must
 now forget. Three repair rules (keeping a user whose node was known
 on another circuit, answering a leave, answering an unlink) each fixed
 one case of that, and each patch moved the failure in `cycle` rather
-than removing it ([chat-link-told](/docs/sessiond/design/chat-link-told.md)).
+than removing it ([chat-link-told](/docs/ubbnode/design/chat-link-told.md)).
 With `BreakLoops`, ubbnode records it instead.
 
 - Each end of a link holds `told[n][c]`: the nodes it sent a node

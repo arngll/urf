@@ -2,7 +2,7 @@
 
 //! Chat system async task.
 //!
-//! Design: [chat-link-tasks](/docs/sessiond/design/chat-link-tasks.md)
+//! Design: [chat-link-tasks](/docs/ubbnode/design/chat-link-tasks.md)
 //!
 //! The chat engine runs as an independent async task with a mailbox
 //! (`Command`) for incoming commands.  Each configured link gets its
@@ -427,7 +427,7 @@ enum Ended {
 impl LinkTask {
     /// Per-link task: owns the full lifecycle of a single chat link.
     ///
-    /// Runs a connect/bridge/retry loop.  See `docs/sessiond/design/chat-link-tasks.md`.
+    /// Runs a connect/bridge/retry loop.  See `docs/ubbnode/design/chat-link-tasks.md`.
     async fn run(mut self) {
         let mut called: Option<Circuit> = None;
 

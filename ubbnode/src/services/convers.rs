@@ -2,7 +2,7 @@
 
 //! The CONVERS conference as a task.
 //!
-//! Design: [convers](/docs/sessiond/design/convers.md)
+//! Design: [convers](/docs/ubbnode/design/convers.md)
 //!
 //! The task owns the [`Conference`] and every circuit it can reach,
 //! the people and the other conference hosts alike.  Nothing else

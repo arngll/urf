@@ -327,7 +327,7 @@ with `convers.c` at `Ccall`, dispatched exactly as `Ttycall` is, and
 that is the conference packet operators expect: channels joined by
 name or number, slash commands, and an inter-host protocol that
 makes a conference a *network* rather than one node's room
-([convers](convers.md)).  The station's other answer is
+([convers](../../ubbnode/design/convers.md)).  The station's other answer is
 `services.chat`, a BPQ-style room with bespoke links between nodes;
 LinBPQ's CHATLINK, which that follows, is BPQ's alternative to
 CONVERS.

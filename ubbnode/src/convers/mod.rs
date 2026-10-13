@@ -2,7 +2,7 @@
 
 //! The CONVERS conference, as NOS and JNOS speak it.
 //!
-//! Design: [convers](/docs/sessiond/design/convers.md)
+//! Design: [convers](/docs/ubbnode/design/convers.md)
 
 pub(crate) mod engine;
 pub(crate) mod protocol;

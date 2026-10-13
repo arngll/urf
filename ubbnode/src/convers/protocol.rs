@@ -2,7 +2,7 @@
 
 //! What crosses between CONVERS hosts.
 //!
-//! Design: [convers](/docs/sessiond/design/convers.md)
+//! Design: [convers](/docs/ubbnode/design/convers.md)
 //!
 //! A host command is a line beginning `/` then `0xFF 0x80` then a
 //! four-letter verb.  Those two bytes are what separates a host
