@@ -7,9 +7,10 @@
 
 use crate::config::Streams;
 use crate::engine;
+use crate::engine::Paclen;
 use crate::monitor;
 use crate::path::Path;
-use crate::tnc::{Action, FrontEnd, Paclen};
+use crate::tnc::{Action, FrontEnd};
 use urf::types::station;
 
 /// TNC operating mode.

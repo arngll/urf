@@ -20,7 +20,7 @@ pub struct Config {
     pub objects: Vec<AprsObject>,
     pub position: Option<Position>,
     pub weather: Option<std::time::Duration>,
-    pub smart: Option<crate::beacon::SmartBeaconConfig>,
+    pub smart: Option<SmartBeaconConfig>,
 }
 
 impl Default for Config {
@@ -67,6 +67,42 @@ pub fn compute_passcode(call: &str) -> Passcode {
 /// Validate that the given passcode matches the expected value for a callsign.
 pub fn validate_passcode(call: &str, code: Passcode) -> bool {
     compute_passcode(call) == code
+}
+
+/// Smart beaconing configuration.
+///
+/// Adjusts beacon rate based on speed and heading changes, as described
+/// in the HamHUD smart beaconing spec.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SmartBeaconConfig {
+    /// Beacon rate when speed >= fast_speed (seconds).
+    pub fast_rate: u32,
+    /// Speed threshold for fast_rate (knots).
+    pub fast_speed: f64,
+    /// Beacon rate when speed <= slow_speed (seconds).
+    pub slow_rate: u32,
+    /// Speed threshold for slow_rate (knots).
+    pub slow_speed: f64,
+    /// Minimum heading change to trigger an immediate beacon (degrees).
+    pub turn_min: f64,
+    /// Turn slope factor: turn_threshold = turn_min + turn_slope / speed.
+    pub turn_slope: f64,
+    /// Minimum time between turn-triggered beacons (seconds).
+    pub turn_time: u32,
+}
+
+impl Default for SmartBeaconConfig {
+    fn default() -> Self {
+        Self {
+            fast_rate: 60,
+            fast_speed: 60.0,
+            slow_rate: 1800,
+            slow_speed: 2.0,
+            turn_min: 20.0,
+            turn_slope: 240.0,
+            turn_time: 15,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -264,7 +300,7 @@ mod tests {
             Ok(Some(AprsGps {
                 host: "127.0.0.1".into(),
                 port: 2947,
-                smart: crate::beacon::SmartBeaconConfig::default(),
+                smart: SmartBeaconConfig::default(),
             }))
         );
         assert_eq!(
@@ -284,7 +320,7 @@ mod tests {
             Ok(Some(AprsGps {
                 host: "gps.local".into(),
                 port: 10110,
-                smart: crate::beacon::SmartBeaconConfig {
+                smart: SmartBeaconConfig {
                     fast_rate: 90,
                     fast_speed: 50.0,
                     slow_rate: 1200,
@@ -389,7 +425,7 @@ impl Default for AprsConfig {
 pub struct AprsGps {
     pub host: String,
     pub port: u16,
-    pub smart: crate::beacon::SmartBeaconConfig,
+    pub smart: SmartBeaconConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -582,7 +618,7 @@ fn gps(block: &kdl::KdlDocument) -> Result<Option<AprsGps>, ConfigError> {
     let empty = kdl::KdlDocument::new();
     let d = n.children().unwrap_or(&empty);
     let (host, port) = peer(d, "aprs.gps")?;
-    let mut smart = crate::beacon::SmartBeaconConfig::default();
+    let mut smart = SmartBeaconConfig::default();
     let rate = |key: &str, rate: &mut u32| -> Result<(), ConfigError> {
         if let Some(every) = duration(d, key)? {
             *rate =

@@ -21,10 +21,11 @@ use tracing::{debug, error, info, trace, warn};
 use urf::types::station;
 
 use crate::config::{Mode, Port};
+use crate::engine::Paclen;
 use crate::engine::{self, Circuit, Event, Uplink};
 use crate::monitor;
 use crate::pty::{PtyConfig, open_pty};
-use crate::tnc::{Action, FrontEnd, Paclen};
+use crate::tnc::{Action, FrontEnd};
 use crate::{hostmode, tnc2};
 
 const NO_PROGRAM_POLL: Duration = Duration::from_millis(200);

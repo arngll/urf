@@ -264,7 +264,14 @@ and the steps above left pieces behind.  Each is a step here:
     is not a station, or is missing, is an error.  kissemud already
     took urf's conversion (step 14).
 
-Steps 10 to 24 are done (2026-10-13).
+25. **kissemud and aprsd have no module cycles** (urf-knn.18).  Each
+    loop broke toward the lower level: kissemud's `Paclen`, which the
+    engine takes with a call, moves from `tnc` to `engine`, below the
+    TNC front ends; aprsd's `SmartBeaconConfig`, read from the
+    configuration, moves from `beacon` to `config`, which `beacon`
+    reads.
+
+Steps 10 to 25 are done (2026-10-13).
 
 ## Where things went
 

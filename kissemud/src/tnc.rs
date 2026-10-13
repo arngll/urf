@@ -1,54 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-use std::fmt;
-use std::num::NonZeroU16;
-
 use urf::types::station;
 
-use crate::engine;
+use crate::engine::{self, Paclen};
 use crate::monitor;
 use crate::path::Path;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Paclen(NonZeroU16);
-
-impl Paclen {
-    const MAX: u16 = 256;
-
-    pub(crate) fn get(self) -> usize {
-        usize::from(self.0.get())
-    }
-}
-
-impl Default for Paclen {
-    fn default() -> Self {
-        Self(NonZeroU16::new(236).unwrap())
-    }
-}
-
-impl TryFrom<&str> for Paclen {
-    type Error = ();
-
-    fn try_from(text: &str) -> Result<Self, ()> {
-        match text.parse::<u16>() {
-            Ok(0) => Ok(Self(NonZeroU16::new(Self::MAX).unwrap())),
-            Ok(n) if n < Self::MAX => Ok(Self(NonZeroU16::new(n).unwrap())),
-            _ => Err(()),
-        }
-    }
-}
-
-impl fmt::Display for Paclen {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.0.get() == Self::MAX { f.write_str("0") } else { self.0.fmt(f) }
-    }
-}
-
-impl From<Paclen> for u32 {
-    fn from(paclen: Paclen) -> Self {
-        u32::from(paclen.0.get())
-    }
-}
 
 /// Actions produced by a TNC's front end.
 #[derive(Debug, Clone, PartialEq, Eq)]

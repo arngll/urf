@@ -5,7 +5,7 @@
 //! Generates position beacon strings and status beacon strings
 //! in standard APRS format.
 
-use crate::config::AprsBeacon;
+use crate::config::{AprsBeacon, SmartBeaconConfig};
 use crate::parse::position::encode_uncompressed;
 use urf::types::aprs::CourseSpeed;
 use urf::types::geo::Position;
@@ -49,42 +49,6 @@ pub fn format_tnc2_line(source: &str, dst: &str, path: &[String], info: &str) ->
     line.push(':');
     line.push_str(info);
     line
-}
-
-/// Smart beaconing configuration.
-///
-/// Adjusts beacon rate based on speed and heading changes, as described
-/// in the HamHUD smart beaconing spec.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SmartBeaconConfig {
-    /// Beacon rate when speed >= fast_speed (seconds).
-    pub fast_rate: u32,
-    /// Speed threshold for fast_rate (knots).
-    pub fast_speed: f64,
-    /// Beacon rate when speed <= slow_speed (seconds).
-    pub slow_rate: u32,
-    /// Speed threshold for slow_rate (knots).
-    pub slow_speed: f64,
-    /// Minimum heading change to trigger an immediate beacon (degrees).
-    pub turn_min: f64,
-    /// Turn slope factor: turn_threshold = turn_min + turn_slope / speed.
-    pub turn_slope: f64,
-    /// Minimum time between turn-triggered beacons (seconds).
-    pub turn_time: u32,
-}
-
-impl Default for SmartBeaconConfig {
-    fn default() -> Self {
-        Self {
-            fast_rate: 60,
-            fast_speed: 60.0,
-            slow_rate: 1800,
-            slow_speed: 2.0,
-            turn_min: 20.0,
-            turn_slope: 240.0,
-            turn_time: 15,
-        }
-    }
 }
 
 /// Calculate the smart beacon interval based on current speed and heading.
