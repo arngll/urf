@@ -174,6 +174,16 @@ port threads; packetd's and timberwolf's config readers, whose
 messages and duration grammars are their operators'; the two X.25
 FCS, one of them in the modem.
 
+## Next: what the factoring left out of place (urf-knn)
+
+The merge that gathered the interfaces under `proto/` (2026-10-05)
+and the steps above left pieces behind.  Each is a step here:
+
+10. **Delete `packetd/_proto/modem.proto`**, a stale copy of
+    `proto/modem`'s that nothing built (urf-a87).
+
+Step 10 is done (2026-10-13).
+
 ## Where things went
 
 | Was (sessiond, before) | Is |
