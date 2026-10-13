@@ -33,3 +33,9 @@
 
 # Claude Code's scratch worktrees
 .claude/worktrees/
+
+/*/.agents/
+/*/.beads/
+/*/.claude/
+/*/.codex/
+/*/.cursor/
