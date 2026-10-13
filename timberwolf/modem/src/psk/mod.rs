@@ -615,6 +615,25 @@ mod tests {
     }
 
     #[test]
+    fn the_preamble_retunes_the_carrier_loop_beyond_the_frequency_it_pulls_in() {
+        let detuned = |mode, offset_hz: f32| {
+            OqpskDemodBuilder::new(1600.0, 48000.0)
+                .mode(mode)
+                .build()
+                .is_detuned(2.0 * std::f32::consts::PI * offset_hz / 48000.0)
+        };
+        assert_eq!(
+            [Mode::Bpsk, Mode::Qpsk, Mode::Oqpsk]
+                .map(|mode| [18.2, 18.4, 6.6, 6.7].map(|offset_hz| detuned(mode, offset_hz))),
+            [
+                [false, true, false, false],
+                [false, true, false, false],
+                [true, true, false, true]
+            ]
+        );
+    }
+
+    #[test]
     fn the_carrier_detectors_gain_under_oqpsk_is_the_raised_cosine_half_a_symbol_off() {
         assert_eq!(
             [
@@ -1200,6 +1219,33 @@ mod acquisition {
     }
 
     #[test]
+    fn a_burst_6_5_hz_off_carrier_locks_within_the_preamble() {
+        assert_eq!(
+            [Detector::DecisionDirected, Detector::Gardner].map(|detector| (
+                unlocked(detector, -6.5),
+                unlocked(detector, 6.5),
+                oqpsk_hdlc_unlocked(detector, -6.5),
+                oqpsk_hdlc_unlocked(detector, 6.5)
+            )),
+            [
+                (Vec::new(), Vec::new(), Vec::new(), Vec::new()),
+                (Vec::new(), Vec::new(), Vec::new(), Vec::new())
+            ]
+        );
+    }
+
+    #[test]
+    fn an_o_qpsk_hdlc_burst_10_hz_off_carrier_locks_within_the_preamble() {
+        assert_eq!(
+            [Detector::DecisionDirected, Detector::Gardner].map(|detector| (
+                oqpsk_hdlc_unlocked(detector, -10.0),
+                oqpsk_hdlc_unlocked(detector, 10.0)
+            )),
+            [(Vec::new(), Vec::new()), (Vec::new(), Vec::new())]
+        );
+    }
+
+    #[test]
     fn gardner_times_a_burst_on_carrier_from_every_phase_and_start_sample() {
         assert_eq!(unlocked(Detector::Gardner, 0.0), Vec::new());
     }
@@ -1241,6 +1287,30 @@ mod acquisition {
 
     fn oqpsk_unlocked(detector: Detector, offset_hz: f32) -> Vec<(u8, Vec<usize>)> {
         let bits = il2p_bits();
+        let sent = symbols(&bits);
+        let pairings = [repaired(&sent), sent];
+        (0..90)
+            .step_by(15)
+            .map(|phase| {
+                let delays = (0..30)
+                    .filter(|&delay| {
+                        let recovered =
+                            recover(detector, OQPSK, &bits, offset_hz, f32::from(phase), delay);
+                        pairings.iter().all(|pairing| {
+                            (0..4).all(|turns| {
+                                locked(&recovered, &turned(pairing, turns), LOCK).is_err()
+                            })
+                        })
+                    })
+                    .collect();
+                (phase, delays)
+            })
+            .filter(|(_, delays): &(u8, Vec<usize>)| !delays.is_empty())
+            .collect()
+    }
+
+    fn oqpsk_hdlc_unlocked(detector: Detector, offset_hz: f32) -> Vec<(u8, Vec<usize>)> {
+        let bits = bits();
         let sent = symbols(&bits);
         let pairings = [repaired(&sent), sent];
         (0..90)
@@ -1308,12 +1378,12 @@ mod acquisition {
                 }
             })
             .collect();
-        let symbols = OqpskDemodBuilder::new(symbol_rate, 48000.0)
+        let mut demod = OqpskDemodBuilder::new(symbol_rate, 48000.0)
             .mode(mode)
             .costas_bw(0.0)
-            .build()
-            .process(&received)
-            .to_vec();
+            .build();
+        demod.retunes = false;
+        let symbols = demod.process(&received).to_vec();
         let measured = &symbols[preamble + 80..symbols.len() - 200];
         let error: f32 = measured
             .iter()

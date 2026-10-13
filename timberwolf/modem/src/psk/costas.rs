@@ -178,6 +178,20 @@ mod tests {
     }
 
     #[test]
+    fn the_loop_pulls_in_the_frequency_gardners_pull_in_time_gives_whatever_the_detectors_gain() {
+        for (bandwidth, expected) in [(0.04, 0.071_925_46), (0.02, 0.026_158_35)] {
+            for gain in [1.0, 0.627] {
+                let pulled_in =
+                    CostasLoop::new(Constellation::Qpsk, bandwidth, gain).pull_in_within(8.0);
+                assert!(
+                    (pulled_in - expected).abs() < 1e-6,
+                    "{bandwidth} at a gain of {gain}: {pulled_in}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn tracks_frequency_offset() {
         let mut costas = CostasLoop::new(Constellation::Qpsk, 0.04, 1.0);
 
