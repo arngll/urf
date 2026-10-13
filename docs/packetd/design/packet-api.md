@@ -1708,7 +1708,6 @@ message PortsRequest {}
 
 message Port {
   string name = 1;                // T8
-  string description = 2;         // 12.3
 }
 
 message PortsReply {
@@ -2723,20 +2722,9 @@ the meantime.
 | Closing a listener | Never drops a live connection (A6, from urf-e5u.2). |
 | session-interface.md | Retired when the migration is done (step 18). |
 | Terminology | "The implementation" is any server of `packet.v1`; "packetd" is ours (6). |
+| Station identity | Approved as proposed: `Listen`, `Bind` and a declarative, station-owned `Configure`; dispatch S1 to S4; PID dispatch and shared links (6.11). |
+| Port description | `modem` and `channel` leave the published API; a port is its name alone.  Showing them is for urf's own programs, outside this API. |
 
-### 12.2 For review
+### 12.2 Still open
 
-1. **Station identity (6.11), proposed from the survey in 4.5.**
-   These are new in this revision, for the owner's review:
-   - `Configure` as a declarative, station-owned identity;
-   - dispatch S1 to S4, with calls that are not ours ignored rather
-     than refused;
-   - text on layer 3 links offered to the node's listener (I5);
-   - shared links that end when nothing uses them (I7).
-
-### 12.3 Still open
-
-1. **Port description.**  `modem` and `channel` are timberwolf's
-   terms.  Should they become the free-text `Port.description`, or
-   should the published API drop them, with urf reading them from
-   its own configuration?
+Nothing.  Every question raised in review is decided above.
