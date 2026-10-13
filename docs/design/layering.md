@@ -196,7 +196,12 @@ and the steps above left pieces behind.  Each is a step here:
     `aprsd::types::Position` and `aprsd::config::{Position, Symbol}`,
     left by step 2; aprsd imports them from urf.
 
-Steps 10 to 12 are done (2026-10-13).
+13. **packetd's wrappers over urf go** (urf-knn.9): `packetd::dial`,
+    `packetd::listen` and `packetd::wire_station`; packetd calls
+    `urf::dial`, `urf::listen` and `packet_api::Station::from`, and the
+    conversion's tests are urf's.
+
+Steps 10 to 13 are done (2026-10-13).
 
 ## Where things went
 

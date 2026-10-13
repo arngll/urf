@@ -12,7 +12,7 @@ use packet_api::packet_client::PacketClient;
 use protocol::ax25::{CommandResponse, ControlField, Frame, Modulus, UnnumberedKind};
 use tokio_stream::StreamExt;
 
-pub use packetd::dial;
+pub use urf::dial;
 
 pub use testkit::packetd::{Address, Ether, Station, Ukza};
 pub use testkit::{
@@ -83,7 +83,7 @@ pub fn bins() -> testkit::packetd::Bins {
 
 /// The station `call` names, as the session interface carries it.
 pub fn station(call: &str) -> packet_api::Station {
-    packetd::wire_station(protocol::station::Id::try_from(call).unwrap())
+    packet_api::Station::from(protocol::station::Id::try_from(call).unwrap())
 }
 
 /// A listener the node at `sessions` has taken, its first circuit

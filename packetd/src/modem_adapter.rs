@@ -205,7 +205,7 @@ async fn dial(
             Ok(modem_api::modem_client::ModemClient::connect(endpoint).await?)
         }
         crate::config::ModemAddress::Unix(path) => {
-            let channel = packetd::dial::unix(path.clone()).await?;
+            let channel = urf::dial::unix(path.clone()).await?;
             Ok(modem_api::modem_client::ModemClient::new(channel))
         }
     }

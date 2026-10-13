@@ -75,12 +75,12 @@ pub fn carrier_event(channel: &str, up: bool) -> modem::DcdEvent {
 
 pub async fn serve<M: modem::modem_server::Modem>(
     name: &str,
-    listen: &packetd::listen::Listen,
+    listen: &urf::listen::Listen,
     modem: modem::modem_server::ModemServer<M>,
 ) -> anyhow::Result<()> {
-    let bound = packetd::listen::bind(listen).await?;
+    let bound = urf::listen::bind(listen).await?;
     tracing::info!("{name} is listening on {}", bound.at()?);
-    packetd::listen::serve(
+    urf::listen::serve(
         bound.incoming(),
         tonic::transport::Server::builder().add_service(modem),
     )

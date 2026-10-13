@@ -16,15 +16,4 @@
     clippy::needless_pass_by_value
 )]
 
-pub mod dial;
 pub mod fault;
-pub mod listen;
-
-/// A station as the session interface has it: the callsign as
-/// text and the SSID as a number.
-pub fn wire_station(id: protocol::station::Id) -> packet_api::Station {
-    packet_api::Station::from(id)
-}
-
-#[cfg(test)]
-mod tests;

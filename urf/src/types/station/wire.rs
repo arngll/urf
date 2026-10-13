@@ -52,4 +52,44 @@ mod tests {
         let station = packet_api::Station::from(Id::parse("vk2dot-5").unwrap());
         assert_eq!(station, packet_api::Station { callsign: "VK2DOT".to_owned(), ssid: 5 });
     }
+
+    fn id(text: &str) -> Id {
+        Id::parse(text).unwrap()
+    }
+
+    /// NJ7P-7 is the callsign NJ7P and the SSID 7.
+    #[test]
+    fn a_station_crosses_as_its_callsign_and_ssid() {
+        assert_eq!(
+            packet_api::Station::from(id("NJ7P-7")),
+            packet_api::Station { callsign: "NJ7P".into(), ssid: 7 }
+        );
+    }
+
+    /// A station with no SSID has the SSID 0.
+    #[test]
+    fn ssid_zero_crosses_as_zero() {
+        assert_eq!(
+            packet_api::Station::from(id("NJ7P")),
+            packet_api::Station { callsign: "NJ7P".into(), ssid: 0 }
+        );
+    }
+
+    /// The highest SSID, 15, is 15.
+    #[test]
+    fn ssid_fifteen_crosses_as_fifteen() {
+        assert_eq!(
+            packet_api::Station::from(id("W1AW-15")),
+            packet_api::Station { callsign: "W1AW".into(), ssid: 15 }
+        );
+    }
+
+    /// A one-character callsign is sent without its padding.
+    #[test]
+    fn a_one_character_callsign_crosses_without_padding() {
+        assert_eq!(
+            packet_api::Station::from(id("K-1")),
+            packet_api::Station { callsign: "K".into(), ssid: 1 }
+        );
+    }
 }

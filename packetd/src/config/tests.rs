@@ -469,7 +469,7 @@ fn an_address_names_its_kind() {
     let cfg = addressed("address tcp \"::1\" 60052", MODEM_URL);
     assert_eq!(
         cfg.sessions,
-        packetd::listen::Listen::Tcp("[::1]:60052".parse().unwrap())
+        urf::listen::Listen::Tcp("[::1]:60052".parse().unwrap())
     );
     assert_eq!(
         cfg.modems["tw"].address,
@@ -481,7 +481,7 @@ fn an_address_names_its_kind() {
     );
     assert_eq!(
         cfg.sessions,
-        packetd::listen::Listen::Unix("/run/ukza/sessions.sock".into())
+        urf::listen::Listen::Unix("/run/ukza/sessions.sock".into())
     );
     assert_eq!(
         cfg.modems["tw"].address,

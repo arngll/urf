@@ -12,16 +12,14 @@ use std::time::Duration;
 
 /// Serve `service` on a free port, and say where.
 async fn served(service: Service) -> String {
-    let bound = packetd::listen::bind(&packetd::listen::Listen::Tcp(
-        "127.0.0.1:0".parse().unwrap(),
-    ))
-    .await
-    .unwrap();
+    let bound = urf::listen::bind(&urf::listen::Listen::Tcp("127.0.0.1:0".parse().unwrap()))
+        .await
+        .unwrap();
     let address = format!("http://{}", bound.at().unwrap());
     let server = server(service.clone());
-    tokio::spawn(async move {
-        packetd::listen::serve(service.incoming(bound.incoming()), server).await
-    });
+    tokio::spawn(
+        async move { urf::listen::serve(service.incoming(bound.incoming()), server).await },
+    );
     address
 }
 
@@ -89,14 +87,14 @@ fn a_netrom_circuit_not_placed_says_why() {
 #[test]
 fn a_station_crosses_the_wire_by_its_parts() {
     assert_eq!(
-        wire_station(id("NJ7P-15")),
+        packet_api::Station::from(id("NJ7P-15")),
         packet_api::Station {
             callsign: "NJ7P".into(),
             ssid: 15
         }
     );
     assert_eq!(
-        wire_station(id("NJ7P")),
+        packet_api::Station::from(id("NJ7P")),
         packet_api::Station {
             callsign: "NJ7P".into(),
             ssid: 0
@@ -416,7 +414,7 @@ fn netrom_listen(call: &str, advertise: Vec<packet_api::Advertisement>) -> Liste
     ListenRequest {
         listen: Some(packet_api::listen_request::Listen::Netrom(
             packet_api::NetromListen {
-                station: Some(wire_station(id(call))),
+                station: Some(packet_api::Station::from(id(call))),
                 advertise,
             },
         )),
@@ -561,8 +559,8 @@ async fn dialing(
 
 fn netrom_endpoint(dst: &str, user: &str) -> packet_api::endpoint::Endpoint {
     packet_api::endpoint::Endpoint::Netrom(packet_api::NetromEndpoint {
-        dst: Some(wire_station(id(dst))),
-        user: Some(wire_station(id(user))),
+        dst: Some(packet_api::Station::from(id(dst))),
+        user: Some(packet_api::Station::from(id(user))),
     })
 }
 
@@ -1528,8 +1526,8 @@ async fn connect_ax25(
                 packet_api::Endpoint {
                     endpoint: Some(packet_api::endpoint::Endpoint::Ax25(
                         packet_api::Ax25Endpoint {
-                            dst: Some(wire_station(id(dst))),
-                            src: Some(wire_station(id(src))),
+                            dst: Some(packet_api::Station::from(id(dst))),
+                            src: Some(packet_api::Station::from(id(src))),
                             via: vec![],
                             port,
                             paclen: None,
@@ -1706,8 +1704,8 @@ async fn a_placed_call_has_its_i_frames_cut_to_the_paclen_its_endpoint_names() {
     let (to_engine, mut circuit) = dialing(
         &mut client,
         packet_api::endpoint::Endpoint::Ax25(packet_api::Ax25Endpoint {
-            dst: Some(wire_station(id("N7LEM"))),
-            src: Some(wire_station(id("NJ7P"))),
+            dst: Some(packet_api::Station::from(id("N7LEM"))),
+            src: Some(packet_api::Station::from(id("NJ7P"))),
             via: vec![],
             port: Some("vhf".to_owned()),
             paclen: Some(3),
@@ -2014,8 +2012,8 @@ async fn a_call_on_a_port_this_engine_does_not_offer_is_refused() {
     let (_to_engine, mut circuit) = dialing(
         &mut client,
         packet_api::endpoint::Endpoint::Ax25(packet_api::Ax25Endpoint {
-            dst: Some(wire_station(id("W1AW"))),
-            src: Some(wire_station(id("NJ7P"))),
+            dst: Some(packet_api::Station::from(id("W1AW"))),
+            src: Some(packet_api::Station::from(id("NJ7P"))),
             via: vec![],
             port: Some(String::new()),
             paclen: None,
@@ -2120,10 +2118,10 @@ fn serving_the_session_interface_says_the_address_it_bound() {
     std::thread::spawn(move || switch::run_management(&mgmt_rx, mgmt));
     let (_reporter, health) = tonic_health::server::health_reporter();
 
-    let asked = packetd::listen::Listen::Tcp("127.0.0.1:0".parse().unwrap());
+    let asked = urf::listen::Listen::Tcp("127.0.0.1:0".parse().unwrap());
     let bound = serve(runtime.handle(), &asked, switch, None, None, health).unwrap();
 
-    let packetd::listen::Listen::Tcp(address) = bound else {
+    let urf::listen::Listen::Tcp(address) = bound else {
         panic!("a TCP listen binds a TCP address, not {bound}");
     };
     assert_eq!(address.ip(), std::net::Ipv4Addr::LOCALHOST);
@@ -2323,7 +2321,7 @@ async fn netrom_taken(
     assert_eq!(e.local, Some(wire_address(Address::Station(id("N7LEM")))));
     assert_eq!(
         e.user,
-        Some(wire_station(id("VK2DOT-5"))),
+        Some(packet_api::Station::from(id("VK2DOT-5"))),
         "the operator behind the circuit, from the connect request"
     );
     (to_a, taken)
@@ -2331,10 +2329,13 @@ async fn netrom_taken(
 
 async fn learns_nodea(on_b: &mut PacketClient<tonic::transport::Channel>) {
     let learned = learned(on_b, "N7LEM", |d| {
-        d.station == Some(wire_station(id("N7LEM")))
+        d.station == Some(packet_api::Station::from(id("N7LEM")))
     })
     .await;
-    assert_eq!(learned.neighbor, Some(wire_station(id("N7LEM"))));
+    assert_eq!(
+        learned.neighbor,
+        Some(packet_api::Station::from(id("N7LEM")))
+    );
     assert_eq!(learned.port, "vhf");
     assert_eq!(learned.alias.map(|a| a.alias), Some("NODEA".into()));
     // (200 * 255 + 128) / 256 = 199: A's own entry for N7LEM is
@@ -2451,7 +2452,7 @@ async fn two_nodes_configured_as_each_others_inp3_neighbor_measure_their_interli
         let to_b: Vec<u32> = routes
             .destinations
             .iter()
-            .filter(|d| d.station == Some(wire_station(id("VK2DOT"))))
+            .filter(|d| d.station == Some(packet_api::Station::from(id("VK2DOT"))))
             .map(|d| d.quality)
             .collect();
         if to_b.contains(&253) {
@@ -2499,7 +2500,7 @@ async fn two_inp3_neighbors_come_up_when_the_first_sabme_is_lost() {
             routes
                 .destinations
                 .iter()
-                .any(|d| d.station == Some(wire_station(id(who))) && d.quality == 253)
+                .any(|d| d.station == Some(packet_api::Station::from(id(who))) && d.quality == 253)
         };
         if measured(&a_sees, "VK2DOT") && measured(&b_sees, "N7LEM") {
             break;
@@ -2527,7 +2528,7 @@ async fn a_netrom_call_to_an_alias_reaches_the_application_advertised_under_it()
     )
     .await;
     learned(&mut on_b, "LEMCHT", |d| {
-        d.station == Some(wire_station(id("N7LEM-2")))
+        d.station == Some(packet_api::Station::from(id("N7LEM-2")))
             && d.alias.as_ref().map(|a| a.alias.as_str()) == Some("LEMCHT")
     })
     .await;
@@ -2547,8 +2548,8 @@ fn rose_endpoint(dst: &str, user: &str, called: Option<&str>) -> packet_api::end
         dst: Some(packet_api::X121 {
             address: dst.into(),
         }),
-        user: Some(wire_station(id(user))),
-        called: called.map(|call| wire_station(id(call))),
+        user: Some(packet_api::Station::from(id(user))),
+        called: called.map(|call| packet_api::Station::from(id(call))),
     })
 }
 
@@ -2591,7 +2592,7 @@ async fn rose_taken(
     assert_eq!(e.local, Some(x121("2080000001")));
     assert_eq!(
         e.user,
-        Some(wire_station(id("VK2DOT-5"))),
+        Some(packet_api::Station::from(id("VK2DOT-5"))),
         "the calling operator, from the facilities"
     );
     (to_a, taken)
@@ -2718,9 +2719,12 @@ async fn refused_send(
 
 fn ax25_datagram(src: &str, dst: &str, via: &[&str], pid: Option<u32>) -> packet_api::Ax25Datagram {
     packet_api::Ax25Datagram {
-        src: Some(wire_station(id(src))),
-        dst: Some(wire_station(id(dst))),
-        via: via.iter().map(|call| wire_station(id(call))).collect(),
+        src: Some(packet_api::Station::from(id(src))),
+        dst: Some(packet_api::Station::from(id(dst))),
+        via: via
+            .iter()
+            .map(|call| packet_api::Station::from(id(call)))
+            .collect(),
         pid,
     }
 }
@@ -2839,9 +2843,9 @@ async fn a_ui_frame_heard_reaches_a_subscriber_whoever_it_is_for() {
         message.addressing,
         Some(packet_api::message::Addressing::Ax25(
             packet_api::Ax25Datagram {
-                src: Some(wire_station(id("N7LEM"))),
-                dst: Some(wire_station(id("APRS"))),
-                via: vec![wire_station(id("WIDE1-1"))],
+                src: Some(packet_api::Station::from(id("N7LEM"))),
+                dst: Some(packet_api::Station::from(id("APRS"))),
+                via: vec![packet_api::Station::from(id("WIDE1-1"))],
                 pid: Some(0xF0),
             }
         ))
@@ -2858,8 +2862,8 @@ async fn a_ui_frame_heard_reaches_a_subscriber_whoever_it_is_for() {
         message.addressing,
         Some(packet_api::message::Addressing::Ax25(
             packet_api::Ax25Datagram {
-                src: Some(wire_station(id("N7LEM"))),
-                dst: Some(wire_station(id("NODES"))),
+                src: Some(packet_api::Station::from(id("N7LEM"))),
+                dst: Some(packet_api::Station::from(id("NODES"))),
                 via: vec![],
                 pid: Some(0xCF),
             }
@@ -3531,9 +3535,9 @@ async fn a_watcher_sees_frames_received_and_transmitted_and_stations_heard() {
         f,
         packet_api::MonitoredFrame {
             port: "vhf".to_owned(),
-            src: Some(wire_station(id("N7LEM"))),
-            dst: Some(wire_station(id("APRS"))),
-            via: vec![wire_station(id("WIDE1-1"))],
+            src: Some(packet_api::Station::from(id("N7LEM"))),
+            dst: Some(packet_api::Station::from(id("APRS"))),
+            via: vec![packet_api::Station::from(id("WIDE1-1"))],
             frame: raw.to_vec(),
             at_unix_ms: f.at_unix_ms,
             transmitted: false,
@@ -3542,7 +3546,7 @@ async fn a_watcher_sees_frames_received_and_transmitted_and_stations_heard() {
         }
     );
     let h = heard_station(&mut watching).await;
-    assert_eq!(h.station, Some(wire_station(id("N7LEM"))));
+    assert_eq!(h.station, Some(packet_api::Station::from(id("N7LEM"))));
     assert_eq!(h.port, "vhf");
     assert!(h.digipeated, "it reached us through WIDE1-1");
 
@@ -3551,8 +3555,8 @@ async fn a_watcher_sees_frames_received_and_transmitted_and_stations_heard() {
     client.send_msg(cq).await.unwrap();
     let f = monitored_frame(&mut watching, "the transmitted frame should be reported").await;
     assert!(f.transmitted);
-    assert_eq!(f.src, Some(wire_station(id("NJ7P"))));
-    assert_eq!(f.dst, Some(wire_station(id("CQ"))));
+    assert_eq!(f.src, Some(packet_api::Station::from(id("NJ7P"))));
+    assert_eq!(f.dst, Some(packet_api::Station::from(id("CQ"))));
     assert_eq!(
         f.frame,
         protocol::ax25::Frame::ui(id("CQ"), id("NJ7P"), &[], Pid::NoLayer3, b"hello").encode()
@@ -3635,7 +3639,7 @@ async fn a_watcher_filtered_to_a_station_sees_only_that_stations_frames() {
             frames: true,
             ports: vec![],
             protocols: vec![],
-            stations: vec![wire_station(id("W1AW"))],
+            stations: vec![packet_api::Station::from(id("W1AW"))],
         },
     )
     .await;
@@ -3888,7 +3892,7 @@ async fn the_ports_the_engine_offers_are_reported() {
         [
             packet_api::Port {
                 name: "vhf".into(),
-                station: Some(wire_station(id("NJ7P"))),
+                station: Some(packet_api::Station::from(id("NJ7P"))),
                 modem: "tw".into(),
                 channel: "2m".into(),
             },
@@ -3897,7 +3901,7 @@ async fn the_ports_the_engine_offers_are_reported() {
             // no channel: nothing is transmitted on it.
             packet_api::Port {
                 name: "LOCAL".into(),
-                station: Some(wire_station(id("NJ7P"))),
+                station: Some(packet_api::Station::from(id("NJ7P"))),
                 modem: String::new(),
                 channel: String::new(),
             }

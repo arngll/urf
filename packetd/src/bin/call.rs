@@ -36,7 +36,7 @@ use packet_api::{
     Ax25Endpoint, Endpoint, Inp3Endpoint, NetromEndpoint, Outbound, RoseEndpoint, Station,
     endpoint, from_engine, outbound,
 };
-use packetd::dial;
+use urf::dial;
 
 /// What the call is placed over, or the datagram sent by.
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -131,7 +131,7 @@ struct Args {
 /// A station as the operator typed it, checked before it goes on
 /// the wire.
 fn station(text: &str) -> Result<Station, protocol::station::ParseError> {
-    Ok(packetd::wire_station(protocol::station::Id::try_from(
+    Ok(packet_api::Station::from(protocol::station::Id::try_from(
         text,
     )?))
 }

@@ -61,7 +61,7 @@ pub use modem_api as modem;
 
 use listen::{Connection, Listen, connection_of};
 use packetd::fault::Impairments;
-use packetd::listen;
+use urf::listen;
 #[path = "../modems.rs"]
 mod modems;
 use modems::{CHANNEL_DEPTH, accepted, carrier_event, every_channel, named, refused};

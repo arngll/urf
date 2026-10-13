@@ -57,8 +57,7 @@ use bytes::Bytes;
 use tokio_stream::{Stream, StreamExt};
 use tonic::transport::server::Connected;
 
-use packetd::listen::{Connection, connection_of};
-use packetd::wire_station;
+use urf::listen::{Connection, connection_of};
 
 /// How far ahead of the link a client may write on one circuit, in
 /// bytes.
@@ -427,7 +426,9 @@ fn station_of(s: &packet_api::Station, field: &str) -> Result<station::Id, Statu
 fn wire_address(address: Address) -> packet_api::Address {
     packet_api::Address {
         address: match address {
-            Address::Station(id) => Some(packet_api::address::Address::Station(wire_station(id))),
+            Address::Station(id) => Some(packet_api::address::Address::Station(
+                packet_api::Station::from(id),
+            )),
             Address::X121(x) => Some(packet_api::address::Address::X121(packet_api::X121 {
                 address: x.digits(),
             })),
@@ -465,9 +466,9 @@ fn wire_message(switch: &switch::Handle, d: crate::datagram::Datagram) -> Messag
     let addressing = match d.addressing {
         crate::datagram::Addressing::Ax25 { src, dst, via, pid } => {
             packet_api::message::Addressing::Ax25(packet_api::Ax25Datagram {
-                src: Some(wire_station(src)),
-                dst: Some(wire_station(dst)),
-                via: via.iter().copied().map(wire_station).collect(),
+                src: Some(packet_api::Station::from(src)),
+                dst: Some(packet_api::Station::from(dst)),
+                via: via.iter().copied().map(packet_api::Station::from).collect(),
                 pid: Some(u32::from(pid.to_byte())),
             })
         }
@@ -505,9 +506,14 @@ fn wire_event(switch: &switch::Handle, event: crate::monitor::Event) -> packet_a
         crate::monitor::Event::Frame(f) => {
             packet_api::event::Event::Frame(packet_api::MonitoredFrame {
                 port: wire_port(switch, f.port),
-                src: f.src.map(wire_station),
-                dst: f.dst.map(wire_station),
-                via: f.via.iter().copied().map(wire_station).collect(),
+                src: f.src.map(packet_api::Station::from),
+                dst: f.dst.map(packet_api::Station::from),
+                via: f
+                    .via
+                    .iter()
+                    .copied()
+                    .map(packet_api::Station::from)
+                    .collect(),
                 frame: f.raw.to_vec(),
                 at_unix_ms: f.at_unix_ms,
                 transmitted: f.transmitted,
@@ -516,7 +522,7 @@ fn wire_event(switch: &switch::Handle, event: crate::monitor::Event) -> packet_a
             })
         }
         crate::monitor::Event::Heard(h) => packet_api::event::Event::Heard(packet_api::Heard {
-            station: Some(wire_station(h.station)),
+            station: Some(packet_api::Station::from(h.station)),
             port: wire_port(switch, h.port),
             at_unix_ms: h.at_unix_ms,
             digipeated: h.digipeated,
@@ -1221,7 +1227,7 @@ impl Packet for Service {
         let mut requests = request.into_inner();
 
         // The first message names the listener to take a call from.
-        let take = packetd::listen::take(&mut requests).await?;
+        let take = urf::listen::take(&mut requests).await?;
 
         let asked = asked_of(take.paclen, take.report_outstanding)?;
         let Some((calls, kind)) = self.calls(connection, take.listener) else {
@@ -1249,7 +1255,7 @@ impl Packet for Service {
             }
             over = requests.next() => {
                 debug!(listener = take.listener, "accept given up before a call came");
-                return Err(packetd::listen::given_up(over));
+                return Err(urf::listen::given_up(over));
             }
         };
 
@@ -1308,7 +1314,7 @@ impl Packet for Service {
                 .into_iter()
                 .map(|p| Port {
                     name: p.name.to_string(),
-                    station: Some(wire_station(p.station)),
+                    station: Some(packet_api::Station::from(p.station)),
                     modem: p.modem.to_string(),
                     channel: p.channel.to_string(),
                 })
@@ -1348,7 +1354,7 @@ impl Packet for Service {
                 port: live.ends.port.map(|p| wire_port(&self.switch, p)),
                 opened_unix_ms: live.opened_unix_ms,
                 inbound: live.inbound,
-                user: live.ends.user.map(wire_station),
+                user: live.ends.user.map(packet_api::Station::from),
             })
             .collect();
         Ok(Response::new(StatusReply {
@@ -1504,11 +1510,11 @@ impl Packet for Service {
                         }
                     };
                     packet_api::Destination {
-                        station: Some(wire_station(d.station)),
+                        station: Some(packet_api::Station::from(d.station)),
                         alias: Some(packet_api::Alias {
                             alias: d.alias.to_string(),
                         }),
-                        neighbor: Some(wire_station(d.neighbor)),
+                        neighbor: Some(packet_api::Station::from(d.neighbor)),
                         quality: u32::from(d.quality.get()),
                         obsolescence: u32::from(obsolescence),
                         port: wire_port(&self.switch, d.port),
@@ -1521,7 +1527,7 @@ impl Packet for Service {
                 .neighbors
                 .into_iter()
                 .map(|n| packet_api::Neighbor {
-                    station: Some(wire_station(n.station)),
+                    station: Some(packet_api::Station::from(n.station)),
                     port: wire_port(&self.switch, n.port),
                     quality: u32::from(n.quality.get()),
                     locked: n.locked,
@@ -1660,7 +1666,7 @@ impl Service {
                 // What they called, which is what the daemon resolves
                 // the service from.
                 local: Some(wire_address(local)),
-                user: user.map(wire_station),
+                user: user.map(packet_api::Station::from),
                 authenticated: false,
                 local_echo: false,
             })),
@@ -1881,23 +1887,23 @@ fn server(service: Service) -> tonic::transport::server::Router {
 /// caller who asked for port 0 learns the one the kernel gave.
 pub(crate) fn serve(
     runtime: &tokio::runtime::Handle,
-    listen: &packetd::listen::Listen,
+    listen: &urf::listen::Listen,
     switch: switch::Handle,
     router: Option<router::Handle>,
     rose: Option<rose::Handle>,
     health: tonic_health::pb::health_server::HealthServer<
         impl tonic_health::pb::health_server::Health,
     >,
-) -> std::io::Result<packetd::listen::Listen> {
+) -> std::io::Result<urf::listen::Listen> {
     let service = Service::new(switch, router, rose);
     let server = server(service.clone()).add_service(health);
-    let bound = runtime.block_on(packetd::listen::bind(listen))?;
+    let bound = runtime.block_on(urf::listen::bind(listen))?;
     let at = bound.at()?;
     let incoming = service.incoming(bound.incoming());
     let serving = at.to_string();
     runtime.spawn(async move {
         info!(at = %serving, "serving sessions");
-        if let Err(e) = packetd::listen::serve(incoming, server).await {
+        if let Err(e) = urf::listen::serve(incoming, server).await {
             warn!(error = %e, "session server stopped");
         }
     });
