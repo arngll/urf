@@ -19,7 +19,6 @@
 use std::sync::Arc;
 
 use anyhow::Context as _;
-use rand::thread_rng;
 use tokio_util::sync::CancellationToken;
 
 use ubbnode::http;
@@ -395,7 +394,7 @@ fn spawn_engines(
             my_id: *my_id,
             wp_enabled: sc.mail().is_some_and(|mail| mail.wp_enabled),
             wp_broadcast_to: sc.mail().map(|mail| mail.wp_broadcast_to.clone()).unwrap_or_default(),
-            rng: rand::SeedableRng::from_entropy(),
+            rng: rand::make_rng(),
         },
         cancel.child_token(),
     );
@@ -627,7 +626,7 @@ fn add_sysop(sc: &station::Config, operator: &urf::types::station::Callsign) -> 
     let path = urf::store::db_path(sc, "identity.db")?;
     let password = ask_password(&format!("password for {operator}: "))?;
     let store = identity::store::Handle::open(&path)?;
-    identity::add_sysop(&store, &mut thread_rng(), &sc.station.password_hash, operator, &password)?;
+    identity::add_sysop(&store, &mut rand::rng(), &sc.station.password_hash, operator, &password)?;
     eprintln!("{operator} holds the sysop role in {}", path.display());
     eprintln!("PASSWORD at the node prompt proves it.");
     Ok(())

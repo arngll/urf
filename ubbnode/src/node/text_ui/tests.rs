@@ -299,8 +299,7 @@ fn prove(challenge: &str, call: &str, password: &str) -> String {
     assert_eq!(words.next(), Some("SRP"), "the challenge names SRP: {challenge:?}");
     let salt = hex::decode(words.next().expect("a salt")).expect("hex");
     let b_pub = hex::decode(words.next().expect("a public ephemeral")).expect("hex");
-    let client =
-        srp::ClientSession::new(&mut rand::thread_rng(), call.as_bytes(), password.as_bytes());
+    let client = srp::ClientSession::new(&mut rand::rng(), call.as_bytes(), password.as_bytes());
     let a_pub = hex::encode(client.public_ephemeral());
     let (m1, _) = client.process_challenge(&salt, &b_pub).unwrap();
     format!("{a_pub} {}", hex::encode(m1))

@@ -50,7 +50,7 @@ fn webmail_station(
         .unwrap();
     assert_eq!(bulletin, message::Id(2));
 
-    let sessions = Arc::new(Mutex::new(SessionStore::new(StdRng::from_entropy())));
+    let sessions = Arc::new(Mutex::new(SessionStore::new(rand::make_rng::<StdRng>())));
     let proven = if sysop { Proven::Sysop } else { Proven::Callsign };
     let key = sessions.lock().unwrap().create(&who(caller), proven);
     let auth = ts.auth.clone();
@@ -107,7 +107,7 @@ async fn a_login_sets_a_session_cookie_that_is_secure_only_over_tls() {
             wp: ts.wp.clone(),
             auth: ts.auth.clone(),
             bbs: None,
-            sessions: Arc::new(Mutex::new(SessionStore::new(StdRng::from_entropy()))),
+            sessions: Arc::new(Mutex::new(SessionStore::new(rand::make_rng::<StdRng>()))),
             secure,
         });
         let request = axum::http::Request::builder()

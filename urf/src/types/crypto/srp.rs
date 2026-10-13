@@ -26,7 +26,7 @@
 //!   Both derive shared session key K
 //! ```
 
-use rand::{CryptoRng, RngCore};
+use rand::CryptoRng;
 use sha2::Sha256;
 
 /// Length of randomly generated salt (bytes).
@@ -40,7 +40,7 @@ fn group() -> &'static srp::types::SrpGroup {
     &srp::groups::G_2048
 }
 
-fn random(rng: &mut (impl CryptoRng + RngCore), len: usize) -> Vec<u8> {
+fn random(rng: &mut impl CryptoRng, len: usize) -> Vec<u8> {
     let mut bytes = vec![0u8; len];
     rng.fill_bytes(&mut bytes);
     bytes
@@ -69,15 +69,11 @@ pub struct Registration {
 /// ```
 /// use urf::types::crypto::srp;
 ///
-/// let reg = srp::register(&mut rand::thread_rng(), b"N7LEM", b"s3cret");
+/// let reg = srp::register(&mut rand::rng(), b"N7LEM", b"s3cret");
 /// assert_eq!(reg.salt.len(), 32);
 /// assert!(!reg.verifier.is_empty());
 /// ```
-pub fn register(
-    rng: &mut (impl CryptoRng + RngCore),
-    username: &[u8],
-    password: &[u8],
-) -> Registration {
+pub fn register(rng: &mut impl CryptoRng, username: &[u8], password: &[u8]) -> Registration {
     let salt = random(rng, SALT_LEN);
     let client = srp::client::SrpClient::<Sha256>::new(group());
     let verifier = client.compute_verifier(username, password, &salt);
@@ -108,7 +104,7 @@ pub enum AuthError {
 /// ```rust
 /// use urf::types::crypto::srp::{self, ServerSession, ClientSession};
 ///
-/// let mut rng = rand::thread_rng();
+/// let mut rng = rand::rng();
 ///
 /// // Registration (one-time)
 /// let reg = srp::register(&mut rng, b"N7LEM", b"s3cret");
@@ -146,7 +142,7 @@ pub struct ServerVerified {
 
 impl ServerSession {
     /// Create a new server session from stored registration data.
-    pub fn new(rng: &mut (impl CryptoRng + RngCore), verifier: &[u8]) -> Self {
+    pub fn new(rng: &mut impl CryptoRng, verifier: &[u8]) -> Self {
         let b = random(rng, EPHEMERAL_LEN);
         let server = srp::server::SrpServer::<Sha256>::new(group());
         let b_pub = server.compute_public_ephemeral(&b, verifier);
@@ -199,7 +195,7 @@ pub struct Proved {
 
 impl ClientSession {
     /// Create a new client session with the user's credentials.
-    pub fn new(rng: &mut (impl CryptoRng + RngCore), username: &[u8], password: &[u8]) -> Self {
+    pub fn new(rng: &mut impl CryptoRng, username: &[u8], password: &[u8]) -> Self {
         let a = random(rng, EPHEMERAL_LEN);
         let client = srp::client::SrpClient::<Sha256>::new(group());
         let a_pub = client.compute_public_ephemeral(&a);

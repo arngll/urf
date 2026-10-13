@@ -36,7 +36,7 @@ fn a_caller_reaches_an_operator_at_the_keyboard() {
     let identity = dir.join("identity.db");
     let kz2x = station::Callsign::new("KZ2X").unwrap();
     let credentials = urf::identity::Credentials::new(
-        &mut rand::thread_rng(),
+        &mut rand::rng(),
         &urf::identity::Params::new(8, 1, 1, None).unwrap(),
         &kz2x,
         "secret",

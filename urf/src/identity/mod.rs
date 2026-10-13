@@ -5,7 +5,7 @@
 pub mod local;
 pub mod store;
 
-use rand::{CryptoRng, RngCore};
+use rand::CryptoRng;
 
 use crate::types::station;
 
@@ -37,7 +37,7 @@ pub enum Role {
 
 pub fn add_sysop(
     store: &store::Handle,
-    rng: &mut (impl CryptoRng + RngCore),
+    rng: &mut impl CryptoRng,
     params: &Params,
     operator: &station::Callsign,
     password: &str,

@@ -35,7 +35,7 @@ license = "ISC"
 anstream = { version = "1", default-features = false }
 anyhow = "1"
 aprs-api = { path = "proto/aprs", package = "aprs" }
-argon2 = { version = "0.5", features = ["std"] }
+argon2 = { version = "0.6", features = ["rand_core"] }
 async-channel = "2"
 async-trait = "0.1"
 axum-extra = { version = "0.12.6", features = ["cookie"] }
@@ -84,7 +84,7 @@ percent-encoding = "2"
 prometheus-client = "0.24"
 proptest = "1.11.0"
 prost = "0.14"
-rand = "0.8"
+rand = "0.10"
 rcgen = "0.14"
 retrocompressor = "1.0.1"
 rusqlite = { version = "0.40", features = ["bundled"] }

@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use rand::Rng;
+use rand::RngExt;
 use rand::rngs::StdRng;
 
 use crate::session::Proven;
@@ -71,7 +71,7 @@ impl SessionStore {
 impl SessionStore {
     /// Generate a random 32-character hex session key.
     fn generate_session_key(&mut self) -> String {
-        let bytes: [u8; 16] = self.rng.r#gen();
+        let bytes: [u8; 16] = self.rng.random();
         hex::encode(bytes)
     }
 }

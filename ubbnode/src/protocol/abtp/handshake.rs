@@ -39,11 +39,7 @@ pub(crate) struct Proving {
 }
 
 impl Caller {
-    pub(crate) fn new(
-        rng: &mut (impl rand::CryptoRng + rand::RngCore),
-        id: &station::Id,
-        password: &str,
-    ) -> Self {
+    pub(crate) fn new(rng: &mut impl rand::CryptoRng, id: &station::Id, password: &str) -> Self {
         let session = ClientSession::new(rng, id.to_string().as_bytes(), password.as_bytes());
         Self { id: *id, session }
     }

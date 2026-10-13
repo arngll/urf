@@ -27,7 +27,7 @@ bead of the sweep; each bead lands as one commit.
 | Written twice | The same helper, parse or format in two or more modules. |
 | A crate does it | Hand-rolled code a dependency already provides (strum, num_enum, bitflags, jiff, winnow, thiserror, serde attributes, mail-parser, smtp-proto). |
 | Visibility | `pub` that nothing outside the crate uses. |
-| Clocks and randomness | `Timestamp::now`, `Instant::now` or `thread_rng` read inside logic a test would want to control. |
+| Clocks and randomness | `Timestamp::now`, `Instant::now` or `rand::rng` read inside logic a test would want to control. |
 | Docs that are not true | A `//!` or `///` that no longer describes the code under it, or sits on the wrong item. |
 | Inexact tests | `contains`, `starts_with`, `len()` or `is_empty()` where the exact value is fixed. |
 | Coverage | Files and functions no test reaches, read from `tools/coverage.sh`: each is a missing test or dead code, and the finding says which. |

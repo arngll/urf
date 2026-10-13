@@ -17,7 +17,6 @@ use axum::routing::get;
 use axum_extra::extract::CookieJar;
 use axum_extra::extract::cookie::{Cookie, SameSite};
 use maud::{Markup, PreEscaped};
-use rand::SeedableRng;
 use rand::rngs::StdRng;
 use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
@@ -126,7 +125,7 @@ pub(crate) fn router(http_state: crate::http::HttpState) -> Router {
         auth: http_state.auth,
         bbs: http_state.services.bbs(),
         secure: http_state.secure,
-        sessions: Arc::new(Mutex::new(SessionStore::new(StdRng::from_entropy()))),
+        sessions: Arc::new(Mutex::new(SessionStore::new(rand::make_rng::<StdRng>()))),
     })
 }
 

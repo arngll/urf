@@ -34,7 +34,7 @@ use std::sync::Arc;
 use tokio::time::Instant;
 
 use bytes::Bytes;
-use rand::{Rng, SeedableRng};
+use rand::RngExt;
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::chat::message::Topic;
@@ -364,7 +364,7 @@ async fn run_chat_task(
             backoff: Backoff::new(RETRY_BASE, RETRY_CAP),
             looped: Backoff::new(LOOPED_FIRST, LOOPED_AT_MOST),
             linked_at: None,
-            rng: rand::rngs::StdRng::from_entropy(),
+            rng: rand::make_rng(),
         };
         tokio::spawn(task.run());
     }
@@ -581,7 +581,7 @@ impl LinkTask {
 
     /// Sleep for backoff duration.
     async fn back_off(&mut self, delay: std::time::Duration) -> Option<Circuit> {
-        let delay = delay + self.rng.gen_range(std::time::Duration::ZERO..=delay / 2);
+        let delay = delay + self.rng.random_range(std::time::Duration::ZERO..=delay / 2);
         let deadline = Instant::now() + delay;
 
         tokio::select! {
@@ -1318,7 +1318,7 @@ mod tests {
             backoff: Backoff::new(RETRY_BASE, RETRY_CAP),
             looped: Backoff::new(LOOPED_FIRST, LOOPED_AT_MOST),
             linked_at: None,
-            rng: rand::rngs::StdRng::seed_from_u64(7),
+            rng: rand::SeedableRng::seed_from_u64(7),
         }
     }
 

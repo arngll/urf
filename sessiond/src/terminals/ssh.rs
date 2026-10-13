@@ -31,13 +31,9 @@ pub(super) enum HostKeyError {
     Io(#[from] std::io::Error),
 }
 
-/// A fresh Ed25519 key.  russh draws on rand_core 0.10, ahead of the
-/// rand the rest of the crate uses, so the seed comes from ours.
+/// A fresh Ed25519 key.
 pub(super) fn random_ed25519() -> russh::keys::PrivateKey {
-    use rand::RngCore as _;
-    let mut seed = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut seed);
-    russh::keys::ssh_key::private::Ed25519Keypair::from_seed(&seed).into()
+    russh::keys::ssh_key::private::Ed25519Keypair::random(&mut rand::rng()).into()
 }
 
 pub(super) fn host_key(path: &str) -> Result<russh::keys::PrivateKey, HostKeyError> {

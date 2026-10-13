@@ -186,12 +186,6 @@ pub fn add_sysop(data_dir: &Path, call: &str, password: &str) {
     std::fs::create_dir_all(data_dir).expect("the data directory");
     let store = urf::identity::store::Handle::open(&data_dir.join("identity.db"))
         .expect("open the identity database");
-    urf::identity::add_sysop(
-        &store,
-        &mut rand::thread_rng(),
-        &password_hash(),
-        &operator,
-        password,
-    )
-    .expect("write the row");
+    urf::identity::add_sysop(&store, &mut rand::rng(), &password_hash(), &operator, password)
+        .expect("write the row");
 }

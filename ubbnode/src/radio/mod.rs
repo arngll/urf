@@ -236,7 +236,7 @@ mod tests {
         buf: &mut BytesMut,
         password: &str,
     ) -> Result<Key, handshake::Error> {
-        let caller = Caller::new(&mut rand::thread_rng(), &id("N7LEM"), password);
+        let caller = Caller::new(&mut rand::rng(), &id("N7LEM"), password);
         send(far, caller.hello()).await;
         let (proof, caller) = caller.on_challenge(&next(far, decoder, buf).await)?;
         send(far, proof).await;

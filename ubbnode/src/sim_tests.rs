@@ -9,7 +9,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use jiff::Timestamp;
 use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -105,11 +105,11 @@ enum Fate {
 }
 
 fn fate(air: &Air, rng: &mut StdRng) -> Fate {
-    let delay = Duration::from_millis(rng.gen_range(20..=2_000));
+    let delay = Duration::from_millis(rng.random_range(20..=2_000));
     if !air.faulty() {
         return Fate::Heard(delay);
     }
-    match rng.gen_range(0..1000) {
+    match rng.random_range(0..1000) {
         0..30 => Fate::Reset,
         30..50 => Fate::Lost,
         50..80 => Fate::Failed,
@@ -305,7 +305,11 @@ impl Connector for Line {
         };
         let call = self.air.call();
         let refused = self.air.faulty()
-            && self.rng.lock().unwrap_or_else(std::sync::PoisonError::into_inner).gen_ratio(1, 8);
+            && self
+                .rng
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .random_ratio(1, 8);
         if refused {
             self.air.note(format!("{call} {} to {dst} refused", self.me));
             return Err(EngineError::Failed(format!("{dst} did not answer")));
@@ -537,16 +541,18 @@ struct Post {
 
 fn posts(seed: u64, n: u64, to: &str) -> Vec<Post> {
     let mut rng = draws(seed, POSTS, n);
-    let count = rng.gen_range(1..=4);
+    let count = rng.random_range(1..=4);
     let mut posts: Vec<Post> = (0..count)
         .map(|k| {
-            let length = rng.gen_range(1..=3_000);
+            let length = rng.random_range(1..=3_000);
             let body: String = (0..length)
-                .map(|i| if i % 64 == 63 { '\r' } else { char::from(rng.gen_range(b' '..=b'~')) })
+                .map(
+                    |i| if i % 64 == 63 { '\r' } else { char::from(rng.random_range(b' '..=b'~')) },
+                )
                 .collect();
             Post {
                 at: Duration::from_millis(
-                    rng.gen_range(0..=u64::try_from(POSTED_WITHIN.as_millis()).unwrap_or(0)),
+                    rng.random_range(0..=u64::try_from(POSTED_WITHIN.as_millis()).unwrap_or(0)),
                 ),
                 to: to.to_owned(),
                 subject: format!("Seed {seed} number {k}"),

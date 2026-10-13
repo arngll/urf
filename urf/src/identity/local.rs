@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rand::rngs::StdRng;
-use rand::{CryptoRng, Rng, RngCore, SeedableRng};
+use rand::{CryptoRng, RngExt, SeedableRng};
 use tokio::time::Instant;
 
 use super::{Challenge, Error, Flags, Params, Proven, Role, Token, Verified, store};
@@ -23,14 +23,13 @@ pub struct Argon2Hash(pub(crate) String);
 
 impl Argon2Hash {
     pub(crate) fn of(
-        rng: &mut (impl CryptoRng + RngCore),
+        rng: &mut impl CryptoRng,
         params: &Params,
         plain: &str,
     ) -> Result<Self, Error> {
-        use argon2::{Argon2, PasswordHasher, password_hash::SaltString};
-        let salt = SaltString::generate(rng);
+        use argon2::{Argon2, PasswordHasher};
         Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params.clone())
-            .hash_password(plain.as_bytes(), &salt)
+            .hash_password_with_rng(rng, plain.as_bytes())
             .map(|hash| Self(hash.to_string()))
             .map_err(Error::Hashing)
     }
@@ -40,14 +39,11 @@ impl Argon2Hash {
     }
 
     pub(crate) fn verifies(&self, plain: &str) -> bool {
-        use argon2::{Argon2, PasswordVerifier, password_hash::PasswordHash};
+        use argon2::{Argon2, PasswordVerifier};
         if plain.is_empty() {
             return false;
         }
-        match PasswordHash::new(&self.0) {
-            Ok(parsed) => Argon2::default().verify_password(plain.as_bytes(), &parsed).is_ok(),
-            Err(_) => false,
-        }
+        Argon2::default().verify_password(plain.as_bytes(), self.as_str()).is_ok()
     }
 }
 
@@ -58,7 +54,7 @@ pub struct Credentials {
 
 impl Credentials {
     pub fn new(
-        rng: &mut (impl CryptoRng + RngCore),
+        rng: &mut impl CryptoRng,
         params: &Params,
         operator: &station::Callsign,
         password: &str,
@@ -82,7 +78,7 @@ pub struct Local {
 
 impl Local {
     pub fn new(store: store::Handle) -> Self {
-        Self::with_rng(store, StdRng::from_entropy())
+        Self::with_rng(store, rand::make_rng::<StdRng>())
     }
 
     pub(crate) fn with_rng(store: store::Handle, rng: StdRng) -> Self {
@@ -144,7 +140,7 @@ impl Local {
         let password = password.to_string();
         let username = *operator;
         let params = params.clone();
-        let mut rng = StdRng::from_seed(self.rng().r#gen());
+        let mut rng = StdRng::from_seed(self.rng().random());
         let credentials = tokio::task::spawn_blocking(move || {
             Credentials::new(&mut rng, &params, &username, &password)
         })
@@ -158,7 +154,7 @@ impl Local {
         };
         let (session, token) = {
             let mut rng = self.rng();
-            (srp::ServerSession::new(&mut *rng, &registration.verifier), Token(rng.r#gen()))
+            (srp::ServerSession::new(&mut *rng, &registration.verifier), Token(rng.random()))
         };
         let b_pub = session.public_ephemeral().to_vec();
         self.pending().insert(token, (session, Instant::now()));
