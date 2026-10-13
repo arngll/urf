@@ -233,7 +233,12 @@ and the steps above left pieces behind.  Each is a step here:
     decoder can meet is a subfield of spaces, which is
     `station::DecodeError::EmptyCallsign`.
 
-Steps 10 to 20 are done (2026-10-13).
+21. **`urf::telemetry` builds the OTLP meter provider** (urf-knn.13):
+    `meter_provider` makes the exporter, reader and provider that
+    packetd and timberwolf each built, and their copies go.  Each
+    keeps its own instruments.
+
+Steps 10 to 21 are done (2026-10-13).
 
 ## Where things went
 

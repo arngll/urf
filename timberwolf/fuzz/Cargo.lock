@@ -2503,7 +2503,6 @@ dependencies = [
  "loom",
  "modem",
  "opentelemetry",
- "opentelemetry-otlp",
  "opentelemetry_sdk",
  "serialport",
  "tokio",

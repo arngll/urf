@@ -33,18 +33,7 @@ pub fn init() -> Result<opentelemetry_sdk::metrics::SdkMeterProvider> {
     if METRICS.get().is_some() {
         anyhow::bail!("metrics already initialized");
     }
-    use opentelemetry_sdk::metrics::SdkMeterProvider;
-
-    let exporter = opentelemetry_otlp::MetricExporter::builder()
-        .with_tonic()
-        .build()
-        .context("building OTLP metric exporter")?;
-
-    let reader = opentelemetry_sdk::metrics::PeriodicReader::builder(exporter).build();
-
-    let provider = SdkMeterProvider::builder().with_reader(reader).build();
-
-    opentelemetry::global::set_meter_provider(provider.clone());
+    let provider = urf::telemetry::meter_provider().context("building OTLP metric exporter")?;
 
     let meter = opentelemetry::global::meter("timberwolf");
     let metrics = create_instruments(&meter);

@@ -26,6 +26,7 @@
 use opentelemetry::trace::TracerProvider as _;
 use opentelemetry_otlp::WithExportConfig as _;
 use opentelemetry_sdk::logs::SdkLoggerProvider;
+use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider};
 use opentelemetry_sdk::trace::SdkTracerProvider;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::layer::SubscriberExt as _;
@@ -205,6 +206,19 @@ pub fn init(binary: &str, config: &TelemetryConfig) -> Result<TelemetryGuard, Te
 
         Ok(TelemetryGuard { tracer_provider: None, logger_provider: None })
     }
+}
+
+/// Initialize the OTel metrics pipeline with an OTLP exporter.
+///
+/// Call once at startup.  Returns the `SdkMeterProvider` which must
+/// be kept alive for the lifetime of the program (dropping it shuts
+/// down the pipeline).
+pub fn meter_provider() -> Result<SdkMeterProvider, TelemetryError> {
+    let exporter = opentelemetry_otlp::MetricExporter::builder().with_tonic().build()?;
+    let reader = PeriodicReader::builder(exporter).build();
+    let provider = SdkMeterProvider::builder().with_reader(reader).build();
+    opentelemetry::global::set_meter_provider(provider.clone());
+    Ok(provider)
 }
 
 #[cfg(test)]
