@@ -221,7 +221,10 @@ and the steps above left pieces behind.  Each is a step here:
     moved; what they still kept out (timberwolf's test audio, SQLite's
     `-shm` and `-wal` files) is in the root's.
 
-Steps 10 to 18 are done (2026-10-13).
+19. **packetd's fuzz crate is `packetd-fuzz`** (urf-knn.26), not
+    `ukza-fuzz`; ubbnode's fuzz lock lost `aprsd` with step 11.
+
+Steps 10 to 19 are done (2026-10-13).
 
 ## Where things went
 
