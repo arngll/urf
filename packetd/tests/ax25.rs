@@ -6,7 +6,7 @@
 //! one test and on a service SSID of it in the other, which is how a
 //! BBS or a chat is addressed.
 //!
-//! Design: [architecture](../docs/design/ax25-netrom-architecture.md).
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md).
 
 use std::time::Duration;
 

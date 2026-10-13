@@ -8,7 +8,7 @@
 //! longest prefix that matches wins.  Transit switching, a call
 //! through this node to another, is a follow-up.
 //!
-//! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
 use super::address::RoseAddress;
 

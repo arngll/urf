@@ -12,7 +12,7 @@
 //! - RNR is never suppressed
 //! - An RR with F set answers a poll and is never suppressed
 //!
-//! Design: [`docs/design/transmit-window.md`], TLA+ model: `ax25_tx_window.tla`
+//! Design: [`docs/packetd/design/transmit-window.md`], TLA+ model: `ax25_tx_window.tla`
 
 use std::num::NonZeroU8;
 use std::time::Duration;

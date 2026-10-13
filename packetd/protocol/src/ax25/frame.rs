@@ -9,7 +9,7 @@
 //! figures 4.1a/4.1b (control field), figure 4.4 (U frame encodings),
 //! and figure 3.2 (PID definitions).  Bit 0 is the LSB — first bit transmitted.
 //!
-//! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
 use bitfield_struct::bitfield;
 

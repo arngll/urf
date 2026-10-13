@@ -211,7 +211,12 @@ and the steps above left pieces behind.  Each is a step here:
 16. **packetd's loom cfg is `packetd_loom`** (urf-knn.27), as urf's
     and ubbnode's are `urf_loom` and `ubbnode_loom`.
 
-Steps 10 to 16 are done (2026-10-13).
+17. **Links from code to the designs name where they are**
+    (urf-knn.35): seventy files in packetd, timberwolf and ubbnode
+    still linked `docs/design/…` paths the merge had moved under
+    `docs/packetd/`, `docs/timberwolf/` and `docs/sessiond/`.
+
+Steps 10 to 17 are done (2026-10-13).
 
 ## Where things went
 

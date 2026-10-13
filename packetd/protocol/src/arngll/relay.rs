@@ -6,7 +6,7 @@
 //! to, or of its relay once relayed.  `generate_ack` produces that Ack
 //! frame, and a sender awaits it.
 //!
-//! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
 use crate::arngll::frame::{Direction, FrameInfo, FrameType};
 use crate::hamaddr::HamAddr;

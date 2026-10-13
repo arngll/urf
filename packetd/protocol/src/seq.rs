@@ -13,7 +13,7 @@
 //! send window and [`ReceiveWindow`] the receive window; each protocol
 //! says only what its modulus is.
 //!
-//! Design: [sequence-windows](../../docs/design/sequence-windows.md)
+//! Design: [sequence-windows](/docs/packetd/design/sequence-windows.md)
 
 use std::collections::VecDeque;
 use std::fmt;

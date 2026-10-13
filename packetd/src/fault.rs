@@ -2,7 +2,7 @@
 
 //! What a channel does to the frames on it, decided for each frame by
 //! the run's seed: the air of the `ether` modem, and of the simulation
-//! (docs/design/simulation.md).  Every decision is a pure function of
+//! (docs/packetd/design/simulation.md).  Every decision is a pure function of
 //! the seed, the channel, the frame's number and what is being
 //! decided, so a run repeats exactly and each decision about a frame is
 //! its own.

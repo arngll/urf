@@ -37,7 +37,7 @@
 //! neighbor whose probe goes unanswered is lost: its routes go, and
 //! the others are told at once.
 //!
-//! Design: [architecture](../docs/design/ax25-netrom-architecture.md)
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU8, NonZeroUsize};

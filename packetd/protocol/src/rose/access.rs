@@ -10,7 +10,7 @@
 //! Linux sends them in the national digipeater facility
 //! (`FAC_NATIONAL_DIGIS`, `net/rose/rose_subr.c`).
 //!
-//! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md), rose.
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md), rose.
 
 use crate::station;
 

@@ -14,7 +14,7 @@
 //! station can be found, and a beacon request below its sender's counter
 //! is heard too, though it teaches nothing of the frames after it.
 //!
-//! Design: [arngll-security](../docs/design/arngll-security.md)
+//! Design: [arngll-security](/docs/packetd/design/arngll-security.md)
 
 use crate::sync::Mutex;
 use std::borrow::Cow;

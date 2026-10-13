@@ -6,7 +6,7 @@
 //! sent through C as relay, it reaches A sent on by C, and is
 //! acknowledged on the first try.
 //!
-//! Design: [architecture](../docs/design/ax25-netrom-architecture.md), datagrams.
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md), datagrams.
 
 use std::time::Duration;
 

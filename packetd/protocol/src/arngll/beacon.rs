@@ -14,7 +14,7 @@
 //! beacon request numbered 7, a network name under 2): the tables
 //! are followed here, and what is not understood is kept as it came.
 //!
-//! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
 use bitflags::bitflags;
 use winnow::combinator::{dispatch, empty};

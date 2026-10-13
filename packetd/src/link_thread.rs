@@ -93,7 +93,7 @@ struct Timing {
     /// The time of the step the link is in.  Every deadline and
     /// timestamp is reckoned from it, and nothing but the run loop
     /// reads the clock: a simulation steps the link at the times it
-    /// chooses (docs/design/simulation.md).
+    /// chooses (docs/packetd/design/simulation.md).
     now: Instant,
     /// When each timer is due, while it runs.
     timers: Deadlines,

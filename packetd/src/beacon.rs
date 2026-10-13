@@ -11,7 +11,7 @@
 //! nonce is echoed in the answer.  The port thread asks `due` on
 //! every turn of its loop and sleeps no longer than `until_due`.
 //!
-//! Design: [architecture](../docs/design/ax25-netrom-architecture.md)
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
 use std::time::{Duration, Instant};
 

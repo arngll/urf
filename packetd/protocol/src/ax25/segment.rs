@@ -4,7 +4,7 @@
 //! with a 2-byte segment header, and reassembles them at the receiver.
 //! Pure data transformation — the state machine is segmentation-unaware.
 //!
-//! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
 use std::fmt;
 use std::num::NonZeroU8;

@@ -10,7 +10,7 @@
 //! payload is segmented into near-equal blocks, each scrambled and then
 //! RS-encoded.
 //!
-//! Design: [IL2P wire decoding](../../docs/design/il2p-wire.md)
+//! Design: [IL2P wire decoding](/docs/timberwolf/design/il2p-wire.md)
 
 use crate::fcs::crc16_hdlc;
 use crate::il2p::{

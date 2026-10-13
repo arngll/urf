@@ -18,7 +18,7 @@
 //! without that, a copy of an old acknowledgment lost a window of
 //! lines under load (ukza-ekp).
 //!
-//! Design: [architecture](../docs/design/ax25-netrom-architecture.md).
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md).
 
 use std::path::Path;
 use std::time::Duration;

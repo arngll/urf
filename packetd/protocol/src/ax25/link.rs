@@ -4,7 +4,7 @@
 //! a distinct Rust type with compile-time safe transitions.  This module wraps
 //! them in a `Link` enum for runtime dispatch by the port thread.
 //!
-//! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
 use super::frame::Body;
 use super::state::{

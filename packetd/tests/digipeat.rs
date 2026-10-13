@@ -13,7 +13,7 @@
 //! LinBPQ's configuration lives), LinBPQ through ukza to LinBPQ, ukza
 //! through ukza to LinBPQ, and LinBPQ through ukza to ukza.
 //!
-//! Design: [architecture](../docs/design/ax25-netrom-architecture.md).
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md).
 
 use std::path::Path;
 use std::time::Duration;

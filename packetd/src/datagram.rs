@@ -7,7 +7,7 @@
 //! by protocol and port, as `subscribers` gives things: without
 //! waiting.
 //!
-//! Design: [architecture](../docs/design/ax25-netrom-architecture.md)
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
 use std::collections::BTreeSet;
 

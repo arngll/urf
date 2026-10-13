@@ -30,7 +30,7 @@
 //! for it and is never dropped, and while more than a high-water mark
 //! waits, the sessions of the calls on that link are not read.
 //!
-//! Design: [architecture](../docs/design/ax25-netrom-architecture.md), rose.
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md), rose.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};

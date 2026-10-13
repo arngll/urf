@@ -5,7 +5,7 @@
 //! KISS section 6 p-persistent CSMA, decided once a slot from carrier
 //! detect and a random draw.  A full-duplex channel keys without
 //! looking at the channel.
-//! Design: [channel-access](../docs/design/channel-access.md)
+//! Design: [channel-access](/docs/timberwolf/design/channel-access.md)
 
 use std::time::Duration;
 

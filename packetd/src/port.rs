@@ -6,7 +6,7 @@
 //! the [`switch::Handle`], and transmits outbound bytes from link
 //! threads to the modem.
 //!
-//! Design: [architecture](../../docs/design/ax25-netrom-architecture.md)
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
 use std::collections::BTreeMap;
 use std::num::{NonZeroU16, NonZeroU32, NonZeroUsize};

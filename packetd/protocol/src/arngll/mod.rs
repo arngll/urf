@@ -3,7 +3,7 @@
 //! ARNGLL frames use HamAddr addresses and a two-byte Frame Control Field (FCF)
 //! encoding version, frame type, address lengths, and optional fields.
 //!
-//! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
 pub mod beacon;
 pub mod counter;

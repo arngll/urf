@@ -13,7 +13,7 @@
 //! timberwolf's constellation (`Constellation::map`): BPSK's 0 is +1,
 //! QPSK's 0 the point at 45 degrees, each next one a step further on.
 //!
-//! Design: [QPSK/I/Q Modem](../../../docs/design/qpsk-iq-modem.md)
+//! Design: [QPSK/I/Q Modem](/docs/timberwolf/design/qpsk-iq-modem.md)
 
 use super::Mode;
 use super::constellation::{Bit, SoftSymbol};

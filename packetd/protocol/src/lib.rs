@@ -1,6 +1,6 @@
 //! Protocol logic for AX.25, ARNGLL, and NET/ROM.
 //!
-//! Design: [architecture](../../docs/design/ax25-netrom-architecture.md)
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
 #![warn(
     clippy::return_self_not_must_use,

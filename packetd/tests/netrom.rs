@@ -17,7 +17,7 @@
 //! a destination a neighbor learned elsewhere must be taken, and a
 //! circuit must cross both hops.
 //!
-//! Design: [architecture](../docs/design/ax25-netrom-architecture.md), router.
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md), router.
 
 use std::time::Duration;
 

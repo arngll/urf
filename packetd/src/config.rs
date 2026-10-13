@@ -363,7 +363,7 @@ impl Default for PortArngll {
 }
 
 /// A port's ARNGLL security: the `security` block in its `arngll` block
-/// (ukza-3fe, docs/design/arngll-security.md).
+/// (ukza-3fe, docs/packetd/design/arngll-security.md).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ArngllSecurity {
     /// How long the MIC on a frame sent is.  Default 8 octets.

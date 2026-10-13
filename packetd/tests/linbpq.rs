@@ -15,7 +15,7 @@
 //! names the directory holding a built `linbpq`; without it these
 //! tests do nothing, the way usrv's live tests treat UKZA_BIN.
 //!
-//! Design: [architecture](../docs/design/ax25-netrom-architecture.md).
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md).
 
 use std::path::Path;
 use std::time::Duration;

@@ -5,7 +5,7 @@
 //! reserved ahead in storage: [`Own`] says when a new reservation must
 //! be written, and nothing here writes it.
 //!
-//! Design: [arngll-security](../../../docs/design/arngll-security.md)
+//! Design: [arngll-security](/docs/packetd/design/arngll-security.md)
 
 use std::collections::HashMap;
 use std::num::NonZeroU32;

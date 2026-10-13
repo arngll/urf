@@ -11,7 +11,7 @@
 //! sweep, and both decoders read the same corrupted bytes at sync tolerance
 //! 2.  The report is JSON on stdout.
 //!
-//! Design: [IL2P wire decoding](../../../../../docs/timberwolf/design/il2p-wire.md)
+//! Design: [IL2P wire decoding](/docs/timberwolf/design/il2p-wire.md)
 
 mod packets;
 mod reference;

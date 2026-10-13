@@ -13,7 +13,7 @@
 //! A call put through to a user is held unanswered until the link to
 //! the user is up, and cleared if it never comes up.
 //!
-//! Design: [architecture](../../docs/design/ax25-netrom-architecture.md), rose.
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md), rose.
 
 use bytes::Bytes;
 use protocol::ax25::Pid;

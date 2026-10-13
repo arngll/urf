@@ -21,7 +21,7 @@
 //! the neighbor's link, the timers to set, and what to tell the
 //! session.
 //!
-//! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
 use std::collections::VecDeque;
 use std::fmt;

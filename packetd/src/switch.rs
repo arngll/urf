@@ -1749,7 +1749,7 @@ pub(crate) struct Management {
 }
 
 /// Where management's links run: a thread each in the daemon, stepped
-/// in place by the simulation (docs/design/simulation.md).
+/// in place by the simulation (docs/packetd/design/simulation.md).
 pub(crate) trait Links {
     /// Start `born`, which reaches the switch through `switch`; false
     /// when it could not be started.

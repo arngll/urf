@@ -6,7 +6,7 @@
 //! station may send an address longer than it needs, which re-encoding
 //! would shorten.
 //!
-//! Design: [arngll-security](../../../docs/design/arngll-security.md)
+//! Design: [arngll-security](/docs/packetd/design/arngll-security.md)
 
 use std::fmt;
 

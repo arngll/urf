@@ -8,7 +8,7 @@
 //! air and unanswered.  Time and the Acks heard are the caller's to
 //! report; nothing here keeps a clock.
 //!
-//! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
 use std::num::NonZeroU32;
 use std::time::Duration;

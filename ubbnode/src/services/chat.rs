@@ -422,7 +422,7 @@ enum Ended {
 impl LinkTask {
     /// Per-link task: owns the full lifecycle of a single chat link.
     ///
-    /// Runs a connect/bridge/retry loop.  See `docs/design/chat-link-tasks.md`.
+    /// Runs a connect/bridge/retry loop.  See `docs/sessiond/design/chat-link-tasks.md`.
     async fn run(mut self) {
         let mut called: Option<Circuit> = None;
 

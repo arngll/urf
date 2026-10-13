@@ -5,7 +5,7 @@
 //! for amateur radio, with 10-digit BCD addresses and virtual circuit
 //! switching.
 //!
-//! Design: [architecture](../../docs/design/ax25-netrom-architecture.md)
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
 pub mod access;
 pub mod address;

@@ -4,7 +4,7 @@
 //! configured modulations.  Receives TxRequests, selects the matching
 //! encoder, L2 encodes, modulates, waits for a clear channel, keys PTT,
 //! writes audio, and replies.
-//! Design: [channel-access](../docs/design/channel-access.md)
+//! Design: [channel-access](/docs/timberwolf/design/channel-access.md)
 
 use std::collections::HashMap;
 use std::sync::Arc;

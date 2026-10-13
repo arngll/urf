@@ -17,7 +17,7 @@
 //! RS code uses fcr=0, prim=1, nroots=2; payload blocks use fcr=0, prim=1,
 //! nroots=16.
 //!
-//! Design: [IL2P wire decoding](../../docs/design/il2p-wire.md)
+//! Design: [IL2P wire decoding](/docs/timberwolf/design/il2p-wire.md)
 
 pub(crate) mod hamming;
 pub(crate) mod header;

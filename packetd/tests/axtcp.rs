@@ -8,7 +8,7 @@
 //! `axudp` peered that way stand in for the two ends, and a call between
 //! the two ukza behind them is made as it is over UDP (ukza-mho.3).
 //!
-//! Design: [architecture](../docs/design/ax25-netrom-architecture.md).
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md).
 
 use std::time::Duration;
 

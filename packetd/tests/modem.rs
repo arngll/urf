@@ -12,7 +12,7 @@
 //! disconnects every link on that modem's ports when the stream comes
 //! back, and the peers establish afresh (ukza-rvm, ukza-y09).
 //!
-//! Design: [architecture](../docs/design/ax25-netrom-architecture.md),
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md),
 //! "Modem state".
 
 use std::path::Path;

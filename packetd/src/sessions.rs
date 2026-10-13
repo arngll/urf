@@ -14,7 +14,7 @@
 //! connection is seen where it is certain, in the drop of the socket
 //! hyper held for it.
 //!
-//! Design: usrv's `docs/design/session-interface.md`.
+//! Design: usrv's `docs/sessiond/design/session-interface.md`.
 //!
 //! # Backpressure
 //!

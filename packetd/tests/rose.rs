@@ -5,7 +5,7 @@
 //! from B, calling N7LEM-9 there, restarts the link, places the call,
 //! and gets A's greeting.
 //!
-//! Design: [architecture](../docs/design/ax25-netrom-architecture.md), rose.
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md), rose.
 
 use std::process::Command;
 use std::time::Duration;

@@ -4,7 +4,7 @@
 //! first, samples as little-endian f32 with NaN and infinities among
 //! them, and the framings a channel may configure together.
 //!
-//! Design: [Fuzz gate](../../docs/design/fuzz-gate.md)
+//! Design: [Fuzz gate](/docs/timberwolf/design/fuzz-gate.md)
 
 use twl2::il2p::TrailingCrc;
 use twmodem::framing::Framing;

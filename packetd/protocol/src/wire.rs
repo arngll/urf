@@ -25,7 +25,7 @@
 //! is the caller's and what the shared parser finds wrong arrives
 //! through `FromExternalError`.
 //!
-//! Design: [architecture](../../docs/design/ax25-netrom-architecture.md)
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
 use winnow::binary;
 use winnow::error::{FromExternalError, ParserError};

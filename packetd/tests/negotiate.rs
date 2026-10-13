@@ -7,7 +7,7 @@
 //! over a port, and read the frames through the monitor, which is where
 //! the law lives.
 //!
-//! Design: [architecture](../docs/design/ax25-netrom-architecture.md).
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md).
 
 use std::time::Duration;
 

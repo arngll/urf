@@ -6,7 +6,7 @@
 //!
 //!     cargo run -p testutil --bin fuzz-corpus -- fuzz/corpus
 //!
-//! Design: [Fuzz gate](../../../docs/design/fuzz-gate.md)
+//! Design: [Fuzz gate](/docs/timberwolf/design/fuzz-gate.md)
 
 use std::fs;
 use std::path::Path;

@@ -40,7 +40,7 @@
 //! power, which gives the carrier's within the constellation's
 //! ambiguity (90 degrees for QPSK, 180 for BPSK).
 //!
-//! Design: [QPSK/I/Q Modem](../../../docs/design/qpsk-iq-modem.md)
+//! Design: [QPSK/I/Q Modem](/docs/timberwolf/design/qpsk-iq-modem.md)
 
 use std::f32::consts::{PI, TAU};
 

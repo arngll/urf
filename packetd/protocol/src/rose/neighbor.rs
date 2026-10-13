@@ -12,7 +12,7 @@
 //! answered a DTE-originated request is the DCE and numbers from the
 //! bottom, so the two do not pick the same channel at once.
 //!
-//! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
 use std::collections::VecDeque;
 use std::time::Duration;

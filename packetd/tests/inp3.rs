@@ -8,7 +8,7 @@
 //! call from C to A must complete over INP3; and when A dies, B's
 //! probe must find it gone and tell C, which forgets A within 10 s.
 //!
-//! Design: [architecture](../docs/design/ax25-netrom-architecture.md), router.
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md), router.
 
 use std::path::Path;
 use std::time::{Duration, Instant};

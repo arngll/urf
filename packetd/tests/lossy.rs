@@ -12,7 +12,7 @@
 //! link must not come down before the retransmission is acknowledged
 //! (ukza-7fy.10).
 //!
-//! Design: [architecture](../docs/design/ax25-netrom-architecture.md).
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md).
 
 use std::time::Duration;
 

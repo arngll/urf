@@ -17,7 +17,7 @@
 //! `rose_parse_facilities`), byte for byte, and its tolerances:
 //! unknown items and families are stepped over.
 //!
-//! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
 use winnow::combinator::preceded;
 use winnow::error::{FromExternalError, ParserError};

@@ -18,7 +18,7 @@
 //! provides all pure logic; this crate handles I/O, configuration, and
 //! thread orchestration.
 //!
-//! Design: [architecture](../docs/design/ax25-netrom-architecture.md)
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
 mod acks;
 mod beacon;

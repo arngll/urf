@@ -8,7 +8,7 @@
 //! two channels and nothing else.  Nothing here knows about gRPC,
 //! listeners, or which program is on the far end.
 //!
-//! Design: [architecture](../../docs/design/ax25-netrom-architecture.md)
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 //!
 //! # Backpressure
 //!

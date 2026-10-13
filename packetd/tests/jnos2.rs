@@ -15,7 +15,7 @@
 //! as LINBPQ_BIN names LinBPQ's directory, and `tools/interop.sh`
 //! builds one as the design document says.
 //!
-//! Design: [architecture](../docs/design/ax25-netrom-architecture.md).
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md).
 
 use std::path::PathBuf;
 use std::time::Duration;

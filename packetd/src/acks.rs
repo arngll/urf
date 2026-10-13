@@ -12,7 +12,7 @@
 //! takes its entry with it.  How long it waits is measured by a
 //! [`Timer`].
 //!
-//! Design: [architecture](../docs/design/ax25-netrom-architecture.md)
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
 use std::collections::HashMap;
 use std::pin::Pin;

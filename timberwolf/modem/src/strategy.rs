@@ -7,7 +7,7 @@
 //! is repeatable.  The references compute in f64 from the textbook
 //! definitions, never through the code under test.
 //!
-//! Design: [DSP properties](../../docs/design/dsp-properties.md)
+//! Design: [DSP properties](/docs/timberwolf/design/dsp-properties.md)
 
 use proptest::collection::SizeRange;
 use proptest::prelude::*;

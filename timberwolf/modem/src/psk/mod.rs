@@ -1,6 +1,6 @@
 //! BPSK, QPSK and O-QPSK complex baseband demodulator.
 //!
-//! Design: [QPSK/I/Q Modem](../../docs/design/qpsk-iq-modem.md)
+//! Design: [QPSK/I/Q Modem](/docs/timberwolf/design/qpsk-iq-modem.md)
 //!
 //!
 //! Output is a batch of `SoftSymbol`s suitable for direct consumption

@@ -16,7 +16,7 @@
 //! PSK receivers take I/Q samples; the daemon's real-to-I/Q adapter
 //! (twaudio) runs before them and is not measured here.
 //!
-//! Design: [tools](../../../docs/design/tools.md)
+//! Design: [tools](/docs/design/tools.md)
 //!
 //! Run with:  cargo bench -p twmodem --bench realtime
 
