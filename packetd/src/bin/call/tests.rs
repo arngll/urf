@@ -3,7 +3,10 @@
 use super::*;
 
 fn station(callsign: &str, ssid: u32) -> Station {
-    Station { callsign: callsign.into(), ssid }
+    Station {
+        callsign: callsign.into(),
+        ssid,
+    }
 }
 
 fn ax25(src: Option<Station>, via: Vec<Station>) -> packet_api::message::Addressing {
@@ -26,7 +29,9 @@ fn a_datagram_names_its_stations_as_they_are_written() {
 #[test]
 fn a_station_that_is_not_one_is_an_error() {
     assert_eq!(
-        addressed(&ax25(Some(station("KZ2X", 16)), vec![])).unwrap_err().to_string(),
+        addressed(&ax25(Some(station("KZ2X", 16)), vec![]))
+            .unwrap_err()
+            .to_string(),
         "SSID 16 is out of range (0-15)"
     );
     assert_eq!(

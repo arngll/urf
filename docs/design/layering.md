@@ -257,7 +257,14 @@ and the steps above left pieces behind.  Each is a step here:
     into `config::tnc::Address`, which takes `unix ""` and reads any
     kind but `unix` as a URL, behavior its round-trip properties hold.
 
-Steps 10 to 23 are done (2026-10-13).
+24. **A station off the wire is shown through `Id`** (urf-knn.11):
+    packetd's `call` and aprsd read each `packet_api::Station` of a
+    heard datagram with `Id::try_from` and show it with `Id`'s
+    `Display`, in place of writing out its callsign and SSID; one that
+    is not a station, or is missing, is an error.  kissemud already
+    took urf's conversion (step 14).
+
+Steps 10 to 24 are done (2026-10-13).
 
 ## Where things went
 

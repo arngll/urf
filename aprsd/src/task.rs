@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+use anyhow::Context;
 use aprsd::engine::{Action, Engine};
 use packet_api::packet_client::PacketClient;
 use tokio::sync::{mpsc, oneshot};
@@ -14,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 use tonic::transport::Channel;
 use urf::backoff::Backoff;
 use urf::types::aprs::Station;
+use urf::types::station::Id;
 use weather_api::weather_client::WeatherClient;
 
 const COMMANDS: usize = 64;
@@ -163,12 +165,11 @@ fn wire(id: &str) -> Option<packet_api::Station> {
     urf::types::station::Id::parse(id).ok().map(packet_api::Station::from)
 }
 
-fn text_of(station: &Option<packet_api::Station>) -> String {
-    match station {
-        Some(s) if s.ssid == 0 => s.callsign.clone(),
-        Some(s) => format!("{}-{}", s.callsign, s.ssid),
-        None => String::new(),
-    }
+fn stations(ax25: &packet_api::Ax25Datagram) -> anyhow::Result<(String, String, Vec<String>)> {
+    let shown = |station: &packet_api::Station| Id::try_from(station).map(|id| id.to_string());
+    let src = ax25.src.as_ref().context("an AX.25 datagram with no source")?;
+    let dst = ax25.dst.as_ref().context("an AX.25 datagram with no destination")?;
+    Ok((shown(src)?, shown(dst)?, ax25.via.iter().map(shown).collect::<Result<_, _>>()?))
 }
 
 fn hear(engine: &mut Engine, message: packet_api::Message) -> Vec<Action> {
@@ -178,16 +179,15 @@ fn hear(engine: &mut Engine, message: packet_api::Message) -> Vec<Action> {
     if ax25.pid.unwrap_or(0xF0) != 0xF0 {
         return Vec::new();
     }
-    let path: Vec<String> = ax25.via.iter().map(|s| text_of(&Some(s.clone()))).collect();
+    let (src, dst, path) = match stations(&ax25) {
+        Ok(stations) => stations,
+        Err(e) => {
+            tracing::warn!("APRS RF: a frame heard on {}: {e}", message.port);
+            return Vec::new();
+        }
+    };
     let when = u64::try_from(message.at_unix_ms.div_euclid(1000)).unwrap_or_default();
-    engine.process_rf_frame(
-        &text_of(&ax25.src),
-        &text_of(&ax25.dst),
-        &path,
-        &message.payload,
-        &message.port,
-        when,
-    )
+    engine.process_rf_frame(&src, &dst, &path, &message.payload, &message.port, when)
 }
 
 async fn dispatch(actions: Vec<Action>, src: &str, dst: &str, outlets: &mut Outlets) {

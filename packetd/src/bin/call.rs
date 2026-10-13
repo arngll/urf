@@ -27,6 +27,7 @@
 
 use std::io::Write;
 
+use anyhow::Context;
 use clap::Parser;
 use tokio_stream::StreamExt;
 
@@ -37,6 +38,7 @@ use packet_api::{
     endpoint, from_engine, outbound,
 };
 use urf::dial;
+use urf::types::station::Id;
 
 /// What the call is placed over, or the datagram sent by.
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -159,25 +161,21 @@ fn ham(text: &str) -> Result<packet_api::HamAddress, urf::types::arngll::HamAddr
 }
 
 /// A datagram's addresses as text: who to whom, and by what.
-fn addressed(addressing: &packet_api::message::Addressing) -> String {
-    match addressing {
+fn addressed(addressing: &packet_api::message::Addressing) -> anyhow::Result<String> {
+    Ok(match addressing {
         packet_api::message::Addressing::Ax25(ax25) => {
-            let name = |s: &Option<Station>| match s {
-                Some(s) if s.ssid == 0 => s.callsign.clone(),
-                Some(s) => format!("{}-{}", s.callsign, s.ssid),
-                None => "?".into(),
-            };
-            let via: Vec<String> = ax25.via.iter().map(|v| name(&Some(v.clone()))).collect();
+            let src = id_of(ax25.src.as_ref(), "source")?;
+            let dst = id_of(ax25.dst.as_ref(), "destination")?;
+            let via = ax25
+                .via
+                .iter()
+                .map(|v| Id::try_from(v).map(|id| id.to_string()))
+                .collect::<Result<Vec<_>, _>>()?;
             let pid = ax25.pid.map_or(String::new(), |p| format!(" pid {p:#04x}"));
             if via.is_empty() {
-                format!("AX.25 {} > {}{pid}", name(&ax25.src), name(&ax25.dst))
+                format!("AX.25 {src} > {dst}{pid}")
             } else {
-                format!(
-                    "AX.25 {} > {} via {}{pid}",
-                    name(&ax25.src),
-                    name(&ax25.dst),
-                    via.join(",")
-                )
+                format!("AX.25 {src} > {dst} via {}{pid}", via.join(","))
             }
         }
         packet_api::message::Addressing::Arngll(arngll) => {
@@ -200,7 +198,12 @@ fn addressed(addressing: &packet_api::message::Addressing) -> String {
                 name(&arngll.dst)
             )
         }
-    }
+    })
+}
+
+fn id_of(station: Option<&Station>, field: &str) -> anyhow::Result<Id> {
+    let station = station.with_context(|| format!("an AX.25 datagram with no {field}"))?;
+    Ok(Id::try_from(station)?)
 }
 
 /// What the operator asked for, read from the arguments together:
@@ -400,9 +403,14 @@ async fn recv_msg(
             () = &mut deadline => break,
             message = heard.next() => match message {
                 Some(Ok(msg)) => {
-                    let who = msg.addressing.as_ref().map_or("?".to_owned(), addressed);
-                    writeln!(out, "{who} on port {}: {}", msg.port, String::from_utf8_lossy(&msg.payload))?;
-                    out.flush()?;
+                    match msg.addressing.as_ref().map(addressed) {
+                        Some(Ok(who)) => {
+                            writeln!(out, "{who} on port {}: {}", msg.port, String::from_utf8_lossy(&msg.payload))?;
+                            out.flush()?;
+                        }
+                        Some(Err(e)) => eprintln!("a datagram on port {}: {e}", msg.port),
+                        None => eprintln!("a datagram on port {} with no addressing", msg.port),
+                    }
                 }
                 Some(Err(e)) => {
                     eprintln!("the stream broke: {e}");
